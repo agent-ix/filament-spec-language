@@ -37,6 +37,12 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-489
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-176
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-1051
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-1052
+    type: references
 ---
 # FR-1044: Request a component composition item through analyze
 
@@ -46,12 +52,17 @@ A `native-analyze/1` item that names a checked `compose` declaration SHALL
 select that declaration's composition, through the `items` shape FR-620 reads
 for every other claim, and FSL SHALL settle the composition and each of its
 item-backed premise slots in the same request. FSL adds no verb and no request
-member. A composition that no registered composition-capable provider can
-discharge settles `unsupported`, naming the `composition` capability, exit 21
-(FSpec FR-348-AC-4); FSL never settles it `proved` itself. A registered
-provider's answer is admitted only as FSpec FR-331 states: its `proved` stands
-only over the request's own proved component guarantees, and its `refuted` only
-as a declared interface mismatch FSL recomputes from the declaration.
+member. FSL SHALL settle an `assume-guarantee` composition with its native
+composition backend, after the composition's premise items and from their
+records in the same request, by FSpec FR-176 rule AG-1 and FSpec FR-489
+"Settlement". A composition under `protocol-refinement`,
+`refinement-transfer` or `interface` that no registered composition-capable
+provider can discharge settles `unsupported`, naming the `composition`
+capability, exit 21 (FSpec FR-348-AC-4); FSL never settles such a composition
+`proved` itself. A registered provider's answer is admitted only as FSpec
+FR-331 states: its `proved` stands only over the request's own proved
+component guarantees, and its `refuted` only as a declared interface mismatch
+FSL recomputes from the declaration.
 
 ### Decisions
 
@@ -61,8 +72,7 @@ as a declared interface mismatch FSL recomputes from the declaration.
   name, and FR-530 compiles, emits and reads it
   (`RequestWriter::declaration_items`). A source request selects it as a
   refinement is selected (FR-630): `claim` the declaration's name, `kind`
-  `composition`. The architecture ruling on QSL-2739 chose this over a new verb
-  or request family, which would restate FR-620's name lookup, kind admission,
+  `composition`. This is chosen over a new verb or request family, which would restate FR-620's name lookup, kind admission,
   negotiation and outcome rules.
 - **The family is `protocol`, under every rule.** FSpec FR-290's claim-form rows
   give a composition under `protocol-refinement`, `refinement-transfer` and
@@ -71,16 +81,23 @@ as a declared interface mismatch FSL recomputes from the declaration.
   FR-507 states the same rows and reads the family from the claim's
   `correspondence`/`component_composition` node. An item of any other kind on
   such a claim is inapplicable by FR-507's rule.
-- **An `assume-guarantee` selection is the same routed item.** It is the one
-  FR-331 `composition` item of the other rules, with its `premises` and
-  `assumptions`, negotiated to the registered `composition` route; it is not
-  settled by FSL's planner. FSpec FR-492's planner settlement of the same
-  declaration stays the separate entry FR-530 owns, and no analyze request
-  reaches it. FSL adds no native assume-guarantee, fixed-point or protocol
-  algorithm and no generic provider API: the provider the item reaches is a
-  registered external provider (FR-635), as for the other rules. Until a
-  registered backend advertises `composition`, every rule settles `unsupported`
-  naming `composition`.
+- **An `assume-guarantee` selection is settled by the native composition
+  backend.** It is the same FR-331 `composition` item as under the other
+  rules, written with its `premises` and `assumptions`, and FSL settles it
+  with the in-process composition backend `fsl-composition` that
+  `Engines::fsl()` registers, after every premise item of its group has
+  settled, reading those items' own records and no record from another run.
+  The backend is not a negotiation candidate for any other rule, and the item
+  is never sent to an external provider, whether or not one advertises
+  `composition`. It applies FSpec FR-176 rule AG-1, the same rule FR-530's
+  planner applies to an FSpec FR-492 request holding the same premise
+  records, and gives the same label, basis, cause and discharge record. It
+  holds no fixed-point algorithm: every cycle is `unsupported` (FSpec FR-176
+  "Cycles on the analyze route"). The other three rules keep the routed
+  provider path: FSL adds no protocol-refinement, refinement-transfer or
+  interface algorithm and no generic provider API, and until a registered
+  backend advertises `composition` they settle `unsupported` naming
+  `composition`.
 - **The premises are derived; a caller may only restate their keys.** The
   slots are FSpec FR-491's, in its order. FSpec FR-520 keeps `premises` a
   caller item member, because it names slot keys and never a proof or a
@@ -122,11 +139,14 @@ as a declared interface mismatch FSL recomputes from the declaration.
   the composition item and on the slot key only. So the `request` member of one
   guarantee under two assumption sets MAY be equal, and the two items are told
   apart by the typed key. No engine `Engines::fsl()` registers checks a clause
-  under a peer's assumptions, and FSL never runs a slot with a non-empty set as
-  the clause alone, which would settle another obligation under that slot's
-  key. So a premise item whose assumption set is non-empty settles
-  `unsupported`, naming kind `temporal-satisfaction`, before negotiation, and a
-  premise item with an empty set is run by the engine that takes its clause.
+  under a peer's assumptions, so every premise item is run by the engine that
+  takes its clause under the empty assumption set. A proof under fewer
+  assumptions is valid under more: its `proved` record fills the slot
+  whatever the slot's assumption set, and the discharge record names the
+  empty used set for it (FSpec FR-176 "Filling a
+  slot by weakening"). A `refuted`, `inconclusive` or other non-proved record
+  never fills a slot whose assumption set is non-empty; a `refuted` one is
+  settled by the real-counterexample test below.
 - **The composition names its premises by slot key.** FSpec FR-331 `premises`
   holds `{role, key}` per slot and no result. A routed composition item holds
   the slots of FSpec FR-331's five roles (`component-guarantee`, `rely`,
@@ -151,11 +171,73 @@ as a declared interface mismatch FSL recomputes from the declaration.
   guarantee's clause, `premise` the `premises` index of the entry that needs it
   and `reason` `absent` or `weaker`. FSL admits that witness only when it
   equals the first mismatch FSL recomputes from the checked declaration, by the
-  recomputation FR-530-AC-9 states for the planner entry. FSL decides
-  nothing it was not asked: with no registered provider the item is still
-  `unsupported`, and the recomputation only admits or refuses a provider's
-  answer. A premise whose declared interface exists and is not weaker, whose own
+  recomputation FR-530-AC-9 states for the planner entry. Under the three
+  routed rules FSL decides nothing it was not asked: with no registered
+  provider the item is still `unsupported`, and the recomputation only admits
+  or refuses a provider's answer. Under `assume-guarantee` the native backend
+  makes the same decision itself, after the cycle and scope answers and
+  before it reads any premise record. A premise whose declared interface exists and is not weaker, whose own
   item did not settle `proved`, is never a mismatch.
+
+### Native assume-guarantee settlement
+
+The native composition backend decides, in this order, and the first answer
+settles the item:
+
+1. **Cycle.** A declaration whose dependency graph holds a cycle settles
+   `unsupported`, form `fixed-point`, as Outputs gives, whatever composition
+   profile it selects.
+2. **Scope.** A declared guarantee whose item is not a `temporal-satisfaction`
+   formula item under the infinite-trace profile, an edge whose ends are
+   checked under different profiles, an edge whose ends are not one shared
+   subject, and an edge whose bounded peer has another extent record settle
+   `unsupported` with FSpec FR-176 "Scope"'s diagnostic, `reason` `item-kind`,
+   `mixed-profile`, `subject` or `extent`. FSL decides one shared subject from
+   the model packages each subject reads, the effective precondition and
+   postcondition of each operation, and the content digests of the exact
+   snapshot and universe bytes the operation's document provision holds, never
+   from the native subject key `{initial_states, proof_bounds, universes}`
+   alone.
+3. **Interface mismatch.** FSpec FR-492 "Interface mismatch", reason-major,
+   from the declaration alone; the `weaker` test reads the conclusion fairness
+   (`supplies` and environment scheduling constraints) under FSpec FR-176
+   "Fairness", so a `weak` `each` constraint never implies a `weak` `whole`
+   one.
+4. **Real refutation.** A `component-guarantee` premise item settled
+   `refuted` whose counterexample replays on the shared subject, holds no
+   closure stutter step, and is a safety violation or a lasso that satisfies
+   every conclusion-fairness constraint settles the composition `refuted`,
+   the lowest such slot supplying the counterexample (FSpec FR-176 "Failed
+   component check").
+5. **Premises.** Otherwise the first slot, in slot order, whose outcome is not
+   `proved` or `supplied` decides: `unsupported` and `incomplete` keep their
+   cause, and every other outcome, a `refuted` premise item whose
+   counterexample is not real included, settles `inconclusive`,
+   `premise-unproved` naming that slot with its `result`. When every slot is
+   `proved` or `supplied`, the composition is `proved`.
+
+A `proved` composition carries certification `uncertified`, or `trusted` when a
+deciding premise is `trusted`: FSL has no independent checker that re-derives
+the composition's discharge record from the packages (FR-1051), so the
+backend's own fold never yields `certified`. Under a certified-proof
+requirement it settles `inconclusive`, `proof-not-certified` (FR-1052).
+
+**The discharge record.** The composition item's FR-621 record carries the
+FSpec FR-489 premise discharge record as the item's `discharge` member, in the
+FSpec FR-492 `discharge` shape: `rule`, `run` (the content digest of the
+analyze request's canonical RFC 8785 bytes), `order`, `fairness` (the
+conclusion fairness), `environment`, and per slot its `discharges` entry, a
+`component-guarantee` entry with `assumptions`, `assumptions_used` (`[]` for
+every native premise item), `premise` (`request_index` and the typed slot key
+of the premise item in this document), `documents` (the snapshot and universe
+content digests) and `certificate` (the content digest of the premise item's
+certificate bytes, or `null`), and a `rely` or `liveness-dependency` entry with
+`by.slot`, the peer's own `component-guarantee` slot. The FSpec FR-331 result
+entry has no member for this record, and FSL adds none: the record travels
+beside the terminal record in the outcome document, never inside it. The
+member is written on every native composition item settled at step 4 or 5,
+`refuted` and `inconclusive` included, and is absent on a cycle, scope or
+interface-mismatch answer and on every routed item.
 
 ## Inputs
 
@@ -181,19 +263,37 @@ it selects:
    or `environment` slot is not item-backed and writes no item. FSL writes no
    `fixed-point` item.
 
-A premise item with the same slot key as another derived item is written once,
-at its first position, and shared. A caller's own entry is never merged with a
-derived item, and the same name listed twice writes two composition items, at
-two indices, over one shared set of premise items.
+A premise item with the same request identity as another derived item is
+written once, at its first position, and shared: every premise item runs under
+the empty assumption set, so two `component-guarantee` slots whose keys differ
+only in `assumptions` share one premise item, and each slot's discharge entry
+names the empty used set. A caller's own entry is never merged with a derived
+item, and the same name listed twice writes two composition items, at two
+indices, over one shared set of premise items.
 
-- The composition item of any rule, `assume-guarantee` included, has the
-  `request` member `ClaimItem::request_item_wire` writes, its `premises` the
-  derived slot list and its `assumptions` the derived array beside it, empty
-  `candidates` when no backend advertises `composition`, and then a record
-  `unsupported`, `settled_by` `disposition`, no `backend`, no counterexample,
-  settled at negotiation (FR-621 `S6b`), with diagnostic
+- The composition item under `protocol-refinement`, `refinement-transfer` or
+  `interface` has the `request` member `ClaimItem::request_item_wire` writes,
+  its `premises` the derived slot list and its `assumptions` the derived array
+  beside it, empty `candidates` when no backend advertises `composition`, and
+  then a record `unsupported`, `settled_by` `disposition`, no `backend`, no
+  counterexample, settled at negotiation (FR-621 `S6b`), with diagnostic
   `unsupported_projection`/`unsupported-requested-capability` naming kind
   `composition`.
+- The composition item under `assume-guarantee` has the same `request` member,
+  `premises` and `assumptions`, no `candidates` member, and is settled by the
+  native composition backend after its premise items: `settled_by` `result`,
+  `backend` `fsl-composition`. A `proved` record carries certification
+  `uncertified` (or `trusted` when a deciding premise is), no proof `basis`
+  member (its witness is the discharge record), stage `S6c`, and the
+  `discharge` member. A real refutation
+  has the record `refuted`, the deciding premise item's checked counterexample
+  as its `counterexample` entry, `replay` naming that component guarantee's
+  clause with `reproduced` `true`, stage `S8`, no `mismatch`, and the
+  `discharge` member. An `inconclusive` record carries cause
+  `premise-unproved{premise, result}` and the `discharge` member, stage
+  `S6c`. A scope answer is a record `unsupported`, `settled_by`
+  `disposition`, no `backend`, stage `S4`, with FSpec FR-176 "Scope"'s
+  diagnostic, and derives no premise item.
 - The composition item of a declaration whose dependency graph holds a cycle,
   under any of the four rules, is settled before any premise is read and
   before any request is written: no `request` member and no `candidates`, no
@@ -204,16 +304,17 @@ two indices, over one shared set of premise items.
   `unsupported_projection`/`unsupported-requested-capability` whose `detail`
   names the kind `composition`, the form `fixed-point` and the cycle's
   guarantees in edge order (FSpec FR-489 "Cycles"). It derives no premise item.
-- A composition item a registered provider settles `refuted` with an admitted
-  `interface-mismatch` has the record `refuted` with no proof `basis` member,
-  the typed witness as its `counterexample` entry built, not replayed (FR-621
-  `S7`), no `replay` member, no certification and no conclusion; its premise
-  items keep their own records, in slot order.
+- A composition item settled `refuted` by an interface mismatch, admitted from
+  a registered provider or decided by the native backend, has the record
+  `refuted` with no proof `basis` member, the typed `interface-mismatch`
+  witness as its `counterexample` entry built, not replayed (FR-621 `S7`), no
+  `replay` member, no certification and no conclusion; its premise items keep
+  their own records, in slot order.
 - Each premise item carries its own record, extent, trust basis and
-  certification (FR-530-AC-6); a premise item with a non-empty assumption set
-  is settled `unsupported` at stage `S4` as Behavior states. The composition
-  inherits none: a `proved` premise does not make it `proved`, and a `refuted`
-  one does not make it `refuted`.
+  certification (FR-530-AC-6), and is run by the engine that takes its clause.
+  A routed composition inherits none of them: a `proved` premise does not make
+  it `proved`, and a `refuted` one does not make it `refuted`. A native
+  composition reads them only as "Native assume-guarantee settlement" states.
 - The document's category and exit code are FR-285's multi-item code, the most
   severe present in the order 30, 20, 21, 22, 10, 11, 0.
 
@@ -223,14 +324,17 @@ two indices, over one shared set of premise items.
   resolve it by FR-620's name lookup and build the item `declaration_items`
   writes for it, whose `premises` are the derived slot list and whose
   `assumptions` are the derived array.
-- When no registered backend advertises `composition`, FSL SHALL settle the
-  item `unsupported` naming the capability, and SHALL NOT settle it `proved`,
-  `refuted` or `inconclusive`.
-- When a premise item's assumption set is non-empty, FSL SHALL settle it
-  `unsupported` before negotiation, by a disposition at stage `S4`, with the
-  diagnostic `unsupported_projection`/`unsupported-requested-capability`
-  naming kind `temporal-satisfaction`, its `request` echo as written, empty
-  `candidates` and no `backend`, without running an engine on it.
+- When a composition under `protocol-refinement`, `refinement-transfer` or
+  `interface` has no registered backend that advertises `composition`,
+  FSL SHALL settle the item `unsupported` naming the capability, never
+  `proved`, `refuted` or `inconclusive`.
+- When an `assume-guarantee` composition is selected, FSL SHALL settle it with
+  the native composition backend after every premise item of its group has
+  settled, by "Native assume-guarantee settlement", and SHALL NOT send it to
+  a registered external provider.
+- When a premise item's slot has a non-empty assumption set, FSL SHALL run the
+  item under the empty set by the engine that takes its clause, and a `proved`
+  record of it SHALL fill the slot with the empty used set recorded.
 - When an entry names a name no declaration resolves, FSL SHALL settle that
   item `invalid-request` with `invalid_capability`/`unknown-claim` naming the
   name, and the request's other items still run.
@@ -277,13 +381,15 @@ two indices, over one shared set of premise items.
   request to a provider, so that no supplied result, discharge entry or
   provider answer can make it `proved`. The cycle answer comes before any
   interface-mismatch decision. FSL SHALL derive no `fixed-point` slot or item;
-  no requirement yet defines how a profile declares a lattice, so no source
-  unit can select one. A declaration that is not well
+  a selected composition profile does not apply on this route (FSpec FR-176
+  "Cycles on the analyze route"). A declaration that is not well
   formed keeps its own located refusal (FSpec FR-491 "Static checks"), distinct
   from this answer, and the unit's other items are unaffected.
 - When a component-guarantee premise does not settle `proved`, FSL SHALL
   return that premise's own record and SHALL NOT settle the composition
-  `proved`.
+  `proved`; under `assume-guarantee` a `refuted` premise settles the
+  composition `refuted` only when its counterexample is real, and
+  `inconclusive`, `premise-unproved` with `result` `refuted` otherwise.
 - When a request has no `items` member, FSL SHALL add the checked compose
   declarations to FR-620's default items, one `composition` item each in
   source order, with their premise items after FSpec FR-368's derived items,
@@ -296,7 +402,8 @@ two indices, over one shared set of premise items.
 ### Registered provider
 
 - When a registered backend advertises `composition`, FSL SHALL negotiate the
-  routed item, of any rule, to it (FSpec FR-348-AC-3) and send it, through the
+  routed item of `protocol-refinement`, `refinement-transfer` or `interface`
+  to it (FSpec FR-348-AC-3), and never an `assume-guarantee` item, and send it, through the
   external provider request (`Engine::external`, FR-635), the item with its
   derived `premises` slot keys, its derived `assumptions` and its `options`. The
   `options` are negotiated as for any provider item: FR-967 for a named backend,
@@ -409,7 +516,14 @@ with `rely PB::Capped on PA::Bounded;`; `SysAGRely`, `SysAG` with the same
 `protocol-refinement`, `refinement-transfer` and `assume-guarantee`; and
 `SysAbsent`, over the same components with only `guarantee PB::Capped;` and
 `rely PB::Capped on PA::Bounded;`, under `assume-guarantee` (`PA::Bounded` is no
-declared guarantee, so the peer interface is absent). The unit `test/system-default` imports the same packages, selects `test/counter`
+declared guarantee, so the peer interface is absent); `SysAbsentIf`, the same
+body under `interface`; and `SysCycleAGP`, `SysCycleAG` with `using P`, `P` a
+header alias selecting `filament.composition.guarantee-powerset/v1`. The
+package `test/part-c` selects `test/counter` as `M`, declares `Capped` as
+`test/part-b` does and adds a `pre` clause `c.value < 3` to `M::Counter::inc`;
+`SysAGSubj` is `SysAGRely` with `component PB from C using M;`, `C` importing
+`test/part-c`. `SysAGWindow` is `SysAG` with `PB::Capped` replaced by a
+clause of `test/part-b` under a counted-window profile. The unit `test/system-default` imports the same packages, selects `test/counter`
 as `M`, declares no `pre` or `post` clause on `M::Counter::inc`, the clause
 `Local`, then `Sys`. Every request runs through `fsl analyze`, machine and text mode.
 A provider fixture is a recording provider registered with `Engine::external`
@@ -419,21 +533,25 @@ verdict the criterion names.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-1044-AC-1 | Over `test/system`, the item `{"claim": "Sys", "kind": "composition"}` writes the composition at `request_index` 0 with a `request` member whose `premises` are the two component-guarantee slot keys (the derived slot list), whose `assumptions` is `[[], []]` and empty `candidates`, and a record `unsupported`, `settled_by` `disposition`, no `backend`, diagnostic `unsupported_projection`/`unsupported-requested-capability` naming `composition`; it writes two premise items, `Bounded` at index 1 and `Capped` at index 2, each `proved` by EN-1; the document exits 21 and the composition is not `proved`. | Test |
-| FR-1044-AC-2 | `SysPR`, `SysRT` and `SysAG` write the composition as AC-1 does, each with a `request` member of family `protocol`, empty `candidates` and a record `unsupported` by `disposition` naming `composition` at negotiation, with premise items `Bounded`, `Capped` at indices 1 and 2, and exit 21; `SysAG` carries a `request` member and is not settled by a planner-local disposition. | Test |
+| FR-1044-AC-2 | `SysPR` and `SysRT` write the composition as AC-1 does, each with a `request` member of family `protocol`, empty `candidates` and a record `unsupported` by `disposition` naming `composition` at negotiation, with premise items `Bounded`, `Capped` at indices 1 and 2, and exit 21. `SysAG` writes its composition at index 0 with a `request` member of family `protocol` whose `assumptions` is `[[], []]`, and premise items `Bounded` and `Capped` at indices 1 and 2, each `proved` by EN-1; its record is `proved`, `settled_by` `result`, `backend` `fsl-composition`, certification `uncertified`, stage `S6c`, with a `discharge` member, settled after both premise items; the document exits 0. | Test (TC-3307) |
 | FR-1044-AC-3 | The items `{"claim": "Sys", "kind": "composition"}`, `{"claim": "Missing", "kind": "composition"}`, `{"claim": "Local", "kind": "composition"}`, `{"claim": "Sys", "kind": "temporal-satisfaction"}`, `{"claim": "Sys"}` and `{"claim": "SysAG", "kind": "temporal-satisfaction"}` settle, in order: `unsupported`; `invalid-request` `invalid_capability`/`unknown-claim` naming `Missing`; `invalid-request` `inapplicable-kind` with payload `request_index` 2, `capability` `composition`, `family` `temporal-trace`; `invalid-request` `inapplicable-kind` with `request_index` 3, `capability` `temporal-satisfaction`, `family` `protocol`; `invalid-request` `absent-kind`; `invalid-request` `inapplicable-kind` with `request_index` 5, `capability` `temporal-satisfaction` and `family` `protocol`; the document exits 20. | Test |
 | FR-1044-AC-4 | Over `test/system`: (a) `{"claim": "Sys", "kind": "composition", "premises": P}`, `P` AC-1's `request.premises` with the members of each object written in reverse order, writes AC-1's items, records and exit; the same with `SysAG` and `P` its derived slot list (the same two keys) writes AC-2's items, records and exit. (b) With `P` having the `Capped` slot removed, the two slots swapped, or the second slot's `role` relabelled `rely`, and the same three variants over `SysAG`, each followed by the item `{"claim": "Local"}`, the composition item settles `invalid-request` at stage `S4` with `invalid_runtime_input`/`invalid-value` at `/items/0/premises` (the swapped list at `/items/0/premises/0/key`, its first key carrying the other component's package), no premise item is written, `Local` is `proved`, and the document exits 20. (c) `"premises": {}`, `"premises": [1]` and `"premises": [{"role": "nope", "key": {}}]` each refuse the whole request at the request stage, `invalid-request`, exit 20, naming `/items/0/premises`, `/items/0/premises/0` and `/items/0/premises/0/role`, and write no item. (d) `{"claim": "Missing", "kind": "composition", "premises": []}` settles `unknown-claim` and `{"claim": "Local", "kind": "composition", "premises": []}` settles `inapplicable-kind`, each per item with no premise item. (e) A FR-571 `realizability` item carrying `premises` `{"role_knowledge": [], "environment": []}` is not refused for `premises` and settles as FR-571 gives it. (f) An `assumptions` member on a caller's `Sys` or `SysAG` item refuses the whole request at the request stage as an unknown member, exit 20, naming `/items/0/assumptions`, and writes no item. | Test |
-| FR-1044-AC-5 | `SysRely` (`interface`) selected as in AC-1 derives no assumption set: it writes `Bounded` at index 1 and `Capped` at index 2 each `proved` by EN-1, its `request` member's `assumptions` is `[[], []]`, no item is written for the `rely` slot, the composition is `unsupported` naming `composition`, exit 21. `SysAGRely` selected the same way writes `Bounded` at index 1 `proved`, and at index 2 `Capped`, whose assumption set is `Bounded`, with the `request` member of the clause as `test/part-b` declares it, empty `candidates` and no `backend`: a record `unsupported`, `settled_by` `disposition`, stage `S4`, diagnostic `unsupported_projection`/`unsupported-requested-capability` naming `temporal-satisfaction`, no engine run; the composition's `request.assumptions` is `[[], [0]]`, the composition is `unsupported` naming `composition`, and the document exits 21. | Test |
+| FR-1044-AC-5 | `SysRely` (`interface`) selected as in AC-1 derives no assumption set: it writes `Bounded` at index 1 and `Capped` at index 2 each `proved` by EN-1, its `request` member's `assumptions` is `[[], []]`, no item is written for the `rely` slot, the composition is `unsupported` naming `composition`, exit 21. `SysAGRely` selected the same way writes `Bounded` at index 1 and `Capped` at index 2, each run under the empty assumption set and `proved` by EN-1, no item for the `rely` slot, and the composition's `request.assumptions` `[[], [0]]`; the composition is `proved`, `backend` `fsl-composition`, certification `uncertified`, and its `discharge` names, for slot 1, `assumptions` `[0]` and `assumptions_used` `[]`, and for the `rely` slot 2 `by.slot` 0; the document exits 0. | Test (TC-3307) |
 | FR-1044-AC-6 | Over `test/system`, each of `SysCycle`, `SysCyclePR`, `SysCycleRT` and `SysCycleAG` writes one item and no premise item: no `request` member and no `candidates`, `claim_name` the declaration's name, a record `unsupported` with no proof `basis` member (FSpec FR-243's `unavailable` settlement basis is not a member of a terminal record), `settled_by` `disposition`, no `backend`, stage `S4`, diagnostic `unsupported_projection`/`unsupported-requested-capability` whose `detail` names kind `composition`, form `fixed-point` and `PB::Capped` and `PA::Bounded` in edge order; exit 21. This holds with no provider registered and with a provider fixture registered that answers `proved`: the provider fixture receives no request, no component item runs and no premise item is written, and the unit's other items settle unchanged. A cycle declaration with a `rely` of a component on itself still refuses `invalid_model_binding`/`malformed-declaration`, exit 20, distinct from this answer. | Test |
 | FR-1044-AC-7 | **Withdrawn (QSL-2739).** The criterion selected a lattice-declaring profile for a unit; FSpec FR-489 defines no way a profile declares the lattice, FSpec withdrew its matching criterion, and no source unit can select one. AC-6 holds for every cycle under all four rules; no replacement. | Withdrawn |
-| FR-1044-AC-8 | The items `Sys` twice (`kind` `composition`) write two composition items at indices 0 and 1 and the `Bounded` and `Capped` items once, at indices 2 and 3. With `SysAGRely` as a third entry, the compositions are at 0, 1 and 2, `Bounded` at 3 (shared, written once) and `Capped` at 4 `proved`, and at 5 a second `Capped`, from `SysAGRely`'s group, whose `request` member equals item 4's and whose record is `unsupported` as AC-5 states. | Test |
-| FR-1044-AC-9 | With `test/part-b`'s `Capped` replaced by `always holds(c.value <= 2)`, `Sys` writes `Capped` `refuted` with a counterexample ending in `value = 3` and `Bounded` `proved`, each keeping its own extent and certification, and the composition `unsupported` and not `refuted`; the document exits 21. | Test |
+| FR-1044-AC-8 | The items `Sys` twice (`kind` `composition`) write two composition items at indices 0 and 1 and the `Bounded` and `Capped` items once, at indices 2 and 3. With `SysAGRely` as a third entry, the compositions are at 0, 1 and 2 and `Bounded` and `Capped` at 3 and 4, shared by all three, with no further premise item: `SysAGRely`'s `Capped` slot (`assumptions` `[0]`) is filled by item 4 with `assumptions_used` `[]`, and `SysAGRely` settles `proved` as AC-5 states. | Test (TC-3307) |
+| FR-1044-AC-9 | With `test/part-b`'s `Capped` replaced by `always holds(c.value <= 2)`, `Sys` writes `Capped` `refuted` with a counterexample ending in `value = 3` and `Bounded` `proved`, each keeping its own extent and certification, and the composition `unsupported` and not `refuted`; the document exits 21. Over the same unit, `SysAG` settles `refuted` by the native backend with `Capped`'s counterexample as its `counterexample` entry, `replay` naming `Capped` with `reproduced` `true`, stage `S8`, no `mismatch` and a `discharge` member, because the counterexample is a reachable state of the shared subject with no closure stutter step; that document exits 10. | Test (TC-3307) |
 | FR-1044-AC-10 | Over `test/system-default`, a request with no `items` writes `Local` at index 0, `Sys` at 1, the subject's derived deadlock-freedom item at 2 (FR-620-AC-5), then the premise items `Bounded` at 3 and `Capped` at 4, and exits 21; over the unit's `package` handoff (FR-850) it writes the same items, records and exit code. | Test |
-| FR-1044-AC-11 | With the provider fixture registered, `Sys`, `SysAG` and `SysAGRely` each reach it as one `composition` item of family `protocol` through `Engine::external` with the derived `premises` and `assumptions` (`[[], []]`, `[[], []]` and `[[], [0]]`), no premise result and no component proof; the existing provider options, limits and negotiation are unchanged. Two composition items equal except in a valid `assumptions` are different requests (FSpec FR-331-AC-64). A public source item carrying `assumptions` is refused as in AC-4(f). | Test |
-| FR-1044-AC-12 | With the provider fixture answering `proved` for `SysAG`, when `Bounded` and `Capped` are held and `proved` the composition is `proved`, certified as the provider's origin gives (`trusted` plugin, `uncertified` linked); with AC-9's refuted `Capped` it settles `inconclusive`, cause `provider-answer-unconfirmed` with `premise` 1, no certification, and not `replay-refused` or `premise-unproved`. In AC-8's request (`Sys` twice and `SysAGRely`), the fixture answering `proved` for each composition leaves the two `Sys` compositions `proved`, and settles `SysAGRely` `inconclusive` `provider-answer-unconfirmed` with `premise` 1: its `Capped` item (index 5) has a `request` member equal to item 4's `proved` one, but a different typed context, and is `unsupported`. At the guard seam, an answer over a request that holds no component item, and over a held item with the same clause node and other identity members or another assumption array, settles `provider-answer-unconfirmed` naming the first entry; a `proved` answer for a composition with no `component-guarantee` entry stands. | Test |
+| FR-1044-AC-11 | With the provider fixture registered, `Sys` and `SysRely` each reach it as one `composition` item of family `protocol` through `Engine::external` with the derived `premises` and `assumptions` (`[[], []]` each), no premise result and no component proof; the existing provider options, limits and negotiation are unchanged. `SysAG` and `SysAGRely` never reach it: the fixture receives no request for them, and they settle by the native backend as AC-2 and AC-5 state. Their `request` members, equal except that `SysAGRely`'s `assumptions` is `[[], [0]]`, are different requests (FSpec FR-331-AC-64). A public source item carrying `assumptions` is refused as in AC-4(f). | Test (TC-3307) |
+| FR-1044-AC-12 | With the provider fixture answering `proved` for `Sys`, when `Bounded` and `Capped` are held and `proved` the composition is `proved`, certified as the provider's origin gives (`trusted` plugin, `uncertified` linked); with AC-9's refuted `Capped` it settles `inconclusive`, cause `provider-answer-unconfirmed` with `premise` 1, no certification, and not `replay-refused` or `premise-unproved`. At the guard seam, an answer over a request that holds no component item, and over a held item with the same clause node and other identity members or another assumption array, settles `provider-answer-unconfirmed` naming the first entry; a `proved` answer for a composition with no `component-guarantee` entry stands. | Test (TC-3307) |
 | FR-1044-AC-13 | A linked provider and a plugin provider fixture each answering `inconclusive` with cause `provider-answer-unconfirmed` for a composition item, and for an item of another kind, are refused `invalid_result`/`unknown-cause` at `/cause/type`, as is a cause `premise-unproved` or `transfer-not-preserving`; the settled item is the refusal and never the supplied cause. | Test |
-| FR-1044-AC-14 | With the provider fixture answering `refuted` with an `interface-mismatch` witness for `SysAbsent` that names component `PA`, `PA::Bounded`'s clause node as `interface`, `premise` the `premises` index of the `rely` entry (1) and `reason` `absent`, the composition settles `refuted` with no proof `basis` member, with the witness as its `counterexample` entry, no `replay` member, no certification, no conclusion, category `violation` and exit 10, and its premise items keep their own records in slot order. A linked witness is the closed `InterfaceMismatch` type, so a malformed one is unconstructible and has no FSL reader refusal; a plugin witness with a member missing, an extra member or a `reason` other than `absent` or `weaker` is the producer's FSpec FR-331 schema obligation, refused by the existing plugin-result readers. A `refuted` composition answer carrying an assignment counterexample settles `inconclusive` `replay-refused` `unknown_required_feature`. At the recomputation seam, with a `weaker` mismatch at slot 3 and an `absent` one at slot 4, the slot-4 witness is accepted, and a well-formed slot-3 `weaker` witness is refused `invalid_result`/`invalid-value` at `/counterexample`; the complete slot list stays in slot order. A well-formed witness changed in `component`, `interface`, `premise` or `reason`, and one answered for `Sys` (no mismatch in its declaration), are each refused the same way. With the provider fixture answering `proved` for `Sys` over AC-9's refuted `Capped` (a declared interface that is present and not weaker, whose premise did not prove), the composition is `provider-answer-unconfirmed` and never `refuted`; with no provider registered `SysAbsent` is `unsupported` naming `composition`. | Test |
+| FR-1044-AC-14 | With the provider fixture answering `refuted` with an `interface-mismatch` witness for `SysAbsentIf` that names component `PA`, `PA::Bounded`'s clause node as `interface`, `premise` the `premises` index of the `rely` entry (1) and `reason` `absent`, the composition settles `refuted` with no proof `basis` member, with the witness as its `counterexample` entry, no `replay` member, no certification, no conclusion, category `violation` and exit 10, and its premise items keep their own records in slot order. A linked witness is the closed `InterfaceMismatch` type, so a malformed one is unconstructible and has no FSL reader refusal; a plugin witness with a member missing, an extra member or a `reason` other than `absent` or `weaker` is the producer's FSpec FR-331 schema obligation, refused by the existing plugin-result readers. A `refuted` composition answer carrying an assignment counterexample settles `inconclusive` `replay-refused` `unknown_required_feature`. At the recomputation seam, with a `weaker` mismatch at slot 3 and an `absent` one at slot 4, the slot-4 witness is accepted, and a well-formed slot-3 `weaker` witness is refused `invalid_result`/`invalid-value` at `/counterexample`; the complete slot list stays in slot order. A well-formed witness changed in `component`, `interface`, `premise` or `reason`, and one answered for `Sys` (no mismatch in its declaration), are each refused the same way. With the provider fixture answering `proved` for `Sys` over AC-9's refuted `Capped` (a declared interface that is present and not weaker, whose premise did not prove), the composition is `provider-answer-unconfirmed` and never `refuted`; with no provider registered `SysAbsentIf` is `unsupported` naming `composition`. `SysAbsent` (`assume-guarantee`), with or without the provider fixture, is settled by the native backend `refuted` with the same `absent` witness built at stage `S7`, and the fixture receives no request for it. | Test (TC-3307) |
 | FR-1044-AC-15 | Over `test/system`, a `premises` restated as AC-1 writes it resolves each `component-guarantee` key in the graph of its slot's component package (FSpec FR-322 "Scope"). The key's `assumptions` member, a slot-key member beside `component_package` and never a member of `temporal.subject` (FSpec FR-492 "Request", FSpec FR-492-AC-18, FSpec FR-331), is the strictly ascending peer `component-guarantee` slot indices derived from that declaration (FR-530-AC-10, FSpec FR-491 "Assumption binding"), empty where it assumes none, on both writing and reading; indices are not node identities or semantic-graph indices. A restatement with a non-integer, negative, duplicate, reordered, out-of-range or different-owner slot, or with `assumptions`, `component_package` or any other unknown member under `temporal.subject`, is refused and writes no premise item. With the first slot's `claim` node index segment replaced by `{"node": 100000}` the item settles `invalid-request` with `malformed_wire`, no `cause` member, at `/items/0/premises/0/key/claim/node/path/<s>/node`; with that key's subject identity naming another package, with or without an index segment, it settles `invalid_runtime_input`/`invalid-value` at `/items/0/premises/0/key`, before any range check; with a component package that has no graph the item reports the typed cause (the emit limit as the limit cause) and not `invalid-value`. FSpec FR-322-AC-520's `NI-25`, `NI-26`, `NI-27` and `NI-28` vectors over `positive-dependency-call.json` and `positive-dependency-library.json` hold for the resolution FSL uses on both the writing and the reading side; `NI-29` is the contract-ir package reader's. | Test (TC-3155) |
 | FR-1044-AC-16 | For an analyze request over the `package` route that selects a component composition, each root and premise-component owning type environment is built through the package's existing world path. Every semantic-value before-work request made while constructing each of those worlds charges its actual requested units to the same invocation `NativeJoinBudget` before work, including native work already spent reading composition facts. With enough work the request proceeds; a zero allowance refuses before the first world operation, and a limit reached after earlier admitted world/composition work refuses at the first unpaid operation as `stage_limit_exceeded`/`work-budget-exceeded` (`i2.work_units`, exit 22) with no item and preserved consumed/attempted counts. Later reads that rebuild an owning world, such as terminal declarations and protocol slot reads, are outside this charge. Source-route composition behavior and package requests without a composition are unchanged. | Test (TC-3220) |
+| FR-1044-AC-17 | Over `test/system`, `SysAGSubj` settles `unsupported` by disposition at stage `S4`, no `backend`, diagnostic `unsupported_projection`/`unsupported-requested-capability` whose `detail` names kind `composition`, form `assume-guarantee`, the edge `PB::Capped` to `PA::Bounded` and `reason` `subject`, and writes no premise item for it, although both components select `test/counter` and their native subject keys (`initial_states`, `proof_bounds`, `universes`) are equal; `SysAGWindow` settles the same way with `reason` `item-kind` naming `PB::Capped`; exit 21. | Test (TC-3307) |
+| FR-1044-AC-18 | The `proved` `SysAGRely` item of AC-5 carries a `discharge` member with `rule` `assume-guarantee`, `run.digest` equal to `sha256:` plus the 64 lowercase hexadecimal digits of the SHA-256 digest of the analyze request's canonical RFC 8785 bytes, `order` `[0, 1]`, `fairness` `[]`, `environment` `[]`, per component entry `assumptions`, `assumptions_used`, `premise` (the premise item's `request_index` in this document and its typed slot key), `documents` (the digests of `start`'s and the Counter universe's bytes) and `certificate` (the digest of the EN-1 certificate bytes, or `null` when the premise item carries none); its `record` member carries no discharge record. With the certified-proof requirement (FR-1052) the same item settles `inconclusive`, `proof-not-certified{certification: uncertified}`. | Test (TC-3307) |
+| FR-1044-AC-19 | For each of `SysAG`, `SysAGRely`, `SysAbsent` and AC-9's `SysAG`, the native composition item's label, basis, cause, mismatch or counterexample, and discharge record (other than `run`) equal those FR-530's planner gives the FSpec FR-492 request holding the same premise records, documents and declaration. | Test (TC-3307) |
+| FR-1044-AC-20 | `SysCycleAGP` settles as AC-6 states for `SysCycleAG`, with the profile selected and held: no premise item, no provider request and `unsupported`, form `fixed-point`, both guarantees in edge order; exit 21. | Test (TC-3307) |
 
 ## Dependencies
 
@@ -443,12 +561,14 @@ verdict the criterion names.
   `inapplicable-kind` rule; its rows for a composition are added with this
   requirement); FR-630 (the precedent for selecting a declaration by name);
   FR-850 (the package route); FR-281 and FR-285 (negotiation and exit codes).
-- FR-635 (the registered external provider route the composition item reaches); FR-290 (non-replayable items, for an assignment counterexample).
+- FR-635 (the registered external provider route a routed composition item reaches); FR-1051 (no checker re-derives a composition's discharge record, so it stays `uncertified`); FR-1052 (the certified-proof requirement); FR-621 (the item's `discharge` member); FR-290 (non-replayable items, for an assignment counterexample).
 - FSpec FR-348 (the routed composition obligation and its interface-mismatch
   refutation), FSpec FR-491 (the declaration, derived item, slots, assumption
   binding and cycles), FSpec FR-492 (the slot key and the reason-major
-  interface-mismatch order; its planner settlement is FR-530's, not reached
-  here), FSpec FR-489 (the premise rule and the cycle answer), FSpec FR-290 (the
+  interface-mismatch order, the `discharge` record shape; its planner settlement
+  is FR-530's), FSpec FR-176 (rule AG-1, its scope, shared subject, weakening,
+  fairness and real-counterexample test, and cycles on the analyze route),
+  FSpec FR-489 (the premise rule, the settlement table and the cycle answer), FSpec FR-290 (the
   family) and FSpec FR-331 (the `composition` item with `premises` and
   `assumptions`, the `interface-mismatch` counterexample and the
   `provider-answer-unconfirmed` core-guard cause).

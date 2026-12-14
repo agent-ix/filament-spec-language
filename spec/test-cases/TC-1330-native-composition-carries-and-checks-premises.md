@@ -16,7 +16,8 @@ its settlement from FSpec FR-492's request over real native `Producer` and
 
 ## Test Procedure
 
-Compile `Producer` and `Consumer` (FSpec TC-983) as real native packages, and
+Compile `Producer` and `Consumer` (FSpec TC-983) as real native packages that
+select one shared model package and add no operation contract, and
 the composing unit of FSpec TC-985 case 1 importing them. Produce each
 component guarantee's result by running its own item (the in-process model
 checker where it routes, a plugin result entry where the case says so), and
@@ -37,8 +38,9 @@ build the settlement request from those results. Then:
 6. Add a discharge record naming no pool entry, one whose pool entry is over
    another subject, and one naming an `inconclusive` result (FR-530-AC-7).
 7. Add a forged slot, then a premise result for another slot's identity
-   (FR-530-AC-8), then one for the same guarantee under other assumptions or
-   none (FR-530-AC-10).
+   (FR-530-AC-8), then a `proved` result for the same guarantee made under no
+   assumptions for a slot keyed with one, and one whose `assumptions_used`
+   names a peer outside the key (FR-530-AC-10).
 8. Declare a `rely` on a peer clause no `guarantee` covers; a peer guarantee
    conditional on a fairness constraint nothing supplied implies; a `weaker` at
    slot 3 with an `absent` at slot 4; two `absent` slots; and, with the
@@ -66,7 +68,8 @@ build the settlement request from those results. Then:
     (FR-530-AC-11, FR-530-AC-12).
 11. Make a cyclic group stabilize at a proper subset with only valid
     nonterminal results. Then provide a terminal round with multiple valid
-    refutations and an `unsupported` result, verifying the lowest refuted
+    refutations whose counterexamples are real (reachable safety violations
+    on the shared subject) and an `unsupported` result, verifying the lowest refuted
     slot wins and carries its exact counterexample; provide another round with
     `proved`, `incomplete`/cancelled and `unsupported`, verifying the first
     typed non-refutation result by slot wins. Make an acyclic singleton before
@@ -96,7 +99,10 @@ the tests `#[trace("TC-1330", "<AC id>")]` and `#[trace("FSpec-TC-983")]` or
 5. FSpec TC-983 case 5's five distinct outcomes.
 6. The first two refused `invalid_runtime_input`/`invalid-value` at the
    record; the third discharges nothing.
-7. Each refused `invalid_runtime_input`/`invalid-value`.
+7. The forged slot and the other slot's result refused
+   `invalid_runtime_input`/`invalid-value`; the unassumed `proved` result
+   fills the slot with used set `[]`; the outside peer refused at
+   `assumptions_used`.
 8. `refuted`, `decisive-counterexample`, `mismatch` naming the peer, the clause,
    the slot and `absent`/`weaker`, with the complete slot list when the work
    limit suffices and `incomplete` naming `max_work` when it does not; the slot 4
