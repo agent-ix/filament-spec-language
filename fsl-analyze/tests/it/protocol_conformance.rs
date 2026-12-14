@@ -611,7 +611,7 @@ fn a_receive_with_no_send_is_declined_with_its_rows_kept() {
 fn assert_no_authority(item: &Value, identity: &Value) {
     assert_eq!(&item["recording"], identity, "{item}");
     for member in ["counterexample", "global", "instance_recovery"] {
-        assert!(item[member].is_null(), "declined item has no {member}: {item}");
+        assert!(item.get(member).is_none(), "declined item omits {member}: {item}");
     }
 }
 
