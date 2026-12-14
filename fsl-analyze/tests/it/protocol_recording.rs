@@ -1744,6 +1744,7 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
                         occurrence,
                         business_effect_keys,
                         value,
+                        ..
                     } => Some((registration, occurrence, business_effect_keys, value)),
                     _ => None,
                 })
