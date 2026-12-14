@@ -525,6 +525,82 @@ fn a_finite_replay_of_a_recorded_trace_settles_as_the_source_route() {
     assert!(item["record"].get("obligations").is_none(), "{item}");
 }
 
+#[trace("FR-941-AC-9")]
+#[test]
+fn finite_replay_stops_at_each_producer_boundary_with_the_callers_cause() {
+    use crate::analyze_cli_support::Fr290;
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_engine_protocol::protocol_analysis::finite_replay::cancellation_probe::{
+        observe,
+        Event::{Admitted, PackageInstances, PackageReplay, SourceInstances, SourceReplay},
+    };
+
+    let ws = Workspace::new("finite-replay-cancellation");
+    let source = litmus_request(
+        &ws,
+        &order_protocol(true),
+        json!({"items": [{"claim": "Flow", "kind": "finite-replay",
+            "trace": {"authority": "test", "identity": "empty"}}]}),
+    );
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
+    ws.write(
+        "trace.json",
+        trace_document("empty", &[]).to_string().as_bytes(),
+    );
+    request["request"]["documents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"file": "trace.json"}));
+    ws.write("analyze.json", request.to_string().as_bytes());
+    let (members, _) = package_selection(&ws, &request["request"]);
+    let package = ws.write(
+        "analyze-package.json",
+        json!({"format":"native-analyze/1", "request":members})
+            .to_string()
+            .as_bytes(),
+    );
+    for (path, instances, replay) in [
+        (&source, SourceInstances, SourceReplay),
+        (&package, PackageInstances, PackageReplay),
+    ] {
+        let control = analyze(path);
+        assert_eq!(label(&control.item(0)), "proved", "{}", control.document());
+        for (target, expected) in [
+            (instances, vec![instances]),
+            (replay, vec![instances, Admitted, replay]),
+        ] {
+            for (cause, wire) in [
+                (CancelCause::Requested, "requested"),
+                (CancelCause::Deadline, "deadline"),
+            ] {
+                let caller = Cancel::new();
+                let (result, events) = observe(target, &caller, cause, || {
+                    fsl_command::command::analyze_with_providers(
+                        path,
+                        &Fr290,
+                        Vec::new(),
+                        &fsl_analyze::provider::ProviderOptions::default(),
+                        &caller,
+                    )
+                });
+                // The analyzer can also observe cancellation after work returns.
+                // Prove the producer stopped before admitting the next model.
+                assert_eq!(events, expected, "{target:?} {cause:?}");
+                assert_eq!(caller.cause(), Some(cause));
+                let run = Run::from_analyze_result(result);
+                assert_eq!(run.exit, 22, "{}", run.document());
+                let item = run.item(0);
+                assert_eq!(label(&item), "incomplete", "{item}");
+                assert_eq!(
+                    item["record"]["cause"],
+                    json!({"kind": "cancelled", "source": wire}),
+                    "{item}"
+                );
+            }
+        }
+    }
+}
+
 #[trace("FR-941-AC-8", "FSpec-FR-520-AC-20", "FR-850-AC-2")]
 #[test]
 fn bare_finite_replay_dispositions_preserve_trace_settlement() {

@@ -40,6 +40,77 @@ use serde_json::Value;
 
 use fsl_replay_base::shared_wire::{protocol_send_record_wire, protocol_transition_wire};
 
+/// Test-only synchronization with the caller's actual cancellation handle.
+#[cfg(feature = "test-support")]
+pub mod cancellation_probe {
+    use filament_exact::{Cancel, CancelCause};
+    use std::cell::RefCell;
+
+    /// Producer events in execution order.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum Event {
+        /// Source binding enumeration begins.
+        SourceInstances,
+        /// Source replay of a selected instance begins.
+        SourceReplay,
+        /// Package binding enumeration begins.
+        PackageInstances,
+        /// Package replay of a selected instance begins.
+        PackageReplay,
+        /// Model admission succeeded at the preceding boundary.
+        Admitted,
+    }
+
+    struct Probe {
+        target: Event,
+        caller: Cancel,
+        cause: CancelCause,
+        events: Vec<Event>,
+    }
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Probe>> = const { RefCell::new(None) };
+    }
+
+    /// Trip the caller at the selected entry and return the producer's path.
+    pub fn observe<T>(
+        target: Event,
+        caller: &Cancel,
+        cause: CancelCause,
+        run: impl FnOnce() -> T,
+    ) -> (T, Vec<Event>) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                ACTIVE.set(None);
+            }
+        }
+        ACTIVE.set(Some(Probe {
+            target,
+            caller: caller.clone(),
+            cause,
+            events: Vec::new(),
+        }));
+        let _reset = Reset;
+        let result = run();
+        (result, ACTIVE.take().expect("active probe").events)
+    }
+
+    pub(super) fn visit(event: Event) {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(probe) = active {
+                probe.events.push(event);
+                if event == probe.target {
+                    probe.caller.cancel(probe.cause);
+                }
+            }
+        });
+    }
+}
+
+#[cfg(feature = "test-support")]
+use cancellation_probe::{visit, Event};
+
 /// The engine-owned subset of caller limits consumed while replaying a
 /// supplied protocol trace. Callers select these fields before invoking the
 /// engine.
@@ -776,6 +847,8 @@ impl<'a> ReplaySubject<'a, '_> {
     /// The instances the protocol's `over` input can be bound to.
     #[implements("FR-125-AC-13")]
     pub fn instances<S>(&self) -> Result<Vec<ModelInstance>, ReplayFault<S>> {
+        #[cfg(feature = "test-support")]
+        visit(Event::SourceInstances);
         let input = self
             .protocol
             .slots()
@@ -786,6 +859,8 @@ impl<'a> ReplaySubject<'a, '_> {
             .ok_or(ReplayFault::Broken)?;
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+        #[cfg(feature = "test-support")]
+        visit(Event::Admitted);
         // FR-125 "Instancing": an empty claim lists no instance, which the
         // replay reports as no initial state.
         model
@@ -821,9 +896,13 @@ impl<'a> ReplaySubject<'a, '_> {
         instance: ModelInstance,
         trace: &SuppliedTrace,
     ) -> Result<ReplayVerdict, ReplayFault<A::SettlementError>> {
+        #[cfg(feature = "test-support")]
+        visit(Event::SourceReplay);
         let subject = self.subject::<A::SettlementError>(instance.clone())?;
         let model = ModelSystem::new(self.simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+        #[cfg(feature = "test-support")]
+        visit(Event::Admitted);
         let built = |_refusal: ProtocolRefusal| ReplayFault::Protocol;
         let live = live_instance_bound(None);
         let required = self
@@ -1609,6 +1688,8 @@ pub fn package_replay_trace<'a, A: FiniteReplayMaterializer>(
         fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'s>,
     >,
 ) -> Result<FiniteReplayReport<A::Record>, ReplayFault<A::SettlementError>> {
+    #[cfg(feature = "test-support")]
+    visit(Event::PackageInstances);
     let input = run.package.input();
     let binding = &run.binding;
     let limits = &run.limits;
@@ -1637,6 +1718,8 @@ pub fn package_replay_trace<'a, A: FiniteReplayMaterializer>(
     };
     let model = ModelSystem::new(simulation())
         .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+    #[cfg(feature = "test-support")]
+    visit(Event::Admitted);
     let instances = model
         .claim_bindings(&program.over_type)
         .map_err(ReplayFault::instancing)?
@@ -1668,6 +1751,8 @@ pub fn package_replay_trace<'a, A: FiniteReplayMaterializer>(
         .collect::<Vec<_>>();
     let mut furthest = None;
     for instance in instances {
+        #[cfg(feature = "test-support")]
+        visit(Event::PackageReplay);
         let subject = ProtocolSubject {
             model: ModelSubject {
                 simulation: simulation(),
@@ -1681,6 +1766,8 @@ pub fn package_replay_trace<'a, A: FiniteReplayMaterializer>(
         };
         let model = ModelSystem::new(simulation())
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+        #[cfg(feature = "test-support")]
+        visit(Event::Admitted);
         let formula = Formula {
             required: &required,
             instance: &instance,

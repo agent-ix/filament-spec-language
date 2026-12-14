@@ -7,20 +7,25 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
+use filament_exact::{Charge, ChargePoint, Integer, LimitKind};
 use filament_exact::{IntegerInterval, ObjectId, ObjectReference, ScalarLimits, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::selection::DefinitionRef;
+use fsl_eval::automaton::PolicyStateError;
 use fsl_eval::simulation::model::{
     explore_model, sample_model, ClauseOutcome, ExpansionLimits, ModelBoundaryKind, ModelFinding,
     ModelSampleError, ModelSimulationRequest, ModelSystem, PopulationUniverse, StepEffect,
     UndecidedSuccessor, Unsteppable,
 };
+use fsl_eval::simulation::model::{plan_ledger::PlanLedger, FiniteReplayAdmissionError};
 use fsl_eval::simulation::{
     replay_with, sample_probabilistic, Exploration, ExplorationLimits, NotSimulated, Outcome,
     ReplayError, ReplayWithError, SampleStop, StopReason, TransitionSystem,
 };
+use fsl_foundation::budget::Budget;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::intake_limits::IntakeLimits;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -1211,6 +1216,149 @@ fn refusal_of(failure: Option<AdmissionFailure>) -> (Code, &'static str) {
         ),
         other => panic!("expected a refusal, got {other:?}"),
     }
+}
+
+fn finite_item(work_units: u64) -> (Budget, PlanLedger) {
+    let item = Budget::from_settings(
+        &IntakeLimits::default(),
+        ScalarLimits {
+            work_units,
+            ..UNLIMITED
+        },
+        &Cancel::new(),
+    );
+    let ledger = PlanLedger::for_finite_replay(&item);
+    (item, ledger)
+}
+
+fn admit_replay<'a>(
+    request: &ModelSimulationRequest<'a>,
+    ledger: &PlanLedger,
+) -> Result<ModelSystem<'a>, FiniteReplayAdmissionError> {
+    ModelSystem::for_finite_replay(
+        request.input.clone(),
+        request.packages,
+        request.snapshots,
+        &request.initial,
+        &request.universes,
+        request.limits,
+        ledger,
+    )
+}
+
+fn assert_work_denial(error: PolicyStateError, item: &Budget, bound: u64) {
+    let PolicyStateError::Accounting(stop) = error else {
+        panic!("expected scalar denial, got {error:?}")
+    };
+    assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
+    assert_eq!(stop.charge_point, ChargePoint::ModelCandidate);
+    assert_eq!((stop.limit, stop.consumed), (bound, bound));
+    assert_eq!(stop.next_charge, Integer::from(1_u64));
+    assert_eq!(item.work_scope().consumed_work(), bound);
+}
+
+/// Only c1 is held initially. Checking the other two keys still requires
+/// visiting their population and probing the same initial state for each.
+#[trace("FR-125-AC-8", "FR-255-AC-69")]
+#[test]
+fn claim_bindings_charge_universe_enumeration() {
+    let mut world = world(vec![increment()], "");
+    let start = world.start("start", &[Obj("c1", 0, 0, None)]);
+    let request = request(
+        &world,
+        vec![start],
+        universe(&["c1", "c2", "c3"]),
+        UNLIMITED,
+        1_000_000,
+    );
+    let system = ModelSystem::new(request.clone()).expect("admitted model");
+    let parameter = filament_exact::ValueType::Reference(
+        system.type_identity(&counter()).expect("checked Counter"),
+    );
+    // One population fits. Inspecting its first member needs the second unit.
+    let (item, ledger) = finite_item(1);
+    let stop = system
+        .instances_with_meter(&parameter, &mut ledger.meter())
+        .unwrap_err();
+    assert_work_denial(stop, &item, 1);
+
+    let (item, ledger) = finite_item(1_000_000);
+    let model = admit_replay(&request, &ledger).expect("funded admission");
+    let prefix = item.work_scope().consumed_work();
+    assert!(prefix > 0);
+    let bindings = model
+        .instances_with_meter(&parameter, &mut model.evaluation_meter())
+        .unwrap();
+    assert!(item.work_scope().consumed_work() > prefix);
+    assert_eq!(
+        bindings.as_slice(),
+        &[fsl_eval::model_subject::ModelInstance {
+            population: counters(),
+            key: "c1".to_owned(),
+        }]
+    );
+    let prefix = item.work_scope().consumed_work();
+    model
+        .fresh_meter()
+        .charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(1_u64)))
+        .unwrap();
+    assert_eq!(item.work_scope().consumed_work(), prefix + 1);
+    let copy = model.finite_replay_simulation().unwrap();
+    assert_eq!(copy.universes[0].keys, request.universes[0].keys);
+    assert_eq!(item.work_scope().consumed_work(), prefix + 1 + 5);
+}
+
+/// A single complete snapshot supplies both the initial state and the universe.
+/// One population and the first two keys fit. The third key needs unit four.
+#[trace("FR-255-AC-68")]
+#[test]
+fn finite_replay_universe_admission_stops_before_the_third_key() {
+    let mut world = world(vec![increment()], "");
+    let keys: Vec<_> = (1..=1500).map(|n| format!("c{n:04}")).collect();
+    let objects: Vec<_> = keys.iter().map(|key| Obj(key, 0, 0, None)).collect();
+    let start = world.start("start", &objects);
+    let bytes = world.snapshots[&start].len();
+    let simulation = request(
+        &world,
+        vec![start],
+        vec![PopulationUniverse {
+            population: counters(),
+            keys: keys.clone(),
+        }],
+        ScalarLimits {
+            work_units: 3,
+            ..UNLIMITED
+        },
+        1_000_000,
+    );
+    let limits = simulation.limits.observation;
+    assert!(bytes as u64 <= limits.document_bytes);
+    assert!(keys.len() as u64 <= limits.objects_per_document);
+    assert!(3 * keys.len() as u64 <= limits.values_per_document);
+    for prefix in [0_u64, 1] {
+        let (item, ledger) = finite_item(3 + prefix);
+        if prefix != 0 {
+            ledger
+                .meter()
+                .charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(prefix)))
+                .unwrap();
+        }
+        let Some(FiniteReplayAdmissionError::Setup(stop)) =
+            admit_replay(&simulation, &ledger).err()
+        else {
+            panic!("expected setup to stop before copying key three");
+        };
+        assert_work_denial(stop, &item, 3 + prefix);
+    }
+    // Two input copies (population, keys and initial reference), one
+    // population match, key validation, document, two population visits,
+    // and one visit per object before its linear membership search.
+    let n = 1500_u64;
+    let work = 2 * (1 + n + 1) + 1 + n + 1 + 2 + n + n * (n + 1) / 2;
+    let (item, ledger) = finite_item(work);
+    let admitted = admit_replay(&simulation, &ledger).expect("exactly funded");
+    assert!(admitted.has_initial_state());
+    assert_eq!(item.work_scope().consumed_work(), work);
 }
 
 /// FR-120-AC-7 (TC-472): the checks `ModelSystem::new` makes, in order.

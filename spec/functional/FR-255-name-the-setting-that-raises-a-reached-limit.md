@@ -913,6 +913,15 @@ these names through the same operand grammar as the stage settings
     stage limits and SHALL refuse a `clocks` override and an `output`
     override.
 
+17. **Finite replay setup.** Source and admitted-package finite replay
+    (FR-941) SHALL use the caller's one item meter for model admission and
+    claim binding, including admission for each instance. Each stage SHALL
+    retain the work already charged. Admission SHALL charge one
+    `accounting.work_units` unit per universe and one per key before
+    copying it. Binding SHALL charge one unit per population visited and
+    one per member type inspected for overlap. It SHALL also charge
+    membership comparisons before performing them.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -984,6 +993,8 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-65 | Setting a `model_check.*` value changes none of the four `zone_check` limits the zone search receives. | Test |
 | FR-255-AC-66 | For each native operation above, the system enforces the route's measured work and storage boundaries through its `NativeJoinBudget` alone, with no corresponding charge or size admission in the shared item `Budget`. | Test |
 | FR-255-AC-67 | When a package recording's original result is read back one unit below its measured storage need, the system reports the denial with `i2.native_join_storage`, its configured bound and a positive consumed storage count from that read-back's `NativeJoinBudget`. | Test |
+| FR-255-AC-68 | With one universe of at least three keys and `accounting.work_units=3`, finite replay model admission charges the universe and the first two keys. It refuses the third key before copying it, naming `accounting.work_units`, bound 3 and attempted count 4. | Test |
+| FR-255-AC-69 | Given an admitted model with a population whose first member type must be checked for overlap, finite replay claim binding under `accounting.work_units=1` charges the population visit and refuses the first member inspection, naming `accounting.work_units`, bound 1 and attempted count 2. | Test |
 
 ## Status
 
