@@ -446,9 +446,14 @@ pub(crate) fn package_model_input<'p>(
         PendingPackageForm::Operations(original) => match &original.errors()[0].cause {
             fsl_semantics::check::AssemblyCause::TypeLimit(limit)
             | fsl_semantics::check::AssemblyCause::IdentityLimit(limit) => {
-                ReplayRefusal::Recompile {
-                    refusal: Box::new(crate::spine::CompileRefusal::Limit(limit.clone())),
-                    pointer: None,
+                // Native type admission reports cancellation as a type limit;
+                // only an observed poll of this original handle distinguishes it.
+                match cancel.tripped() {
+                    Some(cause) => ReplayRefusal::Cancelled(cause),
+                    None => ReplayRefusal::Recompile {
+                        refusal: Box::new(crate::spine::CompileRefusal::Limit(limit.clone())),
+                        pointer: None,
+                    },
                 }
             }
             _ => fault("package-route-input"),

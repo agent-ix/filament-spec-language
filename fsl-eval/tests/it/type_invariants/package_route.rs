@@ -548,7 +548,7 @@ fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
         match build(&mut original, &cancelled) {
             Err(PendingPackageForm::Operations(error)) => assert_eq!(
                 error.errors()[0].cause.catalog_code().code(),
-                fsl_foundation::diagnostic::Code::Cancelled.as_str(),
+                fsl_foundation::diagnostic::Code::StageLimitExceeded.as_str(),
             ),
             other => panic!("the original cancellation stops the type declaration: {other:?}"),
         }
