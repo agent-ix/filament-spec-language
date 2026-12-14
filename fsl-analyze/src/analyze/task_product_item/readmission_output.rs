@@ -34,6 +34,7 @@ impl IntegerDecimalBudget for DecimalAdmission<'_> {
 }
 
 #[implements("FR-237-AC-16")]
+#[implements("FSpec-FR-272-AC-16", "FSpec-FR-272-AC-19")]
 pub(in super::super) fn readmission_diagnostic(
     stop: &Incomplete,
     owner: &mut OutputAdmission,

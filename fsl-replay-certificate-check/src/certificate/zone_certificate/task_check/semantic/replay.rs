@@ -293,6 +293,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         })
     }
 
+    #[implements("FR-237-AC-16")]
     fn message(&self, parts: &[&str]) -> Check<String, R::Stop> {
         let mut text = String::new();
         for part in parts {
@@ -339,6 +340,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))
     }
 
+    #[implements("FR-237-AC-16")]
     fn static_identity(
         &self,
         step: usize,
