@@ -167,16 +167,18 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         ModelSimulationRequest {
             input,
             packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots,
             initial: vec![initial],
             universes,
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 10000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 10000,
+                },
+                meter: crate::spine::default_accounting(1_000_000),
+                emit: EmitLimits::new(16_777_216),
             },
-            meter: crate::spine::default_accounting(1_000_000),
-            emit: EmitLimits::new(16_777_216),
         }
     }
     let system = ModelSystem::new(request(
@@ -783,7 +785,8 @@ fn every_reference_purpose_preserves_the_effective_declaration_and_exact_identit
                 }
             }
         }
-        let crate::reference_codec::ReferenceRuntime::Call(objects) = codec.fixture_runtime() else {
+        let crate::reference_codec::ReferenceRuntime::Call(objects) = codec.fixture_runtime()
+        else {
             panic!("genuine checked-call environment");
         };
         let mut wire = native;
@@ -1064,16 +1067,18 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         ModelSimulationRequest {
             input,
             packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots,
             initial,
             universes,
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 10000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 10000,
+                },
+                meter: crate::spine::default_accounting(1_000_000),
+                emit: EmitLimits::new(16_777_216),
             },
-            meter: crate::spine::default_accounting(1_000_000),
-            emit: EmitLimits::new(16_777_216),
         }
     }
     let system = ModelSystem::new(request(

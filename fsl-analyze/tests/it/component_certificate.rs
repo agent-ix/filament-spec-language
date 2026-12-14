@@ -741,7 +741,7 @@ fn unit_check(
 ) -> TemporalCertificateCheck {
     let (letters, _) = fixture.letters(0, atoms);
     let mut subject = fixture.subject();
-    subject.simulation.meter = meter;
+    subject.simulation.limits.meter = meter;
     check(
         &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
             fsl_analyze::analyze::checked_model_subject,

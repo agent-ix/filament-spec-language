@@ -146,21 +146,23 @@ fn simulation(fixture: &Fixture) -> (ModelSimulationRequest<'_>, ModelInstance) 
         node: tc1070::model::id("nodes"),
     };
     let request = ModelSimulationRequest {
-        emit: fsl_package_base::EmitLimits::fixture(),
         input: fsl_eval::simulation::model::ModelCheckInput::source(&fixture.package),
         packages: &fixture.packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &fixture.snapshots,
         initial: vec![fixture.initial.clone()],
         universes: vec![PopulationUniverse {
             population: population.clone(),
             keys: vec!["node-1".to_owned()],
         }],
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 100_000,
+            },
+            meter: METER,
+            emit: fsl_package_base::EmitLimits::fixture(),
         },
-        meter: METER,
     };
     let over = ModelInstance {
         population,

@@ -507,31 +507,31 @@ impl CommandLimits {
     #[implements("FR-281-AC-26")]
     pub(super) fn apply_to_analyze(&self, limits: &mut AnalyzeLimits) {
         let mut caller = CallerLimits {
-            accounting: AccountingLimits(limits.accounting),
-            observation: limits.observation,
+            accounting: AccountingLimits(limits.subject.meter),
+            observation: limits.subject.observation,
             replay: limits.replay,
             ..CallerLimits::default()
         };
-        caller.spine.model = limits.normalization;
+        caller.spine.model = limits.subject.normalization;
         caller.spine.imports = limits.read;
         self.apply(&mut caller);
-        limits.accounting = caller.accounting.0;
-        limits.observation = caller.observation;
-        limits.normalization = caller.spine.model;
+        limits.subject.meter = caller.accounting.0;
+        limits.subject.observation = caller.observation;
+        limits.subject.normalization = caller.spine.model;
         limits.replay = caller.replay;
         limits.read = caller.spine.imports;
         for (setting, bound) in &self.stage {
             if setting.is_emission_limit() {
-                limits.emit.set_bound(*setting, *bound);
+                limits.subject.emit.set_bound(*setting, *bound);
             }
         }
         // The model-check clause-root read-back runs under the caller's
         // `i2.*` bounds, carried beside `emit.output_bytes` (FR-255-AC-24).
-        limits.emit = limits.emit.with_read(limits.read);
+        limits.subject.emit = limits.subject.emit.with_read(limits.read);
         for (setting, bound) in &self.stage {
             limits.engines.set(*setting, *bound);
             match setting {
-                Setting::ExpansionMaxCandidates => limits.expansion.max_candidates = *bound,
+                Setting::ExpansionMaxCandidates => limits.subject.expansion.max_candidates = *bound,
                 Setting::SimulationMaxSteps => limits.simulation.max_steps = *bound,
                 _ => {}
             }
@@ -868,11 +868,11 @@ mod tests {
             .set(SettingName::Stage(Setting::ExpansionMaxCandidates), 7)
             .expect("analyze takes the setting");
         caller.apply_to_analyze(&mut limits);
-        assert_eq!(limits.expansion.max_candidates, 7);
+        assert_eq!(limits.subject.expansion.max_candidates, 7);
         assert_eq!(limits.engines.get(Setting::ExpansionMaxCandidates), Some(7));
         assert_eq!(limits.simulation, published.simulation);
         assert_eq!(limits.position_limit, published.position_limit);
-        assert_eq!(limits.accounting, published.accounting);
+        assert_eq!(limits.subject.meter, published.subject.meter);
     }
 
     /// FR-255-AC-49: `analyze` and `monitor` list `expansion.max_candidates`,
@@ -1060,12 +1060,12 @@ mod tests {
         let after = limits.monitor_limits();
         assert_eq!(
             (
-                after.max_window_values,
+                after.clause.max_window_values,
                 after.retained_positions,
                 after.retained_identities
             ),
             (
-                before.max_window_values,
+                before.clause.max_window_values,
                 before.retained_positions,
                 before.retained_identities
             )

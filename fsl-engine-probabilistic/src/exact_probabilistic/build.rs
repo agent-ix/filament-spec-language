@@ -93,7 +93,7 @@ pub fn build_product_with_region_route<N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, ProductRefusal> {
-    let work = WorkScope::new(request.subject.simulation.meter);
+    let work = WorkScope::new(request.subject.simulation.limits.meter);
     match build_configured(request, work, cancel, None, Some(true), operations) {
         Ok((build, _)) => Ok(build),
         Err(BudgetedProductError::Product(error)) => Err(error),
@@ -110,7 +110,7 @@ pub(super) fn build_retaining_monitor<N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    let work = WorkScope::new(request.subject.simulation.meter);
+    let work = WorkScope::new(request.subject.simulation.limits.meter);
     build_retaining_monitor_in_scope(request, work, cancel, operations)
 }
 
@@ -200,7 +200,7 @@ pub fn build_product_with_key_budget<N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<ProbBuild, BudgetedProductError> {
-    let work = WorkScope::new(request.subject.simulation.meter);
+    let work = WorkScope::new(request.subject.simulation.limits.meter);
     build_retaining_monitor_with_budget_in_scope(
         request, identity, budget, work, cancel, operations,
     )
@@ -2102,7 +2102,7 @@ pub fn probe_deep_window_keys<N: ProbabilityOperations>(
         claim,
         limits,
     } = request;
-    let work = WorkScope::new(subject.simulation.meter);
+    let work = WorkScope::new(subject.simulation.limits.meter);
     let system = admit_in_scope(subject.simulation, work, cancel)?;
     let timed = TimedSystem::for_subject(&system, &claim.subject())
         .map_err(|_| crate::exact_probabilistic::product_fault("a-key-probe-subject-is-timed"))?;

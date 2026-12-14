@@ -190,9 +190,9 @@ pub fn run(
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.accounting.work_units,
+                            work_units: limits.subject.meter.work_units,
                             output_bytes: fsl_package_base::internal::emit_limit_values(
-                                &limits.emit,
+                                &limits.subject.emit,
                             )
                             .0,
                         },
@@ -261,9 +261,9 @@ pub fn run(
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.accounting.work_units,
+                            work_units: limits.subject.meter.work_units,
                             output_bytes: fsl_package_base::internal::emit_limit_values(
-                                &limits.emit,
+                                &limits.subject.emit,
                             )
                             .0,
                         },

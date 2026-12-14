@@ -466,16 +466,18 @@ fn check_universal_atoms_and_certificate<'a>(
     let simulation = ModelSimulationRequest {
         input: input.input(),
         packages,
-        normalization: ModelNormalizationLimits::default(),
         snapshots: &snapshots,
         initial: binding.initial,
         universes: binding.universes,
-        observation: ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: UNLIMITED,
+            emit: fsl_package::EmitLimits::fixture(),
         },
-        meter: UNLIMITED,
-        emit: fsl_package::EmitLimits::fixture(),
     };
     let package_system = ModelSystem::new(simulation.clone()).expect("package system");
     let mut source_simulation = simulation.clone();

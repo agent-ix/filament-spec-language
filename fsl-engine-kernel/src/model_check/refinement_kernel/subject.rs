@@ -416,7 +416,7 @@ fn open_systems_inner<'a>(
     let mut concrete_request = concrete.clone();
     concrete_request
         .input
-        .prepare_normalized_models(concrete.packages, concrete.normalization)
+        .prepare_normalized_models(concrete.packages, concrete.limits.normalization)
         .map_err(admit)?;
     let concrete = &concrete_request;
     let (snapshots, mapped) = match abstract_initial {
@@ -451,14 +451,10 @@ fn open_systems_inner<'a>(
     let abstract_request = ModelSimulationRequest {
         input: abstract_input,
         packages: concrete.packages,
-        normalization: concrete.normalization,
         snapshots: concrete.snapshots,
         initial: snapshots,
         universes,
-        observation: concrete.observation,
-        expansion: concrete.expansion,
-        meter: concrete.meter,
-        emit: concrete.emit,
+        limits: concrete.limits,
     };
     let concrete_system =
         ModelSystem::over_model(concrete.clone(), concrete_model).map_err(admit)?;

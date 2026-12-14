@@ -277,7 +277,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
             certificate,
             Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                world.request().emit,
+                world.request().limits.emit,
             ))),
         )
     };

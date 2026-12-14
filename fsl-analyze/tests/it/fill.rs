@@ -722,18 +722,20 @@ pub(crate) fn model_subject<'a>(
 ) -> ModelSubject<'a> {
     ModelSubject {
         simulation: ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::fixture(),
             input: fsl_eval::simulation::model::ModelCheckInput::source(package),
             packages: &documents.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &documents.snapshots,
             initial,
             universes: universe(keys),
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: UNLIMITED,
+                emit: fsl_package::EmitLimits::fixture(),
             },
-            meter: UNLIMITED,
         },
         proof_bounds: Vec::new(),
     }

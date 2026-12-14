@@ -690,8 +690,8 @@ fn check_state_graph_with_accounting(
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let seed = request.seed.unwrap_or(DEFAULT_WITNESS_SEED);
     let budgets = Budgets {
-        meter: request.subject.simulation.meter,
-        max_candidates: request.subject.simulation.expansion.max_candidates,
+        meter: request.subject.simulation.limits.meter,
+        max_candidates: request.subject.simulation.limits.expansion.max_candidates,
     };
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = ModelSystem::new(request.subject.simulation)

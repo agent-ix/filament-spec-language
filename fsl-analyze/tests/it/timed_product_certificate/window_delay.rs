@@ -7,7 +7,7 @@ fn original_limits(world: &World, claim: &str) -> fsl_replay::ProbabilityDocumen
     let original = request(world, claim);
     fsl_replay::ProbabilityDocumentLimits::for_exact(
         &original.limits,
-        original.subject.simulation.meter,
+        original.subject.simulation.limits.meter,
     )
 }
 
@@ -245,7 +245,7 @@ fn delay_window_on_each_preserves_original_work_storage_and_cancel() {
     };
     for bound in [0_u64, 1_u64] {
         let mut limited = request(&world, "Claim");
-        limited.subject.simulation.meter.work_units = bound;
+        limited.subject.simulation.limits.meter.work_units = bound;
         let record = run(limited, &Cancel::new());
         assert!(
             matches!(record.terminal().map(|terminal| terminal.value()),

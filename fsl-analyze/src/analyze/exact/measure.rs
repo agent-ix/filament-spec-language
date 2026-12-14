@@ -35,11 +35,11 @@ pub(super) fn run(
 ) -> EngineReport {
     let claim = request.claim;
     let simulation = request.subject.simulation.clone();
-    let work = filament_exact::WorkScope::new(simulation.meter);
+    let work = filament_exact::WorkScope::new(simulation.limits.meter);
     let limits = request.limits;
-    let scalar = simulation.meter;
+    let scalar = simulation.limits.meter;
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
+        expansion: simulation.limits.expansion,
         meter: &scalar,
     };
     let admitted = ModelSystem::new_with_cancel(simulation.clone(), cancel);

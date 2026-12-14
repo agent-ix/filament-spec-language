@@ -37,7 +37,6 @@ use crate::model_check::counterexample::ModelStep;
 use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     admit_handoff_package, fault, handoff_identities_refusal, handoff_join_refusal, refused,
     ModelTraceRefusal,
@@ -47,12 +46,13 @@ use crate::model_check::state_graph::{
 };
 use crate::request::decoder::ReplayRequestWire;
 use crate::request::ReplayRequest;
-use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use crate::result::{DisagreementCause, ReplayResultVerdict};
-use fsl_replay_base::result::ReplaySource;
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
 use fsl_package_base::PackageProvision;
+use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::ReplaySource;
 use fsl_semantics::model::intake::ModelPackageInput;
 
 /// Checker-owned inputs for a source graph replay.
@@ -210,14 +210,16 @@ pub fn check_graph(
     let simulation = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(package),
         packages,
-        normalization: caller.spine.model,
         snapshots: &documents,
         initial: subject.initial.clone(),
         universes: subject.universes.clone(),
-        observation: caller.observation,
-        expansion: subject.expansion,
-        meter: request.accounting_limits(),
-        emit: caller.spine.package.emit().with_read(caller.spine.imports),
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: caller.spine.model,
+            observation: caller.observation,
+            expansion: subject.expansion,
+            meter: request.accounting_limits(),
+            emit: caller.spine.package.emit().with_read(caller.spine.imports),
+        },
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
     // The kind is what the replay resolved, never a caller's say-so: a
@@ -440,14 +442,16 @@ pub fn replay_model_graph_from_package(
     let simulation = ModelSimulationRequest {
         input: input.input(),
         packages,
-        normalization: caller.spine.model,
         snapshots: &documents,
         initial: subject.initial.clone(),
         universes: subject.universes.clone(),
-        observation: caller.observation,
-        expansion: subject.expansion,
-        meter: request.accounting_limits(),
-        emit: caller.spine.package.emit().with_read(caller.spine.imports),
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: caller.spine.model,
+            observation: caller.observation,
+            expansion: subject.expansion,
+            meter: request.accounting_limits(),
+            emit: caller.spine.package.emit().with_read(caller.spine.imports),
+        },
     };
     let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
     admit_subject_part(

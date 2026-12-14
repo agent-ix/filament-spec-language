@@ -574,7 +574,7 @@ fn a_trace_document_is_bounded_and_its_identity_object_is_closed() {
     // value forms (root, format, prefix, and per element: the element, its
     // identity object and two labels).
     let mut bounded = limits(1 << 20);
-    bounded.observation.objects_per_document = 4;
+    bounded.clause.observation.objects_per_document = 4;
     let (record, pointer) = document_defect(run(&world, &bytes, &bounded));
     assert_eq!(record.catalog.code(), "stage_limit_exceeded");
     assert_eq!(record.catalog.cause(), "node-count-exceeded");
@@ -584,7 +584,7 @@ fn a_trace_document_is_bounded_and_its_identity_object_is_closed() {
     assert_eq!(pointer, "");
 
     let mut bounded = limits(1 << 20);
-    bounded.observation.values_per_document = 10;
+    bounded.clause.observation.values_per_document = 10;
     let (record, _) = document_defect(run(&world, &bytes, &bounded));
     assert_eq!(record.catalog.cause(), "node-count-exceeded");
     assert_eq!(record.fields["setting"], "observation.values");
@@ -592,8 +592,8 @@ fn a_trace_document_is_bounded_and_its_identity_object_is_closed() {
     assert_eq!(record.fields["actual"], "11");
 
     let mut exact = limits(1 << 20);
-    exact.observation.objects_per_document = 5;
-    exact.observation.values_per_document = 11;
+    exact.clause.observation.objects_per_document = 5;
+    exact.clause.observation.values_per_document = 11;
     assert!(run(&world, &bytes, &exact).is_ok());
 
     let closed = json!({"format": TRACE_FORMAT, "prefix": [
@@ -1489,8 +1489,8 @@ fn only_a_holds_or_aggregate_atom_is_named() {
 fn the_kind_refusal_precedes_the_document_limits() {
     let world = world();
     let mut tight = limits(1 << 20);
-    tight.observation.values_per_document = 1;
-    tight.observation.objects_per_document = 0;
+    tight.clause.observation.values_per_document = 1;
+    tight.clause.observation.objects_per_document = 0;
     let result = world.run(
         &world.event,
         vec![model_clause("Small")],

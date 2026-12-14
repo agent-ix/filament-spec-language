@@ -10,8 +10,8 @@ use fsl_eval::smt::SmtItem;
 pub use fsl_eval::smt::{Refusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind};
 use ix_trace_rs::implements;
 
-use fsl_replay_certificate_check::certificate::subject::{CheckedSubject, SubjectPackage};
 use fsl_replay_base::model_check::item::{CheckItem, ModelCheckItem};
+use fsl_replay_certificate_check::certificate::subject::{CheckedSubject, SubjectPackage};
 
 /// A subject FR-315's facade encodes an item's proof query over: a model
 /// subject with the engine's item, or a certificate request's checked
@@ -77,14 +77,10 @@ impl<'i> SmtQuerySubject<CheckItem<'i>> for CheckedSubject<'_> {
             simulation: fsl_eval::simulation::model::ModelSimulationRequest {
                 input,
                 packages: self.binding.packages,
-                normalization: self.limits.normalization,
                 snapshots: self.binding.snapshots,
                 initial: self.binding.initial.clone(),
                 universes: self.binding.universes.clone(),
-                observation: self.limits.observation,
-                expansion: self.limits.expansion,
-                meter: self.limits.meter,
-                emit: self.limits.emit,
+                limits: self.limits,
             },
             proof_bounds: self.proof_bounds.clone(),
         };

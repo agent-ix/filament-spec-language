@@ -150,16 +150,18 @@ fn run(
     let simulation = ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits {
-            max_candidates: form.max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits {
+                max_candidates: form.max_candidates,
+            },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
-        meter: limits.accounting,
-        emit: limits.emit,
     };
     let system = match ModelSystem::new(simulation) {
         Ok(system) => system,
@@ -371,16 +373,18 @@ pub(super) fn certificate_simulation<'a>(
     ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits {
-            max_candidates: form.max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits {
+                max_candidates: form.max_candidates,
+            },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
-        meter: limits.accounting,
-        emit: limits.emit,
     }
 }
 
@@ -503,7 +507,7 @@ pub(super) fn zone_derived_item<'a>(
                                     inputs.package,
                                     inputs.provision,
                                 ),
-                                inputs.limits.emit,
+                                inputs.limits.subject.emit,
                             )
                             .map_err(|_| {
                                 fsl_replay::ReplayRefusal::Fault(

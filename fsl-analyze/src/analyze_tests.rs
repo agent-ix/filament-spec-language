@@ -19,8 +19,8 @@ mod tests {
     fn output_admission(limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
         fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         )
     }
@@ -2479,8 +2479,12 @@ mod tests {
         )
         .expect("fixture parses");
         let unit = fsl_forms::build_unit(&parsed).expect("fixture builds");
-        let models = admit_unit(&unit.selections().models, &packages, limits.normalization)
-            .expect("fixture declares no model imports");
+        let models = admit_unit(
+            &unit.selections().models,
+            &packages,
+            limits.subject.normalization,
+        )
+        .expect("fixture declares no model imports");
         let graph = fsl_semantics::check::PackageDeclarations::assemble(
             parsed.source().reference().clone(),
             "wrapped-verdict".to_owned(),
@@ -2511,11 +2515,11 @@ mod tests {
                         universes: Vec::new(),
                     },
                     limits: SubjectRunLimits {
-                        normalization: limits.normalization,
-                        observation: limits.observation,
-                        expansion: limits.expansion,
-                        meter: limits.accounting,
-                        emit: limits.emit,
+                        normalization: limits.subject.normalization,
+                        observation: limits.subject.observation,
+                        expansion: limits.subject.expansion,
+                        meter: limits.subject.meter,
+                        emit: limits.subject.emit,
                     },
                     proof_bounds: Vec::new(),
                     reference_budget: None,
@@ -2541,8 +2545,8 @@ mod tests {
         };
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.accounting.work_units,
-                output_bytes: limits.emit.output_bytes,
+                work_units: limits.subject.meter.work_units,
+                output_bytes: limits.subject.emit.output_bytes,
             },
         );
         let request = Cancel::new();

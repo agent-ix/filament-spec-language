@@ -2291,7 +2291,7 @@ fn least_work_units(completes: impl Fn(u64) -> bool) -> u64 {
 fn one_short_of_the_build_and_the_cyclic_check(world: &World, name: &str) -> u64 {
     let build = least_work_units(|work_units| {
         let mut request = world.request(name, ModelCheckLimits::default());
-        request.subject.simulation.meter.work_units = work_units;
+        request.subject.simulation.limits.meter.work_units = work_units;
         build_product(
             request,
             &Cancel::new(),
@@ -2301,7 +2301,7 @@ fn one_short_of_the_build_and_the_cyclic_check(world: &World, name: &str) -> u64
     });
     let check = least_work_units(|work_units| {
         let mut request = world.request(name, ModelCheckLimits::default());
-        request.subject.simulation.meter.work_units = work_units;
+        request.subject.simulation.limits.meter.work_units = work_units;
         let limits = request.limits;
         ModelSystem::new(request.subject.simulation)
             .is_ok_and(|system| acyclic_model_graph(&system, &limits, &Cancel::new()).is_ok())
@@ -2333,7 +2333,7 @@ fn the_cyclic_check_past_the_rational_budget_spends_the_items_work_allowance() {
     let work_units = one_short_of_the_build_and_the_cyclic_check(&world, "Likely");
     let record = settle(&world, "Likely", ModelCheckLimits::default(), |request| {
         request.limits.max_rational_bits = 1;
-        request.subject.simulation.meter.work_units = work_units;
+        request.subject.simulation.limits.meter.work_units = work_units;
     });
     assert_work_units_stop(&record, work_units);
 }
@@ -2357,7 +2357,7 @@ fn the_cyclic_check_of_a_refutation_spends_the_items_work_allowance() {
     );
     let work_units = one_short_of_the_build_and_the_cyclic_check(&world, "Surely");
     let record = settle(&world, "Surely", ModelCheckLimits::default(), |request| {
-        request.subject.simulation.meter.work_units = work_units;
+        request.subject.simulation.limits.meter.work_units = work_units;
     });
     assert_work_units_stop(&record, work_units);
 }

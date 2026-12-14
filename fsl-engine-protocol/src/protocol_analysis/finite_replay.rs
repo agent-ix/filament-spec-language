@@ -45,11 +45,7 @@ use fsl_replay_base::shared_wire::{protocol_send_record_wire, protocol_transitio
 /// engine.
 #[derive(Clone)]
 pub struct FiniteReplayLimits {
-    pub accounting: ScalarLimits,
-    pub observation: fsl_semantics::model::observation::ObservationLimits,
-    pub normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    pub expansion: fsl_eval::simulation::model::ExpansionLimits,
-    pub emit: fsl_package_base::EmitLimits,
+    pub subject: fsl_eval::simulation::model::SubjectRunLimits,
     pub replay: fsl_replay_base::bounds::ReplayLimits,
     pub derived_target: Option<QualifiedName>,
 }
@@ -706,14 +702,16 @@ impl<'a> ReplaySubject<'a, '_> {
         ModelSimulationRequest {
             input: self.input.clone(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: self.limits.expansion,
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.subject.normalization,
+                observation: self.limits.subject.observation,
+                expansion: self.limits.subject.expansion,
+                meter: self.limits.subject.meter,
+                emit: self.limits.subject.emit,
+            },
         }
     }
 
@@ -842,7 +840,7 @@ impl<'a> ReplaySubject<'a, '_> {
         let formula = Formula {
             required: &required,
             instance: &instance,
-            accounting: self.limits.accounting,
+            accounting: self.limits.subject.meter,
         };
         match SubjectMemory::of(&subject.memory, None, None) {
             SubjectMemory::Sc => replay_steps::<A, _>(
@@ -1005,7 +1003,8 @@ pub trait FiniteReplayMaterializer {
     /// A settlement owned by the calling adapter.
     type Record;
     /// The replayed counterexample retained by the settlement, if present.
-    fn counterexample(record: &Self::Record) -> Option<&TemporalCounterexample<ProtocolTransition>>;
+    fn counterexample(record: &Self::Record)
+        -> Option<&TemporalCounterexample<ProtocolTransition>>;
     /// The higher owner's unprojected native temporal evaluation.
     type Evaluation;
     /// The complete native replay value passed unchanged to settlement.
@@ -1121,7 +1120,7 @@ impl Run<'_, '_> {
                 timed: None,
                 initial: self.binding.initial.clone(),
                 universes: self.binding.universes.clone(),
-                expansion: self.limits.expansion,
+                expansion: self.limits.subject.expansion,
                 stutter_closure: false,
             },
             protocol: self.protocol.name().to_owned(),
@@ -1374,14 +1373,16 @@ impl<'a> PackageFiniteReplay<'a> {
         ModelSimulationRequest {
             input: self.package.input(),
             packages: self.binding.packages,
-            normalization: self.limits.normalization,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            observation: self.limits.observation,
-            expansion: self.limits.expansion,
-            meter: self.limits.accounting,
-            emit: self.limits.emit,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.subject.normalization,
+                observation: self.limits.subject.observation,
+                expansion: self.limits.subject.expansion,
+                meter: self.limits.subject.meter,
+                emit: self.limits.subject.emit,
+            },
         }
     }
 
@@ -1545,7 +1546,7 @@ impl<'a> PackageFiniteReplay<'a> {
                 timed: None,
                 initial: self.binding.initial.clone(),
                 universes: self.binding.universes.clone(),
-                expansion: self.limits.expansion,
+                expansion: self.limits.subject.expansion,
                 stutter_closure: false,
             },
             protocol: subject.protocol.clone(),
@@ -1665,14 +1666,16 @@ pub fn package_replay_trace<'a, A: FiniteReplayMaterializer>(
     let simulation = || ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: limits.expansion,
-        meter: limits.accounting,
-        emit: limits.emit,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: limits.subject.expansion,
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
+        },
     };
     let model = ModelSystem::new(simulation())
         .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
@@ -1723,7 +1726,7 @@ pub fn package_replay_trace<'a, A: FiniteReplayMaterializer>(
         let formula = Formula {
             required: &required,
             instance: &instance,
-            accounting: limits.accounting,
+            accounting: limits.subject.meter,
         };
         let verdict = match SubjectMemory::of(&subject.memory, None, None) {
             SubjectMemory::Sc => {
