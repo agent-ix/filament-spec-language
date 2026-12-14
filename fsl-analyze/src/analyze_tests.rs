@@ -498,15 +498,19 @@ mod tests {
                     Mode::Bounded,
                     "native",
                     move |_, _, context| {
-                        let (owner, actual_grant) = context.expect("the actual request owner");
-                        assert_eq!(*actual_grant, grant);
+                        let owner = context
+                            .expect("the actual request owner")
+                            .load_buffering
+                            .diagnostic_budget();
                         let result = owner.charge(
                             filament_exact::Charge::new(
                                 filament_exact::ChargePoint::CollectionVisit,
                             )
                             .work(filament_exact::Integer::one()),
                         );
-                        observations.borrow_mut().push((owner.usage(), result));
+                        observations
+                            .borrow_mut()
+                            .push((owner.clone(), owner.usage(), result));
                         EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                             "runtime_invariant",
                             "established-invariant-broken",
@@ -531,18 +535,21 @@ mod tests {
         .expect("the authored request grant admits before dispatch");
         let observations = observations.into_inner();
         assert_eq!(observations.len(), 3);
-        assert!(observations[0].1.is_ok() && observations[1].1.is_ok());
-        assert_eq!(observations[0].0.work_units, 1);
-        assert_eq!(observations[1].0.work_units, 2);
-        assert_eq!(observations[2].0.work_units, 2);
-        assert!(matches!(&observations[2].1,
+        assert!(observations
+            .iter()
+            .all(|(owner, _, _)| owner.shares_owner_with(&observations[0].0)));
+        assert!(observations[0].2.is_ok() && observations[1].2.is_ok());
+        assert_eq!(observations[0].1.work_units, 1);
+        assert_eq!(observations[1].1.work_units, 2);
+        assert_eq!(observations[2].1.work_units, 2);
+        assert!(matches!(&observations[2].2,
             Err(fsl_foundation::budget::BudgetStop::Accounting(denied))
                 if denied.limit_kind == filament_exact::LimitKind::WorkUnits
                 && denied.limit == 2 && denied.consumed == 2
         ));
         assert!(observations
             .iter()
-            .all(|(usage, _)| usage.retained_bytes == 0));
+            .all(|(_, usage, _)| usage.retained_bytes == 0));
         assert_eq!(
             records
                 .iter()

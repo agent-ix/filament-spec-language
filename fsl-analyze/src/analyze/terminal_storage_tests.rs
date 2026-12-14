@@ -3,6 +3,7 @@
 
 use super::*;
 use filament_exact::CancelCause;
+use fsl_foundation::budget::DiagnosticBudget;
 use fsl_foundation::budget::{BudgetStop, DiagnosticStop, DiagnosticWarningStream};
 use fsl_foundation::diagnostic::DiagnosticEvaluation;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
