@@ -2040,26 +2040,32 @@ fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_f
             document["category"], "incomplete",
             "bound {bound}: {document}"
         );
-        let item = document["items"]
-            .as_array()
-            .and_then(|all| {
-                all.iter()
-                    .find(|item| item["claim_name"] == "CanReachThree")
-            })
-            .unwrap_or_else(|| panic!("no CanReachThree item: {document}"));
-        assert_eq!(item["record"]["result"], "incomplete", "{item}");
-        // The wire cause is the typed limit the generated deadlock-freedom
-        // item of the same request already settles with: kind, limit, setting
-        // and bound. The bound-and-actual catalog fields are asserted at the
-        // refusal in the checker tests.
+        // Both items of the request settle with the same typed limit: the
+        // cause names the setting and bound, and the item's diagnostic is the
+        // `stage_limit_exceeded` catalog record with kind, bound, actual and
+        // setting (FR-255-AC-1).
         let expected = json!({
             "kind": "limit-reached", "limit": "input_bytes",
             "setting": "identity.input_bytes", "value": bound
         });
-        assert_eq!(item["record"]["cause"], expected, "{item}");
         for other in document["items"].as_array().into_iter().flatten() {
             assert_ne!(other["category"], "internal-failure", "{other}");
+            assert_eq!(other["record"]["result"], "incomplete", "{other}");
             assert_eq!(other["record"]["cause"], expected, "{other}");
+            let diagnostic = &other["record"]["diagnostic"];
+            assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{other}");
+            assert_eq!(diagnostic["cause"], "input-bytes-exceeded", "{other}");
+            // The writer refuses at the first byte past the bound, so the
+            // count the refused charge reached is exactly B + 1.
+            assert_eq!(
+                diagnostic["detail"],
+                json!({
+                    "kind": "input-bytes-exceeded", "bound": bound.to_string(),
+                    "actual": (bound + 1).to_string(),
+                    "setting": "identity.input_bytes"
+                }),
+                "{other}"
+            );
         }
     }
 }

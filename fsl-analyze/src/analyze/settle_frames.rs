@@ -194,6 +194,7 @@ pub(super) fn identity_refusal(
                     required: None,
                 },
             )
+            .with_diagnostic(Some(limit.catalog_code()))
             .with_diagnostic_detail(detail)
         }
         EncodingRefusal::Allocation { requested } => {
