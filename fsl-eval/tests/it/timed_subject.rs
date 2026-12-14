@@ -8683,7 +8683,7 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
         position_limit: 10_000,
     };
     let refused = run_model_based_test(
-        &world.package,
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(&world.package),
         &request,
         &NativeAdmission,
         &filament_exact::Cancel::new(),

@@ -7,12 +7,11 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Deref;
 
 use filament_checked::model::function::CallableFunction;
-use filament_checked::model::operation::OperationKey;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
 use filament_exact::{
-    EffectiveId, Identifier, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome,
-    Value, ValueType,
+    EffectiveId, Integer, IntegerInterval, Meter, NodeKey, ObjectReference, Outcome, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -23,7 +22,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use serde::{Deserialize, Serialize};
 
 mod graph_reads;
-use graph_reads::{frame_by_anchor, function_name, operation_anchor, state_clause_of};
+use graph_reads::{frame_by_anchor, function_name, state_clause_of};
 
 use crate::simulation::order::Expanded;
 use crate::simulation::{
@@ -670,6 +669,24 @@ pub type ModelBasedTestRecord = ModelBasedTestResult;
 /// record writes it in (FR-190 "Refusals", FR-190-AC-9).
 pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
 
+/// The admitted owner of the facts used by the single model-based entry.
+#[derive(Clone, Copy)]
+pub enum ModelBasedTestInput<'a> {
+    /// An S4 source package.
+    Source(&'a fsl_package_base::CheckedPackage),
+    /// A model input prepared from admitted package facts and original supply.
+    Package(&'a super::PackageModelInput<'a>),
+}
+
+impl ModelBasedTestInput<'_> {
+    fn input(&self) -> ModelCheckInput<'_> {
+        match self {
+            Self::Source(package) => ModelCheckInput::source(package),
+            Self::Package(package) => package.input(),
+        }
+    }
+}
+
 /// FR-752's single public model-based test entry.
 #[implements(
     "FSpec-FR-190-AC-9",
@@ -678,12 +695,19 @@ pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
     "FR-752-AC-12"
 )]
 pub fn run_model_based_test(
-    package: &fsl_package_base::CheckedPackage,
+    package: ModelBasedTestInput<'_>,
     request: &ModelBasedTestRequest<'_>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
-    let mut record = run_selected_clause(package, request, admission, cancel)?;
+    let mut record = match package {
+        ModelBasedTestInput::Source(source) => {
+            run_selected_clause(source, request, admission, cancel)?
+        }
+        ModelBasedTestInput::Package(input) => {
+            run_selected_package_clause(input, request, admission, cancel)?
+        }
+    };
     record.clause_node.clone_from(&request.clause);
     let clause_node = record.clause_node.clone();
     if let Some(contract) = record
@@ -692,27 +716,27 @@ pub fn run_model_based_test(
         .and_then(|evidence| evidence.contract.as_mut())
     {
         let (declaring, name) = &contract.operation;
-        contract.claim = package
-            .checked()
-            .state_clauses()
+        let input = package.input();
+        contract.claim = input
+            .state_clauses
             .iter()
-            .find(|clause| Some(clause.identity()) == clause_node.as_ref())
-            .map(|clause| clause.claim().clone());
-        contract.operation_anchor = operation_anchor(package.checked(), declaring, name);
+            .find(|clause| Some(&clause.identity) == clause_node.as_ref())
+            .map(|clause| clause.claim.clone());
+        contract.operation_anchor = input
+            .contract_operation(declaring, name)
+            .map_err(|_| refuse_fault())?
+            .map(|(anchor, _)| anchor);
     }
     Ok(record)
 }
 
-#[implements("FR-752-AC-12")]
-fn run_selected_clause(
-    package: &fsl_package_base::CheckedPackage,
+fn request_identity(
     request: &ModelBasedTestRequest<'_>,
-    admission: &dyn RootAdmission,
-    cancel: &filament_exact::Cancel,
-) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
-    let Some(identity) = request.clause.as_ref() else {
-        return Err(refuse("clause", "missing-member"));
-    };
+) -> Result<&NodeKey, ModelBasedTestRefusal> {
+    let identity = request
+        .clause
+        .as_ref()
+        .ok_or_else(|| refuse("clause", "missing-member"))?;
     if request.max_cases == 0 || request.max_cases > MAX_CASES_COUNT {
         return Err(refuse("max_cases", "invalid-value"));
     }
@@ -722,6 +746,36 @@ fn run_selected_clause(
     {
         return Err(refuse("max_value_bits", "invalid-value"));
     }
+    if request.max_trace_length == Some(0) {
+        return Err(refuse("max_trace_length", "invalid-value"));
+    }
+    Ok(identity)
+}
+
+fn run_selected_package_clause(
+    package: &super::PackageModelInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    admission: &dyn RootAdmission,
+    cancel: &filament_exact::Cancel,
+) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
+    let identity = request_identity(request)?;
+    if package.state_clause_at(identity).is_none() {
+        return Err(refuse("clause", "unknown-member"));
+    }
+    if request.max_trace_length.is_none() {
+        return Err(refuse("max_trace_length", "missing-member"));
+    }
+    run_model_subject(package.input(), request, identity, None, admission, cancel)
+}
+
+#[implements("FR-752-AC-12")]
+fn run_selected_clause(
+    package: &fsl_package_base::CheckedPackage,
+    request: &ModelBasedTestRequest<'_>,
+    admission: &dyn RootAdmission,
+    cancel: &filament_exact::Cancel,
+) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
+    let identity = request_identity(request)?;
     let declaring_packages =
         std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref));
     // FSpec FR-190 accepts the FR-322 `state`/`frame` identity. Retain the
@@ -776,11 +830,6 @@ fn run_selected_clause(
     let max_trace_length = request
         .max_trace_length
         .map(|length| length.min(request.max_steps));
-    let step_cut = request
-        .max_trace_length
-        .is_some_and(|length| length > request.max_steps)
-        .then_some(request.max_steps);
-
     if let Some(declaring) = value_package {
         if cancel.cause().is_some() {
             return Err(cancelled());
@@ -802,12 +851,42 @@ fn run_selected_clause(
         .map_err(refusal_of);
     }
 
+    run_model_subject(
+        ModelCheckInput::source(package),
+        request,
+        identity,
+        frame.map(|operation| {
+            (
+                operation.declaring().clone(),
+                operation.declaration().name().to_owned(),
+            )
+        }),
+        admission,
+        cancel,
+    )
+}
+
+fn run_model_subject(
+    input: ModelCheckInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    identity: &NodeKey,
+    frame: Option<(EffectiveId, String)>,
+    admission: &dyn RootAdmission,
+    cancel: &filament_exact::Cancel,
+) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
+    let max_trace_length = request
+        .max_trace_length
+        .map(|length| length.min(request.max_steps));
+    let step_cut = request
+        .max_trace_length
+        .is_some_and(|length| length > request.max_steps)
+        .then_some(request.max_steps);
     let subject = request.subject.as_ref();
     let Some(subject) = subject else {
         return Err(refuse("subject", "missing-member"));
     };
     let simulation = ModelSimulationRequest {
-        input: ModelCheckInput::source(package),
+        input,
         packages: subject.packages,
         snapshots: subject.snapshots,
         initial: subject.initial.clone(),
@@ -842,14 +921,18 @@ fn run_selected_clause(
     // reading; a bound one is not selectable. A bound `postcondition` has no
     // implementation engine. Both settle before any case.
     let caseless = match frame {
-        Some(operation) => {
-            let name = operation.declaration().name();
-            if bound_operation(package, operation.declaring().clone(), name) {
+        Some((declaring, name)) => {
+            if system
+                .input()
+                .contract_operation(&declaring, &name)
+                .map_err(|_| refuse_fault())?
+                .is_some_and(|(_, bound)| bound)
+            {
                 return Err(refuse("clause", "unknown-member"));
             }
-            Some((name.to_owned(), ModelBasedTestCause::NoContractLevelReading))
+            Some((name, ModelBasedTestCause::NoContractLevelReading))
         }
-        None if bound_postcondition(package, &system, identity) => {
+        None if bound_postcondition(&system, identity).map_err(|_| refuse_fault())? => {
             let Some(name) = clause_name(&system, identity) else {
                 return Err(refuse("clause", "unknown-member"));
             };
@@ -895,41 +978,26 @@ fn run_selected_clause(
 /// outcomes, which this runner cannot produce, so it settles `unsupported`
 /// and is not tested against the contract relation.
 fn bound_postcondition(
-    package: &fsl_package_base::CheckedPackage,
     system: &ModelSystem<'_>,
     clause: &NodeKey,
-) -> bool {
-    system
+) -> Result<bool, filament_semantic_value::catalog::InternalFault> {
+    for (declaring, name) in system
         .contract_clauses()
         .into_iter()
         .filter(|found| {
             found.identity == *clause && found.kind == ContractClauseKind::Postcondition
         })
         .filter_map(|found| found.operation)
-        .any(|(declaring, name)| bound_operation(package, declaring, &name))
-}
-
-/// Whether the operation `name` that `declaring` declares has an FSpec FR-353
-/// implementation binding.
-fn bound_operation(
-    package: &fsl_package_base::CheckedPackage,
-    declaring: EffectiveId,
-    name: &str,
-) -> bool {
-    package
-        .checked()
-        .object_type_key(&declaring)
-        .cloned()
-        .zip(Identifier::new(name).ok())
-        .is_some_and(|(declaring, operation)| {
-            fsl_package_base::CheckedPackage::abstraction_binds_operation(
-                package,
-                OperationKey {
-                    declaring,
-                    operation,
-                },
-            )
-        })
+    {
+        if system
+            .input()
+            .contract_operation(&declaring, &name)?
+            .is_some_and(|(_, bound)| bound)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn cancelled() -> ModelBasedTestRefusal {
@@ -1141,9 +1209,10 @@ pub fn run_model_based_state_invariant_with_value_bits(
     validate_limits(max_cases, max_trace_length)?;
     let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
     let valid_invariant = system
-        .source_package()
-        .and_then(|package| package.checked().state_clause(clause))
-        .is_some_and(|checked| checked.is_invariant());
+        .input()
+        .state_clauses
+        .iter()
+        .any(|checked| checked.name == clause && checked.invariant);
     if !valid_invariant {
         return Err(ModelBasedTestError::InvalidClause {
             clause: clause.to_owned(),
@@ -1348,6 +1417,14 @@ fn scalar_limit(limits: &filament_exact::ScalarLimits, kind: filament_exact::Lim
 
 /// The checked name of the clause or value function `identity` selects.
 fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
+    if let Some(clause) = system
+        .input()
+        .state_clauses
+        .iter()
+        .find(|clause| clause.identity == *identity)
+    {
+        return Some(clause.name.clone());
+    }
     let graph = system.source_package()?.checked();
     state_clause_of(graph, identity)
         .map(|clause| clause.name().to_owned())
@@ -1383,18 +1460,17 @@ fn dispatch_model_based_test(
     admission: &dyn RootAdmission,
     step_cut: Option<u64>,
 ) -> Result<ModelBasedTestResult, ModelBasedTestError> {
-    let package = system
-        .source_package()
-        .ok_or_else(|| ModelBasedTestError::InvalidClause {
-            clause: format!("{identity:?}"),
-        })?;
-    let graph = package.checked();
-    if let Some(checked) = state_clause_of(graph, identity) {
+    if let Some(checked) = system
+        .input()
+        .state_clauses
+        .iter()
+        .find(|clause| clause.identity == *identity)
+    {
         validate_limits(max_cases, max_trace_length)?;
-        if checked.is_invariant() {
+        if checked.invariant {
             return run_model_based_state_invariant_with_value_bits(
                 system,
-                checked.name(),
+                &checked.name,
                 sampler,
                 seed,
                 max_cases,
@@ -1409,7 +1485,7 @@ fn dispatch_model_based_test(
             .into_iter()
             .find(|contract| contract.identity == *identity)
             .ok_or_else(|| ModelBasedTestError::InvalidClause {
-                clause: checked.name().to_owned(),
+                clause: checked.name.clone(),
             })?;
         let _value_bits = install_value_bits(system, max_value_bits, &[], true)?;
         return run_model_based_contract_clause(
@@ -1425,6 +1501,12 @@ fn dispatch_model_based_test(
             admission,
         );
     }
+    let package = system
+        .source_package()
+        .ok_or_else(|| ModelBasedTestError::InvalidClause {
+            clause: format!("{identity:?}"),
+        })?;
+    let graph = package.checked();
     if let Some(clause) = graph
         .temporal_clauses()
         .iter()
@@ -3219,9 +3301,10 @@ fn add_trace_checks(
 ) -> Result<(), ModelBasedTestError> {
     let Some(identity) = identity else {
         let invariant = system
-            .source_package()
-            .and_then(|package| package.checked().state_clause(clause))
-            .is_some_and(|clause| clause.is_invariant());
+            .input()
+            .state_clauses
+            .iter()
+            .any(|selected| selected.name == clause && selected.invariant);
         checks.evaluated += if invariant {
             u64::try_from(trace.trace.steps.len())
                 .unwrap_or(u64::MAX)

@@ -655,7 +655,7 @@ fn model_based_test(
         },
         position_limit: limits.position_limit,
     };
-    let record = match run_model_based_test(package, &request, &NativeAdmission, cancel) {
+    let record = match run_model_based_test(fsl_eval::simulation::model::ModelBasedTestInput::Source(package), &request, &NativeAdmission, cancel) {
         Ok(record) => record,
         Err(refusal) => {
             // The entry refused the request before any case ran: a refusal
