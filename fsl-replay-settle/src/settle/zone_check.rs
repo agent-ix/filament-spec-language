@@ -481,6 +481,7 @@ fn settle_certificate<'a>(
 /// ```
 #[implements("FR-235-AC-1", "FR-235-AC-2", "FR-235-AC-3")]
 #[implements("FR-235-AC-10")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_zone_check<'a>(
     item: ZoneItem<'_>,
     request: ZoneSettlementRequest<'a>,
@@ -909,6 +910,7 @@ fn certified<O>(
 /// lasso; an `Unsupported` one is V-8 with its cause (ADR-020 AX-5); and
 /// otherwise it takes the safety half's rows.
 #[implements("FR-430-AC-8", "FR-144-AC-4")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_timed_refinement<'a>(
     outcome: &TimedRefinementOutcome<serde_json::Value>,
     request: TimedRefinementSettlementRequest<'a, 'a, '_>,

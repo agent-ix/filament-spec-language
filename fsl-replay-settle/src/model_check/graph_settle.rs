@@ -120,6 +120,7 @@ pub struct GraphSettlementRequest<'a, 's, 'p> {
     clippy::result_large_err,
     reason = "Return the original native evidence instance on every settlement failure"
 )]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_state_graph(
     instance: StateGraphInstanceOutcome,
     request: GraphSettlementRequest<'_, '_, '_>,

@@ -234,6 +234,7 @@ pub fn settle_refinement_refusal(
 ///     let _ = settle_refinement(outcome, || unreachable!(), owner);
 /// }
 /// ```
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_refinement(
     outcome: RefinementOutcome,
     request: &RefinementReplayRequest<'_, '_>,
@@ -284,6 +285,7 @@ pub fn settle_refinement(
 #[implements("FR-259-AC-7")]
 #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
 #[implements("FR-1030-AC-13")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_refinement_with_assumption_replay(
     outcome: RefinementOutcome,
     request: &RefinementReplayRequest<'_, '_>,
@@ -593,6 +595,7 @@ fn record_of(
 /// that original replay settlement with the typed output-owner denial. A
 /// configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_refinement_safety(
     outcome: SafetyOutcome,
     request: &RefinementReplayRequest<'_, '_>,
@@ -746,6 +749,7 @@ fn settle_refinement_safety_retaining(
 /// typed rejection and output-owner denial before publishing a terminal
 /// record; a configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_refinement_safety_with_assumption_replay(
     outcome: SafetyOutcome,
     request: &RefinementReplayRequest<'_, '_>,

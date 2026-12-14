@@ -473,6 +473,7 @@ impl StepRecordsSettlement {
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FR-146-AC-8")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-44")]
 pub fn settle_step_records(
     verdicts: Vec<StepRecordVerdict>,
     certification: StepCertification,
@@ -602,6 +603,7 @@ fn safety_of(
 }
 
 /// The first of FR-468's rules before "Other backend results" that applies.
+#[implements("FR-1051-AC-44")]
 fn decisive_row(
     records: &[StepSimulationSettlement],
     counterexamples: &[bool],

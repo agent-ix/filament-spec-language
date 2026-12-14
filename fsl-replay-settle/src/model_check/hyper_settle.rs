@@ -353,6 +353,7 @@ impl HyperSettlementRequest<'_, '_> {
 ///
 /// # Errors
 /// Preserves the original native refusal and output-owner denial.
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_hyper_check(
     outcome: HyperOutcome,
     request: &HyperSettlementRequest<'_, '_>,
@@ -372,6 +373,7 @@ pub fn settle_hyper_check(
 /// Returns the untouched original outcome and [`HyperSettleRefusal`].
 #[implements("FR-182-AC-1", "FSpec-FR-331-AC-87")]
 #[implements("FR-1051-AC-36")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_hyper_check_with_source(
     outcome: HyperOutcome,
     request: &HyperSettlementRequest<'_, '_>,
@@ -399,6 +401,7 @@ pub fn settle_hyper_check_with_source(
 /// As [`settle_hyper_check`], using the independent relation checker.
 #[implements("FR-182-AC-1")]
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_model_relation_check(
     outcome: HyperOutcome,
     request: &HyperSettlementRequest<'_, '_>,
@@ -425,6 +428,7 @@ pub fn settle_model_relation_check(
 /// As [`settle_hyper_check`], using independently rebuilt package originals.
 #[implements("FR-182-AC-1")]
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_package_hyper_check(
     outcome: HyperOutcome,
     request: &HyperSettlementRequest<'_, '_>,
@@ -817,6 +821,7 @@ fn used(limits: &ModelCheckLimits, requested: &[ModelCheckLimit]) -> [UsedLimit;
 /// ```
 #[implements("FR-182-AC-11", "FR-182-AC-12")]
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_hyper_smt(
     request: &HyperSettlementRequest<'_, '_>,
     outcome: &HyperSmtOutcome,

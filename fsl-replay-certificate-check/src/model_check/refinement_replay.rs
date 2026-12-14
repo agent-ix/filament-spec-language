@@ -831,6 +831,7 @@ pub fn replay_refinement_trace(
 ///
 /// # Errors
 /// Preserves native admission, construction, cancellation and initial-index refusals.
+#[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 pub fn replay_initial_refinement_query(
     request: &crate::certificate::smt::RefinementSmtRequest<'_>,
     initial: usize,

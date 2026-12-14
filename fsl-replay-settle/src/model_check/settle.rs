@@ -794,6 +794,7 @@ pub fn model_terminal_with_owner<T: SubjectTransition, D>(
 /// typed locus and output-owner denial before publishing a terminal record; a
 /// configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_model_check(
     outcome: ModelCheckOutcome,
     request: ModelSettlementRequest<'_, '_>,
@@ -838,6 +839,7 @@ pub fn settle_model_check(
 /// Returns the original outcome with the typed settlement error when checking,
 /// replay, or request-owned output admission fails.
 #[cfg(feature = "test-support")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_model_check_with_source(
     outcome: ModelCheckOutcome,
     request: ModelSettlementRequest<'_, '_>,
@@ -1204,6 +1206,7 @@ pub fn smt_query_digest(query: &[u8]) -> [u8; 32] {
 /// record; a configured limit keeps its existing settlement rule.
 #[implements("FR-290-AC-16")]
 #[implements("FR-259-AC-7")]
+#[implements("FR-1051-AC-43")]
 pub fn settle_smt_proof_with_evidence(
     request: &CertificateRequest<'_>,
     outcome: &SmtProofOutcome,
@@ -1272,6 +1275,7 @@ pub fn settle_smt_proof_with_evidence(
 /// record; a configured limit keeps its existing settlement rule.
 #[implements("FR-259-AC-7")]
 #[implements("FR-1030-AC-13")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_model_check_over_stutter_closure(
     outcome: ModelCheckOutcome,
     request: ModelSettlementRequest<'_, '_>,
@@ -1354,6 +1358,7 @@ pub fn settle_model_check_over_stutter_closure(
 #[implements("FR-1048-AC-5")]
 #[implements("FR-226-AC-9")]
 #[implements("FR-259-AC-7")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_protocol_check(
     outcome: ModelCheckOutcome<ProtocolTransition>,
     request: ProtocolSettlementRequest<'_, '_>,
@@ -1395,6 +1400,7 @@ pub fn settle_protocol_check(
 /// Returns the original protocol outcome with the typed settlement error when
 /// checking, replay, or request-owned output admission fails.
 #[cfg(feature = "test-support")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_protocol_check_with_source(
     outcome: ModelCheckOutcome<ProtocolTransition>,
     request: ProtocolSettlementRequest<'_, '_>,
@@ -1438,6 +1444,7 @@ pub fn settle_protocol_check_with_source(
 /// stream; an absent field here is pending production, not completion evidence.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 #[implements("FR-259-AC-7")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_protocol_verdict_before_diagnostics(
     outcome: ModelCheckOutcome<ProtocolTransition>,
     request: ProtocolSettlementRequest<'_, '_>,
