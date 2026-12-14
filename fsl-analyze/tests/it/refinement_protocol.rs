@@ -170,19 +170,8 @@ fn a_twice_protocol_refinement_holds_uncertified() {
     );
     let settled = settle_refinement_safety(
         outcome.safety,
-        &ModelCheckLimits::default(),
-        &SimulationCertificateRequest {
-            concrete: fsl_analyze::analyze::checked_subject(
-                &world.concrete_request(UNLIMITED),
-                Vec::new(),
-            )
-            .expect("the concrete input names its package"),
-            refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
-            abstract_initial: vec![world.abstract_initial()].into(),
-        },
+        &replay_request(&world, &Cancel::new()),
         &mut output_admission(),
-        &Cancel::new(),
-        |_| unreachable!("a holding result does not need replay"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1283,29 +1272,13 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         ProtocolAssumptionReplaySettlement::Reproduced
     ));
 
-    let certificate_request = SimulationCertificateRequest {
-        concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(UNLIMITED),
-            Vec::new(),
-        )
-        .expect("the concrete input names its package"),
-        refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
-        abstract_initial: vec![world.abstract_initial()].into(),
-    };
     let replay_cancel = Cancel::new();
-    let replay = replay_request(&world, &replay_cancel);
-    let replay_assumption = move |candidate: &fsl_replay::ProtocolAssumptionWitness| {
-        replay_protocol_assumption_witness(&replay, candidate)
-    };
+    let mut replay = replay_request(&world, &replay_cancel);
     let mut stale_safety = copied_assumption_safety(&outcome.safety);
     let settled = settle_refinement_safety_with_assumption_replay(
         outcome.safety,
-        &ModelCheckLimits::default(),
-        &certificate_request,
+        &replay,
         &mut output_admission(),
-        &Cancel::new(),
-        |_| unreachable!("an assumption witness is not a counterexample"),
-        &replay_assumption,
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(settled.label, fsl_replay::ResultLabel::Inconclusive);
@@ -1327,12 +1300,8 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     stale_witness.path.loop_entry = Some(usize::MAX);
     let parity = settle_refinement_safety_with_assumption_replay(
         stale_safety,
-        &ModelCheckLimits::default(),
-        &certificate_request,
+        &replay,
         &mut output_admission(),
-        &Cancel::new(),
-        |_| unreachable!("an assumption witness is not a counterexample"),
-        &replay_assumption,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1369,14 +1338,11 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         } if reached.limit == fsl_replay::ModelCheckLimit::MaxTransitions
             && reached.value == 1
     ));
+    replay.limits = limited;
     let incomplete = settle_refinement_safety_with_assumption_replay(
         limited_outcome.safety,
-        &limited,
-        &certificate_request,
+        &replay,
         &mut output_admission(),
-        &Cancel::new(),
-        |_| unreachable!("a product limit has no counterexample"),
-        &replay_assumption,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1854,31 +1820,12 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         .expect("a stale undecided locus settles by parity"),
         ProtocolAssumptionReplaySettlement::Inconclusive(_)
     ));
-    let certificate_request = SimulationCertificateRequest {
-        concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(UNLIMITED),
-            Vec::new(),
-        )
-        .expect("the concrete input names its package"),
-        refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
-        abstract_initial: vec![world.abstract_initial()].into(),
-    };
     let replay_cancel = Cancel::new();
-    let replay = replay_request(&world, &replay_cancel);
-    let replay_assumption = move |witness: &fsl_replay::ProtocolAssumptionWitness| {
-        replay_protocol_assumption_witness(&replay, witness)
-    };
+    let mut replay = replay_request(&world, &replay_cancel);
     let mut stale_safety = copied_assumption_safety(&safety);
-    let settled = settle_refinement_safety_with_assumption_replay(
-        safety,
-        &ModelCheckLimits::default(),
-        &certificate_request,
-        &mut output_admission(),
-        &Cancel::new(),
-        |_| unreachable!("an assumption witness is not a counterexample"),
-        &replay_assumption,
-    )
-    .expect("the fixture native construction succeeds");
+    let settled =
+        settle_refinement_safety_with_assumption_replay(safety, &replay, &mut output_admission())
+            .expect("the fixture native construction succeeds");
     assert_eq!(settled.label, fsl_replay::ResultLabel::Inconclusive);
     assert_eq!(settled.basis, SettlementBasis::Unsettled);
     assert!(matches!(
@@ -1898,12 +1845,8 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     stale_witness.path.protocol_initial = vec![0];
     let parity = settle_refinement_safety_with_assumption_replay(
         stale_safety,
-        &ModelCheckLimits::default(),
-        &certificate_request,
+        &replay,
         &mut output_admission(),
-        &Cancel::new(),
-        |_| unreachable!("an assumption witness is not a counterexample"),
-        &replay_assumption,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1932,14 +1875,11 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         &Cancel::new(),
     )
     .expect("the limited subject is admitted");
+    replay.limits = limited;
     let incomplete = settle_refinement_safety_with_assumption_replay(
         limited_outcome.safety,
-        &limited,
-        &certificate_request,
+        &replay,
         &mut output_admission(),
-        &Cancel::new(),
-        |_| unreachable!("a product limit has no counterexample"),
-        &replay_assumption,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
