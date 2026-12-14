@@ -106,6 +106,30 @@ without claiming a certificate route:
 | Entry | Contract |
 |---|---|
 | `fsl_replay_planner::planner::transfer::settle_transfer` | FR-1030 checked declarations and original terminal-record custody. |
+| `fsl_replay_settle::model_check::settle::settle_model_check` | Model request data and independent native replay. |
+| `fsl_replay_settle::model_check::settle::settle_model_check_with_source` | The same boundary with retained native source. |
+| `fsl_replay_settle::model_check::settle::settle_model_check_over_stutter_closure` | Original untimed liveness selection and independent stutter replay. |
+| `fsl_replay_settle::model_check::settle::settle_protocol_check` | Original protocol request and independent replay. |
+| `fsl_replay_settle::model_check::settle::settle_protocol_check_with_source` | The same protocol boundary with source custody. |
+| `fsl_replay_settle::model_check::settle::settle_protocol_verdict_before_diagnostics` | Original protocol request before native diagnostics. |
+| `fsl_replay_settle::model_check::settle::settle_global_conformance` | Global claim binding, pending delivery and independent replay. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_hyper_check` | One original hyper request for certificate and replay. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with_source` | The same hyper boundary with source custody. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_model_relation_check` | Original relation request and independent replay. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_package_hyper_check` | Original admitted package scope and independent replay. |
+| `fsl_replay_settle::model_check::graph_settle::settle_state_graph` | Original graph owner, instance and evidence request. |
+| `fsl_replay_settle::model_check::refinement_settle::settle_refinement` | Original refinement replay request and native certificate. |
+| `fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety` | Original refinement request for its safety half. |
+| `fsl_replay_settle::model_check::refinement_settle::settle_refinement_with_assumption_replay` | One original request for refinement and assumption evidence. |
+| `fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety_with_assumption_replay` | The same safety boundary with assumption evidence. |
+| `fsl_replay_settle::settle::zone_check::settle_zone_check` | Concrete scope metadata, original timed selection and independent replay. |
+| `fsl_replay_settle::settle::zone_check::settle_timed_refinement` | Concrete scope metadata and one native refinement request. |
+| `fsl_replay_settle::model_check::step_safety::settle_step_records` | Initial evidence bound to the original SMT Base query. |
+| `fsl_replay_settle::model_check::settle::settle_smt_proof` | Original SMT request and independently checked certificate. |
+| `fsl_replay_settle::model_check::settle::settle_smt_proof_with_evidence` | The same SMT boundary with checker evidence. |
+| `fsl_replay_settle::model_check::hyper_settle::settle_hyper_smt` | Original hyper query and independently checked witness. |
+| `fsl_replay_settle::model_check::existential_settle::settle_existential` | Original existential product request and native certificate. |
+| `fsl_replay_settle::model_check::existential_settle::settle_package_existential` | Original admitted existential package request. |
 
 ### Native settlement decisions
 
@@ -727,6 +751,25 @@ the shared storage does not grant a caller's readers or systems authority.
 
 The exact-plan certificate entry independently validates the original native schedule and certificate; its initial-point derivation is private checker code. The schedule writer and producer derivation remain producer code. A cancellation SHALL NOT be reported as a malformed-certificate refusal.
 
+### Replay decisions excluded from settlement inputs
+
+A listed checked settlement entry SHALL NOT accept any of these replay
+decision types, directly or transitively through a field, receiver, alias,
+trait or associated type. This input rule does not restrict reading the
+observations returned by an independent checker.
+
+| Replay decision type |
+| --- |
+| `ModelTraceReplayResult` |
+| `ModelTraceSettlement` |
+| `ModelTraceObservation` |
+| `GraphReplayResult` |
+| `GraphReplaySettlement` |
+| `ProtocolReplayResult` |
+| `ProtocolReplaySettlement` |
+| `RefinementTraceSettlement` |
+| `RetainedRefinementTraceSettlement` |
+
 ### Route parity and admission
 
 - The check records a semantic rule's canonical checker function and the
@@ -1230,6 +1273,23 @@ and assumption, zone, timed refinement and per-step Initial settlement.
 An Initial record SHALL refute only when its own SMT query's selected
 initial state independently fails abstraction as `InitialNotAbstract` at
 that same index; another failure, later step or lasso does not establish it.
+Public zone and timed-refinement settlement use concrete serde_json::Value
+scope metadata, rather than caller-defined Clone or Eq behavior. The existing
+sealed zone-obligation reader and stored-certificate reader admit only the
+inventoried closed data types; no generic subject type can add behavior to
+these boundaries. Unit metadata remains JSON null and name metadata remains
+the same JSON string.
+
+SubjectIdentity's settlement metadata is a new concrete data encoding, not
+a new semantic identity. It retains initial authority/identity pairs, universe
+declaration keys with their ordered member keys, package identities and every
+proof bound. Sets and map rows use their native canonical order; universe
+member and variant-list order remain significant. Every domain and finite
+bound carries its variant tag, exact integer magnitudes use decimal strings,
+and absent versus present domain kinds remain distinct. Projection is funded
+by the original output owner and retains its native denial. No public native
+identity decoder is required by this projection.
+
 Export trace settlement SHALL execute its own native replay; a helper that
 accepts a replay observation is private to that implementation.
 
