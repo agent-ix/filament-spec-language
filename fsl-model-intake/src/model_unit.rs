@@ -211,6 +211,7 @@ pub fn compile_model_unit(
 /// needed by command outcome projection.
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4", "FR-710-AC-13")]
+#[implements("FR-710-AC-15")]
 pub fn compile_model_unit_with_causes(
     parsed: &FormsSource,
     limits: ModelNormalizationLimits,
@@ -1281,6 +1282,7 @@ fn validate_declaration_inheritance_syntax(
     Ok(())
 }
 
+#[implements("FR-710-AC-15")]
 fn push_model_type(
     model: ObjectRead,
     types: &mut Vec<Value>,
@@ -1565,6 +1567,7 @@ struct MemberTarget {
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
+#[implements("FR-710-AC-15")]
 fn read_object(
     tokens: &[Token],
     mut index: usize,
@@ -1960,6 +1963,7 @@ fn read_scalar_alias(
 }
 
 /// The shared bounded integer definition, constraints and exact inline span.
+#[implements("FR-710-AC-1", "FR-710-AC-15")]
 fn read_inline_integer(
     tokens: &[Token],
     index: usize,
@@ -1996,6 +2000,7 @@ fn read_inline_integer(
     ))
 }
 
+#[implements("FR-710-AC-15")]
 fn scalar_type_definition(
     package: &str,
     identity: &str,
@@ -2012,6 +2017,7 @@ fn scalar_type_definition(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-15")]
 fn read_scalar_bounds(
     tokens: &[Token],
     mut index: usize,
@@ -2719,6 +2725,7 @@ fn read_multiplicity(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-710-AC-4")]
+#[implements("FR-710-AC-15")]
 fn read_operation(
     tokens: &[Token],
     mut index: usize,
