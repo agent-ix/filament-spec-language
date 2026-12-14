@@ -463,6 +463,60 @@ impl World {
         self.replay_document(claim, document, keys, limits, output_owner)
     }
 
+    /// Raw evidence and original source data for checker-owned settlement replay.
+    pub(crate) fn replay_data(
+        &self,
+        claim: &CheckedStateGraphClaim,
+        evidence: &GraphEvidence,
+        keys: &[&str],
+        limits: ReplayLimits,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<fsl_replay::GraphReplayData<'static>, ReplayRefusal> {
+        let occurrence = claim.occurrence().expect("the original checked claim");
+        let document = crate::fixture_ids::evidence_document(
+            &self.package,
+            self.subject(keys, UNLIMITED).simulation,
+            claim,
+            evidence,
+        );
+        let source = self.package.checker_record().source();
+        let mut original_bytes = fsl_analyze::analyze::copy_replay_documents(
+            std::iter::once(self.extra.source.as_slice()),
+            owner,
+        )?;
+        let bytes = original_bytes.pop().expect("one original source document");
+        Ok(fsl_replay::GraphReplayData {
+            envelope: GraphEvidenceEnvelope::new(
+                crate::fixture_ids::obligation_identity(),
+                fsl_route::deadlock::ItemObligation {
+                    subject: fsl_replay::SubjectIdentity::of(&self.subject(keys, UNLIMITED)),
+                    kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(
+                        occurrence.clone(),
+                    ),
+                    reductions: Default::default(),
+                },
+                occurrence.clone(),
+                occurrence.node().clone(),
+                Vec::new(),
+                UNLIMITED,
+                Vec::new(),
+                BackendId::new("fsl-en-1"),
+                document,
+            ),
+            route: fsl_replay::TraceReplayRoute::Source {
+                bytes: vec![(
+                    source.authority().to_owned(),
+                    source.identity().to_owned(),
+                    bytes,
+                )],
+                dependencies: Vec::new(),
+                emission_selections: Ok(self.temporal_clock_selections()),
+            },
+            limits,
+            stage_limits: BTreeMap::new(),
+        })
+    }
+
     /// Recompile and replay the evidence document `document` as written, so
     /// a test can hand the reader bytes no writer produced.
     pub(crate) fn replay_document(
