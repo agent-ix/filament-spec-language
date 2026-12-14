@@ -216,6 +216,15 @@ ownership allowance of `i2.native_join_storage`. The FR-517 handoff request's
 values of `i2.work_units` and `i2.native_join_storage` respectively, and the
 request's configuration supplies them under those names.
 
+That `NativeJoinBudget` is the one authority for I2 native-join work and
+logical storage. It is configured from `i2.work_units` and
+`i2.native_join_storage`, it alone counts their charges, and every reported
+I2 native-join bound, consumed count and attempted count is read from it. The
+shared item `Budget` of FR-255 Behavior 1 holds no row for either setting: its
+bound and consumed reads return none for them, and a charge naming one is
+refused as a setting the budget does not hold, never as a reached limit. The
+setting ids and their refusal names are unchanged.
+
 `V2ReadLimits.storage` is a required field with no `Default`. The published
 table default 16777216 applies only where the outer configuration (the compile
 or import entry that reads the `i2.*` settings table, such as
@@ -943,6 +952,8 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-63 | An analyze request, a supplied-trace replay and a model simulation request carry the five resolved model-subject limits (normalization, observation, per-expansion candidates, evaluation meter and emission) as one declared `SubjectRunLimits`. A caller that sets a distinct value in each of the five sees all five unchanged in the limits the supplied-trace replay runs under. | Test |
 | FR-255-AC-64 | An analyze caller that sets `zone_check.max_symbolic_states`, `zone_check.max_symbolic_transitions`, `zone_check.max_automaton_states` and `zone_check.max_zone_bytes` to four distinct non-default values has all four reach the zone search limits unchanged. | Test |
 | FR-255-AC-65 | Setting a `model_check.*` value changes none of the four `zone_check` limits the zone search receives. | Test |
+| FR-255-AC-66 | For each route that reads a checked package natively (the package route of `analyze`, the source read, command analyze, settle, synthesis, the checked handoff and the certificate checkers' replays), a caller limit `i2.work_units=N` or `i2.native_join_storage=N` bounds that route's `NativeJoinBudget`: at the measured need the request passes, and one unit below it the request is refused `stage_limit_exceeded` naming that setting. The shared `Budget` holds no row for either setting: its bound and consumed reads return none, and its charge and size admissions refuse them as not held. | Test |
+| FR-255-AC-67 | A package-route recording whose native-join storage charge is refused reports a non-zero consumed work count taken from the request's `NativeJoinBudget`; no result view reports an I2 native-join used or bound figure from `Budget`. | Test |
 
 ## Status
 
