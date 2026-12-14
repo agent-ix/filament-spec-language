@@ -3059,7 +3059,6 @@ baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::Choice::
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::ComponentValue::rho
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::ComponentValue::states
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::GainBias::bias
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::GainBias::gain
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::Graph::choices
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::Graph::product
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::SolveControl::cancel
@@ -3376,8 +3375,6 @@ baseline	fsl-engine-probabilistic	variant	exact_probabilistic::reset_long_run::e
 baseline	fsl-engine-probabilistic	variant	exact_probabilistic::reward_interval::ExpectedRewardOutcome::Bounds
 baseline	fsl-engine-probabilistic	variant	exact_probabilistic::reward_interval::ExpectedRewardOutcome::Exact
 baseline	fsl-engine-probabilistic	variant	exact_probabilistic::reward_interval::ExpectedRewardOutcome::PrecisionBudget
-baseline	fsl-engine-probabilistic	variant	exact_probabilistic::unbounded::ExtRational::Finite
-baseline	fsl-engine-probabilistic	variant	exact_probabilistic::unbounded::ExtRational::PlusInfinity
 baseline	fsl-engine-probabilistic	variant	exact_probabilistic::unbounded::UnboundedError::Accounting
 baseline	fsl-engine-probabilistic	variant	exact_probabilistic::unbounded::UnboundedError::Cancelled
 baseline	fsl-engine-probabilistic	variant	exact_probabilistic::unbounded::UnboundedError::InvalidProbability
