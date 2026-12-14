@@ -3229,9 +3229,9 @@ impl SourceCheckedGraph {
         &self.extension_definitions
     }
 
-    /// FR-001: the canonical first `RawSourceRef` of the checked package,
-    /// retained for the single-source compatibility accessor. Multi-unit
-    /// consumers should use [`Self::sources`] and owner-aware regions.
+    /// FR-001: the checked package's primary native source unit. Consumers
+    /// of every contributing source should use [`Self::sources`] and
+    /// owner-aware regions.
     pub fn source(&self) -> &fsl_foundation::source::provenance::RawSourceRef {
         &self.source
     }
