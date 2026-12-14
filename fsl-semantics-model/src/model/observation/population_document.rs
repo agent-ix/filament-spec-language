@@ -126,14 +126,10 @@ pub fn admitted_population_document(
             let slot = held
                 .get(attribute.field().name())
                 .ok_or_else(|| fault("population-slot-unresolved"))?;
-            let values = references(slot)?;
             field_values
                 .try_reserve(1)
                 .map_err(|_| allocation_failed(std::mem::size_of::<MemberFieldValues>()))?;
-            field_values.push(MemberFieldValues {
-                field: field.key.clone(),
-                values,
-            });
+            field_values.push(retain_field_values(field.key.clone(), slot)?);
         }
         members.push(PopulationMember {
             object: copy(identity)?,
@@ -154,6 +150,16 @@ fn copy(value: &str) -> Result<String, AdmissionFailure> {
         .map_err(|_| allocation_failed(value.len()))?;
     retained.push_str(value);
     Ok(retained)
+}
+
+fn retain_field_values(
+    field: filament_checked::key::DeclarationKey,
+    slot: &FieldValue,
+) -> Result<MemberFieldValues, AdmissionFailure> {
+    Ok(MemberFieldValues {
+        field,
+        values: references(slot)?,
+    })
 }
 
 fn references(slot: &FieldValue) -> Result<Vec<String>, AdmissionFailure> {
@@ -337,6 +343,20 @@ fn unsupported_map() -> AdmissionFailure {
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
+    use super::{Code, EffectiveView};
+    use crate::model::accounting::ModelNormalizationLimits;
+    use crate::model::dispatch::GeneralizationClosure;
+    use crate::model::domain_package::{
+        DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity,
+        ObjectTypeRecord, PopulationRecord, ValueTypeRef,
+    };
+    use crate::model::normalize::{normalize, ModelRefusalCause, NormalizeOutcome};
+    use crate::model::population::{
+        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        PopulationDocument, PopulationMember,
+    };
+    use filament_checked::key::DeclarationKey;
+    use filament_checked::model::domain_package::DomainPackageRef;
     use filament_exact::{
         from_admitted_map, Decimal, DecimalType, EffectiveId, Integer, MapType, NodeKey, ObjectId,
         ObjectReference, OriginalDeclarationKey, PathSegment, RoundingMode, UniverseId, ValueType,
@@ -358,6 +378,233 @@ mod tests {
 
     fn integer(value: i64) -> Value {
         Value::Integer(Integer::from(value))
+    }
+
+    fn binding_view(value_type: ValueType) -> EffectiveView {
+        let key = DeclarationKey::fixture;
+        let field = |name: &str, subsets: Vec<DeclarationKey>| {
+            DomainPackageRecord::FieldMember(FieldMemberRecord {
+                key: key(name),
+                owner: key("Box"),
+                value_type: ValueTypeRef::Resolved(Box::new(value_type.clone())),
+                multiplicity: Multiplicity {
+                    lower: 0,
+                    upper: Some(3),
+                    ordered: true,
+                    unique: false,
+                },
+                presence: filament_exact::Presence::Required,
+                subsets,
+                redefines: None,
+                position: 0,
+            })
+        };
+        let package = DomainPackage::new(
+            DomainPackageRef {
+                identity: "test/orders".to_owned(),
+            },
+            vec![
+                DomainPackageRecord::ObjectType(ObjectTypeRecord {
+                    key: key("Box"),
+                    interface_features: None,
+                    abstract_type: false,
+                    supertypes: vec![],
+                }),
+                field("Box/all", vec![]),
+                field("Box/some", vec![key("Box/all")]),
+                DomainPackageRecord::Population(PopulationRecord {
+                    key: key("boxes"),
+                    member_types: vec![key("Box")],
+                    extent: Extent::Closed,
+                    symmetric: false,
+                }),
+            ],
+        );
+        match normalize(&package, ModelNormalizationLimits::UNLIMITED) {
+            NormalizeOutcome::Completed(view) => view,
+            other => panic!("view: {other:?}"),
+        }
+    }
+
+    fn binding_member(object: &str, all: Value, some: Value) -> PopulationMember {
+        let element_type = match &all {
+            Value::Composite(record) => ValueType::Composite(record.declaration().clone()),
+            Value::Integer(_) => ValueType::Integer,
+            _ => panic!("fixture holds integers or records"),
+        };
+        let all = sequence(element_type.clone(), vec![all]);
+        let some = sequence(element_type, vec![some]);
+        PopulationMember {
+            object: object.to_owned(),
+            type_identity: DeclarationKey::fixture("Box"),
+            field_values: vec![
+                super::retain_field_values(
+                    DeclarationKey::fixture("Box/all"),
+                    &FieldValue::Present(all),
+                )
+                .expect("all retained"),
+                super::retain_field_values(
+                    DeclarationKey::fixture("Box/some"),
+                    &FieldValue::Present(some),
+                )
+                .expect("some retained"),
+            ],
+        }
+    }
+
+    fn binding_attempt(
+        view: &EffectiveView,
+        members: Vec<PopulationMember>,
+        work_units: u64,
+    ) -> AdmissionOutcome {
+        let mut meter = AdmissionMeter::new(PopulationAdmissionLimits {
+            work_units,
+            ..PopulationAdmissionLimits::UNLIMITED
+        });
+        admit_binding(
+            view,
+            &PopulationDocument {
+                model_identity: "test/orders".to_owned(),
+                members,
+            },
+            &DeclarationKey::fixture("boxes"),
+            GeneralizationClosure::Closed,
+            Some(3),
+            &mut meter,
+        )
+    }
+
+    fn assert_subset_refusal(outcome: AdmissionOutcome, expected: &str) {
+        match outcome {
+            AdmissionOutcome::Refused(refusal) => {
+                assert_eq!(refusal.code, Code::InvalidRuntimeInput);
+                assert!(
+                    matches!(refusal.cause, ModelRefusalCause::SubsettingViolation { object, subsetting, subsetted }
+                    if object == expected && subsetting == DeclarationKey::fixture("Box/some") && subsetted == DeclarationKey::fixture("Box/all"))
+                );
+            }
+            other => panic!("expected subset refusal: {other:?}"),
+        }
+    }
+
+    #[test]
+    #[trace("FR-106-AC-91", "FR-106-AC-93")]
+    fn binding_scalar_subsets_keep_values_and_deny_before_comparison() {
+        let view = binding_view(ValueType::Integer);
+        let members = || {
+            vec![
+                binding_member("a", integer(1), integer(2)),
+                PopulationMember {
+                    object: "b".to_owned(),
+                    type_identity: DeclarationKey::fixture("Box"),
+                    field_values: vec![],
+                },
+                PopulationMember {
+                    object: "c".to_owned(),
+                    type_identity: DeclarationKey::fixture("Box"),
+                    field_values: vec![],
+                },
+            ]
+        };
+        assert!(matches!(
+            binding_attempt(&view, members(), 3),
+            AdmissionOutcome::Incomplete(_)
+        ));
+        assert_subset_refusal(binding_attempt(&view, members(), 4), "a");
+        assert!(matches!(
+            binding_attempt(&view, vec![binding_member("a", integer(2), integer(2))], 2),
+            AdmissionOutcome::Admitted(_)
+        ));
+    }
+
+    #[test]
+    #[trace("FR-106-AC-93")]
+    fn binding_denied_subset_charge_never_calls_value_equality() {
+        let view = binding_view(ValueType::Integer);
+        let member = binding_member("a", integer(1), integer(2));
+        let comparisons = std::cell::Cell::new(0);
+        let mut meter = AdmissionMeter::new(PopulationAdmissionLimits {
+            work_units: 0,
+            ..PopulationAdmissionLimits::UNLIMITED
+        });
+        let outcome = crate::model::population::check_subsetting(
+            view.domain_package(),
+            view.model_index(),
+            &[&member],
+            &mut meter,
+            |member, field| {
+                member
+                    .field_values
+                    .iter()
+                    .find(|held| &held.field == field)
+                    .map_or(&[][..], |held| held.values.as_slice())
+            },
+            |_, _| {
+                comparisons.set(comparisons.get() + 1);
+                Ok::<_, std::convert::Infallible>(false)
+            },
+            |value| format!("{value:?}"),
+        )
+        .expect("comparison is infallible");
+        assert!(matches!(outcome, Some(AdmissionOutcome::Incomplete(_))));
+        assert_eq!(comparisons.get(), 0);
+    }
+
+    #[test]
+    #[trace("FR-106-AC-91", "FR-106-AC-93")]
+    fn binding_record_subsets_compare_whole_values_under_the_same_budget() {
+        let view = binding_view(ValueType::Composite(node("Pair")));
+        let pair = |second| {
+            from_admitted_slots(
+                node("Pair"),
+                vec![
+                    FieldValue::Present(integer(1)),
+                    FieldValue::Present(integer(second)),
+                ]
+                .into(),
+            )
+        };
+        let members = || {
+            vec![
+                binding_member("a", pair(2), pair(3)),
+                PopulationMember {
+                    object: "b".to_owned(),
+                    type_identity: DeclarationKey::fixture("Box"),
+                    field_values: vec![],
+                },
+                PopulationMember {
+                    object: "c".to_owned(),
+                    type_identity: DeclarationKey::fixture("Box"),
+                    field_values: vec![],
+                },
+            ]
+        };
+        assert!(matches!(
+            binding_attempt(&view, members(), 3),
+            AdmissionOutcome::Incomplete(_)
+        ));
+        assert_subset_refusal(binding_attempt(&view, members(), 4), "a");
+        assert!(matches!(
+            binding_attempt(&view, vec![binding_member("a", pair(2), pair(2))], 2),
+            AdmissionOutcome::Admitted(_)
+        ));
+    }
+
+    #[test]
+    #[trace("FR-106-AC-91", "FR-106-AC-93")]
+    fn binding_whole_value_subsets_keep_reference_key_failure_order() {
+        let view = binding_view(ValueType::Integer);
+        assert_subset_refusal(
+            binding_attempt(
+                &view,
+                vec![
+                    binding_member("z", integer(1), integer(2)),
+                    binding_member("a", integer(1), integer(2)),
+                ],
+                4,
+            ),
+            "a",
+        );
     }
 
     fn node(name: &str) -> NodeKey {
