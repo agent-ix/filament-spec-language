@@ -2846,13 +2846,25 @@ fn finish_own_letters(
     letters: Option<&ClauseLetters<'_, '_>>,
     original: Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    match letters.and_then(ClauseLetters::take_use_failure) {
+    finish_own_use(letters.and_then(ClauseLetters::take_use_failure), original)
+}
+
+/// A failed consuming read publishes its original refusal and releases the
+/// uncommitted checker result before it can become settlement evidence.
+fn finish_own_use(
+    failure: Option<fsl_package_read::occurrence_source::UseSourceRefusal>,
+    original: Result<ModelTraceReplayResult, ReplayRefusal>,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    match failure {
         Some(failure) => Err(ReplayRefusal::ConsumingUse {
             failure: Box::new(failure),
         }),
         None => original,
     }
 }
+
+#[cfg(test)]
+mod consuming_use_tests;
 
 /// The refusal of a model step that is not enabled.
 fn model_not_enabled(step: usize, transition: &ModelTransition) -> ModelTraceRefusal {
