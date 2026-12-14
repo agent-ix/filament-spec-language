@@ -1463,7 +1463,7 @@ fn refinement_queries_are_in_normal_form() {
 /// FR-120 enumerates, and maps to the abstract `inc` although it changes
 /// nothing. Neither encoder drops the operation to an unsatisfiable step
 /// query: the producer refuses `parameter-domain`, and the checker's
-/// independent encoder does not accept any certificate for the step.
+/// independent encoder reports the step `Unencodable`.
 #[trace("TC-900", "FR-315-AC-63")]
 #[test]
 fn an_operation_over_a_too_large_domain_is_refused_not_dropped() {
@@ -1489,22 +1489,15 @@ fn an_operation_over_a_too_large_domain_is_refused_not_dropped() {
             }
             .into())
         );
-        let certificate = RefinementSmtCertificate {
-            format: ProofFormat::Alethe,
-            base: part(String::new(), String::new()),
-            steps: (0..8)
-                .map(|_| {
-                    part(
-                        "(assert false)\n(check-sat)\n".to_owned(),
-                        "unsat".to_owned(),
-                    )
-                })
-                .collect(),
-        };
-        let checked = check(request, &certificate);
+        let mut certificate = certificate(request, 8);
+        certificate.steps[usize::try_from(widen).expect("small")] =
+            part("anything".to_owned(), "(not a proof".to_owned());
         assert!(
-            matches!(checked, Err(_)),
-            "a false step must not verify: {checked:?}"
+            matches!(
+                check(request, &certificate),
+                Ok(SmtProofCheck::Unencodable { part: QueryPart::Step { row: Some(row) } }) if row == widen
+            ),
+            "a false step must be unencodable, not verified"
         );
     });
 }

@@ -91,6 +91,9 @@ pub struct Build<'a> {
     pub post: &'a str,
     /// Further declarations of the unit.
     pub extra: &'a str,
+    /// Whether `Vault` also has the no-op `widen(n: Int[0, 70000])`, whose
+    /// parameter has more values than FR-120 enumerates.
+    pub wide: bool,
 }
 
 /// ADR-023 section 8's secure vault: `step(i)` sets `l` to `i`.
@@ -98,6 +101,7 @@ pub const SECURE: Build<'static> = Build {
     reset: false,
     post: "self.l = i",
     extra: "",
+    wide: false,
 };
 
 /// The `match` of `NonInterference`: equal operations with equal inputs.
@@ -154,6 +158,24 @@ fn wire_type(identity: &str, kind: &str, extra: Json) -> Json {
         node[name] = value.clone();
     }
     node
+}
+
+/// `Int[0, 70000]`.
+fn wide_type() -> Json {
+    let identity = ident("Wide");
+    let constraint = |keyword: &str, value: &str| {
+        json!({
+            "identity": format!("{identity}/constraints/{keyword}"), "keyword": keyword,
+            "operands": {"value": value}, "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": format!("bound.{keyword}"), "origin": origin(&identity),
+        })
+    };
+    wire_type(
+        &identity,
+        "value_type",
+        json!({"scalar": "integer",
+            "constraints": [constraint("min", "0"), constraint("max", "70000")]}),
+    )
 }
 
 /// `Int[0, 1]`.
@@ -215,7 +237,7 @@ fn operation(name: &str, input: bool, modifies: &[&str]) -> Json {
 /// The domain package, with the `busy` field and the `mix` operation when
 /// `busy`, and the population `docks` of the type `Dock`, which precedes
 /// `vaults` in declaration order, when `docks`.
-fn document(busy: bool, reset: bool, docks: bool) -> Vec<u8> {
+fn document(busy: bool, reset: bool, wide: bool, docks: bool) -> Vec<u8> {
     let vault = ident("Vault");
     let constructs: Vec<Json> = [
         ("object_type", meaning::OBJECT_TYPE),
@@ -237,6 +259,16 @@ fn document(busy: bool, reset: bool, docks: bool) -> Vec<u8> {
     if reset {
         operations.push(operation("reset", false, &["l"]));
     }
+    if wide {
+        let mut widen = operation("widen", false, &[]);
+        widen["params"] = json!([{
+            "identity": ident("Vault/widen/n"), "name": "n", "typeRef": ident("Wide"),
+            "presence": "required", "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": origin(&ident("Vault/widen/n")),
+        }]);
+        operations.push(widen);
+    }
     let mut fields = vec![field("h"), field("l")];
     if busy {
         operations.push(operation("mix", false, &["busy"]));
@@ -256,6 +288,9 @@ fn document(busy: bool, reset: bool, docks: bool) -> Vec<u8> {
             }),
         ),
     ];
+    if wide {
+        types.push(wide_type());
+    }
     let mut populations = vec![json!({
         "identity": vaults, "displayName": vaults,
         "kind": {"module": PACKAGE, "name": "population"},
@@ -494,6 +529,7 @@ impl World {
             reset: build.reset,
             post: build.post,
             extra: &extra,
+            wide: build.wide,
         };
         Self::assemble(
             universe,
@@ -532,7 +568,7 @@ impl World {
         docks: bool,
     ) -> Self {
         let second = other_universe.is_some();
-        let document = document(false, build.reset, docks);
+        let document = document(false, build.reset, build.wide, docks);
         let other = second.then(|| other_document(&document));
         let other = other.as_deref();
         let documents: Vec<&[u8]> = std::iter::once(document.as_slice()).chain(other).collect();
@@ -1079,6 +1115,70 @@ mod tp4 {
         }
         terms.push(body[start..].to_owned());
         terms
+    }
+
+    /// FR-315-AC-63: the vault's `widen(n: Int[0, 70000])` has more argument
+    /// values than FR-120 enumerates. `encode_smt_query` refuses
+    /// `parameter-domain` for it under the default limits and under a raised
+    /// `max_applications`, and the checker's independent encoder refuses the
+    /// same, so a certificate for the query is `Unencodable`, not accepted.
+    #[ix_trace_rs::trace("TC-900", "FR-315-AC-63")]
+    #[test]
+    fn an_operation_over_a_too_large_domain_is_refused_by_the_producer_and_the_checker() {
+        let temporal = "temporal Invariant using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(v.l = v.l) }";
+        let world = World::build(
+            &["v"],
+            false,
+            &format!("{FORALL_EXISTS}\n{temporal}"),
+            &super::Build {
+                wide: true,
+                ..super::SECURE
+            },
+        );
+        let clause = world.temporal_clause.as_ref().expect("the clause checks");
+        let kind = SmtQueryKind::InductionStep { depth: 1 };
+        let raised = fsl_replay::SmtEncodingLimits {
+            max_applications: 1 << 20,
+            ..fsl_replay::SmtEncodingLimits::default()
+        };
+        for limits in [fsl_replay::SmtEncodingLimits::default(), raised] {
+            let refused =
+                encode_smt_query(&world.subject(), SmtItem::Clause(clause), kind, &limits);
+            assert!(
+                matches!(
+                    &refused,
+                    Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
+                        fsl_eval::smt::Refusal::ParameterDomain { operation, parameter }
+                    )) if operation == "widen" && parameter == "n"
+                ),
+                "{:?}",
+                refused.err()
+            );
+            let request = fsl_replay::CertificateRequest {
+                smt_encoding: limits,
+                ..temporal_request(&world)
+            };
+            let query = RefutedQuery {
+                proof: Vec::new(),
+                query: b"(set-logic QF_LIA)\n(assert false)\n(check-sat)\n".to_vec(),
+            };
+            let certificate = SmtProofCertificate::Inductive {
+                format: ProofFormat::Alethe,
+                base: query.clone(),
+                step: query,
+            };
+            let checked = check_smt_proof(
+                &request,
+                &SmtProofBasis::Inductive { depth: 1 },
+                &certificate,
+                &CertificateCheckLimits::default(),
+                &Cancel::new(),
+            );
+            assert!(
+                matches!(checked, Ok(fsl_replay::SmtProofCheck::Unencodable { .. })),
+                "{checked:?}"
+            );
+        }
     }
 
     /// FR-314-AC-1: checked base and step refutations rebuild through FR-315
