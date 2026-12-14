@@ -390,6 +390,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::Output,
             types::Details::Object(super::recording_read_details(error)),
         ),
+        RunCause::AnalyzeOutcomeRead(error) => (
+            types::Stage::Output,
+            types::Details::Object(super::recording_read_details(error)),
+        ),
         RunCause::MissingMembers { .. } | RunCause::FormatNotRead { .. } => (
             types::Stage::Request,
             error
@@ -833,6 +837,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
+            RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
                     limit,
