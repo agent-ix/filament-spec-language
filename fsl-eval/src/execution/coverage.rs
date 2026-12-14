@@ -56,7 +56,7 @@ pub fn first_outside(
 /// # Errors
 /// Returns an internal fault if a checked operation has lost its semantic key.
 #[implements("FR-560-AC-3")]
-pub fn first_outside_body(
+fn first_outside_body(
     graph: &CheckedGraph,
     parameters: &[(String, ValueType)],
     body: CheckedNode<'_>,
