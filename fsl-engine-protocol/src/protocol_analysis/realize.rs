@@ -427,7 +427,11 @@ where
         while let Some((state, parent, initial, depth, seen)) = stack.pop() {
             let id = nodes.len();
             self.poll_cancel()?;
-            if let Err(limit) = charge(id + 1, ModelCheckLimit::MaxStates, self.budget.max_states) {
+            if let Err(limit) = charge(
+                id + 1,
+                ModelCheckLimit::MaxStates,
+                self.budget.exploration.max_states,
+            ) {
                 return Ok(Err(limit));
             }
             if let Some((from, at)) = parent {
@@ -485,7 +489,7 @@ where
                 if let Err(limit) = charge(
                     edges,
                     ModelCheckLimit::MaxTransitions,
-                    self.budget.max_transitions,
+                    self.budget.exploration.max_transitions,
                 ) {
                     return Ok(Err(limit));
                 }
@@ -1268,8 +1272,11 @@ where
         while let Some((state, depth, seen)) = stack.pop() {
             visited += 1;
             self.poll_cancel()?;
-            if let Err(limit) = charge(visited, ModelCheckLimit::MaxStates, self.budget.max_states)
-            {
+            if let Err(limit) = charge(
+                visited,
+                ModelCheckLimit::MaxStates,
+                self.budget.exploration.max_states,
+            ) {
                 return Ok(Err(WalkFailure::Limit(limit)));
             }
             let seen = self

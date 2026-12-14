@@ -388,7 +388,7 @@ pub fn project_accounted<O: ProjectionOperations>(
                                 key,
                                 AnalysisOutcome::Failed(RunLimit {
                                     limit: ModelCheckLimit::MaxTransitions,
-                                    value: request.budget.max_transitions,
+                                    value: request.budget.exploration.max_transitions,
                                 }),
                             ));
                         }
@@ -674,7 +674,7 @@ fn witness<O: ProjectionOperations>(
             ats.push(at);
         }
         let mut edges: Vec<(LocalEventId, LocalEventId)> = operations
-            .induced_cover(structure, &ats, budget.max_transitions)
+            .induced_cover(structure, &ats, budget.exploration.max_transitions)
             .map_err(WitnessFailure::Limit)?
             .into_iter()
             .filter_map(|(from, to)| Some((ids[from]?, ids[to]?)))

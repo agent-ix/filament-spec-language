@@ -336,7 +336,9 @@ impl super::finite_replay::FiniteReplayMaterializer for FiniteReplayMaterializer
     type SettlementError = fsl_replay::ModelCheckSettlementError;
     type Record = fsl_replay::ModelCheckRecord<fsl_eval::simulation::protocol::ProtocolTransition>;
 
-    fn counterexample(record: &Self::Record) -> Option<
+    fn counterexample(
+        record: &Self::Record,
+    ) -> Option<
         &fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
     > {
         record.counterexample.as_deref()
@@ -456,7 +458,9 @@ impl super::finite_replay::FiniteReplayMaterializer for PackageFiniteReplayMater
     type SettlementError = fsl_replay::ModelCheckSettlementError;
     type Record = fsl_replay::ModelCheckRecord<fsl_eval::simulation::protocol::ProtocolTransition>;
 
-    fn counterexample(record: &Self::Record) -> Option<
+    fn counterexample(
+        record: &Self::Record,
+    ) -> Option<
         &fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
     > {
         record.counterexample.as_deref()
@@ -701,8 +705,8 @@ fn accounted<E>(
     );
     let report = run(&mut |budget| {
         crate::analyze::accounting::update(&mut accounting, |record| {
-            record.set_limit("max_states", budget.max_states)?;
-            record.set_limit("max_transitions", budget.max_transitions)
+            record.set_limit("max_states", budget.exploration.max_states)?;
+            record.set_limit("max_transitions", budget.exploration.max_transitions)
         });
     })?;
     if let EngineReport::ProtocolAnalysis(artifact) = &report {

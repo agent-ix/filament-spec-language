@@ -584,8 +584,10 @@ fn row_3485_undefined_at_a_time_lock_routes() {
             ),
             letters: &wrapped,
             limits: DigitalLimits {
-                max_states: u64::MAX,
-                max_transitions: u64::MAX,
+                exploration: fsl_eval::simulation::ExplorationLimits {
+                    max_states: u64::MAX,
+                    max_transitions: u64::MAX,
+                },
                 max_automaton_states: u64::MAX,
             },
         },

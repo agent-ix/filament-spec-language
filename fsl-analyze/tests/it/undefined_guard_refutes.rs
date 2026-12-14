@@ -149,8 +149,10 @@ fn digital_safety() {
             ),
             letters: &letters,
             limits: DigitalLimits {
-                max_states: u64::MAX,
-                max_transitions: u64::MAX,
+                exploration: fsl_eval::simulation::ExplorationLimits {
+                    max_states: u64::MAX,
+                    max_transitions: u64::MAX,
+                },
                 max_automaton_states: u64::MAX,
             },
         },
@@ -238,8 +240,10 @@ fn digital_refutation_replays() {
             ),
             letters: &letters,
             limits: DigitalLimits {
-                max_states: u64::MAX,
-                max_transitions: u64::MAX,
+                exploration: fsl_eval::simulation::ExplorationLimits {
+                    max_states: u64::MAX,
+                    max_transitions: u64::MAX,
+                },
                 max_automaton_states: u64::MAX,
             },
         },

@@ -93,10 +93,8 @@ use ix_trace_rs::implements;
 /// The budgets of one digital-clock run (FR-625's limits).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DigitalLimits {
-    /// The most product vertices the run stores.
-    pub max_states: u64,
-    /// The most product edges the run explores.
-    pub max_transitions: u64,
+    /// The most product vertices and edges the run stores or explores.
+    pub exploration: fsl_eval::simulation::ExplorationLimits<u64>,
     /// The most claim-automaton states the run materialises.
     pub max_automaton_states: u64,
 }
@@ -105,8 +103,11 @@ impl SettingLimits for DigitalLimits {
     #[implements("FR-255-AC-3")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         vec![
-            (Setting::ModelCheckMaxStates, self.max_states),
-            (Setting::ModelCheckMaxTransitions, self.max_transitions),
+            (Setting::ModelCheckMaxStates, self.exploration.max_states),
+            (
+                Setting::ModelCheckMaxTransitions,
+                self.exploration.max_transitions,
+            ),
             (
                 Setting::ModelCheckMaxAutomatonStates,
                 self.max_automaton_states,
@@ -117,8 +118,8 @@ impl SettingLimits for DigitalLimits {
     #[implements("FR-255-AC-3")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         let slot = match setting {
-            Setting::ModelCheckMaxStates => &mut self.max_states,
-            Setting::ModelCheckMaxTransitions => &mut self.max_transitions,
+            Setting::ModelCheckMaxStates => &mut self.exploration.max_states,
+            Setting::ModelCheckMaxTransitions => &mut self.exploration.max_transitions,
             Setting::ModelCheckMaxAutomatonStates => &mut self.max_automaton_states,
             _ => return false,
         };
@@ -857,7 +858,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             if matches!(stop, BudgetStop::Cancelled(_)) {
                 return Err(self.cancelled());
             }
-            return Err(self.limit(ModelCheckLimit::MaxStates, limits.max_states));
+            return Err(self.limit(ModelCheckLimit::MaxStates, limits.exploration.max_states));
         }
         self.stats.product_states += 1;
         let index = product.vertices.len();
@@ -884,7 +885,10 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             if matches!(stop, BudgetStop::Cancelled(_)) {
                 return Err(self.cancelled());
             }
-            return Err(self.limit(ModelCheckLimit::MaxTransitions, limits.max_transitions));
+            return Err(self.limit(
+                ModelCheckLimit::MaxTransitions,
+                limits.exploration.max_transitions,
+            ));
         }
         self.stats.product_edges += 1;
         if via == Via::Stutter {
@@ -1790,8 +1794,11 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                     Some(&to) => to,
                     None => {
                         let limits = self.request.limits;
-                        if u64::try_from(states.len()).unwrap_or(u64::MAX) >= limits.max_states {
-                            return Err(self.limit(ModelCheckLimit::MaxStates, limits.max_states));
+                        if u64::try_from(states.len()).unwrap_or(u64::MAX)
+                            >= limits.exploration.max_states
+                        {
+                            return Err(self
+                                .limit(ModelCheckLimit::MaxStates, limits.exploration.max_states));
                         }
                         index.insert(found, states.len());
                         states.push(post);
