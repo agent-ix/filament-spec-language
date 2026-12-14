@@ -44,16 +44,14 @@ mod replay_contracts;
 
 #[test]
 #[trace("FR-1046-AC-7")]
-fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
+fn a_model_replay_acquisition_allocation_keeps_the_actual_item_resource_evidence() {
     use fsl_analyze::analyze::{analyze_items, split_records, Engines};
     let case = case(&crate::derived_request_support::counter_body(""), &[0]);
     let mut item = case.model_item();
-    let calls = std::cell::Cell::new(0);
-    item.replay = Box::new(|payload, _cancel, _output_owner| {
-        assert!(!payload.prefix.is_empty(), "actual native counterexample");
-        calls.set(calls.get() + 1);
-        Err(allocation_refusal(7331))
-    });
+    assert!(
+        matches!(&case.outcome, ModelCheckOutcome::Violated { counterexample, .. } if !counterexample.prefix.is_empty())
+    );
+    item.replay = Err(allocation_refusal(7331));
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -71,7 +69,6 @@ fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
     };
     let (mut records, found) = split_records(records, case.checked());
     assert!(found.is_empty());
-    assert_eq!(calls.get(), 1);
     assert_allocation_outcome(&mut records, 7331, &mut output_admission);
 }
 
@@ -587,7 +584,7 @@ fn a_meter_or_candidate_stop_settles_naming_its_setting() {
 /// settles `refuted`, `decisive-counterexample`, `Refuted`, violation, only
 /// through its replay, and the record carries the counterexample with `kind:
 /// Deadlock`.
-#[trace("TC-522", "FR-127-AC-1")]
+#[trace("TC-522", "FR-127-AC-1", "FR-1051-AC-42")]
 #[test]
 fn a_deadlock_violation_settles_refuted_through_its_replay() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -656,11 +653,15 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     truncated.prefix.pop();
     let parity = settle_model_check(
         violated(truncated),
-        &ModelCheckLimits::default(),
-        &case.request(),
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| replay(&case, payload.clone(), &filament_exact::Cancel::new()),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(cause) = parity.value.native_value() else {
@@ -690,11 +691,15 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     altered.prefix[0].post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
     let refused = settle_model_check(
         violated(altered),
-        &ModelCheckLimits::default(),
-        &case.request(),
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| replay(&case, payload.clone(), &filament_exact::Cancel::new()),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -704,16 +709,18 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
 
     let failed = settle_model_check(
         violated(counterexample(&case)),
-        &ModelCheckLimits::default(),
-        &case.request(),
-        &mut output_admission,
-        &Cancel::new(),
-        |_, _output_owner| {
-            Err(ReplayRefusal::Fault(InternalFault::new(
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(ReplayRefusal::Fault(InternalFault::new(
                 "test",
                 "replay-faults",
-            )))
+            ))),
         },
+        &mut output_admission,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(failed.value.native_value(), TerminalValue::Failed));
@@ -779,11 +786,15 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
             counterexample: Box::new(deadlock),
             stats: RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &case.request(),
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| replay(&case, payload.clone(), &filament_exact::Cancel::new()),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

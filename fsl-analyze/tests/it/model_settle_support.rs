@@ -128,7 +128,7 @@ impl Case {
     }
 
     /// Original source transport; settlement supplies the actual native payload.
-    pub(crate) fn replay_data(&self) -> fsl_replay::TraceReplayData<'_> {
+    pub(crate) fn replay_data(&self) -> fsl_replay::TraceReplayData<'static> {
         let (node, occurrence) = deadlock_freedom_clause();
         let source = self.checked.checker_record().source();
         fsl_replay::TraceReplayData {

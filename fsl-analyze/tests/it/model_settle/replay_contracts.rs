@@ -27,31 +27,18 @@ fn record(case: Case, output: &mut OutputAdmission) -> fsl_replay::ModelCheckRec
         .map(Some),
         smt_encoding: fsl_replay::SmtEncodingLimits::default(),
     };
-    let replay_subject = trace_subject(&case);
-    let wire = request(
-        &case.checked,
-        &[],
-        &case.documents.document,
-        case.documents.snapshot_bytes(),
-        &case.unit,
-    );
-    let (node, occurrence) = deadlock_freedom_clause();
+    let replay = case.replay_data();
     settle_model_check(
         case.outcome,
-        &ModelCheckLimits::default(),
-        &certificate,
-        output,
-        &Cancel::new(),
-        |witness, _owner| {
-            crate::model_intake_support::replay_model_trace(
-                wire,
-                &replay_subject,
-                &envelope_at(witness, node, occurrence),
-                None,
-                ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
-            )
+        fsl_replay::ModelSettlementRequest {
+            certificate: &certificate,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(replay),
         },
+        output,
     )
     .expect("the fixture native construction succeeds")
 }
