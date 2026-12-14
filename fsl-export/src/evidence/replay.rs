@@ -375,6 +375,7 @@ fn trace_snapshot(
 
 /// Decode a TLC value according to the checked source value type and export
 /// name map, preserving optional and bounded-field admission.
+#[implements("FR-1022-AC-18")]
 fn snapshot_value(
     raw: &Value,
     value_type: &ValueType,
