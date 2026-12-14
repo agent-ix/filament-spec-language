@@ -584,14 +584,6 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
     let handoff = handoff_package(&world.package, world.packages());
     let bare = handoff.bare();
     let cancel = Cancel::new();
-    let input = PackageModelInput::of_with_native_budget(
-        &bare,
-        world.packages(),
-        ModelNormalizationLimits::default(),
-        &cancel,
-        None,
-    )
-    .unwrap();
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let mut native = world.subject(AB, UNLIMITED);
@@ -608,6 +600,14 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
     native.simulation.limits.observation.document_bytes = 8_000_011;
     native.simulation.limits.observation.objects_per_document = 100_019;
     native.simulation.limits.observation.values_per_document = 1_000_099;
+    let input = PackageModelInput::of_with_native_budget(
+        &bare,
+        world.packages(),
+        native.simulation.limits.normalization,
+        &cancel,
+        None,
+    )
+    .unwrap();
     let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
     request.subject = native.clone();
     let run = check_state_graph(request, &mut owner, &cancel).unwrap();
