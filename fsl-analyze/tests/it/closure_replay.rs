@@ -35,10 +35,7 @@ const ZERO: &str = "always eventually holds(c.value = 0)";
 #[trace("FSpec-FR-362-AC-3")]
 fn alternating_enabled_identities_are_weak_each_fair_but_not_weak_whole_fair() {
     // TC-291's phase is `value`, Toggle is `inc`, and Op(x) is `setTo(n)`.
-    let mut domain: serde_json::Value =
-        serde_json::from_slice(&document_with_ranged_parameter()).expect("domain JSON");
-    domain["types"][0]["constraints"][0]["operands"]["value"] = "1".into();
-    domain["types"][0]["constraints"][1]["operands"]["value"] = "2".into();
+    let domain = document_with_ranged_parameter();
     let body = "pre Phase using v on M::Counter::inc { self.value = 1 or self.value = 2 }\n\
         post Toggle using v on M::Counter::inc { (pre(self.value) = 1 and self.value = 2) or (pre(self.value) = 2 and self.value = 1) }\n\
         pre Enabled using v on M::Counter::setTo { self.value = n }\n\
@@ -50,7 +47,7 @@ fn alternating_enabled_identities_are_weak_each_fair_but_not_weak_whole_fair() {
         ("fair strong whole M::Counter::setTo;", false),
     ] {
         let fixture = crate::liveness_support::fixture(
-            serde_json::to_vec(&domain).expect("domain bytes"),
+            domain.clone(),
             body,
             fairness,
             FORMULA,
