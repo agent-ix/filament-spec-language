@@ -1143,7 +1143,7 @@ mod fairness_strength_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FSpec-FR-380-AC-3", "FR-530-AC-2")]
+    #[trace("FSpec-FR-380-AC-3")]
     fn composition_supplies_require_strong_each_to_discharge_whole() {
         use FairnessGranularity::{Each, Whole};
         use FairnessKind::{Strong, Weak};
