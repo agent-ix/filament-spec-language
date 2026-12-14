@@ -161,7 +161,12 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
             .map(|(at, operation)| {
                 let schedule = schedules
                     .iter()
-                    .find(|((state, name), _)| state == at && name.ends_with(*operation))
+                    .find(|((state, name), _)| {
+                        state == at
+                            && name
+                                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                                .any(|part| part == *operation)
+                    })
                     .unwrap()
                     .1
                     .clone();
