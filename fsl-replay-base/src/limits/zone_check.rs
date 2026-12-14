@@ -33,7 +33,7 @@ impl Default for ZoneCheckLimits {
 impl ZoneCheckLimits {
     /// Apply the zone rows of `settings` to their published defaults.
     #[must_use]
-    #[implements("FR-255-AC-61")]
+    #[implements("FR-255-AC-64")]
     pub fn from_settings(settings: &dyn SettingLimits) -> Self {
         let mut limits = Self::default();
         for (setting, bound) in settings.bounds() {
@@ -44,7 +44,7 @@ impl ZoneCheckLimits {
 }
 
 impl SettingLimits for ZoneCheckLimits {
-    #[implements("FR-255-AC-3", "FR-255-AC-61")]
+    #[implements("FR-255-AC-3", "FR-255-AC-64")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         vec![
             (
@@ -63,7 +63,7 @@ impl SettingLimits for ZoneCheckLimits {
         ]
     }
 
-    #[implements("FR-255-AC-3", "FR-255-AC-61")]
+    #[implements("FR-255-AC-3", "FR-255-AC-64", "FR-255-AC-65")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         let slot = match setting {
             Setting::ZoneCheckMaxSymbolicStates => &mut self.max_symbolic_states,

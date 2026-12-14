@@ -339,7 +339,7 @@ pub(super) fn with_stated(
 /// The zone search's limits under `bounds`, each unset one at its FR-255
 /// default.
 #[implements("FR-239-AC-7")]
-#[implements("FR-255-AC-61")]
+#[implements("FR-255-AC-64")]
 pub(super) fn zone_limits(bounds: &EngineBounds) -> ZoneCheckLimits {
     ZoneCheckLimits::from_settings(bounds)
 }

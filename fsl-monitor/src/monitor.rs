@@ -746,7 +746,6 @@ impl Runs<'_> {
     /// admitted, in position order, before any clause is evaluated, so an
     /// earlier clause's verdict never hides an admission failure.
     #[implements("FR-641-AC-9")]
-    #[implements("FR-255-AC-61")]
     fn admit_positions(&self, input: &TraceInput) -> Result<(), Failure> {
         let graph = self.package.checker_record();
         for clause in &self.request.clauses {
@@ -867,7 +866,6 @@ impl Runs<'_> {
     }
 
     /// One clause over a `Samples` trace.
-    #[implements("FR-255-AC-61")]
     fn samples_run(&self, clause: &MonitorClause) -> Result<ClauseRunReport, Failure> {
         let MonitorTrace::Samples { subject, samples } = &self.request.trace else {
             return Err(StageFailure::Fault(InternalFault::new(
