@@ -758,8 +758,8 @@ pub(crate) fn selected_model_subject_occurrence(
 pub(super) type UnavailableEmission = std::cell::RefCell<Option<Box<fsl_package_base::EmitRefusal>>>;
 
 /// The replay's fault for an emission the emitter refused. A refusal that
-/// carries its own catalog cause (the emit output limit, a missing temporal
-/// clock selection) is kept in `unavailable`: the item then settles the FR-621
+/// is an emit limit (`stage_limit_exceeded`) or a missing temporal
+/// clock selection is kept in `unavailable`: the item then settles the FR-621
 /// unavailable-graph disposition with that original refusal. Any other
 /// refusal is the replay's fault.
 #[implements("FR-621-AC-31")]
@@ -768,12 +768,12 @@ pub(super) fn emission_fault(
     unavailable: &UnavailableEmission,
 ) -> ReplayRefusal {
     use fsl_package_base::EmitRefusal;
-    if matches!(
-        refusal,
-        EmitRefusal::OutputLimit(_)
-            | EmitRefusal::MissingTemporalClockSelection { .. }
-            | EmitRefusal::ClockSelection(_)
-    ) {
+    if refusal.code() == fsl_foundation::Code::StageLimitExceeded
+        || matches!(
+            refusal,
+            EmitRefusal::MissingTemporalClockSelection { .. } | EmitRefusal::ClockSelection(_)
+        )
+    {
         unavailable.replace(Some(Box::new(refusal)));
     }
     ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission"))

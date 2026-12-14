@@ -388,15 +388,19 @@ fn request_byte_ceiling_is_reached_and_raised() {
     fits.expect("analyze", "success", 0);
 }
 
-/// `fsl analyze` of `path` under `--limit emit.output_bytes=bound`.
-fn analyze_with_emit_limit(path: &std::path::Path, bound: u64) -> super::Outcome {
+/// `fsl analyze` of `path` under `--limit <setting>=<bound>`.
+fn analyze_with_limit(
+    path: &std::path::Path,
+    setting: fsl_foundation::Setting,
+    bound: u64,
+) -> super::Outcome {
     use fsl_command::command::CommandLimits;
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::SettingName;
 
     let mut limits = CommandLimits::analyze();
     limits
-        .set(SettingName::Stage(Setting::EmitOutputBytes), bound)
-        .expect("analyze exposes emit.output_bytes");
+        .set(SettingName::Stage(setting), bound)
+        .expect("analyze exposes the setting");
     match fsl_command::command::analyze_with_providers_and_limits(
         path,
         RunLimits::default(),
@@ -411,47 +415,50 @@ fn analyze_with_emit_limit(path: &std::path::Path, bound: u64) -> super::Outcome
     }
 }
 
-/// FR-264-AC-7, FR-255-AC-24: `--limit emit.output_bytes=B` below the package
-/// size settles the analyze request `incomplete` with `stage_limit_exceeded`
-/// naming `emit.output_bytes`, exit 22, as `fsl compile` does; never
-/// `internal-failure`. The counter request emits at the source; the corpus
-/// hyper requests emit inside the item's replay.
+/// FR-264-AC-7, FR-255-AC-24: an emit limit (`emit.output_bytes`,
+/// `emit.use_location_work_units`) below the package's need settles the
+/// analyze request `incomplete` with `stage_limit_exceeded` naming the
+/// setting, exit 22, as `fsl compile` does; never `internal-failure`. The
+/// counter request emits at the source; the corpus hyper requests emit inside
+/// the item's replay.
 #[test]
 #[trace("FR-264-AC-7", "FR-255-AC-24")]
 fn analyze_emit_output_bytes_limit_is_incomplete_not_internal_failure() {
+    use fsl_foundation::Setting;
+
     let corpus =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/corpus/refinement");
     let (_case, counter_path) = counter(
         SOURCE.as_bytes(),
         &request(json!([{"claim": "WithinCapacity"}])),
     );
-    let requests = [
-        ("counter", counter_path),
-        (
-            "hyper-single-impossible",
-            corpus.join("hyper-single-impossible.analyze.json"),
-        ),
-        (
-            "hyper-single-reaches-three",
-            corpus.join("hyper-single-reaches-three.analyze.json"),
-        ),
+    let hyper_impossible = corpus.join("hyper-single-impossible.analyze.json");
+    let hyper_reaches_three = corpus.join("hyper-single-reaches-three.analyze.json");
+    let rows = [
+        (&counter_path, Setting::EmitOutputBytes, 0),
+        (&counter_path, Setting::EmitOutputBytes, 10),
+        (&hyper_impossible, Setting::EmitOutputBytes, 0),
+        (&hyper_impossible, Setting::EmitOutputBytes, 10),
+        (&hyper_reaches_three, Setting::EmitOutputBytes, 0),
+        (&hyper_reaches_three, Setting::EmitOutputBytes, 10),
+        (&counter_path, Setting::EmitUseLocationWorkUnits, 1),
+        (&hyper_impossible, Setting::EmitUseLocationWorkUnits, 1),
+        (&hyper_reaches_three, Setting::EmitUseLocationWorkUnits, 1),
     ];
-    for (name, path) in &requests {
-        for bound in [0, 10] {
-            let outcome = analyze_with_emit_limit(path, bound);
-            let document = outcome.expect("analyze", "incomplete", 22);
-            let limited = document["items"]
-                .as_array()
-                .expect("items")
-                .iter()
-                .map(|item| &item["record"]["diagnostic"])
-                .find(|diagnostic| diagnostic["code"] == "stage_limit_exceeded")
-                .unwrap_or_else(|| panic!("{name} at {bound}: no limit item: {document}"));
-            assert!(
-                limited.to_string().contains("emit.output_bytes"),
-                "{name} at {bound}: {limited}"
-            );
-        }
+    for (path, setting, bound) in rows {
+        let outcome = analyze_with_limit(path, setting, bound);
+        let document = outcome.expect("analyze", "incomplete", 22);
+        let limited = document["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| &item["record"]["diagnostic"])
+            .find(|diagnostic| diagnostic["code"] == "stage_limit_exceeded")
+            .unwrap_or_else(|| panic!("{setting}={bound} on {path:?}: no limit item: {document}"));
+        assert!(
+            limited.to_string().contains(&setting.to_string()),
+            "{setting}={bound} on {path:?}: {limited}"
+        );
     }
 }
 
