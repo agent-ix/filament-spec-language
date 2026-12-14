@@ -3237,8 +3237,8 @@ struct UseVisitor<'a> {
     resolver: &'a WorkspaceResolver<'a>,
     generic_types: Vec<BTreeSet<String>>,
     bindings: Vec<BTreeMap<String, Option<Reference>>>,
-    field_bindings: Vec<BTreeMap<String, BTreeMap<String, Reference>>>,
-    local_types: Vec<BTreeMap<String, String>>,
+    field_bindings: Vec<BTreeMap<String, Option<BTreeMap<String, Reference>>>>,
+    local_types: Vec<BTreeMap<String, Option<String>>>,
     local_struct_fields: BTreeMap<String, BTreeMap<String, Reference>>,
     references: BTreeSet<WorkspaceUse>,
 }
@@ -3305,7 +3305,9 @@ impl UseVisitor<'_> {
                 self.local_types
                     .iter()
                     .rev()
-                    .find_map(|scope| scope.get(&name.to_string()).cloned())
+                    .find_map(|scope| scope.get(&name.to_string()))
+                    .cloned()
+                    .flatten()
             })
         } else {
             self.local_type_from_expr(local)
@@ -3417,11 +3419,7 @@ impl UseVisitor<'_> {
 
     #[implements("FR-060-AC-11")]
     fn bind_local_type(&mut self, pattern: &syn::Pat, local_type: Option<String>) {
-        let (Some(name), Some(local_type), Some(scope)) = (
-            pattern_name(pattern),
-            local_type,
-            self.local_types.last_mut(),
-        ) else {
+        let (Some(name), Some(scope)) = (pattern_name(pattern), self.local_types.last_mut()) else {
             return;
         };
         scope.insert(name, local_type);
@@ -3480,13 +3478,15 @@ impl UseVisitor<'_> {
                 self.field_bindings
                     .iter()
                     .rev()
-                    .find_map(|scope| scope.get(&name)?.get(&member.to_string()).cloned())
+                    .find_map(|scope| scope.get(&name))
+                    .and_then(|fields| fields.as_ref()?.get(&member.to_string()).cloned())
                     .or_else(|| {
                         let local_type = self
                             .local_types
                             .iter()
                             .rev()
-                            .find_map(|scope| scope.get(&name))?;
+                            .find_map(|scope| scope.get(&name))?
+                            .as_ref()?;
                         self.local_struct_fields
                             .get(local_type)?
                             .get(&member.to_string())
@@ -3942,12 +3942,10 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                 .collect();
             (!fields.is_empty()).then_some(fields)
         });
-        if let (Some(name), Some(fields), Some(scope)) = (
-            pattern_name(&local.pat),
-            field_bindings,
-            self.field_bindings.last_mut(),
-        ) {
-            scope.insert(name, fields);
+        if let (Some(name), Some(scope)) =
+            (pattern_name(&local.pat), self.field_bindings.last_mut())
+        {
+            scope.insert(name, field_bindings);
         }
         let local_type = match &local.pat {
             syn::Pat::Type(pattern) => self.local_type_from_type(&pattern.ty),
@@ -5292,7 +5290,7 @@ mod tests {
     #[test]
     #[trace("FR-060-AC-11")]
     fn workspace_destructured_context_preserves_external_field_receiver_types() {
-        let root = workspace_use_fixture("struct Context<'a> { graph: &'a provider::Graph } struct OtherContext<'a> { graph: &'a provider::OtherGraph } fn inspect(cx: Context<'_>, wrong: OtherContext<'_>) { let Context { graph } = cx; graph.retained_key(); let OtherContext { graph } = wrong; graph.other(); }", "");
+        let root = workspace_use_fixture("struct Context<'a> { graph: &'a provider::Graph } struct OtherContext<'a> { graph: &'a provider::OtherGraph } fn make_other() -> OtherContext<'static> { loop {} } fn inspect(cx: Context<'_>, wrong: OtherContext<'_>) { let Context { graph } = cx; graph.retained_key(); let OtherContext { graph } = wrong; graph.other(); let cx = make_other(); let OtherContext { graph } = cx; graph.other(); }", "");
         fs::write(root.path().join("provider/src/lib.rs"), "pub struct Graph; impl Graph { pub fn retained_key(&self) {} pub fn other(&self) {} pub fn unused(&self) {} } pub struct OtherGraph; impl OtherGraph { pub fn retained_key(&self) {} pub fn other(&self) {} }").expect("context provider");
         let scan = scan_public_surface(root.path()).expect("context scan");
         for (path, unused) in [
