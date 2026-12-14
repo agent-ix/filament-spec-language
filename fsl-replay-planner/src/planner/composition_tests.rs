@@ -339,20 +339,32 @@ pub(super) fn cycle_candidate(key: &ItemKey, index: usize, result: &str) -> Valu
     json!({"request": item_json(key, index), "result": entry})
 }
 
-fn refuted_cycle_candidate(key: &ItemKey, index: usize, transcript: usize) -> Value {
+/// An FR-331 `counterexamples` entry carrying an FR-364 model-arm bad
+/// prefix: a reachable safety violation, a real counterexample on the shared
+/// subject (FSpec FR-176 "Failed component check"). `position` tells entries
+/// apart.
+pub(super) fn safety_counterexamples(index: usize, position: usize) -> Value {
+    json!({
+        "request_index": index,
+        "backend": "en-1",
+        "counterexample": {
+            "trace": "model", "kind": "formula", "initial_state": 0,
+            "prefix": [], "loop": [], "over_binding": null, "interval": null,
+            "fairness": [], "trace_position": position,
+        },
+    })
+}
+
+fn refuted_cycle_candidate(key: &ItemKey, index: usize, position: usize) -> Value {
     let entry = entry_of(
         key,
         index,
-        json!({"result": "refuted", "counterexample": transcript}),
+        json!({"result": "refuted", "counterexample": position}),
     );
     json!({
         "request": item_json(key, index),
         "result": entry,
-        "counterexamples": {
-            "request_index": index,
-            "backend": "verus",
-            "transcript": transcript,
-        },
+        "counterexamples": safety_counterexamples(index, position),
     })
 }
 
@@ -705,15 +717,16 @@ fn a_cyclic_round_refutation_wins_and_keeps_the_lowest_slot_counterexample() {
     assert_eq!(result.value, PlannerValue::Refuted);
     let wire = result.to_wire().expect("planner result");
     assert_eq!(wire["basis"], "decisive-counterexample");
+    assert_eq!(wire["counterexamples"]["counterexample"]["trace_position"], 21);
     let group = &wire["discharge"]["iterations"][0];
     assert_eq!(group["rounds"].as_array().unwrap().len(), 1);
     assert_eq!(group["rounds"][0]["results"][0]["slot"], 0);
     assert_eq!(
-        group["rounds"][0]["results"][0]["counterexamples"]["transcript"],
+        group["rounds"][0]["results"][0]["counterexamples"]["counterexample"]["trace_position"],
         21
     );
     assert_eq!(
-        group["rounds"][0]["results"][1]["counterexamples"]["transcript"],
+        group["rounds"][0]["results"][1]["counterexamples"]["counterexample"]["trace_position"],
         22
     );
     let SlotKey::Item(first) = &component_slots[0].1.key else {

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use fsl_replay_base::proof_result::CertificationPolicy;
 use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::implements;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::ag1::RunBinding;
 use super::declaration::{ItemRole, PlannerDeclaration, SlotBacking};
@@ -31,6 +31,39 @@ pub struct NativePremise {
     pub request_index: u64,
     /// The record the premise item settled with.
     pub record: TerminalRecord,
+    /// The premise item's certificate document, when it carries one: the
+    /// discharge record names the content digest of its canonical bytes.
+    pub certificate: Option<Value>,
+    /// A `refuted` premise item's FR-331 `counterexamples` entry, whose
+    /// counterexample the run replayed: the real-counterexample test reads
+    /// it (FSpec FR-176 "Failed component check").
+    pub counterexamples: Option<Value>,
+}
+
+impl NativePremise {
+    /// The result the slot is filled with: the record, beside the members
+    /// of the premise's FR-331 result pair the composition reads.
+    fn into_result(self, key: super::key::ItemKey) -> PremiseResult {
+        let mut wire = Map::new();
+        if let Some(certificate) = self.certificate {
+            let mut result = Map::new();
+            result.insert("certificate".to_owned(), certificate);
+            wire.insert("result".to_owned(), Value::Object(result));
+        }
+        if let Some(counterexamples) = self.counterexamples {
+            wire.insert("counterexamples".to_owned(), counterexamples);
+        }
+        let mut premise = PremiseResult::from_record(
+            PremiseItem {
+                key,
+                request_index: self.request_index,
+                bounds: Vec::new(),
+            },
+            self.record,
+        );
+        premise.wire = (!wire.is_empty()).then_some(Value::Object(wire));
+        premise
+    }
 }
 
 /// Settle `declaration`, an acyclic `assume-guarantee` composition, from the
@@ -41,7 +74,7 @@ pub struct NativePremise {
 ///
 /// The planner's settlement refusal, or [`SettleRefusal::UnsupportedRule`]
 /// for a declaration that is not a composition.
-#[implements("FR-1044-AC-2", "FSpec-FR-489-AC-15")]
+#[implements("FR-1044-AC-2", "FR-1044-AC-19", "FSpec-FR-489-AC-15")]
 pub fn settle_native(
     declaration: PlannerDeclaration,
     mut premises: BTreeMap<usize, NativePremise>,
@@ -58,14 +91,7 @@ pub fn settle_native(
         .map(|(index, derived)| {
             let fill = match (&derived.backing, &derived.key, premises.remove(&index)) {
                 (SlotBacking::Item, SlotKey::Item(key), Some(premise)) => {
-                    SlotFill::Result(Box::new(PremiseResult::from_record(
-                        PremiseItem {
-                            key: key.clone(),
-                            request_index: premise.request_index,
-                            bounds: Vec::new(),
-                        },
-                        premise.record,
-                    )))
+                    SlotFill::Result(Box::new(premise.into_result(key.clone())))
                 }
                 _ => SlotFill::Unfilled,
             };

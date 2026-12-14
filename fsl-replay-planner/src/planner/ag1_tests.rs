@@ -346,6 +346,8 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
                 NativePremise {
                     request_index,
                     record,
+                    certificate: None,
+                    counterexamples: None,
                 },
             )
         })
@@ -402,4 +404,247 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
             }
         ))
     ));
+}
+
+/// The `refuted` FR-331 pair for the slot keyed `key`, carrying
+/// `counterexamples`.
+fn refuted_pair(key: &super::super::key::ItemKey, index: usize, counterexamples: Value) -> Value {
+    use super::super::tests::{entry_of, item_json};
+    json!({
+        "request": item_json(key, index),
+        "result": entry_of(key, index, json!({"result": "refuted", "counterexample": 0})),
+        "counterexamples": counterexamples,
+    })
+}
+
+/// A lasso of `trace` whose loop is `steps`, made under no fairness.
+fn lasso(index: usize, steps: Value) -> Value {
+    json!({
+        "request_index": index,
+        "backend": "en-1",
+        "counterexample": {
+            "trace": "model", "kind": "formula", "initial_state": 0,
+            "prefix": [], "loop": steps, "over_binding": null, "interval": null,
+            "fairness": [], "trace_position": 0,
+        },
+    })
+}
+
+fn item_key(declaration: &PlannerDeclaration, slot: usize) -> super::super::key::ItemKey {
+    match &declaration.slots[slot].key {
+        SlotKey::Item(key) => key.clone(),
+        SlotKey::Local(_) => panic!("slot {slot} is item-backed"),
+    }
+}
+
+#[trace("TC-3308", "FR-530-AC-21")]
+#[trace("FSpec-TC-2125", "FSpec-FR-492-AC-25", "FSpec-FR-176-AC-13")]
+#[test]
+fn a_real_component_refutation_refutes_and_a_closure_stutter_lasso_does_not() {
+    use super::super::composition_tests::safety_counterexamples;
+    use super::super::tests::{entry_of, item_json};
+    use fsl_replay_base::outcome::label::ItemLabel;
+    use fsl_replay_base::proof_result::{InconclusiveCause, PremiseOutcome};
+    let (declaration, mut request) = assumed();
+    let producer = item_key(&declaration, COMPONENT_PRODUCER);
+    let consumer = item_key(&declaration, COMPONENT_CONSUMER);
+    request["slots"][COMPONENT_PRODUCER]["result"] = refuted_pair(
+        &producer,
+        COMPONENT_PRODUCER,
+        safety_counterexamples(COMPONENT_PRODUCER, 4),
+    );
+    request["slots"][COMPONENT_CONSUMER]["result"] = json!({
+        "request": item_json(&consumer, COMPONENT_CONSUMER),
+        "result": entry_of(&consumer, COMPONENT_CONSUMER, json!({
+            "result": "inconclusive", "cause": {"type": "undecided-successor"},
+        })),
+    });
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Refuted);
+    let wire = result.to_wire().expect("wire");
+    assert_eq!(wire["basis"], "decisive-counterexample");
+    assert_eq!(
+        wire["counterexamples"],
+        safety_counterexamples(COMPONENT_PRODUCER, 4)
+    );
+    assert!(wire.get("mismatch").is_none());
+    assert!(wire.get("cause").is_none());
+
+    // The liveness lasso whose loop is the one closure stutter step is not a
+    // behaviour of the subject: the slot stays unproved.
+    let closure = json!([{
+        "transition": {"type": "closure-stutter"},
+        "post_state": {"key": "k0"},
+    }]);
+    request["slots"][COMPONENT_PRODUCER]["result"] =
+        refuted_pair(&producer, COMPONENT_PRODUCER, lasso(COMPONENT_PRODUCER, closure));
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Inconclusive);
+    assert!(result.counterexamples.is_none());
+    assert!(matches!(
+        result.cause.as_deref(),
+        Some(super::super::settle::PlannerCause::Inconclusive(
+            InconclusiveCause::PremiseUnproved {
+                premise: 0,
+                result: PremiseOutcome::Label(ItemLabel::Refuted),
+            }
+        ))
+    ));
+}
+
+#[trace("TC-3308", "FR-530-AC-21")]
+#[trace("FSpec-TC-2123", "FSpec-FR-176-AC-13")]
+#[test]
+fn a_lasso_that_misses_the_conclusion_fairness_or_a_transcript_only_refutation_is_not_real() {
+    let (declaration, mut request) = assumed();
+    assert!(!declaration.supplies.is_empty());
+    let producer = item_key(&declaration, COMPONENT_PRODUCER);
+    let step = json!([{"transition": {"type": "operation"}, "post_state": {"key": "k1"}}]);
+    for counterexamples in [
+        lasso(COMPONENT_PRODUCER, step),
+        json!({"request_index": COMPONENT_PRODUCER, "backend": "en-1", "transcript": 0}),
+    ] {
+        request["slots"][COMPONENT_PRODUCER]["result"] =
+            refuted_pair(&producer, COMPONENT_PRODUCER, counterexamples);
+        let result = settled(&declaration, &request);
+        assert_eq!(result.value, PlannerValue::Inconclusive);
+        assert!(result.counterexamples.is_none());
+    }
+    // A lasso looping on the terminal stutter enables no operation, so every
+    // conclusion-fairness constraint holds on it: it is real.
+    let terminal = json!([{"transition": {"type": "terminal-stutter"}, "post_state": {"key": "k2"}}]);
+    request["slots"][COMPONENT_PRODUCER]["result"] =
+        refuted_pair(&producer, COMPONENT_PRODUCER, lasso(COMPONENT_PRODUCER, terminal));
+    assert_eq!(settled(&declaration, &request).value, PlannerValue::Refuted);
+}
+
+#[trace("TC-3308", "FR-530-AC-24")]
+#[trace("FSpec-TC-2123", "FSpec-FR-176-AC-14")]
+#[test]
+fn a_round_zero_refutation_that_is_not_real_adds_no_guarantee_and_the_rounds_continue() {
+    use super::super::composition_tests::{
+        cycle_candidate, selected_cycle, selected_cycle_request, with_assumptions,
+    };
+    let (_fixture, declaration) = selected_cycle();
+    assert!(!declaration.supplies.is_empty(), "the cycle supplies fairness");
+    let slots: Vec<usize> = declaration
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
+        .map(|(index, _)| index)
+        .collect();
+    let (first, second) = (item_key(&declaration, slots[0]), item_key(&declaration, slots[1]));
+    let step = json!([{"transition": {"type": "operation"}, "post_state": {"key": "k1"}}]);
+    let guarantees = vec![
+        cycle_candidate(&with_assumptions(&first, &[]), 0, "proved"),
+        refuted_pair(&with_assumptions(&second, &[]), 1, lasso(1, step)),
+        cycle_candidate(&with_assumptions(&second, &[slots[0]]), 2, "proved"),
+        cycle_candidate(&with_assumptions(&first, &[slots[1]]), 3, "proved"),
+    ];
+    let request = selected_cycle_request(&declaration, guarantees);
+    let result = settled(&declaration, &request);
+    let wire = result.to_wire().expect("wire");
+    assert_eq!(result.value, PlannerValue::Proved, "{wire:#}");
+    let rounds = wire["discharge"]["iterations"][0]["rounds"]
+        .as_array()
+        .expect("rounds");
+    assert!(rounds.len() >= 3, "{rounds:?}");
+    assert_eq!(rounds[0]["results"][1]["result"]["result"], "refuted");
+}
+
+#[trace("TC-3308", "FR-530-AC-23")]
+#[trace("FSpec-TC-2125", "FSpec-FR-492-AC-27", "FSpec-FR-489-AC-17")]
+#[test]
+fn an_environment_scheduling_constraint_is_listed_in_the_conclusion_fairness() {
+    use super::super::declaration::{EnvSupplies, EnvironmentMember, SchedulingPremise};
+    let (mut declaration, request) = assumed();
+    let before = conclusion_fairness(&declaration).expect("fairness").len();
+    let constraint = declaration.supplies[0].clone();
+    declaration.environment.push(EnvironmentMember {
+        name: "Sched".to_owned(),
+        supplier: "kernel".to_owned(),
+        supplies: EnvSupplies::Fairness(SchedulingPremise {
+            constraint: constraint.clone(),
+            operation: super::super::key::OperationRef {
+                context: super::super::tests::node("Counter"),
+                operation: "inc".to_owned(),
+            },
+        }),
+    });
+    let fairness = conclusion_fairness(&declaration).expect("fairness");
+    assert_eq!(fairness.len(), before + 1);
+    assert_eq!(
+        fairness.last(),
+        Some(&super::super::settle::fairness_value(&constraint).expect("value"))
+    );
+    let wire = settled(&declaration, &request).to_wire().expect("wire");
+    assert_eq!(wire["discharge"]["fairness"], json!(fairness));
+}
+
+#[trace("FR-1044-AC-9", "FR-1044-AC-19", "TC-3307")]
+#[test]
+fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
+    use super::super::composition_tests::safety_counterexamples;
+    use super::super::native::{settle_native, NativePremise};
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::proof_result::{CertificationPolicy, TerminalValue};
+    let (declaration, _) = assumed();
+    let premises = |counterexamples: Option<Value>| {
+        [
+            (
+                COMPONENT_PRODUCER,
+                NativePremise {
+                    request_index: 6,
+                    record: fsl_replay_settle::TerminalRecord::from_value(
+                        RequestIndex::new(6),
+                        TerminalValue::Refuted,
+                    ),
+                    certificate: None,
+                    counterexamples,
+                },
+            ),
+            (
+                COMPONENT_CONSUMER,
+                NativePremise {
+                    request_index: 7,
+                    record: fsl_replay_settle::TerminalRecord::proved(
+                        RequestIndex::new(7),
+                        BackendId::new("en-1"),
+                        1,
+                    ),
+                    certificate: Some(json!({"format": "certificate"})),
+                    counterexamples: None,
+                },
+            ),
+        ]
+        .into_iter()
+        .collect()
+    };
+    let run = RunBinding {
+        run: content_digest(b"analyze request"),
+        documents: Vec::new(),
+    };
+    let real = safety_counterexamples(6, 0);
+    let result = settle_native(
+        declaration.clone(),
+        premises(Some(real.clone())),
+        run.clone(),
+        CertificationPolicy::default(),
+    )
+    .expect("settles");
+    assert_eq!(result.value, PlannerValue::Refuted);
+    assert_eq!(result.counterexamples, Some(real));
+    let wire = result.to_wire().expect("wire");
+    let consumer = wire["discharge"]["discharges"]
+        .as_array()
+        .and_then(|entries| entries.iter().find(|entry| entry["slot"] == json!(COMPONENT_CONSUMER)))
+        .expect("the consumer slot is discharged");
+    assert_eq!(
+        consumer["certificate"],
+        json!(canonical_digest(&json!({"format": "certificate"})).expect("digest"))
+    );
+    let unreplayed = settle_native(declaration, premises(None), run, CertificationPolicy::default())
+        .expect("settles");
+    assert_eq!(unreplayed.value, PlannerValue::Inconclusive);
 }

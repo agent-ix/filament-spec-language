@@ -20,9 +20,10 @@ use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_foundation::node_wire::node_key_to_json;
 use fsl_semantics::check::{CheckedComposition, ClauseConstraint, ClauseRef, SlotRole};
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use super::declaration::strength_implies;
+use super::ag1;
 use super::key::KeyWireError;
 
 /// Why a declared interface does not meet a premise (FSpec FR-492 "Interface
@@ -94,6 +95,7 @@ impl InterfaceMismatch {
 /// The first interface mismatch `composition` declares, in FSpec FR-492's
 /// reason-major order; `None` when no premise names an absent or weaker
 /// interface.
+#[implements("FSpec-FR-492-AC-27", "FR-530-AC-23")]
 pub fn interface_mismatch(composition: &CheckedComposition) -> Option<InterfaceMismatch> {
     let slots = composition.slots();
     let needs: Vec<_> = slots
@@ -119,6 +121,25 @@ pub fn interface_mismatch(composition: &CheckedComposition) -> Option<InterfaceM
             needed: &row.fairness,
         })
         .collect();
+    // FSpec FR-176 "Fairness": the conclusion fairness is every `supplies`
+    // constraint and every environment scheduling constraint.
+    let environment = composition
+        .environment()
+        .iter()
+        .filter_map(|member| match &member.supplies {
+            fsl_semantics::check::Supplies::Fairness {
+                kind,
+                granularity,
+                context,
+                operation,
+            } => Some(MismatchSupply {
+                context,
+                operation,
+                kind: *kind,
+                granularity: *granularity,
+            }),
+            fsl_semantics::check::Supplies::Assumption(_) => None,
+        });
     let supplies: Vec<_> = composition
         .supplies()
         .iter()
@@ -128,6 +149,7 @@ pub fn interface_mismatch(composition: &CheckedComposition) -> Option<InterfaceM
             kind: row.kind,
             granularity: row.granularity,
         })
+        .chain(environment)
         .collect();
     let facts = MismatchFacts {
         needs: &needs,
@@ -181,8 +203,9 @@ pub struct MismatchSupply<'a> {
 /// Borrowed declaration facts, independent of requests or provider answers.
 ///
 /// Adapters supply needs in original full-slot order, retain complete clause
-/// identities, and include only actual `supplies` members, never environment
-/// records or pool results. Package adapters must read complete authenticated
+/// identities, and include the conclusion fairness: every actual `supplies`
+/// member and every environment scheduling constraint, never an environment
+/// record or pool result. Package adapters must read complete authenticated
 /// clause facts or return their typed projection refusal before calling this
 /// API. An unread, unsupported or refused fact is never an empty fairness set.
 /// The source checker's legacy absent-clause-facts case remains vacuously met.
@@ -194,7 +217,8 @@ pub struct MismatchFacts<'a> {
     pub declared: &'a [&'a ClauseRef],
     /// Actual peer clause fairness rows.
     pub clauses: &'a [MismatchClauseFairness<'a>],
-    /// Actual composition supplies, with original context and operation identities.
+    /// The conclusion fairness (`supplies`, then environment scheduling
+    /// constraints), with original context and operation identities.
     pub supplies: &'a [MismatchSupply<'a>],
 }
 
@@ -237,6 +261,7 @@ pub enum MismatchRefusal {
 /// Package read failures must remain typed adapter refusals, never missing facts
 /// or `None`. Provider admission must compare the full independently recomputed
 /// witness; this function accepts no claimed witness or authority Boolean.
+#[implements("FSpec-FR-492-AC-27", "FSpec-FR-176-AC-12")]
 pub fn interface_mismatch_over(
     facts: MismatchFacts<'_>,
     budget: &mut NativeJoinBudget,
@@ -397,7 +422,7 @@ fn first_mismatch<'a, P: Provision>(
                     continue;
                 }
                 provision.work(1, Some(need.premise))?;
-                if strength_implies(
+                if ag1::implies(
                     (candidate.kind, candidate.granularity),
                     (needed.constraint.kind(), needed.constraint.granularity()),
                 ) {
@@ -612,9 +637,9 @@ mod mismatch_budget_tests {
         }
     }
 
-    /// Trace: FR-1044-AC-14
+    /// Trace: FR-1044-AC-14, FSpec-FR-176-AC-12, FSpec-FR-492-AC-27
     #[test]
-    fn mismatch_strength_matrix_matches_the_existing_fairness_law() {
+    fn mismatch_strength_matrix_matches_the_ag1_fairness_law() {
         let peer = peer("Sends");
         let context = node_in("producer", "Counter");
         let operation = Identifier::new("inc").unwrap();
@@ -630,10 +655,11 @@ mod mismatch_budget_tests {
             (FairnessKind::Strong, FairnessGranularity::Each),
         ];
         // Rows are supplies, columns needs. This frozen oracle is not computed
-        // by strength_implies or by the new decision core.
+        // by the decision core: FSpec FR-176 "Fairness" keeps FR-380's law
+        // except that a `weak` `each` supply never meets a `weak` `whole` need.
         let implies = [
             [true, false, false, false],
-            [true, true, false, false],
+            [false, true, false, false],
             [true, false, true, false],
             [true, true, true, true],
         ];

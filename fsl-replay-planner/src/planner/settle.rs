@@ -300,6 +300,11 @@ pub struct PlannerResult {
     /// A `refuted` composition's declared interface mismatch, with no cause,
     /// certification or conclusion.
     pub mismatch: Option<InterfaceMismatch>,
+    /// A `refuted` composition's deciding component refutation: the FR-331
+    /// `counterexamples` entry of the lowest `component-guarantee` slot whose
+    /// result carries a real counterexample (FSpec FR-176 "Failed component
+    /// check"), with no cause, certification, conclusion or mismatch.
+    pub counterexamples: Option<Value>,
 }
 
 /// The value, cause and certification of a planner result under `policy`: a
@@ -440,6 +445,7 @@ pub(crate) fn settle_declared(
             conclusion: None,
             discharge: None,
             mismatch: None,
+            counterexamples: None,
         });
     }
 
@@ -461,6 +467,7 @@ pub(crate) fn settle_declared(
                 conclusion: None,
                 discharge: None,
                 mismatch: None,
+                counterexamples: None,
             });
         }
         slots.push(slot_outcome(
@@ -487,6 +494,7 @@ pub(crate) fn settle_declared(
         conclusion,
         discharge: None,
         mismatch: None,
+        counterexamples: None,
     })
 }
 
@@ -1060,6 +1068,9 @@ impl PlannerResult {
         }
         if let Some(mismatch) = &self.mismatch {
             result.insert("mismatch".to_owned(), mismatch.to_members()?);
+        }
+        if let Some(counterexamples) = &self.counterexamples {
+            result.insert("counterexamples".to_owned(), counterexamples.clone());
         }
         Ok(Value::Object(result))
     }

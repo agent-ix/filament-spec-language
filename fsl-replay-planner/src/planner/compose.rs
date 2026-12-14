@@ -215,9 +215,13 @@ struct Parts {
 
 impl Parts {
     /// The parts of `key`, or `None` for a spelling FR-362 does not give.
-    #[ix_trace_rs::string_edge]
     fn of(key: &FairnessKey) -> Option<Self> {
-        let value = key.to_value().ok()?;
+        Self::of_value(&key.to_value().ok()?)
+    }
+
+    /// The parts of a written constraint `{kind, operation, granularity}`.
+    #[ix_trace_rs::string_edge]
+    fn of_value(value: &Value) -> Option<Self> {
         let kind = match value.get("kind")?.as_str()? {
             "weak" => FairnessKind::Weak,
             "strong" => FairnessKind::Strong,
@@ -338,6 +342,7 @@ fn work_limited(
             run: None,
         }),
         mismatch: None,
+        counterexamples: None,
     })
 }
 
@@ -376,6 +381,7 @@ pub(super) fn settle_composition(
             conclusion: None,
             discharge: None,
             mismatch: None,
+            counterexamples: None,
         });
     }
     let composition = Composition {
@@ -426,6 +432,7 @@ pub(super) fn settle_composition(
             conclusion: None,
             discharge,
             mismatch: None,
+            counterexamples: None,
         });
     }
     if let Some(mismatch) = declaration.mismatch.clone() {
@@ -439,9 +446,16 @@ pub(super) fn settle_composition(
             conclusion: None,
             discharge,
             mismatch: Some(mismatch),
+            counterexamples: None,
         });
     }
-    let (value, cause) = decide(&slots);
+    // FSpec FR-176 "Failed component check" decides before the first-slot
+    // rule: a real component refutation refutes the composition.
+    let counterexamples = composition.real_refutation();
+    let (value, cause) = match counterexamples {
+        Some(_) => (PlannerValue::Refuted, None),
+        None => decide(&slots),
+    };
     let certification = (value == PlannerValue::Proved).then(|| capped(fold_certification(&slots)));
     Ok(PlannerResult {
         item,
@@ -453,6 +467,7 @@ pub(super) fn settle_composition(
         conclusion: None,
         discharge,
         mismatch: None,
+        counterexamples,
     })
 }
 
@@ -504,6 +519,7 @@ fn settle_fixed_point(
                 run: None,
             }),
             mismatch: None,
+            counterexamples: None,
         });
     }
     let mut slots = Vec::with_capacity(declaration.slots.len());
@@ -540,11 +556,13 @@ fn settle_fixed_point(
                 run: None,
             }),
             mismatch,
+            counterexamples: None,
         });
     }
 
     let mut iteration_records = Vec::new();
     let mut terminal_outcome: Option<(PlannerValue, Option<std::sync::Arc<PlannerCause>>)> = None;
+    let mut refutation = None;
     for group in groups {
         if meter.exhausted_n(1)? {
             terminal_outcome = Some((
@@ -640,12 +658,8 @@ fn settle_fixed_point(
                 results: result_records,
             });
 
-            let refuted = labels
-                .iter()
-                .enumerate()
-                .filter(|(_, label)| **label == ItemLabel::Refuted)
-                .min_by_key(|(position, _)| round.results[*position].slot);
-            if let Some((_, _)) = refuted {
+            refutation = round_refutation(request, &composition.supplies, round, &labels);
+            if refutation.is_some() {
                 terminal_outcome = Some((PlannerValue::Refuted, None));
                 group_terminal = true;
                 break;
@@ -784,10 +798,139 @@ fn settle_fixed_point(
             run: None,
         }),
         mismatch: None,
+        counterexamples: refutation,
     })
 }
 
+/// FSpec FR-176 "Failed component check" over a `refuted` component result's
+/// FR-331 `counterexamples` entry. The counterexample is real when it is an
+/// FR-364 model-arm formula counterexample (a first-party result FSL writes
+/// only after replay reproduced it on the slot's subject, which the scope
+/// answer made the shared subject), it holds no closure stutter step, and it
+/// is a bad prefix (a safety violation), a lasso looping on the terminal
+/// stutter step, or a lasso whose own fairness set implies every
+/// conclusion-fairness constraint. A counterexample named only by a
+/// transcript, or of another arm or kind, is one this route cannot replay,
+/// and so is not real.
+#[implements("FSpec-FR-176-AC-13", "FSpec-FR-492-AC-25", "FR-530-AC-21", "FR-1044-AC-9")]
+fn real_counterexample(counterexamples: &Value, conclusion: &[Parts]) -> bool {
+    let Some(trace) = counterexamples.get("counterexample") else {
+        return false;
+    };
+    let arm = |member: &str| trace.get(member).and_then(Value::as_str);
+    if arm("trace") != Some("model") || arm("kind") != Some("formula") {
+        return false;
+    }
+    let steps = |member: &str| trace.get(member).and_then(Value::as_array);
+    let (Some(prefix), Some(lasso)) = (steps("prefix"), steps("loop")) else {
+        return false;
+    };
+    let transition = |step: &Value| {
+        step.get("transition")
+            .and_then(|transition| transition.get("type"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    if prefix
+        .iter()
+        .chain(lasso)
+        .any(|step| transition(step).as_deref() == Some("closure-stutter"))
+    {
+        return false;
+    }
+    if lasso.is_empty()
+        || lasso
+            .iter()
+            .all(|step| transition(step).as_deref() == Some("terminal-stutter"))
+    {
+        return true;
+    }
+    let fair: Vec<Parts> = trace
+        .get("fairness")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Parts::of_value)
+        .collect();
+    conclusion
+        .iter()
+        .all(|needed| fair.iter().any(|held| held.implies(needed)))
+}
+
+/// The `counterexamples` entry of the lowest-slot `refuted` result of a
+/// fixed-point round whose counterexample is real (FSpec FR-176 "Discharge
+/// fixed point"); a refutation that is not real adds no guarantee.
+#[implements("FR-530-AC-24", "FR-530-AC-13", "FSpec-FR-176-AC-14")]
+fn round_refutation(
+    request: &SettlementRequest,
+    conclusion: &[Parts],
+    round: &super::request::FixedPointRound,
+    labels: &[ItemLabel],
+) -> Option<Value> {
+    labels
+        .iter()
+        .zip(&round.results)
+        .filter(|(label, _)| **label == ItemLabel::Refuted)
+        .filter_map(|(_, result)| {
+            let entry = request
+                .guarantees
+                .get(result.pool_index)?
+                .wire
+                .as_ref()?
+                .get("counterexamples")?;
+            real_counterexample(entry, conclusion).then(|| (result.slot, entry.clone()))
+        })
+        .min_by_key(|(slot, _)| *slot)
+        .map(|(_, entry)| entry)
+}
+
+/// Whether an admitted fixed-point round holds a `refuted` result whose
+/// counterexample is real, which ends its group; a refutation that is not
+/// real lets the rounds continue (FSpec FR-176 "Discharge fixed point").
+#[implements("FR-530-AC-24", "FSpec-FR-176-AC-14")]
+pub(super) fn real_round(
+    declaration: &PlannerDeclaration,
+    round: Option<&super::request::FixedPointRound>,
+    guarantees: &[PremiseResult],
+) -> bool {
+    let Ok(conclusion) = conclusion_parts(declaration) else {
+        return false;
+    };
+    round
+        .into_iter()
+        .flat_map(|round| &round.results)
+        .filter_map(|result| guarantees.get(result.pool_index))
+        .any(|result| {
+            ItemLabel::of(result.record.value()) == ItemLabel::Refuted
+                && result
+                    .wire
+                    .as_ref()
+                    .and_then(|wire| wire.get("counterexamples"))
+                    .is_some_and(|entry| real_counterexample(entry, &conclusion))
+        })
+}
+
 impl Composition<'_> {
+    /// The `counterexamples` entry of the lowest `component-guarantee` slot
+    /// whose `refuted` result carries a real counterexample.
+    #[implements("FSpec-FR-176-AC-13", "FR-530-AC-21", "FR-1044-AC-9")]
+    fn real_refutation(&self) -> Option<Value> {
+        self.declaration
+            .slots
+            .iter()
+            .zip(&self.request.slots)
+            .find_map(|(derived, slot)| match &slot.fill {
+                SlotFill::Result(result)
+                    if derived.role == SlotRole::ComponentGuarantee
+                        && ItemLabel::of(result.record.value()) == ItemLabel::Refuted =>
+                {
+                    let entry = result.wire.as_ref()?.get("counterexamples")?;
+                    real_counterexample(entry, &self.supplies).then(|| entry.clone())
+                }
+                _ => None,
+            })
+    }
+
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn settle_slot(
         &self,

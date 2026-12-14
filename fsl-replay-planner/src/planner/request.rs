@@ -1577,7 +1577,7 @@ fn admit_fixed_point(
                 .filter_map(|result| guarantees.get(result.pool_index))
                 .map(|result| ItemLabel::of(result.record.value()))
                 .collect::<Vec<_>>();
-            let refuted = round_labels.contains(&ItemLabel::Refuted);
+            let refuted = super::compose::real_round(declaration, group.rounds.last(), guarantees);
             let typed_terminal = round_labels
                 .iter()
                 .any(|label| matches!(label, ItemLabel::Unsupported | ItemLabel::Incomplete));
