@@ -8,7 +8,6 @@ use filament_exact::NodeKey;
 use filament_semantic_value::declaration::TypeEnvironment;
 use ix_trace_rs::implements;
 
-use crate::model::domain_package::DomainPackageRecord;
 use crate::model::observation::{observation_admission, AdmissionFailure};
 use fsl_semantics_model::model::state::{ModelDeclarationTable, StateModel, StateTypes};
 
@@ -34,7 +33,7 @@ pub trait StateModelAssembly {
         units: &BTreeMap<String, filament_exact::UnitId>,
     ) -> Result<&TypeEnvironment, AssemblyRefusal>;
 
-    /// Declare retained state machine and process object types.
+    /// Supply retained lifecycle types and missing ordinary object data.
     fn read_state_object_types(
         &mut self,
         units: &BTreeMap<String, filament_exact::UnitId>,
@@ -94,7 +93,7 @@ impl StateModelAssembly for StateModel {
         Ok(&self.types)
     }
 
-    /// Declare the state-machine and process object types of this model's
+    /// Supply lifecycle and missing ordinary object types from this model's
     /// retained normalization owners beside the types it holds, as S3's
     /// assembly declares them. A package world projected from Contract IR
     /// declares object types only, so a snapshot naming a lifecycle or
@@ -110,7 +109,7 @@ impl StateModelAssembly for StateModel {
     /// exhausted at its first unpaid charge or the model retains no owners;
     /// [`StateObjectTypesFailure::Assembly`] when assembly cannot type a
     /// member, `cancel` is tripped, or a model type is left without attributes.
-    #[implements("FR-940-AC-66", "FR-940-AC-67")]
+    #[implements("FR-940-AC-66", "FR-940-AC-67", "FR-940-AC-77")]
     fn read_state_object_types(
         &mut self,
         units: &BTreeMap<String, filament_exact::UnitId>,
@@ -125,18 +124,8 @@ impl StateModelAssembly for StateModel {
         let span = fsl_foundation::Span { start: 0, end: 0 };
         let mut types = (*self.types).clone();
         for owner in owners.iter().filter(|owner| !owner.source) {
-            let declarations = owner
-                .view()
-                .domain_package()
-                .records
-                .iter()
-                .filter(|record| {
-                    matches!(
-                        record,
-                        DomainPackageRecord::StateMachine(_) | DomainPackageRecord::Process(_)
-                    )
-                })
-                .count();
+            let selected = self.state_object_declarations(owner.view());
+            let declarations = selected.len();
             if declarations == 0 {
                 continue;
             }
@@ -161,6 +150,7 @@ impl StateModelAssembly for StateModel {
                 owner.view(),
                 span,
                 &types,
+                &selected,
                 units,
                 environment,
                 cancel,
