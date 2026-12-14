@@ -50,7 +50,6 @@ pub(super) fn invariant_item<'a>(
     })?;
     let name =
         QualifiedName::new(vec![filament_exact::Identifier::new(clause.name()).ok()?]).ok()?;
-    let reference_budget = super::clause_item::replay_budget(input);
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
         input: input.clone(),
@@ -98,8 +97,6 @@ pub(super) fn invariant_item<'a>(
         },
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
-    let replay_binding = binding.clone();
-    let max_candidates = form.max_candidates;
     let occurrence = claim.clone();
     let replay = super::clause_item::trace_replay_data(
         fsl_replay::TraceReplayRoute::Source {

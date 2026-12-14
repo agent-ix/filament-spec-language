@@ -122,7 +122,6 @@ pub fn deadlock_model_item<'a>(
     form: &TemporalItem,
 ) -> Option<ModelItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
-    let reference_budget = super::clause_item::replay_budget(input);
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
         input: input.clone(),
@@ -145,7 +144,6 @@ pub fn deadlock_model_item<'a>(
         proof_bounds: form.proof_bounds.clone(),
     };
     let (binding, form, claim) = (binding.clone(), form.clone(), claim.clone());
-    let replay_binding = binding.clone();
     let request = ModelCheckRequest {
         fingerprint: limits.model_check_search.fingerprint,
         spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,

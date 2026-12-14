@@ -19,24 +19,17 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
 };
-use fsl_eval::simulation::protocol::{classify_accesses, ProtocolTransition, ResolvedMemory};
+use fsl_eval::simulation::protocol::{classify_accesses, ResolvedMemory};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    replay_protocol_model_subject_with_temporal_selections,
-    replay_protocol_trace_from_model_subject, replay_protocol_trace_with_temporal_selections,
-    DeclineCode, ModelCheckItem, ModelTraceReplayResult, ModelTraceSubject, ProofRefusalCause,
-    ProtocolTraceSubject, ReplayRefusal, ReplayTargetMembers, RequestTargetWire,
-    TemporalCounterexample,
+    DeclineCode, ModelCheckItem, ProofRefusalCause, ReplayRefusal, ReplayTargetMembers,
+    RequestTargetWire,
 };
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 
-use super::clause_item::UnavailableEmission;
-use super::clause_item::{
-    clause_name, replay_wire_over, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
-    WireParts, CLAUSE_TRANSCRIPT,
-};
+use super::clause_item::{clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::derived_item::NoLetters;
 use super::items::{admission, settle_protocol_item, ProtocolItem, BROKEN};
 use super::request::ProtocolBinding;
@@ -382,25 +375,6 @@ pub(super) fn protocol_clause_item<'a>(
                         }
                     }
                     None => ModelCheckItem::DeadlockFreedom,
-                };
-                let trace = ProtocolTraceSubject {
-                    model: ModelTraceSubject {
-                        timed: None,
-                        initial: binding.initial.clone(),
-                        universes: binding.universes.clone(),
-                        expansion: ExpansionLimits {
-                            max_candidates: form.max_candidates,
-                        },
-                        stutter_closure: false,
-                    },
-                    protocol: protocol.protocol.clone(),
-                    over: over.clone(),
-                    roles: protocol.roles.clone(),
-                    capacities: protocol.capacities.clone(),
-                    memory: run_subject.memory.clone(),
-                    max_store_buffer: form.max_store_buffer,
-                    max_messages: form.max_messages,
-                    max_live_instances: form.max_live_instances,
                 };
                 let inputs = ReplayInputs {
                     cancel,
