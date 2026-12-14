@@ -142,16 +142,22 @@ its `SelectionAxis`, or the source identity refusal below.
   region coordinates (`start` and `end`) and nothing else, so a package whose
   region moved verifies, and a package that gives an occurrence another source
   does not.
-- `verify` SHALL take its checks in this order, and the first that fails gives
-  the refusal: (1) reading `selection.json` (`handoff-read`, `handoff-sidecar`);
-  (2) reading each copied unit and library file the sidecar lists, and its
-  digest (`handoff-read`, `handoff-label`, `handoff-source-digest-differs`),
-  before `checked-package.json` is read, so a missing package does not hide an
-  edited source; (3) reading `checked-package.json` and the strict reader's
-  decoding (`handoff-read`, `handoff-reader`); (4) `Selection::check`
-  (`handoff-read-back-differs`); (5) the source identity comparison
-  (`handoff-source-identity-differs`), for a package the reader and the sidecar
-  accept.
+- `verify` SHALL take its steps in this order, and the first that fails gives
+  the refusal: (1) reading `selection.json` (`handoff-read`,
+  `handoff-sidecar`); (2) reading the files the sidecar lists, in the order
+  libraries, then domain package documents, then the unit, each library and the
+  unit with its digest compared as it is read (`handoff-read`, `handoff-label`,
+  `handoff-source-digest-differs`), so a missing listed model refuses before an
+  edited unit does, and an edited source refuses before `checked-package.json`
+  is read; (3) reading `checked-package.json` (`handoff-read`); (4) compiling
+  the listed sources under the sidecar's inputs and gathering the reader's
+  evidence (`handoff-compile`, for example for an invalid `package_name`),
+  which therefore refuses before a malformed package does; (5) the strict
+  reader's decoding of `checked-package.json` (`handoff-reader`); (6)
+  `Selection::check` (`handoff-read-back-differs`); (7) reading the package
+  the sources compile to and the source identity comparison
+  (`handoff-source-identity-differs`), for a package the reader and the
+  sidecar accept.
 - If every check above passes, then `verify` SHALL succeed (FSpec FR-301). What
   success says: the copied sources are the bytes the sidecar digests name, the
   package is one the reader admits, the sidecar describes it, and it locates
@@ -192,7 +198,7 @@ caller wrote it, and its `member` and `pointer` SHALL be:
 | FR-665-AC-4 | A handoff request over `tests/fixtures/parent.native` with `execution_points` `{"CanAttempt": {"kind": "pre", "operation": "attempt"}}` writes a directory whose `selection.json` records that object, and the same request with `execution_points` absent records `{}`; with `{"CanAttempt": {"kind": "loop", "name": "x"}}` it refuses `invalid-request` at stage `request` at `/handoff/execution_points/CanAttempt`, exit 20; with `{"Missing": {"kind": "pre", "operation": "attempt"}}` it refuses `missing_declaration`/`missing-name` at stage `check` at the unit's source-start region (FR-104-AC-15); neither writes a directory. | Test (TC-2627) |
 | FR-665-AC-5 | `inspect --handoff handoff` over AC-1's directory with `selection.json` removed writes operation `inspect`, category refusal, exit 20, one diagnostic with code `handoff-read` and `locus` exactly `{"kind": "input", "member": "selection.json", "operand": "handoff", "pointer": null}`, never an `artifact` locus; written `inspect --handoff ./handoff/`, the same refusal's `operand` is `./handoff/`. `inspect --handoff absent`, naming no directory, gives code `handoff-read` with `locus` `{"kind": "input", "member": null, "operand": "absent", "pointer": null}`. AC-2's copy with one node count more gives code `handoff-read-back-differs` with `member` `selection.json`, `pointer` `null`; AC-1's copy whose `checked-package.json` has `contract_version` changed to `filament.checked-package/v1` gives code `handoff-reader` with `member` `checked-package.json` and `pointer` `/contract_version`, the pointer the strict reader names for that refusal (`unknown_contract_version`). | Test (TC-1748) |
 | FR-665-AC-6 | Over the handoff of a unit that divides with `div` under the floor law selection, `verify` refuses each changed copy of `checked-package.json` as FR-110-AC-16's catalog-bound read does: the lock row alone changed to `filament.value.integer-division.ceiling/v1`, or to an authority the catalog does not hold, refuses `unknown_profile`/`unsupported-selection` at `/lock/definition_selections/{i}`; the row and its operation law changed to ceiling refuse `invalid_package`/`operation-law-mismatch` at that law's `definition`. | Test (TC-1748) |
-| FR-665-AC-7 | AC-1's request over `unit.native` and one library `lib.native` (identity `test/a`), unit source identity `test:unit:a`, writes `unit_sha256` `76909be7bd1040aaad7639e6a90f93219a2e712804a4872d0dfa79070fd86db9` in the `package` row of `selection.json` and `sha256` `83e6ced71d8f9d04cbb48c9c79b815c6d5067d96845a00a8ca1a246dc24650d2` in the library row, where `unit.native` is `language "ix:native" edition "1-draft";`, `profile v = "filament.value.complete/v1";`, `// checked unit` and `import "test/a" as a; function answer using v(): Integer pure { 7 + a::answer() }`, and `lib.native` is the same two header lines, `// checked library` and `function answer using v(): Integer pure { 21 }`, each line ending in a newline. `inspect --handoff handoff` over (a) that directory with the unit under `sources/` edited from `{ 7 +` to `{ 8 +`, (b) the same with `// checked unit` changed to `// khecked unit`, the file length unchanged, and (c) the same with the library's `{ 21 }` changed to `{ 22 }`, refuses `handoff-source-digest-differs`, exit 20, one diagnostic with `locus` `{"kind": "input", "member": "<the edited file's path under the directory>", "operand": "handoff", "pointer": null}`; over (a) with `checked-package.json` also deleted it gives the same refusal. Over a directory written by the same request with the unit's source identity `test:unit:b`, whose `checked-package.json` replaces the first directory's file, it refuses `handoff-source-identity-differs`, exit 20, one diagnostic with `locus` `{"kind": "input", "member": "checked-package.json", "operand": "handoff", "pointer": null}`. Over the unchanged directory, and over AC-2's moved-region copy, it succeeds (exit 0). | Test (TC-1748) |
+| FR-665-AC-7 | AC-1's request with `package_name` `inspect-handoff` (not AC-1's `spine`) over `unit.native` and one library `lib.native` (identity `test/a`), unit source identity `test:unit:a` and package name `inspect-handoff`, writes `unit_sha256` `76909be7bd1040aaad7639e6a90f93219a2e712804a4872d0dfa79070fd86db9` in the `package` row of `selection.json` and `sha256` `83e6ced71d8f9d04cbb48c9c79b815c6d5067d96845a00a8ca1a246dc24650d2` in the library row, where `unit.native` is `language "ix:native" edition "1-draft";`, `profile v = "filament.value.complete/v1";`, `// checked unit` and `import "test/a" as a; function answer using v(): Integer pure { 7 + a::answer() }`, and `lib.native` is the same two header lines, `// checked library` and `function answer using v(): Integer pure { 21 }`, each line ending in a newline. `inspect --handoff handoff` over (a) that directory with the unit under `sources/` edited from `{ 7 +` to `{ 8 +`, (b) the same with `// checked unit` changed to `// khecked unit`, the file length unchanged, and (c) the same with the library's `{ 21 }` changed to `{ 22 }`, refuses `handoff-source-digest-differs`, exit 20, one diagnostic with `locus` `{"kind": "input", "member": "<the edited file's path under the directory>", "operand": "handoff", "pointer": null}`; over (a) with `checked-package.json` also deleted it gives the same refusal. Over a directory written by the same request with the unit's source identity `test:unit:b`, whose `checked-package.json` replaces the first directory's file, it refuses `handoff-source-identity-differs`, exit 20, one diagnostic with `locus` `{"kind": "input", "member": "checked-package.json", "operand": "handoff", "pointer": null}`. Over the unchanged directory, and over AC-2's moved-region copy, it succeeds (exit 0). | Test (TC-1748) |
 
 ## Dependencies
 
