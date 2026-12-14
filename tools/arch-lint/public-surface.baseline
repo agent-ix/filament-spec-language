@@ -1403,9 +1403,7 @@ baseline	fsl-command	enum	command::plan_request::PlanRequestCause
 baseline	fsl-command	enum	command::version_op::VersionRefusal
 baseline	fsl-command	field	command::version_op::VersionOutput::bytes
 baseline	fsl-command	function	command::version_op::version
-baseline	fsl-command	function	linked::linked_registry
 baseline	fsl-command	method	command::version_op::VersionRequest::from_wire
-baseline	fsl-command	reexport	linked_registry
 baseline	fsl-command	struct	command::version_op::VersionOutput
 baseline	fsl-command	struct	command::version_op::VersionRequest
 baseline	fsl-command	variant	command::version_op::VersionRefusal::UnknownFormat
