@@ -1217,6 +1217,16 @@ pub enum RunCause {
         /// Why it is refused.
         reason: String,
     },
+    /// FSpec FR-833: a `native-prove/1` request member is unknown,
+    /// forbidden, mistyped or inconsistent. Prove shares the analyze
+    /// reader; this is its refusal under the prove request's own name.
+    #[error("invalid prove request member {member}: {reason}")]
+    ProveRequest {
+        /// The member at fault.
+        member: String,
+        /// Why it is refused.
+        reason: String,
+    },
     /// FSL FR-1033: a `memory` entry names no outermost `parallel` of a
     /// protocol of the package, or two entries name one
     /// (`invalid_runtime_input`/`invalid-value`).
@@ -1576,7 +1586,7 @@ impl RunCause {
             Self::SpineRun(refusal) => refusal.code(),
             Self::UnknownRequirementClaim { .. } => Code::MissingDeclaration,
             Self::TemporalCorrection(_) => Code::InvalidRuntimeInput,
-            Self::AnalyzeRequest { .. } => Code::InvalidRequest,
+            Self::AnalyzeRequest { .. } | Self::ProveRequest { .. } => Code::InvalidRequest,
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
             Self::AnalyzeComposition(refusal) => match refusal.as_ref() {
@@ -2470,6 +2480,7 @@ impl RunError {
             | RunCause::UnknownExtensionCapability(_)
             | RunCause::CompleteRunSelection(_)
             | RunCause::AnalyzeRequest { .. }
+            | RunCause::ProveRequest { .. }
             | RunCause::AnalyzeUniverse(_)
             | RunCause::AnalyzeEmission(_)
             | RunCause::PlanOutputAdmission(_)
@@ -2613,7 +2624,8 @@ impl RunError {
                 maximum,
             }) => {
                 format!(
-                    "selected files limit {maximum} exceeded: {category:?} requested {requested}, remaining {remaining}"
+                    "selected files limit {maximum} exceeded: {} requested {requested}, remaining {remaining}",
+                    category.as_str()
                 )
             }
             _ => self.to_string(),

@@ -668,7 +668,7 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
 /// These are rejected before source or package files are read.
 #[implements("FSpec-FR-833-AC-3", "FSpec-FR-833-AC-4", "FSpec-FR-833-AC-5")]
 fn validate_prove(request: &BTreeMap<String, &RawValue>) -> Result<()> {
-    let invalid = |member: String, reason: &str| RunCause::AnalyzeRequest {
+    let invalid = |member: String, reason: &str| RunCause::ProveRequest {
         member,
         reason: reason.to_owned(),
     };

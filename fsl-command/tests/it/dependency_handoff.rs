@@ -929,6 +929,15 @@ fn closure_expansion_shares_the_sixty_four_selected_file_limit_with_runtime_inpu
         result.to_string().contains("selected files limit 64"),
         "{result}"
     );
+    let message = result["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        ["programs", "models", "observations", "extensions"]
+            .iter()
+            .any(|category| message.contains(&format!("exceeded: {category} requested"))),
+        "the message names the file category in words: {message}"
+    );
 }
 
 #[test]

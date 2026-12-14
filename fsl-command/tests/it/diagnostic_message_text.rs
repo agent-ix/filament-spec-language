@@ -217,3 +217,43 @@ fn function_body_population_refusal_names_the_population() {
     );
     assert!(message.contains("function body"), "{message}");
 }
+
+/// A `native-prove/1` request the prove reader refuses names the prove
+/// request, not the analyze request whose reader it shares.
+#[test]
+fn prove_refusal_names_prove() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("prove.json");
+    for (request, member) in [
+        (
+            serde_json::json!({"program": {}, "package": {}, "items": [{}]}),
+            "/request/package",
+        ),
+        (
+            serde_json::json!({"program": {}, "items": []}),
+            "/request/items",
+        ),
+    ] {
+        std::fs::write(
+            &path,
+            serde_json::to_vec(
+                &serde_json::json!({"format": "native-prove/1", "request": request}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let error = command::prove(
+            &path,
+            &crate::negotiation::Fr290,
+            &filament_exact::Cancel::new(),
+        )
+        .err()
+        .expect("the prove request is refused");
+        let message = error.to_string();
+        assert!(
+            message.starts_with(&format!("invalid prove request member {member}: prove ")),
+            "{message}"
+        );
+        assert!(!message.contains("analyze"), "{message}");
+    }
+}
