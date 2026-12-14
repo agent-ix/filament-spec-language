@@ -3299,11 +3299,11 @@ fn a_protocol_deadlock_wire_replays_over_the_native_subject() {
     let native = replay_wire(&written).expect("the native subject replays the wire");
     assert!(
         matches!(
-            native.settlement,
-            fsl_replay::ModelTraceSettlement::Reproduced { .. }
+            native.settlement(),
+            fsl_replay::ModelTraceObservation::Reproduced { .. }
         ),
         "{:?}",
-        native.settlement
+        native.settlement()
     );
 
     let refused = |document: Json, pointer: &str| match replay_wire(&document) {

@@ -25,6 +25,7 @@ use fsl_eval::hyper::{
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
+    ModelTraceObservation,
     HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperStep, IncompleteCause,
     InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelTraceRefusal, ModelTraceSettlement,
     ModelTraceValue, ReachedLimit, ReplayRefusal, TerminalValue, UndecidedCause,
@@ -1258,8 +1259,8 @@ fn an_undefined_existential_match_counterexample_replays_and_needs_its_existenti
         panic!("expected an undefined-evaluation counterexample");
     };
     assert!(
-        matches!(world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceSettlement::Reproduced { value: ModelTraceValue::HyperUndefined(value), trace_position: Some(1) } if value == claimed)
+        matches!(world.replay(&counterexample).expect("the replay settles").into_observation(),
+        ModelTraceObservation::Reproduced { value: ModelTraceValue::HyperUndefined(value), trace_position: Some(1) } if value == claimed)
     );
 
     let mut universal_only = counterexample;

@@ -44,9 +44,6 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::model_check::graph_settle::vocabulary::{
-    StateGraphMethod, StateGraphSettlementContext,
-};
 use fsl_replay_base::model_check::limits::DEFAULT_WITNESS_SEED;
 use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
 use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
@@ -54,8 +51,7 @@ use fsl_replay_base::model_check::state_graph::{
     OpenCause, StateGraphInstanceOutcome, StateGraphOutcome,
 };
 use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
-use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd, StateGraphRecord};
-use fsl_replay_base::result::replay_values::GraphReplayResult;
+use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_route::reductions::Reductions;
@@ -678,7 +674,7 @@ fn is_possible(item: &StateGraphItem<'_>) -> bool {
 }
 
 #[implements("FR-126-AC-26", "FR-169-AC-8", "FR-621-AC-37")]
-fn check_state_graph_with_accounting(
+pub fn check_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
@@ -1090,238 +1086,6 @@ fn non_preserving(
         })
 }
 
-/// A state-graph run and the FR-169 settlement record for each claim instance.
-#[derive(Debug)]
-pub struct SettledStateGraphRun {
-    /// The explored graph and per-instance evidence produced by FR-168.
-    pub run: StateGraphRun,
-    /// FR-169 records in item and instance order, aligned with `run.items`.
-    pub records: Vec<Vec<StateGraphRecord>>,
-}
-
-/// Why the combined state-graph check and settlement could not run.
-#[derive(Debug, thiserror::Error)]
-pub enum StateGraphPipelineRefusal<S> {
-    /// The engine refused before producing a run.
-    #[error(transparent)]
-    Engine(#[from] ModelCheckRefusal),
-    /// Settlement retains its original native stop or rejected certificate and owner denial.
-    #[error("state-graph settlement refused: {refusal}")]
-    Settlement {
-        /// The untouched failing native instance.
-        original: StateGraphInstanceOutcome,
-        /// The actual provider refusal, without synthesized budget or allocation data.
-        refusal: S,
-        /// The original replay allocation diagnostic, when replay produced one.
-        allocation: Option<Box<fsl_semantics::model::observation::AdmissionRecord>>,
-    },
-    /// A replay produced an allocation diagnostic after retaining its instance.
-    #[error("state-graph replay allocation failed")]
-    ReplayAllocation {
-        /// The original native instance.
-        original: StateGraphInstanceOutcome,
-        /// The original allocation diagnostic.
-        record: Box<fsl_semantics::model::observation::AdmissionRecord>,
-    },
-    /// The request horizon cannot be represented in FR-169's `u64` record.
-    #[error("the state-graph search horizon is outside the terminal record range")]
-    HorizonOutOfRange,
-}
-
-/// The caller's settlement operation over native state-graph evidence.
-/// Each invocation borrows the original output owner and replay callback only
-/// for that call; the owned instance returns on either success or refusal.
-pub type StateGraphSettlement<R, S> =
-    for<'context, 'subject, 'owner, 'cancel, 'callback, 'environment> fn(
-        StateGraphInstanceOutcome,
-        StateGraphSettlementContext<'context, 'subject>,
-        &'owner mut OutputAdmission,
-        &'cancel Cancel,
-        &'callback mut (dyn FnMut(
-            &StateGraphInstanceOutcome,
-            &mut OutputAdmission,
-        ) -> Result<GraphReplayResult, R>
-                            + 'environment),
-    ) -> Result<
-        (StateGraphRecord, StateGraphInstanceOutcome),
-        (StateGraphInstanceOutcome, S),
-    >;
-
-/// Run FR-166–FR-168 and settle every state-graph item instance under FR-169.
-///
-/// `replay` is called only for evidence rows whose verdict requires replay;
-/// `settle` supplies the settlement map and its certificate check.
-/// `capture_admission` retains a replay allocation failure even when settlement
-/// returns a different refusal.
-/// The optional deadlock-freedom result remains on `run` for its own FR-127
-/// settlement path.
-#[implements("FR-169-AC-1")]
-#[implements("FSpec-FR-331-AC-87")]
-#[allow(
-    clippy::result_large_err,
-    reason = "the refusal preserves native settlement evidence and its original owner record"
-)]
-pub fn check_and_settle_state_graph<R, S>(
-    settle: StateGraphSettlement<R, S>,
-    capture_admission: fn(&R) -> Option<ModelCheckRefusal>,
-    request: StateGraphRequest<'_>,
-    output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnMut(&StateGraphInstanceOutcome, &mut OutputAdmission) -> Result<GraphReplayResult, R>,
-) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<S>> {
-    check_and_settle_state_graph_until(
-        settle,
-        capture_admission,
-        request,
-        output_owner,
-        cancel,
-        replay,
-        None,
-    )
-}
-
-/// Settle one native analyzer item while retaining actual producer metadata even on a later refusal.
-///
-/// # Errors
-/// Returns the same native pipeline refusal as `check_and_settle_state_graph`.
-#[implements("FR-621-AC-37")]
-#[implements("FR-169-AC-1")]
-#[implements("FSpec-FR-331-AC-87")]
-#[allow(
-    clippy::result_large_err,
-    reason = "accounting uses the same evidence-preserving native refusal as the main path"
-)]
-pub fn check_and_settle_state_graph_with_accounting<R, S>(
-    settle: StateGraphSettlement<R, S>,
-    capture_admission: fn(&R) -> Option<ModelCheckRefusal>,
-    request: StateGraphRequest<'_>,
-    output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnMut(&StateGraphInstanceOutcome, &mut OutputAdmission) -> Result<GraphReplayResult, R>,
-    accounting: &mut Result<ItemAccounting, AccountingError>,
-) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<S>> {
-    check_and_settle_state_graph_until(
-        settle,
-        capture_admission,
-        request,
-        output_owner,
-        cancel,
-        replay,
-        Some(accounting),
-    )
-}
-
-/// The native item's local resource stop ends settlement immediately after
-/// the failing replay callback. No partial instance result escapes as success.
-#[implements("FR-621-AC-25")]
-#[implements("FR-262-AC-14")]
-#[implements("FR-169-AC-1")]
-#[implements("FSpec-FR-331-AC-87")]
-#[allow(
-    clippy::result_large_err,
-    reason = "settlement keeps the original replay refusal with its native instance evidence"
-)]
-fn check_and_settle_state_graph_until<R, S>(
-    settle: StateGraphSettlement<R, S>,
-    capture_admission: fn(&R) -> Option<ModelCheckRefusal>,
-    request: StateGraphRequest<'_>,
-    output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    mut replay: impl FnMut(
-        &StateGraphInstanceOutcome,
-        &mut OutputAdmission,
-    ) -> Result<GraphReplayResult, R>,
-    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
-) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<S>> {
-    let max_depth = request
-        .max_depth
-        .map(u64::try_from)
-        .transpose()
-        .map_err(|_| StateGraphPipelineRefusal::HorizonOutOfRange)?;
-    let claims = request
-        .items
-        .iter()
-        .map(|item| item.claim)
-        .collect::<Vec<_>>();
-    let simulation = request.subject.simulation.clone();
-    let proof_bounds = request.subject.proof_bounds.clone();
-    let temporal_clock_selections = request.temporal_clock_selections.clone();
-    let limits = request.limits;
-    let state_constraint = request.reductions.constraint.is_some();
-    let mut run = check_state_graph_with_accounting(
-        request,
-        output_owner,
-        cancel,
-        accounting.as_deref_mut(),
-    )?;
-    let subject = ModelSubject {
-        simulation,
-        proof_bounds,
-    };
-    let method = StateGraphMethod {
-        limits,
-        max_depth,
-        seed: run.seed,
-        state_constraint,
-    };
-    let mut records = Vec::new();
-    for (claim, instances) in claims.into_iter().zip(&mut run.items) {
-        let mut settled = Vec::new();
-        for index in 0..instances.len() {
-            // Restore the moved instance in its original slot without allocating
-            // another instance vector or shifting the remaining native payloads.
-            let original_last = instances.len() - 1;
-            let instance = instances.swap_remove(index);
-            let mut replay_admission = None;
-            let record = settle(
-                instance,
-                StateGraphSettlementContext::new(
-                    &method,
-                    &subject,
-                    claim,
-                    &temporal_clock_selections,
-                ),
-                output_owner,
-                cancel,
-                &mut |instance, loan| {
-                    let result = replay(instance, loan);
-                    if let Some(admission) = result.as_ref().err().and_then(capture_admission) {
-                        replay_admission = Some(admission);
-                    }
-                    result
-                },
-            );
-            let record = match record {
-                Ok((record, original)) => {
-                    instances.push(original);
-                    instances.swap(index, original_last);
-                    record
-                }
-                Err((original, refusal)) => {
-                    if let Some(admission) = replay_admission {
-                        return Err(StateGraphPipelineRefusal::Engine(admission));
-                    }
-                    return Err(StateGraphPipelineRefusal::Settlement {
-                        original,
-                        refusal,
-                        allocation: None,
-                    });
-                }
-            };
-            capture_accounting(accounting.as_deref_mut(), |core| {
-                fsl_engine_kernel::analyze::accounting::reached(core, record.limit_reached)?;
-                core.set_method(AccountingMethod::Exploration, record.max_depth)?;
-                Ok(())
-            });
-            if let Some(admission) = replay_admission {
-                return Err(StateGraphPipelineRefusal::Engine(admission));
-            }
-            settled.push(record);
-        }
-        records.push(settled);
-    }
-    Ok(SettledStateGraphRun { run, records })
-}
 
 /// A clean proof from fingerprint coalescing is only a collision-risk bound,
 /// not an exhaustive exact-key proof (FR-126-AC-33).

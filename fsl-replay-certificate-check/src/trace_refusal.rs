@@ -3,6 +3,7 @@
 use filament_checked::model::terminal::TerminalMismatch;
 use filament_exact::{NodeKey, Rational};
 use filament_semantic_value::fairness::FairnessConstraint;
+use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::protocol::{CarriedComponent, ProtocolFairness, ProtocolRefusal, ProtocolTransition, SendRecord};
@@ -397,6 +398,9 @@ pub enum ModelTraceRefusal {
     /// The subject's protocol system does not build (FR-205).
     #[error("{0}")]
     Protocol(ProtocolRefusal),
+    /// Original native keying refusal, retaining identity limits and allocation details.
+    #[error("native replay keying refused: {0}")]
+    Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     /// No successor of a step's transition identity has the recorded
     /// post-state key (FR-101).
     #[error("stale_dependency/content-mismatch: step {step} reaches no state; recorded {recorded:?}, reached {reached:?}")]
@@ -443,6 +447,9 @@ impl ModelTraceRefusal {
             Self::FairnessSet { .. } | Self::ProtocolFairnessSet { .. } => Code::StaleDependency,
             Self::HyperProjected | Self::PendingClauseForm { .. } => Code::UnsupportedConstruct,
             Self::Protocol(refusal) => refusal.code(),
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(_)) => Code::StageLimitExceeded,
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. }) => Code::ResourceExhausted,
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_)) => Code::RuntimeInvariant,
             Self::NotSimulated(refusal) => not_simulated_code(refusal),
             Self::Automaton(fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
@@ -513,6 +520,9 @@ impl ModelTraceRefusal {
             | Self::MemoryComponent { .. } => "content-mismatch",
             Self::HyperProjected | Self::PendingClauseForm { .. } => "not-yet-implemented",
             Self::Protocol(refusal) => refusal.cause(),
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => limit.catalog_code().cause(),
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. }) => "allocation-failed",
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_)) => "established-invariant-broken",
             Self::NotSimulated(refusal) => match refusal.catalog_code() {
                 Some(code) => code.cause(),
                 None => "invalid-value",

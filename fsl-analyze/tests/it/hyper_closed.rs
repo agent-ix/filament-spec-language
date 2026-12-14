@@ -11,8 +11,9 @@ use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause};
 use fsl_replay::{
+    ModelTraceObservation,
     settle_hyper_check, ExistentialOutcome, HyperCounterexampleKind, HyperOutcome, HyperStep,
-    IncompleteCause, ModelCheckLimits, ModelTraceSettlement, ModelTraceValue, ResultLabel, RunEnd,
+    IncompleteCause, ModelCheckLimits, ModelTraceValue, ResultLabel, RunEnd,
     TerminalValue,
 };
 use fsl_route::reductions::Reductions;
@@ -161,8 +162,8 @@ fn an_event_position_universal_clause_is_refuted_by_closed_traces() {
     let replayed = world.replay(&counterexample).expect("the replay reads it");
     assert!(
         matches!(
-            replayed,
-            ModelTraceSettlement::Reproduced {
+            replayed.observation(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 ..
             }
@@ -294,7 +295,7 @@ fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
     }
     let replayed = leaky.replay(&counterexample).expect("the replay reads it");
     assert!(
-        matches!(replayed, ModelTraceSettlement::Reproduced { .. }),
+        matches!(replayed.observation(), ModelTraceObservation::Reproduced { .. }),
         "{replayed:?}"
     );
     assert_eq!(settled(&leaky, outcome).0, ResultLabel::Refuted);
@@ -386,8 +387,8 @@ fn an_event_position_trace_that_ends_inside_the_horizon_is_closed_there() {
     let replayed = ended.replay(&counterexample).expect("the replay reads it");
     assert!(
         matches!(
-            replayed,
-            ModelTraceSettlement::Reproduced {
+            replayed.observation(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 ..
             }

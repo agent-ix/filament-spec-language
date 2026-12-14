@@ -16,6 +16,7 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{
+    ModelTraceObservation,
     ExistentialOutcome, HyperCounterexampleKind, HyperLocus, HyperOutcome, ModelCheckLimits,
     ProductClosureRequest, StateGraphMethod, UndefinedLocus,
 };
@@ -1484,7 +1485,7 @@ fn a_body_meter_stop_ranks_before_an_undefined_match_at_joint_1() {
 #[test]
 fn the_producer_and_the_replay_each_read_the_closed_finding() {
     use fsl_eval::simulation::TransitionSystem;
-    use fsl_replay::{ModelTraceSettlement, ModelTraceValue};
+    use fsl_replay::ModelTraceValue;
     let world = World::new_with_kernel_function(
         GUARDED,
         false,
@@ -1507,8 +1508,8 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
         (&guard, 1, 1),
         "the producer's reading"
     );
-    match world.replay(&counterexample).expect("replays") {
-        ModelTraceSettlement::Reproduced {
+    match world.replay(&counterexample).expect("replays").into_observation() {
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::HyperUndefined(read),
             trace_position,
         } => {
@@ -1550,8 +1551,8 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
         wrong(undefined, &initial_key);
         assert!(
             !matches!(
-                world.replay(&altered),
-                Ok(ModelTraceSettlement::Reproduced { .. })
+                world.replay(&altered).map(fsl_replay::ModelTraceSettlement::into_observation),
+                Ok(ModelTraceObservation::Reproduced { .. })
             ),
             "{:?}",
             altered.kind

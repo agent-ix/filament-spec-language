@@ -271,6 +271,8 @@ pub fn read_stored_certificate<O: Clone>(
 /// by the checker itself, the model whose timed reading the proof is over,
 /// and the item.
 pub struct ZoneCertificateRequest<'a> {
+    /// The original native run's state identity ceiling.
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// The package, binding and limits from which the checker reads its subject.
     pub subject: CheckedSubject<'a>,
     /// Producer-supplied bytes and dependency closure for the source route.
@@ -1094,8 +1096,13 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             // The identities above establish that both roles name this same
             // package. Reuse the checker-owned source declarations for both.
             // A byte projection can omit the untimed side of a mixed model.
-            opened = open_systems(&refinement, &simulation, source, abstract_initial.to_vec())
+            let mut systems = open_systems(&refinement, &simulation, source, abstract_initial.to_vec())
                 .map_err(subject_refusal)?;
+            systems.concrete = systems.concrete.with_identity_limits(request.identity);
+            systems.abstract_system = systems.abstract_system.with_identity_limits(request.identity);
+            systems.concrete.cancel_plan_with(cancel);
+            systems.abstract_system.cancel_plan_with(cancel);
+            opened = systems;
             (
                 &opened.concrete,
                 Some(Refined {
@@ -1106,8 +1113,10 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             )
         }
         _ => {
-            system = ModelSystem::new(simulation)
-                .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?;
+            system = ModelSystem::new_with_cancel(simulation, cancel)
+                .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?
+                .with_identity_limits(request.identity);
+            system.cancel_plan_with(cancel);
             (&system, None)
         }
     };

@@ -24,6 +24,7 @@ pub struct SourceRequest<'a, T> {
     pub(crate) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) selections: &'a [fsl_package_base::TemporalClockSelection],
     pub(crate) subject: T,
+    pub(crate) cancel: &'a filament_exact::Cancel,
 }
 
 /// The result of that compilation, still paired with its original request.

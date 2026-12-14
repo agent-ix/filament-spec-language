@@ -67,6 +67,12 @@ pub(crate) use causes::{
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// Original native expansion refusal, before any replay observation exists.
+    #[error("native replay expansion stopped: {0:?}")]
+    NativeExpansion(fsl_eval::simulation::ExpansionStop),
+    /// The original source-package provision failure, before replay admission.
+    #[error("source replay provision refused: {0}")]
+    Provision(Box<fsl_package_read::ImportViewRefusal>),
     /// The request's output owner refused exact typed path comparison.
     #[error("runtime value path comparison refused: {0:?}")]
     RuntimeValuePathComparison(fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure),

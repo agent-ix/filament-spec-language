@@ -30,7 +30,7 @@ use fsl_replay_base::model_check::hyper_smt_outcome::{
 };
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-use fsl_replay_certificate_check::model_check::replay::ModelTraceSettlement;
+use fsl_replay_certificate_check::model_check::replay::{ModelTraceSettlement, ModelTraceObservation};
 use crate::model_check::settle::{
     row_failed, row_incomplete, row_inconclusive, row_proof, row_refused, row_refuted,
     row_stopped_run, row_unsupported, Execution, ResultLabel, Row, Truth, EXPLICIT_STATE,
@@ -332,27 +332,48 @@ impl ProductMember {
 #[implements("FR-182-AC-1")]
 #[implements("FR-1051-AC-36")]
 #[implements("FSpec-FR-331-AC-87")]
+pub struct HyperSettlementRequest<'p, 'r> {
+    /// The one checked owner, claim, alias bindings and original replay resources.
+    pub replay: fsl_replay_certificate_check::model_check::hyper_replay::HyperReplayRequest<'p, 'r>,
+    /// The effective model-check bounds used for the original item.
+    pub limits: ModelCheckLimits,
+    /// The limits the caller explicitly requested.
+    pub requested: &'r [ModelCheckLimit],
+}
+
+impl HyperSettlementRequest<'_, '_> {
+    fn certificate(&self) -> fsl_replay_certificate_check::certificate::product::ProductClosureRequest<'_> {
+        fsl_replay_certificate_check::certificate::product::ProductClosureRequest {
+            subject: self.replay.subject.clone(),
+            meter: self.replay.meter,
+        }
+    }
+
+    fn replay(&self, payload: &HyperCounterexample, relation: bool) -> Result<ModelTraceSettlement, ReplayRefusal> {
+        use fsl_replay_certificate_check::model_check::hyper_replay::{HyperReplayRequest, replay_hyper_trace_tuple, replay_model_relation_tuple};
+        let request = HyperReplayRequest {
+            subject: self.replay.subject.clone(),
+            instance: payload.instance.clone(),
+            meter: self.replay.meter,
+            max_witness_set: self.replay.max_witness_set,
+            identity: self.replay.identity,
+            max_states: self.replay.max_states,
+            cancel: self.replay.cancel,
+        };
+        if relation {
+            replay_model_relation_tuple(&request, payload)
+        } else {
+            replay_hyper_trace_tuple(&request, payload)
+        }
+    }
+}
+
 pub fn settle_hyper_check(
     outcome: HyperOutcome,
-    limits: &ModelCheckLimits,
-    requested: &[ModelCheckLimit],
-    certificate: Option<&fsl_replay_certificate_check::certificate::product::ProductClosureRequest<'_>>,
+    request: &HyperSettlementRequest<'_, '_>,
     output: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &HyperCounterexample,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
-    settle_hyper_check_with_source(
-        outcome,
-        limits,
-        requested,
-        certificate,
-        output,
-        cancel,
-        replay,
-    )
+    settle_hyper_check_with_source(outcome, request, output)
     .map(SettledHyperCheck::into_record)
     .map_err(|failure| failure.1)
 }
@@ -368,24 +389,18 @@ pub fn settle_hyper_check(
 #[implements("FR-1051-AC-36")]
 pub fn settle_hyper_check_with_source(
     outcome: HyperOutcome,
-    limits: &ModelCheckLimits,
-    requested: &[ModelCheckLimit],
-    certificate: Option<&fsl_replay_certificate_check::certificate::product::ProductClosureRequest<'_>>,
+    request: &HyperSettlementRequest<'_, '_>,
     output: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &HyperCounterexample,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<SettledHyperCheck, Box<(HyperOutcome, HyperSettleRefusal)>> {
+    let certificate = request.certificate();
     settle_hyper_check_with(
         outcome,
-        limits,
-        requested,
-        certificate.map(CertificateInputs::Product),
+        &request.limits,
+        request.requested,
+        Some(CertificateInputs::Product(&certificate)),
         output,
-        cancel,
-        replay,
+        request.replay.cancel,
+        |payload, _| request.replay(payload, false),
     )
 }
 
@@ -398,24 +413,18 @@ pub fn settle_hyper_check_with_source(
 #[implements("FSpec-FR-331-AC-87")]
 pub fn settle_model_relation_check(
     outcome: HyperOutcome,
-    limits: &ModelCheckLimits,
-    requested: &[ModelCheckLimit],
-    certificate: &fsl_replay_certificate_check::certificate::product::ModelRelationClosureRequest<'_>,
+    request: &HyperSettlementRequest<'_, '_>,
     output: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &HyperCounterexample,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
+    let certificate = request.certificate();
     settle_hyper_check_with(
         outcome,
-        limits,
-        requested,
-        Some(CertificateInputs::Relation(certificate)),
+        &request.limits,
+        request.requested,
+        Some(CertificateInputs::Relation(&certificate)),
         output,
-        cancel,
-        replay,
+        request.replay.cancel,
+        |payload, _| request.replay(payload, true),
     )
     .map(SettledHyperCheck::into_record)
     .map_err(|failure| failure.1)
@@ -429,24 +438,18 @@ pub fn settle_model_relation_check(
 #[implements("FSpec-FR-331-AC-87")]
 pub fn settle_package_hyper_check(
     outcome: HyperOutcome,
-    limits: &ModelCheckLimits,
-    requested: &[ModelCheckLimit],
-    certificate: &fsl_replay_certificate_check::certificate::product::PackageHyperClosureRequest<'_>,
+    request: &HyperSettlementRequest<'_, '_>,
     output: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &HyperCounterexample,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
+    let certificate = request.certificate();
     settle_hyper_check_with(
         outcome,
-        limits,
-        requested,
-        Some(CertificateInputs::PackageHyper(certificate)),
+        &request.limits,
+        request.requested,
+        Some(CertificateInputs::PackageHyper(&certificate)),
         output,
-        cancel,
-        replay,
+        request.replay.cancel,
+        |payload, _| request.replay(payload, false),
     )
     .map(SettledHyperCheck::into_record)
     .map_err(|failure| failure.1)
@@ -638,20 +641,20 @@ fn settle_hyper_check_with(
             HyperOutcome::Violated {
                 counterexample: payload,
                 ..
-            } => match replay(payload, output) {
-                Ok(ModelTraceSettlement::Reproduced { .. }) => {
+            } => match replay(payload, output).map(ModelTraceSettlement::into_observation) {
+                Ok(ModelTraceObservation::Reproduced { .. }) => {
                     counterexample = Some(payload.as_ref().clone());
                     row_refuted(SettlementBasis::DecisiveCounterexample)
                 }
-                Ok(ModelTraceSettlement::Inconclusive(cause)) => {
+                Ok(ModelTraceObservation::Inconclusive(cause)) => {
                     row_inconclusive(InconclusiveCause::ReplayParity(cause))
                 }
-                Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => row_stopped_run(
+                Ok(ModelTraceObservation::FamilyIncomplete(cause)) => row_stopped_run(
                     IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                     None,
                 ),
-                Ok(ModelTraceSettlement::FamilyIncompleteShared(cause)) => shared_family_row(cause),
-                Ok(ModelTraceSettlement::Stopped {
+                Ok(ModelTraceObservation::FamilyIncompleteShared(cause)) => shared_family_row(cause),
+                Ok(ModelTraceObservation::Stopped {
                     reached,
                     count: held,
                 }) => {
@@ -857,22 +860,22 @@ pub fn settle_hyper_smt(
                         replay_limits,
                         limits,
                         cancel,
-                    ) {
-                        Ok(ModelTraceSettlement::Reproduced { .. }) => {
+                    ).map(ModelTraceSettlement::into_observation) {
+                        Ok(ModelTraceObservation::Reproduced { .. }) => {
                             row_counterexample = Some((**counterexample).clone());
                             row_refuted(SettlementBasis::DecisiveCounterexample)
                         }
-                        Ok(ModelTraceSettlement::Inconclusive(cause)) => {
+                        Ok(ModelTraceObservation::Inconclusive(cause)) => {
                             row_inconclusive(InconclusiveCause::ReplayParity(cause))
                         }
-                        Ok(ModelTraceSettlement::FamilyIncomplete(cause)) => row_stopped_run(
+                        Ok(ModelTraceObservation::FamilyIncomplete(cause)) => row_stopped_run(
                             IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                             None,
                         ),
-                        Ok(ModelTraceSettlement::FamilyIncompleteShared(cause)) => {
+                        Ok(ModelTraceObservation::FamilyIncompleteShared(cause)) => {
                             shared_family_row(cause)
                         }
-                        Ok(ModelTraceSettlement::Stopped { reached, count }) => {
+                        Ok(ModelTraceObservation::Stopped { reached, count }) => {
                             replay_count = count;
                             row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                         }

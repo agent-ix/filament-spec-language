@@ -152,11 +152,13 @@ impl super::ReplayAllocation for ReplayRefusal {
                 .allocation_stop()
                 .and_then(|stop| stop.allocation_requested),
             Self::ModelTrace(refusal) => match refusal.as_ref() {
+                crate::trace_refusal::ModelTraceRefusal::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }) => Some(*requested),
                 crate::trace_refusal::ModelTraceRefusal::NotSimulated(refusal) => {
                     refusal.allocation_requested()
                 }
                 _ => None,
             },
+            Self::NativeExpansion(stop) => stop.allocation_requested,
             _ => None,
         }
     }
@@ -170,6 +172,8 @@ impl ReplayRefusal {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
+            Self::NativeExpansion(stop) => Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant),
+            Self::Provision(refusal) => refusal.code(),
             Self::FamilyIncomplete(cause) => {
                 Code::from_code(&cause.code).unwrap_or(Code::RuntimeInvariant)
             }
@@ -338,6 +342,8 @@ impl ReplayRefusal {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::NativeExpansion(stop) => Some(stop.cause.cause()),
+            Self::Provision(_) => None,
             Self::FamilyIncomplete(cause) => Some(&cause.cause),
             Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
             Self::Request(refusal) => refusal.cause(),
@@ -492,6 +498,8 @@ impl ReplayRefusal {
     #[implements("FR-531-AC-69")]
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
+            Self::NativeExpansion(_) => None,
+            Self::Provision(_) => None,
             Self::ConsumingUse { .. } => Some(Cow::Borrowed("/checked_term_data/use_locations")),
             Self::Recompile {
                 pointer: Some(pointer),

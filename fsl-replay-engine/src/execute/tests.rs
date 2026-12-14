@@ -679,7 +679,7 @@ fn hidden_recompiles_refuse_another_route_or_allowance_before_parsing() {
         reset_noop_parse_calls();
         let first = super::recompile::<fsl_package::UseEmissionBudget>(request, &packages, &caller);
         let second = recompile_with_temporal_selections_and_counter::<fsl_package::UseEmissionBudget, _>(
-            request, &packages, &caller, &[], &mut NoopParseCallCounter,
+            request, &packages, &caller, &[], &mut NoopParseCallCounter, &Cancel::new(),
         );
         for result in [first, second] {
             assert!(matches!(result, Err(ReplayRefusal::Request(ReplayRequestRefusal::AdmissionMismatch))));

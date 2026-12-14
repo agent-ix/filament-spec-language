@@ -31,7 +31,7 @@ use ix_trace_rs::implements;
 use super::{
     check_formula, disagreement, disagrees, fault, hints_of, no_value, position_of, refused,
     replayed_letters, state_key_of, undefined, undefined_letter, DelayBar, FormulaReplay,
-    HintState, ItemReads, LetterRead, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
+    HintState, ItemReads, LetterRead, ModelTraceRefusal, ModelTraceObservation, ModelTraceValue,
     Position, StrongFairnessHint, UndefinedLetter,
 };
 use crate::execute::refusal::ReplayRefusal;
@@ -85,7 +85,7 @@ pub(super) fn settle(
     formula: Option<FormulaReplay<'_>>,
     exploration: &ExplorationLimits,
     cancel: &filament_exact::Cancel,
-) -> Result<(ModelTraceSettlement, Vec<StrongFairnessHint>), ReplayRefusal> {
+) -> Result<(ModelTraceObservation, Vec<StrongFairnessHint>), ReplayRefusal> {
     super::poll_cancel(cancel)?;
     // FSpec FR-364 "Closure stutter": a timed subject has no closure alphabet.
     super::refuse_closure_alphabet(payload)?;
@@ -137,7 +137,7 @@ pub(super) fn settle(
         (CounterexampleKind::Race(_), _) => return Err(refused(ModelTraceRefusal::RaceOverModel)),
         (CounterexampleKind::TimeLock, _) => time_lock(timed, payload, last, exploration, cancel)?,
         (CounterexampleKind::Deadlock, _) => match timed.deadlocked(&last.state) {
-            Ok(true) => ModelTraceSettlement::Reproduced {
+            Ok(true) => ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 trace_position: payload.trace_position(),
             },
@@ -188,7 +188,7 @@ pub(super) fn settle(
                 | CounterexampleKind::Deadlock
                 | CounterexampleKind::UndefinedEvaluation(_)
         );
-    if finite && matches!(settlement, ModelTraceSettlement::Reproduced { .. }) {
+    if finite && matches!(settlement, ModelTraceObservation::Reproduced { .. }) {
         // FR-237 "Admitted endpoint": the violation counts only where time
         // can diverge after it (ADR-026 TD-1, TV-1).
         return Ok((
@@ -201,7 +201,7 @@ pub(super) fn settle(
     let hints = match (&payload.kind, &settlement, behaviour) {
         (
             CounterexampleKind::Formula,
-            ModelTraceSettlement::Reproduced { .. },
+            ModelTraceObservation::Reproduced { .. },
             Some((behaviour, lasso)),
         ) => timed_hints(timed, &behaviour, lasso).unwrap_or_default(),
         _ => Vec::new(),
@@ -674,7 +674,7 @@ fn timed_formula(
     positions: &[Position],
     replayed: &[TimedPosition],
     formula: &FormulaReplay<'_>,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     let Ok((trace, represented)) = trace_of(timed, payload, replayed) else {
         return Ok(no_value());
     };
@@ -694,16 +694,16 @@ fn timed_formula(
             &mut letters,
             &mut meter,
         ) {
-            Ok(TemporalOutcome::Violated { .. }) => ModelTraceSettlement::Reproduced {
+            Ok(TemporalOutcome::Violated { .. }) => ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 trace_position: payload.trace_position(),
             },
             Ok(TemporalOutcome::Holds) => disagrees(Category::Success),
             Ok(TemporalOutcome::FamilyIncomplete(cause)) => {
-                ModelTraceSettlement::FamilyIncomplete(*cause)
+                ModelTraceObservation::FamilyIncomplete(*cause)
             }
             Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
-                ModelTraceSettlement::FamilyIncompleteShared(cause)
+                ModelTraceObservation::FamilyIncompleteShared(cause)
             }
             Ok(_) => no_value(),
             Err(refusal @ TemporalRefusal::NativeConstruction(_)) => {
@@ -767,10 +767,10 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
         }
         Err(TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
-            ModelTraceSettlement::FamilyIncomplete(*cause),
+            ModelTraceObservation::FamilyIncomplete(*cause),
         )),
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => Ok(LetterRead::Settled(
-            ModelTraceSettlement::FamilyIncompleteShared(cause),
+            ModelTraceObservation::FamilyIncompleteShared(cause),
         )),
         Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {
             Ok(LetterRead::NoValue)
@@ -790,14 +790,14 @@ fn timed_undefined(
     replayed: &[TimedPosition],
     claimed: &UndefinedEvaluation,
     reads: &ItemReads,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     let system = timed.system();
     let mut untimed = claimed.clone();
     untimed.site.time = None;
     let settlement = if matches!(reads, ItemReads::Deadlock) {
         match first_timed_undefined(timed, positions, replayed)? {
             super::FirstUndefined::Found(found) if found == untimed => {
-                ModelTraceSettlement::Reproduced {
+                ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::Undefined(found),
                     trace_position: payload.trace_position(),
                 }
@@ -809,7 +809,7 @@ fn timed_undefined(
     } else {
         undefined(system, system, payload, positions, &untimed, reads)?
     };
-    let ModelTraceSettlement::Reproduced {
+    let ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Undefined(found),
         trace_position,
     } = settlement
@@ -832,11 +832,11 @@ fn timed_undefined(
         clocks: present,
     }));
     if claimed.site.time != time {
-        return Ok(ModelTraceSettlement::Inconclusive(disagreement(
+        return Ok(ModelTraceObservation::Inconclusive(disagreement(
             Category::Violation,
         )));
     }
-    Ok(ModelTraceSettlement::Reproduced {
+    Ok(ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Undefined(claimed.clone()),
         trace_position,
     })
@@ -904,7 +904,7 @@ fn time_lock(
     last: &TimedPosition,
     exploration: &ExplorationLimits,
     cancel: &filament_exact::Cancel,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     let delay = payload
         .final_delay
         .as_ref()
@@ -912,7 +912,7 @@ fn time_lock(
     let Some(locked) = delay_by(timed, &last.state, delay, None)? else {
         return Ok(no_value());
     };
-    let reproduced = ModelTraceSettlement::Reproduced {
+    let reproduced = ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Truth(false),
         trace_position: payload.trace_position(),
     };
@@ -929,7 +929,7 @@ fn time_lock(
     Ok(match explore(timed, &locked, exploration, cancel) {
         Ok(Closure::Locked) => reproduced,
         Ok(Closure::Divergent) => {
-            ModelTraceSettlement::Inconclusive(disagreement(Category::Success))
+            ModelTraceObservation::Inconclusive(disagreement(Category::Success))
         }
         Ok(Closure::Stopped { states, count }) => stopped(exploration, states, count),
         Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
@@ -948,12 +948,12 @@ fn admitted(
     timed: &TimedSystem<'_, '_>,
     last: &TimedState,
     exploration: &ExplorationLimits,
-    settlement: ModelTraceSettlement,
+    settlement: ModelTraceObservation,
     cancel: &filament_exact::Cancel,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     Ok(match explore(timed, last, exploration, cancel) {
         Ok(Closure::Divergent) => settlement,
-        Ok(Closure::Locked) => ModelTraceSettlement::Inconclusive(disagreement(Category::Success)),
+        Ok(Closure::Locked) => ModelTraceObservation::Inconclusive(disagreement(Category::Success)),
         Ok(Closure::Stopped { states, count }) => stopped(exploration, states, count),
         Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
             return Err(ReplayRefusal::Cancelled(cause))
@@ -962,8 +962,8 @@ fn admitted(
     })
 }
 
-fn stopped(exploration: &ExplorationLimits, states: bool, count: u64) -> ModelTraceSettlement {
-    ModelTraceSettlement::Stopped {
+fn stopped(exploration: &ExplorationLimits, states: bool, count: u64) -> ModelTraceObservation {
+    ModelTraceObservation::Stopped {
         reached: if states {
             ReachedLimit {
                 limit: ModelCheckLimit::MaxStates,

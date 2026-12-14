@@ -1245,6 +1245,7 @@ pub use fsl_replay_engine::source_replay::{
 };
 pub use model_check::graph_settle::{
     settle_state_graph, StateGraphMethod, StateGraphRecord, StateGraphSettlementContext,
+    GraphSettlementRequest, GraphReplayData,
 };
 pub use model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
@@ -1259,7 +1260,7 @@ pub use model_check::hyper_replay::{
 };
 pub use model_check::hyper_settle::{
     settle_hyper_check, settle_hyper_check_with_source, settle_hyper_form, settle_hyper_smt,
-    settle_model_relation_check, settle_package_hyper_check, HyperRecord, HyperSettleRefusal,
+    settle_model_relation_check, settle_package_hyper_check, HyperRecord, HyperSettleRefusal, HyperSettlementRequest,
     LimitOrigin, ProductMember, SettledHyperCheck, UsedLimit,
 };
 pub use model_check::hyper_smt_outcome::{
@@ -1327,16 +1328,19 @@ pub use model_check::replay::{
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
     HandoffSupply, ModelSubjectReplayEvidence, ModelTraceEnd, ModelTraceEvidence,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
+    ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
     ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
     ProtocolTraceSubject, StrongFairnessHint,
 };
+pub use fsl_replay_certificate_check::model_check::replay::global_conformance::replay_global_conformance;
 pub use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
 pub use model_check::settle::{
     cancelled_model_terminal, model_terminal, model_terminal_with_owner,
     move_model_diagnostics_to_terminal, retain_model_terminal, settle_model_check,
     settle_model_check_over_stutter_closure, settle_protocol_check,
     settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
+    ModelSettlementRequest, ProtocolSettlementRequest, TraceReplayData, TraceReplayRoute,
+    settle_global_conformance, GlobalConformanceRequest,
     smt_query_digest, try_map_model_diagnostics, ModelCheckTerminalRetentionError,
     SmtProofSettlement, Truth, EXPLICIT_STATE, K_INDUCTION,
 };
@@ -1355,7 +1359,7 @@ pub use model_check::state_graph::{
     StateGraphPropertyForm, TrapClosure, WitnessPath, WitnessSource,
 };
 pub use model_check::step_safety::{
-    certify_step_records, settle_step_records, StepCertification, StepCertificationError,
+    certify_step_records, settle_step_records, InitialRefinementReplay, StepCertification, StepCertificationError,
     StepRecordVerdict, StepRecordsSettlement, StepSafety,
 };
 pub use model_check::step_settle::{

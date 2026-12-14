@@ -1750,32 +1750,32 @@ fn deadlock_parity_with_terminal_variant(
         (package_item().replay)(&counterexample, &replay_cancel, &mut package_output_owner)
             .expect("the bytes replay");
     let (
-        fsl_replay::ModelTraceSettlement::Reproduced {
+        fsl_replay::ModelTraceObservation::Reproduced {
             value: source_value,
             trace_position: source_position,
         },
-        fsl_replay::ModelTraceSettlement::Reproduced {
+        fsl_replay::ModelTraceObservation::Reproduced {
             value: package_value,
             trace_position: package_position,
         },
-    ) = (&source_replay.settlement, &package_replay.settlement)
+    ) = (source_replay.settlement(), package_replay.settlement())
     else {
         panic!(
             "source and package replays settle as reproduced: {:?} vs {:?}",
-            source_replay.settlement, package_replay.settlement
+            source_replay.settlement(), package_replay.settlement()
         );
     };
     assert_eq!(source_value, package_value);
     assert_eq!(source_position, package_position);
-    assert_eq!(package_replay.hints, source_replay.hints);
+    assert_eq!(package_replay.hints(), source_replay.hints());
     assert_eq!(
-        source_replay.terminals.mismatch(&package_replay.terminals),
+        source_replay.terminals().mismatch(package_replay.terminals()),
         None
     );
     if let Some(terminal_world) = terminal_variant {
         assert!(matches!(
-            source_replay.settlement,
-            fsl_replay::ModelTraceSettlement::Reproduced {
+            source_replay.settlement(),
+            fsl_replay::ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
             }
@@ -1810,8 +1810,8 @@ fn deadlock_parity_with_terminal_variant(
             filament_semantic_value::catalog::Category::Success,
         );
         assert!(matches!(
-            terminal_replay.settlement,
-            fsl_replay::ModelTraceSettlement::Inconclusive(
+            terminal_replay.into_observations().0,
+            fsl_replay::ModelTraceObservation::Inconclusive(
                 fsl_replay::DisagreementCause::Verdicts {
                     proved,
                     replayed,
@@ -1834,8 +1834,8 @@ fn deadlock_parity_with_terminal_variant(
                 .expect("the package prefix replays");
         for replay in [source_prefix, package_prefix] {
             assert!(matches!(
-                replay.settlement,
-                fsl_replay::ModelTraceSettlement::Inconclusive(
+                replay.into_observations().0,
+                fsl_replay::ModelTraceObservation::Inconclusive(
                     fsl_replay::DisagreementCause::Verdicts {
                         proved,
                         replayed,
@@ -1844,7 +1844,7 @@ fn deadlock_parity_with_terminal_variant(
             ));
         }
     }
-    let fsl_replay::ModelTraceSettlement::Reproduced { value, .. } = source_replay.settlement
+    let fsl_replay::ModelTraceObservation::Reproduced { value, .. } = source_replay.into_observations().0
     else {
         panic!("the source replay reproduces its counterexample");
     };

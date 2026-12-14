@@ -111,7 +111,8 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_replay_base::model_check::replay::vocabulary::{HandoffSupply, ModelTraceReplayResult};
+use fsl_replay_base::model_check::replay::vocabulary::HandoffSupply;
+use model_check::replay::ModelTraceReplayResult;
 use fsl_replay_base::model_check::state_graph::StateGraphPropertyForm;
 use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
 use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;

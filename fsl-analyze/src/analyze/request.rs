@@ -80,7 +80,7 @@ impl SourceProvision {
         })
     }
 
-    pub(super) fn wire_entries(&self) -> Vec<(String, String, Vec<u8>)> {
+    pub(crate) fn wire_entries(&self) -> Vec<(String, String, Vec<u8>)> {
         self.entries
             .iter()
             .map(|((authority, identity), bytes)| {
@@ -1077,7 +1077,7 @@ fn add_dependencies(
     Some(())
 }
 
-pub(super) fn dependency_wires(
+pub(crate) fn dependency_wires(
     package: &fsl_package::CheckedPackage,
 ) -> Vec<fsl_replay::DependencyEntryWire> {
     let mut pending = package.dependencies().iter().collect::<Vec<_>>();

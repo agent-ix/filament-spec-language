@@ -164,12 +164,9 @@ pub(super) fn digital_clause_item<'a>(
                 };
                 let record = settle_model_check(
                     outcome.outcome,
-                    &form.limits,
-                    &certificate,
-                    owner,
-                    cancel,
-                    |payload, output_owner| {
-                        replay_over(
+                    fsl_replay::ModelSettlementRequest {
+                        certificate: &certificate, limits: &form.limits, cancel,
+                        replay: super::clause_item::source_replay_data(
                             &inputs,
                             ReplayShape {
                                 target: RequestTargetWire::state_clause(name.clone()),
@@ -181,10 +178,9 @@ pub(super) fn digital_clause_item<'a>(
                                 ),
                                 transcript: CLAUSE_TRANSCRIPT,
                             },
-                            payload,
-                            output_owner,
-                        )
+                        ),
                     },
+                    owner,
                 );
                 let record = match record {
                     Ok(record) => record,

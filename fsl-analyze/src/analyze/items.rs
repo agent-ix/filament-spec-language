@@ -36,7 +36,7 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use filament_exact::{Cancel, ObjectReference, ValueType};
-use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check, ZoneItem};
+use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check, ZoneItem, ZoneSettlementRequest};
 
 use super::settlement::zone_settle_refusal;
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
@@ -118,19 +118,11 @@ pub struct ModelItem<'a> {
     /// The closure checker's request over the same subject and item.
     pub certificate: CertificateRequest<'a>,
     /// Replays the run's counterexample.
-    pub replay: Box<CounterexampleReplayFn<'a>>,
+    pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
     /// The caller's engine settings: the run stores its states within their
     /// `analysis.retained_bytes` (FR-255).
     pub engines: EngineBounds,
 }
-
-/// The replay of an EN-1 counterexample (FR-128).
-pub(crate) type CounterexampleReplayFn<'a> = dyn FnOnce(
-        &TemporalCounterexample,
-        &Cancel,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal>
-    + 'a;
 
 /// The `temporal-satisfaction` item that runs `item` on EN-1 and settles it
 /// by `settle_model_check` (FR-127). It is `Supported(EN-1)` until the
@@ -280,33 +272,25 @@ fn settle_model_item_inner(
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
             Ok((outcome, system)) => {
-                let allocation = super::document::effect_decision::ReplayAllocation::default();
-                let replay = |payload: &TemporalCounterexample,
-                              output_owner: &mut OutputAdmission| {
-                    allocation.capture(replay(payload, cancel, output_owner))
+                let settlement = fsl_replay::ModelSettlementRequest {
+                    certificate: &certificate,
+                    limits: &limits,
+                    cancel,
+                    replay,
                 };
                 let record = if stutter_closure {
                     fsl_replay::settle_model_check_over_stutter_closure(
                         outcome,
-                        &limits,
-                        &certificate,
+                        settlement,
                         owner,
-                        cancel,
-                        replay,
                     )
                 } else {
                     fsl_replay::settle_model_check(
                         outcome,
-                        &limits,
-                        &certificate,
+                        settlement,
                         owner,
-                        cancel,
-                        replay,
                     )
                 };
-                if let Some(report) = allocation.report() {
-                    return Ok(report);
-                }
                 let mut record = match record {
                     Ok(record) => record,
                     Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
@@ -322,9 +306,6 @@ fn settle_model_item_inner(
                     }
                     Ok(())
                 });
-                if let Some(report) = allocation.report() {
-                    return Ok(report);
-                }
                 let Some(claim) = claim_context else {
                     return Ok(EngineReport::Model(Box::new(record)));
                 };
@@ -378,17 +359,10 @@ pub struct ProtocolItem<'a> {
     /// item.
     pub certificate: ProtocolCertificateRequest<'a>,
     /// Replays the run's counterexample.
-    pub replay: Box<ProtocolReplayFn<'a>>,
+    pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
     /// The caller's engine settings, as [`ModelItem::engines`].
     pub engines: EngineBounds,
 }
-
-/// The replay of an EN-1 counterexample over a protocol subject (FR-217).
-pub type ProtocolReplayFn<'a> = dyn FnOnce(
-        &TemporalCounterexample<ProtocolTransition>,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal>
-    + 'a;
 
 /// The `temporal-satisfaction` item that runs `item` on EN-1 over its
 /// protocol subject and settles it by `settle_protocol_check` (FR-215,
@@ -560,29 +534,25 @@ where
                        owner: &mut OutputAdmission| {
         Ok(match result {
             Ok(outcome) => {
-                let allocation = super::document::effect_decision::ReplayAllocation::default();
+                let settlement = fsl_replay::ProtocolSettlementRequest {
+                    certificate: &certificate,
+                    limits: &limits,
+                    cancel,
+                    replay,
+                };
                 let record = if legacy_diagnostics {
                     fsl_replay::settle_protocol_check(
                         outcome,
-                        &limits,
-                        &certificate,
+                        settlement,
                         owner,
-                        cancel,
-                        |payload, output_owner| allocation.capture(replay(payload, output_owner)),
                     )
                 } else {
                     fsl_replay::settle_protocol_verdict_before_diagnostics(
                         outcome,
-                        &limits,
-                        &certificate,
+                        settlement,
                         owner,
-                        cancel,
-                        |payload, output_owner| allocation.capture(replay(payload, output_owner)),
                     )
                 };
-                if let Some(report) = allocation.report() {
-                    return Ok(report);
-                }
                 let mut record = match record {
                     Ok(record) => record,
                     Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
@@ -981,8 +951,8 @@ pub struct TimedItem<'a, S> {
     pub certificate: ZoneCertificateRequest<'a>,
     /// The checker's budgets.
     pub certificate_limits: CertificateCheckLimits,
-    /// Replays the run's counterexample.
-    pub replay: Box<CounterexampleReplayFn<'a>>,
+    /// Original replay transport data; settlement executes the checker.
+    pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
 }
 
 /// The `temporal-satisfaction` item that runs `item` on EN-6 and settles it
@@ -1082,29 +1052,23 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match check_timed_model(request, cancel) {
             Ok(outcome) => {
-                let allocation = super::document::effect_decision::ReplayAllocation::default();
                 let record = match settle_zone_check(
                     ZoneItem::Outcome(&outcome),
+                    ZoneSettlementRequest {
+                        temporal_clock_selections: &match certificate.subject.package {
+                            SubjectPackage::Source { package, .. } => super::clause_item::model_selections(package),
+                            SubjectPackage::Package(_) => Vec::new(),
+                        },
+                        certificate, obligation, limits: certificate_limits, replay, cancel,
+                    },
                     owner,
-                    cancel,
-                    || {
-                        checked.set(true);
-                        zone_certificate_with_provision(certificate, cancel)
-                            .map(|request| (request, obligation, certificate_limits))
-                            .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))
-                    },
-                    |payload, output_owner| {
-                        allocation.capture(replay(payload, cancel, output_owner))
-                    },
                 ) {
                     Ok(record) => record,
                     Err(refusal) => {
                         return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
                     }
                 };
-                if let Some(report) = allocation.report() {
-                    return Ok(report);
-                }
+                checked.set(record.certificate_checked());
                 let over = record
                     .counterexample()
                     .and_then(|found| found.over_binding.as_ref())
@@ -1378,17 +1342,12 @@ fn join_terminals<'p>(
 /// found under one declaration never settles the item under another.
 #[implements("FR-411-AC-8")]
 pub(super) fn joined_replay<'a>(
-    replay: Box<CounterexampleReplayFn<'a>>,
+    replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
     expected: TerminalKeys,
-) -> Box<CounterexampleReplayFn<'a>> {
-    Box::new(move |payload, cancel, output_owner| {
-        let replayed = replay(payload, cancel, output_owner)?;
-        match expected.mismatch(&replayed.terminals) {
-            None => Ok(replayed),
-            Some(mismatch) => Err(ReplayRefusal::ModelTrace(Box::new(
-                ModelTraceRefusal::TerminalDeclaration(mismatch),
-            ))),
-        }
+) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+    replay.map(|mut data| {
+        data.terminals = Some(expected);
+        data
     })
 }
 
@@ -1702,21 +1661,13 @@ pub fn derived_zone_item<'a, S: Clone + Eq + 'a>(
 pub struct TimedRefinementItem<'a, S> {
     /// The EN-6 run.
     pub request: TimedRefinementRequest<'a, S>,
-    /// The checker's request over the same refinement and subjects.
-    pub certificate: ZoneCertificateRequest<'a>,
+    /// Plain proof acquisition data beside the native refinement selection.
+    pub certificate: fsl_replay::settle::zone_check::TimedRefinementProofData,
     /// The checker's budgets.
     pub certificate_limits: CertificateCheckLimits,
-    /// Replays the run's counterexample.
-    pub replay: Box<RefinementReplayFn<'a>>,
+    /// The one native refinement selection and original replay resources.
+    pub replay: fsl_replay::RefinementReplayRequest<'a, 'a>,
 }
-
-/// The replay of a timed refinement counterexample (FR-145).
-pub type RefinementReplayFn<'a> = dyn FnOnce(
-        &TemporalCounterexample,
-        &Cancel,
-        &mut OutputAdmission,
-    ) -> Result<RefinementTraceSettlement, ReplayRefusal>
-    + 'a;
 
 /// The `temporal-satisfaction` refinement item over a `time dense`
 /// concrete subject, run on EN-6 and settled by `settle_timed_refinement`.
@@ -1770,15 +1721,14 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                 }
                 let record = settle_timed_refinement(
                     &run.outcome,
-                    owner,
-                    cancel,
-                    || {
-                        checked.set(true);
-                        zone_certificate_with_provision(certificate, cancel)
-                            .map(|request| (request, obligation, certificate_limits))
-                            .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))
+                    fsl_replay::settle::zone_check::TimedRefinementSettlementRequest {
+                        replay: &replay, proof: certificate, obligation, limits: certificate_limits,
+                        temporal_clock_selections: &match replay.subject.concrete.package {
+                            SubjectPackage::Source { package, .. } => super::clause_item::model_selections(package),
+                            SubjectPackage::Package(_) => Vec::new(),
+                        },
                     },
-                    |payload, output_owner| replay(payload, cancel, output_owner),
+                    owner,
                 );
                 let record = match record {
                     Ok(record) => record,
@@ -1786,6 +1736,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                         return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
                     }
                 };
+                checked.set(record.certificate_checked());
                 let output = match record.counterexample() {
                     Some(found) => match super::reference_output::refinement_for_systems(
                         &run.concrete,

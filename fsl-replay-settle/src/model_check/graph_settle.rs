@@ -47,6 +47,18 @@ pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
 
 pub use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
 
+pub use fsl_replay_engine::graph_settlement_replay::GraphReplayData;
+
+/// One original graph item and raw replay evidence, without a replay decision.
+pub struct GraphSettlementRequest<'a, 's, 'p> {
+    /// The native run's selection, method and clock configuration.
+    pub context: StateGraphSettlementContext<'a, 's>,
+    /// Graph witness acquisition data, read only for evidence rows.
+    pub replay: Result<GraphReplayData<'p>, ReplayRefusal>,
+    /// The original invocation cancellation handle.
+    pub cancel: &'a Cancel,
+}
+
 /// FR-169: settle `instance`, decided by a run under `method`, as one
 /// terminal record. A `Witnessed` or `Holds` outcome's certificate is checked
 /// by [`check_state_graph`] over `subject` for `claim`'s instance. Evidence is
@@ -72,13 +84,8 @@ pub use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
 )]
 pub fn settle_state_graph(
     instance: StateGraphInstanceOutcome,
-    context: StateGraphSettlementContext<'_, '_>,
+    request: GraphSettlementRequest<'_, '_, '_>,
     output: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &StateGraphInstanceOutcome,
-        &mut OutputAdmission,
-    ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<
     (StateGraphRecord, StateGraphInstanceOutcome),
     (StateGraphInstanceOutcome, ModelCheckSettlementError),
@@ -91,7 +98,19 @@ pub fn settle_state_graph(
                 ModelCheckSettlementError::RunEndAdmission { failure },
             )
         })?;
-    let result = settle_shared_state_graph(&instance, context, output, cancel, replay);
+    let (method, subject, claim, clocks) = vocabulary::settlement_inputs(request.context);
+    let checked = fsl_replay_certificate_check::certificate::subject::checked_subject(
+        &subject.simulation, subject.proof_bounds.clone(),
+    );
+    let result = settle_shared_state_graph(&instance,
+        StateGraphSettlementContext::new(method, subject, claim, clocks), output, request.cancel,
+        |instance, owner| {
+            let checked = checked.ok_or_else(|| ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new("replay", "graph-checked-owner")))?;
+            let occurrence = claim.occurrence().ok_or_else(|| ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new("replay", "graph-claim-occurrence")))?;
+            request.replay?.check(&checked, Some(instance), occurrence, clocks, method.limits.identity, request.cancel, owner)
+        });
     match result {
         Ok(record) => Ok((record, instance)),
         Err(error) => Err((instance, error)),

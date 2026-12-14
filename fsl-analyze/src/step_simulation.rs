@@ -18,7 +18,7 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     certify_step_records, settle_step_records, CertificateCheckLimits, RefinementSmtCertificate,
-    RefinementTraceSettlement, ReplayRefusal, StepCertificationError, StepRecordVerdict,
+    InitialRefinementReplay, StepCertificationError, StepRecordVerdict,
     StepSafety, StepSimulationSettlement, TerminalRecord, TerminalValue,
 };
 
@@ -32,12 +32,6 @@ pub struct StepRecordResult {
     /// The backend's result for it.
     pub result: Option<TerminalValue>,
 }
-
-/// The replay of a counterexample to the `Initial` record (FR-145), which
-/// in production is `replay_refinement_trace` over the counterexample's
-/// initial state.
-pub type InitialReplayFn<'a> =
-    dyn FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal> + 'a;
 
 /// A refinement's per-step simulation records, settled from the SMT backend.
 pub struct StepSimulationItem<'a> {
@@ -56,7 +50,7 @@ pub struct StepSimulationItem<'a> {
     /// The certificate checker's budgets.
     pub certificate_limits: CertificateCheckLimits,
     /// Replays a counterexample to the `Initial` record.
-    pub replay_initial: Box<InitialReplayFn<'a>>,
+    pub replay_initial: Option<InitialRefinementReplay<'a>>,
 }
 
 /// The records and the safety half, settled.

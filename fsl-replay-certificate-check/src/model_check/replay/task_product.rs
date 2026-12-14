@@ -7,7 +7,7 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
-use super::{disagreement, ModelTraceSettlement, ModelTraceValue};
+use super::{disagreement, ModelTraceObservation, ModelTraceSettlement, ModelTraceValue};
 use crate::certificate::task_product::TaskProductTraceReplayRefusal;
 use crate::{
     replay_task_product_trace, CheckedSubject, TaskProductTransition, TaskTransitionAction,
@@ -30,15 +30,15 @@ pub fn replay_task_product_counterexample(
     payload: &TemporalCounterexample<TaskProductTransition>,
 ) -> Result<ModelTraceSettlement, TaskProductTraceReplayRefusal> {
     let Some(miss) = decisive_miss(payload) else {
-        return Ok(ModelTraceSettlement::Inconclusive(disagreement(
+        return Ok(ModelTraceSettlement::new(ModelTraceObservation::Inconclusive(disagreement(
             Category::Success,
-        )));
+        ))));
     };
     replay_task_product_trace(subject, claim, max_clocks, payload)?;
-    Ok(ModelTraceSettlement::Reproduced {
+    Ok(ModelTraceSettlement::new(ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Truth(false),
         trace_position: u64::try_from(miss).ok(),
-    })
+    }))
 }
 
 #[implements("FR-249-AC-9", "FR-249-AC-11")]

@@ -7089,6 +7089,8 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::ObservedTemporalRefusal(fsl_eval::temporal::TemporalRefusal::Fault(_))
         | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => None,
         ReplayRefusal::ConsumingUse { .. }
+        | ReplayRefusal::NativeExpansion(_)
+        | ReplayRefusal::Provision(_)
         | ReplayRefusal::FamilyIncomplete(_)
         | ReplayRefusal::Request(_)
         | ReplayRefusal::Package(_)

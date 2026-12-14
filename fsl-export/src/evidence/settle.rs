@@ -133,6 +133,15 @@ macro_rules! proved_with_olean {
 }
 
 /// Decode and natively replay a TLC trace against its re-derived export.
+///
+/// A caller cannot supply the native reproduction decision.
+/// ```compile_fail,E0603
+/// # use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42")]
+/// fn caller_reproduction() {
+///     let _ = fsl_export::evidence::settle::settle_reproduction;
+/// }
+/// ```
 #[implements("FR-1022-AC-18", "FR-1022-AC-22")]
 #[implements("FR-262-AC-14")]
 pub fn settle_trace(
@@ -173,7 +182,7 @@ pub fn settle_trace(
 
 /// Settle the original native replay result before rendering semantic evidence.
 #[implements("FR-1022-AC-18", "FR-1022-AC-22", "FR-262-AC-14")]
-pub fn settle_reproduction(
+fn settle_reproduction(
     member: &Value,
     assembled: &Assembled,
     reproduction: std::result::Result<
@@ -184,18 +193,8 @@ pub fn settle_reproduction(
     versions: &Value,
     mapper_version: &str,
 ) -> std::result::Result<EvidenceOutcome, SettlementError> {
-    let reason = match reproduction {
-        Ok(Ok(())) => return Ok(refuted!(mapper_version; member, assembled, versions)),
-        Ok(Err(reason)) => reason,
-        Err(stop) => {
-            if let Some(requested) = stop.allocation_requested {
-                return Err(SettlementError::NativeConstruction {
-                    requested,
-                    location: None,
-                });
-            }
-            replay::ReplayMismatch::ExpansionRefused
-        }
+    let Some(reason) = replay_disagreement(reproduction)? else {
+        return Ok(refuted!(mapper_version; member, assembled, versions));
     };
     Ok(inconclusive!(mapper_version;
         member,
@@ -207,6 +206,39 @@ pub fn settle_reproduction(
         ),
         versions,
     ))
+}
+
+/// Keep physical allocation denial distinct from a semantic disagreement.
+fn replay_disagreement(
+    reproduction: std::result::Result<std::result::Result<(), replay::ReplayMismatch>, fsl_eval::simulation::ExpansionStop>,
+) -> std::result::Result<Option<replay::ReplayMismatch>, SettlementError> {
+    Ok(match reproduction {
+        Ok(Ok(())) => None,
+        Ok(Err(reason)) => Some(reason),
+        Err(stop) => {
+            if let Some(requested) = stop.allocation_requested {
+                return Err(SettlementError::NativeConstruction {
+                    requested,
+                    location: None,
+                });
+            }
+            Some(replay::ReplayMismatch::ExpansionRefused)
+        }
+    })
+}
+
+#[cfg(test)]
+mod native_allocation_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-262-AC-14", "FR-1051-AC-42")]
+    fn native_export_replay_allocation_is_not_a_disagreement() {
+        let error = replay_disagreement(Err(fsl_eval::simulation::ExpansionStop::allocation(9191)))
+            .expect_err("physical failure precedes inconclusive evidence");
+        assert!(matches!(error, SettlementError::NativeConstruction { requested: 9191, location: None }));
+    }
 }
 
 /// Settle one TLC run against its admitted configuration and trace.

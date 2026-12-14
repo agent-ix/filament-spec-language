@@ -33,7 +33,7 @@ use fsl_replay_base::{
     certificate::subject::vocabulary::ModelTraceSubject,
     model_check::{
         counterexample::TemporalCounterexample,
-        replay::vocabulary::{ModelTraceReplayResult, ProtocolTraceSubject},
+        replay::vocabulary::ProtocolTraceSubject,
     },
     result::ReplayResult,
     target::ModelSubjectTarget,
@@ -59,6 +59,7 @@ use fsl_replay_certificate_check::{
 use fsl_replay_spine::spine::{self, DependencyInput};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
+use fsl_replay_certificate_check::model_check::replay::ModelTraceReplayResult;
 use std::borrow::Borrow;
 use std::ops::ControlFlow;
 
@@ -194,6 +195,7 @@ pub fn replay_protocol_trace_with_temporal_selections<
     reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     run_source(
         (
@@ -205,6 +207,7 @@ pub fn replay_protocol_trace_with_temporal_selections<
             reference_budget,
             temporal_selections,
             replay_limits,
+            cancel,
         ),
         replay::replay_protocol_trace_with_temporal_selections,
     )
@@ -221,6 +224,7 @@ pub fn replay_protocol_trace_from_model_subject<
     envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     run_source(
         (
@@ -232,6 +236,7 @@ pub fn replay_protocol_trace_from_model_subject<
             reference_budget,
             NO_TEMPORAL_SELECTIONS,
             replay_limits,
+            cancel,
         ),
         replay::replay_protocol_trace_from_model_subject,
     )
@@ -250,6 +255,7 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
     reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     run_source(
         (
@@ -261,6 +267,7 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
             reference_budget,
             temporal_selections,
             replay_limits,
+            cancel,
         ),
         replay::replay_protocol_model_subject_with_temporal_selections,
     )
@@ -272,6 +279,9 @@ pub fn replay_model_graph(
     packages: &ModelPackageInput,
     subject: &ModelTraceSubject,
     provision: &PackageProvision,
+    expected: Option<&fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
     run_source(
@@ -281,6 +291,9 @@ pub fn replay_model_graph(
             subject,
             NO_TEMPORAL_SELECTIONS,
             provision,
+            expected,
+            reference_budget,
+            identity,
             replay_limits,
             &Cancel::new(),
         ),
@@ -295,6 +308,9 @@ pub fn replay_model_graph_with_temporal_selections(
     subject: &ModelTraceSubject,
     temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
     provision: &PackageProvision,
+    expected: Option<&fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
     run_source(
@@ -304,6 +320,9 @@ pub fn replay_model_graph_with_temporal_selections(
             subject,
             temporal_clock_selections,
             provision,
+            expected,
+            reference_budget,
+            identity,
             replay_limits,
             &Cancel::new(),
         ),
@@ -318,6 +337,9 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     subject: &ModelTraceSubject,
     temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
     provision: &PackageProvision,
+    expected: Option<&fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
@@ -328,6 +350,9 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             subject,
             temporal_clock_selections,
             provision,
+            expected,
+            reference_budget,
+            identity,
             replay_limits,
             cancel,
         ),
@@ -420,6 +445,7 @@ impl<T: AsRef<Compilation>> SourceRequest<'_, T> {
             limits,
             self.selections,
             &mut NoopParseCallCounter,
+            self.cancel,
         );
         SourceResult {
             compiled,

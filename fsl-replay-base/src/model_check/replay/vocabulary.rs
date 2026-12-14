@@ -5,10 +5,6 @@ use crate::certificate::subject::ModelTraceSubject;
 use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::model_check::counterexample::UndefinedLocus;
 use crate::model_check::hyper_counterexample::HyperUndefined;
-use crate::result::terminal_data::ReachedLimit;
-use crate::result::wire::fairness::StrongFairnessHint;
-use crate::result::DisagreementCause;
-use filament_checked::model::terminal::TerminalKeys;
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, RoleBinding};
 use fsl_eval::simulation::protocol::ResolvedMemory;
 use fsl_eval::simulation::ExpansionStop;
@@ -54,49 +50,6 @@ pub enum ModelTraceValue {
     /// The undefined value a hyper counterexample reproduced at its joint
     /// position (FR-183 "Undefined evaluation").
     HyperUndefined(HyperUndefined),
-}
-
-/// FR-128's settlement of a model counterexample's replay.
-#[derive(Debug)]
-pub enum ModelTraceSettlement {
-    /// `reproduced-with-evaluated-witness`.
-    Reproduced {
-        /// The evaluated value.
-        value: ModelTraceValue,
-        /// The counterexample's trace position.
-        trace_position: Option<u64>,
-    },
-    /// `inconclusive`: the replay disagrees with the engine
-    /// (`Verdicts`) or completed no value (`NoValue`).
-    Inconclusive(DisagreementCause),
-    /// Replay stopped on a semantic family incomplete result.
-    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// The original semantic family stop already retained by its source owner.
-    FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
-    /// A limit stopped the replay before it settled (FR-183 "WitnessExhausted"
-    /// names `max_witness_set`): no result, which FR-182 settles V-7.
-    Stopped {
-        /// The limit and its value.
-        reached: ReachedLimit,
-        /// The count a counted budget reached, one past its value (FR-184).
-        count: Option<u64>,
-    },
-}
-
-/// The result of `replay_model_trace`:
-/// the settlement, the strong-fairness hints of a reproduced liveness lasso
-/// (FR-133).
-#[derive(Debug)]
-pub struct ModelTraceReplayResult {
-    /// The settlement.
-    pub settlement: ModelTraceSettlement,
-    /// The hints, in the model's canonical operation order; empty unless the
-    /// settlement reproduced a lasso.
-    pub hints: Vec<StrongFairnessHint>,
-    /// The recompiled package's terminal node key per model alias, which
-    /// the replay's terminal classes were read under (FR-411
-    /// "Deadlock-freedom verdict join").
-    pub terminals: TerminalKeys,
 }
 
 /// The FR-517 handoff files a package-route replay reads beside the package

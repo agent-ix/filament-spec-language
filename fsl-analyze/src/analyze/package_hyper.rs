@@ -236,20 +236,12 @@ impl<'a> PackageHyperSubject<'a> {
             };
             let settled = fsl_replay::settle_package_hyper_check(
                 outcome,
-                &form.limits,
-                &form.requested_limits,
-                &certificate,
-                output_admission,
-                cancel,
-                |payload, _output_loan| {
-                    fsl_replay::replay_hyper_trace_tuple(
-                        &fsl_replay::HyperReplayRequest {
-                            subject: fsl_replay::CheckedProductSubject {
-                                subjects: super::hyper_route::checked_hyper_subjects(&subjects)?,
-                                claim: occurrence.clone(),
-                                position_limit: crate::plan::MODEL_BASED_POSITIONS,
-                            },
-                            instance: payload.instance.clone(),
+                &fsl_replay::HyperSettlementRequest {
+                    limits: form.limits,
+                    requested: &form.requested_limits,
+                    replay: fsl_replay::HyperReplayRequest {
+                            subject: certificate.subject,
+                            instance: Vec::new(),
                             meter: limits.accounting,
                             max_witness_set: form.limits.max_witness_set,
                             identity: form.limits.identity,
@@ -257,9 +249,8 @@ impl<'a> PackageHyperSubject<'a> {
                                 .unwrap_or(u64::MAX),
                             cancel,
                         },
-                        payload,
-                    )
                 },
+                output_admission,
             );
             Ok(match settled {
                 Ok(record) => {

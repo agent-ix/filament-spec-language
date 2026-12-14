@@ -76,8 +76,11 @@ use ix_trace_rs::implements;
 mod handoff_supply_tests;
 use crate::certificate::package_binding as identity;
 mod letters;
+mod observations;
+pub use observations::{ModelTraceObservation, ModelTraceReplayResult, ModelTraceSettlement};
 pub mod native_wire;
 mod task_product;
+pub mod global_conformance;
 mod timed;
 mod undefined;
 use fsl_replay_base::proof_result::native_prefix_refusal::{
@@ -119,7 +122,7 @@ use fsl_replay_base::witness_payload::FamilyPayload;
 
 use fsl_replay_base::model_check::replay::vocabulary;
 pub use vocabulary::{
-    HandoffSupply, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceValue, ProtocolTraceEnd,
+    HandoffSupply, ModelTraceValue, ProtocolTraceEnd,
     ProtocolTraceRun, ProtocolTraceSubject,
 };
 
@@ -198,12 +201,12 @@ pub(super) fn no_value_cause() -> DisagreementCause {
     }
 }
 
-fn disagrees(replayed: Category) -> ModelTraceSettlement {
-    ModelTraceSettlement::Inconclusive(disagreement(replayed))
+fn disagrees(replayed: Category) -> ModelTraceObservation {
+    ModelTraceObservation::Inconclusive(disagreement(replayed))
 }
 
-fn no_value() -> ModelTraceSettlement {
-    ModelTraceSettlement::Inconclusive(no_value_cause())
+fn no_value() -> ModelTraceObservation {
+    ModelTraceObservation::Inconclusive(no_value_cause())
 }
 
 #[implements("FR-110-AC-16", "FR-531-AC-59", "FR-531-AC-60")]
@@ -931,7 +934,7 @@ fn replay_model_trace_from_package_with_target<
     })();
     match result {
         Ok(result) => {
-            if !matches!(result.settlement, ModelTraceSettlement::Stopped { .. }) {
+            if !matches!(result.settlement, ModelTraceObservation::Stopped { .. }) {
                 poll_cancel(cancel)?;
             }
             Ok(result)
@@ -1114,7 +1117,7 @@ pub fn check_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     })();
     match result {
         Ok(result) => {
-            if !matches!(result.settlement, ModelTraceSettlement::Stopped { .. }) {
+            if !matches!(result.settlement, ModelTraceObservation::Stopped { .. }) {
                 poll_cancel(cancel)?;
             }
             Ok(result)
@@ -1344,7 +1347,7 @@ pub fn replay_checked_source_model_trace<P: FamilyPayload + Borrow<TemporalCount
     })();
     match result {
         Ok(result) => {
-            if !matches!(result.settlement, ModelTraceSettlement::Stopped { .. }) {
+            if !matches!(result.settlement, ModelTraceObservation::Stopped { .. }) {
                 poll_cancel(cancel)?;
             }
             Ok(result)
@@ -1439,7 +1442,7 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
     })();
     match result {
         Ok(result) => {
-            if !matches!(result.settlement, ModelTraceSettlement::Stopped { .. }) {
+            if !matches!(result.settlement, ModelTraceObservation::Stopped { .. }) {
                 poll_cancel(cancel)?;
             }
             Ok(result)
@@ -1464,6 +1467,7 @@ pub struct ProtocolInput<'a, P: FamilyPayload> {
     reference_budget: Option<ReferenceBudget>,
     typed_target: bool,
     protocol_occurrence: Option<&'a OccurrenceKey>,
+    cancel: &'a Cancel,
 }
 
 impl<P: FamilyPayload> AsRef<(ReplayRequest, crate::limits::CallerLimits)>
@@ -1493,7 +1497,9 @@ pub fn preflight_protocol_trace<
     envelope: &'a WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
+    cancel: &'a Cancel,
 ) -> Result<ProtocolInput<'a, P>, ReplayRefusal> {
+    poll_cancel(cancel)?;
     let (target, protocol_occurrence) = match selection {
         Some((target, occurrence)) => {
             validate_model_subject_target(&target, envelope)?;
@@ -1516,6 +1522,7 @@ pub fn preflight_protocol_trace<
         reference_budget,
         typed_target,
         protocol_occurrence,
+        cancel,
     })
 }
 
@@ -1546,6 +1553,7 @@ pub fn check_protocol_trace<
     input: ProtocolInput<'_, P>,
     compiled: &crate::execute::recompile::Recompiled,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    poll_cancel(input.cancel)?;
     let package = compiled.package_for(&input.compilation.0)?;
     let ProtocolInput {
         subject,
@@ -1555,6 +1563,7 @@ pub fn check_protocol_trace<
         protocol_occurrence,
         compilation,
         packages,
+        cancel,
         ..
     } = input;
     let selected_occurrence = protocol_occurrence.unwrap_or_else(|| envelope.occurrence_key());
@@ -1583,6 +1592,7 @@ pub fn check_protocol_trace<
             };
             let simulation = simulation(&subject.model);
             let model = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+            model.cancel_plan_with(cancel);
             admit_protocol_capacities(&model, &simulation, subject)?;
             let protocol_subject = ProtocolSubject {
                 model: ModelSubject {
@@ -1687,6 +1697,7 @@ pub fn replay_protocol_trace_from_package<
     envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_protocol_trace_from_package_with_target(
         wire,
@@ -1698,6 +1709,7 @@ pub fn replay_protocol_trace_from_package<
         envelope,
         reference_budget,
         replay_limits,
+        cancel,
     )
 }
 
@@ -1715,6 +1727,7 @@ pub fn replay_protocol_trace_from_model_subject_package<
     envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     validate_model_subject_target(&target, envelope)?;
     replay_protocol_trace_from_package_with_target(
@@ -1727,6 +1740,7 @@ pub fn replay_protocol_trace_from_model_subject_package<
         envelope,
         reference_budget,
         replay_limits,
+        cancel,
     )
 }
 
@@ -1745,6 +1759,7 @@ pub fn replay_protocol_model_subject_from_package<
     envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     validate_model_subject_target(&target, envelope)?;
     replay_protocol_trace_from_package_with_target(
@@ -1757,6 +1772,7 @@ pub fn replay_protocol_model_subject_from_package<
         envelope,
         reference_budget,
         replay_limits,
+        cancel,
     )
 }
 
@@ -1773,7 +1789,9 @@ fn replay_protocol_trace_from_package_with_target<
     envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    poll_cancel(cancel)?;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
     let request = match model_subject_target {
         Some(target) => {
@@ -1868,7 +1886,8 @@ fn replay_protocol_trace_from_package_with_target<
         meter,
         emit: limits.spine.package.emit(),
     };
-    let model = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+    let model = ModelSystem::new_with_cancel(simulation.clone(), cancel).map_err(ReplayRefusal::Admission)?;
+    model.cancel_plan_with(cancel);
     let protocol_subject = ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
             simulation,
@@ -2178,7 +2197,7 @@ impl ProtocolReplay<'_> {
                             .models()
                             .contains(&filament_semantic_value::memory::MemoryModelName::Tso),
                     ) {
-                        ModelTraceSettlement::Reproduced {
+                        ModelTraceObservation::Reproduced {
                             value: ModelTraceValue::Truth(false),
                             trace_position: payload.trace_position(),
                         }
@@ -2232,7 +2251,7 @@ impl ProtocolReplay<'_> {
                                         == Some(claimed.failure)
                             });
                     if reproduced {
-                        ModelTraceSettlement::Reproduced {
+                        ModelTraceObservation::Reproduced {
                             value: ModelTraceValue::Truth(false),
                             trace_position: payload.trace_position(),
                         }
@@ -2361,9 +2380,7 @@ pub(super) fn refused(refusal: ModelTraceRefusal) -> ReplayRefusal {
 
 /// Preserve the native constructor's original typed resource failure.
 pub(super) fn native_construction(stop: ExpansionStop) -> ReplayRefusal {
-    refused(ModelTraceRefusal::NotSimulated(Box::new(
-        NotSimulated::native_construction(stop),
-    )))
+    ReplayRefusal::NativeExpansion(stop)
 }
 
 /// FR-128: resolve the envelope's item by its `clause_node` and
@@ -2662,7 +2679,7 @@ fn invariant(
     system: &ModelSystem<'_>,
     payload: &TemporalCounterexample,
     name: &str,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     refuse_closure_alphabet(payload)?;
     if payload.lasso.is_some()
         || !matches!(
@@ -2686,12 +2703,12 @@ fn invariant(
         let at_last = index == last;
         match (value, &payload.kind) {
             (ConstraintValue::FamilyIncomplete(cause), _) => {
-                return Ok(ModelTraceSettlement::FamilyIncomplete(*cause));
+                return Ok(ModelTraceObservation::FamilyIncomplete(*cause));
             }
             (ConstraintValue::Holds, _) if !at_last => {}
             (ConstraintValue::Holds, _) => return Ok(disagrees(Category::Success)),
             (ConstraintValue::Boundary, CounterexampleKind::Formula) if at_last => {
-                return Ok(ModelTraceSettlement::Reproduced {
+                return Ok(ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::Truth(false),
                     trace_position: payload.trace_position(),
                 });
@@ -2704,7 +2721,7 @@ fn invariant(
                 && claimed.site.position == position_of(index)
                 && claimed.site.locus == UndefinedLocus::Invariant(name.to_owned()) =>
             {
-                return Ok(ModelTraceSettlement::Reproduced {
+                return Ok(ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::Undefined(UndefinedEvaluation {
                         site: UndefinedSite {
                             position: position_of(index),
@@ -2896,7 +2913,7 @@ fn settle(
     payload: &TemporalCounterexample,
     formula: Option<FormulaReplay<'_>>,
     stutter_closure: bool,
-) -> Result<(ModelTraceSettlement, Vec<StrongFairnessHint>), ReplayRefusal> {
+) -> Result<(ModelTraceObservation, Vec<StrongFairnessHint>), ReplayRefusal> {
     check_closure_stutters(payload, stutter_closure)?;
     if let Some(formula) = &formula {
         admitted_over(system, formula.clause, payload.over_binding.as_ref())?;
@@ -2941,7 +2958,7 @@ fn settle(
                     }
                     Ok(Ok(states))
                 })?;
-            let hints = if matches!(settlement, ModelTraceSettlement::Reproduced { .. }) {
+            let hints = if matches!(settlement, ModelTraceObservation::Reproduced { .. }) {
                 strong_hints(system, &loop_states)
             } else {
                 Vec::new()
@@ -3225,10 +3242,10 @@ fn check_formula<S: SubjectSystem>(
     fair_loop: impl FnOnce(
         Lasso,
     ) -> Result<
-        Result<Vec<LoopState<S::TransitionId>>, ModelTraceSettlement>,
+        Result<Vec<LoopState<S::TransitionId>>, ModelTraceObservation>,
         ReplayRefusal,
     >,
-) -> Result<(ModelTraceSettlement, Vec<LoopState<S::TransitionId>>), ReplayRefusal> {
+) -> Result<(ModelTraceObservation, Vec<LoopState<S::TransitionId>>), ReplayRefusal> {
     let mut letters = replayed_letters(system, payload, positions, formula.letters)?;
     let mut meter = Meter::new(formula.meter);
     let mut loop_states = Vec::new();
@@ -3286,7 +3303,7 @@ fn check_formula<S: SubjectSystem>(
         // A clause false from any activation, an `on each` activation after
         // the origin included, is the refutation (FR-128).
         Ok(TemporalOutcome::Violated { at }) => (
-            ModelTraceSettlement::Reproduced {
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 // A lasso's recorded position is its origin; a clause first
                 // false at a later `on each` activation names that one.
@@ -3299,10 +3316,10 @@ fn check_formula<S: SubjectSystem>(
         ),
         Ok(TemporalOutcome::Holds) => (disagrees(Category::Success), Vec::new()),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => {
-            (ModelTraceSettlement::FamilyIncomplete(*cause), Vec::new())
+            (ModelTraceObservation::FamilyIncomplete(*cause), Vec::new())
         }
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => (
-            ModelTraceSettlement::FamilyIncompleteShared(cause),
+            ModelTraceObservation::FamilyIncompleteShared(cause),
             Vec::new(),
         ),
         Ok(_) => (no_value(), Vec::new()),
@@ -3478,10 +3495,10 @@ fn undefined_letter<S: SubjectSystem>(
         }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
-            ModelTraceSettlement::FamilyIncomplete(*cause),
+            ModelTraceObservation::FamilyIncomplete(*cause),
         )),
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => Ok(LetterRead::Settled(
-            ModelTraceSettlement::FamilyIncompleteShared(cause),
+            ModelTraceObservation::FamilyIncompleteShared(cause),
         )),
         Ok(TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_)) | Err(_) => {
             Ok(LetterRead::NoValue)
@@ -3822,7 +3839,7 @@ fn deadlock<S: SubjectSystem>(
     payload: &TemporalCounterexample<S::TransitionId>,
     positions: &[Position<S::State>],
     replayed: &[S::TransitionId],
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     let last = positions.last().ok_or_else(|| fault("a-position-exists"))?;
     let (expansion, cut) = match expand_bounded(system, &last.state)? {
         Ok(bounded) => bounded,
@@ -3845,11 +3862,11 @@ fn deadlock<S: SubjectSystem>(
         }
     }
     Ok(match class {
-        TerminalClass::Deadlocked => ModelTraceSettlement::Reproduced {
+        TerminalClass::Deadlocked => ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: payload.trace_position(),
         },
-        TerminalClass::Undefined { model, cause } => ModelTraceSettlement::Reproduced {
+        TerminalClass::Undefined { model, cause } => ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Undefined(UndefinedEvaluation {
                 site: UndefinedSite {
                     position: position_of(positions.len() - 1),
@@ -3901,7 +3918,7 @@ enum LetterRead {
     /// refused).
     NoValue,
     /// A native semantic stop, forwarded without reducing it to no-value.
-    Settled(ModelTraceSettlement),
+    Settled(ModelTraceObservation),
 }
 
 /// ADR-018 UE-5 and UE-6: the first replayed position at which an
@@ -3918,7 +3935,7 @@ fn undefined<S: SubjectSystem>(
     positions: &[Position<S::State>],
     claimed: &UndefinedEvaluation,
     reads: &ItemReads,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     // ADR-021 SC-2, EI-7: a counterexample of an undefined state constraint
     // names it, and replay re-evaluates it at each position, where the
     // engine reads it: when the state is reached, before it is expanded.
@@ -3940,7 +3957,7 @@ fn undefined<S: SubjectSystem>(
     }
     Ok(
         match first_undefined(system, constraints, positions, reads, constraint)? {
-            FirstUndefined::Found(found) if found == *claimed => ModelTraceSettlement::Reproduced {
+            FirstUndefined::Found(found) if found == *claimed => ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Undefined(found),
                 trace_position: payload.trace_position(),
             },
@@ -3957,7 +3974,7 @@ enum FirstUndefined {
     /// The evaluation, at its position, locus and cause.
     Found(UndefinedEvaluation),
     /// A stop or an incomplete family ended the search with this settlement.
-    Settled(ModelTraceSettlement),
+    Settled(ModelTraceObservation),
     /// No position evaluates undefined.
     None,
 }
@@ -4003,7 +4020,7 @@ fn first_undefined<S: SubjectSystem>(
                 Ok(ConstraintValue::Holds | ConstraintValue::Boundary) => {}
                 Ok(ConstraintValue::FamilyIncomplete(cause)) => {
                     return Ok(FirstUndefined::Settled(
-                        ModelTraceSettlement::FamilyIncomplete(*cause),
+                        ModelTraceObservation::FamilyIncomplete(*cause),
                     ));
                 }
                 Err(stop) if stop.is_internal_failure() => return Err(fault("state-constraint")),

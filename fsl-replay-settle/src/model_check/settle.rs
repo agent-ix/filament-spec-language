@@ -74,8 +74,79 @@ use fsl_replay_certificate_check::certificate::smt::{
     check_smt_proof, validate_smt_proof_basis, SmtProofCheck, SmtProofOutcome,
 };
 use fsl_replay_certificate_check::model_check::replay::{
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
+    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceObservation,
 };
+pub use fsl_replay_engine::settlement_replay::{TraceReplayData, TraceReplayRoute};
+
+/// The sole checked selection for a model proof and its independent replay.
+pub struct ModelSettlementRequest<'r, 'p> {
+    /// Original checked item, owner and subject binding.
+    pub certificate: &'r CertificateRequest<'p>,
+    /// Original effective exploration and identity bounds.
+    pub limits: &'r ModelCheckLimits,
+    /// Original invocation cancellation handle.
+    pub cancel: &'r Cancel,
+    /// Transport data; it supplies no second subject or replay verdict.
+    pub replay: Result<TraceReplayData<'r>, ReplayRefusal>,
+}
+
+/// The sole checked selection for a protocol proof and its replay.
+pub struct ProtocolSettlementRequest<'r, 'p> {
+    /// Original checked protocol item, owner and bindings.
+    pub certificate: &'r ProtocolCertificateRequest<'p>,
+    /// Original effective bounds.
+    pub limits: &'r ModelCheckLimits,
+    /// Original invocation cancellation handle.
+    pub cancel: &'r Cancel,
+    /// Original transport data, without a replay result or semantic callback.
+    pub replay: Result<TraceReplayData<'r>, ReplayRefusal>,
+}
+
+pub use fsl_replay_certificate_check::model_check::replay::global_conformance::GlobalConformanceRequest;
+
+/// Settle the actual global-conformance obligation, including its independent
+/// pending-delivery join on every holding or bounded candidate.
+///
+/// # Errors
+/// Returns original native checker refusals and request-owner denials.
+pub fn settle_global_conformance(
+    mut outcome: ModelCheckOutcome<ProtocolTransition>,
+    request: &GlobalConformanceRequest<'_, '_>,
+    output_owner: &mut OutputAdmission,
+) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
+    use fsl_replay_certificate_check::model_check::replay::global_conformance::{
+        check_global_conformance_pending, global_conformance_has_unchecked_premises,
+        replay_global_conformance, GlobalConformanceScan,
+    };
+    let holding = matches!(&outcome, ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. }
+        | ModelCheckOutcome::FingerprintComplete { .. } | ModelCheckOutcome::BoundReached { .. });
+    if holding {
+        let stats = outcome.stats();
+        match check_global_conformance_pending(request, output_owner)
+            .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))? {
+            GlobalConformanceScan::Absent => {}
+            GlobalConformanceScan::Pending(counterexample) => outcome = ModelCheckOutcome::Violated { counterexample, stats },
+            GlobalConformanceScan::Stopped { cause, limit } => outcome = ModelCheckOutcome::Stopped { cause, limit, stats },
+        }
+    }
+    let certificate = ProtocolCertificateRequest {
+        subject: request.subject.clone(),
+        package_provision: Ok(None),
+        temporal_clock_selections: &[],
+        item: fsl_replay_base::model_check::item::OwnedCheckItem::DeadlockFreedom,
+        max_store_buffer: request.max_store_buffer,
+        max_messages: request.max_messages,
+        max_live_instances: request.max_live_instances,
+    };
+    // Choose certification before retention can share the terminal value.
+    let certification = if holding && global_conformance_has_unchecked_premises(request)
+        .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))? {
+        Certification::Uncertified
+    } else { Certification::Certified };
+    settle_protocol_check_product(outcome, request.limits, &certificate, output_owner, request.cancel,
+        |payload, _| replay_global_conformance(request, payload), true, certification)
+        .map_err(|failure| failure.1).map(SettlementProduct::into_record)
+}
 use fsl_replay_certificate_check::settlement_diagnostics as diagnostics;
 use fsl_replay_engine::execute::ReplayRefusal;
 
@@ -642,16 +713,11 @@ pub fn model_terminal_with_owner<T: SubjectTransition, D>(
 #[implements("FR-259-AC-7")]
 pub fn settle_model_check(
     outcome: ModelCheckOutcome,
-    limits: &ModelCheckLimits,
-    certificate: &CertificateRequest<'_>,
+    request: ModelSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &TemporalCounterexample,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
-    settle_model_check_product(outcome, limits, certificate, output_owner, cancel, replay)
+    settle_model_check_product(outcome, request.limits, request.certificate, output_owner, request.cancel,
+        |payload, owner| request.replay.and_then(|data| data.model(request.certificate, request.limits, payload, false, owner, request.cancel)))
         .map_err(|failure| failure.1)
         .map(SettlementProduct::into_record)
 }
@@ -671,16 +737,11 @@ pub fn settle_model_check(
 #[cfg(feature = "test-support")]
 pub fn settle_model_check_with_source(
     outcome: ModelCheckOutcome,
-    limits: &ModelCheckLimits,
-    certificate: &CertificateRequest<'_>,
+    request: ModelSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &TemporalCounterexample,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<SettledModelCheck, Box<(ModelCheckOutcome, ModelCheckSettlementError)>> {
-    settle_model_check_product(outcome, limits, certificate, output_owner, cancel, replay)
+    settle_model_check_product(outcome, request.limits, request.certificate, output_owner, request.cancel,
+        |payload, owner| request.replay.and_then(|data| data.model(request.certificate, request.limits, payload, false, owner, request.cancel)))
         .map(|inner| SettledModelCheck { inner })
 }
 
@@ -967,15 +1028,12 @@ pub fn settle_smt_proof_with_evidence(
 #[implements("FR-1030-AC-13")]
 pub fn settle_model_check_over_stutter_closure(
     outcome: ModelCheckOutcome,
-    limits: &ModelCheckLimits,
-    certificate: &CertificateRequest<'_>,
+    request: ModelSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &TemporalCounterexample,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
+    let limits = request.limits;
+    let certificate = request.certificate;
+    let cancel = request.cancel;
     admit_temporal_transfer_context(certificate, output_owner)?;
     let mut record = settle(
         outcome,
@@ -1003,7 +1061,7 @@ pub fn settle_model_check_over_stutter_closure(
                 output_owner,
             ),
         },
-        replay,
+        |payload, owner| request.replay.and_then(|data| data.model(certificate, limits, payload, true, owner, cancel)),
     )?;
     retain_temporal_transfer_context(&mut record, certificate, true);
     Ok(record)
@@ -1029,22 +1087,16 @@ pub fn settle_model_check_over_stutter_closure(
 #[implements("FR-259-AC-7")]
 pub fn settle_protocol_check(
     outcome: ModelCheckOutcome<ProtocolTransition>,
-    limits: &ModelCheckLimits,
-    certificate: &ProtocolCertificateRequest<'_>,
+    request: ProtocolSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &TemporalCounterexample<ProtocolTransition>,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_using(
         outcome,
-        limits,
-        certificate,
+        request.limits,
+        request.certificate,
         output_owner,
-        cancel,
-        replay,
+        request.cancel,
+        |payload, owner| request.replay.and_then(|data| data.protocol(request.certificate, request.limits, payload, owner, request.cancel)),
         true,
     )
 }
@@ -1064,14 +1116,8 @@ pub fn settle_protocol_check(
 #[cfg(feature = "test-support")]
 pub fn settle_protocol_check_with_source(
     outcome: ModelCheckOutcome<ProtocolTransition>,
-    limits: &ModelCheckLimits,
-    certificate: &ProtocolCertificateRequest<'_>,
+    request: ProtocolSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &TemporalCounterexample<ProtocolTransition>,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<
     SettledModelCheck<ProtocolTransition>,
     Box<(
@@ -1081,12 +1127,13 @@ pub fn settle_protocol_check_with_source(
 > {
     settle_protocol_check_product(
         outcome,
-        limits,
-        certificate,
+        request.limits,
+        request.certificate,
         output_owner,
-        cancel,
-        replay,
+        request.cancel,
+        |payload, owner| request.replay.and_then(|data| data.protocol(request.certificate, request.limits, payload, owner, request.cancel)),
         true,
+        Certification::Certified,
     )
     .map(|inner| SettledModelCheck { inner })
 }
@@ -1100,22 +1147,16 @@ pub fn settle_protocol_check_with_source(
 #[implements("FR-259-AC-7")]
 pub fn settle_protocol_verdict_before_diagnostics(
     outcome: ModelCheckOutcome<ProtocolTransition>,
-    limits: &ModelCheckLimits,
-    certificate: &ProtocolCertificateRequest<'_>,
+    request: ProtocolSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    replay: impl FnOnce(
-        &TemporalCounterexample<ProtocolTransition>,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_using(
         outcome,
-        limits,
-        certificate,
+        request.limits,
+        request.certificate,
         output_owner,
-        cancel,
-        replay,
+        request.cancel,
+        |payload, owner| request.replay.and_then(|data| data.protocol(request.certificate, request.limits, payload, owner, request.cancel)),
         false,
     )
 }
@@ -1141,6 +1182,7 @@ fn settle_protocol_check_using(
         cancel,
         replay,
         legacy_warnings,
+        Certification::Certified,
     )
     .map_err(|failure| failure.1)
     .map(SettlementProduct::into_record)
@@ -1157,6 +1199,7 @@ fn settle_protocol_check_product(
         &mut OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
     legacy_warnings: bool,
+    certification: Certification,
 ) -> Result<
     SettlementProduct<ProtocolTransition>,
     Box<(
@@ -1177,8 +1220,9 @@ fn settle_protocol_check_product(
             ProofCertificate::Closure(closure) => row_of_check(
                 check_protocol_closure(certificate, closure, limits, cancel),
                 || {
-                    Ok(row_proved(
+                    Ok(row_proof(
                         ProofBasis::Exhaustive,
+                        certification,
                         SettlementBasis::ClosedScope,
                     ))
                 },
@@ -1187,8 +1231,9 @@ fn settle_protocol_check_product(
             ProofCertificate::Component(components) => row_of_check(
                 check_protocol_components(certificate, components, limits, cancel),
                 || {
-                    Ok(row_proved(
+                    Ok(row_proof(
                         ProofBasis::Exhaustive,
+                        certification,
                         SettlementBasis::ClosedScope,
                     ))
                 },
@@ -1485,35 +1530,19 @@ fn settle_with_source<T: SubjectTransition>(
             ModelCheckOutcome::Violated {
                 counterexample: payload,
                 ..
-            } => match replay(payload, output_owner) {
-                Ok(ModelTraceReplayResult {
-                    settlement: ModelTraceSettlement::Reproduced { .. },
-                    hints: replayed_hints,
-                    ..
-                }) => {
+            } => match replay(payload, output_owner).map(ModelTraceReplayResult::into_observations) {
+                Ok((ModelTraceObservation::Reproduced { .. }, replayed_hints, _)) => {
                     hints = replayed_hints;
                     counterexample_reproduced = true;
                     row_refuted(SettlementBasis::DecisiveCounterexample)
                 }
-                Ok(ModelTraceReplayResult {
-                    settlement: ModelTraceSettlement::Inconclusive(cause),
-                    ..
-                }) => row_inconclusive(InconclusiveCause::ReplayParity(cause)),
-                Ok(ModelTraceReplayResult {
-                    settlement: ModelTraceSettlement::FamilyIncomplete(cause),
-                    ..
-                }) => row_stopped_run(
+                Ok((ModelTraceObservation::Inconclusive(cause), _, _)) => row_inconclusive(InconclusiveCause::ReplayParity(cause)),
+                Ok((ModelTraceObservation::FamilyIncomplete(cause), _, _)) => row_stopped_run(
                     IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                     None,
                 ),
-                Ok(ModelTraceReplayResult {
-                    settlement: ModelTraceSettlement::FamilyIncompleteShared(cause),
-                    ..
-                }) => row_stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None),
-                Ok(ModelTraceReplayResult {
-                    settlement: ModelTraceSettlement::Stopped { reached, .. },
-                    ..
-                }) => row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
+                Ok((ModelTraceObservation::FamilyIncompleteShared(cause), _, _)) => row_stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None),
+                Ok((ModelTraceObservation::Stopped { reached, .. }, _, _)) => row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
                 // EN-1 builds only fair lassos (ADR-019 FS-7), so replay's refusal
                 // of one as unfair is a disagreement between the two (SV-4).
                 Err(ReplayRefusal::UnfairLasso { .. }) => row_without_replay_value(),
@@ -1726,6 +1755,11 @@ pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row
 /// fault.
 #[implements("FR-127-AC-3")]
 pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettlementError> {
+    let refusal = match refusal {
+        ReplayRefusal::NativeExpansion(stop) if stop.allocation_requested.is_some() => return Err(ModelCheckSettlementError::NativeConstruction(stop)),
+        ReplayRefusal::NativeExpansion(stop) => return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(ReplayRefusal::NativeExpansion(stop)))),
+        other => other,
+    };
     if refusal.output_admission_failure().is_some()
         || matches!(
             &refusal,

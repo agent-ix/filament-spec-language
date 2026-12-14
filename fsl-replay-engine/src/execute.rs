@@ -1221,6 +1221,7 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
         &caller,
         temporal_selections,
         parse_calls,
+        cancel,
     )?;
     if let ReplaySource::ObservedTemporal(_) = request.source() {
         return replay_observed_temporal(request, compiled, caller, cancel);

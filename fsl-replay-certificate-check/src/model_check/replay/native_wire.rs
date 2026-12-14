@@ -56,7 +56,7 @@ impl<'a> CheckedItemSource<'a> {
         }
     }
 
-    fn result(&self, settlement: ModelTraceSettlement) -> ModelTraceReplayResult {
+    fn result(&self, settlement: ModelTraceObservation) -> ModelTraceReplayResult {
         ModelTraceReplayResult {
             settlement,
             hints: Vec::new(),

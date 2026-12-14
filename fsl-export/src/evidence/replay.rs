@@ -285,10 +285,7 @@ pub(crate) fn reproduces(
                 system.identity_limits(),
                 &assembled.replay.cancel,
             ),
-            Ok(fsl_replay::ModelTraceReplayResult {
-                settlement: fsl_replay::ModelTraceSettlement::Reproduced { .. },
-                ..
-            })
+            Ok(ref result) if matches!(result.settlement(), fsl_replay::ModelTraceObservation::Reproduced { .. })
         ) {
             return Ok(Ok(()));
         }

@@ -654,10 +654,10 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         &typed_counterexample,
     )
     .expect("the native claim's positive-time miss lasso settles");
-    let fsl_replay::ModelTraceSettlement::Reproduced {
+    let fsl_replay::ModelTraceObservation::Reproduced {
         value: fsl_replay::ModelTraceValue::Truth(false),
         trace_position: Some(position),
-    } = settlement
+    } = settlement.into_observation()
     else {
         panic!("the native claim's positive-time miss lasso is refuted");
     };
