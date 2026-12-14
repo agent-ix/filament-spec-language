@@ -16,7 +16,7 @@ pub const FORMAT: &str = "filament.build-inventory/v1";
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BuildInventory {
     /// The application identity and its version.
-    pub application: Application,
+    pub(crate) application: Application,
     /// The language editions accepted by S1.
     pub editions: Vec<&'static str>,
     /// The header-selectable profile identities and direct requirements,

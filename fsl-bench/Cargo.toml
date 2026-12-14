@@ -58,7 +58,7 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 counters = ["fsl-replay/bench-counters"]
 engine-probe = ["fsl-analyze/engine-probe", "dep:fsl-engine-explicit", "fsl-engine-explicit/engine-probe"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
-grammar-generator = ["fsl-cst/grammar-generator"]
+test-support = ["fsl-cst/test-support"]
 
 [dev-dependencies]
 # Grammar derivations are consumed only by the property-generator acceptance
@@ -127,6 +127,11 @@ missing_docs = "warn"
 
 [lints.clippy]
 all = "deny"
+
+[[test]]
+name = "grammar_generator"
+path = "tests/grammar_generator.rs"
+required-features = ["test-support"]
 
 [[test]]
 name = "property_generators"
