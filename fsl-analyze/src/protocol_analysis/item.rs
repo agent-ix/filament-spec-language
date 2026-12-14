@@ -33,6 +33,7 @@ use crate::analyze::{
 
 /// Select the finite replay engine's domain limits from the wider analyze
 /// request at the adapter boundary.
+#[implements("FR-255-AC-63")]
 pub(crate) fn finite_replay_limits(
     limits: AnalyzeLimits,
 ) -> super::finite_replay::FiniteReplayLimits {

@@ -1562,7 +1562,7 @@ impl AnalyzeLimits {
 
     /// Semantic budgets at their published defaults and the caller's deadline.
     /// Diagnostic work has no default grant.
-    #[implements("FR-281-AC-26")]
+    #[implements("FR-281-AC-26", "FR-255-AC-63")]
     #[implements("FR-226-AC-13")]
     #[must_use]
     pub fn published(deadline: DeadlineSupply) -> Self {
