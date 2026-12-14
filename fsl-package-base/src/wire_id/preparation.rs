@@ -1116,12 +1116,10 @@ mod tests {
                 id("root", vec![Index(first), Index(second)]),
                 id("back", vec![Index(0)]),
             ];
-            assert_eq!(
-                WireGraph::new(ids.iter())
-                    .err()
-                    .expect("ordinary graph refuses"),
-                expected
-            );
+            match WireGraph::new(ids.iter()) {
+                Ok(_) => panic!("ordinary graph must refuse"),
+                Err(error) => assert_eq!(error, expected),
+            }
         }
         for (segment, expected) in [
             (Operand(7), WireIdError::OperandSlot { slot: 7 }),
@@ -1141,12 +1139,10 @@ mod tests {
                 id("first", vec![Node(shared.clone())]),
                 id("second", vec![Node(shared)]),
             ];
-            assert_eq!(
-                WireGraph::new(ids.iter())
-                    .err()
-                    .expect("ordinary graph refuses"),
-                expected
-            );
+            match WireGraph::new(ids.iter()) {
+                Ok(_) => panic!("ordinary graph must refuse"),
+                Err(error) => assert_eq!(error, expected),
+            }
         }
         let mut malformed = id("bad", Vec::new());
         malformed.package = "".into();
