@@ -8,11 +8,12 @@ use fsl_foundation::Code;
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CallerLimits, CertificationPolicy};
 use fsl_semantics::model::intake::ModelPackageInput;
-use serde_json::Map;
+use ix_trace_rs::implements;
+use serde_json::{json, Map};
 
 use super::{
-    check_sources, intake_with_bytes, package_name, wire, FileCounts, FormalSource, NativeResult,
-    Result, RunCause, RunResult, Settle,
+    check_sources, intake_with_bytes, wire, FileCounts, FormalSource, NativeResult, Result,
+    RunCause, RunResult, Settle,
 };
 
 /// The request and its program source, admitted without compiling or
@@ -134,6 +135,7 @@ struct Transfer<'a> {
 }
 
 impl Transfer<'_> {
+    #[implements("FR-1030-AC-1", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]
     #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
         let result = fsl_analyze::transfer_adapter::execute_transfer_route(
@@ -146,8 +148,6 @@ impl Transfer<'_> {
                 &self.member.concrete.initial,
                 &self.member.abstract_subject.model,
                 &self.member.concrete.model,
-                &self.member.concrete.initial,
-                &package_name(self.checked.source().identity()),
                 &self.member.refinement,
                 &self.member.clauses,
                 self.member
@@ -209,6 +209,55 @@ impl Transfer<'_> {
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::AnalyzeDocument(
                         error,
                     ) => super::analyze::analyze_document_cause(error),
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Settlement(refusal) => {
+                        match refusal {
+                            fsl_replay::planner::TransferSettlementRefusal::Model { side, index, source } => match source {
+                                fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+                                | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => RunCause::TransferSelection {
+                                    stage: "admit", member: format!("/refinement_transfer/{side}/initial/{index}"),
+                                    cause: record.catalog.cause(), code: Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput),
+                                    message: format!("snapshot admission refused: {}/{}", record.catalog.code(), record.catalog.cause()),
+                                    details: Map::new(),
+                                },
+                                fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => RunCause::TransferSelection {
+                                    stage: "admit", member: format!("/refinement_transfer/{side}/initial/{index}"),
+                                    cause: "established-invariant-broken", code: Code::RuntimeInvariant,
+                                    message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
+                                },
+                            },
+                            fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
+                                stage: "admit", member: format!("/refinement_transfer/{side}/universes"),
+                                code: Code::InvalidRuntimeInput,
+                                cause: match &source {
+                                    fsl_replay::UniverseSelectionRefusal::Unprovisioned { .. } => "invalid-request",
+                                    fsl_replay::UniverseSelectionRefusal::Incomplete { .. } => "incomplete_population",
+                                },
+                                message: source.to_string(), details: Map::new(),
+                            },
+                            fsl_replay::planner::TransferSettlementRefusal::Binding(reason) => RunCause::TransferSelection {
+                                stage: "admit", member: "/refinement_transfer".to_owned(),
+                                cause: "established-invariant-broken", code: Code::RuntimeInvariant,
+                                message: format!("checked transfer binding refused {reason}"), details: Map::new(),
+                            },
+                            fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
+                            fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
+                            fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
+                                let message = source.to_string();
+                                let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(source);
+                                RunCause::TransferSelection {
+                                    stage: "admit", member: "/refinement_transfer".to_owned(),
+                                    cause: "ambiguous-name", code: Code::AmbiguousDeclaration,
+                                    message,
+                                    details: serde_json::Map::from_iter([
+                                        ("population".to_owned(), json!(population)),
+                                        ("declarations".to_owned(), json!(declarations.iter().map(|declaration| {
+                                            json!({"package": declaration.package, "node": declaration.node})
+                                        }).collect::<Vec<_>>())),
+                                    ]),
+                                }
+                            }
+                        }
+                    }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
                         RunCause::AnalyzeFault
                     }

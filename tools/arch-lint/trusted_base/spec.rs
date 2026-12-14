@@ -104,7 +104,12 @@ fn class_differences(differences: &mut Vec<String>, text: &str, policy: &Policy)
     checker.extend(owned(classes.checker_crates));
     let mut producer = owned(classes.producer_crates);
     producer.extend(owned(classes.producer_files));
-    producer.extend(classes.producer_launchers.iter().map(|(_, file)| (*file).to_owned()));
+    producer.extend(
+        classes
+            .producer_launchers
+            .iter()
+            .map(|(_, file)| (*file).to_owned()),
+    );
     producer.extend(
         classes
             .by_file
@@ -335,10 +340,25 @@ fn exception_differences(differences: &mut Vec<String>, text: &str, policy: &Pol
     }
 }
 
+/// Compare the closed checked-settlement entry list independently of
+/// unrelated certificate-route debt in the full requirement comparison.
+#[implements("FR-1051-AC-9")]
+pub(super) fn settlement_entry_differences(text: &str, policy: &Policy) -> Vec<String> {
+    let mut differences = Vec::new();
+    compare(
+        &mut differences,
+        "checked settlement entry",
+        &names(section(text, "### Checked settlement entries")),
+        &owned(policy.settlement_entries),
+    );
+    differences
+}
+
 /// Every difference between FR-1051's text and `policy`.
 #[implements("FR-1051-AC-9", "FR-1051-AC-20", "FR-1051-AC-22")]
 pub(super) fn differences(text: &str, policy: &Policy) -> Vec<String> {
     let mut differences = Vec::new();
+    differences.extend(settlement_entry_differences(text, policy));
     class_differences(&mut differences, text, policy);
     base_differences(&mut differences, text, policy);
     exception_differences(&mut differences, text, policy);

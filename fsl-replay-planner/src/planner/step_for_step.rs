@@ -4,12 +4,13 @@
 //! share.
 
 use fsl_foundation::serde_object::{omitted_not_null, required_nullable};
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 /// The arm of the first step row that is not step-for-step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum StepArm {
+pub(crate) enum StepArm {
     /// The row maps the step to a stutter.
     Stutter,
     /// The row maps the step to any abstract step.
@@ -23,12 +24,12 @@ pub enum StepArm {
 /// The first step row that is not step-for-step.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct StepRow {
+pub(crate) struct StepRow {
     /// The concrete operation the row belongs to; `null` when it has none.
     #[serde(deserialize_with = "required_nullable")]
-    pub operation: Option<String>,
+    pub(crate) operation: Option<String>,
     /// The row's target arm.
-    pub arm: StepArm,
+    pub(crate) arm: StepArm,
 }
 
 /// The only `time` reason: a dense concrete subject.
@@ -61,7 +62,7 @@ struct Wire {
 /// `row`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Wire", into = "Wire")]
-pub enum StepForStep {
+enum StepForStepKind {
     /// The refinement is step-for-step.
     Holds,
     /// The concrete subject is dense, so no row is read.
@@ -72,20 +73,39 @@ pub enum StepForStep {
     Unexplained,
 }
 
+/// The checked step classification in its strict FR-820 wire representation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StepForStep(StepForStepKind);
+
 impl StepForStep {
+    #[implements("FSpec-FR-820-AC-2")]
+    pub(crate) const fn holding() -> Self {
+        Self(StepForStepKind::Holds)
+    }
+    #[implements("FSpec-FR-820-AC-2")]
+    pub(crate) const fn dense() -> Self {
+        Self(StepForStepKind::Dense)
+    }
+    #[implements("FSpec-FR-820-AC-2")]
+    pub(crate) fn row(row: StepRow) -> Self {
+        Self(StepForStepKind::Row(row))
+    }
     /// Whether the refinement is step-for-step.
+    #[implements("FSpec-FR-820-AC-2")]
     pub const fn holds(&self) -> bool {
-        matches!(self, Self::Holds)
+        matches!(self.0, StepForStepKind::Holds)
     }
 }
 
-impl From<StepForStep> for Wire {
-    fn from(fact: StepForStep) -> Self {
+impl From<StepForStepKind> for Wire {
+    #[implements("FSpec-FR-820-AC-2")]
+    fn from(fact: StepForStepKind) -> Self {
         let (holds, time, row) = match fact {
-            StepForStep::Holds => (true, None, None),
-            StepForStep::Dense => (false, Some(Time::Dense), None),
-            StepForStep::Row(row) => (false, None, Some(row)),
-            StepForStep::Unexplained => (false, None, None),
+            StepForStepKind::Holds => (true, None, None),
+            StepForStepKind::Dense => (false, Some(Time::Dense), None),
+            StepForStepKind::Row(row) => (false, None, Some(row)),
+            StepForStepKind::Unexplained => (false, None, None),
         };
         Self { holds, time, row }
     }
@@ -93,7 +113,7 @@ impl From<StepForStep> for Wire {
 
 /// A written step-for-step fact whose members contradict each other.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub(crate) enum ContradictoryFact {
+enum ContradictoryFact {
     /// A fact that holds gives a reason it does not.
     #[error("a holding fact carries no reason")]
     HoldingWithReason,
@@ -102,9 +122,10 @@ pub(crate) enum ContradictoryFact {
     TwoReasons,
 }
 
-impl TryFrom<Wire> for StepForStep {
+impl TryFrom<Wire> for StepForStepKind {
     type Error = ContradictoryFact;
 
+    #[implements("FSpec-FR-820-AC-2")]
     fn try_from(wire: Wire) -> Result<Self, Self::Error> {
         match (wire.holds, wire.time, wire.row) {
             (true, None, None) => Ok(Self::Holds),
@@ -122,7 +143,7 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
 
-    use super::{StepArm, StepForStep, StepRow};
+    use super::{StepArm, StepForStep, StepForStepKind, StepRow};
 
     fn read(value: serde_json::Value) -> Result<StepForStep, serde_json::Error> {
         serde_json::from_value(value)
@@ -138,15 +159,21 @@ mod tests {
             arm: StepArm::Stutter,
         };
         let forms = [
-            (StepForStep::Holds, json!({"holds": true})),
-            (StepForStep::Dense, json!({"holds": false, "time": "dense"})),
+            (StepForStep::holding(), json!({"holds": true})),
             (
-                StepForStep::Row(row),
+                StepForStep::dense(),
+                json!({"holds": false, "time": "dense"}),
+            ),
+            (
+                StepForStep::row(row),
                 json!({"holds": false, "row": {"operation": "Impl::Counter::beginA", "arm": "stutter"}}),
             ),
-            (StepForStep::Unexplained, json!({"holds": false})),
             (
-                StepForStep::Row(StepRow {
+                StepForStep(StepForStepKind::Unexplained),
+                json!({"holds": false}),
+            ),
+            (
+                StepForStep::row(StepRow {
                     operation: None,
                     arm: StepArm::Abstract,
                 }),
@@ -157,8 +184,8 @@ mod tests {
             assert_eq!(serde_json::to_value(&fact).expect("writes"), wire);
             assert_eq!(read(wire).expect("reads"), fact);
         }
-        assert!(StepForStep::Holds.holds());
-        assert!(!StepForStep::Dense.holds());
+        assert!(StepForStep::holding().holds());
+        assert!(!StepForStep::dense().holds());
     }
 
     /// A fact with two reasons, a reason on a holding fact, an empty row,

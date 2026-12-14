@@ -2,19 +2,113 @@
 //! Private writes of settlement decisions and their retained evidence.
 
 use crate::TerminalRecord;
-use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_replay_base::proof_result::{CrossCheckRun, RetainedWarningSource, TerminalValue};
 use fsl_replay_base::proof_result::settling::SettlementWrite;
+use fsl_replay_base::proof_result::{CrossCheckRun, RetainedWarningSource, TerminalValue};
+use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
 
 /// The only issuer of settlement writes. No instance leaves this module.
 #[derive(Debug)]
 pub struct Authority(());
+
+/// Original transfer premise identity, sealed by this settlement owner.
+pub(crate) type TransferContext =
+    fsl_replay_base::proof_result::transfer_context::TransferContextInput;
+
+/// Fund the new context owner and its copied source labels before settlement
+/// consumes the original outcome. Node identities clone admitted shared handles.
+#[implements("FR-1030-AC-13", "FSpec-FR-331-AC-87")]
+pub(crate) fn admit_transfer_context(
+    package: &str,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    binding: &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
+    abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<(), fsl_foundation::budget::OutputAdmissionFailure> {
+    owner.admit_work(1)?;
+    let mut bytes = std::mem::size_of::<TransferContext>()
+        .saturating_add(2 * std::mem::size_of::<usize>())
+        .saturating_add(package.len())
+        .saturating_add(claim.origin().role().as_str().len());
+    for document in binding
+        .initial
+        .iter()
+        .chain(binding.universe_selectors.iter())
+        .chain(abstract_initial.into_iter().flatten())
+    {
+        owner.admit_work(1)?;
+        bytes = bytes
+            .saturating_add(std::mem::size_of_val(document))
+            .saturating_add(document.authority.len())
+            .saturating_add(document.identity.len());
+    }
+    for (document, value) in binding.snapshots {
+        owner.admit_work(1)?;
+        bytes = bytes
+            .saturating_add(std::mem::size_of_val(document))
+            .saturating_add(document.authority.len())
+            .saturating_add(document.identity.len())
+            .saturating_add(std::mem::size_of_val(value))
+            .saturating_add(value.len());
+    }
+    for universe in &binding.universes {
+        owner.admit_work(1)?;
+        bytes = bytes
+            .saturating_add(std::mem::size_of_val(universe))
+            .saturating_add(universe.population.package.len())
+            .saturating_add(universe.population.node.len());
+        for key in &universe.keys {
+            owner.admit_work(1)?;
+            bytes = bytes
+                .saturating_add(std::mem::size_of_val(key))
+                .saturating_add(key.len());
+        }
+    }
+    owner.admit_output_materialization(bytes)
+}
+
+#[implements("FR-1030-AC-13")]
+pub(crate) fn transfer_context(
+    owner: fsl_replay_base::proof_result::transfer_context::TransferOwner,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    binding: &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
+    abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
+    stutter_closure: bool,
+    value: &TerminalValue,
+) -> std::sync::Arc<TransferContext> {
+    std::sync::Arc::new(TransferContext {
+        owner,
+        claim: claim.clone(),
+        initial: binding.initial.clone(),
+        universe_selectors: binding.universe_selectors.clone(),
+        universes: binding.universes.clone(),
+        documents: binding
+            .snapshots
+            .iter()
+            .map(|(document, bytes)| (document.clone(), bytes.clone()))
+            .collect(),
+        abstract_initial: abstract_initial.map(<[_]>::to_vec),
+        stutter_closure,
+        label: fsl_replay_base::outcome::label::ItemLabel::of(value),
+        certification: value.certification(),
+    })
+}
+
+#[implements("FR-1030-AC-13")]
+pub(crate) fn retain_transfer_context(
+    mut record: TerminalRecord,
+    context: Option<std::sync::Arc<TransferContext>>,
+) -> TerminalRecord {
+    if let Some(context) = context {
+        record.write_settlement(Authority(()), SettlementWrite::TransferContext(context));
+    }
+    record
+}
+use fsl_foundation::budget::VerdictCancellation;
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::probability_certificate_data::ExactProbabilityCertificate;
 use fsl_replay_base::result::ReplayResult;
 use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
-use fsl_foundation::budget::VerdictCancellation;
-use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
 /// Settle the independent coverage decision against the original request.
@@ -25,10 +119,18 @@ pub fn hybrid_plugin_proof_record(
     claim: &fsl_semantics::check::CheckedHybridClaim,
 ) -> Result<TerminalRecord, fsl_replay_base::proof_result::PluginResultRefusal> {
     let decision = fsl_replay_certificate_check::hybrid::hybrid_plugin_proof_record(
-        request_index, plugin, basis, claim,
+        request_index,
+        plugin,
+        basis,
+        claim,
     )?;
     let (index, backend, value) = decision.into_parts();
-    Ok(settled_record(index, backend, value, SettledEvidence::default()))
+    Ok(settled_record(
+        index,
+        backend,
+        value,
+        SettledEvidence::default(),
+    ))
 }
 
 /// The evidence a first-party proof carries beside its value: the accepted
@@ -73,7 +175,16 @@ pub(crate) fn settled_record(
         ));
     }
     let mut record = TerminalRecord::failed(request_index, backend);
-    record.write_settlement(Authority(()), SettlementWrite::Verdict(value, None, evidence.exact_certificate, evidence.exact_certificate_document, evidence.exact_counterpart_document));
+    record.write_settlement(
+        Authority(()),
+        SettlementWrite::Verdict(
+            value,
+            None,
+            evidence.exact_certificate,
+            evidence.exact_certificate_document,
+            evidence.exact_counterpart_document,
+        ),
+    );
     record
 }
 
@@ -89,7 +200,10 @@ pub(crate) fn refuted_record(
     replay: Option<ReplayResult>,
 ) -> TerminalRecord {
     let mut record = TerminalRecord::failed(request_index, backend);
-    record.write_settlement(Authority(()), SettlementWrite::Verdict(TerminalValue::Refuted, replay, None, None, None));
+    record.write_settlement(
+        Authority(()),
+        SettlementWrite::Verdict(TerminalValue::Refuted, replay, None, None, None),
+    );
     record
 }
 
@@ -105,7 +219,14 @@ pub(crate) fn record_provenance(
     mut record: TerminalRecord,
     provenance: RetainedProvenance,
 ) -> TerminalRecord {
-    record.write_settlement(Authority(()), SettlementWrite::Provenance(provenance.warnings, provenance.verdict_cancellation, provenance.load_buffering_diagnostics));
+    record.write_settlement(
+        Authority(()),
+        SettlementWrite::Provenance(
+            provenance.warnings,
+            provenance.verdict_cancellation,
+            provenance.load_buffering_diagnostics,
+        ),
+    );
     record
 }
 
@@ -125,7 +246,10 @@ pub(crate) fn cross_check_disagreement(
     record
 }
 
-pub(crate) fn attach_warnings(warnings: RecordWarnings, mut record: TerminalRecord) -> TerminalRecord {
+pub(crate) fn attach_warnings(
+    warnings: RecordWarnings,
+    mut record: TerminalRecord,
+) -> TerminalRecord {
     record.write_settlement(Authority(()), SettlementWrite::Warnings(warnings));
     record
 }

@@ -379,6 +379,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
         ..ItemSelection::default()
     }];
     let binding = SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: compiled.packages(),
         snapshots: &snapshots,
         initial: simulation.initial.clone(),

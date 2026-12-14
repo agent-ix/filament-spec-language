@@ -472,6 +472,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty package input");
     let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
     let binding = fsl_analyze::analyze::SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: &packages,
         snapshots: &snapshots,
         initial: Vec::new(),
