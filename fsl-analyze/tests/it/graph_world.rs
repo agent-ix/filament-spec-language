@@ -574,6 +574,13 @@ impl World {
             &filament_exact::Cancel::new(),
         )
         .expect("the fixture package provision emits under its clock selections");
+        match &package_provision.emission {
+            fsl_package_base::AnalysisEmission::Complete(_) => {}
+            fsl_package_base::AnalysisEmission::GraphOnly { refusal, .. }
+            | fsl_package_base::AnalysisEmission::Refused(refusal) => {
+                panic!("the fixture root package emits completely: {refusal:?}")
+            }
+        }
         let wire = ReplayRequestWire {
             certificate: None,
             package: fsl_replay::ReplayPackage::read(
