@@ -4,11 +4,11 @@
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_exact::{Cancel, Rational};
-use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::model::plan_ledger::PlanLedger;
-use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
+use fsl_eval::simulation::model::ModelSimState;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
+use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
 use fsl_replay_base::plan_certificate_transport::CertificateKind;
 use fsl_semantics::check::CheckedSynthesis;
 use ix_trace_rs::implements;
@@ -333,7 +333,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
         .admit_size(Setting::PlanSearchMaxCertificateEntries, entries)
         .map_err(|stop| match stop {
             BudgetStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-            BudgetStop::Limit(_) | BudgetStop::Accounting(_) => {
+            BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
                 limit_reached(PlanLimit::MaxCertificateEntries, bound)
             }
         })?;

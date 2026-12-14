@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-345 "Where it runs": the real profile-layering corpus, generated at run
 //! time. Every unit selects a model by its package identity, so the corpus is
-//! derived from the model files. It is not committed: `make
-//! refinement-layering` calls [`generate`], which reads
-//! `examples/config-version/model.semantic-ir.json`, builds the timed model
-//! the temporal entries select, and writes every entry into a directory the
-//! gate reads.
+//! derived from the untimed model's bytes. It is not committed: `make
+//! refinement-layering` runs the developer CLI, which reads
+//! `examples/config-version/model.semantic-ir.json` and passes its bytes to
+//! `generate_corpus`; that builds the timed model the temporal entries
+//! select and writes every entry into a directory the gate reads. It reads
+//! no file itself.
 //!
 //! The corpus holds, for each of FSpec FR-453's edges E1 to E6, a `case`
 //! both layers refuse with a typed refusal, a `case` over the edge's
@@ -17,14 +18,45 @@ use std::fs;
 use std::path::Path;
 
 use fsl_semantics::value::HeaderLayer;
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use super::layering::{Edge, EDGES};
-use crate::error::{Error, Result};
+use super::{Edge, EDGES};
 
-/// The untimed model every entry but the temporal ones selects, relative to
-/// the repository root.
-const UNTIMED_MODEL: &str = "examples/config-version/model.semantic-ir.json";
+/// The bytes of `examples/config-version/model.semantic-ir.json`, the untimed
+/// model every entry but the temporal ones selects, of the FSL revision this
+/// crate is built from.
+pub const CONFIG_VERSION_MODEL: &[u8] =
+    include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
+
+/// Why the layering corpus could not be generated (FR-345-AC-14).
+#[derive(Debug, thiserror::Error)]
+pub enum CorpusError {
+    /// A model is not the JSON document its package identity is read from.
+    #[error("refinement: cannot generate the corpus from {model}: {detail}")]
+    Model {
+        /// The model that failed: its path, or its package identity.
+        model: String,
+        /// What is wrong with it.
+        detail: String,
+    },
+    /// An edge has no distinguishing form.
+    #[error("refinement: the edge {edge} has no distinguishing form")]
+    NoDistinguishingForm {
+        /// The edge's name.
+        edge: String,
+    },
+    /// A corpus file could not be written.
+    #[error("refinement: cannot generate the corpus at {path}: {source}")]
+    Write {
+        /// The corpus path that failed.
+        path: String,
+        /// The I/O failure.
+        #[source]
+        source: std::io::Error,
+    },
+}
+
 /// The timed model's package identity.
 const TIMED_PACKAGE: &str = "example/layering-timer";
 const TIMED_VERSION: &str = "1.0.0";
@@ -40,10 +72,10 @@ struct Model {
 }
 
 impl Model {
-    fn of(bytes: Vec<u8>, path: &str) -> Result<Self> {
-        let invalid = |detail: String| Error::RefinementCorpus {
-            path: path.to_owned(),
-            source: std::io::Error::new(std::io::ErrorKind::InvalidData, detail),
+    fn of(bytes: Vec<u8>, model: &str) -> Result<Self, CorpusError> {
+        let invalid = |detail: String| CorpusError::Model {
+            model: model.to_owned(),
+            detail,
         };
         let document: Value =
             serde_json::from_slice(&bytes).map_err(|error| invalid(error.to_string()))?;
@@ -290,7 +322,7 @@ fn layer_slug(layer: HeaderLayer) -> String {
 
 /// Every entry of the real corpus, over the untimed model `untimed` and the
 /// timed model `timed`.
-fn entries(untimed: &Model, timed: &Model) -> Result<Vec<Entry>> {
+fn entries(untimed: &Model, timed: &Model) -> Result<Vec<Entry>, CorpusError> {
     let model = |selects| match selects {
         Selects::Untimed => untimed,
         Selects::Timed => timed,
@@ -305,13 +337,10 @@ fn entries(untimed: &Model, timed: &Model) -> Result<Vec<Entry>> {
             untimed,
             REFUSED,
         ));
-        let (selects, body) = distinguishing(edge).ok_or_else(|| Error::RefinementCorpus {
-            path: edge.name.to_owned(),
-            source: std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "the edge has no distinguishing form",
-            ),
-        })?;
+        let (selects, body) =
+            distinguishing(edge).ok_or_else(|| CorpusError::NoDistinguishingForm {
+                edge: edge.name.to_owned(),
+            })?;
         let over = model(selects);
         entries.push(pair("case", &format!("{name}-form"), edge, over, &body));
         entries.push(pair(
@@ -329,22 +358,20 @@ fn entries(untimed: &Model, timed: &Model) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// Write the real layering corpus into `out`, from the model bytes. Nothing it writes is committed.
+/// Write the real layering corpus into `out`, from the bytes of the untimed
+/// model. It reads no file and commits nothing.
 ///
 /// # Errors
-/// [`Error::RefinementCorpus`] when the untimed model cannot be read or a
-/// corpus file cannot be written.
-pub fn generate(root: &Path, out: &Path) -> Result<()> {
-    let path = root.join(UNTIMED_MODEL);
-    let bytes = fs::read(&path).map_err(|source| Error::RefinementCorpus {
-        path: path.display().to_string(),
-        source,
-    })?;
-    let untimed = Model::of(bytes, &path.display().to_string())?;
+/// [`CorpusError::Model`] when the model is not a JSON document with a
+/// package identity, and [`CorpusError::Write`] when a corpus file cannot be
+/// written.
+#[implements("FR-345-AC-14")]
+pub fn generate_corpus(untimed_model: &[u8], out: &Path) -> Result<(), CorpusError> {
+    let untimed = Model::of(untimed_model.to_vec(), "the untimed model")?;
     let timed = Model::of(timed_document(), TIMED_PACKAGE)?;
     for entry in entries(&untimed, &timed)? {
         let directory = out.join(&entry.directory);
-        let write_error = |path: &Path, source| Error::RefinementCorpus {
+        let write_error = |path: &Path, source| CorpusError::Write {
             path: path.display().to_string(),
             source,
         };

@@ -105,6 +105,20 @@ monitor requests with provider-routed `items`. Source-free APIs continue to
 use their explicit `CertificationPolicy` input. Quoin's `AssuranceProfile`
 artifact remains a review-requirements artifact and is not a runtime selector.
 
+`fsl_replay::CertificationPolicy::for_assurance_selections(requested,
+selections)` is the one definition of this default over a checked package's
+lock selections, and `CertificationPolicy::for_profile_selected(requested,
+selected)` is the same rule over a profile-selected flag; every route above
+reads the default through them (FR-1069).
+
+### Certification by party
+
+A provider's `proved` that no core checker re-checked takes its certification
+from the registered `ProviderParty` (FR-288), never from the transport: a
+`ThirdParty` provider's is `trusted` and a `FirstParty` provider's is
+`uncertified`, whether the provider is `Linked` or a `Process`, on the general
+process path and on the hybrid process path alike.
+
 ## Inputs
 
 - FR-281's `AnalyzeRequest`, with its `certification` member.
@@ -148,8 +162,8 @@ Each item's terminal record, changed only as "Behavior" states.
   | State-graph, hyper and refinement simulation proofs whose checker FR-282 lists as "none yet", and protocol-analysis proofs, which have no core checker | `uncertified` | FR-282, ADR-018 PC-1 |
   | A global-conformance proof with an obligation the closure check does not cover: a `exactly-once-premise` channel or a `requires temporal` requirement, and every proof over a recording | `uncertified` | FR-896, FR-338 |
   | A finite-domain value-validity proof evaluated exhaustively, whose method has no core certificate checker | `uncertified` | FSpec FR-483 |
-  | A linked provider's `proved` | `uncertified` | FR-635 |
-  | A process provider's or plugin's `proved` | `trusted` | FR-290 |
+  | A first-party provider's `proved`, linked or process | `uncertified` | FR-635, FR-290 |
+  | A third-party plugin's `proved`, linked or process | `trusted` | FR-290 |
 
   A rejected certificate already settles `inconclusive`,
   `CertificateRejected{rule, at}` (ADR-018 PC-2, FR-751), and a closed
@@ -186,9 +200,9 @@ Each item's terminal record, changed only as "Behavior" states.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-1052-AC-1 | Over FR-751-AC-1's `Braking` without `t`, the `inductive-solver` entry with no certificate settles `proved`, `Uncertified` with `require_certified` absent and with it `false`; with `require_certified` `true` it settles `inconclusive`, basis `unsettled`, with `proof-not-certified` recording a basis of type `inductive-solver` and certification `uncertified`, and the record carries no `certification` member. The same entry with FR-751-AC-1's accepted certificate settles `proved`, `Certified` with the member absent and with it `true`. | Test (TC-3240) |
-| FR-1052-AC-2 | A linked provider's `proved` for a routed value-validity item settles `proved`, `Uncertified` by default and `inconclusive` with `proof-not-certified` recording the same basis and certification `uncertified` under `RequireCertified`. | Test (TC-3240) |
+| FR-1052-AC-2 | A linked first-party provider's `proved` for a routed value-validity item settles `proved`, `Uncertified` by default and `inconclusive` with `proof-not-certified` recording the same basis and certification `uncertified` under `RequireCertified`. | Test (TC-3240) |
 | FR-1052-AC-3 | A `native-analyze/1` item that proves FR-620's Counter safety claim `Bounded` under a state constraint every state satisfies, a route that produces no certificate, settles `proved`, `uncertified` by default and `inconclusive` with `proof-not-certified` recording its `basis` and `uncertified` with `require_certified` `true`. | Test (TC-3240) |
-| FR-1052-AC-4 | FR-290-AC-1's process-provider `proved` result settles `proved`, `trusted` by default and `inconclusive` with `proof-not-certified` recording certification `trusted` under `require_certified` `true`. | Test (TC-3240) |
+| FR-1052-AC-4 | FR-290-AC-1's third-party provider `proved` result settles `proved`, `trusted` by default and `inconclusive` with `proof-not-certified` recording certification `trusted` under `require_certified` `true`. | Test (TC-3240) |
 | FR-1052-AC-5 | Under `require_certified` `true`, FR-620's Counter `Bounded` item, whose EN-1 closure certificate the core checks, settles `proved`, `Certified`, as without the member; an item that settles `refuted`, one that settles `incomplete` `LimitReached{max_states}` (FR-620-AC-7) and one that settles `invalid-request` (FR-620-AC-4) settle identically with and without the policy. | Test (TC-3240) |
 | FR-1052-AC-6 | A `native-analyze/1` request whose only required item is AC-1's uncertified entry has `aggregate` `{"status": "complete", "gaps": []}` by default and, under `require_certified` `true`, `{"status": "incomplete", "gaps": [{"request_index": 0, "reason": "not-proved", "result": "inconclusive"}]}`. | Test (TC-3240) |
 | FR-1052-AC-7 | A `native-analyze/1` request with `"require_certified": "yes"`, and one with `"require_certified": 1`, each refuse the whole request at the request stage with `invalid-request`, exit 20, naming `require_certified`, and run no item. | Test (TC-3240) |
@@ -202,6 +216,8 @@ Each item's terminal record, changed only as "Behavior" states.
 | FR-1052-AC-15 | `analyze_items` over an item whose engine proves it `uncertified` settles it `proved` under `AdmitAny` and `inconclusive` with `proof-not-certified` under `RequireCertified`. | Test (TC-3240) |
 | FR-1052-AC-16 | A global-conformance claim over a protocol with an `exactly-once-premise` channel and every obligation satisfied settles `proved`, `uncertified`. | Test (TC-3240) |
 | FR-1052-AC-17 | A source selecting `filament.assurance.certified/v1` emits that exact definition in `lock.profile_selections` with role `assurance_profile`. On each package-backed `analyze`, `native-run` call, checked-package, refinement-transfer and verification-plan route, and monitor request with provider-routed `items`, an absent `require_certified` settles an uncertified proof as `inconclusive` with `proof-not-certified`; explicit `true` does the same, and explicit `false` leaves it `proved`, `uncertified`. Without the profile, absent and false leave it `proved`, `uncertified`, while true settles it `inconclusive`. Source-free APIs retain their explicit policy. | Test (TC-3240) |
+| FR-1052-AC-18 | A `ThirdParty` provider's `proved` is `trusted` whether the provider is `Linked` or a `Process`, a `FirstParty` process provider's `proved` is `uncertified`, each on the general process path and on the hybrid process path, and the text rendering shows the label beside the verdict. Under `RequireCertified` each settles `inconclusive` with `proof-not-certified` recording its label. | Test (TC-3240) |
+| FR-1052-AC-19 | `CertificationPolicy::for_assurance_selections` returns `RequireCertified` when no explicit policy is given and a selection has role `assurance_profile`, authority `agent-ix` and identity `filament.assurance.certified/v1`; returns `AdmitAny` for no such selection; and returns the explicit policy whenever one is given. `for_profile_selected` agrees with it for the same inputs. | Test (TC-3240) |
 
 ## Dependencies
 

@@ -5192,6 +5192,7 @@ struct ParseUsage {
 }
 
 impl From<&fsl_replay_base::outcome::front_end_values::ParseReport> for ParsedOutcome {
+    #[implements("FR-663-AC-7")]
     fn from(report: &fsl_replay_base::outcome::front_end_values::ParseReport) -> Self {
         let count = |value: usize| value.to_string();
         Self {
@@ -5217,8 +5218,8 @@ impl From<&fsl_replay_base::outcome::front_end_values::ParseReport> for ParsedOu
                 },
                 ParseUsage {
                     setting: "s1.work_units",
-                    bound: count(report.limits.work_units),
-                    used: report.work_units.to_string(),
+                    bound: report.parser_work.budget.to_string(),
+                    used: report.parser_work.steps.to_string(),
                 },
             ],
         }
@@ -6437,7 +6438,7 @@ impl OutcomeDocument {
                     limits: staged.value().syntax().effective_limits(),
                     tokens: staged.value().syntax().cst().tokens().len(),
                     nodes: staged.value().syntax().cst().nodes().len(),
-                    work_units: staged.work().s1,
+                    parser_work: staged.value().syntax().parser_work(),
                 };
                 let mut document =
                     Self::new(Operation::Parse, Some(OutcomeStage::S2), Category::Success);
@@ -6607,6 +6608,7 @@ impl OutcomeDocument {
     /// The document of a refused replay with its request path and package binding.
     #[implements("FR-286-AC-21")]
     #[implements("FR-286-AC-43")]
+    #[implements("FR-255-AC-1")]
     pub fn from_replay_refusal_with_context(
         refusal: &ReplayRefusal,
         request_path: Option<&str>,
@@ -6682,6 +6684,19 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
+            ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
+                fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal::Identity(
+                    fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+                ) => limit.catalog_fields().map(|fields| {
+                    fields
+                        .into_iter()
+                        .map(|(name, value)| (name.to_owned(), serde_json::Value::String(value)))
+                        .collect()
+                }),
+                _ => refusal
+                    .native_allocation_requested()
+                    .map(|requested| native_allocation_details(requested, None)),
+            },
             ReplayRefusal::ValueMaterialization(_)
             | ReplayRefusal::ReplayMaterializationHostAllocationFailed { .. }
             | ReplayRefusal::RuntimeValuePathComparison(_) => refusal
@@ -8468,7 +8483,7 @@ mod tests {
             limits: staged.value().syntax().effective_limits(),
             tokens: staged.value().syntax().cst().tokens().len(),
             nodes: staged.value().syntax().cst().nodes().len(),
-            work_units: staged.work().s1,
+            parser_work: staged.value().syntax().parser_work(),
         };
         let document = OutcomeDocument::from_parse(&result);
         assert_outcome_round_trip(
@@ -8490,7 +8505,7 @@ mod tests {
                         {"setting": "s1.input_bytes", "bound": parsed.limits.source_bytes.to_string(), "used": parsed.bytes.to_string()},
                         {"setting": "s1.tokens", "bound": parsed.limits.tokens.to_string(), "used": parsed.tokens.to_string()},
                         {"setting": "s1.nodes", "bound": parsed.limits.nodes.to_string(), "used": parsed.nodes.to_string()},
-                        {"setting": "s1.work_units", "bound": parsed.limits.work_units.to_string(), "used": parsed.work_units.to_string()}
+                        {"setting": "s1.work_units", "bound": parsed.parser_work.budget.to_string(), "used": parsed.parser_work.steps.to_string()}
                     ]
                 }
             }),
@@ -10795,6 +10810,48 @@ mod tests {
                 ) => assert_eq!(*requested, 4096),
                 _ => panic!("the original native capacity refusal remains unchanged"),
             }
+        }
+    }
+
+    /// The replay document retains the actual byte limit and distinguishes
+    /// physical allocation and malformed-value adverse cases.
+    #[trace("FR-255-AC-1", "FR-259-AC-7")]
+    #[test]
+    fn replay_identity_diagnostics_serialize_the_limit_and_distinguish_non_limits() {
+        use fsl_foundation::diagnostic::EncodingRefusal;
+        use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
+
+        for (error, code, cause, details) in [
+            (
+                EncodingRefusal::Limit(LimitExceeded::new(Setting::IdentityInputBytes, 7, 9)),
+                "stage_limit_exceeded",
+                "input-bytes-exceeded",
+                json!({"kind": "input-bytes-exceeded", "setting": "identity.input_bytes",
+                    "bound": "7", "actual": "9"}),
+            ),
+            (
+                EncodingRefusal::Allocation { requested: 64 },
+                "resource_exhausted",
+                "allocation-failed",
+                json!({"requested": "64"}),
+            ),
+            (
+                EncodingRefusal::NoEncoding("non-finite float".to_owned()),
+                "invalid_runtime_input",
+                "invalid-value",
+                Value::Null,
+            ),
+        ] {
+            let refusal = ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::Identity(error)));
+            let document = OutcomeDocument::from_replay_refusal(&refusal);
+            let wire = serde_json::to_value(document.diagnostics())
+                .expect("the replay document's diagnostics serialize");
+            assert!(!document.has_result());
+            let diagnostics = wire.as_array().expect("diagnostics array");
+            assert_eq!(diagnostics.len(), 1, "{wire}");
+            assert_eq!(diagnostics[0]["code"], code, "{wire}");
+            assert_eq!(diagnostics[0]["cause"], cause, "{wire}");
+            assert_eq!(diagnostics[0]["details"], details, "{wire}");
         }
     }
 

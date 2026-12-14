@@ -53,6 +53,7 @@ mod litmus;
 mod model_intake_support;
 mod model_settle_support;
 mod model_world;
+mod native_join_replay_limits;
 mod observation_mapping;
 mod plan;
 mod plan_search;

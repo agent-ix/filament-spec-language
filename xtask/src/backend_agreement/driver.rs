@@ -386,6 +386,7 @@ fn retain_resolution(
             ResolvedItem::Settled {
                 claim_name,
                 mut record,
+                ..
             } => {
                 let written = fsl_replay::OutcomeItem::from_terminal(&mut record);
                 let failed = written.category()
@@ -1439,6 +1440,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             &vector,
             vec![ResolvedItem::Settled {
                 claim_name: Some("Absent".into()),
+                scoped: false,
                 record: Box::new(record),
             }],
         );

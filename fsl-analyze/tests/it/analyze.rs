@@ -328,6 +328,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
     let descriptor = fsl_route::descriptor_from_manifest(
         backend.clone(),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [
             (
                 Some(capability_wire(Capability::ValueValidity)),

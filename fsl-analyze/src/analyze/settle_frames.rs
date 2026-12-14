@@ -169,6 +169,7 @@ pub(super) fn settle_reference_output_error(
 }
 
 /// The record of an identity encoding refusal.
+#[implements("FR-255-AC-1")]
 #[inline(never)]
 pub(super) fn identity_refusal(
     index: RequestIndex,
@@ -194,6 +195,7 @@ pub(super) fn identity_refusal(
                     required: None,
                 },
             )
+            .with_diagnostic(Some(limit.catalog_code()))
             .with_diagnostic_detail(detail)
         }
         EncodingRefusal::Allocation { requested } => {

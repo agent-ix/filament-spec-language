@@ -2311,7 +2311,7 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
         (run(request, output_owner), retained)
     };
     let (stopped, retained) = run_with(Some(1), &mut graph_output_owner);
-    assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), 0);
+    assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), Some(0));
     crate::state_graph::assert_end_fields(
         &(stopped.graph.end),
         &(RunEnd::Stopped {

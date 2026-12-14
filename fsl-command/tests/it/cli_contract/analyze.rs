@@ -388,6 +388,248 @@ fn request_byte_ceiling_is_reached_and_raised() {
     fits.expect("analyze", "success", 0);
 }
 
+/// `fsl analyze` of `path` under `--limit <setting>=<bound>`.
+fn analyze_with_limit(
+    path: &std::path::Path,
+    setting: fsl_foundation::Setting,
+    bound: u64,
+) -> super::Outcome {
+    use fsl_command::command::CommandLimits;
+    use fsl_foundation::SettingName;
+
+    let mut limits = CommandLimits::analyze();
+    limits
+        .set(SettingName::Stage(setting), bound)
+        .expect("analyze exposes the setting");
+    match fsl_command::command::analyze_with_providers_and_limits(
+        path,
+        RunLimits::default(),
+        &limits,
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    ) {
+        Ok(result) => super::Outcome::from_value(result.value.as_value(), result.exit_code),
+        Err(error) => super::Outcome::refusal(&error, fsl_replay::Operation::Analyze),
+    }
+}
+
+/// The item named `claim` in an analyze outcome document.
+fn item_named<'a>(document: &'a Value, claim: &str) -> &'a Value {
+    document["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["claim_name"] == claim)
+        .unwrap_or_else(|| panic!("no item {claim}: {document}"))
+}
+
+/// The diagnostic of the item named `claim` when it settled a stage limit on
+/// `setting`; `None` when the item settled otherwise or the run refused before
+/// any item (an accepted bound can run on into a later stage).
+fn limit_diagnostic<'a>(document: &'a Value, claim: &str, setting: &str) -> Option<&'a Value> {
+    let item = document["items"]
+        .as_array()?
+        .iter()
+        .find(|item| item["claim_name"] == claim)?;
+    let diagnostic = &item["record"]["diagnostic"];
+    (diagnostic["detail"]["setting"] == setting).then_some(diagnostic)
+}
+
+/// A decimal catalog field of a limit detail.
+fn detail_count(detail: &Value, field: &str) -> u64 {
+    detail[field]
+        .as_str()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or_else(|| panic!("no {field}: {detail}"))
+}
+
+/// FR-255-AC-1: an emit or replay-read limit below the package's need settles
+/// the affected item `incomplete` with `stage_limit_exceeded` and its catalog
+/// record's `kind`, `bound`, `actual` and `setting`, and the request exits 22,
+/// as `fsl compile` does; never `internal-failure`. The counter request emits
+/// at the source; the corpus hyper requests emit inside the item's replay; the
+/// parts-saga protocol formula replays through the protocol route.
+#[test]
+#[trace("FR-255-AC-1", "FR-255-AC-24")]
+fn analyze_emit_output_bytes_limit_is_incomplete_not_internal_failure() {
+    use fsl_foundation::Setting;
+
+    let corpus =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/corpus/refinement");
+    let saga = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/internal-failure-routes/parts-saga/requests/analyze");
+    let (_case, counter_path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let hyper_impossible = corpus.join("hyper-single-impossible.analyze.json");
+    let hyper_reaches_three = corpus.join("hyper-single-reaches-three.analyze.json");
+    let protocol = saga.join("formula-selected-clock.json");
+    let items = [
+        (&counter_path, "WithinCapacity"),
+        (&hyper_impossible, "CanStayZero"),
+        (&hyper_reaches_three, "CanReachThree"),
+        (&protocol, "ReworkedAtOnce"),
+    ];
+    // `emit.output_bytes`: the first unpaid byte is `bound + 1` (FR-264-AC-6).
+    for (path, claim) in items {
+        for bound in [0u64, 10] {
+            let outcome = analyze_with_limit(path, Setting::EmitOutputBytes, bound);
+            let document = outcome.expect("analyze", "incomplete", 22);
+            let diagnostic = &item_named(document, claim)["record"]["diagnostic"];
+            assert_eq!(
+                diagnostic["code"], "stage_limit_exceeded",
+                "{claim} {bound}: {document}"
+            );
+            assert_eq!(
+                diagnostic["cause"], "input-bytes-exceeded",
+                "{claim} {bound}: {diagnostic}"
+            );
+            let detail = &diagnostic["detail"];
+            assert_eq!(
+                detail["kind"], "input-bytes-exceeded",
+                "{claim} {bound}: {detail}"
+            );
+            assert_eq!(
+                detail["setting"], "emit.output_bytes",
+                "{claim} {bound}: {detail}"
+            );
+            assert_eq!(
+                detail["bound"],
+                bound.to_string(),
+                "{claim} {bound}: {detail}"
+            );
+            assert_eq!(
+                detail["actual"],
+                (bound + 1).to_string(),
+                "{claim} {bound}: {detail}"
+            );
+        }
+    }
+    // `emit.use_location_work_units`: the refused charge lands on the running
+    // total, so the request's whole charge `total` is the smallest bound that
+    // is not refused, and the refusal one below it reports exactly `total`.
+    for (path, claim) in items {
+        let setting = "emit.use_location_work_units";
+        let refused = |bound| analyze_with_limit(path, Setting::EmitUseLocationWorkUnits, bound);
+        let first = refused(1);
+        let document = first.expect("analyze", "incomplete", 22);
+        let diagnostic = limit_diagnostic(document, claim, setting)
+            .unwrap_or_else(|| panic!("{claim}: no work limit item: {document}"));
+        assert_eq!(
+            diagnostic["code"], "stage_limit_exceeded",
+            "{claim}: {document}"
+        );
+        assert_eq!(
+            diagnostic["cause"], "work-budget-exceeded",
+            "{claim}: {diagnostic}"
+        );
+        let detail = &diagnostic["detail"];
+        assert_eq!(detail["kind"], "work-budget-exceeded", "{claim}: {detail}");
+        assert_eq!(detail["bound"], "1", "{claim}: {detail}");
+        let reached = detail_count(detail, "actual");
+        // Measure the total charge: double until a bound is accepted, then
+        // bisect between the last refused and the first accepted bound.
+        let (mut low, mut high) = (1u64, 2u64);
+        while limit_diagnostic(&refused(high).document, claim, setting).is_some() {
+            (low, high) = (high, high * 2);
+            assert!(high < 1 << 40, "{claim}: the work charge never fits");
+        }
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if limit_diagnostic(&refused(middle).document, claim, setting).is_some() {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        let total = high;
+        assert!(
+            1 < reached && reached <= total,
+            "{claim}: {reached} of {total}"
+        );
+        let below = refused(total - 1);
+        let document = below.expect("analyze", "incomplete", 22);
+        let diagnostic = limit_diagnostic(document, claim, setting)
+            .unwrap_or_else(|| panic!("{claim}: no work limit item below the total: {document}"));
+        assert_eq!(
+            diagnostic["cause"], "work-budget-exceeded",
+            "{claim}: {diagnostic}"
+        );
+        let detail = &diagnostic["detail"];
+        assert_eq!(
+            detail["bound"],
+            (total - 1).to_string(),
+            "{claim}: {detail}"
+        );
+        assert_eq!(detail["actual"], total.to_string(), "{claim}: {detail}");
+    }
+    // `replay.input_bytes`: each refusal's `actual` is the encoded size N the
+    // reader measured. One byte below N refuses the same stage with actual
+    // exactly N; at N the run progresses, to a later measured stage or to the
+    // unrestricted outcome. No other setting counts as completion.
+    for (path, claim) in [
+        (&hyper_impossible, "CanStayZero"),
+        (&hyper_reaches_three, "CanReachThree"),
+    ] {
+        let setting = "replay.input_bytes";
+        let unrestricted = analyze(path);
+        let expected = &item_named(&unrestricted.document, claim)["record"]["result"];
+        let (mut bound, mut stages) = (0u64, 0);
+        loop {
+            let outcome = analyze_with_limit(path, Setting::ReplayInputBytes, bound);
+            let Some(diagnostic) = limit_diagnostic(&outcome.document, claim, setting) else {
+                let settled = &item_named(&outcome.document, claim)["record"]["result"];
+                assert_eq!(
+                    settled, expected,
+                    "{claim} at {bound}: {}",
+                    outcome.document
+                );
+                break;
+            };
+            outcome.expect("analyze", "incomplete", 22);
+            assert_eq!(
+                diagnostic["code"], "stage_limit_exceeded",
+                "{claim} {bound}: {diagnostic}"
+            );
+            assert_eq!(
+                diagnostic["cause"], "input-bytes-exceeded",
+                "{claim} {bound}: {diagnostic}"
+            );
+            let detail = &diagnostic["detail"];
+            assert_eq!(
+                detail["kind"], "input-bytes-exceeded",
+                "{claim} {bound}: {detail}"
+            );
+            assert_eq!(
+                detail["bound"],
+                bound.to_string(),
+                "{claim} {bound}: {detail}"
+            );
+            let measured = detail_count(detail, "actual");
+            assert!(measured > bound, "{claim} {bound}: {detail}");
+            let below = analyze_with_limit(path, Setting::ReplayInputBytes, measured - 1);
+            let diagnostic =
+                limit_diagnostic(&below.document, claim, setting).unwrap_or_else(|| {
+                    panic!("{claim}: no refusal below {measured}: {}", below.document)
+                });
+            let detail = &diagnostic["detail"];
+            assert_eq!(
+                detail["bound"],
+                (measured - 1).to_string(),
+                "{claim}: {detail}"
+            );
+            assert_eq!(detail["actual"], measured.to_string(), "{claim}: {detail}");
+            bound = measured;
+            stages += 1;
+            assert!(stages <= 4, "{claim}: the reader never accepted a bound");
+        }
+        assert!(stages >= 1, "{claim}: the zero bound did not refuse");
+    }
+}
+
 /// `--provider-limit` with no provider configured changes no FSL-settled
 /// item (: limits are carried by provider requests only).
 #[test]
@@ -485,8 +727,12 @@ mod persisted_analyze {
                             },
                             _ => ProviderVerdict::Unknown,
                         };
-                        fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
-                            .expect("the actual routed item index")
+                        fsl_analyze::provider::ProviderAnswer::new(
+                            item.index(),
+                            item.kind(),
+                            verdict,
+                        )
+                        .expect("the actual routed item index")
                     })
                     .collect()
             })
@@ -511,6 +757,10 @@ mod persisted_analyze {
         let descriptor = fsl_route::descriptor_from_manifest(
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
             origin,
+            match origin {
+                fsl_route::ProviderOrigin::Linked => fsl_route::ProviderParty::FirstParty,
+                fsl_route::ProviderOrigin::Process => fsl_route::ProviderParty::ThirdParty,
+            },
             [
                 (Some("value-validity"), Some("bounded")),
                 (Some("value-validity"), Some("unbounded")),
@@ -901,7 +1151,7 @@ mod persisted_analyze {
                     let unsupported = json!({"result":"failed", "settled_by":"result", "backend":BACKEND,
                         "cause":{"kind":"tool-failure","defect":"crash"}});
                     assert!(matches!(fsl_replay::planner::read_analyze_record(&unsupported, 0, "value-validity",
-                        fsl_replay::planner::EntryOrigin::FirstParty, false),
+                        fsl_replay::planner::ProviderParty::FirstParty, false),
                         Err(fsl_replay::planner::ResultEntryRefusal { cause: fsl_replay::planner::EntryCause::UnsupportedFeature { .. }, .. })),
                         "the analyze adapter must not coarsen an unsupported terminal family");
 
@@ -1844,17 +2094,24 @@ fn the_empty_engine_set_refuses_duplicate_provider_ids() {
 #[trace("TC-1742", "FR-661-AC-8", "FR-964-AC-3")]
 fn the_inventory_lists_no_consumer_for_an_unsupported_pair() {
     let advertising = |registry: &fsl_route::Registry| -> Vec<String> {
-        let inventory = fsl_replay::build_inventory(registry);
-        inventory
-            .consumers
+        let inventory: serde_json::Value = serde_json::from_slice(
+            &fsl_replay::build_inventory(registry)
+                .to_bytes()
+                .expect("the inventory writes"),
+        )
+        .expect("the inventory is JSON");
+        inventory["consumers"]
+            .as_array()
+            .expect("consumers")
             .iter()
             .filter(|consumer| {
-                consumer
-                    .capabilities
+                consumer["capabilities"]
+                    .as_array()
+                    .expect("capabilities")
                     .iter()
-                    .any(|pair| pair.kind == "temporal-satisfaction")
+                    .any(|pair| pair["kind"] == "temporal-satisfaction")
             })
-            .map(|consumer| consumer.backend.clone())
+            .map(|consumer| consumer["backend"].as_str().expect("backend").to_owned())
             .collect()
     };
     let (_case, path) = counter(
@@ -1999,4 +2256,82 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
     let node_data = data(result.rendered.as_str());
     assert!(held > 0, "the claim's node holds a requirement record");
     assert_eq!(listed(&node_data, "requirements"), held, "{node_data}");
+}
+
+/// FR-255-AC-1: `identity.input_bytes` below the need of the canonical
+/// product key, on the `hyper-single-reaches-three` request, settles the item
+/// `incomplete` with the typed `limit-reached` cause naming the setting, the
+/// configured bound and the count the refused charge reached, exit 22. The
+/// limit reached inside the independent checker is not a checker fault, so
+/// the run is never `internal-failure` (exit 30), `proved` or `refuted`.
+#[test]
+#[trace("FR-255-AC-1")]
+fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_failure() {
+    use fsl_command::command::{self, CommandLimits};
+    use fsl_foundation::SettingName;
+
+    let request = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/corpus/refinement/hyper-single-reaches-three.analyze.json");
+    for bound in [0_u64, 1] {
+        let mut caller = CommandLimits::analyze();
+        caller
+            .set(
+                SettingName::from_name("identity.input_bytes").expect("a published setting"),
+                bound,
+            )
+            .expect("analyze exposes identity.input_bytes");
+        let result = command::analyze_with_providers_and_limits(
+            &request,
+            RunLimits::default(),
+            &caller,
+            &crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &Cancel::new(),
+        )
+        .expect("the request admits");
+        let outcome = super::Outcome::from_value(result.value.as_value(), result.exit_code);
+        let document = &outcome.document;
+        assert_eq!(outcome.exit, 22, "bound {bound}: {document}");
+        assert_eq!(
+            document["category"], "incomplete",
+            "bound {bound}: {document}"
+        );
+        // Both items of the request settle with the same typed limit: the
+        // cause names the setting and bound, and the item's diagnostic is the
+        // `stage_limit_exceeded` catalog record with kind, bound, actual and
+        // setting (FR-255-AC-1).
+        let expected = json!({
+            "kind": "limit-reached", "limit": "input_bytes",
+            "setting": "identity.input_bytes", "value": bound
+        });
+        // Exactly the two request items, each once: the authored claim and the
+        // generated deadlock-freedom item.
+        let items = document["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no items: {document}"));
+        assert_eq!(items.len(), 2, "bound {bound}: {document}");
+        for (index, name) in [(0, "CanReachThree"), (1, "")] {
+            let other = &items[index];
+            assert_eq!(other["request_index"], index, "{other}");
+            assert_eq!(other["claim_name"], name, "{other}");
+            assert_ne!(other["category"], "internal-failure", "{other}");
+            assert_eq!(other["record"]["result"], "incomplete", "{other}");
+            assert_eq!(other["record"]["cause"], expected, "{other}");
+            let diagnostic = &other["record"]["diagnostic"];
+            assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{other}");
+            assert_eq!(diagnostic["cause"], "input-bytes-exceeded", "{other}");
+            // The writer refuses at the first byte past the bound, so the
+            // count the refused charge reached is exactly B + 1.
+            assert_eq!(
+                diagnostic["detail"],
+                json!({
+                    "kind": "input-bytes-exceeded", "bound": bound.to_string(),
+                    "actual": (bound + 1).to_string(),
+                    "setting": "identity.input_bytes"
+                }),
+                "{other}"
+            );
+        }
+    }
 }

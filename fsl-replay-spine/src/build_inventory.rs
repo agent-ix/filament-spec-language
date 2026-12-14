@@ -10,7 +10,7 @@ use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
 
 /// The wire format identifier of the inventory document.
-pub const FORMAT: &str = "filament.build-inventory/v1";
+pub(crate) const FORMAT: &str = "filament.build-inventory/v1";
 
 /// The deterministic inventory of the FSL build (FSpec FR-560).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -63,7 +63,7 @@ pub struct Profile {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Family {
     /// The family identifier (for example, `SRC`).
-    pub family: String,
+    pub(crate) family: String,
     /// Feature identifiers owned by this family.
     pub features: Vec<String>,
 }
@@ -72,18 +72,18 @@ pub struct Family {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Consumer {
     /// Provider backend identity.
-    pub backend: String,
+    pub(crate) backend: String,
     /// Capability and mode pairs advertised by this provider.
-    pub capabilities: Vec<Advertisement>,
+    pub(crate) capabilities: Vec<Advertisement>,
 }
 
 /// One advertised capability/mode pair.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct Advertisement {
+pub(crate) struct Advertisement {
     /// Capability kind.
-    pub kind: &'static str,
+    pub(crate) kind: &'static str,
     /// Provider mode.
-    pub mode: &'static str,
+    pub(crate) mode: &'static str,
 }
 
 /// One of the five lists of the inventory.
@@ -109,7 +109,7 @@ pub enum InventoryList {
 )]
 pub struct UnknownInventoryList {
     /// The value that was given.
-    pub given: String,
+    pub(crate) given: String,
 }
 
 impl InventoryList {
@@ -128,7 +128,7 @@ impl InventoryList {
     }
 
     /// The list's member name in the document.
-    pub const fn as_wire(self) -> &'static str {
+    pub(crate) const fn as_wire(self) -> &'static str {
         match self {
             Self::Editions => "editions",
             Self::Profiles => "profiles",
@@ -345,7 +345,7 @@ mod tests {
     use super::{build_inventory, Application, InventoryList};
     use fsl_foundation::bound::DomainKind;
     use fsl_foundation::BackendId;
-    use fsl_route::{Candidate, ManifestMembers, ProviderOrigin, Registry};
+    use fsl_route::{Candidate, ManifestMembers, ProviderOrigin, ProviderParty, Registry};
     use fsl_semantics::library::bundle::CapabilityId;
     use ix_trace_rs::trace;
 
@@ -354,6 +354,10 @@ mod tests {
         let descriptor = fsl_route::descriptor_from_manifest(
             Candidate::new(BackendId::new(backend)),
             origin,
+            match origin {
+                ProviderOrigin::Linked => ProviderParty::FirstParty,
+                ProviderOrigin::Process => ProviderParty::ThirdParty,
+            },
             [(Some("value-validity"), Some("unbounded"))],
             ManifestMembers {
                 domains: Some(&[DomainKind::Integer.to_wire()]),

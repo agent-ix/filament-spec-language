@@ -600,6 +600,7 @@ fn registry_for(graph: &fsl_semantics::check::SourceCheckedGraph) -> Registry {
         let descriptor = descriptor_from_manifest(
             Candidate::new(BackendId::new(format!("backend-{kind}"))),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(Some(kind), Some("unbounded"))],
             ManifestMembers {
                 domains: None,
@@ -649,7 +650,7 @@ fn a_relation_with_no_guarantee_has_the_records_and_route_results_it_has_without
 #[trace("FSpec-TC-986", "FSpec-FR-492-AC-10")]
 #[test]
 fn a_plugin_entry_carrying_a_planner_only_cause_is_refused_unknown_cause() {
-    use fsl_replay::planner::{read_result_entry, EntryCause, EntryOrigin};
+    use fsl_replay::planner::{read_result_entry, EntryCause, ProviderParty};
     for cause in [
         json!({"type": "premise-unproved", "premise": 3, "result": "absent"}),
         json!({"type": "transfer-not-preserving", "reason": "fragment", "operator": "previous"}),
@@ -661,7 +662,7 @@ fn a_plugin_entry_carrying_a_planner_only_cause_is_refused_unknown_cause() {
             "result": "inconclusive",
             "cause": cause,
         });
-        let refusal = read_result_entry(&entry, 4, EntryOrigin::Plugin).expect_err("refused");
+        let refusal = read_result_entry(&entry, 4, ProviderParty::ThirdParty).expect_err("refused");
         assert_eq!(refusal.pointer, "/cause/type");
         assert_eq!(refusal.cause, EntryCause::UnknownCause);
     }

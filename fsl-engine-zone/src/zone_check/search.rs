@@ -950,7 +950,9 @@ fn reads_unreduced_graph<S>(
                     clause,
                     instances,
                     request.subject.tick_period().cloned(),
-                    budget.bound(Setting::ZoneCheckMaxAutomatonStates),
+                    budget.held_bound(fsl_foundation::held_setting!(
+                        Setting::ZoneCheckMaxAutomatonStates
+                    )),
                 )?
                 .is_none()
             }
@@ -984,7 +986,9 @@ fn judge_plan<'r, S>(
 ) -> Result<(Judged<'r>, Option<WindowClaim>, Option<PositionAutomaton>), ZoneCheckRefusal> {
     let mut window = None;
     let mut live = None;
-    let max_automaton_states = budget.bound(Setting::ZoneCheckMaxAutomatonStates);
+    let max_automaton_states = budget.held_bound(fsl_foundation::held_setting!(
+        Setting::ZoneCheckMaxAutomatonStates
+    ));
     let judged = match request.item {
         ZoneCheckItem::Clause { clause, letters } => {
             let evaluator_clause = clause;
@@ -1882,7 +1886,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
                     ZoneCheckLimit::MaxSymbolicStates(self.limits.max_symbolic_states),
                 )),
-                BudgetStop::Accounting(_) => {
+                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
                     ZoneCheckRefusal::Fault("zone-budget-accounting").into()
                 }
             });
@@ -1899,7 +1903,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
                     ZoneCheckLimit::MaxZoneBytes(self.limits.max_zone_bytes),
                 )),
-                BudgetStop::Accounting(_) => {
+                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
                     ZoneCheckRefusal::Fault("zone-budget-accounting").into()
                 }
             });
@@ -1921,7 +1925,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
                 BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
                     ZoneCheckLimit::MaxSymbolicTransitions(self.limits.max_symbolic_transitions),
                 )),
-                BudgetStop::Accounting(_) => {
+                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
                     ZoneCheckRefusal::Fault("zone-budget-accounting").into()
                 }
             });
@@ -1932,12 +1936,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// The symbolic transitions `max_symbolic_transitions` leaves, which
     /// FR-241's loop elimination may keep as constraints at once.
     pub(super) fn transitions_left(&self) -> u64 {
+        let transitions = fsl_foundation::held_setting!(Setting::ZoneCheckMaxSymbolicTransitions);
         self.budget
-            .bound(Setting::ZoneCheckMaxSymbolicTransitions)
-            .saturating_sub(
-                self.budget
-                    .consumed(Setting::ZoneCheckMaxSymbolicTransitions),
-            )
+            .held_bound(transitions)
+            .saturating_sub(self.budget.held_consumed(transitions))
     }
 
     /// Charge against the shared budgets what the item's earlier searches

@@ -1338,7 +1338,7 @@ fn charge_closure_path(
         Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(
             Undetermined::UndecidedSuccessor,
         ))),
-        Err(BudgetStop::Accounting(_)) => Err(Box::new(refinement_step(
+        Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => Err(Box::new(refinement_step(
             "a-byte-charge-is-no-kernel-charge",
         ))),
     }
@@ -3066,7 +3066,7 @@ mod tests {
         for key in keys {
             assert!(charge_closure_path(Some(&exact), key).is_ok());
         }
-        assert_eq!(exact.consumed(Setting::AnalysisRetainedBytes), total);
+        assert_eq!(exact.consumed(Setting::AnalysisRetainedBytes), Some(total));
 
         let short = retained_budget(total - 1);
         for key in &keys[..2] {
@@ -3083,7 +3083,7 @@ mod tests {
         ));
         assert_eq!(
             short.consumed(Setting::AnalysisRetainedBytes),
-            charges[0] + charges[1]
+            Some(charges[0] + charges[1])
         );
     }
 }

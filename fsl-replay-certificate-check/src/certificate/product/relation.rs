@@ -12,6 +12,7 @@ use fsl_eval::simulation::{
     ExpansionLimit, StateKey, StateKeyMap, StateKeySet, TransitionSystem, BOUND_POSITIONS,
 };
 use fsl_eval::value::ModelRelationEvaluation;
+use ix_trace_rs::implements;
 
 use super::{
     HyperTransitionEdge, HyperTransitionTuple, ProductClosure, ProductClosureCertificate,
@@ -102,6 +103,7 @@ impl Counts {
     }
 }
 
+#[implements("FR-255-AC-1")]
 fn reconstruct(
     system: &ModelSystem<'_>,
     request: &RelationOriginals<'_, '_>,
@@ -124,7 +126,7 @@ fn reconstruct(
     {
         let (_, key) = system
             .state_key(&state, limits.identity)
-            .map_err(|_| ProductClosureRefusal::Recompute("state-key"))?;
+            .map_err(ProductClosureRefusal::Identity)?;
         if !initials.contains_key(&key) {
             initials.insert(key, state);
         }
@@ -179,12 +181,12 @@ fn reconstruct(
             poll(cancel)?;
             let (_, target) = system
                 .state_key(&next, limits.identity)
-                .map_err(|_| ProductClosureRefusal::Recompute("successor-key"))?;
+                .map_err(successor_identity_refusal)?;
             let order = filament_canonical::to_vec(
                 &labelled,
                 filament_canonical::Limits::new(limits.identity.input_bytes),
             )
-            .map_err(|_| ProductClosureRefusal::Recompute("transition-key"))?;
+            .map_err(|error| transition_identity_refusal(&error, limits.identity))?;
             ordered.push((order, target, labelled, next));
         }
         ordered.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
@@ -204,6 +206,21 @@ fn reconstruct(
         }
     }
     Ok(graph)
+}
+
+#[implements("FR-255-AC-1")]
+fn successor_identity_refusal(
+    error: fsl_foundation::diagnostic::EncodingRefusal,
+) -> ProductClosureRefusal {
+    ProductClosureRefusal::Identity(error)
+}
+
+#[implements("FR-255-AC-1")]
+fn transition_identity_refusal(
+    error: &filament_canonical::Error,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+) -> ProductClosureRefusal {
+    ProductClosureRefusal::Identity(fsl_foundation::diagnostic::EncodingRefusal::of(error, identity))
 }
 
 pub(super) fn check(
@@ -484,5 +501,48 @@ mod written_edge_tests {
         };
         let written = serde_json::to_value(&edge).expect("an edge spells");
         assert_eq!(written["transition"]["operation"], "tick");
+    }
+}
+
+#[cfg(test)]
+mod identity_conversion_tests {
+    use super::{successor_identity_refusal, transition_identity_refusal, ProductClosureRefusal};
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    use fsl_foundation::Setting;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-1", "FR-259-AC-7")]
+    fn a_successor_identity_conversion_keeps_the_setting_bound_and_actual() {
+        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
+        let ProductClosureRefusal::Identity(EncodingRefusal::Limit(carried)) =
+            successor_identity_refusal(EncodingRefusal::Limit(limit.clone()))
+        else {
+            panic!("a successor key refusal is an identity limit, not recompute");
+        };
+        assert_eq!(carried, limit);
+    }
+
+    #[test]
+    #[trace("FR-255-AC-1", "FR-259-AC-7")]
+    fn a_transition_identity_conversion_keeps_the_setting_bound_and_actual() {
+        let identity = IdentityLimits { input_bytes: 7 };
+        let error = filament_canonical::to_vec(
+            &"abcdefgh",
+            filament_canonical::Limits::new(identity.input_bytes),
+        ).expect_err("the transition spelling cannot fit seven bytes");
+        let ProductClosureRefusal::Identity(EncodingRefusal::Limit(carried)) =
+            transition_identity_refusal(&error, identity)
+        else {
+            panic!("a transition refusal is an identity limit, not recompute");
+        };
+        assert_eq!(carried.setting(), Setting::IdentityInputBytes);
+        assert_eq!(carried.configured_bound(), 7);
+        assert!(carried.actual() > 7);
+        assert!(filament_canonical::to_vec(
+            &"abcdefgh",
+            filament_canonical::Limits::new(10),
+        ).is_ok());
     }
 }

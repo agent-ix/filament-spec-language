@@ -1372,3 +1372,114 @@ fn reaches_checks_and_evaluates_over_a_model_unit_relationship() {
         "b does not reach a"
     );
 }
+
+const INSTANCES: &str = "language \"ix:native\" edition \"1-draft\";
+domain \"example/instances\";
+abstract object Shape { }
+object Circle extends Shape { }
+population shapes: Shape;
+";
+
+const INSTANCES_PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";
+profile P = \"filament.model.complete/v1\";
+model M = \"example/instances\";
+invariant Holds using P on M::Shape at current { true }
+";
+
+/// A snapshot of the `instances` model whose one shape object has the type
+/// `shape_type`.
+fn instances_snapshot(shape_type: &str) -> Value {
+    json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:instances:current"},
+        "observation": "current",
+        "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "example/instances"},
+        "populations": [
+            {"population": "ix://example/instances/shapes", "complete": true,
+             "objects": [{"key": "s1", "type": shape_type, "fields": {}}]},
+        ],
+    })
+}
+
+/// Runs the `Holds` clause over shape `s1` of `snapshot` through `fsl run`:
+/// the exit code and the result document.
+fn run_instances(snapshot: &Value) -> (u8, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    std::fs::write(dir.join("instances.fsl"), INSTANCES).unwrap();
+    std::fs::write(dir.join("program.fsl"), INSTANCES_PROGRAM).unwrap();
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(
+        dir.join("data/current.json"),
+        serde_json::to_vec(snapshot).unwrap(),
+    )
+    .unwrap();
+    let request = json!({"format": "native-run/1", "request": {
+        "models": [{"format": "native-model-unit/1", "source": source("instances.fsl")}],
+        "clause": {
+            "selection": {"clause": {"name": "Holds", "observation": "current",
+                "self": {"population": "ix://example/instances/shapes", "key": "s1"},
+                "anchor": {"kind": "handler", "name": "validate"}}},
+            "observations": {"current": "data/current.json"}},
+        "program": {"source": source("program.fsl")}}});
+    let path = dir.join("run.json");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    match command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    )) {
+        Ok(result) => (result.exit_code, result.value.as_value().clone()),
+        Err(error) => (
+            error.category().exit_code(),
+            serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(
+                    &error.outcome_document(Operation::Execute),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        ),
+    }
+}
+
+/// FR-710-AC-13: the document marks `Shape` abstract and leaves `Circle`
+/// with no `abstract` member.
+#[test]
+#[trace("FR-710-AC-13")]
+fn an_abstract_object_is_marked_abstract_in_the_compiled_document() {
+    let packages = fsl_model_intake::package_input([INSTANCES.as_bytes()])
+        .expect("the instances model unit compiles");
+    let document = packages
+        .get("example/instances")
+        .expect("the compiled document")
+        .tree();
+    let declaration = |identity: &str| {
+        document["types"]
+            .as_array()
+            .expect("types")
+            .iter()
+            .find(|node| node["identity"] == identity)
+            .unwrap_or_else(|| panic!("{identity} is declared: {document}"))
+    };
+    let shape = declaration("ix://example/instances/Shape");
+    assert_eq!(shape["abstract"], json!(true), "{shape}");
+    let circle = declaration("ix://example/instances/Circle");
+    assert!(
+        circle.get("abstract").is_none(),
+        "a concrete object has no abstract member: {circle}"
+    );
+}
+
+#[test]
+#[trace("FR-710-AC-13")]
+fn run_refuses_snapshot_instance_of_abstract_object() {
+    let (exit, outcome) = run_instances(&instances_snapshot("ix://example/instances/Shape"));
+    assert_eq!(exit, 20, "{outcome}");
+    let refusal = &outcome["disposition"]["refusal"];
+    assert_eq!(refusal["code"], "invalid_runtime_input", "{outcome}");
+    assert_eq!(refusal["cause"], "abstract-instance", "{outcome}");
+
+    let (exit, value) = run_instances(&instances_snapshot("ix://example/instances/Circle"));
+    assert_eq!(exit, 0, "a concrete subtype instance admits: {value}");
+}

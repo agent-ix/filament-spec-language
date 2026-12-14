@@ -25,6 +25,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-850
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-622
+    type: references
   - target: ix://agent-ix/filament-specification/FR-348
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-491
@@ -305,6 +307,11 @@ indices, over one shared set of premise items.
   `S6c`. A scope answer is a record `unsupported`, `settled_by`
   `disposition`, no `backend`, stage `S4`, with FSpec FR-176 "Scope"'s
   diagnostic, and derives no premise item.
+- Every composition item carries FR-622's `axes`, the cycle answer and a
+  scope answer included (`unavailable`, `null`, `null`, `unavailable`). A
+  natively settled composition states the FSpec FR-489 basis of its label as
+  `axes.settlement`, the `basis` FR-530's planner writes for the same premise
+  records: `decisive-witness` when `proved` (FR-622 "Composition items").
 - The composition item of a declaration whose dependency graph holds a cycle,
   under any of the four rules, is settled before any premise is read and
   before any request is written: no `request` member and no `candidates`, no

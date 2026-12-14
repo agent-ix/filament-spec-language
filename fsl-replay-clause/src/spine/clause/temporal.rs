@@ -1031,6 +1031,8 @@ pub struct PackageSampledRequest<'a> {
     pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
     /// The invocation's retained native join ledger, if the run charges one.
     pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+    /// The caller's cancellation handle, observed by the evaluation meter.
+    pub cancel: &'a filament_exact::Cancel,
     /// The evaluation meter's accounting limits.
     pub accounting: filament_exact::ScalarLimits,
 }
@@ -1144,7 +1146,7 @@ pub fn run_package_valuation(
 ) -> Result<fsl_replay_spine::spine::ObservedValuation, Box<ClauseRunReport>> {
     let (clause, key, samples, shape) = package_samples(request)?;
     let evaluator_clause = clause;
-    let mut meter = Meter::new(request.accounting);
+    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
     fsl_eval::temporal::package_observed_valuation(
         request.evaluator.as_inner(),
         evaluator_clause,
@@ -1360,7 +1362,7 @@ fn evaluate_sampled(
     if let Some(refusal) = empty_trace_refusal(&site, trace) {
         return early(ClauseDisposition::TraceRefused(Box::new(refusal)));
     }
-    let mut meter = Meter::new(request.accounting);
+    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
     let progressed = match package_window::progressed(clause, trace, &mut meter) {
         Ok(trace) => trace,
         Err(disposition) => return early(*disposition),

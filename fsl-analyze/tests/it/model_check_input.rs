@@ -420,67 +420,63 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     }
 }
 
-/// A derived time unit is a timed definition the direct dense reader does not
-/// reconstruct, so it publishes no partial table; a clock guard over a direct
-/// unit is read, as the package route's timed guards are.
-#[trace("FR-940-AC-6")]
+/// `world`'s package emitted through its original operation, strictly
+/// admitted, with its identity and equality supply.
+fn direct_handoff(world: &crate::timed_world::World) -> Handoff {
+    let request = world.request();
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("emit");
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        request.packages,
+        V2ReadLimits::fixture(),
+    )
+    .expect("admit bytes");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("identities");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("equality");
+    Handoff {
+        admitted,
+        identities,
+        equality,
+    }
+}
+
+/// The direct dense reader reads a derived time unit with its source-owned
+/// conversion chain (QSL-4353). Over FR-230-AC-5's `ms`, `1/1000` of the root
+/// `s`, the package route reconstructs the checker's time source, its `Time`,
+/// `s` and `ms` nodes (`ms` naming `s` at factor `1/1000`), and the checker's
+/// clock fields and clock places; the guard over `ms` is read, but checked
+/// guards have no equality, so the FR-230-AC-32 tag covers the time source
+/// and the clock places. A guard over a direct unit is read too, as the
+/// package route's timed guards are.
+#[trace("FR-230-AC-32")]
 #[test]
-fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
-    for (body, direct) in [
-        (crate::timed_world::DENSE.to_owned(), false),
-        (
-            format!("{DIRECT_DENSE}pre Guard using v on M::Call::send {{ self.x >= 1 ms }}\n"),
-            true,
-        ),
-    ] {
-        let world = crate::timed_world::world(
-            &crate::timed_world::document(&["x"], &[("send", &[])]),
-            "",
-            &body,
-        );
+fn package_direct_dense_reader_reads_derived_units_and_timed_guards() {
+    use filament_exact::{Integer, Rational};
+    use fsl_eval::simulation::model::TimedSystem;
+    use fsl_semantics::value::nominal_payload::NominalPayload;
+    let guard = "pre Guard using v on M::Call::send { self.x >= 1 ms }\n";
+    let clock_document = crate::timed_world::document(&["x"], &[("send", &[])]);
+    for (units, derived) in [(crate::timed_world::DENSE, true), (DIRECT_DENSE, false)] {
+        let world = crate::timed_world::world(&clock_document, "", &format!("{units}{guard}"));
         let request = world.request();
-        let emission = fsl_package::emit(
-            &world.package,
-            &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
-        )
-        .expect("emit");
-        let admitted = fsl_package::admit_checked_package(
-            emission.package().bytes(),
-            request.packages,
-            V2ReadLimits::fixture(),
-        )
-        .expect("admit bytes");
-        let identities = fsl_package::identity_rows(
-            &emission,
-            &admitted,
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("identities");
-        let equality = fsl_package::equality_witness(
-            &emission,
-            &admitted,
-            &mut V2ReadLimits::fixture().native_join_budget(),
-        )
-        .expect("equality");
-        let handoff = Handoff {
-            admitted,
-            identities,
-            equality,
-        };
+        let handoff = direct_handoff(&world);
         let bare = bare(&handoff);
         let read =
             PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default());
-        if direct {
-            assert!(read.is_ok(), "the direct guard is read: {:?}", read.err());
-        } else {
-            assert!(matches!(
-                read,
-                Err(fsl_eval::simulation::model::PendingPackageForm::Form {
-                    form: fsl_package::UnreadModelForm::TimedModel,
-                    ..
-                })
-            ));
-        }
         assert!(
             PackageModelInput::of_timed_trace(
                 &bare,
@@ -490,7 +486,151 @@ fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
             .is_ok(),
             "supplied timed traces preserve their wider admitted model boundary"
         );
+        let input = read.expect("the unit and its guard are read");
+        if !derived {
+            continue;
+        }
+        // The package route's clock fields and clock places are the checker's
+        // timed model's; its one guard is present (guards have no equality).
+        let source_system = world.system();
+        let mut bytes_request = request.clone();
+        bytes_request.input = input.input();
+        let bytes_system = ModelSystem::new(bytes_request).expect("bytes system");
+        let source = TimedSystem::new(&source_system, "M").expect("source timed");
+        let bytes = TimedSystem::new(&bytes_system, "test/timed").expect("bytes timed");
+        assert_eq!(source.model().clocks(), bytes.model().clocks());
+        let identities = |timed: &TimedSystem<'_, '_>| {
+            (0..timed.places().len())
+                .map(|place| {
+                    timed
+                        .clock_place_identity(place)
+                        .filter(|identity| !identity.is_empty())
+                        .expect("each clock place has its original canonical identity")
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(source.places().len(), 1);
+        assert_eq!(identities(&source), identities(&bytes));
+        assert_eq!(source.model().guards().len(), 1);
+        assert_eq!(bytes.model().guards().len(), 1);
+        // The reader's time source is the checker's.
+        let package_world = bare.world().expect("the package world");
+        let selections = fsl_package::AnalysisView::model_selections(&bare);
+        let state = fsl_semantics::model::state::StateModel::new(
+            fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
+            package_world.types(),
+            request.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("the package state model");
+        let (_, read_sources) = bare
+            .direct_dense_tables(&state)
+            .expect("the derived unit's dense tables");
+        let original = &world.package.checker_record().time_sources()[0];
+        // The checker's time source; only its model name differs, the source
+        // alias `M` against the package identity the package route names.
+        let read_source = &read_sources[0];
+        assert_eq!(input.input().time_sources[0], read_source.checked_ref());
+        assert_eq!(
+            (original.model.as_str(), read_source.model.as_str()),
+            ("M", "test/timed")
+        );
+        assert_eq!(read_source.model_node, original.model_node);
+        assert_eq!(read_source.source, original.source);
+        assert_eq!(read_source.tick_operation_key, original.tick_operation_key);
+        assert_eq!(
+            read_source.tick_operation_anchor,
+            original.tick_operation_anchor
+        );
+        assert_eq!(
+            (read_source.unit.as_str(), original.unit.as_str()),
+            ("ms", "ms")
+        );
+        assert_eq!(read_source.unit_node, original.unit_node);
+        assert_eq!(read_source.time_dimension, original.time_dimension);
+        let nodes = &read_sources[0].nominal_nodes;
+        // The checker's Time, s and ms nodes, base first; the reader's
+        // payloads also carry their source owner.
+        assert_eq!(nodes.len(), original.nominal_nodes.len());
+        for (read, original) in nodes.iter().zip(&original.nominal_nodes) {
+            assert_eq!(read.key, original.key);
+            assert_eq!(read.form, original.form);
+            assert_eq!(read.origin, original.origin);
+            assert_eq!(read.dependencies, original.dependencies);
+        }
+        let ([time, s, ms], [_, original_s, _]) =
+            (nodes.as_slice(), original.nominal_nodes.as_slice())
+        else {
+            panic!(
+                "the dimension, the root s and the derived ms: {}",
+                nodes.len()
+            );
+        };
+        assert_eq!(time.key, original.time_dimension);
+        assert_eq!(ms.key, original.unit_node);
+        assert_eq!(s.dependencies, [time.key.clone()]);
+        assert_eq!(ms.dependencies, [time.key.clone(), s.key.clone()]);
+        let unit = |node: &fsl_semantics::check::TimeNominalNode| match node.nominal_payload() {
+            Some(NominalPayload::Unit(payload)) => payload.clone(),
+            _ => panic!("{:?} carries its unit payload", node.key),
+        };
+        let (root, checker_root) = (unit(s), unit(original_s));
+        assert_eq!(root.target(), None);
+        assert_eq!(root.target(), checker_root.target());
+        assert_eq!(root.factor(), checker_root.factor());
+        assert_eq!(root.offset(), checker_root.offset());
+        let conversion = unit(ms);
+        assert_eq!(conversion.target(), Some(&s.key));
+        assert_eq!(
+            conversion.factor(),
+            &Rational::new(Integer::from(1_i64), Integer::from(1000_i64)).expect("1/1000")
+        );
+        assert!(conversion.offset().is_zero());
     }
+}
+
+/// An implementation boundary the reader keeps for now: a clock inside a
+/// collection slot is a timed form the direct dense reader does not
+/// reconstruct (`direct_dense_model` returns no model), so it publishes no
+/// partial table and names the timed model root. QSL-4664 tracks lifting it
+/// (FR-230 clock collections, route parity).
+#[test]
+fn package_dense_reader_refuses_a_clock_collection_until_qsl_4664() {
+    use filament_contract_model::{CheckedNodeKind, TimedModelForm};
+    let world = crate::timed_world::world_holding(
+        &crate::timed_world::timers_document(1, &[("send", &[])]),
+        "",
+        DIRECT_DENSE,
+        &serde_json::json!({"ts": {"sequence": []}}),
+    );
+    let request = world.request();
+    let handoff = direct_handoff(&world);
+    let bare = bare(&handoff);
+    let read = PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default());
+    let Err(fsl_eval::simulation::model::PendingPackageForm::Form {
+        form: fsl_package::UnreadModelForm::TimedModel,
+        node,
+    }) = &read
+    else {
+        panic!(
+            "a clock in a collection slot is not read: {:?}",
+            read.as_ref().err()
+        );
+    };
+    assert_eq!(
+        handoff.admitted.node_kind(node),
+        Some(CheckedNodeKind::TimedModel(TimedModelForm::Model)),
+        "the refusal names the timed model root, with no partial table"
+    );
+    assert!(
+        PackageModelInput::of_timed_trace(
+            &bare,
+            request.packages,
+            ModelNormalizationLimits::default()
+        )
+        .is_ok(),
+        "supplied timed traces preserve their wider admitted model boundary"
+    );
 }
 
 /// Real analyze model items select the timed engine on both intake routes.
