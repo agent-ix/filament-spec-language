@@ -1456,9 +1456,9 @@ baseline	fsl-command	field	command::RequirementResults::records
 baseline	fsl-command	field	command::RequirementResults::registry
 baseline	fsl-command	field	command::RunError::cause
 baseline	fsl-command	field	command::RunError::sources
-baseline	fsl-command	field	command::RunExecution::backend
-baseline	fsl-command	field	command::RunExecution::implementations
 baseline	fsl-command	field	command::RunRequest::execution
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+baseline	fsl-command	field	command::RunRequest::execution_cancel
 baseline	fsl-command	field	command::RunRequest::negotiate
 baseline	fsl-command	field	command::RunRequest::path
 baseline	fsl-command	field	command::RunResult::requirements
@@ -1652,6 +1652,8 @@ baseline	fsl-command	function	command::check_fences
 baseline	fsl-command	function	command::check_outcome
 baseline	fsl-command	function	command::execute_package_run
 baseline	fsl-command	function	command::execute_tl_lowering
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+baseline	fsl-command	function	command::execution::preflight_execution
 baseline	fsl-command	function	command::flow::analyze_flow_report
 baseline	fsl-command	function	command::generate::generate
 baseline	fsl-command	function	command::generate::generate_bytes
@@ -1723,6 +1725,10 @@ baseline	fsl-command	method	command::analyze::persisted::AnalyzeReadContext::sel
 baseline	fsl-command	method	command::analyze::persisted::AnalyzeReadContext::validate_fresh
 baseline	fsl-command	method	command::analyze::persisted::AnalyzeValue::document
 baseline	fsl-command	method	command::analyze::persisted::AnalyzeValue::facts
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+baseline	fsl-command	method	command::execution::LinkedExecution::execution
+# QSL-4482 explicit supply replaces the former public implementations field.
+baseline	fsl-command	method	command::execution::RunExecution::supplied	replaces	fsl-command	field	command::RunExecution::implementations
 baseline	fsl-command	method	command::generate::GenerateAdmittedInputs::package_mut
 baseline	fsl-command	method	command::generate::GenerateClaimContext::occurrence
 baseline	fsl-command	method	command::generate::GenerateDispositionDiagnostic::new
@@ -1913,6 +1919,8 @@ baseline	fsl-command	struct	command::analyze::persisted::AnalyzeFacts
 baseline	fsl-command	struct	command::analyze::persisted::AnalyzeReadContext
 baseline	fsl-command	struct	command::analyze::persisted::AnalyzeReadLimits
 baseline	fsl-command	struct	command::analyze::persisted::AnalyzeValue
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+baseline	fsl-command	struct	command::execution::LinkedExecution
 baseline	fsl-command	struct	command::generate::GenerateAdmissionError
 baseline	fsl-command	struct	command::generate::GenerateClaimContext
 baseline	fsl-command	struct	command::generate::GenerateDispositionDiagnostic
@@ -7015,7 +7023,6 @@ baseline	fsl-jit	method	prepared::PreparedJit::return_out_of_range_status_for_te
 baseline	fsl-jit	reexport	CallableEntry
 baseline	fsl-jit	reexport	CallableEntry::call
 baseline	fsl-jit	reexport	CallableEntry::name
-baseline	fsl-jit	reexport	Jit
 baseline	fsl-jit	reexport	Jit::prepare_with_executable_memory_provider_for_test
 baseline	fsl-jit	reexport	PreparedJit
 baseline	fsl-jit	reexport	PreparedJit::call_metered
@@ -7025,7 +7032,6 @@ baseline	fsl-jit	reexport	PreparedJit::recorded_signature_for_test
 baseline	fsl-jit	reexport	PreparedJit::return_out_of_range_status_for_test
 baseline	fsl-jit	reexport	coverage
 baseline	fsl-jit	struct	prepared::CallableEntry
-baseline	fsl-jit	struct	prepared::Jit
 baseline	fsl-jit	struct	prepared::PreparedJit
 baseline	fsl-model-intake	field	inventory::InventoryArtifact::id
 baseline	fsl-model-intake	field	inventory::InventoryArtifact::object
@@ -9082,7 +9088,6 @@ baseline	fsl-replay-base	field	limits::AccountingLimits::0
 baseline	fsl-replay-base	field	limits::CallerLimits::engines
 baseline	fsl-replay-base	field	limits::CallerLimits::explore
 baseline	fsl-replay-base	field	limits::CallerLimits::library
-baseline	fsl-replay-base	field	limits::CallerLimits::prepare
 baseline	fsl-replay-base	field	limits::CallerLimits::render
 baseline	fsl-replay-base	field	limits::CallerLimits::temporal_evidence
 baseline	fsl-replay-base	field	limits::CallerLimits::workers

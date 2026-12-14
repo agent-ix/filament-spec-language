@@ -35,8 +35,9 @@ use fsl_eval::execution::{
     execute, ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SuppliedBackends,
 };
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::diagnostic::{Code, Locus, RefusalRecord};
+use fsl_foundation::diagnostic::{Locus, RefusalRecord};
 use fsl_foundation::source::Source;
+use fsl_foundation::Code;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
