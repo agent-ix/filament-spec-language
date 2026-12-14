@@ -2065,7 +2065,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             }
             Err(BudgetStop::Limit(limit)) => Halt::RetainedBytes(limit.configured_bound()),
             Err(BudgetStop::Cancelled(source)) => Halt::Cancelled(source),
-            Err(BudgetStop::Accounting(_)) => {
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
                 Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))
             }
         };
@@ -2199,7 +2199,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 Err(self.record(Halt::RetainedBytes(limit.configured_bound())))
             }
             Err(BudgetStop::Cancelled(source)) => Err(self.record(Halt::Cancelled(source))),
-            Err(BudgetStop::Accounting(_)) => {
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
                 Err(self.record(Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))))
             }
         }

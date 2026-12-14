@@ -619,7 +619,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         if let Err(stop) = self.budget.charge(setting_for(limit), 1) {
             return Err(Stop::Cause(match stop {
                 BudgetStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-                BudgetStop::Limit(_) | BudgetStop::Accounting(_) => limit_reached(limit, bound),
+                BudgetStop::Limit(_) | BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
+                    limit_reached(limit, bound)
+                }
             }));
         }
         *count += 1;

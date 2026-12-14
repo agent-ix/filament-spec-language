@@ -2709,3 +2709,43 @@ fn row_without_replay_value() -> Row {
         },
     ))
 }
+
+#[cfg(test)]
+mod replay_identity_settlement_tests {
+    use super::{row_refused, ModelCheckSettlementError, ModelTraceRefusal, ReplayRefusal};
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    use fsl_foundation::Setting;
+    use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
+    use ix_trace_rs::trace;
+
+    fn replay(error: EncodingRefusal) -> ReplayRefusal {
+        ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::Identity(error)))
+    }
+
+    /// FR-255-AC-1: a replay identity limit settles `inconclusive` carrying the
+    /// limit, an allocation failure takes the native allocation path, and a
+    /// missing encoding stays an ordinary refused replay.
+    #[test]
+    #[trace("FR-255-AC-1")]
+    fn a_replay_identity_refusal_settles_by_its_kind() {
+        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
+        let row = row_refused(replay(EncodingRefusal::Limit(limit.clone())))
+            .expect("a limit settles a row");
+        assert!(matches!(
+            row.value,
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayRefusedAtLimit { limit: carried, .. })
+                if *carried == limit
+        ));
+        assert!(matches!(
+            row_refused(replay(EncodingRefusal::Allocation { requested: 64 })),
+            Err(ModelCheckSettlementError::NativeConstruction(stop))
+                if stop.allocation_requested == Some(64)
+        ));
+        let row = row_refused(replay(EncodingRefusal::NoEncoding("x".to_owned())))
+            .expect("a missing encoding settles a row");
+        assert!(matches!(
+            row.value,
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
+        ));
+    }
+}

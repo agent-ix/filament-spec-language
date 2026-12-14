@@ -1535,26 +1535,39 @@ fn a_changed_clock_value_is_admitted_by_the_reader_and_refused_by_the_sidecar() 
     let selection = CheckedHandoffSelection::read(&files["selection.json"]).unwrap();
     let refusal = selection.check(&changed).unwrap_err();
     assert_eq!(refusal.axis, SelectionAxis::ClockSequenceAuthority);
-    for file in [
-        "fsl-command/src/checked_handoff.rs",
-        "fsl-command/src/checked_handoff/corpus.rs",
-        "fsl-command/src/checked_handoff/selection.rs",
-        "fsl-command/src/checked_handoff/tree.rs",
-    ] {
-        let text = std::fs::read_to_string(file).unwrap();
-        assert!(!text.contains("CheckedPackageV2::read"), "{file}");
-        assert!(!text.contains("read_checked_package_v2"), "{file}");
-        // The two JSON parses of package bytes: the corpus mutates them, and
-        // the wire-id join reads the node ids; neither admits a package.
+    // Every non-test source file of the handoff module, so a new file is
+    // guarded the day it is added. The parses are those of bytes that are not
+    // an admitted package: the corpus mutates its own bytes, selection and the
+    // inventory join wire node ids and read their own sidecar files.
+    let mut files = vec![std::path::PathBuf::from("fsl-command/src/checked_handoff.rs")];
+    let mut directories = vec![std::path::PathBuf::from("fsl-command/src/checked_handoff")];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                directories.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs")
+                && !path.to_string_lossy().ends_with("_tests.rs")
+            {
+                files.push(path);
+            }
+        }
+    }
+    assert!(files.len() >= 7, "{files:?}");
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("CheckedPackageV2::read"), "{file:?}");
+        assert!(!text.contains("read_checked_package_v2"), "{file:?}");
         let parses = text.matches("serde_json::from_slice").count()
             + text.matches("WireGraph::read_package_bytes(").count();
-        let allowed =
-            usize::from(file.ends_with("corpus.rs")) + usize::from(file.ends_with("selection.rs"));
-        assert_eq!(
-            parses,
-            allowed + usize::from(file.ends_with("selection.rs")),
-            "{file}"
-        );
+        let name = file.file_name().unwrap().to_string_lossy();
+        let allowed = match name.as_ref() {
+            "corpus.rs" => 1,
+            "selection.rs" => 2,
+            "inventory.rs" => 3,
+            _ => 0,
+        };
+        assert_eq!(parses, allowed, "{file:?}");
     }
 }
 

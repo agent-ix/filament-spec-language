@@ -1829,10 +1829,16 @@ pub(super) struct MonitorRequest {
     pub integer_division: Option<serde_json::Value>,
     #[serde(default, deserialize_with = "clocks")]
     pub clocks: fsl_replay::spine::RequestClocks,
-    #[serde(deserialize_with = "deserialize_objects")]
-    pub clauses: Vec<MonitorClauseWire>,
-    #[serde(deserialize_with = "from_object")]
-    pub trace: MonitorTraceWire,
+    /// The temporal clauses; refused beside `protocol`.
+    #[serde(default, deserialize_with = "present_objects")]
+    pub clauses: Option<Vec<MonitorClauseWire>>,
+    /// The trace kind; refused beside `protocol`.
+    #[serde(default, deserialize_with = "from_object_opt")]
+    pub trace: Option<MonitorTraceWire>,
+    /// FR-644 "Protocol obligations": the protocol whose recording the stream
+    /// carries, in place of `clauses` and `trace`.
+    #[serde(default, deserialize_with = "from_object_opt")]
+    pub protocol: Option<MonitorProtocolWire>,
     /// The path of an FR-641 ledger file.
     #[serde(default)]
     pub ledger: Option<String>,
@@ -1847,8 +1853,8 @@ pub(super) struct MonitorRequest {
     #[serde(default, deserialize_with = "present_json_value")]
     pub require_certified: Option<serde_json::Value>,
     /// Snapshot files by key, for records that name a snapshot by key.
-    #[serde(default, deserialize_with = "from_object")]
-    pub observations: std::collections::BTreeMap<String, String>,
+    #[serde(default, deserialize_with = "from_object_opt")]
+    pub observations: Option<std::collections::BTreeMap<String, String>>,
     /// The relative path of a JSON Lines record file (the batch form).
     #[serde(default)]
     pub records: Option<String>,
@@ -2157,4 +2163,29 @@ mod analyze_source_observation_tests {
             assert!(request.validate().is_err());
         }
     }
+}
+
+fn present_objects<'de, D, T>(decoder: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    deserialize_objects(decoder).map(Some)
+}
+
+/// The `protocol` member of a monitor request (FR-644 "Protocol obligations").
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MonitorProtocolWire {
+    /// The selected protocol's name.
+    pub name: String,
+    /// The identity the stream's recording is assessed under, as FR-896's
+    /// `recording` names a supplied recording document.
+    pub recording: fsl_analyze::analyze::document::DocumentSelection,
+    /// FSpec FR-331's `assessed_root`, read as FR-896 reads it.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub assessed_root: Option<serde_json::Value>,
+    /// The selected execution instance (FR-896).
+    #[serde(default)]
+    pub execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
 }

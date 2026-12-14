@@ -40,10 +40,6 @@ pub use vocabulary::{
     ConcreteStep, ProtocolRelationError, ProtocolStateRelation, RefinementPosition,
 };
 
-use fsl_replay_base::model_check::counterexample::{
-    MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
-};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::refinement::failure::{
     CandidateStep, ProtocolTrace, RefinementFailure, StepRejection, StepResult, StepVerdict, Taken,
     Undetermined,
@@ -63,6 +59,10 @@ use crate::refinement::protocol_system::{
     protocol_successors_and_terminal, protocol_transition_key,
 };
 use crate::refinement::vocabulary::ProtocolCandidate;
+use fsl_replay_base::model_check::counterexample::{
+    MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 /// Builds a refinement-step fault.
 fn refinement_step(invariant: &'static str) -> StepVerdict {
@@ -1334,7 +1334,7 @@ fn charge_closure_path(
         Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(
             Undetermined::UndecidedSuccessor,
         ))),
-        Err(BudgetStop::Accounting(_)) => Err(Box::new(refinement_step(
+        Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => Err(Box::new(refinement_step(
             "a-byte-charge-is-no-kernel-charge",
         ))),
     }
@@ -3062,7 +3062,7 @@ mod tests {
         for key in keys {
             assert!(charge_closure_path(Some(&exact), key).is_ok());
         }
-        assert_eq!(exact.consumed(Setting::AnalysisRetainedBytes), total);
+        assert_eq!(exact.consumed(Setting::AnalysisRetainedBytes), Some(total));
 
         let short = retained_budget(total - 1);
         for key in &keys[..2] {
@@ -3079,7 +3079,7 @@ mod tests {
         ));
         assert_eq!(
             short.consumed(Setting::AnalysisRetainedBytes),
-            charges[0] + charges[1]
+            Some(charges[0] + charges[1])
         );
     }
 }

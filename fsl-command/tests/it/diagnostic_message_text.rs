@@ -272,11 +272,7 @@ fn prove_refusal_names_prove() {
         .err()
         .expect("the prove request is refused");
         assert_eq!(error.category().exit_code(), 20, "{error}");
-        assert_eq!(
-            error.value().unwrap()["code"],
-            "invalid-request",
-            "{error}"
-        );
+        assert_eq!(error.value().unwrap()["code"], "invalid-request", "{error}");
         let message = error.to_string();
         assert!(
             message.starts_with(&format!("invalid prove request member {member}: prove ")),
@@ -431,6 +427,35 @@ mod diagnostic_messages_have_no_debug_text {
             let message = diagnostic["message"].as_str().expect("a message");
             assert_eq!(message, expected);
             assert_no_debug_text(message, &[]);
+        }
+    }
+
+    /// The four filament-examples induction refusals (missing `order`, an
+    /// unknown base, a non-integer order and a one-parameter step) name the
+    /// declaration they are in by its kind `induction` and its name `CountUp`,
+    /// never as an `abstraction` declaration.
+    #[test]
+    #[trace("FR-1064-AC-4", "FR-1064-AC-6", "FR-1064-AC-7", "FR-1064-AC-8")]
+    fn induction_refusal_names_the_induction_declaration() {
+        for members in [
+            "base IsZero; step Next;",
+            "base IsOne; step Next; order Rank;",
+            "base IsZero; step Next; order IsZero;",
+            "base IsZero; step IsZero; order Rank;",
+        ] {
+            let diagnostic = first_diagnostic_with(
+                &format!("{INDUCTION_HEAD}induction CountUp of AtLeastZero {{ {members} }}\n"),
+                Vec::new(),
+            );
+            let message = diagnostic["message"].as_str().expect("a message");
+            assert!(
+                message.contains("in the `induction` declaration `CountUp`: "),
+                "the message names the induction declaration: {message}"
+            );
+            assert!(
+                !message.contains("abstraction"),
+                "the message names no abstraction: {message}"
+            );
         }
     }
 

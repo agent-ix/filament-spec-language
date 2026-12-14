@@ -15,10 +15,6 @@ mod dispatch_field_compare;
 mod diagnostic_message_text;
 mod effect_decision;
 mod emit_checked_v2;
-#[path = "../support/mod.rs"]
-pub(crate) mod support;
-#[path = "../../../tests/support/package_inputs_helpers.rs"]
-mod package_inputs_helpers;
 #[cfg(feature = "test-support")]
 mod emit_memory;
 mod export_selection;
@@ -32,10 +28,13 @@ mod missing_selection_schema;
 mod model_systems_admission;
 mod model_unit_request;
 mod monitor_second_snapshot;
+mod native_join_checker_limits;
 mod native_source_projection;
 mod native_workflow_family_cases;
 mod negotiation;
 mod override_members;
+#[path = "../../../tests/support/package_inputs_helpers.rs"]
+mod package_inputs_helpers;
 mod package_run;
 mod prepared_command;
 mod probabilistic_package_locus;
@@ -59,6 +58,8 @@ mod run_text_witness;
 mod runtime_monitor_generation;
 mod selection_text;
 mod short_circuit_integer_division;
+#[path = "../support/mod.rs"]
+pub(crate) mod support;
 mod temporal_clause_run;
 mod temporal_owner_cohort;
 mod wire_schema;

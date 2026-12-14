@@ -2954,7 +2954,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into()
             }
             BudgetStop::Limit(_) => stopped(limit, value),
-            BudgetStop::Accounting(_) => Halt::Refusal(fault("engine-budget-accounting-is-valid")),
+            BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
+                Halt::Refusal(fault("engine-budget-accounting-is-valid"))
+            }
         }
     }
 

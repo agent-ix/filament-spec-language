@@ -576,7 +576,7 @@ mod atom_reading_cache_tests {
                 if limit.setting() == Setting::AnalysisRetainedBytes
         ));
         assert!(readings.is_empty());
-        assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), 0);
+        assert_eq!(budget.consumed(Setting::AnalysisRetainedBytes), Some(0));
     }
 }
 

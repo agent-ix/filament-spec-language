@@ -29,16 +29,6 @@ impl AccountingContext {
         }
     }
 
-    /// Bind the digests of the operation's retained snapshot and universe
-    /// bytes, which a composition request's `documents` must match (FSpec
-    /// FR-492 admission step 8).
-    #[must_use]
-    #[implements("FSpec-FR-492-AC-24")]
-    pub fn with_documents(mut self, documents: super::ag1::RetainedDocuments) -> Self {
-        self.documents = Some(documents);
-        self
-    }
-
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn poll(&self) -> Result<(), RequestRefusal> {
         if self.cancel.poll() {

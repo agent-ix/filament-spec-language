@@ -1936,7 +1936,7 @@ impl<'a> Run<'_, 'a> {
             Err(BudgetStop::Cancelled(source)) => {
                 Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
             }
-            Err(BudgetStop::Accounting(_)) => {
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
                 Ending::Stopped(IncompleteCause::ResourceExhausted, None, None)
             }
         };

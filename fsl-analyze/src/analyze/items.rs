@@ -2485,6 +2485,7 @@ pub(crate) fn model_settlement_refusal(
 
 /// Keep product construction refusals distinct from request-owned retention denial.
 #[implements("FR-262-AC-14", "FSpec-FR-331-AC-87")]
+#[implements("FR-255-AC-1")]
 pub(super) fn product_settlement_refusal(
     original: fsl_replay::ProductClosureRefusal,
 ) -> Result<Refusal, AnalyzeRefusal> {
@@ -2493,6 +2494,9 @@ pub(super) fn product_settlement_refusal(
     }
     if let fsl_replay::ProductClosureRefusal::OutputAdmission { rejection, failure } = original {
         return Err(AnalyzeRefusal::CertificateRetention { rejection, failure });
+    }
+    if let fsl_replay::ProductClosureRefusal::Identity(error) = original {
+        return Ok(Refusal::Identity(error));
     }
     if original.allocation_requested().is_some() {
         return Ok(Refusal::NativeProduct(original));

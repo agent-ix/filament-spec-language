@@ -40,6 +40,7 @@
 mod corpus;
 mod inventory;
 mod selection;
+mod source_check;
 mod source_file;
 mod tree;
 
@@ -154,6 +155,11 @@ pub enum ErrorCode {
     Read,
     /// A handoff directory's `selection.json` is not a sidecar of this format.
     Sidecar,
+    /// A copied source file's digest differs from its `selection.json` row.
+    SourceDigestDiffers,
+    /// The admitted package locates its nodes in other sources than the
+    /// ones the sidecar names.
+    SourceIdentityDiffers,
 }
 
 /// Why no directory was written.
@@ -259,6 +265,17 @@ pub enum Error {
     /// The handoff directory's `selection.json` does not parse.
     #[error("{0}")]
     Sidecar(#[from] SelectionReadError),
+    /// A copied unit or library file does not have the digest its row records
+    /// (FR-665-AC-7).
+    #[error("{path} does not have the digest selection.json records")]
+    SourceDigestDiffers {
+        /// The file, relative to the handoff directory.
+        path: String,
+    },
+    /// The admitted package locates its occurrences in other sources than the
+    /// ones the sidecar names (FR-665-AC-7).
+    #[error("checked-package.json locates its occurrences in sources other than the listed ones")]
+    SourceIdentityDiffers,
 }
 
 impl Error {
@@ -273,6 +290,7 @@ impl Error {
 
 impl Error {
     /// The stable code of this error.
+    #[implements("FR-665-AC-7")]
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::Exists { .. } => ErrorCode::Exists,
@@ -291,10 +309,13 @@ impl Error {
             Self::NativeJoinExhausted(_) => ErrorCode::NativeJoinExhausted,
             Self::Read { .. } => ErrorCode::Read,
             Self::Sidecar(_) => ErrorCode::Sidecar,
+            Self::SourceDigestDiffers { .. } => ErrorCode::SourceDigestDiffers,
+            Self::SourceIdentityDiffers => ErrorCode::SourceIdentityDiffers,
         }
     }
 
     /// The wire-safe name used by `filament-outcome/1` inspect refusals.
+    #[implements("FR-665-AC-7")]
     pub fn code_name(&self) -> &'static str {
         match self.code() {
             ErrorCode::Exists => "handoff-exists",
@@ -311,6 +332,8 @@ impl Error {
             ErrorCode::NativeJoinExhausted => "handoff-native-join-exhausted",
             ErrorCode::Read => "handoff-read",
             ErrorCode::Sidecar => "handoff-sidecar",
+            ErrorCode::SourceDigestDiffers => "handoff-source-digest-differs",
+            ErrorCode::SourceIdentityDiffers => "handoff-source-identity-differs",
         }
     }
 }
@@ -651,7 +674,7 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
 /// value retains the admitted package and the checked in-process package for
 /// callers that need them.
 #[ix_trace_rs::implements("NFR-141-AC-10")]
-#[implements("FR-665-AC-2", "FR-665-AC-6")]
+#[implements("FR-665-AC-2", "FR-665-AC-6", "FR-665-AC-7")]
 pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let parser = fsl_cst::ParserContext::new();
     let _ = std::fs::read_dir(directory).map_err(|source| Error::Read {
@@ -661,15 +684,17 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let package_ceiling = usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX);
     let selection =
         CheckedHandoffSelection::read(&tree::read(directory, "selection.json", package_ceiling)?)?;
-    let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let inputs = selection
         .inputs(|file| tree::read(directory, file, fsl_foundation::source::MAX_SOURCE_BYTES))?;
+    let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let compiled = package_inputs::compile_inputs(&parser, inputs)?;
     let evidence = read_evidence(&compiled)?;
     let admitted = read_catalog_bound(&bytes, &evidence)?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
+    let expected = read_catalog_bound(compiled.emitted.package().bytes(), &evidence)?;
+    source_check::check_sources(&admitted, &expected)?;
     Ok(admitted)
 }
 
