@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use super::obligation_order::{Occurrence, PublicationKey, Subject};
 use super::recording_input::{
+    Requirement,
     Body, Input as CheckedPackage, Ordering, Protocol as CheckedProtocol,
 };
 use super::recording_request::{
@@ -20,7 +21,7 @@ use filament_checked::model::protocol::{
     CheckedControl, CheckedJoinPolicy, CheckedOutstanding, EdgeKind, ProtocolNodeId,
 };
 use filament_eval::FamilyOutcome;
-use filament_exact::{FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{Cancel, FieldValue, Integer, Meter, Outcome, ScalarLimits, Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::protocol::ChannelDelivery;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
@@ -41,8 +42,12 @@ use causal_prefix::{causal_prefix_order_admitted, causal_storage, recording_pref
 use causal_prefix::{charge_comparison, compared_units, key_units, observation_units};
 use causal_prefix::{offered_units, pair_units, value_bytes};
 mod inputs;
-use inputs::RecordingCharges;
-pub use inputs::{NativeSubject, RecordingSelection};
+use inputs::{RecordingCharges, RequirementEnv};
+pub use inputs::{
+    unbounded_accounting, NativeSubject, RecordingSelection, RequirementMonitor, RequirementRoute,
+    RequirementRun,
+    RequirementVerdict,
+};
 mod lifecycle;
 pub use lifecycle::AdmittedRecording;
 pub use lifecycle::RecordingNativeFacts;
@@ -1375,13 +1380,7 @@ pub fn assess_recording(
     bytes: &[u8],
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    monitor_requirement: RequirementMonitor,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     assess_recording_with_population(
         package,
@@ -1410,16 +1409,11 @@ pub fn assess_recording_incrementally(
     bytes: &[u8],
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    monitor_requirement: RequirementMonitor,
 ) -> Result<Vec<RecordingAssessment>, PrefixRefusal> {
     let source = CheckedPackage::Source(package);
     let tables = join_tables_of(&source, None, bytes)?;
+    let cancel = Cancel::new();
     let compensation_limits = RecordingCompensationLimits::default();
     assess_prefixes(bytes, |prefix, original_indices, original_count| {
         assess_with_input(
@@ -1433,6 +1427,8 @@ pub fn assess_recording_incrementally(
                 compensation_limits: &compensation_limits,
                 execution_instance: selected_execution_instance,
                 workflow_bindings: selected_workflow_bindings,
+                cancel: &cancel,
+                accounting: unbounded_accounting(),
             },
             tables.as_ref(),
             Some((original_indices, original_count)),
@@ -1754,14 +1750,9 @@ pub fn assess_recording_with_population(
     population: Option<&[ActivatedRolePopulation]>,
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    monitor_requirement: RequirementMonitor,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
+    let cancel = Cancel::new();
     let compensation_limits = RecordingCompensationLimits::default();
     assess_with_input(
         &CheckedPackage::Source(package),
@@ -1774,6 +1765,8 @@ pub fn assess_recording_with_population(
             compensation_limits: &compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
+            cancel: &cancel,
+            accounting: unbounded_accounting(),
         },
         None,
         None,
@@ -2465,8 +2458,15 @@ fn assess_admitted_input<'tables>(
         population,
         capacities,
         compensation_limits,
+        cancel,
+        accounting,
         ..
     } = selection;
+    let requirement = RequirementEnv {
+        monitor: monitor_requirement,
+        cancel,
+        accounting,
+    };
     document.join_tables = match join_tables {
         Some(tables) => Cow::Borrowed(tables),
         None => Cow::Owned(predicate_join_tables(package, protocol)?),
@@ -2561,7 +2561,7 @@ fn assess_admitted_input<'tables>(
     check_recording_compensation_limits(protocol, &document, compensation_limits)?;
 
     let (mut obligations, finish_absence) = assess_obligations(
-        monitor_requirement,
+        requirement,
         package,
         protocol,
         &document,
@@ -3922,13 +3922,7 @@ pub fn edge_publication_key(
 #[implements("FR-991-AC-4")]
 #[implements("FR-895-AC-52", "FR-895-AC-58")]
 fn assess_obligations(
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    requirement: RequirementEnv<'_>,
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
@@ -3948,7 +3942,7 @@ fn assess_obligations(
     await_window_obligations(protocol, document, &mut obligations, charge)?;
     compensation_registration_obligations(protocol, document, &mut obligations)?;
     requirement_obligations(
-        monitor_requirement,
+        requirement,
         package,
         protocol,
         document,
@@ -5050,53 +5044,14 @@ fn compensation_registration_obligations(
 #[ix_trace_rs::string_edge]
 #[implements("FR-895-AC-8")]
 fn requirement_obligations(
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    requirement_env: RequirementEnv<'_>,
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
     obligations: &mut Vec<RecordingObligation>,
 ) -> Result<(), RecordingRefusal> {
     for (requirement_index, requirement) in protocol.requirements.iter().enumerate() {
-        let source = match package {
-            CheckedPackage::Source(source) => Some(*source),
-            CheckedPackage::Package(_) | CheckedPackage::PackageBorrowed(_) => None,
-        };
-        let temporal = source.and_then(|package| {
-            package
-                .checked()
-                .temporal_clauses()
-                .get(requirement.temporal())
-        });
-        let result = temporal.and_then(|clause| {
-            let subject = clause.clause().over().1.clone();
-            let package = source?;
-            let types = package.checked().scope().types();
-            let samples = causal_topological_order(protocol, document)
-                .into_iter()
-                .filter_map(|position| {
-                    document.observations[position]
-                        .record
-                        .as_ref()
-                        .and_then(|record| recording_value(record, &subject, types))
-                })
-                .collect::<Vec<_>>();
-            if samples.is_empty() {
-                return None;
-            }
-            monitor_requirement(
-                package,
-                clause.clause().name(),
-                subject,
-                &samples,
-                document.closure.state == "closed",
-            )
-        });
+        let result = requirement_verdict(requirement_env, package, requirement, protocol, document)?;
         let (verdict, cause) = match result {
             Some(result) => result,
             _ if document.closure.state == "closed" => {
@@ -5124,6 +5079,102 @@ fn requirement_obligations(
         });
     }
     Ok(())
+}
+
+/// The verdict of one requirement clause over the recording's records, read
+/// through the route the package gives: the source package's checked clause, or
+/// the admitted package's own.
+fn requirement_verdict(
+    env: RequirementEnv<'_>,
+    package: &CheckedPackage,
+    requirement: &Requirement<'_>,
+    protocol: &CheckedProtocol,
+    document: &RecordingDocument,
+) -> Result<RequirementVerdict, RecordingRefusal> {
+    let closed = document.closure.state == "closed";
+    let ordered = causal_topological_order(protocol, document);
+    let (route, subject, name) = match (package, requirement) {
+        (CheckedPackage::Source(source), Requirement::Source(requirement)) => {
+            let Some(clause) = source
+                .checked()
+                .temporal_clauses()
+                .get(requirement.temporal())
+            else {
+                return Ok(None);
+            };
+            let subject = clause.clause().over().1.clone();
+            let types = source.checked().scope().types();
+            let samples: Vec<Value> = ordered
+                .iter()
+                .filter_map(|position| {
+                    document.observations[*position]
+                        .record
+                        .as_ref()
+                        .and_then(|record| recording_value(record, &subject, types))
+                })
+                .collect();
+            if samples.is_empty() {
+                return Ok(None);
+            }
+            (
+                RequirementRoute::Source {
+                    package: source,
+                    samples,
+                },
+                subject,
+                clause.clause().name(),
+            )
+        }
+        (
+            CheckedPackage::Package(_) | CheckedPackage::PackageBorrowed(_),
+            Requirement::Package {
+                clause, occurrence, ..
+            },
+        ) => {
+            let input = match package {
+                CheckedPackage::Package(input) => input.as_ref(),
+                CheckedPackage::PackageBorrowed(input) => *input,
+                CheckedPackage::Source(_) => return Ok(None),
+            };
+            let Some(owner) = input.package_owner() else {
+                return Ok(None);
+            };
+            let subject = clause.over().1.clone();
+            let records: Vec<String> = ordered
+                .iter()
+                .filter_map(|position| {
+                    let record = document.observations[*position].record.as_ref()?;
+                    recording_value(record, &subject, input.types)?;
+                    Some(record.to_string())
+                })
+                .collect();
+            if records.is_empty() {
+                return Ok(None);
+            }
+            (
+                RequirementRoute::Package {
+                    owner,
+                    clause,
+                    key: occurrence.node(),
+                    records,
+                    budget: input
+                        .reference_budget()
+                        .map(|(budget, _)| std::sync::Arc::clone(budget)),
+                },
+                subject,
+                clause.name(),
+            )
+        }
+        _ => return Ok(None),
+    };
+    (env.monitor)(RequirementRun {
+        route,
+        name,
+        subject,
+        closed,
+        cancel: env.cancel,
+        accounting: env.accounting,
+    })
 }
 
 #[ix_trace_rs::string_edge]
@@ -6430,13 +6481,8 @@ pub fn recording_assessment_package(
     selected_execution_instance: Option<&WorkflowInstanceKey>,
     selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
     compensation_limits: &RecordingCompensationLimits,
-    monitor_requirement: fn(
-        &fsl_package::CheckedPackage,
-        &str,
-        ValueType,
-        &[Value],
-        bool,
-    ) -> Option<(RecordingVerdict, Option<RecordingCause>)>,
+    cancel: &Cancel,
+    monitor_requirement: RequirementMonitor,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
     if input.reference_budget().is_none() {
         return Err(RecordingRefusal::unavailable(
@@ -6454,6 +6500,8 @@ pub fn recording_assessment_package(
             compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
+            cancel,
+            accounting: unbounded_accounting(),
         },
     )
 }

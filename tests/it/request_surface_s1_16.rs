@@ -5089,6 +5089,7 @@ fn package_window_adapter_controls(
             trace: &trace,
             authenticated: Some(package),
             native_join_budget: Some(std::sync::Arc::clone(&native_join_budget)),
+            cancel: &filament_exact::Cancel::new(),
             accounting,
         })
     };
@@ -5119,6 +5120,7 @@ fn package_window_adapter_controls(
         trace: &trace,
         authenticated: Some(package),
         native_join_budget: None,
+        cancel: &filament_exact::Cancel::new(),
         accounting,
     })
     .expect("the legacy no-ledger entry keeps its supported native result");

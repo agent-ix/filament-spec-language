@@ -454,6 +454,8 @@ fn recording_result(
             compensation_limits: &compensation_limits,
             execution_instance: selected_execution_instance,
             workflow_bindings: selected_workflow_bindings,
+            cancel,
+            accounting: super::recording::unbounded_accounting(),
         };
         let assessment = match super::recording::assess_selected_recording(
             package,
@@ -743,6 +745,8 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         compensation_limits: limits,
         execution_instance: execution,
         workflow_bindings: bindings,
+        cancel,
+        accounting: super::recording::unbounded_accounting(),
     };
     let native = NativeSubject {
         system,
@@ -3331,6 +3335,8 @@ fn replay_counterexample_in(
                         compensation_limits: &compensation_limits,
                         execution_instance: selected_execution_instance,
                         workflow_bindings: selected_workflow_bindings,
+                        cancel,
+                        accounting: super::recording::unbounded_accounting(),
                     },
                     deciding_node,
                     cancel,
