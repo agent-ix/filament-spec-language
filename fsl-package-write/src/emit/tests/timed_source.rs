@@ -45,7 +45,7 @@ pub(super) fn package_units_document() -> Vec<u8> {
 }
 
 fn admitted_timed_root_fixture() -> (
-    filament_contract_model::CheckedPackageV2,
+    std::sync::Arc<filament_contract_model::CheckedPackageV2>,
     Vec<TimedModelNodes>,
     CheckedPackageEvidence,
 ) {
