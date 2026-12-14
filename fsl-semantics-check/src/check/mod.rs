@@ -1826,6 +1826,22 @@ fn verification_plan_claim_exists(
     }
 }
 
+/// Where a refusal of the `verify` plan `name` is located: a spaced site key
+/// that names no declared span, so the location itself resolves to no region,
+/// but names the plan whose unit owns the spans its causes carry.
+pub(crate) fn verification_plan_location(name: &str) -> Location {
+    Location::root(Origin::TypeDeclaration {
+        name: format!("verify {name}"),
+    })
+}
+
+/// The plan name of a [`verification_plan_location`] site key; `None` for
+/// any other origin name.
+pub(crate) fn verification_plan_site_declaration(site: &str) -> Option<&str> {
+    site.strip_prefix("verify ")
+        .filter(|name| !name.is_empty() && !name.contains(' '))
+}
+
 #[ix_trace_rs::string_edge]
 fn verification_plan_refusal(
     package: &PackageDeclarations,

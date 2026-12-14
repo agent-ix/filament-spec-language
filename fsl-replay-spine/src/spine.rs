@@ -1347,7 +1347,16 @@ mod tests {
         .expect_err("the claim names nothing");
         assert_eq!(refusal.code(), Code::MissingDeclaration, "{refusal:?}");
         let region = refusal.region().expect("the refusal is located");
-        assert_eq!((region.start(), region.end()), (89, 95), "{refusal:?}");
+        let start = usize::try_from(region.start()).unwrap();
+        let end = usize::try_from(region.end()).unwrap();
+        assert_eq!(
+            (start, &unit[start..end]),
+            (
+                unit.find("claim sample").unwrap() + "claim ".len(),
+                "sample"
+            ),
+            "{refusal:?}"
+        );
     }
 
     /// FR-027-AC-8 (TC-435 step 6): an emission that would omit part of the
