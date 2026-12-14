@@ -20,6 +20,7 @@ use ix_trace_rs::trace;
 use crate::timed_world::{document, world, DENSE};
 
 mod false_claim;
+mod replay_admission;
 
 /// The native inputs of this fixture's single authored schedulability claim.
 fn replay_inputs(
@@ -644,15 +645,21 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         closure_stutters: Vec::new(),
     };
     let (subject, claim) = replay_inputs(&world);
+    let replay_cancel = filament_exact::Cancel::new();
+    let mut replay_accounting = filament_exact::Meter::new(world.request().meter).with_cancel(replay_cancel.clone());
+    let mut replay_resources = fsl_replay::TaskReplayResources {
+        accounting: &mut replay_accounting,
+        identity: world.system().identity_limits(),
+        cancel: &replay_cancel,
+    };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
-    fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &typed_counterexample)
+    fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &typed_counterexample, &mut replay_resources)
         .expect("the typed task trace independently replays");
     let settlement = fsl_replay::replay_task_product_counterexample(
         &subject,
         &claim,
         max_clocks,
-        &typed_counterexample,
-    )
+        &typed_counterexample, &mut replay_resources)
     .expect("the native claim's positive-time miss lasso settles");
     let fsl_replay::ModelTraceSettlement::Reproduced {
         value: fsl_replay::ModelTraceValue::Truth(false),
@@ -678,7 +685,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         closure.prefix[0].post_state =
             fsl_eval::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());
         assert!(
-            fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure).is_err(),
+            fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure, &mut replay_resources).is_err(),
             "the control: the wrong key alone refuses"
         );
         closure.closure_stutters = vec![fsl_replay::ClosureStutter {
@@ -686,7 +693,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
             post_state: closure.prefix[0].post_state.clone(),
             delay: None,
         }];
-        match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure) {
+        match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure, &mut replay_resources) {
             Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
                 assert_eq!(pointer, format!("{}/transition/type", site.pointer()));
             }
@@ -726,7 +733,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &model_alphabet) {
+    match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &model_alphabet, &mut replay_resources) {
         Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
             assert_eq!(pointer, "/prefix/0/transition/type");
         }
@@ -1387,12 +1394,18 @@ fn refusal_pointer(
     counterexample: &TemporalCounterexample<TaskProductTransition>,
 ) -> (String, String, String) {
     let (subject, claim) = replay_inputs(world);
+    let replay_cancel = filament_exact::Cancel::new();
+    let mut replay_accounting = filament_exact::Meter::new(world.request().meter).with_cancel(replay_cancel.clone());
+    let mut replay_resources = fsl_replay::TaskReplayResources {
+        accounting: &mut replay_accounting,
+        identity: world.system().identity_limits(),
+        cancel: &replay_cancel,
+    };
     match fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        counterexample,
-    ) {
+        counterexample, &mut replay_resources) {
         Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
             pointer,
             supplied,
@@ -1492,12 +1505,18 @@ fn tampered_task_steps_refuse_at_their_member() {
         .iter()
         .all(|step| step.transition != TaskProductTransition::TerminalStutter));
     let (subject, claim) = replay_inputs(&world);
+    let replay_cancel = filament_exact::Cancel::new();
+    let mut replay_accounting = filament_exact::Meter::new(world.request().meter).with_cancel(replay_cancel.clone());
+    let mut replay_resources = fsl_replay::TaskReplayResources {
+        accounting: &mut replay_accounting,
+        identity: world.system().identity_limits(),
+        cancel: &replay_cancel,
+    };
     fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        &original,
-    )
+        &original, &mut replay_resources)
     .expect("the untampered counterexample replays");
 
     let miss = original
