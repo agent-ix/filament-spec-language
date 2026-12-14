@@ -4236,6 +4236,7 @@ pub(crate) fn prepare(
 }
 
 /// A timed predicate's spans are relative to the declaration's own unit.
+#[implements("FR-230-AC-2", "FR-900-AC-8")]
 #[implements("FR-230-AC-61", "FR-230-AC-75")]
 fn declaration_refusal(form: &TimedDeclaration, cause: CheckCause) -> SemanticCheckRefusal {
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -4258,6 +4259,7 @@ fn timed_declaration_name(declaration: &TimedDeclaration) -> &str {
 }
 
 /// Select a timed declaration's source from the models named by its reads.
+#[implements("FR-230-AC-2", "FR-900-AC-8")]
 #[implements("FR-230-AC-75")]
 fn timed_declaration_owner(
     declaration: &TimedDeclaration,
@@ -4497,6 +4499,7 @@ fn note_parameter_ranges(
 
 #[implements("FR-480-AC-22")]
 #[implements("FR-254-AC-19")]
+#[implements("FR-230-AC-2", "FR-900-AC-8")]
 #[implements("FR-230-AC-61", "FR-230-AC-75")]
 #[implements("FR-230-AC-73")]
 fn prepare_models(
