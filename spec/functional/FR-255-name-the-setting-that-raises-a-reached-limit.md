@@ -111,6 +111,8 @@ engine limits and the typed inspection operation's limit have their own table
 
 | Setting | Stage | Limit kind | Library field | Default |
 | --- | --- | --- | --- | --- |
+| `extraction.source_bytes` | S0 | input bytes | `fsl_source::SourceReadLimits.source_bytes` through `CheckLimits.extraction`; a library caller can change it, while `check --markdown` uses the default and exposes no override | 1048576 bytes |
+| `extraction.lines` | S0 | line count | `fsl_source::SourceReadLimits.lines` through `CheckLimits.extraction`; a library caller can change it, while `check --markdown` uses the default and exposes no override | 4096 lines |
 | `s1.input_bytes` | S1 | input bytes | `fsl_cst::SyntaxLimits` source bytes | 1048576 bytes |
 | `s1.tokens` | S1 | token count | `fsl_cst::SyntaxLimits` tokens | 100000 tokens |
 | `s1.nodes` | S1 | node count | `fsl_cst::SyntaxLimits` nodes | 50000 nodes |
