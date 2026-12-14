@@ -85,22 +85,29 @@ pub(super) fn zero_pair(
         .iter()
         .copied()
         .collect::<std::collections::BTreeSet<_>>();
-    let internal = component
-        .iter()
-        .map(|state| {
-            graph.choices[*state]
-                .iter()
-                .enumerate()
-                .filter(|(_, action)| {
-                    action
-                        .edges
-                        .iter()
-                        .all(|edge| members.contains(&edge.to.index()))
-                })
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    let mut internal = Vec::with_capacity(component.len());
+    let mut retained = evidence_bytes;
+    for state in component {
+        charge_refinement_work(meter, control.cancel)?;
+        let mut staying = Vec::new();
+        for (index, action) in graph.choices[*state].iter().enumerate() {
+            let mut closed = true;
+            for edge in &action.edges {
+                charge_refinement_work(meter, control.cancel)?;
+                closed &= members.contains(&edge.to.index());
+            }
+            if closed {
+                retained = retained
+                    .checked_add(std::mem::size_of::<usize>() as u64)
+                    .ok_or(UnboundedError::MaxWorkingBytes)?;
+                if retained > control.limits.document.storage_bytes {
+                    return Err(UnboundedError::MaxWorkingBytes);
+                }
+                staying.push(index);
+            }
+        }
+        internal.push(staying);
+    }
     let mut positive = false;
     for (local, state) in component.iter().enumerate() {
         for action in &internal[local] {
