@@ -48,8 +48,10 @@ use super::{AnalyzeItem, EngineReport, Refusal};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::ZoneCertificateScope;
 
+mod readmission_output;
 #[cfg(test)]
 mod readmission_tests;
+pub(super) use readmission_output::readmission_diagnostic;
 
 /// What the symbolic pass and the checker made of a closed task-product search.
 #[derive(Debug)]
@@ -247,6 +249,8 @@ fn shared_stop_bytes() -> usize {
 /// The bounded task-product result retained for FR-621 settlement.
 #[derive(Debug)]
 pub struct TaskProductReport {
+    pub(crate) readmission_entered: bool,
+    pub(crate) readmission_stop: Option<Box<filament_exact::Incomplete>>,
     /// The symbolic proof attempt, made if the concrete search did not refute
     /// and was not cancelled.
     pub proof: Option<TaskProof>,
@@ -430,16 +434,18 @@ pub(super) fn item<'a>(
                     identity: product.source().system().identity_limits(),
                     cancel,
                 };
-                let reproduced = match readmit_task_counterexample(
-                    &product,
-                    &replay_subject,
-                    &claim,
-                    candidate,
-                    &mut replay_resources,
-                ) {
-                    Ok(reproduced) => reproduced,
-                    Err(refusal) => return EngineReport::Refused(refusal),
-                };
+                let readmission_entered = candidate.is_some();
+                let (reproduced, readmission_stop) =
+                    match readmission_result(readmit_task_counterexample(
+                        &product,
+                        &replay_subject,
+                        &claim,
+                        candidate,
+                        &mut replay_resources,
+                    )) {
+                        Ok(result) => result,
+                        Err(refusal) => return EngineReport::Refused(refusal),
+                    };
                 let task_search = match &outcome {
                     crate::zone_check::TaskProductSearchOutcome::Stopped {
                         cause: crate::zone_check::TaskProductSearchStop::WorkLimit(work),
@@ -519,6 +525,8 @@ pub(super) fn item<'a>(
                 }
                 EngineReport::TaskProduct(
                     Box::new(TaskProductReport {
+                        readmission_entered,
+                        readmission_stop,
                         outcome,
                         counterexample,
                         task_search,
@@ -689,6 +697,22 @@ const BROKEN: filament_semantic_value::catalog::CatalogCode =
     );
 
 const DEFAULT_MAX_WORK: u64 = 100_000;
+
+/// The denial's native payload moves to the held item; it is never replayed.
+fn readmission_result<T>(
+    result: Result<Option<T>, Refusal>,
+) -> Result<(Option<T>, Option<Box<filament_exact::Incomplete>>), Refusal> {
+    match result {
+        Ok(value) => Ok((value, None)),
+        Err(Refusal::TaskReplay(error)) => match *error {
+            fsl_replay::outcome::TaskProductTraceReplayRefusal::Resources(
+                fsl_replay::TaskReplayResourceRefusal::Accounting(stop),
+            ) => Ok((None, Some(stop))),
+            other => Err(Refusal::TaskReplay(Box::new(other))),
+        },
+        Err(other) => Err(other),
+    }
+}
 
 /// The FSpec FR-331 `task_search` frontier evidence of a stopped search,
 /// without its `identity`, which the result writer adds from the item's

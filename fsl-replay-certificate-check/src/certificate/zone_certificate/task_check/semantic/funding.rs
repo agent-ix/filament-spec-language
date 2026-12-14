@@ -230,7 +230,7 @@ pub(super) fn compare_bytes(
     Ok(left.len().cmp(&right.len()))
 }
 
-fn same_transition(
+pub(super) fn same_transition(
     funding: &dyn Funding,
     left: &filament_semantic_value::model_transition::ModelTransition,
     right: &filament_semantic_value::model_transition::ModelTransition,

@@ -44,7 +44,19 @@ pub(super) fn task_product(
     report: Box<TaskProductReport>,
     proof_value: Option<TerminalValue>,
 ) -> AnalyzeRecord {
-    let settlement = if report.counterexample.is_some() {
+    let settlement = if let Some(stop) = &report.readmission_stop {
+        TerminalRecord::incomplete(
+            index,
+            backend.clone(),
+            IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: stop.limit_kind,
+                },
+                value: stop.limit,
+                required: None,
+            },
+        )
+    } else if report.counterexample.is_some() {
         TerminalRecord::of_model_settlement(
             index,
             backend.clone(),

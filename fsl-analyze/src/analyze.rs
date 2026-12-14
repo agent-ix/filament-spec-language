@@ -1869,6 +1869,8 @@ impl std::fmt::Debug for DocumentGraphs {
 /// What an item's engine reported beside its terminal record (FR-621).
 #[derive(Debug)]
 pub struct ItemDetail {
+    readmission_entered: bool,
+    readmission_stop: Option<Box<filament_exact::Incomplete>>,
     /// The actual refinement replay, retained independently of the verdict label.
     pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
     /// The item's request index.
@@ -1939,6 +1941,14 @@ impl ItemDetail {
         let model = record.model_check.as_deref();
         let protocol = record.protocol_check.as_deref();
         Self {
+            readmission_entered: record
+                .task_product
+                .as_ref()
+                .is_some_and(|report| report.readmission_entered),
+            readmission_stop: record
+                .task_product
+                .as_mut()
+                .and_then(|report| report.readmission_stop.take()),
             refinement_replay: record.refinement_replay.take(),
             request_index: record.request_index,
             accounting: (*record.accounting).clone(),
@@ -2812,6 +2822,7 @@ impl AnalyzeOutcome {
             conformance,
             &self.shared_recording_outputs,
             &self.item_diagnostics,
+            self.details.iter(),
             &mut output_admission,
         )
         .map(|document| {
@@ -2876,12 +2887,13 @@ pub fn analyze_document_routed(
         std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
+        [].iter(),
         output_admission,
     )
 }
 
 #[implements("FR-621-AC-42")]
-fn analyze_document_routed_with_conformance(
+fn analyze_document_routed_with_conformance<'a>(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
@@ -2894,6 +2906,7 @@ fn analyze_document_routed_with_conformance(
         fsl_replay::outcome::SharedRecordingOutput,
     >,
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
+    details: impl Clone + Iterator<Item = &'a ItemDetail>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     // A loop, not an iterator chain: each adapter adds a frame holding a whole
@@ -2910,7 +2923,17 @@ fn analyze_document_routed_with_conformance(
             (None, Some(output)) => item.with_protocol_conformance(output),
             (None, None) => item,
         };
-        let diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
+        let mut diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
+        if let Some(stop) = details
+            .clone()
+            .find(|detail| detail.request_index == index)
+            .and_then(|detail| detail.readmission_stop.as_deref())
+        {
+            diagnostics.push(task_product_item::readmission_diagnostic(
+                stop,
+                output_admission,
+            )?);
+        }
         items.push(item.with_outcome_diagnostics(diagnostics));
     }
     // FR-286: a cancelled request names no stage.
@@ -2927,6 +2950,9 @@ fn analyze_document_routed_with_conformance(
                 record,
                 counterexamples,
                 routes.get(&record.request_index()).copied(),
+                details.clone().any(|detail| {
+                    detail.request_index == record.request_index() && detail.readmission_entered
+                }),
             )
         })
         .max_by_key(|stage| stage_rank(*stage))
@@ -2955,7 +2981,11 @@ fn item_stage(
     record: &TerminalRecord,
     counterexamples: &[ItemCounterexample],
     route: Option<ItemRoute>,
+    readmission_entered: bool,
 ) -> OutcomeStage {
+    if readmission_entered {
+        return OutcomeStage::S8;
+    }
     // Replayed counterexamples reach S8; state graphs, schedule misses and
     // acting-instance projection decisions are direct typed witnesses at S7.
     if let Some(found) = counterexamples
@@ -7349,7 +7379,6 @@ mod host_allocation_tests {
             assert_eq!(bounds.temporal_item().limits.identity.input_bytes, bound);
         }
     }
-
 }
 
 #[cfg(test)]

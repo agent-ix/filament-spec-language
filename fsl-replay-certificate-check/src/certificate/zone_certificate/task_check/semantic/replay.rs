@@ -6,6 +6,7 @@
 //! It never invokes certificate admission to reject a replayable bounded path.
 
 use ix_trace_rs::implements;
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -69,6 +70,8 @@ struct Frame {
     next: Vec<u64>,
     used_slots: Vec<(usize, u64, u64)>,
     live: Vec<TaskProductJob>,
+    release_keys: Vec<OnceCell<String>>,
+    discrete_key: OnceCell<String>,
     processor: Option<usize>,
     changes: Vec<(usize, ModelTransition)>,
     high: bool,
@@ -77,8 +80,26 @@ struct Frame {
 
 struct Candidate {
     source: ModelTransition,
-    after: Frame,
+    reached: Arc<TimedState>,
+    jobs: Vec<TaskProductJob>,
+    changes: Vec<(usize, ModelTransition)>,
+    high: bool,
     activations: Vec<TaskTransitionIdentity>,
+}
+
+struct Scheduled {
+    index: usize,
+    action: TaskTransitionAction,
+}
+
+/// A generated key can be retained or compared without retaining a duplicate.
+enum KeyOutput<'a> {
+    Text(String),
+    Compare {
+        expected: &'a [u8],
+        at: usize,
+        equal: bool,
+    },
 }
 
 struct Replay<'k, 's, 'a, 'r, R> {
@@ -201,6 +222,14 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         self.resources.identity(value).map_err(ReplayStop::Resource)
     }
 
+    fn clone_transition(&self, value: &ModelTransition) -> Check<ModelTransition, R::Stop> {
+        self.admitted(funding::transition_clone_work(self.resources, value))?;
+        if !self.resources.retain(value.retained_bytes()) {
+            return Err(ReplayStop::Resource(self.resources.denied()));
+        }
+        Ok(value.clone())
+    }
+
     fn member(
         &self,
         step: Option<usize>,
@@ -241,67 +270,12 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             next: self.admitted(funding::filled(self.resources, count, 0))?,
             used_slots: Vec::new(),
             live: Vec::new(),
+            release_keys: Vec::new(),
+            discrete_key: OnceCell::new(),
             processor: None,
             changes: Vec::new(),
             high: false,
             miss: false,
-        })
-    }
-
-    fn copy(&self, frame: &Frame) -> Check<Frame, R::Stop> {
-        self.charge(1)?;
-        let mut live = Vec::new();
-        for job in &frame.live {
-            self.admitted(funding::identity_work(self.resources, &job.release))?;
-            self.push(
-                &mut live,
-                TaskProductJob {
-                    task_index: job.task_index,
-                    slot: job.slot,
-                    generation: job.generation,
-                    occurrence: job.occurrence,
-                    release: job.release.clone(),
-                    demand: self.copy_rational(&job.demand)?,
-                    jitter: self.copy_rational(&job.jitter)?,
-                    deadline: self.copy_rational(&job.deadline)?,
-                    activated_at: self.copy_rational(&job.activated_at)?,
-                    service: self.copy_rational(&job.service)?,
-                    ready: job.ready,
-                    allowance_phase: job.allowance_phase,
-                },
-            )?;
-        }
-        let mut ages = Vec::new();
-        for age in &frame.ages {
-            self.charge(1)?;
-            self.push(
-                &mut ages,
-                match age {
-                    Some(age) => Some(self.copy_rational(age)?),
-                    None => None,
-                },
-            )?;
-        }
-        let mut changes = Vec::new();
-        for (index, source) in &frame.changes {
-            self.admitted(funding::identity_work(self.resources, source))?;
-            self.push(&mut changes, (*index, source.clone()))?;
-        }
-        Ok(Frame {
-            source: Arc::clone(&frame.source),
-            elapsed: self.copy_rational(&frame.elapsed)?,
-            ages,
-            next: self.admitted(funding::map(self.resources, &frame.next, |value| *value))?,
-            used_slots: self.admitted(funding::map(
-                self.resources,
-                &frame.used_slots,
-                |value| *value,
-            ))?,
-            live,
-            processor: frame.processor,
-            changes,
-            high: frame.high,
-            miss: frame.miss,
         })
     }
 
@@ -325,7 +299,13 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 .len()
                 .saturating_add(self.plan.task_set.name().len()),
         )?;
-        self.admitted(funding::identity_work(self.resources, &job.release))?;
+        if !self.resources.retain(
+            task.name()
+                .len()
+                .saturating_add(self.plan.task_set.name().len()),
+        ) {
+            return Err(ReplayStop::Resource(self.resources.denied()));
+        }
         Ok(TaskTransitionIdentity {
             action,
             task_set: self.plan.task_set.name().to_owned(),
@@ -333,7 +313,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             job: job.occurrence,
             slot: job.slot,
             generation: job.generation,
-            release: job.release.clone(),
+            release: self.clone_transition(&job.release)?,
             source_transition: None,
             demand: self.copy_rational(&job.demand)?,
             jitter: self.copy_rational(&job.jitter)?,
@@ -435,16 +415,34 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         field!("job", job, Count);
         field!("slot", slot, Count);
         field!("generation", generation, Count);
-        self.admitted(funding::identity_work(self.resources, &supplied.release))?;
-        self.admitted(funding::identity_work(self.resources, &derived.release))?;
-        field!("release", release, Transition);
-        for value in [&supplied.source_transition, &derived.source_transition]
-            .into_iter()
-            .flatten()
-        {
-            self.admitted(funding::identity_work(self.resources, value))?;
+        if !self.admitted(funding::same_transition(
+            self.resources,
+            &supplied.release,
+            &derived.release,
+        ))? {
+            return self.member(
+                Some(step),
+                "/transition/release",
+                self.shown(Diagnostic::Transition(&supplied.release))?,
+                self.shown(Diagnostic::Transition(&derived.release))?,
+            );
         }
-        field!("source_transition", source_transition, OptionalTransition);
+        self.charge(1)?;
+        let same_source = match (&supplied.source_transition, &derived.source_transition) {
+            (None, None) => true,
+            (Some(left), Some(right)) => {
+                self.admitted(funding::same_transition(self.resources, left, right))?
+            }
+            _ => false,
+        };
+        if !same_source {
+            return self.member(
+                Some(step),
+                "/transition/source_transition",
+                self.shown(Diagnostic::OptionalTransition(&supplied.source_transition))?,
+                self.shown(Diagnostic::OptionalTransition(&derived.source_transition))?,
+            );
+        }
         for (name, a, b) in [
             ("demand", &supplied.demand, &derived.demand),
             ("jitter", &supplied.jitter, &derived.jitter),
@@ -500,38 +498,32 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(false)
     }
 
-    fn scheduler(&self, frame: &Frame) -> Check<Option<(TaskTransitionIdentity, Frame)>, R::Stop> {
+    fn scheduler(&self, frame: &Frame) -> Check<Option<Scheduled>, R::Stop> {
         self.charge(1)?;
         if let Some((index, source)) = frame.changes.first() {
             let job = frame
                 .live
                 .get(*index)
                 .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?;
-            let Wcet::Dual { lo, hi } = self.task(job.task_index)?.wcet() else {
+            let Wcet::Dual { .. } = self.task(job.task_index)?.wcet() else {
                 return Ok(None);
             };
-            let mut next = self.copy(frame)?;
-            next.live[*index].allowance_phase = AllowancePhase::Hi;
-            self.charge(next.changes.len())?;
-            next.changes.remove(0);
-            let mut identity = self.transition(job, TaskTransitionAction::BudgetChange)?;
-            self.admitted(funding::identity_work(self.resources, source))?;
-            identity.source_transition = Some(source.clone());
-            identity.budget_delta = Some(self.sub(hi, lo)?);
-            return Ok(Some((identity, next)));
+            let _ = source;
+            return Ok(Some(Scheduled {
+                index: *index,
+                action: TaskTransitionAction::BudgetChange,
+            }));
         }
         if !frame.miss {
-            for job in &frame.live {
+            for (index, job) in frame.live.iter().enumerate() {
                 self.charge(1)?;
                 if self.cmp(&frame.elapsed, &job.deadline)?.is_ge()
                     && self.cmp(&job.service, &job.demand)?.is_lt()
                 {
-                    let mut next = self.copy(frame)?;
-                    next.miss = true;
-                    return Ok(Some((
-                        self.transition(job, TaskTransitionAction::DeadlineMiss)?,
-                        next,
-                    )));
+                    return Ok(Some(Scheduled {
+                        index,
+                        action: TaskTransitionAction::DeadlineMiss,
+                    }));
                 }
             }
         }
@@ -541,37 +533,19 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 .get(index)
                 .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?;
             if self.cmp(&job.service, &job.demand)?.is_ge() {
-                let Some(generation) = job.generation.checked_add(1) else {
+                let Some(_) = job.generation.checked_add(1) else {
                     return Ok(None);
                 };
-                let mut next = self.copy(frame)?;
-                self.charge(next.live.len())?;
-                next.live.remove(index);
-                next.processor = None;
-                let mut found = false;
-                for (task, slot, counter) in &mut next.used_slots {
-                    self.charge(1)?;
-                    if (*task, *slot) == (job.task_index, job.slot) {
-                        *counter = generation;
-                        found = true;
-                        break;
-                    }
-                }
-                if !found {
-                    self.push(&mut next.used_slots, (job.task_index, job.slot, generation))?;
-                }
-                return Ok(Some((
-                    self.transition(job, TaskTransitionAction::Complete)?,
-                    next,
-                )));
+                return Ok(Some(Scheduled {
+                    index,
+                    action: TaskTransitionAction::Complete,
+                }));
             }
             if self.exhausted(job)? {
-                let mut next = self.copy(frame)?;
-                next.processor = None;
-                return Ok(Some((
-                    self.transition(job, TaskTransitionAction::Preempt)?,
-                    next,
-                )));
+                return Ok(Some(Scheduled {
+                    index,
+                    action: TaskTransitionAction::Preempt,
+                }));
             }
         }
         let mut best = None;
@@ -590,30 +564,93 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         let Some(best) = best else {
             return Ok(None);
         };
-        let mut next = self.copy(frame)?;
         if let Some(current) = frame.processor {
             if current == best || !self.order(&frame.live[best], &frame.live[current])?.is_lt() {
                 return Ok(None);
             }
-            next.processor = None;
-            return Ok(Some((
-                self.transition(&frame.live[current], TaskTransitionAction::Preempt)?,
-                next,
-            )));
+            return Ok(Some(Scheduled {
+                index: current,
+                action: TaskTransitionAction::Preempt,
+            }));
         }
-        next.processor = Some(best);
         let action = if frame.live[best].service.is_zero() {
             TaskTransitionAction::Dispatch
         } else {
             TaskTransitionAction::Resume
         };
-        Ok(Some((self.transition(&frame.live[best], action)?, next)))
+        Ok(Some(Scheduled {
+            index: best,
+            action,
+        }))
     }
 
-    fn delay(&self, frame: &Frame, amount: &Rational) -> Check<Option<Frame>, R::Stop> {
+    fn scheduled_identity(
+        &self,
+        frame: &Frame,
+        selected: &Scheduled,
+    ) -> Check<TaskTransitionIdentity, R::Stop> {
+        let job = &frame.live[selected.index];
+        let mut identity = self.transition(job, selected.action)?;
+        if selected.action == TaskTransitionAction::BudgetChange {
+            let source = &frame.changes[0].1;
+            identity.source_transition = Some(self.clone_transition(source)?);
+            let Wcet::Dual { lo, hi } = self.task(job.task_index)?.wcet() else {
+                return Err(ReplayStop::Product(TaskProductReplayRefusal::Transition));
+            };
+            identity.budget_delta = Some(self.sub(hi, lo)?);
+        }
+        Ok(identity)
+    }
+
+    fn commit_scheduler(&self, frame: &mut Frame, selected: Scheduled) -> Check<(), R::Stop> {
+        self.charge(1)?;
+        match selected.action {
+            TaskTransitionAction::BudgetChange => {
+                frame.live[selected.index].allowance_phase = AllowancePhase::Hi;
+                self.charge(frame.changes.len())?;
+                frame.changes.remove(0);
+            }
+            TaskTransitionAction::DeadlineMiss => frame.miss = true,
+            TaskTransitionAction::Complete => {
+                self.charge(frame.live.len().saturating_mul(2))?;
+                let job = frame.live.remove(selected.index);
+                frame.release_keys.remove(selected.index);
+                frame.processor = None;
+                let generation = job
+                    .generation
+                    .checked_add(1)
+                    .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?;
+                let mut found = false;
+                for (task, slot, counter) in &mut frame.used_slots {
+                    self.charge(1)?;
+                    if (*task, *slot) == (job.task_index, job.slot) {
+                        *counter = generation;
+                        found = true;
+                        break;
+                    }
+                }
+                if !found {
+                    self.push(
+                        &mut frame.used_slots,
+                        (job.task_index, job.slot, generation),
+                    )?;
+                }
+            }
+            TaskTransitionAction::Preempt => frame.processor = None,
+            TaskTransitionAction::Dispatch | TaskTransitionAction::Resume => {
+                frame.processor = Some(selected.index)
+            }
+            TaskTransitionAction::Activate | TaskTransitionAction::Release => {
+                return Err(ReplayStop::Product(TaskProductReplayRefusal::Transition))
+            }
+        }
+        Ok(())
+    }
+
+    fn delay(&self, frame: &mut Frame, amount: &Rational) -> Check<bool, R::Stop> {
         self.charge(1)?;
         if !amount.is_zero() && self.scheduler(frame)?.is_some() {
-            return Ok(None);
+            return Ok(false);
         }
         for (index, job) in frame.live.iter().enumerate() {
             self.charge(1)?;
@@ -623,7 +660,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     .cmp(amount, &self.sub(&job.deadline, &frame.elapsed)?)?
                     .is_gt()
             {
-                return Ok(None);
+                return Ok(false);
             }
             let release = self.add(&job.activated_at, &job.jitter)?;
             if !job.ready
@@ -632,14 +669,14 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     .cmp(amount, &self.sub(&release, &frame.elapsed)?)?
                     .is_gt()
             {
-                return Ok(None);
+                return Ok(false);
             }
             if frame.processor == Some(index) && self.cmp(&job.service, &job.demand)?.is_lt() {
                 if self
                     .cmp(amount, &self.sub(&job.demand, &job.service)?)?
                     .is_gt()
                 {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 if self.task(job.task_index)?.criticality() == Criticality::Hi
                     && job.allowance_phase == AllowancePhase::Lo
@@ -648,7 +685,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         if self.cmp(&job.service, lo)?.is_lt()
                             && self.cmp(amount, &self.sub(lo, &job.service)?)?.is_gt()
                         {
-                            return Ok(None);
+                            return Ok(false);
                         }
                     }
                 }
@@ -659,12 +696,11 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             .delay(&frame.source, amount)
             .map_err(|stop| ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop)))?
         else {
-            return Ok(None);
+            return Ok(false);
         };
-        let mut next = self.copy(frame)?;
-        next.source = self.retain_source(source)?;
-        next.elapsed = self.add(&frame.elapsed, amount)?;
-        for (task, age) in next.ages.iter_mut().enumerate() {
+        frame.source = self.retain_source(source)?;
+        frame.elapsed = self.add(&frame.elapsed, amount)?;
+        for (task, age) in frame.ages.iter_mut().enumerate() {
             self.charge(1)?;
             if let Some(age) = age {
                 *age = self.add(age, amount)?;
@@ -673,20 +709,20 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         .cmp(age, super::plan::spacing(self.task(task)?))?
                         .is_gt()
                 {
-                    return Ok(None);
+                    return Ok(false);
                 }
             }
         }
-        for (index, job) in next.live.iter_mut().enumerate() {
+        for (index, job) in frame.live.iter_mut().enumerate() {
             self.charge(1)?;
             if frame.processor == Some(index) {
                 job.service = self.add(&job.service, amount)?;
             }
             job.ready = self
-                .cmp(&next.elapsed, &self.add(&job.activated_at, &job.jitter)?)?
+                .cmp(&frame.elapsed, &self.add(&job.activated_at, &job.jitter)?)?
                 .is_ge();
         }
-        Ok(Some(next))
+        Ok(true)
     }
 
     fn sources(&self, frame: &Frame) -> Check<Vec<Candidate>, R::Stop> {
@@ -698,11 +734,12 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         let steps = self
             .source
             .steps(&frame.source)
-            .map_err(|_| ReplayStop::Product(TaskProductReplayRefusal::UnresolvedChoice))?;
+            .map_err(|stop| ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop)))?;
         for (step, reached) in steps {
             self.charge(1)?;
-            let mut next = self.copy(frame)?;
-            next.source = self.retain_source(reached)?;
+            let reached = self.retain_source(reached)?;
+            let mut changes = Vec::new();
+            let mut jobs = Vec::new();
             let mut switches = false;
             for switch in &self.plan.mode_switches {
                 self.charge(
@@ -715,7 +752,6 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 switches |= switch.operation == step.operation();
             }
             if !frame.high && switches {
-                next.high = true;
                 let mut pending = Vec::new();
                 for (index, job) in frame.live.iter().enumerate() {
                     self.charge(1)?;
@@ -745,8 +781,10 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         .then_with(|| left.occurrence.cmp(&right.occurrence)))
                 })?;
                 for index in pending {
-                    self.admitted(funding::identity_work(self.resources, step.transition()))?;
-                    self.push(&mut next.changes, (index, step.transition().clone()))?;
+                    self.push(
+                        &mut changes,
+                        (index, self.clone_transition(step.transition())?),
+                    )?;
                 }
             }
             let mut activations = Vec::new();
@@ -818,38 +856,37 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     }
                 }
                 let occurrence = frame.next[task_index];
-                next.next[task_index] = occurrence.checked_add(1).ok_or(ReplayStop::Product(
+                occurrence.checked_add(1).ok_or(ReplayStop::Product(
                     TaskProductReplayRefusal::UnresolvedChoice,
                 ))?;
-                next.ages[task_index] = Some(zero());
                 let demand = match task.wcet() {
                     Wcet::Single(value) => value,
                     Wcet::Dual { hi, .. } => hi,
                 };
-                self.admitted(funding::identity_work(self.resources, step.transition()))?;
                 let job = TaskProductJob {
                     task_index,
                     slot,
                     generation,
                     occurrence,
-                    release: step.transition().clone(),
+                    release: self.clone_transition(step.transition())?,
                     demand: self.copy_rational(demand)?,
                     jitter: self.copy_rational(task.jitter())?,
                     deadline: self.add(&frame.elapsed, task.deadline())?,
                     activated_at: self.copy_rational(&frame.elapsed)?,
                     service: zero(),
                     ready: true,
-                    allowance_phase: if task.criticality() == Criticality::Hi && next.high {
+                    allowance_phase: if task.criticality() == Criticality::Hi
+                        && (frame.high || switches)
+                    {
                         AllowancePhase::Hi
                     } else {
                         AllowancePhase::Lo
                     },
                 };
                 let mut identity = self.transition(&job, TaskTransitionAction::Activate)?;
-                self.admitted(funding::identity_work(self.resources, step.transition()))?;
-                identity.source_transition = Some(step.transition().clone());
+                identity.source_transition = Some(self.clone_transition(step.transition())?);
                 self.push(&mut activations, identity)?;
-                self.push(&mut next.live, job)?;
+                self.push(&mut jobs, job)?;
             }
             if !enabled {
                 continue;
@@ -858,12 +895,14 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 self.charge(a.task.len().saturating_add(b.task.len()).saturating_add(1))?;
                 Ok(a.task.cmp(&b.task))
             })?;
-            self.admitted(funding::identity_work(self.resources, step.transition()))?;
             self.push(
                 &mut candidates,
                 Candidate {
-                    source: step.transition().clone(),
-                    after: next,
+                    source: self.clone_transition(step.transition())?,
+                    reached,
+                    jobs,
+                    changes,
+                    high: frame.high || switches,
                     activations,
                 },
             )?;
@@ -871,22 +910,82 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(candidates)
     }
 
-    fn source_key(&self, frame: &Frame) -> Check<String, R::Stop> {
-        let key = self
-            .resources
-            .source_key(self.source, frame.source.discrete())?;
-        self.charge(key.as_bytes().len().saturating_mul(2))?;
-        let mut text = key.hex();
+    fn commit_source(&self, frame: &mut Frame, chosen: Candidate) -> Check<(), R::Stop> {
+        self.charge(1)?;
+        frame.source = chosen.reached;
+        // Even an activation that preserves the source spelling has crossed a
+        // native source-state boundary. No cached identity crosses that commit.
+        frame.discrete_key = OnceCell::new();
+        frame.high = chosen.high;
+        frame.changes = chosen.changes;
+        for job in chosen.jobs {
+            self.charge(1)?;
+            frame.next[job.task_index] = job.occurrence.checked_add(1).ok_or(
+                ReplayStop::Product(TaskProductReplayRefusal::UnresolvedChoice),
+            )?;
+            frame.ages[job.task_index] = Some(zero());
+            self.push(&mut frame.live, job)?;
+            self.push(&mut frame.release_keys, OnceCell::new())?;
+        }
+        Ok(())
+    }
+
+    fn emit(&self, target: &mut KeyOutput<'_>, value: &str) -> Check<(), R::Stop> {
+        match target {
+            KeyOutput::Text(text) => self.text(text, value),
+            KeyOutput::Compare {
+                expected,
+                at,
+                equal,
+            } => {
+                self.charge(1)?;
+                let end = at.checked_add(value.len()).ok_or(ReplayStop::Resource(self.resources.allocation()))?;
+                let recorded = expected.get(*at..end).unwrap_or_else(|| expected.get(*at..).unwrap_or_default());
+                // This sink emits no duplicate bytes. Use the same native
+                // paired-byte comparison as transition identity admission;
+                // fragment construction and retained cache bytes are funded
+                // by their respective encoders, including on a mismatch.
+                *equal &= self.admitted(funding::compare_bytes(self.resources, value.as_bytes(), recorded))?.is_eq();
+                *at = end;
+                Ok(())
+            }
+        }
+    }
+
+    fn source_key(&self, frame: &Frame, text: &mut KeyOutput<'_>) -> Check<(), R::Stop> {
+        self.charge(1)?;
+        if frame.discrete_key.get().is_none() {
+            let key = self
+                .resources
+                .source_key(self.source, frame.source.discrete())?;
+            let bytes = key
+                .as_bytes()
+                .len()
+                .checked_mul(2)
+                .ok_or(ReplayStop::Resource(self.resources.allocation()))?;
+            self.charge(bytes)?;
+            if !self.resources.retain(bytes) {
+                return Err(ReplayStop::Resource(self.resources.denied()));
+            }
+            let _ = frame.discrete_key.set(key.hex());
+        }
+        self.emit(
+            text,
+            frame
+                .discrete_key
+                .get()
+                .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?,
+        )?;
         for (place, value) in frame.source.clocks().values().iter().enumerate() {
             self.charge(1)?;
-            self.text(&mut text, "|")?;
+            self.emit(text, "|")?;
             let source_place = self
                 .source
                 .places()
                 .get(place)
                 .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?;
             if !self.source.live(source_place, frame.source.discrete()) {
-                self.text(&mut text, "-")?;
+                self.emit(text, "-")?;
                 continue;
             }
             let ceiling = self
@@ -894,95 +993,123 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 .get(source_place.clock().index())
                 .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?;
             if self.cmp(value, ceiling)?.is_gt() {
-                self.text(&mut text, ">")?;
+                self.emit(text, ">")?;
             } else {
-                self.text(&mut text, "=")?;
-                self.text(&mut text, &self.rational(value)?)?;
+                self.emit(text, "=")?;
+                self.emit(text, &self.rational(value)?)?;
             }
         }
-        Ok(text)
+        Ok(())
     }
 
-    fn number(&self, target: &mut String, value: impl std::fmt::Display) -> Check<(), R::Stop> {
-        self.charge(20)?;
-        self.text(target, &value.to_string())
-    }
-
-    fn post_key(&self, frame: &Frame) -> Check<StateKey, R::Stop> {
-        let mut text = self.source_key(frame)?;
-        self.text(&mut text, "|")?;
-        for (index, age) in frame.ages.iter().enumerate() {
-            self.number(&mut text, index)?;
-            self.text(&mut text, ":")?;
-            self.text(
-                &mut text,
-                &match age {
-                    Some(age) => self.rational(age)?,
-                    None => "-".to_owned(),
-                },
-            )?;
-            self.text(&mut text, ";")?;
+    fn release_key<'f>(&self, frame: &'f Frame, index: usize) -> Check<&'f str, R::Stop> {
+        self.charge(1)?;
+        let cache = frame
+            .release_keys
+            .get(index)
+            .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?;
+        if cache.get().is_none() {
+            let text = self.identity_text(&frame.live[index].release)?;
+            let _ = cache.set(text);
         }
-        let mut jobs = self.admitted(funding::refs(self.resources, &frame.live))?;
+        cache
+            .get()
+            .map(String::as_str)
+            .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))
+    }
+
+    fn number(&self, target: &mut String, value: impl TryInto<u64>) -> Check<(), R::Stop> {
+        let value = value
+            .try_into()
+            .map_err(|_| ReplayStop::Resource(self.resources.allocation()))?;
+        self.text(target, &self.shown(Diagnostic::Count(&value))?)
+    }
+
+    fn key_number(&self, target: &mut KeyOutput<'_>, value: u64) -> Check<(), R::Stop> {
+        self.emit(target, &self.shown(Diagnostic::Count(&value))?)
+    }
+
+    fn post_key(&self, frame: &Frame, text: &mut KeyOutput<'_>) -> Check<(), R::Stop> {
+        self.source_key(frame, text)?;
+        self.emit(text, "|")?;
+        for (index, age) in frame.ages.iter().enumerate() {
+            self.key_number(text, index as u64)?;
+            self.emit(text, ":")?;
+            match age {
+                Some(age) => self.emit(text, &self.rational(age)?)?,
+                None => self.emit(text, "-")?,
+            }
+            self.emit(text, ";")?;
+        }
+        let mut jobs = Vec::new();
+        for index in 0..frame.live.len() {
+            self.push(&mut jobs, index)?;
+        }
         self.admitted(funding::sort(self.resources, &mut jobs, |a, b| {
+            let (a, b) = (&frame.live[*a], &frame.live[*b]);
             (a.task_index, a.slot).cmp(&(b.task_index, b.slot))
         }))?;
-        for job in jobs {
-            self.text(&mut text, "|")?;
-            self.number(&mut text, job.task_index)?;
-            self.text(&mut text, ":")?;
-            self.number(&mut text, job.slot)?;
-            self.text(&mut text, ":")?;
+        for index in jobs {
+            let job = &frame.live[index];
+            self.emit(text, "|")?;
+            self.key_number(text, job.task_index as u64)?;
+            self.emit(text, ":")?;
+            self.key_number(text, job.slot)?;
+            self.emit(text, ":")?;
             for value in [
                 &job.demand,
                 &job.jitter,
                 &self.sub(&job.deadline, &frame.elapsed)?,
                 &job.service,
             ] {
-                self.text(&mut text, &self.rational(value)?)?;
-                self.text(&mut text, ":")?;
+                self.emit(text, &self.rational(value)?)?;
+                self.emit(text, ":")?;
             }
-            self.text(
-                &mut text,
+            self.emit(
+                text,
                 if job.allowance_phase == AllowancePhase::Hi {
                     "h:"
                 } else {
                     "l:"
                 },
             )?;
-            self.text(&mut text, if job.ready { "r:" } else { "p:" })?;
+            self.emit(text, if job.ready { "r:" } else { "p:" })?;
             let running = frame
                 .processor
                 .and_then(|index| frame.live.get(index))
                 .is_some_and(|running| {
                     (running.task_index, running.slot) == (job.task_index, job.slot)
                 });
-            self.text(&mut text, if running { "x:" } else { "-:" })?;
-            self.text(&mut text, &self.identity_text(&job.release)?)?;
+            self.emit(text, if running { "x:" } else { "-:" })?;
+            self.emit(text, self.release_key(frame, index)?)?;
         }
-        self.text(&mut text, if frame.high { "h" } else { "l" })?;
+        self.emit(text, if frame.high { "h" } else { "l" })?;
         for (index, source) in &frame.changes {
             let job = frame
                 .live
                 .get(*index)
                 .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))?;
-            self.text(&mut text, ":")?;
-            self.number(&mut text, job.task_index)?;
-            self.text(&mut text, "@")?;
-            self.number(&mut text, job.slot)?;
-            self.text(&mut text, "#")?;
-            self.number(&mut text, job.generation)?;
-            self.text(&mut text, "@")?;
-            self.number(&mut text, job.occurrence)?;
-            self.text(&mut text, ":")?;
-            self.text(&mut text, &self.identity_text(source)?)?;
+            self.emit(text, ":")?;
+            self.key_number(text, job.task_index as u64)?;
+            self.emit(text, "@")?;
+            self.key_number(text, job.slot)?;
+            self.emit(text, "#")?;
+            self.key_number(text, job.generation)?;
+            self.emit(text, "@")?;
+            self.key_number(text, job.occurrence)?;
+            self.emit(text, ":")?;
+            self.emit(text, &self.identity_text(source)?)?;
         }
-        self.text(&mut text, if frame.miss { "!" } else { "." })?;
-        Ok(StateKey::from_canonical_bytes(text.into_bytes()))
+        self.emit(text, if frame.miss { "!" } else { "." })?;
+        Ok(())
     }
 
     fn loop_key(&self, frame: &Frame) -> Check<String, R::Stop> {
-        let mut text = self.source_key(frame)?;
+        let mut output = KeyOutput::Text(String::new());
+        self.source_key(frame, &mut output)?;
+        let KeyOutput::Text(mut text) = output else {
+            unreachable!()
+        };
         self.text(&mut text, if frame.high { "|h" } else { "|l" })?;
         for (index, source) in &frame.changes {
             let job = frame
@@ -1048,7 +1175,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     "-:"
                 },
             )?;
-            self.text(&mut row, &self.identity_text(&job.release)?)?;
+            self.text(&mut row, self.release_key(frame, index)?)?;
             self.push(&mut rows, row)?;
         }
         self.sort(&mut rows, |a, b| {
@@ -1084,15 +1211,14 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         while at < trace.steps.len() {
             self.charge(1)?;
             let recorded = &trace.steps[at];
-            let Some(delayed) = self.delay(&state, &recorded.delay)? else {
+            if !self.delay(&mut state, &recorded.delay)? {
                 return self.member(
                     Some(at),
                     "/delay",
                     self.rational(&recorded.delay)?,
                     "a delay the rebuilt product admits".to_owned(),
                 );
-            };
-            state = delayed;
+            }
             let consumed = match &recorded.transition {
                 TaskProductTransition::TerminalStutter => {
                     let quiescent =
@@ -1128,12 +1254,15 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     1
                 }
                 TaskProductTransition::Source(identity) => {
-                    let candidates = self.sources(&state)?;
+                    let mut candidates = self.sources(&state)?;
                     let mut selected = None;
                     let mut activating = None;
                     for (index, candidate) in candidates.iter().enumerate() {
-                        self.admitted(funding::identity_work(self.resources, &candidate.source))?;
-                        if &candidate.source == identity {
+                        if self.admitted(funding::same_transition(
+                            self.resources,
+                            &candidate.source,
+                            identity,
+                        ))? {
                             if candidate.activations.is_empty() {
                                 selected = Some(index);
                                 break;
@@ -1142,7 +1271,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         }
                     }
                     if let Some(index) = selected {
-                        state = self.copy(&candidates[index].after)?;
+                        self.charge(candidates.len())?;
+                        self.commit_source(&mut state, candidates.remove(index))?;
                     } else if let Some(index) = activating {
                         let first = &candidates[index].activations[0];
                         return self.member(
@@ -1165,7 +1295,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     if identity.action == TaskTransitionAction::Activate =>
                 {
                     self.static_identity(at, identity)?;
-                    let candidates = self.sources(&state)?;
+                    let mut candidates = self.sources(&state)?;
                     let mut first = None;
                     let mut named = None;
                     let mut exact = None;
@@ -1238,12 +1368,14 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         }
                         self.compare(index, supplied, derived)?;
                     }
-                    state = self.copy(&chosen.after)?;
-                    chosen.activations.len()
+                    let consumed = chosen.activations.len();
+                    self.charge(candidates.len())?;
+                    self.commit_source(&mut state, candidates.remove(index))?;
+                    consumed
                 }
                 TaskProductTransition::Task(supplied) => {
                     self.static_identity(at, supplied)?;
-                    let Some((derived, next)) = self.scheduler(&state)? else {
+                    let Some(selected) = self.scheduler(&state)? else {
                         return self.member(
                             Some(at),
                             "/transition",
@@ -1251,6 +1383,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             "no enabled step with this action".to_owned(),
                         );
                     };
+                    let derived = self.scheduled_identity(&state, &selected)?;
                     if supplied.action != derived.action {
                         return self.member(
                             Some(at),
@@ -1260,7 +1393,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         );
                     }
                     self.compare(at, supplied, &derived)?;
-                    state = next;
+                    self.commit_scheduler(&mut state, selected)?;
                     1
                 }
             };
@@ -1268,14 +1401,23 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 self.charge(1)?;
                 let index = at + offset;
                 if let Some(recorded) = keys.get(index) {
-                    let actual = self.post_key(&state)?;
-                    self.charge(
-                        actual
-                            .as_bytes()
-                            .len()
-                            .saturating_add(recorded.as_bytes().len()),
-                    )?;
-                    if &actual != *recorded {
+                    let mut compared = KeyOutput::Compare {
+                        expected: recorded.as_bytes(),
+                        at: 0,
+                        equal: true,
+                    };
+                    self.post_key(&state, &mut compared)?;
+                    let KeyOutput::Compare { at, equal, .. } = compared else {
+                        unreachable!()
+                    };
+                    self.charge(1)?;
+                    if !equal || at != recorded.as_bytes().len() {
+                        let mut rendered = KeyOutput::Text(String::new());
+                        self.post_key(&state, &mut rendered)?;
+                        let KeyOutput::Text(actual) = rendered else {
+                            unreachable!()
+                        };
+                        let actual = StateKey::from_canonical_bytes(actual.into_bytes());
                         self.charge(
                             actual
                                 .as_bytes()

@@ -61,20 +61,58 @@ impl Scope<'_, '_> {
         &self,
         transition: &TaskProductTransition,
     ) -> Result<TaskProductTransition, TaskReplayResourceRefusal> {
-        self.task_diagnostic(Diagnostic::Step(transition))?;
+        self.work(1)?;
         match transition {
             TaskProductTransition::Source(source) => {
                 self.canonical_text(source)?;
+                super::funding::transition_clone_work(self, source).map_err(|stop| match stop {
+                    super::funding::Stop::Allocation => TaskReplayResourceRefusal::Allocation,
+                    _ => self.denied(),
+                })?;
+                self.retain(source.retained_bytes())?;
+                Ok(TaskProductTransition::Source(source.clone()))
             }
             TaskProductTransition::Task(task) => {
+                // Admit exact scalar representations without constructing and
+                // discarding the entire human-readable step diagnostic.
+                self.task_debug(task)?;
+                self.retain(size_of::<TaskTransitionIdentity>())?;
+                self.work((task.task_set.len() + task.task.len()) as u64)?;
+                self.retain(task.task_set.len() + task.task.len())?;
                 if let Some(source) = &task.source_transition {
                     self.canonical_text(source)?;
+                    super::funding::transition_clone_work(self, source)
+                        .map_err(|_| self.denied())?;
+                    self.retain(source.retained_bytes())?;
                 }
                 self.canonical_text(&task.release)?;
+                super::funding::transition_clone_work(self, &task.release)
+                    .map_err(|_| self.denied())?;
+                self.retain(task.release.retained_bytes())?;
+                Ok(TaskProductTransition::Task(Box::new(
+                    TaskTransitionIdentity {
+                        action: task.action,
+                        task_set: task.task_set.clone(),
+                        task: task.task.clone(),
+                        job: task.job,
+                        slot: task.slot,
+                        generation: task.generation,
+                        release: task.release.clone(),
+                        source_transition: task.source_transition.clone(),
+                        demand: self.copy_rational(&task.demand)?,
+                        jitter: self.copy_rational(&task.jitter)?,
+                        deadline: self.copy_rational(&task.deadline)?,
+                        priority: task.priority,
+                        budget_delta: task
+                            .budget_delta
+                            .as_ref()
+                            .map(|delta| self.copy_rational(delta))
+                            .transpose()?,
+                    },
+                )))
             }
-            TaskProductTransition::TerminalStutter => {}
+            TaskProductTransition::TerminalStutter => Ok(TaskProductTransition::TerminalStutter),
         }
-        Ok(transition.clone())
     }
 
     #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]

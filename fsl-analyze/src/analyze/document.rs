@@ -6376,6 +6376,9 @@ fn write_run(
                 record,
                 &outcome.counterexamples,
                 routes.get(&record.request_index()).copied(),
+                details
+                    .get(&record.request_index())
+                    .is_some_and(|detail| detail.readmission_entered),
             )
         })
         .max_by_key(|stage| super::stage_rank(*stage))
@@ -6387,6 +6390,7 @@ fn write_run(
         BTreeMap::new(),
         &outcome.shared_recording_outputs,
         &outcome.item_diagnostics,
+        details.values(),
         &mut output_admission,
     )
     .map_err(outcome_item_document_error)?

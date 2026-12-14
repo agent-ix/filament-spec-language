@@ -713,6 +713,7 @@ mod tests {
             std::collections::BTreeMap::new(),
             &shared,
             &std::collections::BTreeMap::new(),
+            [].iter(),
             &mut output_admission,
         )
         .unwrap();
@@ -792,6 +793,7 @@ mod tests {
             [(index, output)].into_iter().collect(),
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
+            [].iter(),
             &mut output_admission,
         )
         .expect("the settled item serializes");
@@ -834,6 +836,7 @@ mod tests {
             std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
+            [].iter(),
             &mut output_admission,
         )
         .expect("the declined item serializes");
