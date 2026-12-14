@@ -22,8 +22,9 @@ use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
+use super::ag1::{self, ComponentDischarge, RunRecord};
 use super::declaration::{
-    strength_implies, DerivedSlot, PlannerDeclaration, SlotBacking, SlotRole,
+    strength_implies, DerivedSlot, EnvSupplies, PlannerDeclaration, SlotBacking, SlotRole,
 };
 use super::key::{
     extent_class_spelling, ClaimKind, ExtentClass, FairnessKey, KeyWireError, TemporalItemKind,
@@ -68,6 +69,8 @@ pub enum DischargeSource {
     OwnResult,
     /// The supplied guarantee at this index of the request's pool.
     Pool(usize),
+    /// The peer's own `component-guarantee` slot, with no equal pool entry.
+    Peer,
     /// A supplied scheduling constraint of the composition.
     Supplied(FairnessConstraint),
     /// The filled environment record of this name.
@@ -94,6 +97,11 @@ pub struct DischargeEntry {
     pub extent: Option<ExtentClass>,
     /// A `bounded` extent's bounds, as written.
     pub bounds: Vec<Value>,
+    /// The peer's own `component-guarantee` slot that discharges a `rely` or
+    /// `liveness-dependency` slot (FSpec FR-176 AG-1 condition 3).
+    pub peer_slot: Option<usize>,
+    /// The members of a `component-guarantee` entry.
+    pub component: Option<ComponentDischarge>,
 }
 
 /// FSpec FR-489's premise discharge record: one entry per discharged slot, in
@@ -107,6 +115,8 @@ pub struct DischargeRecord {
     pub composition_profile: Option<DefinitionRef>,
     /// Every synchronous fixed-point round, when selected by the source.
     pub iterations: Vec<FixedPointRecord>,
+    /// The run members of an `assume-guarantee` record.
+    pub run: Option<RunRecord>,
 }
 
 /// One checked fixed-point round written into the composition discharge.
@@ -207,9 +217,13 @@ struct Parts {
 
 impl Parts {
     /// The parts of `key`, or `None` for a spelling FR-362 does not give.
-    #[ix_trace_rs::string_edge]
     fn of(key: &FairnessKey) -> Option<Self> {
-        let value = key.to_value().ok()?;
+        Self::of_value(&key.to_value().ok()?)
+    }
+
+    /// The parts of a written constraint `{kind, operation, granularity}`.
+    #[ix_trace_rs::string_edge]
+    fn of_value(value: &Value) -> Option<Self> {
         let kind = match value.get("kind")?.as_str()? {
             "weak" => FairnessKind::Weak,
             "strong" => FairnessKind::Strong,
@@ -239,6 +253,24 @@ impl Parts {
     }
 }
 
+/// The parts of the conclusion fairness: every `supplies` constraint, then
+/// every environment scheduling constraint (FSpec FR-176 "Fairness").
+#[implements("FSpec-FR-489-AC-19")]
+fn conclusion_parts(declaration: &PlannerDeclaration) -> Result<Vec<Parts>, KeyWireError> {
+    let environment = declaration
+        .environment
+        .iter()
+        .filter_map(|member| match &member.supplies {
+            EnvSupplies::Fairness(premise) => Some(&premise.constraint),
+            EnvSupplies::Assumption(_) => None,
+        });
+    let mut parts = Vec::new();
+    for constraint in declaration.supplies.iter().chain(environment) {
+        parts.extend(Parts::of(&FairnessKey::of(constraint)?));
+    }
+    Ok(parts)
+}
+
 /// What one slot settled to.
 struct Settled {
     outcome: SlotOutcome,
@@ -254,7 +286,7 @@ struct Composition<'a> {
 
 /// Select the guarantee pool entry the admitted request's existing FR-489
 /// discharge rule chooses for one slot, without settling the composition.
-#[implements("FSpec-FR-492-AC-21")]
+#[implements("FSpec-FR-492-AC-21", "FSpec-FR-176-AC-8")]
 pub(super) fn selected_guarantee(
     request: &SettlementRequest,
     slot: usize,
@@ -266,22 +298,19 @@ pub(super) fn selected_guarantee(
     if !matches!(derived.role, SlotRole::Rely | SlotRole::LivenessDependency) {
         return Ok(None);
     }
-    let supplies = declaration
-        .supplies
-        .iter()
-        .map(|constraint| {
-            let key = FairnessKey::of(constraint)?;
-            Ok(Parts::of(&key))
-        })
-        .collect::<Result<Vec<_>, KeyWireError>>()?
-        .into_iter()
-        .flatten()
-        .collect();
+    let supplies = conclusion_parts(declaration)?;
     let composition = Composition {
         declaration,
         request,
         supplies,
     };
+    // Under AG-1 the peer's own slot result discharges the slot, and the pool
+    // entry selected is the one equal to it.
+    if let Some(peer) = ag1::peer_slot(declaration, slot).filter(|_| !declaration.cyclic) {
+        return Ok(composition
+            .own_peer_result(derived, peer)
+            .and_then(|own| composition.pool_entry_equal_to(slot, own)));
+    }
     let named = composition.named_pool_candidates(slot);
     for index in named
         .iter()
@@ -319,8 +348,10 @@ fn work_limited(
             entries,
             composition_profile: declaration.composition_profile.clone(),
             iterations: Vec::new(),
+            run: None,
         }),
         mismatch: None,
+        counterexamples: None,
     })
 }
 
@@ -338,19 +369,30 @@ pub(super) fn settle_composition(
     }
     request.account_buffer::<Parts>(declaration.supplies.len())?;
     request.account_buffer::<DischargeEntry>(declaration.slots.len())?;
-    let supplies = declaration
-        .supplies
-        .iter()
-        .map(|constraint| {
-            let key = FairnessKey::of(constraint)?;
-            Ok(Parts::of(&key))
-        })
-        .collect::<Result<Vec<_>, KeyWireError>>()?
-        .into_iter()
-        .flatten()
-        .collect();
+    let supplies = conclusion_parts(declaration)?;
     if declaration.cyclic {
         return settle_fixed_point(declaration, request, budget, supplies);
+    }
+    let bounds = |slot| request_bounds(declaration, request, slot);
+    if let Some((slot, reason)) = ag1::scope_answer(declaration, &bounds) {
+        return Ok(PlannerResult {
+            item: (declaration.role, declaration.node.clone()),
+            request: request.result_request()?,
+            value: PlannerValue::Unsupported,
+            cause: Some(
+                PlannerCause::Unsupported {
+                    cause: fsl_replay_base::proof_result::UnavailabilityCause::Disposition,
+                    diagnostic: Some(ag1::scope_diagnostic(slot, reason)),
+                }
+                .into(),
+            ),
+            certification: None,
+            slots: Vec::new(),
+            conclusion: None,
+            discharge: None,
+            mismatch: None,
+            counterexamples: None,
+        });
     }
     let composition = Composition {
         declaration,
@@ -387,6 +429,7 @@ pub(super) fn settle_composition(
         entries,
         composition_profile: None,
         iterations: Vec::new(),
+        run: Some(composition.run_record()?),
     });
     if exhausted {
         return Ok(PlannerResult {
@@ -399,6 +442,7 @@ pub(super) fn settle_composition(
             conclusion: None,
             discharge,
             mismatch: None,
+            counterexamples: None,
         });
     }
     if let Some(mismatch) = declaration.mismatch.clone() {
@@ -412,10 +456,17 @@ pub(super) fn settle_composition(
             conclusion: None,
             discharge,
             mismatch: Some(mismatch),
+            counterexamples: None,
         });
     }
-    let (value, cause) = decide(&slots);
-    let certification = (value == PlannerValue::Proved).then(|| fold_certification(&slots));
+    // FSpec FR-176 "Failed component check" decides before the first-slot
+    // rule: a real component refutation refutes the composition.
+    let counterexamples = composition.real_refutation();
+    let (value, cause) = match counterexamples {
+        Some(_) => (PlannerValue::Refuted, None),
+        None => decide(&slots),
+    };
+    let certification = (value == PlannerValue::Proved).then(|| capped(fold_certification(&slots)));
     Ok(PlannerResult {
         item,
         request: request.result_request()?,
@@ -426,7 +477,40 @@ pub(super) fn settle_composition(
         conclusion: None,
         discharge,
         mismatch: None,
+        counterexamples,
     })
+}
+
+/// The extent bounds of the request item of the `component-guarantee` slot
+/// `slot`: the declaration's original effective request when it holds one,
+/// else the item of the result the request fills the slot with; `None` for
+/// an unfilled slot.
+#[implements("FSpec-FR-176-AC-9")]
+fn request_bounds(
+    declaration: &PlannerDeclaration,
+    request: &SettlementRequest,
+    slot: usize,
+) -> Option<Vec<Value>> {
+    if let Some(original) = declaration.original_requests.get(&slot) {
+        return super::read_premise_item(original)
+            .ok()
+            .map(|item| item.bounds);
+    }
+    match request.slots.get(slot).map(|filled| &filled.fill) {
+        Some(SlotFill::Result(result)) => Some(result.item.bounds.clone()),
+        _ => None,
+    }
+}
+
+/// FSpec FR-489 "Certification of the composition": no checker re-derives
+/// the discharge record, so the planner's own fold is at most `uncertified`,
+/// or `trusted` when a deciding premise is `trusted`.
+#[implements("FSpec-FR-489-AC-18", "FSpec-FR-492-AC-26")]
+fn capped(certification: Certification) -> Certification {
+    match certification {
+        Certification::Certified => Certification::Uncertified,
+        other => other,
+    }
 }
 
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
@@ -463,8 +547,10 @@ fn settle_fixed_point(
                 entries: Vec::new(),
                 composition_profile: declaration.composition_profile.clone(),
                 iterations: Vec::new(),
+                run: None,
             }),
             mismatch: None,
+            counterexamples: None,
         });
     }
     let mut slots = Vec::with_capacity(declaration.slots.len());
@@ -498,13 +584,16 @@ fn settle_fixed_point(
                 entries,
                 composition_profile: declaration.composition_profile.clone(),
                 iterations: Vec::new(),
+                run: None,
             }),
             mismatch,
+            counterexamples: None,
         });
     }
 
     let mut iteration_records = Vec::new();
     let mut terminal_outcome: Option<(PlannerValue, Option<std::sync::Arc<PlannerCause>>)> = None;
+    let mut refutation = None;
     for group in groups {
         if meter.exhausted_n(1)? {
             terminal_outcome = Some((
@@ -600,12 +689,8 @@ fn settle_fixed_point(
                 results: result_records,
             });
 
-            let refuted = labels
-                .iter()
-                .enumerate()
-                .filter(|(_, label)| **label == ItemLabel::Refuted)
-                .min_by_key(|(position, _)| round.results[*position].slot);
-            if let Some((_, _)) = refuted {
+            refutation = round_refutation(request, &composition.supplies, round, &labels);
+            if refutation.is_some() {
                 terminal_outcome = Some((PlannerValue::Refuted, None));
                 group_terminal = true;
                 break;
@@ -728,7 +813,7 @@ fn settle_fixed_point(
         }
     }
     let (value, cause) = terminal_outcome.unwrap_or_else(|| decide(&slots));
-    let certification = (value == PlannerValue::Proved).then(|| fold_certification(&slots));
+    let certification = (value == PlannerValue::Proved).then(|| capped(fold_certification(&slots)));
     Ok(PlannerResult {
         item,
         request: request.result_request()?,
@@ -741,12 +826,147 @@ fn settle_fixed_point(
             entries,
             composition_profile: declaration.composition_profile.clone(),
             iterations: iteration_records,
+            run: None,
         }),
         mismatch: None,
+        counterexamples: refutation,
     })
 }
 
+/// FSpec FR-176 "Failed component check" over a `refuted` component result's
+/// FR-331 `counterexamples` entry. The counterexample is real when it is an
+/// FR-364 model-arm formula counterexample (a first-party result FSL writes
+/// only after replay reproduced it on the slot's subject, which the scope
+/// answer made the shared subject), it holds no closure stutter step, and it
+/// is a bad prefix (a safety violation), a lasso looping on the terminal
+/// stutter step, or a lasso whose own fairness set implies every
+/// conclusion-fairness constraint. A counterexample named only by a
+/// transcript, or of another arm or kind, is one this route cannot replay,
+/// and so is not real.
+#[implements(
+    "FSpec-FR-176-AC-13",
+    "FSpec-FR-492-AC-25",
+    "FR-530-AC-21",
+    "FR-1044-AC-9"
+)]
+fn real_counterexample(counterexamples: &Value, conclusion: &[Parts]) -> bool {
+    let Some(trace) = counterexamples.get("counterexample") else {
+        return false;
+    };
+    let arm = |member: &str| trace.get(member).and_then(Value::as_str);
+    if arm("trace") != Some("model") || arm("kind") != Some("formula") {
+        return false;
+    }
+    let steps = |member: &str| trace.get(member).and_then(Value::as_array);
+    let (Some(prefix), Some(lasso)) = (steps("prefix"), steps("loop")) else {
+        return false;
+    };
+    let transition = |step: &Value| {
+        step.get("transition")
+            .and_then(|transition| transition.get("type"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    if prefix
+        .iter()
+        .chain(lasso)
+        .any(|step| transition(step).as_deref() == Some("closure-stutter"))
+    {
+        return false;
+    }
+    if lasso.is_empty()
+        || lasso
+            .iter()
+            .all(|step| transition(step).as_deref() == Some("terminal-stutter"))
+    {
+        return true;
+    }
+    let fair: Vec<Parts> = trace
+        .get("fairness")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Parts::of_value)
+        .collect();
+    conclusion
+        .iter()
+        .all(|needed| fair.iter().any(|held| held.implies(needed)))
+}
+
+/// The `counterexamples` entry of the lowest-slot `refuted` result of a
+/// fixed-point round whose counterexample is real (FSpec FR-176 "Discharge
+/// fixed point"); a refutation that is not real adds no guarantee.
+#[implements("FR-530-AC-24", "FR-530-AC-13", "FSpec-FR-176-AC-14")]
+fn round_refutation(
+    request: &SettlementRequest,
+    conclusion: &[Parts],
+    round: &super::request::FixedPointRound,
+    labels: &[ItemLabel],
+) -> Option<Value> {
+    labels
+        .iter()
+        .zip(&round.results)
+        .filter(|(label, _)| **label == ItemLabel::Refuted)
+        .filter_map(|(_, result)| {
+            let entry = request
+                .guarantees
+                .get(result.pool_index)?
+                .wire
+                .as_ref()?
+                .get("counterexamples")?;
+            real_counterexample(entry, conclusion).then(|| (result.slot, entry.clone()))
+        })
+        .min_by_key(|(slot, _)| *slot)
+        .map(|(_, entry)| entry)
+}
+
+/// Whether an admitted fixed-point round holds a `refuted` result whose
+/// counterexample is real, which ends its group; a refutation that is not
+/// real lets the rounds continue (FSpec FR-176 "Discharge fixed point").
+#[implements("FR-530-AC-24", "FSpec-FR-176-AC-14")]
+pub(super) fn real_round(
+    declaration: &PlannerDeclaration,
+    round: Option<&super::request::FixedPointRound>,
+    guarantees: &[PremiseResult],
+) -> bool {
+    let Ok(conclusion) = conclusion_parts(declaration) else {
+        return false;
+    };
+    round
+        .into_iter()
+        .flat_map(|round| &round.results)
+        .filter_map(|result| guarantees.get(result.pool_index))
+        .any(|result| {
+            ItemLabel::of(result.record.value()) == ItemLabel::Refuted
+                && result
+                    .wire
+                    .as_ref()
+                    .and_then(|wire| wire.get("counterexamples"))
+                    .is_some_and(|entry| real_counterexample(entry, &conclusion))
+        })
+}
+
 impl Composition<'_> {
+    /// The `counterexamples` entry of the lowest `component-guarantee` slot
+    /// whose `refuted` result carries a real counterexample.
+    #[implements("FSpec-FR-176-AC-13", "FR-530-AC-21", "FR-1044-AC-9")]
+    fn real_refutation(&self) -> Option<Value> {
+        self.declaration
+            .slots
+            .iter()
+            .zip(&self.request.slots)
+            .find_map(|(derived, slot)| match &slot.fill {
+                SlotFill::Result(result)
+                    if derived.role == SlotRole::ComponentGuarantee
+                        && ItemLabel::of(result.record.value()) == ItemLabel::Refuted =>
+                {
+                    let entry = result.wire.as_ref()?.get("counterexamples")?;
+                    real_counterexample(entry, &self.supplies).then(|| entry.clone())
+                }
+                _ => None,
+            })
+    }
+
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn settle_slot(
         &self,
@@ -775,6 +995,7 @@ impl Composition<'_> {
             bounds: Vec::new(),
             cause,
             source: derived.source.clone(),
+            assumptions_used: None,
         };
         Ok(match (derived.role, &derived.backing, fill) {
             (SlotRole::ComponentGuarantee, SlotBacking::Item, SlotFill::Result(result)) => {
@@ -798,6 +1019,8 @@ impl Composition<'_> {
                     certification: None,
                     extent: None,
                     bounds: Vec::new(),
+                    peer_slot: None,
+                    component: None,
                 }),
                 outcome: bare(SlotValue::Supplied, None),
             },
@@ -809,20 +1032,122 @@ impl Composition<'_> {
     }
 
     /// An item-backed slot settles as its own premise result does.
+    /// A `component-guarantee` slot is filled by weakening: admission admits
+    /// only a used set that is a subset of the key's `assumptions`, and the
+    /// outcome and entry record it (FSpec FR-176 "Filling a slot by
+    /// weakening").
+    #[implements("FSpec-FR-492-AC-23", "FSpec-FR-176-AC-11")]
     fn own_result(&self, index: usize, derived: &DerivedSlot, result: &PremiseResult) -> Settled {
-        let outcome = item_outcome(index, derived, result, &std::collections::BTreeSet::new());
-        let entry =
-            (outcome.value == SlotValue::Label(ItemLabel::Proved)).then(|| DischargeEntry {
+        let mut outcome = item_outcome(index, derived, result, &std::collections::BTreeSet::new());
+        let proved = outcome.value == SlotValue::Label(ItemLabel::Proved);
+        if proved {
+            outcome.assumptions_used = Some(result.assumptions_used.clone());
+        }
+        let entry = proved.then(|| DischargeEntry {
+            slot: index,
+            role: derived.role,
+            source: DischargeSource::OwnResult,
+            subject: subject_of(result),
+            relation: Relation::Identity,
+            certification: outcome.certification,
+            extent: outcome.extent,
+            bounds: outcome.bounds.clone(),
+            peer_slot: None,
+            component: self.component(derived, result),
+        });
+        Settled { outcome, entry }
+    }
+
+    /// The `component-guarantee` members of a discharge entry (FSpec FR-489
+    /// "Outputs").
+    #[implements("FSpec-FR-489-AC-17", "FSpec-FR-492-AC-26")]
+    fn component(
+        &self,
+        derived: &DerivedSlot,
+        result: &PremiseResult,
+    ) -> Option<ComponentDischarge> {
+        let key = ag1::component_key(derived)?;
+        let documents = key
+            .temporal
+            .as_ref()
+            .map(|temporal| self.request.run.of_subject(&temporal.subject))
+            .unwrap_or_default();
+        let certificate = result
+            .wire
+            .as_ref()
+            .and_then(|wire| wire.get("result"))
+            .and_then(|entry| entry.get("certificate"))
+            .and_then(|certificate| ag1::canonical_digest(certificate).ok());
+        Some(ComponentDischarge {
+            assumptions: key.assumptions.clone(),
+            assumptions_used: result.assumptions_used.clone(),
+            request_index: result.item.request_index,
+            key: derived.key.to_wire().ok()?,
+            documents,
+            certificate,
+        })
+    }
+
+    /// The run members of the discharge record (FSpec FR-489 "Outputs").
+    #[implements("FSpec-FR-489-AC-17", "FSpec-FR-492-AC-26", "FSpec-FR-492-AC-28")]
+    fn run_record(&self) -> Result<RunRecord, KeyWireError> {
+        let mut environment = Vec::new();
+        for slot in &self.request.slots {
+            if let SlotFill::Record(record) = &slot.fill {
+                environment.push(ag1::EnvironmentDigest {
+                    name: record.name.clone(),
+                    digest: ag1::canonical_digest(&super::settle::record_value(record)?)?,
+                });
+            }
+        }
+        Ok(RunRecord {
+            run: self.request.run.run.clone(),
+            order: ag1::topological_order(self.declaration),
+            fairness: ag1::conclusion_fairness(self.declaration)?,
+            environment,
+        })
+    }
+
+    /// FSpec FR-176 AG-1 condition 3: a `rely` or `liveness-dependency` slot
+    /// whose peer has its own `component-guarantee` slot is discharged by
+    /// that slot's `proved` result; the pool entry equal to it, when there is
+    /// one, is the selected `guarantee`.
+    #[implements("FSpec-FR-176-AC-8", "FSpec-FR-492-AC-26")]
+    fn discharge_from_peer(&self, index: usize, derived: &DerivedSlot, peer: usize) -> Settled {
+        let Some(own) = self.own_peer_result(derived, peer) else {
+            return Settled {
+                outcome: undischarged(index, derived, SlotValue::Absent),
+                entry: None,
+            };
+        };
+        let pool = self.pool_entry_equal_to(index, own);
+        let certification = Some(own.certification.unwrap_or(Certification::Uncertified));
+        let extent = Some(own.item.key.extent);
+        Settled {
+            outcome: SlotOutcome {
                 slot: index,
                 role: derived.role,
-                source: DischargeSource::OwnResult,
-                subject: subject_of(result),
+                value: SlotValue::Label(ItemLabel::Proved),
+                certification,
+                extent,
+                bounds: own.item.bounds.clone(),
+                cause: None,
+                source: derived.source.clone(),
+                assumptions_used: None,
+            },
+            entry: Some(DischargeEntry {
+                slot: index,
+                role: derived.role,
+                source: pool.map_or(DischargeSource::Peer, DischargeSource::Pool),
+                subject: subject_of(own),
                 relation: Relation::Identity,
-                certification: outcome.certification,
-                extent: outcome.extent,
-                bounds: outcome.bounds.clone(),
-            });
-        Settled { outcome, entry }
+                certification,
+                extent,
+                bounds: own.item.bounds.clone(),
+                peer_slot: Some(peer),
+                component: None,
+            }),
+        }
     }
 
     /// FSpec FR-489 "Implication" over the pool, the explicitly named
@@ -834,6 +1159,12 @@ impl Composition<'_> {
         derived: &DerivedSlot,
         meter: &mut Meter,
     ) -> Result<Settled, Exhausted> {
+        if let Some(peer) =
+            ag1::peer_slot(self.declaration, index).filter(|_| !self.declaration.cyclic)
+        {
+            meter.charge()?;
+            return Ok(self.discharge_from_peer(index, derived, peer));
+        }
         let pool = &self.request.guarantees;
         let named = self.named_pool_candidates(index);
         for at in named
@@ -865,6 +1196,7 @@ impl Composition<'_> {
                     bounds: entry.item.bounds.clone(),
                     cause: None,
                     source: derived.source.clone(),
+                    assumptions_used: None,
                 },
                 entry: Some(DischargeEntry {
                     slot: index,
@@ -875,6 +1207,8 @@ impl Composition<'_> {
                     certification,
                     extent,
                     bounds: entry.item.bounds.clone(),
+                    peer_slot: None,
+                    component: None,
                 }),
             });
         }
@@ -928,6 +1262,28 @@ impl Composition<'_> {
             })
     }
 
+    /// The peer's own `component-guarantee` slot result, when it discharges
+    /// `derived`.
+    fn own_peer_result(&self, derived: &DerivedSlot, peer: usize) -> Option<&PremiseResult> {
+        match self.request.slots.get(peer).map(|slot| &slot.fill) {
+            Some(SlotFill::Result(result)) if self.discharges(derived, result) => Some(result),
+            _ => None,
+        }
+    }
+
+    /// The pool entry whose wire equals `own`, entries named for `index` first.
+    fn pool_entry_equal_to(&self, index: usize, own: &PremiseResult) -> Option<usize> {
+        self.named_pool_candidates(index)
+            .into_iter()
+            .chain(0..self.request.guarantees.len())
+            .find(|at| {
+                self.request
+                    .guarantees
+                    .get(*at)
+                    .is_some_and(|entry| entry.wire.is_some() && entry.wire == own.wire)
+            })
+    }
+
     fn named_pool_candidates(&self, index: usize) -> Vec<usize> {
         self.request
             .discharges
@@ -942,22 +1298,43 @@ impl Composition<'_> {
 
     /// A `fairness` slot is discharged by a supplied constraint that implies
     /// it under FSpec FR-380.
+    /// A filled environment record whose scheduling constraint implies
+    /// `needed` (FSpec FR-176 "Fairness": environment scheduling constraints
+    /// count as supplied).
+    #[implements("FSpec-FR-492-AC-28")]
+    fn environment_supplier(&self, needed: &Parts) -> Option<DischargeSource> {
+        self.declaration.environment.iter().find_map(|member| {
+            let EnvSupplies::Fairness(premise) = &member.supplies else {
+                return None;
+            };
+            let filled = self.request.slots.iter().any(
+                |slot| matches!(&slot.fill, SlotFill::Record(record) if record.name == member.name),
+            );
+            let parts = FairnessKey::of(&premise.constraint)
+                .ok()
+                .and_then(|key| Parts::of(&key))?;
+            (filled && parts.implies(needed))
+                .then(|| DischargeSource::Environment(member.name.clone()))
+        })
+    }
+
     fn discharge_from_supplies(&self, index: usize, derived: &DerivedSlot) -> Settled {
         let needed = derived
             .constraint
             .as_ref()
             .and_then(|constraint| FairnessKey::of(constraint).ok())
             .and_then(|key| Parts::of(&key));
-        let supplier = needed.and_then(|needed| {
+        let supplier = needed.as_ref().and_then(|needed| {
             self.declaration
                 .supplies
                 .iter()
                 .zip(&self.supplies)
-                .find(|(_, parts)| parts.implies(&needed))
-                .map(|(constraint, _)| constraint.clone())
+                .find(|(_, parts)| parts.implies(needed))
+                .map(|(constraint, _)| DischargeSource::Supplied(constraint.clone()))
+                .or_else(|| self.environment_supplier(needed))
         });
         match supplier {
-            Some(constraint) => Settled {
+            Some(source) => Settled {
                 outcome: SlotOutcome {
                     slot: index,
                     role: derived.role,
@@ -967,16 +1344,19 @@ impl Composition<'_> {
                     bounds: Vec::new(),
                     cause: None,
                     source: derived.source.clone(),
+                    assumptions_used: None,
                 },
                 entry: Some(DischargeEntry {
                     slot: index,
                     role: derived.role,
-                    source: DischargeSource::Supplied(constraint),
+                    source,
                     subject: None,
                     relation: Relation::FairnessImplication,
                     certification: Some(Certification::Certified),
                     extent: Some(ExtentClass::Unbounded),
                     bounds: Vec::new(),
+                    peer_slot: None,
+                    component: None,
                 }),
             },
             None => Settled {
@@ -997,6 +1377,7 @@ fn undischarged(index: usize, derived: &DerivedSlot, value: SlotValue) -> SlotOu
         bounds: Vec::new(),
         cause: None,
         source: derived.source.clone(),
+        assumptions_used: None,
     }
 }
 
@@ -1020,7 +1401,11 @@ impl DischargeEntry {
     pub fn to_wire(&self) -> Result<Value, KeyWireError> {
         let by = match &self.source {
             DischargeSource::OwnResult => json!({"slot": self.slot}),
-            DischargeSource::Pool(at) => json!({"guarantee": at}),
+            DischargeSource::Pool(at) => match self.peer_slot {
+                Some(peer) => json!({"slot": peer, "guarantee": at}),
+                None => json!({"guarantee": at}),
+            },
+            DischargeSource::Peer => json!({"slot": self.peer_slot}),
             DischargeSource::Supplied(constraint) => {
                 json!({"supplies": fairness_value(constraint)?})
             }
@@ -1046,11 +1431,30 @@ impl DischargeEntry {
                 entry.insert("bounds".to_owned(), Value::Array(self.bounds.clone()));
             }
         }
+        if let Some(component) = &self.component {
+            component.write(&mut entry);
+        }
         Ok(Value::Object(entry))
     }
 }
 
 impl DischargeRecord {
+    /// FSpec FR-492 `conditional_on`: the environment records the record
+    /// uses, when there is one.
+    #[implements("FSpec-FR-492-AC-28", "FSpec-FR-489-AC-18")]
+    pub fn conditional_on(&self) -> Option<Value> {
+        let run = self
+            .run
+            .as_ref()
+            .filter(|run| !run.environment.is_empty())?;
+        Some(Value::Array(
+            run.environment
+                .iter()
+                .map(ag1::EnvironmentDigest::to_wire)
+                .collect(),
+        ))
+    }
+
     /// FSpec FR-489's premise discharge record.
     ///
     /// # Errors
@@ -1061,6 +1465,9 @@ impl DischargeRecord {
         let entries: Result<Vec<Value>, KeyWireError> =
             self.entries.iter().map(DischargeEntry::to_wire).collect();
         let mut record = Map::new();
+        if let Some(run) = &self.run {
+            run.write(&mut record);
+        }
         record.insert("discharges".to_owned(), Value::Array(entries?));
         if let Some(profile) = &self.composition_profile {
             record.insert(

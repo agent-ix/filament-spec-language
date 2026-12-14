@@ -8,6 +8,7 @@ use filament_exact::NodeKey;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
+use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::source::provenance::SourceRegion;
 use ix_trace_rs::implements;
 
@@ -267,7 +268,16 @@ pub struct PlannerDeclaration {
     /// "Interface mismatch"); `None` for a guarantee and for a composition
     /// whose interfaces meet every premise.
     pub(crate) mismatch: Option<InterfaceMismatch>,
+    /// The `pre` and `post` clauses of the component package of each
+    /// `component-guarantee` slot, by slot index, sorted by clause key: the
+    /// package's effective operation contracts (FSpec FR-176 "Shared
+    /// subject"). A slot whose package was not read has no entry.
+    pub(crate) contracts: Contracts,
 }
+
+/// The `pre` and `post` clauses of each `component-guarantee` slot's
+/// package, by slot index.
+pub type Contracts = std::collections::BTreeMap<usize, Vec<(StateClauseKind, NodeKey)>>;
 
 impl PlannerDeclaration {
     /// Which kind of item the declaration is.

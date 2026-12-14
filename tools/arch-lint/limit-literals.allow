@@ -57,6 +57,7 @@ fsl-replay-certificate-check/src/model_check/hyper_replay.rs	u64::MAX field	1	ba
 fsl-replay-certificate-check/src/model_check/replay.rs	u64::MAX argument	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-replay-settle/src/model_check/settle.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-replay-base/src/outcome/counterexample.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
+fsl-replay-planner/src/planner/ag1.rs	u64::MAX argument	1	named exception (QSL-4324): the FR-176 content digest of a value the planner already admitted under its own input limits (premise records, certificates, document references); the canonical form adds no allocation beyond that value, as for the package digest row above
 fsl-replay-planner/src/planner/key_build.rs	u64::MAX argument	2	baseline 2 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-replay-certificate-check/src/probability_certificate.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above
 fsl-replay-certificate-check/src/probability_certificate/bounded.rs	u64::MAX argument	1	baseline 1 at QSL-3573: first failing run, not yet classified; remove the row when the site is bounded or named above

@@ -39,6 +39,7 @@ struct DischargeProjection<'a> {
 enum SourceProjection<'a> {
     OwnResult,
     Pool { index: usize },
+    Peer { slot: Option<usize> },
     Supplied { constraint: Value },
     Environment { name: &'a str },
 }
@@ -141,6 +142,9 @@ fn project(result: &PlannerResult, max_bytes: u64) -> Result<Execution, Failure>
             let source = match &entry.source {
                 DischargeSource::OwnResult => SourceProjection::OwnResult,
                 DischargeSource::Pool(index) => SourceProjection::Pool { index: *index },
+                DischargeSource::Peer => SourceProjection::Peer {
+                    slot: entry.peer_slot,
+                },
                 DischargeSource::Environment(name) => SourceProjection::Environment { name },
                 DischargeSource::Supplied(constraint) => {
                     let bytes = filament_canonical::to_vec(

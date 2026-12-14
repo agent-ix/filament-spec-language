@@ -416,7 +416,6 @@ fn invalid_protocol_refinement_wiring_fails_before_the_host() {
 }
 
 #[test]
-#[ignore = "QSL-4324: FSpec #1051 adds the AG-1 /documents input this native composition reader consumes"]
 #[trace(
     "FR-350-AC-70",
     "FSpec-FR-492-AC-17",

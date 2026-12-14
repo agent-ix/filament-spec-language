@@ -85,6 +85,8 @@ pub struct PackageComposition<'a, 'p> {
     pub(crate) environment: Vec<EnvironmentMember>,
     /// Scheduling constraints supplied by the composition.
     pub(crate) supplies: Vec<FairnessConstraint>,
+    /// The conclusion fairness as the mismatch reads it: every `supplies`
+    /// member, then every environment scheduling constraint.
     raw_supplies: Vec<RawSupply>,
 }
 struct RawSupply {
@@ -93,6 +95,27 @@ struct RawSupply {
     kind: FairnessKind,
     granularity: FairnessGranularity,
 }
+/// Record one scheduling constraint of the conclusion fairness as the
+/// mismatch reads it, charged to `work`.
+fn push_raw_supply(
+    work: &mut Work<'_>,
+    result: &mut PackageComposition<'_, '_>,
+    context: &fsl_package::CompositionModelContext<'_>,
+    supply: &filament_contract_model::CheckedFairnessSupply,
+    constraint: &FairnessConstraint,
+) -> Result<(), PackageCompositionRefusal> {
+    let operation = filament_exact::Identifier::new(work.text(&supply.operation)?)
+        .map_err(|_| PackageCompositionRefusal::Member)?;
+    work.room(&mut result.raw_supplies)?;
+    result.raw_supplies.push(RawSupply {
+        context: context.node().clone(),
+        operation,
+        kind: constraint.kind(),
+        granularity: constraint.granularity(),
+    });
+    Ok(())
+}
+
 /// A composition read preserves original semantic and native refusals.
 #[derive(Debug, thiserror::Error)]
 pub enum PackageCompositionRefusal {
@@ -1032,15 +1055,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                     let targets = view.supply_contexts_with_budget(supply, work.budget)?;
                     let context = root.model_context_with_budget(&targets, work.budget)?;
                     let constraint = supplied(&context, supply, &result.clauses, &mut work)?;
-                    let operation = filament_exact::Identifier::new(work.text(&supply.operation)?)
-                        .map_err(|_| PackageCompositionRefusal::Member)?;
-                    work.room(&mut result.raw_supplies)?;
-                    result.raw_supplies.push(RawSupply {
-                        context: context.node().clone(),
-                        operation,
-                        kind: constraint.kind(),
-                        granularity: constraint.granularity(),
-                    });
+                    push_raw_supply(&mut work, &mut result, &context, supply, &constraint)?;
                     work.room(&mut result.supplies)?;
                     result.supplies.push(constraint);
                 }
@@ -1051,6 +1066,9 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                             let context = root.model_context_with_budget(&targets, work.budget)?;
                             let constraint =
                                 supplied(&context, supply, &result.clauses, &mut work)?;
+                            // FSpec FR-176 "Fairness": an environment
+                            // scheduling constraint is conclusion fairness.
+                            push_raw_supply(&mut work, &mut result, &context, supply, &constraint)?;
                             let operation = OperationRef {
                                 context: context.node().clone(),
                                 operation: work.text(&supply.operation)?,

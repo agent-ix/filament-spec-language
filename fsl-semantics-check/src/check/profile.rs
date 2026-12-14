@@ -330,14 +330,15 @@ pub fn resolve_integer_division(
 }
 
 /// Resolve each header profile by identity against the closed typed profile
-/// roles of the value, model, temporal and protocol families, in source order
+/// roles of the value, model, temporal, protocol and composition families, in
+/// source order
 /// (FR-110). Every refusing
 /// profile is returned, in source order.
 ///
 /// An identity no layer has that `extension_of` classifies as an extension
 /// definition is an extension selection (FR-110 "Extension selection"), not a
 /// refusal. The selections are returned in header source order, each once.
-#[implements("FR-1052-AC-17")]
+#[implements("FR-1052-AC-17", "FR-1044-AC-20")]
 pub fn resolve_profiles(
     profiles: &[AuthoredProfileSelection],
     extension_of: &dyn Fn(&str) -> Option<DefinitionRef>,
@@ -353,6 +354,7 @@ pub fn resolve_profiles(
                 || crate::check::temporal_profile_from_identity(selected).is_some()
                 || AssuranceProfile::from_identity(selected).is_some()
                 || integer_division_role(selected).is_some()
+                || selected == crate::check::GUARANTEE_POWERSET_COMPOSITION_PROFILE
             {
                 return None;
             } else if let Some(extension) = extension_of(selected) {

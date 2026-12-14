@@ -72,9 +72,11 @@ mode:
    for `start`, digests equal to the independently computed ones, no
    `conditional_on`, no discharge record inside `record`; under
    the requirement `inconclusive`, `proof-not-certified`.
-10. `SysAGLive` `inconclusive`, `premise-unproved` naming slot 1 with
-    `result` `refuted`, with `discharge`, exit 22. For every listed item, equal
+10. `SysAGLive` `refuted` with `Grows`'s counterexample, `replay` naming
+    `Grows`, with `discharge`, exit 10. For every listed item, equal
     label, cause, certification, mismatch or counterexample, and discharge
-    record other than `run` and `by.guarantee`.
+    record other than `run`, `by.guarantee` and each component entry's
+    `certificate`; for a certified premise the native `certificate` is the
+    digest of the premise item's certificate and the planner's is `null`.
 11. `unsupported`, form `fixed-point`, both guarantees in edge order; no
     premise item and no provider request.
