@@ -32,8 +32,8 @@ pub mod zone_check;
 pub use zone_check::ZoneCheckLimits;
 
 use crate::bounds::ReplayLimits;
-use model_check_limits::{ExactProbLimits, ModelCheckLimits};
 use fsl_eval::smt::SmtEncodingLimits;
+use model_check_limits::{ExactProbLimits, ModelCheckLimits};
 use spine_limits::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
 use statistical_limits::{StatisticalLimits, TimedSampling};
 
@@ -52,7 +52,6 @@ impl Default for AccountingLimits {
 }
 
 impl AccountingLimits {
-
     /// The setting that raises `counter`'s bound (FR-255 Behavior 9).
     #[must_use]
     pub const fn setting_of(counter: Counter) -> Option<AccountingSetting> {
@@ -930,7 +929,8 @@ mod tests {
                 progress: crate::limits::spine_limits::ProgressLimits {
                     covered_positions: 42,
                 },
-                package: crate::limits::spine_limits::PackageEmissionLimits::default().with_output_bytes(44),
+                package: crate::limits::spine_limits::PackageEmissionLimits::default()
+                    .with_output_bytes(44),
                 ..SpineLimits::default()
             },
             library: LibraryLimits::default()

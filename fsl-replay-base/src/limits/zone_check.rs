@@ -47,12 +47,18 @@ impl SettingLimits for ZoneCheckLimits {
     #[implements("FR-255-AC-3", "FR-255-AC-61")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         vec![
-            (Setting::ZoneCheckMaxSymbolicStates, self.max_symbolic_states),
+            (
+                Setting::ZoneCheckMaxSymbolicStates,
+                self.max_symbolic_states,
+            ),
             (
                 Setting::ZoneCheckMaxSymbolicTransitions,
                 self.max_symbolic_transitions,
             ),
-            (Setting::ZoneCheckMaxAutomatonStates, self.max_automaton_states),
+            (
+                Setting::ZoneCheckMaxAutomatonStates,
+                self.max_automaton_states,
+            ),
             (Setting::ZoneCheckMaxZoneBytes, self.max_zone_bytes),
         ]
     }
