@@ -132,12 +132,8 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
     };
     use fsl_eval::simulation::model::TaskProductSystem;
 
-    let document = crate::zone_search::rpc_document_with(&[
-        ("fire_t1", &["phase"]),
-        ("fire_t2", &["phase"]),
-        ("fire_t3", &["phase"]),
-    ]);
-    let world = crate::timed_world::world(
+    let document = crate::task_automaton_lowering::task_document(&["t1", "t2", "t3"]);
+    let world = crate::timed_world::world_with_source_identity(
         &document,
         crate::zone_search::TIMED,
         &format!(
@@ -145,6 +141,7 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
             crate::timed_world::DENSE,
             crate::task_automaton_lowering::task_set_b(4)
         ),
+        "analyze-unit",
     );
     let system = world.system();
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "BFp").unwrap();
@@ -222,10 +219,11 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
         refutation.trace.steps.len()
     );
 
-    let once = crate::timed_world::world(
+    let once = crate::timed_world::world_with_source_identity(
         &crate::timed_world::document(&[], &[("go", &["phase"])]),
         crate::zone_search::TIMED,
         &crate::task_automaton_lowering::once_body(),
+        "analyze-unit",
     );
     let once_system = once.system();
     let once_product =

@@ -37,14 +37,7 @@ fn run(name: &str, tasks: &[&str], declarations: &str, items: Value) -> Run {
 
 fn request_for(name: &str, tasks: &[&str], declarations: &str, items: Value) -> std::path::PathBuf {
     let ws = Workspace::new(name);
-    let operations: Vec<(String, &[&str])> = tasks
-        .iter()
-        .map(|task| (format!("fire_{task}"), &["phase"][..]))
-        .collect();
-    let extra: Vec<(&str, &[&str])> = operations
-        .iter()
-        .map(|(name, fields)| (name.as_str(), *fields))
-        .collect();
+    let model_document = task_document(tasks);
     let body = format!("{}{}", crate::timed_world::DENSE, declarations);
     let unit = crate::timed_world::unit_text(
         crate::timed_world::PACKAGE,
@@ -54,10 +47,22 @@ fn request_for(name: &str, tasks: &[&str], declarations: &str, items: Value) -> 
     request_over(
         &ws,
         &unit,
-        &crate::timed_world::document(&[], &extra),
+        &model_document,
         &[rpc_snapshot()],
         json!({"items": items}),
     )
+}
+
+pub(crate) fn task_document(tasks: &[&str]) -> Vec<u8> {
+    let operations: Vec<(String, &[&str])> = tasks
+        .iter()
+        .map(|task| (format!("fire_{task}"), &["phase"][..]))
+        .collect();
+    let extra: Vec<(&str, &[&str])> = operations
+        .iter()
+        .map(|(name, fields)| (name.as_str(), *fields))
+        .collect();
+    crate::timed_world::document(&[], &extra)
 }
 
 fn request_for_with_task_product_work(
