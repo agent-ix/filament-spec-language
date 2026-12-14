@@ -827,13 +827,7 @@ pub fn execute_transfer(
             package,
             &refinement_node,
             [&concrete_binding, &abstract_binding],
-            fsl_replay::SubjectRunLimits {
-                normalization: limits.subject.normalization,
-                observation: limits.subject.observation,
-                expansion: limits.subject.expansion,
-                meter: limits.subject.meter,
-                emit: limits.subject.emit,
-            },
+            limits.subject,
         )
         .map_err(transfer_subject_refusal)?;
     let units = [checked.source().reference().clone()];

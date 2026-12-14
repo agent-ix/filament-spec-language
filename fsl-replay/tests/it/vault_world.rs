@@ -760,13 +760,7 @@ impl World {
                 initial: simulation.initial,
                 universes: simulation.universes,
             },
-            limits: fsl_replay::SubjectRunLimits {
-                normalization: simulation.limits.normalization,
-                observation: simulation.limits.observation,
-                expansion: simulation.limits.expansion,
-                meter: simulation.limits.meter,
-                emit: simulation.limits.emit,
-            },
+            limits: simulation.limits,
             proof_bounds,
         }
     }

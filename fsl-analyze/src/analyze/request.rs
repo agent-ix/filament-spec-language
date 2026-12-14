@@ -1115,13 +1115,7 @@ pub(crate) fn simulation<'a>(
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        limits: fsl_eval::simulation::model::SubjectRunLimits {
-            normalization: limits.subject.normalization,
-            observation: limits.subject.observation,
-            expansion: limits.subject.expansion,
-            meter: limits.subject.meter,
-            emit: limits.subject.emit,
-        },
+        limits: limits.subject,
     }
 }
 

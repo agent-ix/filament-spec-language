@@ -705,13 +705,7 @@ impl<'a> ReplaySubject<'a, '_> {
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            limits: fsl_eval::simulation::model::SubjectRunLimits {
-                normalization: self.limits.subject.normalization,
-                observation: self.limits.subject.observation,
-                expansion: self.limits.subject.expansion,
-                meter: self.limits.subject.meter,
-                emit: self.limits.subject.emit,
-            },
+            limits: self.limits.subject,
         }
     }
 
@@ -1376,13 +1370,7 @@ impl<'a> PackageFiniteReplay<'a> {
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
             universes: self.binding.universes.clone(),
-            limits: fsl_eval::simulation::model::SubjectRunLimits {
-                normalization: self.limits.subject.normalization,
-                observation: self.limits.subject.observation,
-                expansion: self.limits.subject.expansion,
-                meter: self.limits.subject.meter,
-                emit: self.limits.subject.emit,
-            },
+            limits: self.limits.subject,
         }
     }
 
@@ -1669,13 +1657,7 @@ pub fn package_replay_trace<'a, A: FiniteReplayMaterializer>(
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        limits: fsl_eval::simulation::model::SubjectRunLimits {
-            normalization: limits.subject.normalization,
-            observation: limits.subject.observation,
-            expansion: limits.subject.expansion,
-            meter: limits.subject.meter,
-            emit: limits.subject.emit,
-        },
+        limits: limits.subject,
     };
     let model = ModelSystem::new(simulation())
         .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;

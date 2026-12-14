@@ -4514,13 +4514,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
                     keys: vec!["c1".to_owned()],
                 }],
             },
-            limits: SubjectRunLimits {
-                normalization: simulation.limits.normalization,
-                observation: simulation.limits.observation,
-                expansion: simulation.limits.expansion,
-                meter: simulation.limits.meter,
-                emit: simulation.limits.emit,
-            },
+            limits: simulation.limits,
             proof_bounds: Vec::new(),
         },
         package_provision,
@@ -4599,13 +4593,7 @@ fn closure_path_reemits_in(library: &str) {
                 initial: simulation.initial.clone(),
                 universes: simulation.universes.clone(),
             },
-            limits: SubjectRunLimits {
-                normalization: simulation.limits.normalization,
-                observation: simulation.limits.observation,
-                expansion: simulation.limits.expansion,
-                meter: simulation.limits.meter,
-                emit: simulation.limits.emit,
-            },
+            limits: simulation.limits,
             proof_bounds: Vec::new(),
             reference_budget: simulation
                 .input
