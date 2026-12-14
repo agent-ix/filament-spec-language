@@ -1761,15 +1761,15 @@ pub fn decide_frame<V, E>(
     Ok(delta)
 }
 
-/// Enforces `declared.effect`'s frame and delta over `pre_document`/
-/// `post_document` (the documents `pre`/`post` were admitted from, read for
-/// their `field_values`, which [`PopulationBinding`] does not retain),
-/// through [`decide_frame`].
 enum BindingFrameFailure {
     Incomplete(AdmissionIncomplete),
     Fault(InternalFault),
 }
 
+/// Enforces `declared.effect`'s frame and delta over `pre_document`/
+/// `post_document` (the documents `pre`/`post` were admitted from, read for
+/// their `field_values`, which [`PopulationBinding`] does not retain),
+/// through [`decide_frame`].
 #[implements("FSpec-FR-046-AC-3")]
 fn enforce_frame(
     pre: &PopulationBinding,
