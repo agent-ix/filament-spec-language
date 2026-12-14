@@ -198,6 +198,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
+use fsl_package_base::internal::emit_limit_values;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::key::PopulationKey;
@@ -3208,13 +3209,11 @@ impl<'a> ModelSystem<'a> {
                         )?,
                     )
                 }
-                _ => AdmittedModel::Source(
-                    fsl_package_read::bare::state_model_with_population_domains(
-                        selections,
-                        types,
-                        normalized_models,
-                    )?,
-                ),
+                _ => AdmittedModel::Source(fsl_package_read::bare::state_model_with_population_domains(
+                    selections,
+                    types,
+                    normalized_models,
+                )?),
             },
         };
         let populations = model.populations();
@@ -3558,10 +3557,7 @@ impl<'a> ModelSystem<'a> {
             identity: identity_limits(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
                 work_units: worker_request.limits.meter.work_units,
-                output_bytes: fsl_package_base::internal::emit_limit_values(
-                    &worker_request.limits.emit,
-                )
-                .0,
+                output_bytes: emit_limit_values(&worker_request.limits.emit).0,
             })),
             worker_request,
             worker_selections,
