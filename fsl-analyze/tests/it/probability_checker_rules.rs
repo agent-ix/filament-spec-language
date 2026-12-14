@@ -52,10 +52,7 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
     let world = weighted_nested(false);
     let mut value: serde_json::Value = serde_json::from_slice(&produce(&world, "Control")).unwrap();
     for component in value["components"].as_array_mut().unwrap() {
-        component
-            .as_object_mut()
-            .unwrap()
-            .remove("zero_weight");
+        component.as_object_mut().unwrap().remove("zero_weight");
     }
     let mut document = fsl_replay::read_weighted_long_run_probability_certificate(
         &serde_json::to_vec(&value).unwrap(),
@@ -70,7 +67,10 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         .iter()
         .find(|action| action.identity.operation.contains("edge_a"))
         .unwrap();
-    let d = actions0.iter().find(|action| action.identity.operation.contains("edge_d")).unwrap();
+    let d = actions0
+        .iter()
+        .find(|action| action.identity.operation.contains("edge_d"))
+        .unwrap();
     let state1 = a.draws[0].successors[0].1.clone();
     let actions1 = system.actions(&state1).unwrap().unwrap();
     let b = actions1
@@ -155,26 +155,68 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
             limits(),
             &Cancel::new(),
         );
-        assert!(matches!(checked, Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
-            rule: ProbabilityCertificateRule::Malformed, at: ProbabilityCertificateLocus::Member("components"),
-        }))), "the old incomplete shape must refuse: {checked:?}");
+        assert!(
+            matches!(
+                checked,
+                Ok(ExactProbabilityCertificateCheck::Rejected(
+                    ProbabilityCertificateRejection {
+                        rule: ProbabilityCertificateRule::Malformed,
+                        at: ProbabilityCertificateLocus::Member("components"),
+                    }
+                ))
+            ),
+            "the old incomplete shape must refuse: {checked:?}"
+        );
         let component = &mut document.certificate.components[0];
         component.gain = ratio(0, 1);
-        let policy = component.policy.as_ref().unwrap().iter().map(|row| fsl_replay::LongRunPolicyRow {
-            state: row.state.clone(), choice: fsl_replay::LongRunPolicyChoice::Deterministic(fsl_replay::ProductAction::Identity(
-                fsl_replay::Schedule::of(&system, if row.state == key0 { &d.identity } else { &b.identity }).unwrap())),
-        }).collect();
+        let policy = component
+            .policy
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|row| fsl_replay::LongRunPolicyRow {
+                state: row.state.clone(),
+                choice: fsl_replay::LongRunPolicyChoice::Deterministic(
+                    fsl_replay::ProductAction::Identity(
+                        fsl_replay::Schedule::of(
+                            &system,
+                            if row.state == key0 {
+                                &d.identity
+                            } else {
+                                &b.identity
+                            },
+                        )
+                        .unwrap(),
+                    ),
+                ),
+            })
+            .collect();
         component.zero_weight = Some(fsl_replay::LongRunClassPair {
-            value: ratio(1, 2), gain: ratio(0, 1), bias: component.bias.clone(), policy,
+            value: ratio(1, 2),
+            gain: ratio(0, 1),
+            bias: component.bias.clone(),
+            policy,
         });
-        let bytes = fsl_replay::write_weighted_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
+        let bytes = fsl_replay::write_weighted_long_run_probability_certificate(
+            &document,
+            limits(),
+            &Cancel::new(),
+        )
+        .unwrap();
         let checked = world.checker().check_document_as(
-            world.package.checked().probabilistic_model().claims(), &document.certificate.identity,
-            &bytes, CertificateRole::Claim, limits(), &Cancel::new(),
+            world.package.checked().probabilistic_model().claims(),
+            &document.certificate.identity,
+            &bytes,
+            CertificateRole::Claim,
+            limits(),
+            &Cancel::new(),
         );
-        assert!(matches!(checked, Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+        assert!(
+            matches!(checked, Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
             rule: ProbabilityCertificateRule::InequalityFails, at: ProbabilityCertificateLocus::ProductState(ref key),
-        })) if *key == key1), "{name}: actual primary weights must reject at state1: {checked:?}");
+        })) if *key == key1),
+            "{name}: actual primary weights must reject at state1: {checked:?}"
+        );
     }
 }
 

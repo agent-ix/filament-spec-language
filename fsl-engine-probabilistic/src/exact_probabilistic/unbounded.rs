@@ -1459,6 +1459,15 @@ fn long_run_mdp(
     if mecs.is_empty() && product.decided.is_empty() {
         return Err(UnboundedError::InvalidState);
     }
+    let policy_bytes = predicate
+        .len()
+        .checked_mul(std::mem::size_of::<Option<usize>>())
+        .and_then(|bytes| bytes.checked_mul(2))
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(UnboundedError::MaxWorkingBytes)?;
+    if policy_bytes > limits.document.storage_bytes {
+        return Err(UnboundedError::MaxWorkingBytes);
+    }
     let mut selected_policy = vec![None; predicate.len()];
     let mut proof_policy = vec![None; predicate.len()];
     let mut components = Vec::new();

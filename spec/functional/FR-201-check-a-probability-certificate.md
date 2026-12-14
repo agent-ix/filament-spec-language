@@ -1555,20 +1555,23 @@ another same-dimension UnitId SHALL NOT substitute for that identity.
   `values` and `components`, with kind `"long-run"` and unchanged
   `{value,gain,bias}` component and `{state,value}` bias-row shapes. For a
   weighted every-scheduler MEC with positive internal weight, every primary
-  inequality keeps the actual action weight, including zero. Its selected
-  policy must attain the primary equations on recurrent states; transient
-  routing actions need not be tight. The component carries `zero_weight`
-  exactly when it contains zero-action end components: one independently
-  normalized signed bias-row vector per maximal end component of its
-  zero-weight staying actions, ordered by first complete key. These vectors
-  have exact independently rebuilt membership. At the parent value rho each
-  satisfies the unweighted minimum/maximum inequalities for every zero
-  staying action, and equality for the selected policy's zero-weight
-  recurrent actions. Missing, extra or duplicated vectors reject. This
-  member is absent for workloads, unweighted objectives and all-zero MECs,
-  whose existing unweighted component pair suffices; it never changes a true
-  weight to one in a positive-weight MEC. The producer emits independent
-  potentials when needed, without changing the exact numerical objective.
+  inequality keeps the actual action weight, including zero. The primary
+  pair carries the positive-denominator optimum rho_plus and gain zero.
+  Its selected policy attains equality at every state, including transient
+  states, and has a bottom class with a positive-weight selected action.
+  The component carries one scalar `zero_weight` class pair exactly when
+  zero-action end components exist. Its value rho_zero bounds every
+  independently derived maximal zero-action end component; its gain is zero
+  and its ordered bias rows cover exactly their union. Its required policy
+  covers exactly one witness component and uses only zero-weight actions
+  staying there. The unweighted inequalities hold on every zero component,
+  with equality for the witness policy. The checker computes the component
+  result as min(rho_plus,rho_zero) or max(rho_plus,rho_zero). Incorrect bias
+  coverage is malformed at components; incorrect witness coverage is
+  malformed at policy. This member is absent for workloads, unweighted
+  objectives, positive-only and all-zero MECs. All-zero MECs retain their
+  unweighted pair. Weighted every-scheduler bias offsets are unrestricted.
+  The following workload equations retain their existing gain convention.
   Values
   and component values SHALL be exact rationals in [0,1]. Transported
   `gain_C` SHALL equal `rho_C`, FR-199's weighted-ratio result, not the

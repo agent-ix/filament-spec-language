@@ -68,6 +68,19 @@ pub(super) fn zero_pair(
     meter: &mut Meter,
     shared: Option<&Budget>,
 ) -> Result<Option<ZeroWeightResult>, UnboundedError> {
+    let evidence_bytes = component
+        .len()
+        .checked_mul(
+            std::mem::size_of::<(ProbStateId, Rational)>()
+                .saturating_add(std::mem::size_of::<(ProbStateId, usize)>())
+                .saturating_add(std::mem::size_of::<Vec<usize>>())
+                .saturating_add(std::mem::size_of::<usize>()),
+        )
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(UnboundedError::MaxWorkingBytes)?;
+    if evidence_bytes > control.limits.document.storage_bytes {
+        return Err(UnboundedError::MaxWorkingBytes);
+    }
     let members = component
         .iter()
         .copied()

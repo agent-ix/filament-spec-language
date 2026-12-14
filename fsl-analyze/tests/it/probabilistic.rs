@@ -84,5 +84,6 @@ mod undefined_draw_refutation;
 #[path = "../support/units.rs"]
 mod units;
 mod weighted_long_run_certificate;
+mod weighted_zero_pairs;
 
 use fsl_replay::spine::default_accounting as units_default_accounting;

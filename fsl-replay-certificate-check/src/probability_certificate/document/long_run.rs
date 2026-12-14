@@ -41,11 +41,12 @@ mod zero_weight;
 /// Candidate evidence for one complete recurrent component.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LongRunProbabilityComponent {
-    /// Long-run fraction of the checked indicator in this component.
+    /// Long-run fraction, or the positive-denominator optimum in a mixed weighted MEC.
     pub value: Rational,
-    /// Selected long-run ratio marker, equal to `value`.
+    /// Centered gain zero for weighted every-scheduler evidence; otherwise `value`.
     pub gain: Rational,
-    /// Signed biases in strictly ascending complete-key order, first bias zero.
+    /// Signed biases in strictly ascending complete-key order. Unweighted and
+    /// workload evidence normalizes the first bias to zero.
     pub bias: Vec<ExactProbabilityValue>,
     /// The component's policy: present exactly under `minimum` or `maximum`,
     /// with one row per state of the component in ascending key order (FR-412

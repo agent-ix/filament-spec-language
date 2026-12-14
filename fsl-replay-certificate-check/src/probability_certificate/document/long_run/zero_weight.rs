@@ -14,6 +14,10 @@ pub(super) fn components(
     all_zero: &[bool],
     cx: &mut Context<'_>,
 ) -> Result<Vec<Vec<Vec<usize>>>, ProbabilityDocumentError> {
+    cx.reserve(
+        mecs.len()
+            .saturating_mul(std::mem::size_of::<Vec<Vec<usize>>>()),
+    )?;
     let mut result = vec![Vec::new(); mecs.len()];
     let Some(weights) = weights else {
         return Ok(result);
@@ -22,6 +26,9 @@ pub(super) fn components(
         if all_zero[index] {
             continue;
         }
+        cx.reserve(mec.len().saturating_mul(
+            std::mem::size_of::<(usize, usize)>() + std::mem::size_of::<Vec<Vec<usize>>>(),
+        ))?;
         let local = mec
             .iter()
             .enumerate()
@@ -37,6 +44,11 @@ pub(super) fn components(
                 if per_action.get(action).is_none_or(Rational::is_zero)
                     && successors.iter().all(|(next, _)| local.contains_key(next))
                 {
+                    cx.reserve(
+                        successors
+                            .len()
+                            .saturating_mul(std::mem::size_of::<usize>()),
+                    )?;
                     shape[at].push(successors.iter().map(|(next, _)| local[next]).collect());
                 }
             }
@@ -114,6 +126,18 @@ pub(super) fn check(
     let Some(pair) = &e.component.zero_weight else {
         return Ok(Some(malformed_member("components")));
     };
+    cx.reserve(
+        e.parts
+            .iter()
+            .map(Vec::len)
+            .sum::<usize>()
+            .saturating_mul(std::mem::size_of::<usize>()),
+    )?;
+    cx.reserve(
+        pair.policy
+            .len()
+            .saturating_mul(std::mem::size_of::<(usize, Vec<usize>)>()),
+    )?;
     let union = e
         .parts
         .iter()
