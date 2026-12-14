@@ -261,6 +261,152 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
             "{name}: components must reach the threshold check: {checked:?}"
         );
     }
+    let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    crate::provider_schema_support::assert_valid(
+        &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),
+        &encoded,
+        "native scalar weighted certificate",
+    );
+    let rejected = |value: &serde_json::Value, rule, at| {
+        let result = world
+            .checker()
+            .check_document_as(
+                world.package.checked().probabilistic_model().claims(),
+                &document.certificate.identity,
+                &serde_json::to_vec(value).unwrap(),
+                CertificateRole::Claim,
+                limits(),
+                &Cancel::new(),
+            )
+            .unwrap();
+        assert!(
+            matches!(result, ExactProbabilityCertificateCheck::Rejected(ref r) if r.rule == rule && r.at == at),
+            "{name}: {result:?}"
+        );
+    };
+    for alteration in ["missing", "duplicate", "reversed"] {
+        let mut changed = encoded.clone();
+        let bias = changed["components"][0]["zero_weight"]["bias"]
+            .as_array_mut()
+            .unwrap();
+        match alteration {
+            "missing" => {
+                bias.pop();
+            }
+            "duplicate" => bias.push(bias[0].clone()),
+            _ if bias.len() > 1 => bias.reverse(),
+            _ => continue,
+        }
+        rejected(
+            &changed,
+            ProbabilityCertificateRule::Malformed,
+            ProbabilityCertificateLocus::Member("components"),
+        );
+    }
+    for alteration in ["missing", "duplicate", "reversed"] {
+        let mut changed = encoded.clone();
+        let policy = changed["components"][0]["zero_weight"]["policy"]
+            .as_array_mut()
+            .unwrap();
+        match alteration {
+            "missing" => {
+                policy.pop();
+            }
+            "duplicate" => policy.push(policy[0].clone()),
+            _ if policy.len() > 1 => policy.reverse(),
+            _ => continue,
+        }
+        rejected(
+            &changed,
+            ProbabilityCertificateRule::Malformed,
+            ProbabilityCertificateLocus::Member("policy"),
+        );
+    }
+    if keys.len() > golden.zero_bias.len() {
+        let mut changed = encoded.clone();
+        let extra = encoded["components"][0]["bias"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                !encoded["components"][0]["zero_weight"]["bias"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|zero| zero["state"] == row["state"])
+            })
+            .unwrap()
+            .clone();
+        changed["components"][0]["zero_weight"]["bias"]
+            .as_array_mut()
+            .unwrap()
+            .push(extra);
+        rejected(
+            &changed,
+            ProbabilityCertificateRule::Malformed,
+            ProbabilityCertificateLocus::Member("components"),
+        );
+    }
+    if golden.witness.len() < golden.zero_bias.len() {
+        let mut changed = encoded.clone();
+        changed["components"][0]["zero_weight"]["policy"] =
+            encoded["components"][0]["policy"].clone();
+        rejected(
+            &changed,
+            ProbabilityCertificateRule::Malformed,
+            ProbabilityCertificateLocus::Member("policy"),
+        );
+    }
+    if golden.positive == (1, 3) {
+        // The true-weight equations can hold for this policy although its
+        // sole recurrent class has zero denominator. Positive recurrence is
+        // a separate obligation, located at the least parent key.
+        let mut changed = document.clone();
+        let component = &mut changed.certificate.components[0];
+        component.value = q(9, 10);
+        component.bias = rows(&[(0, 0, 1), (1, -9, 5), (2, 0, 1)]);
+        component.policy = Some(policy(&[(0, "u0"), (1, "v"), (2, "w")]));
+        let value = serde_json::from_slice(
+            &fsl_replay::write_weighted_long_run_probability_certificate(
+                &changed,
+                limits(),
+                &Cancel::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        rejected(
+            &value,
+            ProbabilityCertificateRule::InequalityFails,
+            ProbabilityCertificateLocus::ProductState(keys.values().min().unwrap().clone()),
+        );
+    }
+}
+
+#[trace(
+    "FR-201-AC-92",
+    "FSpec-FR-412-AC-33",
+    "FSpec-FR-412-AC-46",
+    "FSpec-FR-412-AC-47"
+)]
+#[test]
+fn scalar_zero_pair_pinned_transport_vectors_match_the_owned_schema() {
+    let vectors = crate::published_fspec::json(
+        "proposals/backend-provider-v1/long-run-component-vectors.json",
+    );
+    let schema = crate::provider_schema_support::provider_definition("ProbabilityCertificate");
+    let cases = vectors["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let mut value = vectors["base"].clone();
+        value["components"] = case["components"].clone();
+        assert_eq!(
+            schema.is_valid(&value),
+            case["valid"].as_bool().unwrap(),
+            "{}",
+            case["id"]
+        );
+    }
 }
 
 #[trace("FR-199-AC-6", "FR-201-AC-92", "FSpec-FR-412-AC-33")]
@@ -293,7 +439,60 @@ fn scalar_zero_pair_two_loop_golden_bounds_reach_the_actual_initial_threshold() 
                 accepts: false,
             },
         );
+        assert_actual_refutation(&world, name, zero);
     }
+}
+
+fn assert_actual_refutation(world: &World, name: &str, expected: i64) {
+    use fsl_analyze::analyze::{
+        analyze_items, exact_probabilistic_item, AnalyzeLimits, DeadlineSupply, Engines,
+    };
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut admission = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            world.request(name, fsl_replay::ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut admission,
+    )
+    .unwrap();
+    let terminal = records[0].terminal().unwrap();
+    assert!(
+        matches!(terminal.value(), fsl_replay::TerminalValue::Refuted),
+        "{name}: {:?}",
+        terminal.value()
+    );
+    let witness = records[0]
+        .probabilistic_counterexample
+        .as_ref()
+        .unwrap()
+        .evidence();
+    let bytes = witness.subsystem.as_ref().unwrap().as_bytes();
+    let document =
+        fsl_replay::read_weighted_long_run_probability_certificate(bytes, limits(), &Cancel::new())
+            .unwrap();
+    assert_eq!(document.certificate.values[0].value, q(expected, 1));
+    assert!(document
+        .certificate
+        .components
+        .iter()
+        .all(|component| component.value == q(expected, 1)));
+    assert!(matches!(
+        world
+            .checker()
+            .replay_witness(
+                &witness.item,
+                witness,
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+                &Cancel::new()
+            )
+            .unwrap(),
+        fsl_replay::ProbabilityWitnessReplay::Reproduced(_)
+    ));
 }
 #[trace("FR-199-AC-6", "FR-201-AC-92", "FSpec-FR-412-AC-46")]
 #[test]
