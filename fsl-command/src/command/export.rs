@@ -641,7 +641,7 @@ fn finish(
     program: &Program,
     output: Option<&Path>,
 ) -> Result<Option<RunResult>> {
-    let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
+    let application = fsl_replay::Application::BUILD;
     let (mut export, category, output_bytes, unsupported_observer, diagnostic) =
         fsl_export::outcome::compose(
             mapped,
