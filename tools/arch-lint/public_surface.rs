@@ -1843,6 +1843,7 @@ fn resolve_reexports_pass(
     changed
 }
 
+#[implements("FR-060-AC-11")]
 fn insert_reexport_route(
     routes: &mut ReexportRoutes,
     package: &str,
@@ -1915,6 +1916,7 @@ fn reexport_candidates(
     candidates.into_values().collect()
 }
 
+#[implements("FR-060-AC-11")]
 fn add_reexport_candidates(
     candidates: &mut BTreeMap<(ApiKey, Vec<String>, ReexportRoute), ReexportCandidate>,
     routes: &ReexportRoutes,
