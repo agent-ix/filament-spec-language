@@ -2257,8 +2257,8 @@ pub enum AnalyzeRefusal {
     /// The host refused memory the package reader had admitted; this says
     /// nothing about the package.
     #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
+        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
+        fsl_package::refusal_text::package_read_stage_text(.0.stage),
         .0.requested,
         .0.consumed
     )]

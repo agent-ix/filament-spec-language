@@ -249,6 +249,28 @@ impl CallOutcome {
     }
 }
 
+/// Why a called function's result has no run value (FR-650).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnsupportedResultReason {
+    /// The declared result type has no run value form on any route.
+    NoRunValueForm,
+    /// The compiled package records no exact run value type for the
+    /// declared result type, so a run from that package cannot return it.
+    PackageResultType,
+}
+
+impl std::fmt::Display for UnsupportedResultReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::NoRunValueForm => "has no run value form",
+            Self::PackageResultType => {
+                "has a type the compiled package records no run value type for, \
+                 so a run from the compiled package cannot return it"
+            }
+        })
+    }
+}
+
 /// Why [`run`] returned no outcome: a spine compile refusal, every
 /// stage-`call` refusal FR-100 names, or an internal failure (a broken S6a
 /// invariant, the kernel `CheckedInvariant` refusal, or a record's locus
@@ -278,12 +300,15 @@ pub enum RunRefusal {
         /// The request's `function` string.
         function: String,
     },
-    /// The named function's declared result type has no run value form
+    /// The named function's declared result type has no run value form, or
+    /// a compiled package's reader does not read it yet
     /// (`unknown_required_feature`, FR-650).
-    #[error("the result of the function {function} has no run value form")]
+    #[error("the result of the function `{function}` {reason}")]
     UnsupportedResult {
         /// The request's `function` string.
         function: String,
+        /// Why the result has no run value.
+        reason: UnsupportedResultReason,
     },
     /// An argument names no parameter of the called function
     /// (`invalid_runtime_input`).
@@ -633,7 +658,7 @@ impl RunRefusal {
                 }
                 object(details)
             }
-            Self::MissingDeclaration { function } | Self::UnsupportedResult { function } => {
+            Self::MissingDeclaration { function } | Self::UnsupportedResult { function, .. } => {
                 object(json!({"function": function}))
             }
             Self::UnknownParameter { parameter }
@@ -1184,6 +1209,7 @@ fn run_compiled_with_emission(
                         Err(super::run_value::WriteStop::NoForm) => {
                             return Err(Box::new(RunRefusal::UnsupportedResult {
                                 function: call.function.clone(),
+                                reason: UnsupportedResultReason::NoRunValueForm,
                             }));
                         }
                         Err(super::run_value::WriteStop::Fault(invariant)) => {
@@ -1910,6 +1936,7 @@ pub fn select<'a>(
     if !result_has_form {
         return Err(Box::new(RunRefusal::UnsupportedResult {
             function: function.to_owned(),
+            reason: UnsupportedResultReason::NoRunValueForm,
         }));
     }
     let name = fsl_foundation::QualifiedName::unqualified(first).map_err(|_| missing())?;

@@ -30,6 +30,7 @@ use ix_trace_rs::implements;
 use super::call::{
     admit_wire_arguments, bind_arguments, convert_call_failure, convert_outcome_resolving,
     is_identifier, Call, CallOutcome, CallValue, RunRefusal, SuppliedForms,
+    UnsupportedResultReason,
 };
 use super::run_value::{Forms, WriteStop};
 
@@ -192,6 +193,7 @@ fn run_package_resolving(
         Err(BareSelectionFailure::FunctionResultType { .. }) => {
             return Err(Box::new(RunRefusal::UnsupportedResult {
                 function: call.function.clone(),
+                reason: UnsupportedResultReason::PackageResultType,
             }));
         }
         Err(
@@ -385,6 +387,7 @@ fn run_package_resolving(
                 Ok(form) => Ok(CallOutcome::Completed(CallValue::Written(form))),
                 Err(WriteStop::NoForm) => Err(Box::new(RunRefusal::UnsupportedResult {
                     function: call.function.clone(),
+                    reason: UnsupportedResultReason::NoRunValueForm,
                 })),
                 Err(WriteStop::Fault(invariant)) => Err(Box::new(RunRefusal::Fault(
                     InternalFault::new("call", invariant),

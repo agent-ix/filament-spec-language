@@ -823,3 +823,39 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
         "{envelope}"
     );
 }
+
+/// A `native-replay/1` request whose package member is not canonical JSON
+/// (one byte inserted) refuses with the package refusal in words, never the
+/// `Debug` structure of the reader's refusal.
+#[test]
+fn a_noncanonical_replay_package_refusal_message_names_the_reason() {
+    let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
+    let path = fixture.request_file(&fixture.package);
+    let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+    assert!(text.contains("\"package\":{\""), "{text}");
+    std::fs::write(
+        &path,
+        text.replacen("\"package\":{\"", "\"package\":{ \"", 1),
+    )
+    .unwrap();
+    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect_err("a noncanonical package refuses");
+    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let document: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
+    )
+    .unwrap();
+    let message = document["diagnostics"][0]["message"]
+        .as_str()
+        .expect("a message");
+    assert!(
+        message.contains("the package bytes are not canonical JSON"),
+        "{message}"
+    );
+    for leak in ["CheckedPackageRefusal", "NoncanonicalWire", "loci", "None"] {
+        assert!(!message.contains(leak), "Debug text `{leak}`: {message}");
+    }
+}
