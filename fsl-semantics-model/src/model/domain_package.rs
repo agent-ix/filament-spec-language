@@ -19,6 +19,7 @@ use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{Presence, RationalDomain, TextType, ValueType};
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_forms::Expression;
+use ix_trace_rs::implements;
 
 /// `Model.profile` of a domain-package model: the Semantic IR contract its
 /// document is admitted under (FR-056). The one supported domain-package
@@ -635,7 +636,7 @@ pub struct OperationContractClause {
 #[derive(Clone, Debug)]
 pub struct ParsedOperationClause {
     /// Original selected-model clause declaration, the clause-text source unit.
-    pub clause: DeclarationKey,
+    pub(crate) clause: DeclarationKey,
     /// The operation whose contract the clause belongs to.
     pub operation: DeclarationKey,
     /// Whether the clause is a `requires` or an `ensures`.
@@ -649,9 +650,29 @@ pub struct ParsedOperationClause {
     /// The parsed clause text.
     pub expression: Expression,
     /// Genuine native parser expression spans, still in its clause wrapper.
-    pub spans: Option<fsl_forms::ExpressionSpans>,
+    pub(crate) spans: Option<fsl_forms::ExpressionSpans>,
     /// Exact decoded selected-model clause text; wrapper bytes are excluded.
-    pub text: String,
+    pub(crate) text: String,
+}
+
+impl ParsedOperationClause {
+    /// Original selected-model declaration naming the clause-text source unit.
+    #[implements("FR-105-AC-21")]
+    pub fn source_declaration(&self) -> &DeclarationKey {
+        &self.clause
+    }
+
+    /// Genuine expression spans in the native clause wrapper, when captured.
+    #[implements("FR-105-AC-21")]
+    pub fn source_spans(&self) -> Option<&fsl_forms::ExpressionSpans> {
+        self.spans.as_ref()
+    }
+
+    /// Exact decoded selected-model clause text, without wrapper bytes.
+    #[implements("FR-105-AC-21")]
+    pub fn source_text(&self) -> &str {
+        &self.text
+    }
 }
 
 /// One type-level clause classified `Invariant` or `Guard` (FR-366),

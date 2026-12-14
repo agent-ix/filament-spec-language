@@ -21,7 +21,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::model::domain_package::ParsedOperationClause;
+use fsl_semantics_model::model::domain_package::ParsedOperationClause;
 use fsl_forms::{DeclarationSpans, ExpressionSpans};
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion, SourceRegionRef};
 use fsl_foundation::source_map::SourceMap;
@@ -240,8 +240,12 @@ fn imported_region<'a>(
     let clause = clauses.into_iter().find(|clause| {
         clause.operation.node == *operation && clause.kind == *kind && clause.position == *position
     })?;
-    let span = clause_text_span(&clause.text, span_at(clause.spans.as_ref()?, location)?)?;
-    let Ok(source) = RawSourceRef::new(&clause.clause.package, &clause.clause.node) else {
+    let span = clause_text_span(
+        ParsedOperationClause::source_text(clause),
+        span_at(ParsedOperationClause::source_spans(clause)?, location)?,
+    )?;
+    let source_declaration = ParsedOperationClause::source_declaration(clause);
+    let Ok(source) = RawSourceRef::new(&source_declaration.package, &source_declaration.node) else {
         return None;
     };
     region(&source, None, span)

@@ -28,9 +28,9 @@ use filament_semantic_value::temporal::StateClauseKind;
 
 use super::refusal::SemanticCheckRefusal;
 use super::state_clause::{ClauseView, TypedStateClause};
-use crate::model::domain_package::ParsedOperationClause;
 use crate::model::refusal::{MemberPath, MemberRoot};
 use filament_checked::model::operation_clause::CheckedOperationClause;
+use fsl_semantics_model::model::domain_package::ParsedOperationClause;
 
 /// A [`ParsedOperationClause`] with its operation resolved by the assembler.
 #[derive(Clone, Debug)]
@@ -112,13 +112,14 @@ pub(crate) fn checked_operation_clause(
 ) -> Result<CheckedOperationClause, super::SemanticCheckRefusal> {
     use fsl_foundation::source::provenance::{InvalidProvenance, RawSourceRef};
 
+    let source_declaration = ParsedOperationClause::source_declaration(&declaration.clause);
     let source = RawSourceRef::new(
-        declaration.clause.clause.package.clone(),
-        declaration.clause.clause.node.clone(),
+        source_declaration.package.clone(),
+        source_declaration.node.clone(),
     )
     .map_err(|reason| {
         // RawSourceRef::new refuses only an empty authority or identity.
-        let key = declaration.clause.clause.clone();
+        let key = source_declaration.clone();
         let fault = if reason == InvalidProvenance::EmptyAuthority {
             super::KeyFault::UnadmittedPackage(key)
         } else {
@@ -158,8 +159,8 @@ pub(crate) fn checked_operation_clause(
             artifact: declaration.clause.artifact.clone(),
             span: declaration.clause.span,
             source: Some(source),
-            spans: declaration.clause.spans.clone(),
-            text: declaration.clause.text.as_str().into(),
+            spans: ParsedOperationClause::source_spans(&declaration.clause).cloned(),
+            text: ParsedOperationClause::source_text(&declaration.clause).into(),
             operation: declaration.operation.clone(),
             slot_names,
             population_types,
