@@ -351,6 +351,9 @@ fn unsynchronised_writes_body() -> String {
 #[test]
 #[trace("FR-620-AC-22")]
 fn function_target_without_source_observation_is_refused_before_items() {
+    use crate::analyze_cli_support::{Fr290, Run};
+    use fsl_command::command::{self, RunCause};
+
     let ws = Workspace::new("cov-function-without-source-observation");
     let path = litmus_request(
         &ws,
@@ -366,8 +369,8 @@ fn function_target_without_source_observation_is_refused_before_items() {
         .to_string()
         .as_bytes(),
     );
-    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).expect("request"))
-        .expect("request JSON");
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
     request["request"]["documents"]
         .as_array_mut()
         .expect("provisioned request documents")
@@ -381,7 +384,21 @@ fn function_target_without_source_observation_is_refused_before_items() {
         .expect("request members")
         .remove("source_observation");
     std::fs::write(&path, request.to_string()).expect("request is rewritten");
-    let run = analyze(&path);
+    let result = command::analyze_with_providers(
+        &path,
+        &Fr290,
+        Vec::new(),
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    );
+    let error = result
+        .as_ref()
+        .expect_err("the source observation is required");
+    let RunCause::AnalyzeRequest { member, .. } = &error.cause else {
+        panic!("expected the typed analyze request refusal: {error}");
+    };
+    assert_eq!(member, "source_observation");
+    let run = Run::from_analyze_result(result);
     let document = run.document();
     assert_eq!(run.exit, 20, "{document}");
     assert_eq!(document["items"], json!([]), "{document}");

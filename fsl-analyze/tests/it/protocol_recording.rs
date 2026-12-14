@@ -1574,6 +1574,13 @@ fn failed_attempt_then_successful_retry_has_one_effect_and_no_duplicate() {
         |package, recoveries| {
             let recovery = recoveries[0].clone();
             let run = paid_recording(json!([
+                {"kind":"attempt", "node":"Pay::Main::C", "role":"w",
+                 "instance":workflow_key(), "keys":{"attempt":"operation-1"},
+                 "outcome":"failed"},
+                {"kind":"attempt", "node":"Pay::Main::C", "role":"w",
+                 "instance":workflow_key(),
+                 "keys":{"attempt":"operation-2", "retry_of":"operation-1"},
+                 "outcome":"successful"},
                 paid_effect("effect-2", "operation-2"),
                 compensation_attempt("comp-1", "failed", None),
                 compensation_attempt("comp-2", "successful", Some("comp-1")),
@@ -1585,31 +1592,66 @@ fn failed_attempt_then_successful_retry_has_one_effect_and_no_duplicate() {
                 Some(&workflow_key()),
                 None,
             )
-            .expect("readable paid recording with original recovery evidence");
-
-            assert!(!assessed
+            .expect("readable forward attempts with original recovery evidence");
+            let attempts: Vec<_> = assessed
                 .facts
                 .iter()
-                .any(|fact| matches!(fact, RecordingFact::DuplicateBusinessEffect { .. })));
-            let attempts: Vec<_> = assessed
+                .filter(|fact| matches!(fact, RecordingFact::AttemptOutcome { .. }))
+                .collect();
+            assert_eq!(
+                serde_json::to_value(attempts).expect("attempt facts"),
+                json!([
+                    {"kind":"attempt-outcome", "attempt":"operation-1",
+                     "outcome":"failed", "observation":0},
+                    {"kind":"attempt-outcome", "attempt":"operation-2", "retry_of":"operation-1",
+                     "outcome":"successful", "observation":1},
+                    {"kind":"attempt-outcome", "attempt":"comp-1", "registration":"registration-1",
+                     "outcome":"failed", "observation":3},
+                    {"kind":"attempt-outcome", "attempt":"comp-2", "registration":"registration-1",
+                     "retry_of":"comp-1", "outcome":"successful", "observation":4}
+                ])
+            );
+            let successful_forward: Vec<_> = assessed
                 .facts
                 .iter()
                 .filter_map(|fact| match fact {
                     RecordingFact::AttemptOutcome {
                         attempt,
-                        retry_of,
+                        registration: None,
                         outcome,
                         ..
-                    } => Some((attempt, retry_of, outcome)),
+                    } if outcome == "successful" => Some(attempt),
                     _ => None,
                 })
                 .collect();
-            assert_eq!(attempts.len(), 2, "{:#?}", assessed.facts);
-            assert_eq!(attempts[0].2, "failed");
-            assert_eq!(attempts[1].2, "successful");
-            assert_eq!(attempts[1].1, &Some(json!("comp-1")));
-            assert!(assessed.facts.iter().any(|fact| matches!(fact,
-            RecordingFact::Recovery { outcome, .. } if outcome == "successful")));
+            let effects: Vec<_> = run["observations"]
+                .as_array()
+                .expect("observations")
+                .iter()
+                .filter(|row| row["kind"] == "effect")
+                .collect();
+            assert_eq!(effects.len(), 1, "the failed forward attempt has no effect");
+            assert_eq!(successful_forward.len(), 1);
+            assert_eq!(&effects[0]["keys"]["attempt"], successful_forward[0]);
+            assert_eq!(effects[0]["keys"]["business_effect"], "effect-2");
+            assert_eq!(effects[0]["keys"]["registration"], "registration-1");
+            assert_eq!(effects[0]["occurrence"], json!({"path":[], "ordinal":0}));
+            assert!(!assessed
+                .facts
+                .iter()
+                .any(|fact| matches!(fact, RecordingFact::DuplicateBusinessEffect { .. })));
+            let recoveries: Vec<_> = assessed
+                .facts
+                .iter()
+                .filter(|fact| matches!(fact, RecordingFact::Recovery { .. }))
+                .collect();
+            assert_eq!(
+                serde_json::to_value(recoveries).expect("recovery facts"),
+                json!([
+                    {"kind":"recovery", "registration":"registration-1",
+                     "outcome":"successful", "observation":5}
+                ])
+            );
         },
     );
 }
@@ -1625,7 +1667,14 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
         |package, recoveries| {
             let recovery = recoveries[0].clone();
             let run = paid_recording(json!([
+                {"kind":"attempt", "node":"Pay::Main::C", "role":"w",
+                 "instance":workflow_key(), "keys":{"attempt":"operation-1"},
+                 "outcome":"successful"},
                 paid_effect("effect-1", "operation-1"),
+                {"kind":"attempt", "node":"Pay::Main::C", "role":"w",
+                 "instance":workflow_key(),
+                 "keys":{"attempt":"operation-2", "retry_of":"operation-1"},
+                 "outcome":"successful"},
                 paid_effect("effect-2", "operation-2"),
                 compensation_attempt("comp-1", "successful", None),
                 compensation_attempt("comp-2", "successful", Some("comp-1")),
@@ -1637,38 +1686,89 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
                 Some(&workflow_key()),
                 None,
             )
-            .expect("readable paid recording with original recovery evidence");
-
+            .expect("readable forward attempts with original recovery evidence");
+            let attempts: Vec<_> = assessed
+                .facts
+                .iter()
+                .filter(|fact| matches!(fact, RecordingFact::AttemptOutcome { .. }))
+                .collect();
             assert_eq!(
-                assessed
-                    .facts
-                    .iter()
-                    .filter(|fact| matches!(fact, RecordingFact::DuplicateBusinessEffect { .. }))
-                    .count(),
-                1,
-                "{:#?}",
-                assessed.facts
+                serde_json::to_value(attempts).expect("attempt facts"),
+                json!([
+                    {"kind":"attempt-outcome", "attempt":"operation-1",
+                     "outcome":"successful", "observation":0},
+                    {"kind":"attempt-outcome", "attempt":"operation-2", "retry_of":"operation-1",
+                     "outcome":"successful", "observation":2},
+                    {"kind":"attempt-outcome", "attempt":"comp-1", "registration":"registration-1",
+                     "outcome":"successful", "observation":4},
+                    {"kind":"attempt-outcome", "attempt":"comp-2", "registration":"registration-1",
+                     "retry_of":"comp-1", "outcome":"successful", "observation":5}
+                ])
             );
-            assert_eq!(
-            assessed
+            let successful_forward: Vec<_> = assessed
                 .facts
                 .iter()
-                .filter(|fact| matches!(fact, RecordingFact::AttemptOutcome { outcome, .. } if outcome == "successful"))
-                .count(),
-            2,
-            "{:#?}",
-            assessed.facts
-        );
-            assert_eq!(
-            assessed
+                .filter_map(|fact| match fact {
+                    RecordingFact::AttemptOutcome {
+                        attempt,
+                        registration: None,
+                        outcome,
+                        ..
+                    } if outcome == "successful" => Some(attempt),
+                    _ => None,
+                })
+                .collect();
+            let effects: Vec<_> = run["observations"]
+                .as_array()
+                .expect("observations")
+                .iter()
+                .filter(|row| row["kind"] == "effect")
+                .collect();
+            assert_eq!(effects.len(), 2);
+            assert_eq!(successful_forward.len(), 2);
+            for (index, effect) in effects.iter().enumerate() {
+                assert_eq!(&effect["keys"]["attempt"], successful_forward[index]);
+                assert_eq!(
+                    effect["keys"]["business_effect"],
+                    json!(format!("effect-{}", index + 1))
+                );
+                assert_eq!(effect["keys"]["registration"], "registration-1");
+                assert_eq!(effect["occurrence"], json!({"path":[], "ordinal":0}));
+            }
+            let duplicates: Vec<_> = assessed
                 .facts
                 .iter()
-                .filter(|fact| matches!(fact, RecordingFact::Recovery { outcome, .. } if outcome == "successful"))
-                .count(),
-            1,
-            "{:#?}",
-            assessed.facts
-        );
+                .filter_map(|fact| match fact {
+                    RecordingFact::DuplicateBusinessEffect {
+                        registration,
+                        occurrence,
+                        business_effect_keys,
+                        value,
+                    } => Some((registration, occurrence, business_effect_keys, value)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(duplicates.len(), 1, "{:#?}", assessed.facts);
+            let (registration, occurrence, keys, value) = duplicates[0];
+            assert_eq!(registration, &Some(json!("registration-1")));
+            assert_eq!(occurrence.instance, workflow_key());
+            assert_eq!(occurrence.node, "Pay::Main::Paid");
+            assert_eq!(occurrence.path, json!([]));
+            assert_eq!(occurrence.ordinal, 0);
+            assert_eq!(keys, &vec![json!("effect-1"), json!("effect-2")]);
+            assert_eq!(value, "duplicate");
+            let recoveries: Vec<_> = assessed
+                .facts
+                .iter()
+                .filter(|fact| matches!(fact, RecordingFact::Recovery { .. }))
+                .collect();
+            assert_eq!(
+                serde_json::to_value(recoveries).expect("recovery facts"),
+                json!([
+                    {"kind":"recovery", "registration":"registration-1",
+                     "outcome":"successful", "observation":6}
+                ])
+            );
         },
     );
 }
