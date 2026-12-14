@@ -6,6 +6,7 @@ use crate::wire_id::WireGraphPreparationError;
 use filament_contract_model::{
     CheckedTraversalBudget, CheckedTraversalCharge, NativeJoinLocus, NativeJoinLocusSource,
 };
+use ix_trace_rs::implements;
 
 #[implements("FR-940-AC-67", "FR-940-AC-39")]
 pub(super) fn diagnostic_failure(failure: InputPreparationFailure) -> WireGraphPreparationError {
