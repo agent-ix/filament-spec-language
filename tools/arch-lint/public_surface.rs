@@ -4621,10 +4621,10 @@ mod tests {
     #[trace("FR-060-AC-11")]
     fn workspace_associated_members_follow_canonical_and_opaque_type_owners() {
         let root = workspace_use_fixture(
-            "fn consume() { provider::Record::new(); provider::GlobRecord::new(); provider::Opaque::used(); }",
+            "fn consume(value: &provider::Opaque) { provider::Record::new(); provider::GlobRecord::new(); provider::Opaque::used(); value.by_ref(); }",
             "",
         );
-        fs::write(root.path().join("provider/src/lib.rs"), "mod defs { pub struct Record; pub struct GlobRecord; } mod implementation { use crate::defs::Record; impl Record { pub fn new() -> Self { Self } pub fn unused() {} } } mod glob_implementation { use crate::defs::*; impl GlobRecord { pub fn new() -> Self { Self } pub fn unused() {} } } pub use defs::{Record, GlobRecord}; macro_rules! opaque { () => { pub struct Opaque; } } opaque!(); impl Opaque { pub fn used() {} pub fn unused() {} }").expect("associated member provider");
+        fs::write(root.path().join("provider/src/lib.rs"), "mod defs { pub struct Record; pub struct GlobRecord; } mod implementation { use crate::defs::Record; impl Record { pub fn new() -> Self { Self } pub fn unused() {} } } mod glob_implementation { use crate::defs::*; impl GlobRecord { pub fn new() -> Self { Self } pub fn unused() {} } } pub use defs::{Record, GlobRecord}; macro_rules! opaque { () => { pub struct Opaque; } } opaque!(); impl Opaque { pub fn used() {} pub fn by_ref(&self) {} pub fn unused() {} }").expect("associated member provider");
         let scan = scan_public_surface(root.path()).expect("associated member scan");
         for (path, used) in [
             ("implementation::Record::new", true),
@@ -4632,6 +4632,7 @@ mod tests {
             ("glob_implementation::GlobRecord::new", true),
             ("glob_implementation::GlobRecord::unused", false),
             ("Opaque::used", true),
+            ("Opaque::by_ref", true),
             ("Opaque::unused", false),
         ] {
             let key = ApiKey {
