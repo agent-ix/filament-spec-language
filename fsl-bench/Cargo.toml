@@ -129,6 +129,11 @@ missing_docs = "warn"
 all = "deny"
 
 [[test]]
+name = "grammar_generator"
+path = "tests/grammar_generator.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "property_generators"
 path = "tests/it/main.rs"
 required-features = ["property-generators"]
