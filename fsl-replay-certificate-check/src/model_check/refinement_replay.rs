@@ -919,6 +919,7 @@ pub fn replay_initial_refinement_query(
 }
 
 /// Keep Initial's native interruption separate from semantic disagreement.
+#[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 fn initial_verdict(
     verdict: StepVerdict,
     initial: usize,

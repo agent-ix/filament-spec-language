@@ -486,6 +486,7 @@ impl StepRecordsSettlement {
 /// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FR-146-AC-8")]
 #[implements("FR-1051-AC-42", "FR-1051-AC-44")]
+#[implements("FR-1051-AC-43")]
 pub fn settle_step_records(
     verdicts: Vec<StepRecordVerdict>,
     mut certification: StepCertification,
@@ -581,6 +582,7 @@ fn settled(row: Row) -> StepSimulationSettlement {
 /// the first query triggering it wins: the initial query, the hypothesis
 /// items, then the step rows in declaration order.
 #[implements("FR-146-AC-8")]
+#[implements("FR-1051-AC-43")]
 fn safety_of(
     records: &[StepSimulationSettlement],
     counterexamples: &[bool],
@@ -616,6 +618,7 @@ fn safety_of(
 
 /// The first of FR-468's rules before "Other backend results" that applies.
 #[implements("FR-1051-AC-44")]
+#[implements("FR-1051-AC-43")]
 fn decisive_row(
     records: &[StepSimulationSettlement],
     counterexamples: &[bool],

@@ -4,6 +4,7 @@
 use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_exact::Cancel;
+use ix_trace_rs::implements;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{ConstraintValue, ExpansionLimit, ExpansionStop};
 use fsl_foundation::budget::OutputAdmission;
@@ -15,6 +16,7 @@ use super::{ModelCheckLimit, ReachedLimit, RefinementTraceSettlement, ReplayRefu
 
 /// `None` admits this candidate; a reading without a true defined antecedent
 /// cannot refute the Base query. Native interruptions remain interruptions.
+#[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 pub(super) fn check(
     package: &CheckedPackage,
     refinement: &CheckedRefinement,
@@ -45,6 +47,7 @@ pub(super) fn check(
 }
 
 /// Retain exactly the checked SMT hypothesis rows, with stable name order.
+#[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 fn selected<'a>(
     package: &'a CheckedPackage,
     refinement: &CheckedRefinement,
@@ -93,6 +96,7 @@ fn selected<'a>(
 }
 
 /// Preserve the first native refusal before observing a later cancellation.
+#[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 fn stopped(
     meter: filament_exact::ScalarLimits,
     max_candidates: u64,
