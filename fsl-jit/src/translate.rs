@@ -388,7 +388,9 @@ fn contains_call(root: CheckedNode<'_>) -> bool {
 enum State {
     Declared(FuncId, Ty),
     Done(FuncId, Ty),
-    Unsupported,
+    // A caller reports its own call site. Selecting this function later
+    // must still report the original construct and its precise location.
+    Unsupported(Box<Outside>),
 }
 
 struct FunctionCompileFrame<'a> {
@@ -673,12 +675,10 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Some(State::Declared(id, ty)) | Some(State::Done(id, ty)) => {
                 return Ok((*id, *ty));
             }
-            Some(State::Unsupported) => return Err(self.placeholder(index)),
+            Some(State::Unsupported(cause)) => return Err(Failure::Unsupported((**cause).clone())),
             None => self.ensure_recursive_groups(index)?,
         }
-        let Some(first) = self.prepare_function(index)? else {
-            return Err(self.placeholder(index));
-        };
+        let first = self.prepare_function(index)?;
         let mut stack = vec![first];
         while let Some(action) = stack.last().map(|frame| {
             if let Some((callee, site)) = frame.calls.get(frame.next_call) {
@@ -695,7 +695,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                             frame.next_call += 1;
                         }
                     }
-                    Some(State::Unsupported) => {
+                    Some(State::Unsupported(_)) => {
                         let outside = self.unsupported_call(site)?;
                         let Some(frame) = stack.pop() else {
                             return Err(fault("jit-function-compile-stack-present").into());
@@ -704,14 +704,13 @@ impl<'a, 'm> Compiler<'a, 'm> {
                             frame.id,
                             self.recursive_group.contains_key(&frame.index),
                         )?;
-                        self.state.insert(frame.index, State::Unsupported);
+                        let failure = self.remember_unsupported(frame.index, outside);
                         if current == index {
-                            return Err(Failure::Unsupported(outside));
+                            return Err(failure);
                         }
                     }
                     None => match self.prepare_function(callee) {
-                        Ok(Some(frame)) => stack.push(frame),
-                        Ok(None) => {}
+                        Ok(frame) => stack.push(frame),
                         Err(Failure::Unsupported(_)) => {}
                         Err(other) => return Err(other),
                     },
@@ -743,9 +742,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
                             frame.id,
                             self.recursive_group.contains_key(&frame.index),
                         )?;
-                        self.state.insert(frame.index, State::Unsupported);
+                        let failure = self.remember_unsupported(frame.index, outside);
                         if frame.index == index {
-                            return Err(Failure::Unsupported(outside));
+                            return Err(failure);
                         }
                     }
                     Err(other) => return Err(other),
@@ -754,7 +753,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         }
         match self.state.get(&index) {
             Some(State::Done(id, ty)) => Ok((*id, *ty)),
-            Some(State::Unsupported) => Err(self.placeholder(index)),
+            Some(State::Unsupported(cause)) => Err(Failure::Unsupported((**cause).clone())),
             Some(State::Declared(..)) | None => Err(fault("jit-function-compile-completed").into()),
         }
     }
@@ -861,10 +860,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         Ok(())
     }
 
-    fn prepare_function(
-        &mut self,
-        index: usize,
-    ) -> Result<Option<FunctionCompileFrame<'a>>, Failure> {
+    fn prepare_function(&mut self, index: usize) -> Result<FunctionCompileFrame<'a>, Failure> {
         let graph = self.graph;
         let (Some(function), Some(identity)) = (
             graph.checked().functions().function_state(index),
@@ -873,8 +869,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             return Err(fault("jit-function-index").into());
         };
         let Some(callable) = graph.checked().functions().callable_by_identity(&identity) else {
-            self.state.insert(index, State::Unsupported);
-            return Ok(None);
+            return Err(self.remember_unsupported(index, untranslated(function.body())));
         };
         let outside = first_outside_body(
             graph.checked(),
@@ -884,8 +879,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         )
         .map_err(|fault| Failure::Prepare(PrepareFailure::Fault(fault)))?;
         if let Some(outside) = outside {
-            self.state.insert(index, State::Unsupported);
-            return Err(Failure::Unsupported(outside));
+            return Err(self.remember_unsupported(index, outside));
         }
         let parameters: Vec<Option<Ty>> = callable
             .parameters()
@@ -893,8 +887,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             .map(|(_, t)| type_of(t))
             .collect();
         let Some(result_ty) = type_of(function.body().value_type()) else {
-            self.state.insert(index, State::Unsupported);
-            return Err(Failure::Unsupported(untranslated(function.body())));
+            return Err(self.remember_unsupported(index, untranslated(function.body())));
         };
         let recursive = self.recursive_group.contains_key(&index);
         let id = self.declare_function(index, recursive)?;
@@ -912,7 +905,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             }
             pending.extend(node.children().into_iter().rev());
         }
-        Ok(Some(FunctionCompileFrame {
+        Ok(FunctionCompileFrame {
             index,
             id,
             result_ty,
@@ -920,7 +913,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             body: function.body(),
             calls,
             next_call: 0,
-        }))
+        })
     }
 
     fn unsupported_call(&self, node: CheckedNode<'_>) -> Result<Outside, Failure> {
@@ -935,11 +928,10 @@ impl<'a, 'm> Compiler<'a, 'm> {
         })
     }
 
-    fn placeholder(&self, index: usize) -> Failure {
-        match self.graph.checked().functions().function_state(index) {
-            Some(function) => Failure::Unsupported(untranslated(function.body())),
-            None => fault("jit-function-index").into(),
-        }
+    fn remember_unsupported(&mut self, index: usize, cause: Outside) -> Failure {
+        self.state
+            .insert(index, State::Unsupported(Box::new(cause.clone())));
+        Failure::Unsupported(cause)
     }
 
     fn build(
@@ -1336,7 +1328,7 @@ impl Emitter<'_, '_, '_> {
         };
         let Some((callee, result_ty)) = self.state.get(function).and_then(|state| match state {
             State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
-            State::Unsupported => None,
+            State::Unsupported(_) => None,
         }) else {
             return Err(self.unsupported(root));
         };
@@ -2573,7 +2565,7 @@ impl Emitter<'_, '_, '_> {
         let Some((left_callee, left_result_ty)) =
             self.state.get(left_function).and_then(|state| match state {
                 State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
-                State::Unsupported => None,
+                State::Unsupported(_) => None,
             })
         else {
             return Err(self.unsupported(root));
@@ -2583,7 +2575,7 @@ impl Emitter<'_, '_, '_> {
                 .get(right_function)
                 .and_then(|state| match state {
                     State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
-                    State::Unsupported => None,
+                    State::Unsupported(_) => None,
                 })
         else {
             return Err(self.unsupported(root));
@@ -2728,7 +2720,7 @@ impl Emitter<'_, '_, '_> {
         };
         let Some((callee, _)) = self.state.get(function).and_then(|state| match state {
             State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
-            State::Unsupported => None,
+            State::Unsupported(_) => None,
         }) else {
             return Err(self.unsupported(root));
         };
@@ -3083,7 +3075,7 @@ impl Emitter<'_, '_, '_> {
         };
         let Some((callee, result_ty)) = self.state.get(function).and_then(|state| match state {
             State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
-            State::Unsupported => None,
+            State::Unsupported(_) => None,
         }) else {
             return Err(self.unsupported(node));
         };
@@ -4820,7 +4812,7 @@ impl Emitter<'_, '_, '_> {
                 let Some((callee, result_ty)) =
                     self.state.get(function).and_then(|state| match state {
                         State::Declared(id, ty) | State::Done(id, ty) => Some((id, ty)),
-                        State::Unsupported => None,
+                        State::Unsupported(_) => None,
                     })
                 else {
                     return Err(self.unsupported(node));
