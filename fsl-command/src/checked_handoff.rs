@@ -168,7 +168,13 @@ pub enum Error {
     #[error("{0}")]
     Compile(#[from] package_inputs::Error),
     /// Contract IR's reader refused the emitted package.
-    #[error("the reader refused the emitted package: {0}")]
+    #[error(
+        "the reader refused the emitted package: {}",
+        fsl_package::refusal_text::checked_package_refusal_text(
+            .0,
+            fsl_package::refusal_text::checked_package_cause_spelling(.0).as_deref()
+        )
+    )]
     ReaderRefused(Box<CheckedPackageRefusal>),
     /// Contract IR's reader reached a limit before a conclusion.
     #[error("the reader reached a limit: {0}")]
@@ -178,8 +184,8 @@ pub enum Error {
     ReaderCatalogUnavailable(String),
     /// The host refused an allocation Contract IR's reader had admitted; nothing was judged.
     #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
+        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
+        fsl_package::refusal_text::package_read_stage_text(.0.stage),
         .0.requested,
         .0.consumed
     )]
@@ -966,5 +972,52 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
         );
         assert!(view.is_reader_backed());
         assert!(view.is_for_package(compiled.checked()));
+    }
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::Error;
+    use filament_contract_model::{
+        CheckedPackageHostAllocationFailed, CheckedPackageRefusal, CheckedPackageRefusalCause,
+        CheckedPackageRefusalCode, NativeJoinLocus, NativeJoinLocusSource, PackageReadStage,
+    };
+
+    /// The reader's refusal and a host allocation failure name the refusal
+    /// and the read stage in words, with no `Debug` structure of either.
+    #[test]
+    fn reader_refusal_and_allocation_messages_carry_no_debug_text() {
+        let refusal = Error::ReaderRefused(Box::new(CheckedPackageRefusal {
+            code: CheckedPackageRefusalCode::InvalidPackage,
+            loci: vec![],
+            cause: Some(CheckedPackageRefusalCause::StaleNodeKey),
+            locus: None,
+            contract_version: None,
+            document_pointer: None,
+            extension_detail: None,
+            protocol_detail: None,
+            type_argument_detail: None,
+        }))
+        .to_string();
+        assert_eq!(
+            refusal,
+            "the reader refused the emitted package: a package member fails validation \
+             (cause stale-node-key)"
+        );
+        let allocation = Error::ReaderHostAllocationFailed(CheckedPackageHostAllocationFailed {
+            stage: PackageReadStage::SourceMap,
+            locus: NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "source-map",
+            },
+            requested: 64,
+            consumed: 128,
+        })
+        .to_string();
+        assert_eq!(
+            allocation,
+            "host allocation failed while reading the package source map: requested 64 bytes \
+             after 128 bytes were admitted"
+        );
     }
 }

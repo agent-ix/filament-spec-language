@@ -160,6 +160,8 @@ pub use fsl_package_read::evaluation_view::{
 #[cfg(feature = "std")]
 pub use fsl_package_read::export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
 #[cfg(feature = "std")]
+pub use fsl_package_read::refusal_text;
+#[cfg(feature = "std")]
 pub use fsl_package_read::source_read::{
     clause_roots, read_hybrids, read_terminal, read_terminals, resolve_clause_root,
     resolve_terminals, AdmittedPackageRead, ClauseRoot, EvaluationWitnessSupplier,

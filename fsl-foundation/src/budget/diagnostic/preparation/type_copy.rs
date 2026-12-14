@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One admission schedule for actual native ValueType copies (FR-226).
 
+use core::mem::size_of;
 use ix_trace_rs::implements;
 
 use super::DiagnosticPreparationBudget;
@@ -135,7 +136,7 @@ impl<Error> TypeCopy<'_, Error> {
             ValueType::Quantity(UnitId::Compound(terms)) => {
                 let _requested = terms
                     .len()
-                    .checked_mul(std::mem::size_of::<(NodeKey, Integer)>())
+                    .checked_mul(size_of::<(NodeKey, Integer)>())
                     .ok_or_else(|| (self.overflow)())?;
                 for (node, exponent) in terms.iter() {
                     self.node(node)?;
@@ -155,7 +156,7 @@ impl<Error> TypeCopy<'_, Error> {
                     count = count.checked_add(1).ok_or_else(|| (self.overflow)())?;
                 }
                 let _requested = count
-                    .checked_mul(std::mem::size_of::<VariantId>())
+                    .checked_mul(size_of::<VariantId>())
                     .ok_or_else(|| (self.overflow)())?;
                 let mut variants = shape.variants();
                 loop {

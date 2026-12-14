@@ -2046,6 +2046,12 @@ fn retention_invariant_document(operation: Operation, message: String) -> Outcom
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// Independent concrete task replay retained its original native refusal.
+    #[error(transparent)]
+    TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
+    /// Automatic task counterexample readmission refused its native wire.
+    #[error(transparent)]
+    TaskCounterexampleWire(Box<fsl_replay::TemporalCounterexampleReadRefusal>),
     /// The originating request's output owner refused provider query, model,
     /// or result preparation; preserve the original funding fields.
     #[error("external provider output admission refused: {0:?}")]
@@ -2257,8 +2263,8 @@ pub enum AnalyzeRefusal {
     /// The host refused memory the package reader had admitted; this says
     /// nothing about the package.
     #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
+        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
+        fsl_package::refusal_text::package_read_stage_text(.0.stage),
         .0.requested,
         .0.consumed
     )]
@@ -2491,8 +2497,31 @@ impl AnalyzeRefusal {
     #[implements("FR-110-AC-16")]
     #[implements("FSpec-FR-520-AC-11")]
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-237-AC-16")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
+            Self::TaskReplay(error) => {
+                let code = fsl_replay::outcome::TaskProductTraceReplayRefusal::code(error);
+                let mut detail = serde_json::Map::new();
+                match error.as_ref() {
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput { pointer, supplied, recomputed } => {
+                        detail.insert("pointer".to_owned(), serde_json::json!(pointer));
+                        detail.insert("supplied".to_owned(), serde_json::json!(supplied));
+                        detail.insert("recomputed".to_owned(), serde_json::json!(recomputed));
+                    }
+                    fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer } => {
+                        detail.insert("pointer".to_owned(), serde_json::json!(pointer));
+                    }
+                    _ => {}
+                }
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string()).with_details(Some(detail))])
+            }
+            Self::TaskCounterexampleWire(error) => {
+                let code = fsl_foundation::Code::InvalidRuntimeInput;
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string())])
+            }
             Self::ProtocolComparison(refusal) => {
                 let native = OutcomeDocument::from_replay_refusal(refusal);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), native.category())
@@ -3558,6 +3587,10 @@ impl EngineReport {
 
 /// The FR-281 "Engine refusals" table's rows.
 pub(crate) enum Refusal {
+    /// Original independent task replay failure, retained through readmission.
+    TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
+    /// Original typed task counterexample wire refusal.
+    TaskCounterexampleWire(Box<fsl_replay::TemporalCounterexampleReadRefusal>),
     /// Transport an actual replay byte materialization failure without a terminal stand-in.
     ReplayMaterialization(Box<fsl_replay::ReplayRefusal>),
     /// Canonical identity resource refusal, preserved through provider settlement.
@@ -6103,6 +6136,7 @@ enum Overlay {
 #[implements("FSpec-FR-331-AC-87")]
 #[implements("FR-531-AC-30")]
 #[implements("FR-621-AC-42")]
+#[implements("FR-237-AC-16")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -6580,6 +6614,8 @@ fn settle(
                 Refusal::ReferenceOutput(error) => {
                     settle_reference_output_error(index, backend, error)
                 }
+                Refusal::TaskReplay(error) => return Err(AnalyzeRefusal::TaskReplay(error)),
+                Refusal::TaskCounterexampleWire(error) => return Err(AnalyzeRefusal::TaskCounterexampleWire(error)),
                 Refusal::ReplayMaterialization(original) => {
                     return Err(AnalyzeRefusal::ReplayMaterialization(original))
                 }

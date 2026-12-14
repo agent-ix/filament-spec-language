@@ -14,7 +14,7 @@ use fsl_eval::simulation::model::{
 };
 
 /// Resolve the authored claim and its model/package-qualified declarations.
-#[implements("FR-249-AC-7", "FR-940-AC-76")]
+#[implements("FR-249-AC-7", "FR-249-AC-18", "FR-940-AC-76")]
 pub(in super::super) fn select<'a>(
     timed: &TimedSystem<'_, 'a>,
     authored: &filament_checked::model::task::CheckedScheduleClaim,
@@ -76,6 +76,10 @@ pub(in super::super) fn select<'a>(
             .saturating_add(declarations.mode_switches().len()),
     )?;
     let operations = timed.system().operations();
+    let selected_model = package
+        .checked()
+        .model_package_identity(timed.model().model())
+        .ok_or(TaskProductPlanRefusal::UnknownTimedOperation)?;
     let mut releases = Vec::new();
     for release in declarations.releases() {
         funding::spend(
@@ -88,11 +92,16 @@ pub(in super::super) fn select<'a>(
                 .saturating_add(timed.model().model().len())
                 .saturating_add(1),
         )?;
-        if release.task_set() != task_set.name()
-            || release.operation().model() != timed.model().model()
+        if release.task_set() != task_set.name() {
+            continue;
+        }
+        if package
+            .checked()
+            .model_package_identity(release.operation().model())
+            != Some(selected_model)
             || release.operation().key().package != timed.model().model_node().package()
         {
-            continue;
+            return Err(TaskProductPlanRefusal::UnknownTimedOperation.into());
         }
         funding::spend(funding, task_set.tasks().len())?;
         for candidate in task_set.tasks() {
@@ -149,8 +158,13 @@ pub(in super::super) fn select<'a>(
                 .saturating_add(timed.model().model().len())
                 .saturating_add(1),
         )?;
-        if declaration.task_set() != task_set.name()
-            || declaration.operation().model() != timed.model().model()
+        if declaration.task_set() != task_set.name() {
+            continue;
+        }
+        if package
+            .checked()
+            .model_package_identity(declaration.operation().model())
+            != Some(selected_model)
             || declaration.operation().key().package != timed.model().model_node().package()
         {
             continue;

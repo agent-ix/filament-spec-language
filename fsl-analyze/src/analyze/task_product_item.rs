@@ -48,6 +48,9 @@ use super::{AnalyzeItem, EngineReport, Refusal};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::ZoneCertificateScope;
 
+#[cfg(test)]
+mod readmission_tests;
+
 /// What the symbolic pass and the checker made of a closed task-product search.
 #[derive(Debug)]
 pub struct TaskProof {
@@ -264,6 +267,7 @@ pub struct TaskProductReport {
 /// Build EN-6's task-product item when `claim` names a release-backed
 /// schedulability claim. `None` means the checked task set has no releases.
 #[implements("FR-940-AC-61", "FR-286-AC-31")]
+#[implements("FR-237-AC-16")]
 pub(super) fn item<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -435,11 +439,28 @@ pub(super) fn prepared_item<'a>(
                         fsl_replay::IncompleteCause::Cancelled { source: *source },
                     ));
                 }
-                let reproduced = match &outcome {
+                let candidate = match &outcome {
                     crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) => {
-                        task_counterexample(&product, &replay_subject, &refutation.trace, &claim)
+                        task_counterexample(&product, &refutation.trace, &claim)
                     }
                     crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => None,
+                };
+                let mut replay_accounting = filament_exact::Meter::new(replay_subject.limits.meter)
+                    .with_cancel(cancel.clone());
+                let mut replay_resources = fsl_replay::TaskReplayResources {
+                    accounting: &mut replay_accounting,
+                    identity: product.source().system().identity_limits(),
+                    cancel,
+                };
+                let reproduced = match readmit_task_counterexample(
+                    &product,
+                    &replay_subject,
+                    &claim,
+                    candidate,
+                    &mut replay_resources,
+                ) {
+                    Ok(reproduced) => reproduced,
+                    Err(refusal) => return EngineReport::Refused(refusal),
                 };
                 let task_search = match &outcome {
                     crate::zone_check::TaskProductSearchOutcome::Stopped {
@@ -569,7 +590,6 @@ pub(super) fn prepared_item<'a>(
 #[implements("FR-237-AC-10")]
 fn task_counterexample(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
-    replay_subject: &fsl_replay::CheckedSubject<'_>,
     trace: &fsl_eval::simulation::model::TaskProductTrace,
     claim: &OccurrenceKey,
 ) -> Option<(
@@ -623,62 +643,65 @@ fn task_counterexample(
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    // FR-237 re-admission: rebuild the internal task trace from the typed
-    // FR-364 counterexample, replay it against the checked product, and
-    // compare every supplied post-state key with the recomputed state.
-    // This keeps the emitted task transition identities and lasso position
-    // tied to the independently replayed subject.
     let wire = fsl_replay::task_temporal_wire(&counterexample, None, Some(claim)).ok()?;
-    // The item is a release-backed schedulability item over an FR-249 task
-    // product, so its alphabet is the task alphabet (FR-237 "Document form").
+    Some((counterexample, wire))
+}
+
+/// Read the candidate bytes and replay with the original invocation policies.
+#[implements("FR-237-AC-10", "FR-237-AC-12", "FR-237-AC-16")]
+fn readmit_task_counterexample(
+    product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
+    subject: &fsl_replay::CheckedSubject<'_>,
+    claim: &OccurrenceKey,
+    candidate: Option<(
+        fsl_replay::TemporalCounterexample<TaskProductTransition>,
+        serde_json::Value,
+    )>,
+    resources: &mut fsl_replay::TaskReplayResources<'_>,
+) -> Result<
+    Option<(
+        fsl_replay::TemporalCounterexample<TaskProductTransition>,
+        serde_json::Value,
+    )>,
+    Refusal,
+> {
+    let Some((counterexample, wire)) = candidate else {
+        return Ok(None);
+    };
     let operations = fsl_replay::OperationIdentities::from_identity_texts(
         product.source().system().operation_identity_texts(),
     );
+    let mut native_refusal = None;
     let reproduced = fsl_replay::replay_model_trace_document(
         &wire,
         fsl_replay::TraceAlphabet::Task,
         &operations,
         |read| match read {
-            fsl_replay::outcome::ReadCounterexample::Task(payload) => readmit_task_counterexample(
-                replay_subject,
-                claim,
-                product.source().max_clocks(),
-                payload,
-            ),
+            fsl_replay::outcome::ReadCounterexample::Task(payload) => {
+                match fsl_replay::replay_task_product_counterexample(
+                    subject,
+                    claim,
+                    product.source().max_clocks(),
+                    payload,
+                    resources,
+                ) {
+                    Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. }) => Ok(true),
+                    Ok(_) => Ok(false),
+                    Err(error) => {
+                        native_refusal = Some(error);
+                        Ok(false)
+                    }
+                }
+            }
             fsl_replay::outcome::ReadCounterexample::Model(_) => Ok(false),
         },
-    )
-    .ok()?;
-    reproduced.then_some((counterexample, wire))
-}
-
-#[implements("FR-237-AC-10", "FR-237-AC-12")]
-fn readmit_task_counterexample(
-    subject: &fsl_replay::CheckedSubject<'_>,
-    claim: &OccurrenceKey,
-    max_clocks: std::num::NonZeroU64,
-    counterexample: &fsl_replay::TemporalCounterexample<TaskProductTransition>,
-) -> Result<bool, fsl_replay::TemporalCounterexampleReadRefusal> {
-    match fsl_replay::replay_task_product_counterexample(subject, claim, max_clocks, counterexample)
-    {
-        Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. }) => Ok(true),
-        Ok(_) => Ok(false),
-        Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
-            pointer,
-            supplied,
-            recomputed,
-        }) => Err(
-            fsl_replay::TemporalCounterexampleReadRefusal::InvalidRuntimeInput {
-                pointer,
-                supplied,
-                recomputed,
-            },
-        ),
-        Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
-            Err(fsl_replay::TemporalCounterexampleReadRefusal::TraceAlphabet { pointer })
-        }
-        Err(_) => Ok(false),
+    );
+    if let Some(error) = native_refusal {
+        return Err(Refusal::TaskReplay(Box::new(error)));
     }
+    let reproduced =
+        reproduced.map_err(|error| Refusal::TaskCounterexampleWire(Box::new(error)))?;
+    Ok(reproduced.then_some((counterexample, wire)))
 }
 
 const BROKEN: filament_semantic_value::catalog::CatalogCode =

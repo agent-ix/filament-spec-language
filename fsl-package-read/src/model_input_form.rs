@@ -297,7 +297,7 @@ fn transition_clause<'a>(
     else {
         return None;
     };
-    if !matches!(operation.read().ok()?.member, Some(CheckedOperationMember::StateClause { clause }) if *clause == kind)
+    if !matches!(operation.read().ok()?.member, Some(CheckedOperationMember::StateClause { clause, .. }) if *clause == kind)
     {
         return None;
     }

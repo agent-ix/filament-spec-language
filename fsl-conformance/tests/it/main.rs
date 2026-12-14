@@ -5,7 +5,14 @@
 mod shared_world;
 
 mod admitted_unit_equivalences;
+#[path = "../../../fsl-replay/tests/it/altered_clause.rs"]
+#[expect(
+    dead_code,
+    reason = "the shared altered-clause helpers are used by the vault fixture and fsl-replay tests"
+)]
+mod altered_clause;
 mod analyze_row;
+mod backend_conformance;
 mod call_replay_package_binding;
 mod call_replay_root_consumer;
 mod catalog_coverage;
@@ -36,12 +43,6 @@ mod timed_world;
 mod tso_certificate;
 mod type_decision_cases;
 mod unsupported_entry_contract;
-#[path = "../../../fsl-replay/tests/it/altered_clause.rs"]
-#[expect(
-    dead_code,
-    reason = "the shared altered-clause helpers are used by the vault fixture and fsl-replay tests"
-)]
-mod altered_clause;
 #[path = "../../../fsl-replay/tests/it/vault_world.rs"]
 #[expect(
     dead_code,

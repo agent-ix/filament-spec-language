@@ -728,15 +728,17 @@ fn a_field_typed_by_a_variant_type_is_admitted() {
 }
 
 /// The origin the signature refusals retain: the operation's own FCD
-/// `origin.source` (the `operation` helper writes `spec`, line 1, column 1).
+/// `origin.source`. Its line/column supplies no original-artifact bytes.
 fn assert_operation_origin(refusal: &ModelRefusal) {
     let ModelRefusalCause::IntakeMalformedDeclaration { artifact, span, .. } = &refusal.cause
     else {
         panic!("expected a malformed declaration: {refusal:?}");
     };
     assert_eq!(artifact.as_deref(), Some(id("spec").as_str()));
-    let span = span.expect("the operation's source position is retained");
-    assert_eq!((span.start.line, span.start.column), (1, 1));
+    let coordinates = span.expect("the original operation coordinates are retained");
+    assert_eq!(coordinates.start.line.get(), 1);
+    assert_eq!(coordinates.start.column.get(), 1);
+    assert_eq!(coordinates.end, coordinates.start);
 }
 
 /// FR-360 item 8: a signature `typeRef` naming a variant type is admitted,
@@ -886,8 +888,10 @@ fn an_undeclared_signature_type_keeps_the_operations_origin() {
         };
         assert_eq!(operation, &key("ConfigVersion/setCount"));
         assert_eq!(site.artifact.as_deref(), Some(id("spec").as_str()));
-        let span = site.span.expect("the operation's source position");
-        assert_eq!((span.start.line, span.start.column), (1, 1));
+        let coordinates = site.span.expect("the operation's original coordinates are retained");
+        assert_eq!(coordinates.start.line.get(), 1);
+        assert_eq!(coordinates.start.column.get(), 1);
+        assert_eq!(coordinates.end, coordinates.start);
         members.push(site.member.to_string());
     }
     members.sort();

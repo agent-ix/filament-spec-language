@@ -1281,7 +1281,10 @@ fn out_of_range_segment(value: &serde_json::Value, len: usize) -> Option<(String
 
 /// FSpec FR-322 "Scope" (NI-28): the key of a `component-guarantee` slot
 /// carries the subject identity of the package of the slot's component
-/// (`package`, `None` when the guarantee names no `components` entry).
+/// (`package`, `None` when the guarantee names no `components` entry), or,
+/// when its subject carries no identity, names that package in its
+/// `component_package` member. A `component_package` present beside a
+/// subject identity must name the same package.
 ///
 /// # Errors
 ///
@@ -1295,11 +1298,13 @@ pub fn check_component_key_package(
     let Some(package) = package else {
         return Err(ComponentKeyRefusal::Package);
     };
-    if key_subject_package(key) != Some(package)
-        || key
-            .get("component_package")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|component_package| component_package != package)
+    let component_package = key
+        .get("component_package")
+        .and_then(serde_json::Value::as_str);
+    // FSpec FR-492 keeps the component package out of the closed FR-331
+    // subject, so a key without a subject identity names it there alone.
+    if key_subject_package(key).or(component_package) != Some(package)
+        || component_package.is_some_and(|component_package| component_package != package)
     {
         return Err(ComponentKeyRefusal::Package);
     }

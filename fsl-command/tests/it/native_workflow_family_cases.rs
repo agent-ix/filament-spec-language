@@ -85,6 +85,44 @@ fn markdown(body: &str, newline: &str) -> String {
 }
 
 #[cfg(feature = "filament-extraction")]
+mod backend_conformance {
+    use super::*;
+    use filament_eval::ExecutionBackendChoice;
+    use fsl_command::command::{RunExecution, RunRequest};
+    use fsl_eval::execution::{Interpreter, SuppliedBackends};
+
+    #[trace("FR-296-AC-5")]
+    #[test]
+    fn extracted_clause_never_discards_backend_selection() {
+        let directory = tempfile::tempdir().unwrap();
+        spine::write(directory.path(), Case::Healthy).unwrap();
+        std::fs::write(directory.path().join("spec.md"), markdown(&body(), "\n")).unwrap();
+        let path = write(directory.path(), &request());
+        assert_eq!(run(&path).exit_code, 0, "the Interpreter control executes");
+        let backends = SuppliedBackends {
+            jit: Some(&Interpreter),
+            aot: Some(&Interpreter),
+        };
+        let mut outcomes = Vec::new();
+        for backend in [ExecutionBackendChoice::Jit, ExecutionBackendChoice::Aot] {
+            let result = command::run(&RunRequest {
+                execution: Some(RunExecution {
+                    backend,
+                    implementations: &backends,
+                }),
+                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+            });
+            let refused = matches!(result, Err(ref error)
+                if matches!(error.cause, command::RunCause::SpineRun(ref refusal)
+                    if matches!(refusal.as_ref(), workflow::RunRefusal::Unsupported(entry) if entry.backend == backend)));
+            outcomes.push((backend, refused));
+        }
+        assert_eq!(outcomes.len(), 2);
+        assert!(outcomes.iter().all(|(_, refused)| *refused), "{outcomes:?}");
+    }
+}
+
+#[cfg(feature = "filament-extraction")]
 #[test]
 #[trace("FR-031-AC-4")]
 fn extracted_parent_order_executes_both_truth_values_and_retains_quire_provenance() {

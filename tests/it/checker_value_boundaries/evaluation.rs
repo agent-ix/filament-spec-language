@@ -222,6 +222,7 @@ fn duration_wire_payloads_keep_exact_magnitudes_and_require_the_declared_unit() 
             &ObjectEnvironment::default(),
             &Cancel::new(),
         ))
+        .map(|execution| execution.outcome)
     };
     for (n, d, expected_n, expected_d) in [
         (-1_i64, 4_i64, 0_i64, 1_i64),

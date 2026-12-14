@@ -871,7 +871,7 @@ fn tc_1053_step_7_binding_does_not_evaluate() {
         &Cancel::new(),
     ))
     .unwrap();
-    let CallOutcome::Incomplete(incomplete) = evaluated else {
+    let CallOutcome::Incomplete(incomplete) = evaluated.outcome else {
         panic!("run is incomplete at work_units, got {evaluated:?}");
     };
     assert_eq!(incomplete.limits_field(), "work_units");

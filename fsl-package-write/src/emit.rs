@@ -1735,7 +1735,7 @@ fn application_operator(operator: Operator) -> ApplicationOperator {
 
 /// Contract IR FR-038-AC-644: the operation of an application, written from the typed
 /// form and read back through the IR's strict reader.
-#[implements("IR-FR-038-AC-644")]
+#[implements("IR-FR-038-AC-644", "FR-105-AC-20")]
 fn operation_term(
     ids: &StructuralIds,
     operation: &fsl_semantics::check::Operation,
@@ -1806,13 +1806,21 @@ fn operation_term(
             })
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
-    let (member, execution_point) = match operation.member() {
+    let (mut member, execution_point) = match operation.member() {
         Some(value) => {
             let (member, point) = member_value(ids, value)?;
             (Some(member), point)
         }
         None => (None, None),
     };
+    if let Some(ir::CheckedOperationMember::StateClause {
+        imported_operation, ..
+    }) = &mut member
+    {
+        *imported_operation = operation
+            .imported_operation_position()
+            .map(|position| ir::CheckedImportedOperationClause { position });
+    }
     ir::CheckedApplicationOperation::from_form(&ir::CheckedApplicationOperationForm {
         identity: operation.identity().into(),
         laws: laws(operation.laws())?,
@@ -1928,7 +1936,10 @@ fn member_value(
                 .and_then(ir::StateClauseKind::from_wire)
                 .ok_or_else(|| encoding("a state clause member has no checked wire kind"))?;
             point = execution_point.as_ref().map(|point| point.point().clone());
-            ir::CheckedOperationMember::StateClause { clause }
+            ir::CheckedOperationMember::StateClause {
+                clause,
+                imported_operation: None,
+            }
         }
         Member::TemporalInterval { interval } => ir::CheckedOperationMember::TemporalInterval {
             interval: interval.map(|interval| ir::CheckedOperationInterval::Integer {
@@ -6870,6 +6881,7 @@ fn with_keyed_operands(
 /// The FSpec FR-322 producer identity for a timed node. Declared roots keep
 /// their qualified declaration path; derived forms flatten their typed body
 /// operands after the family and form path segments.
+#[implements("FR-093-CON-2", "FR-531-AC-68", "FSpec-FR-322-AC-120")]
 fn timed_model_node_id(
     ids: &StructuralIds,
     keys: &mut StructuralKeys,
@@ -6880,32 +6892,24 @@ fn timed_model_node_id(
             "timed nodes cannot belong to a recursion group",
         ));
     }
+    if node.declaration.is_some() {
+        return Ok(node.node_id.clone());
+    }
     let package = node.node_id.package.as_ref();
     // A claim's `clock_constraint` is emitted under the key S3 gave it, whose
     // ordinal follows lowering order. A constraint is its content (FSpec
     // FR-322 "Clause nodes"), so it takes no ordinal.
     let ordinal =
         fsl_semantics::check::timed_node_ordinal(node.semantic_form.as_ref(), node.node_id.ordinal);
-    let key = if let Some(declaration) = &node.declaration {
-        fsl_semantics::value::node_path::declared_path(
-            declaration
-                .qualified_name
-                .iter()
-                .map(|part| part.to_string())
-                .collect::<Vec<_>>(),
-        )
-        .and_then(|path| fsl_semantics::value::node_path::node_key(package, path, ordinal))
-    } else {
-        let mut operands = Vec::new();
-        timed_body_operands(keys, &node.body, &mut operands)?;
-        fsl_semantics::check::derived_node_key(
-            package,
-            NodeTag::TimedModel,
-            &node.semantic_form,
-            operands,
-            ordinal,
-        )
-    }
+    let mut operands = Vec::new();
+    timed_body_operands(keys, &node.body, &mut operands)?;
+    let key = fsl_semantics::check::derived_node_key(
+        package,
+        NodeTag::TimedModel,
+        &node.semantic_form,
+        operands,
+        ordinal,
+    )
     .map_err(encoding)?;
     Ok(node_id(ids, key))
 }
@@ -7289,12 +7293,13 @@ impl<'g> TimedModelRef<'g> {
 /// nodes. The base package supplies the already-checked non-timed graph,
 /// lock, source map, capability report and diagnostics; every timed node is
 /// rewritten from `models` in its original graph position. The supplied
-/// models must cover the base package's timed-node identities exactly.
+/// models must cover the base package's timed-node identities exactly and
+/// preserve the admitted declarations on those identities.
 ///
-/// Timed-node identities are recomputed from their written bodies, dependent
+/// Derived timed-node identities are recomputed from their written bodies, dependent
 /// timed references and source-map entries are updated, and the package
 /// identity is recomputed before the IR encoder writes the package.
-#[implements("FSpec-FR-322-AC-120", "FSpec-FR-415-AC-17")]
+#[implements("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120", "FSpec-FR-415-AC-17")]
 pub fn emit_timed_models(
     base: &CheckedPackageV2,
     models: &[TimedModelNodes],
@@ -7353,9 +7358,13 @@ pub fn emit_timed_models(
         .iter()
         .map(|node| {
             if CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel) {
-                timed
+                let replacement = timed
                     .remove(&node.node_id)
-                    .ok_or(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch)
+                    .ok_or(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch)?;
+                if replacement.declaration != node.declaration {
+                    return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
+                }
+                Ok(replacement)
             } else {
                 Ok(node.clone())
             }
@@ -9007,7 +9016,22 @@ fn emit_time_source_models(
     Ok(timed_substitutions)
 }
 
+/// The wire ID of the declared root retained for this checked time source.
+#[implements("FR-093-CON-2")]
+fn time_source_root_id(
+    ids: &StructuralIds,
+    graph: &SourceCheckedGraph,
+    index: usize,
+) -> Result<CheckedNodeId, EmitRefusal> {
+    let key = graph
+        .time_source_root_key(index)
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
+        .map_err(encoding)?;
+    Ok(node_id(ids, key.clone()))
+}
+
 /// One time source's timed model nodes, scalar types and source-map entries.
+#[implements("FR-093-CON-2", "FSpec-FR-322-AC-120")]
 fn write_time_source(
     cx: TimedSourceContext<'_, '_>,
     index: usize,
@@ -9040,21 +9064,7 @@ fn write_time_source(
         .map(|key| node_id(ids, key))
         .map_err(encoding)
     };
-    // Two units may bind one alias to two packages, each timing its own
-    // model: the roots share one declared name, so the ordinal among
-    // the sources of that alias tells them apart. The first (and, with
-    // one package, the only) root keeps ordinal 0.
-    let root_ordinal = graph.time_sources()[..index]
-        .iter()
-        .filter(|earlier| earlier.model == source.model)
-        .count() as u64;
-    let root_id = fsl_semantics::check::structural_node_key(
-        graph.checked().package_name(),
-        vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
-        root_ordinal,
-    )
-    .map(|key| node_id(ids, key))
-    .map_err(encoding)?;
+    let root_id = time_source_root_id(ids, graph, index)?;
     let unit_source = source
         .declared_in
         .clone()

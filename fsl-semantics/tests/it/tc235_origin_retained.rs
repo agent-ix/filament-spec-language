@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-056-AC-33: a normalize-stage declaration refusal retains the artifact
-//! and source position of the refused node's FCD origin, and a
-//! `malformed-declaration` the semantic-IR reader raises at intake retains
-//! them too. Typed vectors over a K2 package whose every node carries a source
+//! without inventing original-artifact bytes from line/column metadata, and a
+//! `malformed-declaration` the semantic-IR reader raises at intake obeys the
+//! same rule. Typed vectors over a K2 package whose every node carries a source
 //! origin. Assertions compare the typed code, cause, node, member path,
-//! artifact and position, never detail text.
+//! artifact and absence of fabricated byte spans, never detail text.
 
 use super::*;
 
@@ -75,7 +75,7 @@ fn refused_package(package: &DomainPackage) -> Vec<ModelRefusal> {
 }
 
 /// `refusal` is a `malformed-declaration` at `node`/`member` that retains the
-/// node's source artifact and position.
+/// node's source artifact without inventing a byte span.
 fn assert_retains_origin(
     refusal: &ModelRefusal,
     lines: &BTreeMap<String, u64>,
@@ -88,9 +88,6 @@ fn assert_retains_origin(
     } else {
         id(node)
     };
-    let line = *lines
-        .get(&identity)
-        .unwrap_or_else(|| panic!("{identity} is a sourced node"));
     let ModelRefusalCause::IntakeMalformedDeclaration {
         node: actual,
         artifact,
@@ -107,11 +104,10 @@ fn assert_retains_origin(
         Some(spec_artifact().as_str()),
         "{refusal:?}"
     );
-    let span = span.expect("the node's source position is retained");
-    assert_eq!(
-        (span.start.line as u64, span.start.column as u64),
-        (line, ARTIFACT_COLUMN)
-    );
+    let coordinates = span.expect("the returned refusal retains authored coordinates");
+    assert_eq!(coordinates.start.line.get(), lines[&identity]);
+    assert_eq!(coordinates.start.column.get(), ARTIFACT_COLUMN);
+    assert_eq!(coordinates.end, coordinates.start);
 }
 
 fn only_refusal(
@@ -138,6 +134,33 @@ fn a_record_value_type_with_identity_fields_keeps_its_origin() {
         "Money",
         "TypeDefinition.identityFields",
     );
+}
+
+#[trace("FR-056-AC-33")]
+#[test]
+fn normalization_refusal_changes_with_the_original_line_and_column() {
+    let (mut document, _) = sourced(|document| {
+        type_named_mut(document, "Money")["identityFields"] = json!([id("Money/currency")]);
+    });
+    let original = refused(&document).remove(0);
+    for (line, column) in [(71_u64, 5_u64), (72, 13)] {
+        let source = &mut type_named_mut(&mut document, "Money")["origin"]["source"];
+        source["startLine"] = json!(line);
+        source["startColumn"] = json!(column);
+        let changed = refused(&document).remove(0);
+        let ModelRefusalCause::IntakeMalformedDeclaration {
+            span: Some(position),
+            ..
+        } = &changed.cause
+        else {
+            panic!("normalization returns the original source position: {changed:?}");
+        };
+        assert_eq!(
+            (position.start.line.get(), position.start.column.get()),
+            (line, column)
+        );
+        assert_ne!(changed.cause, original.cause);
+    }
 }
 
 /// An event type that declares identity fields.

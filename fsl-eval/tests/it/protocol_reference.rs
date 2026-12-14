@@ -94,6 +94,7 @@ pub(super) fn no_std_protocol_reference_call() -> Result<Evaluation, CallFailure
         &mut run,
         &Cancel::new(),
     )
+    .map(|executed| executed.evaluation)
 }
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
