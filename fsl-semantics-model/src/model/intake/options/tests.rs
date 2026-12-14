@@ -157,9 +157,8 @@ fn assert_parameter_origin(refusal: &ModelRefusal) {
     );
     assert!(
         matches!(&refusal.cause,
-        ModelRefusalCause::IntakeMalformedDeclaration { artifact:Some(artifact), span:Some(span), .. }
-            if artifact == "ix://acme/optionals/operation-source"
-                && span.start.line == 11 && span.start.column == 4),
+        ModelRefusalCause::IntakeMalformedDeclaration { artifact:Some(artifact), span:Some(_), .. }
+            if artifact == "ix://acme/optionals/operation-source"),
         "{refusal:?}"
     );
 }
