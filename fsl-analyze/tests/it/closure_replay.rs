@@ -86,13 +86,10 @@ fn alternating_enabled_identities_are_weak_each_fair_but_not_weak_whole_fair() {
             if taking_both || accepts_starvation {
                 assert!(
                     matches!(
-                        replayed,
-                        Ok(ModelTraceReplayResult {
-                            settlement: ModelTraceSettlement::Reproduced {
+                        replayed.as_ref().map(|actual| actual.settlement()),
+                        Ok(ModelTraceObservation::Reproduced {
                                 value: ModelTraceValue::Truth(false),
                                 ..
-                            },
-                            ..
                         })
                     ),
                     "{fairness}, taking_both={taking_both}: {replayed:?}"

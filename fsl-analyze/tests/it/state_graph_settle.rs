@@ -48,7 +48,7 @@ use crate::graph_world::{
 };
 use crate::state_graph::{no_samples, reachable, run, AB};
 use crate::state_graph_certificate::{config, ranks_of, state_where, with_ranks, GUARDED};
-use crate::terminal_two_models::handoff_package;
+use crate::model_settle_support::handoff_package;
 
 /// Transactional custody of an authored instance or its original run slot.
 /// The provider always returns the same native source before a record is read.

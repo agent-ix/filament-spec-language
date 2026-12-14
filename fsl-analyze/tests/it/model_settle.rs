@@ -48,7 +48,7 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
     let case = case(CONTRACT, &[0]);
     let payload = counterexample(&case);
     let handoff =
-        crate::terminal_two_models::handoff_package(case.checked(), &case.documents.packages);
+        crate::model_settle_support::handoff_package(case.checked(), &case.documents.packages);
     let bare = handoff.bare();
     let cancel = Cancel::new();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);

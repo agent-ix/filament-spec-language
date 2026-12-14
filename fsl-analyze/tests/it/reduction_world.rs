@@ -32,9 +32,9 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     settle_model_check, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceObservation, ModelTraceSettlement, ModelTraceSubject, QualifiedName, ReplayLimits,
-    ReplayRequestWire, ReplaySource, StateEnvironment, TemporalCounterexample, Witness,
-    WitnessEnvelope, WitnessPacket,
+    ModelTraceObservation, ModelTraceSubject, QualifiedName, ReplayLimits, ReplayRequestWire,
+    ReplaySource, StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope,
+    WitnessPacket,
 };
 use fsl_route::reductions::Reductions;
 
@@ -813,7 +813,7 @@ impl World {
     }
 
     /// FR-128: replay `payload`, a deadlock-freedom counterexample.
-    pub(crate) fn replay(&self, payload: TemporalCounterexample) -> ModelTraceSettlement {
+    pub(crate) fn replay(&self, payload: TemporalCounterexample) -> ModelTraceObservation {
         replay_unit(&self.replay_unit(), &self.trace_subject(), payload, None)
     }
 
@@ -865,7 +865,7 @@ impl World {
         &self,
         clause: usize,
         payload: TemporalCounterexample,
-    ) -> ModelTraceSettlement {
+    ) -> ModelTraceObservation {
         replay_unit(
             &self.replay_unit(),
             &self.trace_subject(),

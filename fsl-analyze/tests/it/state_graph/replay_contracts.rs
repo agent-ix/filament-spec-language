@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::state_graph_settle::{transact, OwnedInstance};
-use crate::terminal_two_models::handoff_package;
+use crate::model_settle_support::handoff_package;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{PackageModelInput, TerminalClass};
 use fsl_replay::{GraphReplaySettlement, ModelTraceRefusal, ReplayRefusal, WitnessPath};

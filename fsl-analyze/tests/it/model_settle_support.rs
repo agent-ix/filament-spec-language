@@ -17,7 +17,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::simulation::model::ExpansionLimits;
-use fsl_package::CheckedPackage;
+use fsl_package::{BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_replay::{
     CertificateRequest, EnvelopeSource, FamilyPayload, ModelCheckItem, ModelCheckLimits,
     ModelCheckOutcome, ModelTraceReplayResult, ModelTraceSubject, QualifiedName, ReplayLimits,
@@ -83,6 +83,69 @@ fn envelope_witness_source() -> EnvelopeSource {
 /// The letters of a replay that reads no atom: the deadlock-freedom item has
 /// none.
 pub(crate) const NO_ATOMS: Letters = Letters { atom: |_| None };
+
+/// One real emitted artifact and the authenticated rows of its handoff.
+pub(crate) struct Handoff {
+    pub(crate) bytes: Vec<u8>,
+    admitted: fsl_package::CheckedPackageV2,
+    identities: fsl_package::ReadIdentityRows,
+    equality: fsl_package::ReadEqualityRows,
+    identity_bytes: Vec<u8>,
+    equality_bytes: Vec<u8>,
+    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
+}
+
+pub(crate) fn handoff_package(
+    package: &CheckedPackage,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+) -> Handoff {
+    let emission = fsl_package::emit(
+        package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emits");
+    let bytes = emission.package().bytes().to_vec();
+    let admitted = fsl_package::admit_checked_package(&bytes, packages, V2ReadLimits::fixture())
+        .expect("the strict reader admits the bytes");
+    let mut budget = V2ReadLimits::fixture().native_join_budget();
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+        .expect("the equality rows");
+    Handoff {
+        identity_bytes: identities.to_bytes(&admitted).expect("identities.json"),
+        equality_bytes: equality.to_bytes(&admitted).expect("equality.json"),
+        bytes,
+        admitted,
+        identities,
+        equality,
+        definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog::default(),
+    }
+}
+
+impl Handoff {
+    pub(crate) fn bare(&self) -> BarePackage<'_> {
+        BarePackage::new(&self.admitted)
+            .with_canonical_bytes(&self.bytes)
+            .with_supply(
+                BareSupply {
+                    identities: &self.identities,
+                    equality: Some(&self.equality),
+                },
+                &mut V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("the supply joins")
+    }
+
+    pub(crate) fn supply(&self) -> fsl_replay::HandoffSupply<'_> {
+        fsl_replay::HandoffSupply {
+            dependencies: &[],
+            identities: &self.identity_bytes,
+            equality: Some(&self.equality_bytes),
+            definition_catalog: &self.definition_catalog,
+        }
+    }
+}
 
 /// A compiled Counter unit with its documents, initial snapshots and the
 /// engine's deadlock-freedom outcome over universe `{c}`.
