@@ -51,6 +51,7 @@ pub(super) fn search_parameters(
 /// request subject: its populations carry each model's objects, and each
 /// object parameter names its own model's population.
 #[implements("FR-621-AC-37")]
+#[implements("FR-255-AC-1")]
 pub(super) fn hyper_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -673,6 +674,7 @@ pub(super) fn relation_item<'a>(
 #[implements("FR-621-AC-37")]
 #[implements("FR-125-AC-4")]
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
+#[implements("FR-255-AC-1")]
 fn run_relation(
     index: RequestIndex,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,

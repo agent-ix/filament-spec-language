@@ -8,6 +8,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::protocol::{CarriedComponent, ProtocolFairness, ProtocolRefusal, ProtocolTransition, SendRecord};
 use fsl_eval::simulation::NotSimulated;
 use fsl_foundation::diagnostic::{Code, EncodingRefusal};
+use ix_trace_rs::implements;
 
 /// What forbids a delay in a timed counterexample (FR-231 "Delay").
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -452,6 +453,7 @@ fn identity_text(error: &EncodingRefusal) -> String {
 
 impl ModelTraceRefusal {
     /// The refusal's catalog code.
+    #[implements("FR-255-AC-1")]
     pub fn code(&self) -> Code {
         match self {
             Self::UnknownTemporalClause { .. }
@@ -524,6 +526,7 @@ impl ModelTraceRefusal {
     }
 
     /// The refusal's catalog cause.
+    #[implements("FR-255-AC-1")]
     pub fn cause(&self) -> &'static str {
         match self {
             Self::UnknownTemporalClause { .. }

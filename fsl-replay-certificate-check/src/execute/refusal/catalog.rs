@@ -135,6 +135,7 @@ impl super::ReplayAllocation for ReplayRefusal {
     /// Borrow the original native or codec physical allocation request.
     /// Output-owner denials retain their separate typed payloads.
     #[implements("FR-286-AC-43")]
+    #[implements("FR-255-AC-1")]
     fn native_allocation_requested(&self) -> Option<usize> {
         match self {
             Self::RuntimeValuePathComparison(

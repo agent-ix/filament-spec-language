@@ -670,6 +670,7 @@ pub enum ReplayRefusal {
 /// refused it (FR-940-AC-22).
 impl From<&ReplayRefusal> for InconclusiveCause {
     #[implements("FR-940-AC-22")]
+    #[implements("FR-255-AC-1")]
     fn from(refusal: &ReplayRefusal) -> Self {
         match refusal {
             ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(exceeded)) => {

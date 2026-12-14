@@ -1711,6 +1711,7 @@ fn first_closed_undefined(
 ///
 /// [`ReplayRefusal`] when the state has no canonical key.
 #[implements("FR-173-AC-7")]
+#[implements("FR-255-AC-1")]
 fn closed_found_key(
     system: &ModelSystem<'_>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,

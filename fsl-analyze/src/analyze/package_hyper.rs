@@ -84,6 +84,7 @@ impl<'a> PackageHyperSubject<'a> {
 
     #[implements("FR-940-AC-17", "FR-173-AC-6", "FR-621-AC-25")]
     #[implements("FR-621-AC-37")]
+    #[implements("FR-255-AC-1")]
     fn run(
         &self,
         index: RequestIndex,

@@ -46,6 +46,7 @@ pub(crate) fn check_hyper_capturing_reductions(
     )
 }
 
+#[implements("FR-255-AC-1")]
 fn encode_product_key(
     key: &fsl_eval::hyper::HyperKey,
     identity: IdentityLimits,
