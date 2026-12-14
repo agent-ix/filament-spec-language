@@ -132,6 +132,16 @@ pub use fsl_replay_certificate_check::model_check::replay::global_conformance::G
 /// Settle the actual global-conformance obligation, including its independent
 /// pending-delivery join on every holding or bounded candidate.
 ///
+/// ```compile_fail,E0308
+/// use fsl_foundation::budget::OutputAdmission;
+/// use fsl_replay_settle::model_check::settle::settle_global_conformance;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42")]
+/// fn callback(owner: &mut OutputAdmission) {
+///     let _ = settle_global_conformance(todo!(), &|| unreachable!(), owner);
+/// }
+/// ```
+///
 /// # Errors
 /// Returns original native checker refusals and request-owner denials.
 pub fn settle_global_conformance(
