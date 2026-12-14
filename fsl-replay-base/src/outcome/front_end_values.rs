@@ -95,6 +95,15 @@ pub enum OriginalLimit {
 }
 
 impl OriginalLimit {
+    /// The shared intake catalog variant for this whole-document limit.
+    const fn intake_limit(self) -> fsl_semantics::model::normalize::IntakeLimit {
+        use fsl_semantics::model::normalize::IntakeLimit;
+        match self {
+            Self::SourceBytes { .. } => IntakeLimit::SourceBytes,
+            Self::Lines { .. } => IntakeLimit::Lines,
+        }
+    }
+
     /// The typed cause tag of this limit.
     #[implements("FR-255-AC-1")]
     pub const fn cause(self) -> &'static str {
@@ -105,21 +114,19 @@ impl OriginalLimit {
 
     /// The check limit that raises this limit: its member of the check's
     /// extraction limits.
+    #[implements("FR-255-AC-1")]
     pub const fn setting(self) -> &'static str {
-        match self {
-            Self::SourceBytes { .. } => "extraction.source_bytes",
-            Self::Lines { .. } => "extraction.lines",
-        }
+        self.intake_limit().setting().name()
     }
 
     /// The existing intake-limit projection for this whole-document size
     /// ceiling (FR-255 Behavior 1).
     #[implements("FR-255-AC-1")]
     pub fn catalog_fields(self) -> Option<std::collections::BTreeMap<&'static str, String>> {
-        use fsl_semantics::model::normalize::{IntakeLimit, ModelRefusalCause};
+        use fsl_semantics::model::normalize::ModelRefusalCause;
         let (limit, bound, actual) = match self {
             Self::SourceBytes { actual, maximum } => (
-                IntakeLimit::SourceBytes,
+                self.intake_limit(),
                 u64::try_from(maximum).ok()?,
                 u64::try_from(actual).ok()?,
             ),
@@ -127,7 +134,7 @@ impl OriginalLimit {
                 actual: Some(actual),
                 maximum,
             } => (
-                IntakeLimit::Lines,
+                self.intake_limit(),
                 u64::try_from(maximum).ok()?,
                 u64::try_from(actual).ok()?,
             ),
