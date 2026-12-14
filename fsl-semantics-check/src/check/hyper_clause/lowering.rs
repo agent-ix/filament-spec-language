@@ -73,7 +73,7 @@ pub(crate) fn operation_text_for_match(
     operation: &OperationKey,
 ) -> Result<String, fsl_foundation::diagnostic::StageFailure<SemanticCheckRefusal>> {
     operation_text(operation).map_err(|_| {
-        fsl_foundation::diagnostic::StageFailure::Fault(crate::fault::internal(
+        fsl_foundation::diagnostic::StageFailure::Fault(crate::check::fault::internal(
             "S3",
             "canonical-declaration-identity-encoding-failed",
         ))
