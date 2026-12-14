@@ -9,6 +9,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::{Expansion, ExpansionStop, SubjectSystem, TransitionSystem};
+use ix_trace_rs::implements;
 
 /// One replayed position: its state and state key.
 pub(crate) struct Position<State = ModelSimState> {
@@ -168,6 +169,7 @@ fn protocol_not_enabled(step: usize, transition: &ProtocolTransition) -> ModelTr
     }
 }
 
+#[implements("FR-217-AC-12")]
 fn protocol_result(
     step: usize,
     recorded: &ProtocolTransition,

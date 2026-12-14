@@ -1052,6 +1052,7 @@ pub struct ProtocolStepMembers {
 }
 
 impl From<ProtocolStepMembers> for ProtocolWireStep {
+    #[implements("FR-217-AC-12")]
     fn from(members: ProtocolStepMembers) -> Self {
         Self {
             pointer: members.pointer,
@@ -1080,6 +1081,7 @@ impl ProtocolWireStep {
     }
 
     /// The supplied recovery fact of a finish, pending comparison with the native step.
+    #[implements("FR-217-AC-12")]
     pub fn recovery_summary(&self) -> Option<&str> {
         self.recovery_summary.as_ref().and_then(Json::as_str)
     }
@@ -1291,6 +1293,7 @@ pub fn read_protocol_counterexample(
 /// [`TemporalCounterexampleReadRefusal`] preserves the existing member cause
 /// and pointer, or the foreign transition alphabet's `/transition/type` pointer.
 #[implements("FR-217-AC-11")]
+#[implements("FR-217-AC-12")]
 pub fn read_protocol_step(
     value: &Json,
     pointer: &str,
@@ -1313,6 +1316,7 @@ pub fn read_protocol_step(
 ///
 /// # Errors
 /// Preserves the same structural cause and pointer as [`read_protocol_step`].
+#[implements("FR-217-AC-12")]
 pub fn read_protocol_step_owned(
     mut value: Json,
     pointer: String,
@@ -1340,6 +1344,7 @@ pub fn read_protocol_step_owned(
 /// The wrapper and state-locus parsers retain their shared wire rules; the
 /// caller supplies the authentic work, allocation and diagnostic owners.
 #[implements("FR-217-AC-11", "FR-895-AC-56", "FR-895-AC-57")]
+#[implements("FR-217-AC-12")]
 pub fn read_protocol_step_owned_with_budget<
     E: From<TemporalCounterexampleReadRefusal> + From<fsl_eval::simulation::model::ModelKeyError>,
 >(
@@ -1417,6 +1422,7 @@ pub fn read_protocol_step_owned_with_budget<
 /// Returns the structural defect of a missing, misplaced or malformed summary.
 #[doc(hidden)]
 #[ix_trace_rs::string_edge]
+#[implements("FR-217-AC-12", "FR-941-AC-9")]
 pub fn finish_summary<'a>(
     transition: &Json,
     summary: Option<&'a Json>,
@@ -1447,6 +1453,7 @@ pub(crate) fn protocol_step_members<'a>(
 /// work and diagnostic-pointer construction. No payload is cloned or decoded.
 #[implements("FR-217-AC-11", "FR-895-AC-57")]
 #[doc(hidden)]
+#[implements("FR-217-AC-12")]
 pub fn protocol_step_members_with<'a, E: From<TemporalCounterexampleReadRefusal>>(
     value: &'a Json,
     pointer: &str,
@@ -1703,6 +1710,7 @@ impl Spelling for TaskProductTransition {
 }
 
 impl Spelling for ProtocolTransition {
+    #[implements("FR-217-AC-12")]
     fn recovery_summary(&self) -> Option<&str> {
         self.finished_recovery_summary()
     }
@@ -1728,6 +1736,7 @@ impl Spelling for ProtocolTransition {
     }
 }
 
+#[implements("FR-217-AC-12")]
 fn step<T: Spelling>(step: &ModelStep<T>) -> Result<Json, CounterexampleWireError> {
     let mut written = json!({
         "transition": step.transition.transition()?,

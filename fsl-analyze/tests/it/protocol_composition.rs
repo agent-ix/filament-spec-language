@@ -288,6 +288,7 @@ fn a_supplied_finish_replays_only_with_its_pre_state_recovery_summary() {
 /// `invalid-input` naming step 0. The steps are spelled as FSpec FR-433
 /// spells them (FR-636 "Decision").
 #[trace("TC-1596", "FR-636-AC-3")]
+#[trace("FR-217-AC-12", "FR-941-AC-9")]
 #[test]
 fn a_supplied_trace_replays_or_is_declined_at_its_step() {
     let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);

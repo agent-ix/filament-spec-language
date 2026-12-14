@@ -30,6 +30,7 @@ pub enum ConformanceRecoveryOutcome {
 impl ConformanceRecoveryOutcome {
     /// Resolve the native lifecycle spelling shared by recordings and finish wrappers.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-217-AC-12", "FR-941-AC-9")]
     pub fn from_summary(outcome: &str) -> Option<Self> {
         match outcome {
             "untriggered" => Some(Self::Untriggered),

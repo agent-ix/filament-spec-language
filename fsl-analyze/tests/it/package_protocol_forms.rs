@@ -604,6 +604,7 @@ fn same_named_loop_proofs_in_sibling_cases_keep_distinct_source_ordinals() {
 
 #[test]
 #[trace("TC-3215", "FR-1048-AC-3")]
+#[trace("FR-217-AC-12")]
 fn compensation_graphs_preserve_attempt_facts_and_all_instance_summaries() {
     let mut attempt_outcomes = BTreeSet::new();
     let mut aggregate_facts = BTreeSet::new();

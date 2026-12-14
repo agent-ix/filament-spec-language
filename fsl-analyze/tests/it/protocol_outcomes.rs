@@ -160,6 +160,7 @@ fn finish_recovery_summary_is_not_transition_identity() {
 }
 
 #[trace("TC-2527", "FR-893-AC-3")]
+#[trace("FR-217-AC-12")]
 #[test]
 fn a_partially_recovered_saga_is_reported() {
     let body = partial_recovery_unit();

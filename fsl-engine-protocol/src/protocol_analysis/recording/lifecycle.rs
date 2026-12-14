@@ -206,6 +206,7 @@ pub(super) struct PreparedLifecycle {
 }
 
 impl PartialEq for PreparedLifecycle {
+    #[implements("FR-217-AC-12")]
     fn eq(&self, other: &Self) -> bool {
         self.initial_state == other.initial_state
             && self.by_observation == other.by_observation
@@ -1504,6 +1505,7 @@ fn evidence_with(
     }))
 }
 
+#[implements("FR-217-AC-12")]
 fn prepare_with(
     document: &mut AdmittedRecording,
     original_indices: &[usize],
@@ -3599,6 +3601,7 @@ fn prepare_native<M: MemoryModel>(
     )
 }
 
+#[implements("FR-217-AC-12")]
 fn classify_prefix(
     failure: NativeProtocolPrefixRefusal,
     prepared: &mut PreparedLifecycle,

@@ -228,6 +228,7 @@ impl SuppliedTrace {
 
 impl SuppliedStep {
     /// The step at `position` that `step` spells.
+    #[implements("FR-941-AC-9")]
     fn read(position: usize, step: &Value) -> Result<Self, TraceDefect> {
         use DefectKind::{InvalidValue, MissingMember, UnknownMember, WrongValueKind};
         let defect = |kind, member| TraceDefect::in_step(kind, position, member);
@@ -634,6 +635,7 @@ fn read_claim<A: FiniteReplayMaterializer, M: MemoryModel>(
 /// there, before a later stale step is reached.
 #[implements("FR-286-AC-41")]
 #[implements("FR-941-AC-4", "FR-941-AC-5")]
+#[implements("FR-941-AC-9")]
 fn replay_steps<A: FiniteReplayMaterializer, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
