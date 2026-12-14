@@ -3830,6 +3830,7 @@ pub(super) fn deciding_key<'a>(
 /// The allocation-free borrowed lookup used by legacy raw source evaluation.
 /// This does not claim native funding or native recording authority.
 #[implements("FR-991-AC-4")]
+#[implements("FR-990-AC-21")]
 pub(super) fn deciding_key_legacy<'a>(
     assessment: &'a super::RecordingAssessment,
     protocol: &'a super::CheckedProtocol<'_>,
@@ -3841,6 +3842,7 @@ pub(super) fn deciding_key_legacy<'a>(
             &target.anchor
         }
         Subject::Enabledness(node)
+        | Subject::DuplicateEffect(node)
         | Subject::Constraint(node)
         | Subject::Control(node)
         | Subject::Window { node, .. }
@@ -3859,7 +3861,8 @@ pub(super) fn deciding_key_legacy<'a>(
 /// Remap original assessment references in place once, before its funded safe view.
 /// The admitted document's relations remain local to its compact input owner.
 #[implements("FR-895-AC-61", "FR-895-AC-58")]
-fn remap_assessment_to_original(
+#[implements("FR-895-AC-71", "FSpec-FR-059-AC-16")]
+pub(super) fn remap_assessment_to_original(
     assessment: &mut super::RecordingAssessment,
     indices: &[usize],
     charge: &mut MetadataCharge<'_>,
@@ -3898,18 +3901,9 @@ fn remap_assessment_to_original(
                 index(&mut attempt.observation, charge)?;
             }
         }
-        match &mut row.publication_key.occurrence {
-            super::Occurrence::Observed(value) => index(value, charge)?,
-            super::Occurrence::Communication { send, receive } => {
-                index(send, charge)?;
-                index(receive, charge)?;
-            }
-            super::Occurrence::EdgeObserved { source, target } => {
-                index(source, charge)?;
-                index(target, charge)?;
-            }
-            super::Occurrence::Static | super::Occurrence::NoObservation => {}
-        }
+        row.publication_key
+            .occurrence
+            .remap(|position| index(position, charge))?;
     }
     if let Some(position) = assessment.trace_position.as_mut() {
         index(position, charge)?;
@@ -3923,8 +3917,12 @@ fn remap_assessment_to_original(
         match fact {
             super::RecordingFact::AttemptOutcome { observation, .. }
             | super::RecordingFact::Recovery { observation, .. } => index(observation, charge)?,
-            super::RecordingFact::DuplicateBusinessEffect { .. }
-            | super::RecordingFact::ReplayedObservation { .. }
+            super::RecordingFact::DuplicateBusinessEffect { observations, .. } => {
+                for observation in observations {
+                    index(observation, charge)?;
+                }
+            }
+            super::RecordingFact::ReplayedObservation { .. }
             | super::RecordingFact::DuplicateDelivery { .. } => {}
         }
     }

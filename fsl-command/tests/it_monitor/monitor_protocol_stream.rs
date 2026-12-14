@@ -416,6 +416,49 @@ fn the_protocol_member_excludes_the_temporal_members_and_declines_their_records(
     assert_eq!(summary["refused"], 3);
 }
 
+#[test]
+#[trace("FR-644-AC-27", "FR-895-AC-66")]
+fn duplicate_effect_stream_emits_changed_wire_evidence_but_omits_rank_only_updates() {
+    let case = Case::new(
+        "pre Room using v on M::Cell::add { self.id = 0 and self.v < 2 }\n\
+         post AddOne using v on M::Cell::add { self.v - pre(self.v) = 1 }\n\
+         protocol Flow using pp over (k: M::Core) on origin {\n\
+         role Buyer on M::Cell; role Seller on M::Cell;\n\
+         run sequence Main {\n\
+         attempt Apply by Seller on M::Cell::add contracts [Room, AddOne] as (applied: Boolean) { true };\n\
+         effect Paid of Main::Apply as (paid: M::Cell) { true }; }\n\
+         finish Done as (zz: Boolean) { true }; }\n",
+    );
+    let path = case.request(json!({}));
+    let effect = |role: &str, identity: &str| {
+        observe(
+            json!({"kind":"effect","node":"Flow::Main::Paid","role":role,"instance":key(),
+                "keys":{"business_effect":identity,"attempt":"op"},
+                "occurrence":{"path":[],"ordinal":0}}),
+            None,
+        )
+    };
+    for (first, second, expected) in [
+        ("a", "z", json!([[0, 1], [0, 2]])),
+        ("z", "a", json!([[0, 1], [2, 0], [2, 1]])),
+    ] {
+        let records = [
+            effect("Seller", first),
+            effect("Seller", second),
+            effect("Buyer", "m"),
+            json!({"end":true}),
+        ];
+        let stream = monitor(&path, &records);
+        let (events, _) = lines_of(&stream);
+        let witnesses: Vec<_> = events
+            .iter()
+            .filter(|event| event["row"]["obligation"]["kind"] == "duplicate-effect")
+            .map(|event| &event["row"]["witness"])
+            .collect();
+        assert_eq!(json!(witnesses), expected, "{events:?}");
+    }
+}
+
 /// FR-644-AC-27: events per changed row; an open end is `inconclusive`.
 #[test]
 #[trace("FR-644-AC-27")]
