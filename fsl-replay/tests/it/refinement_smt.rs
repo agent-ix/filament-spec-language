@@ -1492,12 +1492,15 @@ fn an_operation_over_a_too_large_domain_is_refused_not_dropped() {
         let mut certificate = certificate(request, 8);
         certificate.steps[usize::try_from(widen).expect("small")] =
             part("anything".to_owned(), "(not a proof".to_owned());
+        let checked = check(request, &certificate);
         assert!(
             matches!(
-                check(request, &certificate),
-                Ok(SmtProofCheck::Unencodable { part: QueryPart::Step { row: Some(row) } }) if row == widen
+                checked,
+                Ok(SmtProofCheck::Unencodable {
+                    part: QueryPart::Step { row: Some(_) }
+                })
             ),
-            "a false step must be unencodable, not verified"
+            "every step of a subject with a too-large domain is unencodable: {checked:?}"
         );
     });
 }

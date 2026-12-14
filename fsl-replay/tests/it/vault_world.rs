@@ -1121,7 +1121,8 @@ mod tp4 {
     /// values than FR-120 enumerates. `encode_smt_query` refuses
     /// `parameter-domain` for it under the default limits and under a raised
     /// `max_applications`, and the checker's independent encoder refuses the
-    /// same, so a certificate for the query is `Unencodable`, not accepted.
+    /// same, so a certificate of the queries without the operation is rejected
+    /// `QueryMismatch` instead of verified.
     #[ix_trace_rs::trace("TC-900", "FR-315-AC-63")]
     #[test]
     fn an_operation_over_a_too_large_domain_is_refused_by_the_producer_and_the_checker() {
@@ -1137,6 +1138,43 @@ mod tp4 {
         );
         let clause = world.temporal_clause.as_ref().expect("the clause checks");
         let kind = SmtQueryKind::InductionStep { depth: 1 };
+        // A refutation of the queries of the same vault without `widen`: they are
+        // the queries a checker that dropped `widen` would rebuild, so such a
+        // checker would verify this certificate.
+        let narrow = World::build(
+            &["v"],
+            false,
+            &format!("{FORALL_EXISTS}\n{temporal}"),
+            &super::Build {
+                wide: false,
+                ..super::SECURE
+            },
+        );
+        let narrow_clause = narrow.temporal_clause.as_ref().expect("the clause checks");
+        let narrow_query = |kind| {
+            encode_smt_query(
+                &narrow.subject(),
+                SmtItem::Clause(narrow_clause),
+                kind,
+                &fsl_replay::SmtEncodingLimits::default(),
+            )
+            .expect("the vault without widen encodes")
+        };
+        let (base_query, step_query) = (
+            narrow_query(SmtQueryKind::InductionBase { depth: 1 }),
+            narrow_query(SmtQueryKind::InductionStep { depth: 1 }),
+        );
+        let narrow_certificate = SmtProofCertificate::Inductive {
+            format: ProofFormat::Alethe,
+            base: RefutedQuery {
+                proof: tautology_refutation(&base_query, &[0, 1]),
+                query: base_query,
+            },
+            step: RefutedQuery {
+                proof: tautology_refutation(&step_query, &[1]),
+                query: step_query,
+            },
+        };
         let raised = fsl_replay::SmtEncodingLimits {
             max_applications: 1 << 20,
             ..fsl_replay::SmtEncodingLimits::default()
@@ -1158,15 +1196,7 @@ mod tp4 {
                 smt_encoding: limits,
                 ..temporal_request(&world)
             };
-            let query = RefutedQuery {
-                proof: Vec::new(),
-                query: b"(set-logic QF_LIA)\n(assert false)\n(check-sat)\n".to_vec(),
-            };
-            let certificate = SmtProofCertificate::Inductive {
-                format: ProofFormat::Alethe,
-                base: query.clone(),
-                step: query,
-            };
+            let certificate = narrow_certificate.clone();
             let checked = check_smt_proof(
                 &request,
                 &SmtProofBasis::Inductive { depth: 1 },
@@ -1175,8 +1205,8 @@ mod tp4 {
                 &Cancel::new(),
             );
             assert!(
-                matches!(checked, Ok(fsl_replay::SmtProofCheck::Unencodable { .. })),
-                "{checked:?}"
+                matches!(&checked, Err(rejection) if rejection.rule == CertificateRule::QueryMismatch),
+                "the checker must refuse the query, not verify it: {checked:?}"
             );
         }
     }
