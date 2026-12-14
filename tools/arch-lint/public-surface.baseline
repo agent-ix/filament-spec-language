@@ -5070,7 +5070,6 @@ baseline	fsl-eval	method	temporal::covered::CoveredList::is_empty
 baseline	fsl-eval	method	temporal::covered::CoveredList::iter
 baseline	fsl-eval	method	temporal::covered::CoveredList::len
 baseline	fsl-eval	method	temporal::covered::CoveredList::new
-baseline	fsl-eval	method	temporal::covered::CoveredList::shares
 baseline	fsl-eval	method	temporal::evidence::activation::ActivationInput::contradiction
 baseline	fsl-eval	method	temporal::evidence::activation::ActivationInput::surplus
 baseline	fsl-eval	method	temporal::evidence::activation::ClauseShape::activation
@@ -5215,12 +5214,9 @@ baseline	fsl-eval	method	temporal::finite_window::trace::TimestampedTrace::trunc
 baseline	fsl-eval	method	temporal::finite_window::trace::TimestampedTrace::with_lateness
 baseline	fsl-eval	method	temporal::input::TemporalTrace::admit
 baseline	fsl-eval	method	temporal::input::TemporalTrace::locate
-baseline	fsl-eval	method	temporal::ledger::LedgerEntry::assertion
 baseline	fsl-eval	method	temporal::ledger::LedgerEntry::covered
-baseline	fsl-eval	method	temporal::ledger::ProgressLedger::admit
 baseline	fsl-eval	method	temporal::ledger::ProgressLedger::is_empty
 baseline	fsl-eval	method	temporal::ledger::ProgressLedger::len
-baseline	fsl-eval	method	temporal::ledger::ProgressLedger::new
 baseline	fsl-eval	method	temporal::observed::CarriedWindow::evaluate
 baseline	fsl-eval	method	temporal::observed::CarriedWindow::held
 baseline	fsl-eval	method	temporal::observed_window::ObservedWindowSource::new
@@ -9513,10 +9509,6 @@ baseline	fsl-replay-base	method	reference_codec::output::ReferenceScope::retain_
 baseline	fsl-replay-base	method	reference_codec::output::ReferenceScope::retain_transition
 baseline	fsl-replay-base	method	reference_codec::resource_tests::Budget::new
 baseline	fsl-replay-base	method	reference_codec::tests::Budget::new
-baseline	fsl-replay-base	method	refinement::failure::vocabulary::ProtocolPathRef::endpoint
-baseline	fsl-replay-base	method	refinement::failure::vocabulary::ProtocolPathRef::endpoint_key
-baseline	fsl-replay-base	method	refinement::failure::vocabulary::ProtocolPathRef::first_transition
-baseline	fsl-replay-base	method	refinement::failure::vocabulary::ProtocolPathRef::to_trace
 baseline	fsl-replay-base	method	refinement::history::vocabulary::HistoryValues::iter
 baseline	fsl-replay-base	method	refinement::package::vocabulary::PackageRefinementRefusal::pending_fact
 baseline	fsl-replay-base	method	refinement::protocol_system::vocabulary::AbstractProtocolSystem::protocol_name
@@ -10284,7 +10276,6 @@ baseline	fsl-replay-clause	field	spine::clause::temporal::SharedFiniteWindowRepo
 baseline	fsl-replay-clause	field	spine::clause::temporal::SharedFiniteWindowReport::unmatched_admissions
 baseline	fsl-replay-clause	field	spine::clause::temporal::TemporalAuthentication::admitted_package
 baseline	fsl-replay-clause	field	spine::clause::temporal::TemporalAuthentication::clock_rows
-baseline	fsl-replay-clause	field	spine::clause::temporal::TemporalBounds::covered_positions
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::accounting
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::dependencies
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::limits
@@ -10851,10 +10842,8 @@ baseline	fsl-replay-planner	field	planner::settle::Conclusion::package
 baseline	fsl-replay-planner	field	planner::settle::Conclusion::relation
 baseline	fsl-replay-planner	field	planner::settle::Conclusion::slots
 baseline	fsl-replay-planner	field	planner::settle::Conclusion::sources
-baseline	fsl-replay-planner	field	planner::settle::PlannerResult::cause
 baseline	fsl-replay-planner	field	planner::settle::PlannerResult::conclusion
 baseline	fsl-replay-planner	field	planner::settle::PlannerResult::item
-baseline	fsl-replay-planner	field	planner::settle::PlannerResult::mismatch
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::bounds
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::cause
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::certification
@@ -10879,7 +10868,6 @@ baseline	fsl-replay-planner	method	plan_certificate::types::PlanStep::scheduled_
 baseline	fsl-replay-planner	method	plan_certificate::types::PlanStep::with_delay
 baseline	fsl-replay-planner	method	plan_certificate::types::RetainedPlanSemanticIncomplete::cause
 baseline	fsl-replay-planner	method	plan_certificate::types::RetainedPlanSemanticIncomplete::source
-baseline	fsl-replay-planner	method	planner::admitted_declaration::PlannerDeclaration::from_admitted
 baseline	fsl-replay-planner	method	planner::compose::DischargeEntry::to_wire
 baseline	fsl-replay-planner	method	planner::compose::DischargeRecord::to_wire
 baseline	fsl-replay-planner	method	planner::compose::Relation::as_str
@@ -10893,7 +10881,6 @@ baseline	fsl-replay-planner	method	planner::declaration::PlannerDeclaration::rol
 baseline	fsl-replay-planner	method	planner::declaration::PlannerDeclaration::slots
 baseline	fsl-replay-planner	method	planner::declaration::SlotRole::as_str
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::environment
-baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::rule
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::supplies
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::take_form
 baseline	fsl-replay-planner	method	planner::json::Cause::as_str
@@ -10905,7 +10892,6 @@ baseline	fsl-replay-planner	method	planner::key::ItemKey::to_wire
 baseline	fsl-replay-planner	method	planner::key::SlotKey::to_wire
 baseline	fsl-replay-planner	method	planner::key::TemporalItemKind::as_str
 baseline	fsl-replay-planner	method	planner::mismatch::InterfaceMismatch::to_members
-baseline	fsl-replay-planner	method	planner::mismatch::InterfaceMismatch::to_wire
 baseline	fsl-replay-planner	method	planner::mismatch::MismatchReason::as_str
 baseline	fsl-replay-planner	method	planner::request::PlannerDeclaration::public_component_requests
 baseline	fsl-replay-planner	method	planner::request::PremiseResult::from_entry
@@ -10925,7 +10911,6 @@ baseline	fsl-replay-planner	method	planner::result_pair::PlannerResultPair::sett
 baseline	fsl-replay-planner	method	planner::result_pair::PlannerResultPair::to_wire
 baseline	fsl-replay-planner	method	planner::settle::Conclusion::to_wire
 baseline	fsl-replay-planner	method	planner::settle::PlannerCause::to_wire
-baseline	fsl-replay-planner	method	planner::settle::PlannerResult::to_wire
 baseline	fsl-replay-planner	method	planner::settle::SlotOutcome::to_wire
 baseline	fsl-replay-planner	method	planner::settle::SlotValue::as_str
 baseline	fsl-replay-planner	method	planner::step_for_step::StepForStep::holds

@@ -2921,7 +2921,7 @@ fn retained_ledger() -> (
         .ledger
         .expect("an accepted request returns its updated ledger");
     let binding = ledger
-        .bindings()
+        .entries().map(|(binding, _)| binding)
         .next()
         .expect("the request retained one binding")
         .clone();
@@ -3034,7 +3034,7 @@ fn run_clause_returns_the_updated_ledger_and_preserves_it_on_regression() {
         .ledger
         .expect("the accepted run returns its updated ledger");
     let binding = ledger
-        .bindings()
+        .entries().map(|(binding, _)| binding)
         .next()
         .expect("the accepted run retained its binding");
     assert_eq!(
@@ -3536,7 +3536,7 @@ fn two_clauses_with_one_body_keep_separate_progress_bindings() {
         .expect("a lower watermark under another occurrence is accepted");
     assert_eq!(updated.len(), 2);
     let twin = updated
-        .bindings()
+        .entries().map(|(binding, _)| binding)
         .find(|binding| **binding != bounded)
         .expect("a second binding")
         .clone();
@@ -3565,7 +3565,7 @@ fn two_clauses_with_one_body_keep_separate_progress_bindings() {
     ));
     let after = renamed.ledger.expect("the renamed clause is accepted");
     let keys = |ledger: &fsl_eval::temporal::ProgressLedger| {
-        ledger.bindings().cloned().collect::<Vec<_>>()
+        ledger.entries().map(|(binding, _)| binding).cloned().collect::<Vec<_>>()
     };
     assert_eq!(keys(&after), keys(&updated));
 }

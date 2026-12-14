@@ -606,7 +606,7 @@ fn the_ledger_retains_progress_for_both_shapes() {
     let ledger = first
         .ledger
         .expect("an accepted request returns its updated ledger");
-    let binding = ledger.bindings().next().expect("one binding").clone();
+    let binding = ledger.entries().next().expect("one binding").0.clone();
     assert_eq!(
         ledger.entry(&binding).map(|entry| entry.watermark()),
         Some(3)
@@ -646,7 +646,7 @@ fn the_ledger_retains_progress_for_both_shapes() {
     let binding = at_nine
         .ledger
         .as_ref()
-        .and_then(|ledger| ledger.bindings().next().cloned())
+        .and_then(|ledger| ledger.entries().next().map(|(binding, _)| binding.clone()))
         .expect("the advanced ledger");
     assert_eq!(
         at_nine

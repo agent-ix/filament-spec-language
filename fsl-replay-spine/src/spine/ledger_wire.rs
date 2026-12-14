@@ -128,7 +128,7 @@ impl From<ProgressClosure> for Closure {
 pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, LocatedReason> {
     let entries = ledger
         .entries()
-        .map(|(binding, entry)| {
+        .map(|(binding, entry): (&LedgerBinding, &LedgerEntry)| {
             let clause = fsl_foundation::node_wire::node_key_to_text(&binding.clause)
                 .map_err(|_| invalid("entries.binding.clause", "has no text spelling"))?;
             Ok(Entry {

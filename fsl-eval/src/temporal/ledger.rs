@@ -138,11 +138,6 @@ impl ProgressLedger {
         self.entries.get(binding)
     }
 
-    /// Every binding with an entry, in binding order.
-    pub fn bindings(&self) -> impl Iterator<Item = &LedgerBinding> {
-        self.entries.keys()
-    }
-
     /// Every binding with its entry, in binding order.
     pub fn entries(&self) -> impl Iterator<Item = (&LedgerBinding, &LedgerEntry)> {
         self.entries.iter()

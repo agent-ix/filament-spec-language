@@ -344,7 +344,7 @@ fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
     let retained = first
         .ledger
         .expect("an accepted request returns its ledger");
-    let binding = retained.bindings().next().expect("one binding").clone();
+    let binding = retained.entries().map(|(binding, _)| binding).next().expect("one binding").clone();
     assert_eq!(
         retained.entry(&binding).map(|entry| entry.watermark()),
         Some(100)
@@ -387,7 +387,7 @@ fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
     let foreign = report(with_ledger(foreign_clause, &retained));
     assert!(matches!(outcome(&foreign), TemporalVerdict::Holds));
     let updated = foreign.ledger.expect("the foreign clause was accepted");
-    assert_eq!(updated.bindings().count(), 2);
+    assert_eq!(updated.len(), 2);
     assert_eq!(
         updated.entry(&binding).map(|entry| entry.watermark()),
         Some(100)
@@ -403,7 +403,7 @@ fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
     let foreign = report(with_ledger(foreign_package, &retained));
     assert!(matches!(outcome(&foreign), TemporalVerdict::Holds));
     let updated = foreign.ledger.expect("the foreign package was accepted");
-    assert_eq!(updated.bindings().count(), 2);
+    assert_eq!(updated.len(), 2);
     assert_eq!(
         updated.entry(&binding).map(|entry| entry.watermark()),
         Some(100)
