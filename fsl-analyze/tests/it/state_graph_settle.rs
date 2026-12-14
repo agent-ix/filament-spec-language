@@ -686,7 +686,7 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
                 &mut owner,
             );
             match case {
-                "genuine" => assert!(matches!(result.unwrap().settlement, GraphReplaySettlement::Reproduced), "package={packaged}"),
+                "genuine" => assert!(matches!(result.unwrap_or_else(|error| panic!("package={packaged}: {error:?}")).settlement, GraphReplaySettlement::Reproduced), "package={packaged}"),
                 "competing-observation" => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::AdmissionMismatch))), "package={packaged}: {result:?}"),
                 _ => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Admission(_))), "the original observation denial precedes witness comparison, package={packaged}: {result:?}"),
             }
@@ -2075,7 +2075,7 @@ fn assert_refuted(record: &StateGraphRecord, basis: SettlementBasis) {
     assert!(matches!(
         (record.value).native_value(),
         TerminalValue::Refuted
-    ));
+    ), "{:?}", record.value);
     assert_eq!(
         (record.label, record.basis, record.execution, record.truth),
         (
@@ -2484,7 +2484,7 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
     );
 }
 
-/// A real path to three cannot witness the claim that its endpoint is two.
+/// A real path ending at zero cannot witness the claim that its endpoint is two.
 #[trace("TC-594", "FR-169-AC-1")]
 #[test]
 fn a_candidate_with_the_wrong_witness_target_never_settles_decisively() {
@@ -2494,25 +2494,26 @@ fn a_candidate_with_the_wrong_witness_target_never_settles_decisively() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let world = config_world(&format!("{REACHES_TWO}{REACHES_THREE}"), &[(0, 0)]);
+    let reaches_zero = "possible ReachesZero using v over (c: Config::ConfigVersion) { c.versionNumber = 0 }\n";
+    let world = config_world(&format!("{REACHES_TWO}{reaches_zero}"), &[(0, 0)]);
     let mut result = run(
         world.request(AB, vec![world.item("ReachesTwo")], no_samples()),
         &mut graph_output_owner,
     );
-    let third = run(
-        world.request(AB, vec![world.item("ReachesThree")], no_samples()),
+    let other = run(
+        world.request(AB, vec![world.item("ReachesZero")], no_samples()),
         &mut graph_output_owner,
     );
     let StateGraphOutcome::Witnessed {
-        paths: to_three, ..
-    } = &third.items[0][0].outcome
+        paths: to_zero, ..
+    } = &other.items[0][0].outcome
     else {
-        panic!("the native path to three is a witness for its own claim");
+        panic!("the native path to zero is a witness for its own claim");
     };
     let StateGraphOutcome::Witnessed { paths, .. } = &mut result.items[0][0].outcome else {
         panic!("the native claim has its intact certificate");
     };
-    *paths = to_three.clone();
+    *paths = to_zero.clone();
     let record = settle(
         &world,
         AB,
@@ -3261,7 +3262,7 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
     };
     for (altered, other) in [(alter_a as AlterEvidence, "62"), (alter_b, "61")] {
         let (value, decided) = item((3, 3), altered);
-        assert!(matches!(value.native_value(), TerminalValue::Refuted));
+        assert!(matches!(value.native_value(), TerminalValue::Refuted), "{value:?}");
         assert_eq!(decided, Some(other.to_owned()));
     }
     for (starts, altered) in [((3, 0), alter_a as AlterEvidence), ((0, 3), alter_b)] {

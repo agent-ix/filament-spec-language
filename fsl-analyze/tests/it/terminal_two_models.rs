@@ -307,6 +307,7 @@ pub(crate) fn handoff_package(
 impl Handoff {
     pub(crate) fn bare(&self) -> BarePackage<'_> {
         BarePackage::new(&self.admitted)
+            .with_canonical_bytes(&self.bytes)
             .with_supply(
                 BareSupply {
                     identities: &self.identities,
