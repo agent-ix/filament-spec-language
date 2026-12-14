@@ -837,7 +837,8 @@ fn with_package_settlement<R>(
                     package,
                     binding.packages,
                     limits.subject.normalization,
-                    &mut budget,
+                    cancel,
+                    Some(&mut budget),
                 )
             } else {
                 PackageModelInput::of(package, binding.packages, limits.subject.normalization)
@@ -882,7 +883,8 @@ fn with_package_settlement<R>(
                 component.package,
                 binding.packages,
                 limits.subject.normalization,
-                &mut budget,
+                cancel,
+                Some(&mut budget),
             )
         } else {
             PackageModelInput::of(

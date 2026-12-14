@@ -388,11 +388,13 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
             &mut budget,
         )
         .expect("the actual producer supply joins");
+    let cancel = filament_exact::Cancel::new();
     let owner = PackageModelInput::of_with_native_budget(
         &bare,
         compiled.packages(),
         ModelNormalizationLimits::default(),
-        &mut budget,
+        &cancel,
+        Some(&mut budget),
     )
     .expect("native package input admits");
     let input = owner.input().with_reference_budget(

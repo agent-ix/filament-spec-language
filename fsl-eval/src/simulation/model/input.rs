@@ -1205,22 +1205,24 @@ impl<'p> PackageModelInput<'p> {
     }
 
     /// [`Self::of`] using the invocation's cumulative native ledger for the
-    /// package world's actual type-environment work.
+    /// package world's actual type-environment work, when retained, and its
+    /// original cancellation token. This keeps the ordinary reconstruction mode.
     #[implements("FR-1044-AC-16")]
     pub fn of_with_native_budget(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        cancel: &filament_exact::Cancel,
+        budget: Option<&mut filament_contract_model::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input(
             package,
             packages,
             normalization,
-            &filament_exact::Cancel::new(),
+            cancel,
             false,
             false,
-            Some(budget),
+            budget,
         )
     }
 

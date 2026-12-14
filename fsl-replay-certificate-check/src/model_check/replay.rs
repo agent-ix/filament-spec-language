@@ -409,6 +409,47 @@ fn native_join_refusal(
     }
 }
 
+/// Reconstruct with the invocation's original optional ledger and cancellation.
+/// The guard is released before the input retains the shared ledger handle.
+pub(crate) fn package_model_input<'p>(
+    bare: &'p fsl_package_read::bare::BarePackage<'p>,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    cancel: &Cancel,
+    reference_budget: Option<&fsl_eval::simulation::model::ReferenceBudget>,
+) -> Result<fsl_eval::simulation::model::PackageModelInput<'p>, ReplayRefusal> {
+    use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
+    use fsl_package_read::BareSelectionFailure;
+
+    let mut guard = reference_budget
+        .map(|(shared, _)| shared.lock().map_err(|_| fault("package-route-budget")))
+        .transpose()?;
+    PackageModelInput::of_with_native_budget(
+        bare,
+        packages,
+        normalization,
+        cancel,
+        guard.as_deref_mut(),
+    )
+    .map_err(|failure| match failure {
+        PendingPackageForm::Model(original) => ReplayRefusal::Admission(original),
+        PendingPackageForm::World(BareSelectionFailure::NativeJoin(original))
+        | PendingPackageForm::Reward(BareSelectionFailure::NativeJoin(original)) => {
+            match guard.as_deref() {
+                Some(budget) => native_join_refusal(original, budget, "package-route-input"),
+                None => match original.limit() {
+                    Some(limit) => ReplayRefusal::Recompile {
+                        refusal: Box::new(crate::spine::CompileRefusal::Limit(limit.clone())),
+                        pointer: None,
+                    },
+                    None => fault("package-route-input"),
+                },
+            }
+        }
+        _ => fault("package-route-input"),
+    })
+}
+
 #[cfg(test)]
 mod host_allocation_admission_tests {
     use crate::execute::refusal::ReplayRefusal;
@@ -777,9 +818,13 @@ fn replay_model_trace_from_package_with_target<
         // A timed model-class clause is read only under the original ledger that
         // admitted the package: the caller's own ledger when it supplies one,
         // else the one this replay admitted the package under.
-        let mut input =
-            fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, limits.spine.model)
-                .map_err(|_| fault("package-route-input"))?;
+        let mut input = package_model_input(
+            &bare,
+            packages,
+            limits.spine.model,
+            cancel,
+            reference_budget.as_ref(),
+        )?;
         input = match reference_budget {
             Some((budget, identity)) => input.with_reference_budget(budget, identity),
             None => input.with_reference_budget(
@@ -1863,9 +1908,13 @@ fn replay_protocol_trace_from_package_with_target<
         );
         validate_model_subject_selection(target, &read)?;
     }
-    let mut input =
-        fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, limits.spine.model)
-            .map_err(|_| fault("package-route-input"))?;
+    let mut input = package_model_input(
+        &bare,
+        packages,
+        limits.spine.model,
+        cancel,
+        reference_budget.as_ref(),
+    )?;
     if let Some((budget, identity)) = reference_budget {
         input = input.with_reference_budget(budget, identity);
     }

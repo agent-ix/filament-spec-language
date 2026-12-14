@@ -166,11 +166,13 @@ pub(crate) fn with_package_input<R>(
             &mut original.lock().unwrap(),
         )
         .unwrap();
+    let cancel = filament_exact::Cancel::new();
     let owner = PackageModelInput::of_with_native_budget(
         &bare,
         source_subject.model.simulation.packages,
         source_subject.model.simulation.limits.normalization,
-        &mut original.lock().unwrap(),
+        &cancel,
+        Some(&mut original.lock().unwrap()),
     )
     .unwrap();
     let input = owner.input().with_reference_budget(

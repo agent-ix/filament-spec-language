@@ -454,9 +454,13 @@ pub fn replay_model_graph_from_package(
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
         .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
-    let mut input =
-        fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, caller.spine.model)
-            .map_err(|_| fault("package-route-input"))?;
+    let mut input = super::replay::package_model_input(
+        &bare,
+        packages,
+        caller.spine.model,
+        cancel,
+        reference_budget.as_ref(),
+    )?;
     if let Some((budget, limits)) = reference_budget {
         input = input.with_reference_budget(budget, limits);
     }
