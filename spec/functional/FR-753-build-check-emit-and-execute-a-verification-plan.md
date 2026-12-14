@@ -87,6 +87,12 @@ pub fn execute_plan(
   native-join ledger. The resolved plan retains that input and one resolved
   target per node, with the exact claim occurrence, domain declaration,
   method semantics, bounds and original zero-based source index.
+- Source admission SHALL prepare its genuine `ModelCheckInput` once and
+  retain it with the original invocation's shared `ReferenceBudget`. A source
+  tester step SHALL pass that retained input through
+  `ModelBasedTestInput::Source(ModelCheckInput)`, preserving its actual owner
+  and remaining allowance rather than constructing another source input at
+  the tester entry. FR-752's source-owner refusal applies before any case.
 - Admission SHALL check document shape and package-name equality before node
   resolution, and SHALL complete node resolution before runtime-input
   admission; an identity mismatch retains its existing precedence over
