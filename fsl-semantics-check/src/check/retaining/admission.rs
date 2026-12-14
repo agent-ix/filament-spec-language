@@ -86,9 +86,11 @@ fn verification_plans(declarations: &PackageDeclarations) -> Result<(), Vec<Sema
     Ok(())
 }
 
-/// The first synthesis whose domain has an unbounded component.
+/// The first synthesis whose domain has an unbounded component, refused at
+/// its domain name under the synthesis's own site (FR-754-AC-2).
+#[implements("FR-754-AC-2")]
 fn synthesis_domains(declarations: &PackageDeclarations) -> Result<(), Vec<SemanticCheckRefusal>> {
-    for synthesis in &declarations.synthesis_forms {
+    for (index, synthesis) in declarations.synthesis_forms.iter().enumerate() {
         let Some(domain_type) = declarations.synthesis_domain_type(&synthesis.domain.name) else {
             continue;
         };
@@ -96,7 +98,7 @@ fn synthesis_domains(declarations: &PackageDeclarations) -> Result<(), Vec<Seman
             synthesis::first_unbounded_component(&declarations.types, &domain_type)
         {
             return Err(vec![SemanticCheckRefusal {
-                location: root(Origin::Expression),
+                location: lowering::synthesis_location(index, &synthesis.name.name),
                 cause: Box::new(CheckCause::SynthesisUnboundedDomain {
                     component,
                     span: synthesis.domain.span,
