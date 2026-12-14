@@ -155,3 +155,10 @@ pub(crate) fn synthesis_objective_location(index: usize, name: &str) -> Location
 fn synthesis_site(index: usize, name: &str) -> String {
     format!("synthesis {index} {name}")
 }
+
+/// The declared name of a `synthesis` whose root site is `site`, the inverse of
+/// [`synthesis_location`]'s site key; `None` for any other origin name.
+pub(crate) fn synthesis_site_declaration(site: &str) -> Option<&str> {
+    let (index, name) = site.strip_prefix("synthesis ")?.split_once(' ')?;
+    (index.parse::<usize>().is_ok() && !name.contains(' ')).then_some(name)
+}

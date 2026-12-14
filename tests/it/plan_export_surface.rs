@@ -2857,6 +2857,676 @@ fn the_transfer_unit_emits_and_strict_reads_its_package() {
 }
 
 /// The transfer result of `clause` in a `refinement_transfer` outcome.
+#[test]
+#[trace("FR-1030-AC-3", "FR-1030-AC-11", "FR-1030-AC-13", "FR-620-AC-10", "FSpec-FR-820-AC-3", "FSpec-FR-820-AC-4")]
+fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admission() {
+    use crate::support::refinement_cas::{self, Variant};
+    use fsl_analyze::analyze::document::*;
+    use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, SourceProvision};
+    use fsl_analyze::transfer_adapter::{admit_transfer_subjects, TransferSubjectsInput};
+    use fsl_replay::planner::{read_premise_item, settle_transfer, Budget, TransferPremise};
+    let packages = refinement_cas::packages(Variant::CAS);
+    let unit = refinement_cas::unit_text(&packages, &transfer_declarations(true), Variant::CAS);
+    let checked = crate::support::front_end::checked(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:w21:unit.native"),
+        "unit.native",
+        unit.as_bytes(),
+        &packages,
+        &fsl_replay::spine::DependencyInput::default(),
+    )
+    .unwrap_or_else(|error| panic!("the mixed fixture checks: {error}"));
+    let observations = std::collections::BTreeMap::from([
+        ("spec".to_owned(), "spec.json".to_owned()),
+        ("third".to_owned(), "third.json".to_owned()),
+        ("third-copy".to_owned(), "third-copy.json".to_owned()),
+        ("third-incomplete".to_owned(), "third-incomplete.json".to_owned()),
+    ]);
+    let mut bytes = std::collections::BTreeMap::from([
+        (
+            "spec.json".to_owned(),
+            serde_json::to_vec(&counter_snapshot(
+                refinement_cas::SPEC,
+                json!({"value": {"integer": "0"}}),
+            ))
+            .unwrap(),
+        ),
+        (
+            "third.json".to_owned(),
+            serde_json::to_vec(&counter_snapshot(
+                refinement_cas::THIRD,
+                json!({"value": {"integer": "0"}}),
+            ))
+            .unwrap(),
+        ),
+    ]);
+    let copy = counter_snapshot_with_identity(
+        refinement_cas::THIRD, "third-copy", json!({"value": {"integer": "0"}}),
+    );
+    bytes.insert("third-copy.json".to_owned(), serde_json::to_vec(&copy).unwrap());
+    let mut incomplete = counter_snapshot_with_identity(
+        refinement_cas::THIRD, "third-incomplete", json!({"value": {"integer": "0"}}),
+    );
+    for population in incomplete["populations"].as_array_mut().unwrap() {
+        population["complete"] = json!(false);
+    }
+    bytes.insert("third-incomplete.json".to_owned(), serde_json::to_vec(&incomplete).unwrap());
+    let subjects = admit_transfer_subjects(TransferSubjectsInput::new(
+        &observations,
+        &bytes,
+        &["spec".to_owned()],
+        &["third".to_owned()],
+    ))
+    .unwrap_or_else(|_| panic!("the actual transfer subjects admit"));
+    let package = checked.package();
+    let graph = package.checker_record();
+    let (refinement, facts) = graph
+        .refinements_with_facts()
+        .find(|(refinement, _)| refinement.name() == "ThirdRefinesSpec")
+        .unwrap();
+    let concrete = subjects.concrete_subject();
+    let abstract_subject = subjects.abstract_subject();
+    assert!(!concrete.universes.is_empty() && !abstract_subject.universes.is_empty());
+    let concrete_binding = concrete
+        .binding_with_source_packages(&packages, subjects.documents(), graph.source_packages())
+        .unwrap();
+    let abstract_binding = abstract_subject
+        .binding_with_source_packages(&packages, subjects.documents(), graph.source_packages())
+        .unwrap();
+    assert!(!concrete_binding.universes.is_empty() && !abstract_binding.universes.is_empty());
+    let selections = [ItemSelection {
+        claim: Some("ThirdRefinesSpec".to_owned()),
+        kind: Some("refinement".to_owned()),
+        temporal: Some(TemporalSelection {
+            item_kind: Some(ItemKindSelection::Refinement),
+            subject: Some(concrete.clone()),
+            abstract_subject: Some(AbstractSubjectSelection {
+                identity: facts.abstract_model_selection().identity.clone(),
+                initial_states: abstract_subject.initial_states.clone(),
+                protocol: None,
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }];
+    let claim_selection = [ItemSelection {
+        claim: Some("PrevSafeEach".to_owned()),
+        kind: Some("temporal-satisfaction".to_owned()),
+        temporal: Some(TemporalSelection {
+            subject: Some(abstract_subject.clone()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }];
+    let engines = Engines::fsl().expect("linked manifests");
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry.register(descriptor.clone()).unwrap();
+    }
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    limits.read = fsl_bench::package::read_limits();
+    limits.emit = limits.emit.with_read(limits.read);
+    let subject_limits = fsl_replay::SubjectRunLimits {
+        normalization: limits.normalization, observation: limits.observation,
+        expansion: limits.expansion, meter: limits.accounting, emit: limits.emit,
+    };
+    let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(package,
+        refinement.identity().unwrap(), [&concrete_binding, &abstract_binding], subject_limits).unwrap();
+    let units = [checked.source().reference().clone()];
+    let resolved = resolve_items(
+        package,
+        concrete,
+        Some(&selections),
+        &registry,
+        &units,
+        &concrete_binding,
+        &limits,
+    );
+    let resolved_claim = resolve_items(
+        package,
+        abstract_subject,
+        Some(&claim_selection),
+        &registry,
+        &units,
+        &abstract_binding,
+        &limits,
+    );
+    let key = |item: &ResolvedItem, subject: &SubjectSelection| {
+        let ResolvedItem::Claim(claim) = item else {
+            panic!("the fixture resolves a claim")
+        };
+        read_premise_item(&claim.item.request_item_wire(subject).unwrap())
+            .unwrap()
+            .key
+    };
+    let refinement_key = key(&resolved[0], concrete);
+    let claim_key = key(&resolved_claim[0], abstract_subject);
+    let mut provision = SourceProvision::default();
+    provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
+    let native = settle_run(
+        AnalyzeRun {
+            package,
+            binding: concrete_binding.clone(),
+            provision,
+            items: resolved,
+            engines: &engines,
+            limits,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &[],
+        },
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+    let read_limits = fsl_bench::package::read_limits();
+    let emit = fsl_package::EmitLimits::new(fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT);
+    let read = fsl_package::read_evaluation_package(
+        package,
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).unwrap(),
+        &packages,
+        read_limits,
+        emit,
+    )
+    .unwrap();
+    let mut budget = read_limits.native_join_budget();
+    let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
+    let bare = supply.bare(&read, &mut budget).unwrap();
+    let equality = supply.equality_bytes(&read).unwrap();
+    let admitted = settle_package_run(
+        PackageRun {
+            package: &bare,
+            package_bytes: read.canonical_bytes(),
+            supply: fsl_replay::HandoffSupply {
+                dependencies: supply.dependencies(),
+                identities: supply.identity_bytes(),
+                equality: Some(&equality),
+                definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            },
+            subject: abstract_subject.clone(),
+            binding: abstract_binding.clone(),
+            items: Some(&claim_selection),
+            engines: &engines,
+            limits,
+            budget,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+        },
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        native.records[0].value().certification(),
+        Some(fsl_replay::Certification::Certified),
+        "{:?}",
+        native.items
+    );
+    assert_eq!(
+        admitted.records[0].value().certification(),
+        Some(fsl_replay::Certification::Certified),
+        "{:?}",
+        admitted.items
+    );
+    let premises = [
+        (&refinement_key, &native.records[0]),
+        (&claim_key, &admitted.records[0]),
+    ];
+    let settle = |package, premises: [(&fsl_replay::planner::ItemKey, &fsl_replay::TerminalRecord); 2], read| {
+        settle_transfer(
+            package,
+            refinement.identity().unwrap(),
+            &claim_key.claim,
+            premises.map(|(key, record)| TransferPremise::native(key, record)),
+            &admitted_subjects,
+            Budget::default(),
+            Default::default(),
+            read,
+        )
+    };
+    let genuine = settle(package, premises, Some(&read)).unwrap();
+    assert_eq!(genuine.wire["certification"], "certified");
+    for checks in [0, 1] {
+        let mut owner = fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 1024, output_bytes: 65_536,
+        });
+        let (shared, _) = fsl_replay::TerminalRecord::proved(fsl_foundation::RequestIndex::new(0),
+            fsl_foundation::BackendId::new("shared"), checks).try_share_value(&mut owner).unwrap();
+        let capped = shared.cap_certification_from_bytes();
+        assert!(matches!(capped.value(), fsl_replay::TerminalValue::ProofView(_)));
+        for slot in [0, 1] {
+            let inputs = if slot == 0 {
+                [TransferPremise::native(&refinement_key, &capped), TransferPremise::native(&claim_key, &admitted.records[0])]
+            } else {
+                [TransferPremise::native(&refinement_key, &native.records[0]), TransferPremise::native(&claim_key, &capped)]
+            };
+            let result = settle_transfer(package, refinement.identity().unwrap(), &claim_key.claim,
+                inputs, &admitted_subjects, Budget::default(), fsl_replay::CertificationPolicy::AdmitAny, Some(&read));
+            if checks == 1 {
+                assert!(matches!(result, Err(fsl_replay::planner::TransferSettlementRefusal::Binding("checked premise custody"))));
+            } else {
+                let result = result.unwrap();
+                assert_eq!(result.wire["value"], "inconclusive");
+                assert_eq!(result.wire["cause"]["type"], "premise-unproved");
+                assert_eq!(result.wire["cause"]["premise"], slot);
+                assert_eq!(result.wire["cause"]["result"], "inconclusive");
+            }
+        }
+    }
+    // All four origin combinations use the same selected-subject admission.
+    let supplied_refinement = fsl_replay::planner::read_supplied_transfer_premise(
+        &transfer_premise(&refinement_key.to_wire().unwrap(), "proved"),
+    ).unwrap();
+    let supplied_claim = fsl_replay::planner::read_supplied_transfer_premise(
+        &transfer_premise(&claim_key.to_wire().unwrap(), "proved"),
+    ).unwrap();
+    for native_refinement in [true, false] {
+        for native_claim in [true, false] {
+            let refinement_input = if native_refinement { TransferPremise::native(&refinement_key, &native.records[0]) }
+                else { supplied_refinement.as_premise() };
+            let claim_input = if native_claim { TransferPremise::native(&claim_key, &admitted.records[0]) }
+                else { supplied_claim.as_premise() };
+            let result = settle_transfer(package, refinement.identity().unwrap(), &claim_key.claim,
+                [refinement_input, claim_input], &admitted_subjects,
+                Budget::default(), fsl_replay::CertificationPolicy::AdmitAny, Some(&read)).unwrap();
+            assert_eq!(result.wire["value"], "proved", "origins {native_refinement}/{native_claim}");
+            assert_eq!(result.wire["certification"], if native_refinement && native_claim { "certified" } else { "uncertified" });
+            for slot in [0, 1] {
+                let mut wrong_concrete = concrete_binding.clone();
+                let mut wrong_abstract = abstract_binding.clone();
+                let original = if slot == 0 { &refinement_key } else { &claim_key };
+                let mut key = original.clone();
+                let mut subject: Value = serde_json::from_str(&key.temporal.as_ref().unwrap().subject).unwrap();
+                let (side, wrong) = if slot == 0 {
+                    wrong_concrete.initial = abstract_binding.initial.clone();
+                    ("concrete", &wrong_concrete)
+                } else {
+                    wrong_abstract.initial = concrete_binding.initial.clone();
+                    ("abstract", &wrong_abstract)
+                };
+                subject["initial_states"] = json!(wrong.initial.iter().map(|document|
+                    json!({"authority":document.authority,"identity":document.identity})).collect::<Vec<_>>());
+                key.temporal.as_mut().unwrap().subject = subject.to_string();
+                let supplied = fsl_replay::planner::read_supplied_transfer_premise(&transfer_premise(&key.to_wire().unwrap(), "proved")).unwrap();
+                let mutated = match (slot, native_refinement, native_claim) {
+                    (0, true, _) => TransferPremise::native(&key, &native.records[0]),
+                    (1, _, true) => TransferPremise::native(&key, &admitted.records[0]),
+                    _ => supplied.as_premise(),
+                };
+                let inputs = if slot == 0 { [mutated, claim_input] } else { [refinement_input, mutated] };
+                let result = fsl_replay::planner::admit_transfer_subjects(package, refinement.identity().unwrap(),
+                    [&wrong_concrete, &wrong_abstract], subject_limits).and_then(|selection|
+                        settle_transfer(package, refinement.identity().unwrap(), &claim_key.claim,
+                            inputs, &selection, Budget::default(), fsl_replay::CertificationPolicy::AdmitAny, Some(&read)));
+                assert!(matches!(result, Err(fsl_replay::planner::TransferSettlementRefusal::Model {
+                    side: actual, index: 0, source: fsl_semantics::model::observation::AdmissionFailure::Refused(_),
+                }) if actual == side),
+                    "coordinated wrong-model selection, origins {native_refinement}/{native_claim}, slot {slot}");
+                let mut wrong_concrete = concrete_binding.clone();
+                let mut wrong_abstract = abstract_binding.clone();
+                let wrong = if slot == 0 { &mut wrong_concrete } else { &mut wrong_abstract };
+                wrong.universe_selectors.push(fsl_semantics::model::observation::DocumentRef {
+                    authority: "test".to_owned(), identity: "third-incomplete".to_owned(),
+                });
+                assert_eq!(fsl_replay::bind_universes(wrong.universe_selectors.iter().cloned(),
+                    fsl_replay::SubjectDocuments::from_provision(wrong.snapshots), graph.source_packages()).unwrap(), wrong.universes);
+                let mut key = original.clone();
+                let mut subject: Value = serde_json::from_str(&key.temporal.as_ref().unwrap().subject).unwrap();
+                subject["universes"] = json!(wrong.universe_selectors.iter().map(|document|
+                    json!({"authority":document.authority,"identity":document.identity})).collect::<Vec<_>>());
+                key.temporal.as_mut().unwrap().subject = subject.to_string();
+                let supplied = fsl_replay::planner::read_supplied_transfer_premise(&transfer_premise(&key.to_wire().unwrap(), "proved")).unwrap();
+                let mutated = match (slot, native_refinement, native_claim) {
+                    (0, true, _) => TransferPremise::native(&key, &native.records[0]),
+                    (1, _, true) => TransferPremise::native(&key, &admitted.records[0]),
+                    _ => supplied.as_premise(),
+                };
+                let inputs = if slot == 0 { [mutated, claim_input] } else { [refinement_input, mutated] };
+                let result = fsl_replay::planner::admit_transfer_subjects(package, refinement.identity().unwrap(),
+                    [&wrong_concrete, &wrong_abstract], subject_limits).and_then(|selection|
+                        settle_transfer(package, refinement.identity().unwrap(), &claim_key.claim,
+                            inputs, &selection, Budget::default(), fsl_replay::CertificationPolicy::AdmitAny, Some(&read)));
+                assert!(matches!(result, Err(fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse {
+                    source: fsl_replay::UniverseSelectionRefusal::Incomplete { .. }, .. })),
+                    "coordinated incomplete selector, origins {native_refinement}/{native_claim}, slot {slot}");
+            }
+            for slot in [0, 1] {
+                for member in ["initial_states", "universes"] {
+                    for replacement in [json!([]), json!([{"authority":"test","identity":"wrong"}])] {
+                        let original = if slot == 0 { &refinement_key } else { &claim_key };
+                        let mut changed = original.clone();
+                        let mut subject: Value = serde_json::from_str(&changed.temporal.as_ref().unwrap().subject).unwrap();
+                        subject[member] = replacement;
+                        changed.temporal.as_mut().unwrap().subject = subject.to_string();
+                        let supplied = fsl_replay::planner::read_supplied_transfer_premise(
+                            &transfer_premise(&changed.to_wire().unwrap(), "proved")).unwrap();
+                        let mutated = match (slot, native_refinement, native_claim) {
+                            (0, true, _) => TransferPremise::native(&changed, &native.records[0]),
+                            (1, _, true) => TransferPremise::native(&changed, &admitted.records[0]),
+                            _ => supplied.as_premise(),
+                        };
+                        let inputs = if slot == 0 { [mutated, claim_input] } else { [refinement_input, mutated] };
+                        assert!(matches!(settle_transfer(package, refinement.identity().unwrap(), &claim_key.claim,
+                            inputs, &admitted_subjects, Budget::default(),
+                            fsl_replay::CertificationPolicy::AdmitAny, Some(&read)),
+                            Err(fsl_replay::planner::TransferSettlementRefusal::Binding("original subject selection"))),
+                            "origins {native_refinement}/{native_claim}, slot {slot}, {member}");
+                    }
+                }
+            }
+        }
+    }
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let mut provision = SourceProvision::default();
+    provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
+    let cancelled = settle_run(AnalyzeRun {
+        package, binding: abstract_binding.clone(), provision,
+        items: resolved_claim, engines: &engines, limits, certification: Default::default(),
+        invocation: None, source_observation: None, selections: &[],
+    }, &crate::negotiation::Fr290, &cancel).unwrap();
+    assert!(matches!(cancelled.records[0].value(), fsl_replay::TerminalValue::Incomplete(_)));
+    assert!(cancelled.records[0].transfer_context().is_none(), "exercise the genuine pre-engine early exit");
+    let index = fsl_foundation::RequestIndex::new(0);
+    let backend = fsl_foundation::BackendId::new("nonproof");
+    for (label, record) in [
+        ("incomplete", cancelled.records.into_iter().next().unwrap()),
+        ("refuted", fsl_replay::TerminalRecord::refuted_by_interface_mismatch(index, backend.clone())),
+        ("unsupported", fsl_replay::TerminalRecord::disposition_unsupported(index,
+            filament_semantic_value::catalog::CatalogCode::new("unsupported_fragment", "fixture"), Default::default())),
+        ("failed", fsl_replay::TerminalRecord::failed(index, backend.clone())),
+        ("tested", fsl_replay::TerminalRecord::tested(index, backend)),
+    ] {
+        for slot in [0, 1] {
+            let inputs = if slot == 0 {
+                [TransferPremise::native(&refinement_key, &record), TransferPremise::native(&claim_key, &admitted.records[0])]
+            } else {
+                [TransferPremise::native(&refinement_key, &native.records[0]), TransferPremise::native(&claim_key, &record)]
+            };
+            let result = settle_transfer(package, refinement.identity().unwrap(), &claim_key.claim,
+                inputs, &admitted_subjects, Budget::default(),
+                fsl_replay::CertificationPolicy::AdmitAny, Some(&read)).unwrap();
+            assert_eq!(result.wire["value"], "inconclusive");
+            assert_eq!(result.wire["cause"]["type"], "premise-unproved");
+            assert_eq!(result.wire["cause"]["premise"], slot);
+            assert_eq!(result.wire["cause"]["result"], label);
+        }
+    }
+    for replacement in [
+        fsl_replay::TerminalRecord::proved_by_provider(
+            fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("fixture"),
+            fsl_replay::Certification::Trusted,
+        ),
+        fsl_replay::TerminalRecord::exhaustive(
+            fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("fixture"),
+        ),
+    ] {
+        let refused = settle_transfer(
+            package, refinement.identity().unwrap(), &claim_key.claim,
+            [TransferPremise::native(&refinement_key, &native.records[0]),
+             TransferPremise::native(&claim_key, &replacement)],
+            &admitted_subjects,
+            Budget::default(), fsl_replay::CertificationPolicy::AdmitAny, Some(&read),
+        );
+        assert!(matches!(refused, Err(fsl_replay::planner::TransferSettlementRefusal::Binding("checked premise custody"))),
+            "a context-free native {:?} proof cannot replace the original claim under AdmitAny", replacement.value().certification());
+    }
+    let original_subject: Value = serde_json::from_str(&refinement_key.temporal.as_ref().unwrap().subject).unwrap();
+    let original_selector = original_subject["universes"][0].clone();
+    for (name, selectors) in [
+        ("duplicate", json!([original_selector.clone(), original_selector.clone()])),
+        ("equal population replacement", json!([{"authority":"test", "identity":"third-copy"}])),
+        ("incomplete extra", json!([original_selector, {"authority":"test", "identity":"third-incomplete"}])),
+    ] {
+        let references = selectors.as_array().unwrap().iter().map(|selector| {
+            fsl_semantics::model::observation::DocumentRef {
+                authority: selector["authority"].as_str().unwrap().to_owned(),
+                identity: selector["identity"].as_str().unwrap().to_owned(),
+            }
+        });
+        assert_eq!(
+            fsl_replay::bind_universes(references, fsl_replay::SubjectDocuments::from_provision(subjects.documents()), graph.source_packages()).unwrap(),
+            native.records[0].transfer_context().unwrap().universes(),
+            "{name} preserves the admitted population values and targets selector custody",
+        );
+        let mut changed = refinement_key.clone();
+        let mut subject = original_subject.clone();
+        subject["universes"] = selectors;
+        changed.temporal.as_mut().unwrap().subject = subject.to_string();
+        assert!(matches!(settle(package, [(&changed, &native.records[0]), premises[1]], Some(&read)),
+            Err(fsl_replay::planner::TransferSettlementRefusal::Binding("original subject selection"))),
+            "{name} cannot relabel a genuine Certified record");
+    }
+    let unrelated_selection = [ItemSelection {
+        claim: Some("OverThird".to_owned()),
+        kind: Some("temporal-satisfaction".to_owned()),
+        temporal: Some(TemporalSelection {
+            subject: Some(concrete.clone()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }];
+    let unrelated_items = resolve_items(
+        package,
+        concrete,
+        Some(&unrelated_selection),
+        &registry,
+        &units,
+        &concrete_binding,
+        &limits,
+    );
+    let unrelated_key = key(&unrelated_items[0], concrete);
+    let mut unrelated_provision = SourceProvision::default();
+    unrelated_provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
+    let unrelated = settle_run(
+        AnalyzeRun {
+            package,
+            binding: concrete_binding.clone(),
+            provision: unrelated_provision,
+            items: unrelated_items,
+            engines: &engines,
+            limits,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &[],
+        },
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        unrelated.records[0].value().certification(),
+        Some(fsl_replay::Certification::Certified),
+        "{:?}",
+        unrelated.items
+    );
+    assert!(
+        settle_transfer(
+            package,
+            refinement.identity().unwrap(),
+            &unrelated_key.claim,
+            [premises[0], (&unrelated_key, &unrelated.records[0])].map(|(key, record)| TransferPremise::native(key, record)),
+            &admitted_subjects,
+            Budget::default(),
+            Default::default(),
+            None
+        )
+        .is_err(),
+        "a genuine proof over the concrete model is not a premise over the declared abstract model"
+    );
+    let mut changed_documents = subjects.documents().clone();
+    changed_documents.insert(
+        abstract_subject.initial_states[0].reference(),
+        serde_json::to_vec(&counter_snapshot(
+            refinement_cas::SPEC,
+            json!({"value": {"integer": "2"}}),
+        ))
+        .unwrap(),
+    );
+    let changed_binding = abstract_subject
+        .binding_with_source_packages(&packages, &changed_documents, graph.source_packages())
+        .unwrap();
+    let changed_items = resolve_items(
+        package,
+        abstract_subject,
+        Some(&claim_selection),
+        &registry,
+        &units,
+        &changed_binding,
+        &limits,
+    );
+    assert_eq!(
+        key(&changed_items[0], abstract_subject),
+        claim_key,
+        "snapshot content substitution preserves caller document refs"
+    );
+    let mut changed_provision = SourceProvision::default();
+    changed_provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
+    let substituted = settle_run(
+        AnalyzeRun {
+            package,
+            binding: changed_binding,
+            provision: changed_provision,
+            items: changed_items,
+            engines: &engines,
+            limits,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &[],
+        },
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        substituted.records[0].value().certification(),
+        Some(fsl_replay::Certification::Certified),
+        "{:?}",
+        substituted.items
+    );
+    assert!(settle(package, [premises[0], (&claim_key, &substituted.records[0])], None).is_err(),
+        "equal document refs cannot bind an abstract claim checked from different initial snapshot contents");
+    assert_eq!(
+        genuine.wire["transfer"]["subject"],
+        serde_json::from_str::<Value>(&refinement_key.temporal.as_ref().unwrap().subject).unwrap()
+    );
+    assert!(
+        settle(package, premises, None).is_err(),
+        "a name cannot replace the admission link"
+    );
+    let other_read = fsl_package::read_evaluation_package(
+        package,
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).unwrap(),
+        &packages,
+        read_limits,
+        emit,
+    )
+    .unwrap();
+    assert!(
+        settle(package, premises, Some(&other_read)).is_err(),
+        "equal bytes independently admitted cannot relabel an original record"
+    );
+    let mut changed = refinement_key.clone();
+    changed.component_package = Some("unrelated-component".to_owned());
+    assert!(
+        settle(
+            package,
+            [(&changed, &native.records[0]), premises[1]],
+            Some(&read)
+        )
+        .is_err(),
+        "a caller component label cannot qualify a genuine ordinary refinement proof"
+    );
+    let mut changed = claim_key.clone();
+    changed.assumptions.push(0);
+    assert!(
+        settle(
+            package,
+            [premises[0], (&changed, &admitted.records[0])],
+            Some(&read)
+        )
+        .is_err(),
+        "a caller cannot attach peer assumptions to a genuine ordinary claim proof"
+    );
+    let mut changed = refinement_key.clone();
+    changed.extent = match changed.extent {
+        fsl_semantics::check::ExtentClass::Bounded => fsl_semantics::check::ExtentClass::Unbounded,
+        fsl_semantics::check::ExtentClass::Unbounded => fsl_semantics::check::ExtentClass::Bounded,
+    };
+    assert!(
+        settle(
+            package,
+            [(&changed, &native.records[0]), premises[1]],
+            Some(&read)
+        )
+        .is_err(),
+        "the checked requirement record owns the extent classification"
+    );
+    let mut changed = refinement_key.clone();
+    changed.temporal.as_mut().unwrap().subject = "{".to_owned();
+    assert!(
+        matches!(settle(package, [(&changed, &native.records[0]), premises[1]], Some(&read)),
+        Err(fsl_replay::planner::TransferSettlementRefusal::Subject(source)) if source.is_eof()),
+        "the checked entry retains the original malformed-subject parser refusal"
+    );
+    let mut changed = refinement_key.clone();
+    let mut wrong_universes: Value =
+        serde_json::from_str(&changed.temporal.as_ref().unwrap().subject).unwrap();
+    let abstract_wire: Value =
+        serde_json::from_str(&claim_key.temporal.as_ref().unwrap().subject).unwrap();
+    wrong_universes["universes"] = abstract_wire["universes"].clone();
+    changed.temporal.as_mut().unwrap().subject = wrong_universes.to_string();
+    assert!(
+        settle(
+            package,
+            [(&changed, &native.records[0]), premises[1]],
+            Some(&read)
+        )
+        .is_err(),
+        "caller-selected universe documents cannot relabel the admitted population set"
+    );
+    let mut changed = refinement_key.clone();
+    changed.temporal.as_mut().unwrap().subject =
+        claim_key.temporal.as_ref().unwrap().subject.clone();
+    assert!(
+        settle(
+            package,
+            [(&changed, &native.records[0]), premises[1]],
+            Some(&read)
+        )
+        .is_err(),
+        "a genuine concrete proof cannot be issued for the abstract subject"
+    );
+    let edited = crate::support::front_end::checked(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:w21:unit.native"),
+        "unit.native",
+        unit.as_bytes(),
+        &packages,
+        &fsl_replay::spine::DependencyInput::default(),
+    )
+    .unwrap_or_else(|error| panic!("the independently checked same-name fixture checks: {error}"));
+    assert!(
+        settle(edited.package(), premises, Some(&read)).is_err(),
+        "same name and equal structural node identities cannot replace original graph custody"
+    );
+    let mut owner = fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 1024, output_bytes: 65_536,
+    });
+    let (refinement_record, _) = native.records.into_iter().next().unwrap().try_share_value(&mut owner).unwrap();
+    let (claim_record, _) = admitted.records.into_iter().next().unwrap().try_share_value(&mut owner).unwrap();
+    let refinement_record = refinement_record.cap_certification_from_bytes();
+    let claim_record = claim_record.cap_certification_from_bytes();
+    let capped = settle_transfer(package, refinement.identity().unwrap(), &claim_key.claim,
+        [TransferPremise::native(&refinement_key, &refinement_record), TransferPremise::native(&claim_key, &claim_record)],
+        &admitted_subjects, Budget::default(), fsl_replay::CertificationPolicy::AdmitAny, Some(&read)).unwrap();
+    assert_eq!(capped.wire["value"], "proved");
+    assert_eq!(capped.wire["certification"], "uncertified");
+}
+
+/// The transfer result of `clause` in a `refinement_transfer` outcome.
 fn transfer<'a>(value: &'a Value, clause: &str) -> &'a Value {
     value["refinement_transfer"]["transfers"]
         .as_array()
@@ -2932,7 +3602,6 @@ fn a_step_for_step_refinement_transfers_previous_and_interval_clauses_proved() {
 fn a_refinement_transfer_result_is_written_and_strictly_read() {
     use crate::support::route_result::{assert_route_refusals, canonical, read_back};
     use fsl_command::command::{read_refinement_transfer_result, RefinementTransferDocument};
-    use fsl_replay::planner::{StepArm, StepForStep, StepRow};
     use fsl_replay::spine::{NativeRunLimits, NativeRunReadError};
 
     // AC-1: step-for-step, exit 0.
@@ -2953,7 +3622,7 @@ fn a_refinement_transfer_result_is_written_and_strictly_read() {
     let document = read_back::<RefinementTransferDocument>(&value, read_refinement_transfer_result);
     let record = &document.refinement_transfer;
     assert_eq!(record.refinement.name, "ThirdRefinesSpec");
-    assert_eq!(record.refinement.step_for_step, StepForStep::Holds);
+    assert!(record.refinement.step_for_step.holds());
     let clauses: Vec<&str> = record.transfers.iter().map(|t| t.clause.as_str()).collect();
     assert_eq!(clauses, ["PrevSafe", "SoonTwo"]);
     assert_route_refusals::<RefinementTransferDocument>(
@@ -2996,11 +3665,8 @@ fn a_refinement_transfer_result_is_written_and_strictly_read() {
     assert_eq!(exit, 22, "{value}");
     let document = read_back::<RefinementTransferDocument>(&value, read_refinement_transfer_result);
     assert_eq!(
-        document.refinement_transfer.refinement.step_for_step,
-        StepForStep::Row(StepRow {
-            operation: Some("Impl::Counter::beginA".to_owned()),
-            arm: StepArm::Stutter,
-        })
+        serde_json::to_value(&document.refinement_transfer.refinement.step_for_step).unwrap(),
+        json!({"holds": false, "row": {"operation": "Impl::Counter::beginA", "arm": "stutter"}})
     );
 
     // FR-1031-AC-2 and FR-267: a refinement naming no declaration refuses at
@@ -3352,6 +4018,233 @@ fn supplied_refinement_transfer_premises_are_consumed_once() {
     assert_eq!(result["cause"]["type"], "premise-unproved", "{value}");
     assert_eq!(result["cause"]["premise"], 0, "{value}");
     assert_eq!(result["cause"]["result"], "refuted", "{value}");
+}
+
+#[test]
+#[trace("FR-1030-AC-3", "FR-1052-AC-11")]
+fn supplied_false_transfer_proof_is_uncertified_and_policy_withholds_it() {
+    let mut member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevJumpEach"]);
+    let (exit, seed) = transfer_run_over(&[("refinement_transfer", member.clone())], true, true);
+    assert_eq!(exit, 22, "the genuine false claim is not proved: {seed}");
+    let genuine = transfer(&seed, "PrevJumpEach");
+    assert_eq!(genuine["slots"][1]["value"], "refuted", "{seed}");
+    let claim = transfer_premise(&genuine["transfer"]["premises"][1]["identity"], "proved");
+    member["premises"] = json!({"claims": {"PrevJumpEach": claim}});
+    let (exit, admitted) =
+        transfer_run_over(&[("refinement_transfer", member.clone())], true, true);
+    assert_eq!(
+        exit, 0,
+        "the supplied-premise contract admits proved: {admitted}"
+    );
+    let supplied = transfer(&admitted, "PrevJumpEach");
+    assert_eq!(supplied["value"], "proved", "{admitted}");
+    assert_eq!(
+        supplied["certification"], "uncertified",
+        "caller bytes confer no certification: {admitted}"
+    );
+    let (exit, withheld) = transfer_run_over(
+        &[
+            ("refinement_transfer", member),
+            ("require_certified", json!(true)),
+        ],
+        true,
+        true,
+    );
+    assert_eq!(exit, 22, "{withheld}");
+    let result = transfer(&withheld, "PrevJumpEach");
+    assert_eq!(result["value"], "inconclusive", "{withheld}");
+    assert_eq!(
+        result["cause"],
+        json!({"type": "proof-not-certified", "certification": "uncertified"}),
+        "{withheld}"
+    );
+}
+
+#[test]
+#[trace("FR-1030-AC-3", "FR-1030-AC-13", "FR-1031-AC-4")]
+fn supplied_transfer_pairs_bind_result_index_and_kind_before_admission() {
+    use fsl_replay::planner::{read_result_entry, EntryOrigin};
+    let seed = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
+    let (_, seed_value) = transfer_run_over(&[("refinement_transfer", seed.clone())], true, true);
+    let premises = &transfer(&seed_value, "PrevSafe")["transfer"]["premises"];
+    let refinement = transfer_premise(&premises[0]["identity"], "proved");
+    let claim = transfer_premise(&premises[1]["identity"], "proved");
+    let mut matching = seed;
+    matching["premises"] = json!({"refinement": refinement, "claims": {"PrevSafe": claim}});
+    let (exit, value) = transfer_run_over(&[("refinement_transfer", matching.clone())], true, true);
+    assert_eq!(exit, 0, "matching complete AC-3 pairs still admit: {value}");
+    assert_eq!(transfer(&value, "PrevSafe")["certification"], "uncertified", "{value}");
+    for forbidden in ["origin", "record", "key"] {
+        let mut request = matching.clone();
+        request["premises"]["claims"]["PrevSafe"][forbidden] = json!(true);
+        let (exit, value) = transfer_run_over(&[("refinement_transfer", request)], true, true);
+        assert_eq!(exit, 20, "an unchecked {forbidden} cannot issue supplied origin: {value}");
+        names(&value, "admit");
+        names(&value, "unknown-member");
+        assert!(value.get("refinement_transfer").is_none(), "{value}");
+    }
+    for slot in ["/premises/refinement", "/premises/claims/PrevSafe"] {
+        for (member, changed) in [("request_index", json!(1)), ("kind", json!("value-validity"))] {
+            let mut request = matching.clone();
+            let pair = request.pointer_mut(slot).unwrap();
+            pair["result"][member] = changed;
+            assert!(read_result_entry(&pair["result"], 0, EntryOrigin::FirstParty).is_ok(),
+                "the individual entry is valid; {member} targets the request/result join");
+            let (exit, value) = transfer_run_over(&[("refinement_transfer", request)], true, true);
+            assert_eq!(exit, 20, "{slot}/{member}: {value}");
+            names(&value, "admit");
+            names(&value, "invalid-value");
+            names(&value, &format!("/refinement_transfer{slot}/result/{member}"));
+            assert!(value.get("refinement_transfer").is_none(),
+                "a mismatched complete pair writes no transfer: {value}");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-529-AC-13")]
+fn supplied_trusted_transfer_premise_is_refused_by_the_first_party_reader() {
+    let mut member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevJumpEach"]);
+    let (_, seed) = transfer_run_over(&[("refinement_transfer", member.clone())], true, true);
+    let identity = &transfer(&seed, "PrevJumpEach")["transfer"]["premises"][1]["identity"];
+    let mut claim = transfer_premise(identity, "proved");
+    claim["result"]["certification"] = json!("trusted");
+    member["premises"] = json!({"claims": {"PrevJumpEach": claim}});
+    let (exit, value) = transfer_run_over(&[("refinement_transfer", member)], true, true);
+    assert_eq!(
+        exit, 20,
+        "a first-party premise cannot claim plugin trust: {value}"
+    );
+    names(
+        &value,
+        "/refinement_transfer/premises/claims/PrevJumpEach/result/certification",
+    );
+    assert!(
+        value.get("refinement_transfer").is_none(),
+        "a refused premise settles no transfer: {value}"
+    );
+}
+
+#[test]
+#[trace("FR-1030-AC-13")]
+fn checked_transfer_fairness_cannot_be_overridden_by_proved_premises() {
+    let mut member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["EventuallyTwo"]);
+    let (_, seed) = transfer_run_over(&[("refinement_transfer", member.clone())], true, true);
+    let premises = &transfer(&seed, "EventuallyTwo")["transfer"]["premises"];
+    member["premises"] = json!({
+        "refinement": transfer_premise(&premises[0]["identity"], "proved"),
+        "claims": {"EventuallyTwo": transfer_premise(&premises[1]["identity"], "proved")},
+    });
+    let (exit, value) = transfer_run_over(&[("refinement_transfer", member)], true, true);
+    assert_eq!(exit, 22, "{value}");
+    let result = transfer(&value, "EventuallyTwo");
+    assert_eq!(result["slots"][0]["value"], "proved", "{value}");
+    assert_eq!(result["slots"][1]["value"], "proved", "{value}");
+    assert_eq!(result["value"], "inconclusive", "{value}");
+    assert_eq!(
+        result["cause"]["type"], "transfer-not-preserving",
+        "{value}"
+    );
+    assert_eq!(result["cause"]["reason"], "fairness", "{value}");
+    assert_eq!(result["transfer"]["fairness"]["implied"], false, "{value}");
+}
+
+#[test]
+#[trace("FR-1030-AC-13")]
+fn checked_transfer_refuses_certified_records_without_original_obligation_custody() {
+    use crate::support::refinement_cas::{self, Variant};
+    use fsl_replay::planner::{
+        read_premise_item, read_result_entry, settle_transfer, Budget, EntryOrigin,
+    };
+    let member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
+    let (_, seed) = transfer_run_over(&[("refinement_transfer", member)], true, true);
+    let identities = &transfer(&seed, "PrevSafe")["transfer"]["premises"];
+    let supplied = [
+        transfer_premise(&identities[0]["identity"], "proved"),
+        transfer_premise(&identities[1]["identity"], "proved"),
+    ];
+    let keys = supplied
+        .each_ref()
+        .map(|entry| read_premise_item(&entry["request"]).expect("a complete slot key"));
+    let records = supplied.each_ref().map(|entry| {
+        read_result_entry(&entry["result"], 0, EntryOrigin::FirstParty)
+            .expect("the uncapped reader admits the certified spelling")
+    });
+    let packages = refinement_cas::packages(Variant::CAS);
+    let unit = refinement_cas::unit_text(&packages, &transfer_declarations(true), Variant::CAS);
+    let checked = crate::support::front_end::checked(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:w21:unit.native"),
+        "unit.native",
+        unit.as_bytes(),
+        &packages,
+        &fsl_replay::spine::DependencyInput::default(),
+    )
+    .unwrap_or_else(|refusal| panic!("the unit checks: {refusal}"));
+    let graph = checked.package().checker_record();
+    let refinement = graph
+        .checked()
+        .refinements()
+        .iter()
+        .find(|r| r.name() == "ThirdRefinesSpec")
+        .expect("the refinement")
+        .identity()
+        .expect("the refinement node");
+    assert_eq!(
+        graph
+            .refinement_emitting(refinement)
+            .and_then(|(_, facts)| facts.requirement_occurrence()),
+        Some(&keys[0].key.claim),
+        "the forged record names the genuine checked refinement"
+    );
+    assert!(
+        graph
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .any(|clause| clause.identity() == keys[1].key.claim.node()
+                && clause.claim() == keys[1].key.claim.origin()),
+        "the forged record names the genuine checked clause"
+    );
+    let observations = std::collections::BTreeMap::from([
+        ("spec".to_owned(), "spec.json".to_owned()),
+        ("third".to_owned(), "third.json".to_owned()),
+    ]);
+    let bytes = std::collections::BTreeMap::from([
+        ("spec.json".to_owned(), serde_json::to_vec(&counter_snapshot(refinement_cas::SPEC,
+            json!({"value":{"integer":"0"}}))).unwrap()),
+        ("third.json".to_owned(), serde_json::to_vec(&counter_snapshot(refinement_cas::THIRD,
+            json!({"value":{"integer":"0"}}))).unwrap()),
+    ]);
+    let subjects = fsl_analyze::transfer_adapter::admit_transfer_subjects(
+        fsl_analyze::transfer_adapter::TransferSubjectsInput::new(&observations, &bytes,
+            &["spec".to_owned()], &["third".to_owned()])).unwrap_or_else(|_| panic!("subjects admit"));
+    let concrete_binding = subjects.concrete_subject().binding_with_source_packages(
+        &packages, subjects.documents(), graph.source_packages()).unwrap();
+    let abstract_binding = subjects.abstract_subject().binding_with_source_packages(
+        &packages, subjects.documents(), graph.source_packages()).unwrap();
+    let limits = fsl_analyze::analyze::AnalyzeLimits::published(fsl_analyze::analyze::DeadlineSupply::Unbounded);
+    let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(checked.package(), refinement,
+        [&concrete_binding, &abstract_binding], fsl_replay::SubjectRunLimits {
+            normalization: limits.normalization, observation: limits.observation,
+            expansion: limits.expansion, meter: limits.accounting, emit: limits.emit,
+        }).unwrap();
+    let refused = settle_transfer(
+        checked.package(),
+        refinement,
+        &keys[1].key.claim,
+        [
+            (&keys[0].key, &records[0].record),
+            (&keys[1].key, &records[1].record),
+        ].map(|(key, record)| fsl_replay::planner::TransferPremise::native(key, record)),
+        &admitted_subjects,
+        Budget::default(),
+        fsl_replay::CertificationPolicy::RequireCertified,
+        None,
+    );
+    assert!(
+        refused.is_err(),
+        "a parsed certification label without native custody must confer no proof"
+    );
 }
 
 /// FR-1052 (TC-3240): under `require_certified` a supplied `uncertified`

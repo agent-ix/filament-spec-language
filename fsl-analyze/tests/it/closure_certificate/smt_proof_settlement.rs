@@ -262,6 +262,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     )
     .expect("the second proof request is bound to its temporal claim");
     let binding = SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: &world.documents.packages,
         snapshots: &world.documents.snapshots,
         initial: world.initial.clone(),

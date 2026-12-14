@@ -373,10 +373,11 @@ an absent position alone.
     than 10 labels, as `stage_limit_exceeded`/`work-budget-exceeded` with the
     fact `predicate-join-label-bound`, naming the join and the bound, before
     it evaluates any predicate.
-25. The package route SHALL refuse the selection of a protocol that holds a
-    `parallel`, and so a predicate join, as `unsupported`,
-    `unsupported_construct`/`not-yet-implemented`, never leaving its steps
-    `pending`.
+25. The package route SHALL assess a protocol that holds a `parallel`,
+    including a predicate join, using its admitted controls and checked
+    function body, with the same verdicts and evidence as the source route.
+    It SHALL preserve rules 19–24, including the ten-label bound, and
+    FR-206-AC-11's predicate evaluation semantics without requiring source.
 26. A step of a branch of a `parallel` under `outstanding cancel` SHALL make
     the verdict `violated`, cause `unexpected`, when an observation of a step
     after the `parallel`, which needs its join, or of `finish`, in the same
@@ -509,7 +510,7 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-33 | With an inner `parallel` `join any [left, right] outstanding cancel` followed by `M` in branch `a` of an outer `parallel`, and `N` in branch `b`, the recording `L`, `M`, `R` gives `R` `violated`, cause `unexpected`; `L`, `R`, `M` gives it `satisfied`; `L`, `N`, `R` gives it `satisfied`. | Test (TC-2531) |
 | FR-895-AC-34 | A predicate join over 10 labels is assessed; over 11 labels and over 64 labels, in a library assessment, in a batch item and in an incremental item, the assessment is refused `stage_limit_exceeded`/`work-budget-exceeded` (a batch or incremental item settles `declined`), with the fact `predicate-join-label-bound` and the text naming the join `Flow::Main::Many`, the label count and "at most 10". | Test (TC-2531) |
 | FR-895-AC-35 | Under `join predicate(contradiction)` with the function `left and not left`, the recording `L`, `Placed` gives `Placed` `pending` in every open prefix and `violated`, cause `unexpected`, once closed. | Test (TC-2531) |
-| FR-895-AC-36 | A protocol with a predicate join analysed from a package read from its bytes settles `unsupported`, `unsupported_construct`/`not-yet-implemented`, while the source route assesses the recording. | Test (TC-2531) |
+| FR-895-AC-36 | A protocol with a predicate join analysed from a package read from its bytes produces the same obligation verdicts and evidence as the source route for AC-30/31/32/34/35, including losing cancelled branches, contradictory predicates and the ten-label bound; its predicate executes the admitted checked function under FR-206-AC-11 without a source fallback. | Test (TC-2531) |
 | FR-895-AC-37 | Over a `repeat` whose body begins with a step `P` and a `parallel` `join any [left, right] outstanding cancel` of `L` and `R`, followed by `Placed`, `Got` and the `Decide` choice, the closed-order recording `P`, `L`, `R`, `Placed`, `Got`, `yes`, `P`, `L`, `R`, `Placed`, `Got`, `yes` gives every `L` and `R` enabledness obligation `satisfied` in batch and in every incremental prefix, with no obligation changing from `violated` or from `satisfied` to `pending` and the last prefix equal to batch; the same recording with the second `R` after the second `Placed` gives that `R` `violated`, cause `unexpected`, and the other `L` and `R` `satisfied`. | Test (TC-2531) |
 | FR-895-AC-38 | Over a `parallel` `join any [left, right] outstanding cancel` whose branch `left` holds a `repeat` of `L`, followed by `Placed`, the recording `L`, `L`, `Placed` gives both `L` `satisfied` and `L`, `Placed`, `L` gives the second `L` `violated`, cause `unexpected`. | Test (TC-2531) |
 | FR-895-AC-39 | Over an outer `repeat` whose body holds a step `P`, an inner `repeat` of a `parallel` `join any [left, right] outstanding cancel` of `L` and `R`, then `Placed`, `Got` and the `Decide` choice, the recording `P`, `L`, `R`, `L`, `R`, `Placed`, `Got`, `yes`, twice, gives every `L` and `R` enabledness obligation `satisfied` in batch and in every incremental prefix (no obligation leaving `violated` or going from `satisfied` to `pending`, the last prefix equal to batch); with the second outer iteration `P`, `L`, `R`, `L`, `Placed`, `R` the last `R` is `violated`, cause `unexpected`, and the other seven `L` and `R` `satisfied`; with no `P` before the inner `repeat` the same two-iteration recording leaves every `L` and `R` `satisfied`, the outer iteration of an inner step being not determined. | Test (TC-2531) |

@@ -3,6 +3,7 @@ name = "qsl3300-drop-profile"
 version = "0.0.0"
 publish = false
 edition = "2021"
+description = "Allocation-profile test of retained requirement path conditions, using a counting global allocator."
 
 [dependencies]
 fsl-foundation = { path = "../../fsl-foundation" }

@@ -12,6 +12,8 @@ relationships:
 
 ## Status
 
+Accepted; the split is carried out. The current crate map is the README `## Crates` section; the open gaps are listed under "Implementation status" below.
+
 Accepted, 2026-12-09 (QSL-4407). Proposed 2026-12-04. Refines the layer-6 row of ADR-011 section
 6.1: `fsl-replay` stays the one crate that consumers name, and its body moves
 into the crates below. Amended 2026-12-10 (QSL-4421): the outcome document

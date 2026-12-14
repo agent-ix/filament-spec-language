@@ -391,7 +391,7 @@ type ParameterSubject<'r, 'm> = (
 );
 
 /// FR-125 "Instancing" over a clause's object parameters (ADR-023 HS-3),
-/// re-derived by the checker (FR-1051: `fsl-analyze` derives the producer's
+/// re-derived by the checker (FR-1051: `fsl-engine-kernel` derives the producer's
 /// tuples with its own code): the product of the parameters' admitted
 /// instances, the first parameter varying slowest. The refusals come in
 /// FR-125's order across all parameters: a required bound of any parameter,

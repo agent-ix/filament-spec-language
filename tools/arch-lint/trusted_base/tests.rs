@@ -13,6 +13,104 @@ use super::{
 
 mod route_rules;
 
+#[test]
+#[trace("FR-1051-AC-4", "FR-1051-AC-8", "FR-1030-AC-13")]
+fn checked_transfer_settlement_rejects_a_producer_built_parameter() {
+    let fixture = Fixture::new();
+    fixture
+        .write("fsl-replay/src/lib.rs", "pub mod planner;\n")
+        .write("fsl-replay/src/planner.rs", "pub mod transfer;\n")
+        .write(
+            "fsl-replay/src/planner/transfer.rs",
+            "pub fn settle_transfer() {}\n",
+        );
+    let policy = Policy {
+        settlement_entries: &["fsl_replay::planner::transfer::settle_transfer"],
+        ..BARE
+    };
+    assert!(
+        fixture.run(&policy).passed(),
+        "the checked-input boundary is settling code"
+    );
+    fixture.write(
+        "fsl-replay/src/planner/transfer.rs",
+        "pub fn settle_transfer(system: &fsl_eval::simulation::model::ModelSystem) {}\n",
+    );
+    let outcome = fixture.run(&policy);
+    assert_eq!(outcome.findings, ["check entry fsl_replay::planner::transfer::settle_transfer takes producer-built ModelSystem through system"]);
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    for source in ["pub fn removed_entry() {}\n", "fn settle_transfer() {}\n"] {
+        fixture.write("fsl-replay/src/planner/transfer.rs", source);
+        assert!(fixture.run(&policy).errors.iter().any(|error| error.contains(
+            "settlement entry fsl_replay::planner::transfer::settle_transfer: not a public function of settling code"
+        )));
+    }
+}
+
+#[trace("FR-1051-AC-8", "FR-1051-AC-39")]
+#[test]
+fn actual_settlement_inventory_keeps_all_required_decision_functions() {
+    for required in [
+        "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with",
+        "fsl_replay_settle::settle::contract_check::settle_contract_outcome",
+        "fsl_replay_settle::model_check::existential_settle::settle_closed",
+    ] {
+        assert!(
+            data::FSL.settlement_decisions.contains(&required),
+            "required settlement decision is not inspected: {required}"
+        );
+        assert!(
+            !data::FSL.settlement_entries.contains(&required),
+            "private native decisions are not public checked-input entries: {required}"
+        );
+    }
+}
+
+#[trace("FR-1051-AC-39")]
+#[test]
+fn settlement_inventory_lists_entries_and_refuses_missing_or_wrong_class() {
+    const ENTRY: &str = "fsl_replay::settle::closed";
+    let policy = Policy {
+        settlement_decisions: &[ENTRY],
+        ..BARE
+    };
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/lib.rs", "pub mod settle;");
+    fixture.write("fsl-replay/src/settle.rs", "pub fn closed() {}");
+    let outcome = fixture.run(&policy);
+    assert!(outcome.passed(), "{}", outcome.report());
+    assert!(outcome
+        .report()
+        .contains(&format!("settlement entry {ENTRY}")));
+
+    fixture.write("fsl-replay/src/settle.rs", "fn closed() {}");
+    let private = fixture.run(&policy);
+    assert!(private.passed(), "{}", private.report());
+
+    fixture.write("fsl-replay/src/settle.rs", "pub fn another() {}");
+    let missing = fixture.run(&policy);
+    assert!(
+        missing.errors.iter().any(|error| error.contains(ENTRY)),
+        "{}",
+        missing.report()
+    );
+
+    let wrong = Policy {
+        settlement_decisions: &["fsl_replay::certificate::closed"],
+        ..BARE
+    };
+    fixture.checker("pub fn closed() {}");
+    let outcome = fixture.run(&wrong);
+    assert!(
+        outcome
+            .errors
+            .iter()
+            .any(|error| error.contains("must name one settling function")),
+        "{}",
+        outcome.report()
+    );
+}
+
 /// The base rows the fixtures use, with nothing recorded.
 const BASE: &[BaseRow] = &[
     BaseRow {
@@ -52,12 +150,14 @@ const BARE: Policy = Policy {
     routes: &[],
     producer_types: data::FSL.producer_types,
     check_entries: &[],
+    settlement_entries: &[],
     codec: &[],
     codec_classes: data::FSL.codec_classes,
     entries: &[],
     subjects: &[],
     named_from: &[],
     route_rules: &[],
+    settlement_decisions: &[],
 };
 
 const EVAL: &str = "pub mod simulation {
@@ -1335,6 +1435,65 @@ pub fn clean(bytes: &[u8], key: AutomatonStateKey) {}
     );
 }
 
+/// Only the resolved standard marker may carry callback-shaped variance arguments.
+#[trace("FR-1051-AC-4")]
+#[test]
+fn authority_markers_are_not_stored_callbacks() {
+    let fixture = Fixture::new();
+    let policy = Policy {
+        check_entries: &[("fsl_replay::certificate::check", &["R-1"])],
+        routes: &["R-1"],
+        ..BARE
+    };
+    for marker in [
+        "std::marker::PhantomData<fn(A) -> A>",
+        "core::marker::PhantomData<fn(A) -> A>",
+        "PhantomData<fn(A) -> A>",
+        "Marker<fn(A) -> A>",
+        "markers::PhantomData<fn(A) -> A>",
+    ] {
+        fixture.checker(&format!(
+            "use std::marker::PhantomData;
+             use std::marker::PhantomData as Marker;
+             use core::marker as markers;
+             pub struct Record<A> {{ marker: {marker} }}
+             pub fn check(record: Record<u32>) {{}}"
+        ));
+        let outcome = fixture.run(&policy);
+        assert!(outcome.passed(), "{marker}: {}", outcome.report());
+    }
+    for (declaration, field) in [
+        ("", "fn(u32) -> u32"),
+        (
+            "pub struct PhantomData<T> { value: T }",
+            "PhantomData<fn(u32) -> u32>",
+        ),
+        (
+            "mod fake { pub struct PhantomData<T> { value: T } } use fake::PhantomData;",
+            "PhantomData<fn(u32) -> u32>",
+        ),
+        (
+            "mod std { pub mod marker { pub struct PhantomData<T> { value: T } } }",
+            "std::marker::PhantomData<fn(u32) -> u32>",
+        ),
+    ] {
+        fixture.checker(&format!(
+            "{declaration}
+             pub struct Record {{ callback: {field} }}
+             pub fn check(record: Record) {{}}"
+        ));
+        let outcome = fixture.run(&policy);
+        assert!(
+            outcome
+                .findings
+                .iter()
+                .any(|finding| finding.contains("fn pointer")),
+            "{field}: {}",
+            outcome.report()
+        );
+    }
+}
+
 #[trace("FR-1051-AC-5")]
 #[test]
 fn sharing_through_every_naming_form_is_reported() {
@@ -1589,16 +1748,29 @@ name = "fsl-probability-check"
 path = "src/launcher.rs"
 "#,
     );
-    fixture.write("tools/fsl-probability-check/src/lib.rs", "pub fn decide() {}");
-    fixture.write("tools/fsl-probability-check/src/launcher.rs",
-        "fn main() { fsl_probability_check::decide(); }");
+    fixture.write(
+        "tools/fsl-probability-check/src/lib.rs",
+        "pub fn decide() {}",
+    );
+    fixture.write(
+        "tools/fsl-probability-check/src/launcher.rs",
+        "fn main() { fsl_probability_check::decide(); }",
+    );
     let outcome = fixture.run(&BARE);
     assert_eq!(outcome.findings.len(), 1, "{}", outcome.report());
-    assert!(outcome.report().contains("producer code names checker item fsl_probability_check::decide"));
+    assert!(outcome
+        .report()
+        .contains("producer code names checker item fsl_probability_check::decide"));
 
     // The same file included by the library must remain under checker coverage.
-    fixture.write("tools/fsl-probability-check/src/lib.rs", "mod launcher; pub fn decide() {}");
-    fixture.write("tools/fsl-probability-check/src/launcher.rs", "fn main() {}");
+    fixture.write(
+        "tools/fsl-probability-check/src/lib.rs",
+        "mod launcher; pub fn decide() {}",
+    );
+    fixture.write(
+        "tools/fsl-probability-check/src/launcher.rs",
+        "fn main() {}",
+    );
     let index = Index::load(fixture.0.path(), |_| true).unwrap();
     let checker = Check {
         policy: &BARE,
@@ -1614,8 +1786,14 @@ path = "src/launcher.rs"
         }
     }
     assert_eq!(seen.len(), 2);
-    assert!(seen.contains(&("fsl_probability_check::launcher".to_owned(), vec![super::Class::Checker])));
-    assert!(seen.contains(&("fsl_probability_check#fsl_probability_check".to_owned(), vec![super::Class::Producer])));
+    assert!(seen.contains(&(
+        "fsl_probability_check::launcher".to_owned(),
+        vec![super::Class::Checker]
+    )));
+    assert!(seen.contains(&(
+        "fsl_probability_check#fsl_probability_check".to_owned(),
+        vec![super::Class::Producer]
+    )));
 }
 
 const SHARED_ROWS: &[ExceptionRow] = &[ExceptionRow {
@@ -2601,6 +2779,34 @@ fn the_requirement_and_the_data_agree() {
 
 #[trace("FR-1051-AC-9")]
 #[test]
+fn checked_settlement_entries_match_the_requirement_and_detect_omissions() {
+    let requirement = read(REQUIREMENT);
+    assert_eq!(
+        spec::settlement_entry_differences(&requirement, &data::FSL),
+        Vec::<String>::new()
+    );
+    let missing_spec_entry = requirement.replace(
+        "`fsl_replay_planner::planner::transfer::settle_transfer`",
+        "",
+    );
+    assert!(
+        spec::settlement_entry_differences(&missing_spec_entry, &data::FSL)
+            .iter()
+            .any(|difference| difference.contains("settle_transfer"))
+    );
+    let missing_data_entry = Policy {
+        settlement_entries: &[],
+        ..data::FSL
+    };
+    assert!(
+        spec::settlement_entry_differences(&requirement, &missing_data_entry)
+            .iter()
+            .any(|difference| difference.contains("settle_transfer"))
+    );
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
 fn plan_certificate_base_items_match_the_requirement() {
     let plan_evaluator = data::FSL
         .base
@@ -2974,7 +3180,14 @@ fn r64_checks_the_real_cross_crate_request_for_producer_fields() {
     fixture.replay_base("vocabulary", real);
     fixture.package("fsl-replay-base", "fsl-eval = { path = \"../fsl-eval\" }\n");
     let result = fixture.run(&policy);
-    assert!(!result.findings.iter().any(|line| line.contains("takes producer-built")), "{:?}", result.findings);
+    assert!(
+        !result
+            .findings
+            .iter()
+            .any(|line| line.contains("takes producer-built")),
+        "{:?}",
+        result.findings
+    );
     let forged = real.replace(
         "pub struct PlanCertificateCheckRequest<'a> {",
         "pub struct PlanCertificateCheckRequest<'a> { pub system: &'a fsl_eval::simulation::model::ModelSystem<'a>,",
@@ -2982,5 +3195,9 @@ fn r64_checks_the_real_cross_crate_request_for_producer_fields() {
     fixture.replay_base("vocabulary", &forged);
     fixture.package("fsl-replay-base", "fsl-eval = { path = \"../fsl-eval\" }\n");
     let result = fixture.run(&policy);
-    assert!(result.findings.iter().any(|line| line == forbidden), "{:?}", result.findings);
+    assert!(
+        result.findings.iter().any(|line| line == forbidden),
+        "{:?}",
+        result.findings
+    );
 }

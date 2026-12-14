@@ -115,8 +115,8 @@ pub use memory::{
     MemoryStep, MemoryStepId, Read, ReadChoice, Sc, ScComponent, SharedCell, Written,
 };
 pub use package_program::{
-    PackageAttemptContext, PackageControl, PackageProgramRefusal, PackageProtocolProgram,
-    PackageRole,
+    PackageAttemptContext, PackageControl, PackageJoin, PackageProgramRefusal,
+    PackageProtocolProgram, PackageRole,
 };
 use program::{Program, Rest, Terminal};
 pub use ra::{CarriedView, Ra, RaComponent};

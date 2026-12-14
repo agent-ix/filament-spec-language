@@ -119,6 +119,7 @@ impl Hash for FaultEnvelope {
 #[cfg(test)]
 mod tests {
     use super::FaultEnvelope;
+    use alloc::string::ToString;
     use filament_semantic_value::catalog::InternalFault;
     use ix_trace_rs::trace;
 

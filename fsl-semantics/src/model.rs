@@ -243,9 +243,10 @@ pub mod spelling {
 }
 pub mod state {
     pub use fsl_semantics_model::model::state::{
-        visit_state_objects_storage, CompositeBounds, MemberBound, ModelState,
-        RetainedModelFailure, StateField, StateModel, StateModelMembers, StateMutationAdmission,
-        StateObject, StateObjects, StatePopulation, StateStorageSink, StateTypes,
+        selected_declaration_tables, visit_state_objects_storage, CompositeBounds, MemberBound,
+        ModelDeclarationTable, ModelState, RetainedModelFailure, StateField, StateModel,
+        StateModelMembers, StateMutationAdmission, StateObject, StateObjects, StatePopulation,
+        StateStorageSink, StateTypes,
     };
 }
 pub mod systems {

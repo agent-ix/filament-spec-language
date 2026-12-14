@@ -54,6 +54,7 @@ pub(crate) fn claims_match_evaluator(
 
 mod bounded;
 mod bounded_monitor;
+mod initial_roots;
 mod key_admission;
 pub use key_admission::ProbabilityKeyAdmission;
 mod cyclic;
@@ -543,7 +544,7 @@ pub struct ExactProbabilityAcceptance {
     certificate: ExactProbabilityCertificate,
     document: Option<Box<[u8]>>,
     // The FR-1042 side this acceptance certified; absent for an exact value.
-    bound: Option<SubsystemBoundKind>,
+    bound: Option<CheckedBound>,
     // The action the checker selected at each existential state of a bound
     // document, in key order; empty where no existential choice was checked.
     policy: Vec<(ProbabilityProductKey, crate::ProductAction)>,
@@ -555,7 +556,34 @@ struct CheckedInitialValues {
     // The instance each entry of `values` was read for, in the same order.
     bindings: Vec<Option<ObjectReference>>,
     // The `on each` object beside an `over` binding, in the same order.
-    instances: Vec<Option<ObjectReference>>,
+    // `None` for one entry per initial root of an unconditional claim, which
+    // has no instance and states the claim's extremum; a conditional entry
+    // states none.
+    instances: Option<Vec<Option<ObjectReference>>>,
+}
+
+/// Pairing facts established by the checker, never by a settlement caller.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CheckedBoundSettlement {
+    role: CertificateRole,
+    identity: ObligationIdentity,
+    roots: Vec<ProbabilityProductKey>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CheckedBound {
+    kind: SubsystemBoundKind,
+    settlement: Option<CheckedBoundSettlement>,
+}
+
+impl From<SubsystemBoundKind> for CheckedBound {
+    #[implements("FR-1042-AC-37")]
+    fn from(kind: SubsystemBoundKind) -> Self {
+        Self {
+            kind,
+            settlement: None,
+        }
+    }
 }
 
 impl ExactProbabilityAcceptance {
@@ -565,8 +593,35 @@ impl ExactProbabilityAcceptance {
     }
     /// The FR-1042 side (`lower` or `upper`) this acceptance certified, absent
     /// for an exact value.
+    #[implements("FR-1042-AC-37")]
     pub fn bound(&self) -> Option<SubsystemBoundKind> {
-        self.bound
+        self.bound.as_ref().map(|bound| bound.kind)
+    }
+    /// This bound was checked against the claim's inclusive threshold.
+    #[implements("FR-1042-AC-16", "FR-1042-AC-37")]
+    pub fn is_claim_bound(&self) -> bool {
+        self.bound.is_some()
+            && self
+                .bound
+                .as_ref()
+                .and_then(|bound| bound.settlement.as_ref())
+                .is_some_and(|checked| checked.role == CertificateRole::Claim)
+    }
+
+    /// This bound was checked as the counterpart of the same obligation and
+    /// ordered initial states as `claim`.
+    #[implements("FR-1042-AC-37")]
+    pub fn is_counterpart_of(&self, claim: &Self) -> bool {
+        let (Some(counterpart), Some(claim)) = (
+            self.bound.as_ref().and_then(|bound| bound.settlement.as_ref()),
+            claim.bound.as_ref().and_then(|bound| bound.settlement.as_ref()),
+        ) else {
+            return false;
+        };
+        counterpart.role == CertificateRole::Counterpart
+            && claim.role == CertificateRole::Claim
+            && counterpart.identity == claim.identity
+            && counterpart.roots == claim.roots
     }
     /// FR-1042: the action the checker selected at each existential state of a
     /// bound document, hinted or the first satisfying one in canonical
@@ -1728,7 +1783,7 @@ enum GraphCycles {
 /// Check exact reachability values on a checker-owned graph.
 ///
 /// The graph representation and this evaluator are independent of
-/// `fsl-analyze`. Under [`GraphCycles::Reject`] a cyclic graph is an error.
+/// `fsl-engine-probabilistic` and `fsl-analyze`. Under [`GraphCycles::Reject`] a cyclic graph is an error.
 /// Under [`GraphCycles::CollapseNonprogressive`] closed nonprogressive action
 /// components are reconstructed here and checked against their best exit
 /// values before ordinary Bellman equations are checked.
@@ -2535,6 +2590,7 @@ enum CertificateValues {
     Rejected(ProbabilityCertificateRejection),
 }
 
+#[implements("FR-1042-AC-18", "FR-1042-AC-36")]
 fn certificate_values(
     graph: &CheckerGraph,
     certificate: &ExactProbabilityCertificate,
@@ -2576,14 +2632,6 @@ fn certificate_values(
         }
     }
     if values.len() != graph.states.len() && allow_partial_lower {
-        if !values.contains_key(&graph.initial) {
-            return Ok(CertificateValues::Rejected(
-                ProbabilityCertificateRejection {
-                    rule: ProbabilityCertificateRule::Malformed,
-                    at: ProbabilityCertificateLocus::Member("values"),
-                },
-            ));
-        }
         let named = values.keys().cloned().collect::<BTreeSet<_>>();
         for key in graph.states.keys() {
             values

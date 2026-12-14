@@ -38,7 +38,7 @@ pub enum ParameterDomain {
 
 /// The published default for `max_cases` (FSpec FR-483): the function-body
 /// evaluations one assignment may spend when a caller names no case budget
-/// (`evaluate` and `replay`). `fsl-analyze`'s value-validity descriptor
+/// (`evaluate` and `replay`). `fsl-engine-arms`'s value-validity descriptor
 /// publishes the same value.
 pub const DEFAULT_MAX_CASES: u64 = 1_048_576;
 

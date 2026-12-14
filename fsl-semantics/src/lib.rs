@@ -9,8 +9,8 @@
 //!   (definitions, enumerations, units, quantities, declarations, containment,
 //!   semantic nodes);
 //! - [`model`] (`fsl-semantics-model`): domain packages, keys, normalization,
-//!   dispatch, population and conformance, with `model::intake`, the only
-//!   module that names the FCD crates;
+//!   dispatch, population and conformance, with `model::intake`, the
+//!   FCD-free model input that `fsl-model-intake` fills from FCD documents;
 //! - [`library`] (`fsl-semantics-library`): library resolution, package
 //!   identity and the complete-V1 definition bundle (`library::bundle`);
 //! - [`check`], [`family`] and [`source`] (`fsl-semantics-check`): the S3
@@ -18,9 +18,9 @@
 //!   checked source metadata.
 //!
 //! This crate holds named re-exports only. It never parses: callers pass the
-//! values they pulled out of their own parse. Later layers (the checked
-//! package, the S6a evaluator, SEAM and native tooling) live in
-//! `filament-spec-language` and depend on this crate, never the other way.
+//! values they pulled out of their own parse. Later layers (`fsl-package`,
+//! `fsl-eval`, the replay crates and the engines) depend on this crate, never
+//! the other way.
 
 pub mod check;
 pub use check::PackageDeclarations;

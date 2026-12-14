@@ -5,7 +5,7 @@
 //! The arm decides a claim over a checked package by evaluating the claim's
 //! function at assignments of its parameters through the S6a seam
 //! (`CheckedPackage::call`), the same evaluator that replays a counterexample
-//! (FR-098). This module owns that evaluation, so the arm in `fsl-analyze`
+//! (FR-098). This module owns that evaluation, so the arm in `fsl-engine-arms`
 //! and the replay of the arm's counterexample run one code path over one
 //! package:
 //!

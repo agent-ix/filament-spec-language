@@ -1900,3 +1900,37 @@ fn an_export_over_a_source_package_reads_an_extension_form_against_the_supplied_
     );
     assert!(!value.to_string().contains("unheld_definition"), "{value}");
 }
+
+/// A function returning a record runs from the program source; from its
+/// compiled package the run refuses `unknown_required_feature` at stage
+/// `call`, exit 21, with `details` naming the function, and its message names
+/// the function and the package limitation rather than claiming the record
+/// has no run value form.
+#[test]
+fn package_record_result_refusal_names_the_package_limitation() {
+    let directory = tempfile::tempdir().unwrap();
+    let unit = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        record Point { x: Int[0, 9]; y: Int[0, 9]; }\n\
+        function start using v(): Point pure { Point { x: 0, y: 1 } }\n";
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let (exit, _) = run(
+        directory.path(),
+        json!({"models": [], "program": {"source": source("unit.native")},
+            "call": {"function": "start", "arguments": []}}),
+    );
+    assert_eq!(exit, 0, "the program source runs the record result");
+    compile(directory.path(), unit);
+    let (exit, value) = run(
+        directory.path(),
+        json!({"models": [], "package": {"file": "package.json"},
+            "call": {"function": "start", "arguments": []}}),
+    );
+    assert_eq!(exit, 21, "{value}");
+    let message = value.to_string();
+    assert!(message.contains("unknown_required_feature"), "{message}");
+    assert!(message.contains("\"function\":\"start\""), "{message}");
+    assert!(message.contains("`start`"), "{message}");
+    assert!(message.contains("compiled package"), "{message}");
+    assert!(!message.contains("has no run value form"), "{message}");
+}

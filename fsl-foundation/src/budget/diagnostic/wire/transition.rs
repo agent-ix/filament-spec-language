@@ -276,6 +276,7 @@ pub(super) fn serialize_identity<S: Serializer, Where: Serialize>(
 
 #[cfg(test)]
 mod tests {
+    use alloc::boxed::Box;
     use alloc::{string::ToString, vec, vec::Vec};
 
     use filament_exact::{ScalarLimits, Undefined};
@@ -370,9 +371,9 @@ mod tests {
                 json!({"type":"refused","diagnostic":{"code":"invalid_model_transition","cause":cause,"detail":{"site":site}}})
             );
         }
-        let (projected, wire) = encoded(DiagnosticStop::TransitionIdentity(
-            Box::new(IdentityRefusal::NonCanonical),
-        ));
+        let (projected, wire) = encoded(DiagnosticStop::TransitionIdentity(Box::new(
+            IdentityRefusal::NonCanonical,
+        )));
         assert!(matches!(
             projected.native_stop(),
             Some(DiagnosticStop::TransitionIdentity(record))

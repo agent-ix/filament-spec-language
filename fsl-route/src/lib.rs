@@ -13,8 +13,7 @@
 //! value (ADR-012 §7.1), matching on the canonical
 //! [`filament_checked::model::capability::Capability`] kind alone (FR-075): mode
 //! (`bounded`/`unbounded`) never filters candidacy, and no local
-//! capability-kind type is defined here or anywhere else in this ticket's
-//! scope (FR-075-AC-5). Fairness kinds do filter (FR-134): a backend is a
+//! capability-kind type is defined here (FR-075-AC-5). Fairness kinds do filter (FR-134): a backend is a
 //! candidate for an item only when it advertises every fairness kind the
 //! item's fairness set uses ([`Registry::candidates_for_fairness`]). So do
 //! memory models (FR-226): an item over a subject with a weak `parallel` is

@@ -217,6 +217,7 @@ impl World {
             &self.package,
             &AnalyzeRequest {
                 binding: SubjectBinding {
+                    universe_selectors: Vec::new(),
                     packages: &self.documents.packages,
                     snapshots: &self.documents.snapshots,
                     initial: Vec::new(),

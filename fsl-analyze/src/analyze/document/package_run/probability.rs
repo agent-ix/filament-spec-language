@@ -279,6 +279,7 @@ mod tests {
         assert!(bare.node_key(&declaration).is_some());
         let snapshots = DocumentProvision::new();
         let binding = SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &packages,
             snapshots: &snapshots,
             initial: Vec::new(),

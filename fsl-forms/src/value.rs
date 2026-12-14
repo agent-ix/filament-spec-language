@@ -1986,8 +1986,11 @@ impl<'c> Mapping<'c> {
         Ok(integer(&text(token, operand)?, operand)? == Integer::from(i128::MIN).neg())
     }
 
-    /// A left-nested chain of field navigation and dispatched calls.
-    /// Indexing `e[i]` has no variant.
+    /// A left-nested chain of field navigation, dispatched calls and indexes
+    /// `e[i]`. In the hyper expression tree a call argument and an index
+    /// selector are hyper expressions (complete-V1 `postfix` read with the
+    /// hyper grammar).
+    #[implements("FR-763-AC-2")]
     fn postfix(&mut self, task: Task<'c>, items: &[Item<'c>]) -> Result<(), FormsRefusal> {
         let node = task.node;
         let Some((Item::Node(primary), rest)) = items.split_first() else {
@@ -2039,8 +2042,10 @@ impl<'c> Mapping<'c> {
                 Item::Token(token) if token.spelling() == b"[" => {
                     let selector = match (rest.next(), rest.next()) {
                         (Some(Item::Node(selector)), Some(Item::Token(close)))
-                            if selector.production() == Production::Expression
-                                && close.spelling() == b"]" =>
+                            if matches!(
+                                selector.production(),
+                                Production::Expression | Production::HyperExpression
+                            ) && close.spelling() == b"]" =>
                         {
                             Some((*selector, close.span().end))
                         }

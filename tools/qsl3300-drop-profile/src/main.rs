@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//! An allocation-profile test crate: a counting global allocator tracks live
+//! heap bytes, and its test checks that requirement path conditions retained
+//! by a requirement map grow linearly with path depth (FR-062-AC-13).
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
 

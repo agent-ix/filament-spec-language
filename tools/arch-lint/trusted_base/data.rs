@@ -9,7 +9,17 @@ mod lists;
 mod rules;
 
 const CLASSES: Classes = Classes {
-    by_file: &["fsl-replay", "fsl-replay-base", "fsl-replay-spine", "fsl-replay-certificate-check", "fsl-replay-engine", "fsl-replay-clause", "fsl-replay-settle", "fsl-replay-outcome", "fsl-replay-planner"],
+    by_file: &[
+        "fsl-replay",
+        "fsl-replay-base",
+        "fsl-replay-spine",
+        "fsl-replay-certificate-check",
+        "fsl-replay-engine",
+        "fsl-replay-clause",
+        "fsl-replay-settle",
+        "fsl-replay-outcome",
+        "fsl-replay-planner",
+    ],
     checker_files: &[
         "probability_certificate.rs",
         "probability_certificate/**",
@@ -90,6 +100,8 @@ const CLASSES: Classes = Classes {
         "settle.rs",
         "settling.rs",
         "settle/**",
+        "planner/transfer.rs",
+        "planner/transfer/**",
     ],
     out_of_scope_files: &[
         "statistical/claim.rs",
@@ -227,7 +239,6 @@ const CLASSES: Classes = Classes {
         "planner.rs",
         "planner/settle.rs",
         "planner/step_for_step.rs",
-        "planner/transfer.rs",
         "product_action.rs",
         "protocol_analysis.rs",
         "reference_budget.rs",
@@ -656,7 +667,10 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         "S-1",
         Rule::SharedSemantics,
         &[
-            ("fsl_eval_kernel::automaton", &["fsl_eval_kernel::automaton"]),
+            (
+                "fsl_eval_kernel::automaton",
+                &["fsl_eval_kernel::automaton"],
+            ),
             ("model_check::item", &["fsl_replay_base::model_check::item"]),
         ],
     ),
@@ -720,12 +734,21 @@ const EXCEPTIONS: &[ExceptionRow] = &[
     row(
         "S-12",
         Rule::SharedSemantics,
-        &[("product_action.rs", &["fsl-replay-base/src/product_action.rs"])],
+        &[(
+            "product_action.rs",
+            &["fsl-replay-base/src/product_action.rs"],
+        )],
     ),
     row(
         "P-11",
         Rule::ProducerCall,
-        &[("hybrid_replay/**", &["fsl-replay-certificate-check/src/hybrid_replay/**", "fsl-replay-base/src/hybrid_replay/**"])],
+        &[(
+            "hybrid_replay/**",
+            &[
+                "fsl-replay-certificate-check/src/hybrid_replay/**",
+                "fsl-replay-base/src/hybrid_replay/**",
+            ],
+        )],
     ),
 ];
 
@@ -772,7 +795,13 @@ pub(crate) const FSL: Policy = Policy {
         "FiniteQuantifier",
     ],
     check_entries: lists::CHECK_ENTRIES,
+    settlement_entries: &["fsl_replay_planner::planner::transfer::settle_transfer"],
     route_rules: rules::RULES,
+    settlement_decisions: &[
+        "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with",
+        "fsl_replay_settle::settle::contract_check::settle_contract_outcome",
+        "fsl_replay_settle::model_check::existential_settle::settle_closed",
+    ],
     codec: lists::CODEC,
     codec_classes: &["C-1", "C-2", "C-3", "C-4"],
     entries: entries::ENTRIES,

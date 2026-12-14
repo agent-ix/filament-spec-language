@@ -861,6 +861,7 @@ fn a_clause_defined_at_every_case_is_proved() {
 
 #[trace("FSpec-TC-972", "FSpec-FR-483-AC-2")]
 #[trace("FSpec-TC-972", "FSpec-FR-483-AC-1")]
+#[trace("FR-1051-AC-37")]
 #[test]
 fn a_clause_whose_premises_hold_at_no_case_is_vacuous() {
     // No ConfigVersion satisfies the context invariant, so the clause is
@@ -871,6 +872,13 @@ fn a_clause_whose_premises_hold_at_no_case_is_vacuous() {
         0,
     );
     let record = run(&world, &clause(&world, "Any"), None);
+    assert!(!matches!(
+        terminal(&record),
+        TerminalValue::Proved {
+            certification: Certification::Certified,
+            ..
+        }
+    ));
     assert!(
         matches!(
             terminal(&record).inconclusive_cause(),

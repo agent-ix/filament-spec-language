@@ -67,6 +67,75 @@ fn counterexample(outcome: &HyperOutcome) -> &fsl_replay::HyperCounterexample {
 const FORALL_FORALL: &str = "forall trace a of V forall trace b of N";
 const FORALL_EXISTS: &str = "forall trace a of V exists trace b of N";
 
+#[trace("FR-1051-AC-36", "FR-182-AC-1", "FR-173-AC-6")]
+#[test]
+fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
+    let world = two_models(FORALL_FORALL, "always [0, 3] holds(v.l @ a = w.l @ b)");
+    assert_eq!(settled(&world, run(&world)).0, ResultLabel::Refuted);
+    let subjects = [world.subject(), world.subject()];
+    let request = fsl_replay::ProductClosureRequest {
+        subject: fsl_replay::CheckedProductSubject {
+            subjects: subjects
+                .iter()
+                .map(|subject| {
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                        .expect("native checked owner")
+                })
+                .collect(),
+            claim: world
+                .extra
+                .clause
+                .occurrence()
+                .expect("authored claim")
+                .clone(),
+            position_limit: u64::MAX,
+        },
+        meter: crate::counter::UNLIMITED,
+    };
+    for outcome in [
+        HyperOutcome::HoldsClosed {
+            stats: Default::default(),
+        },
+        HyperOutcome::HoldsReduced {
+            certificates: vec![],
+            scope: fsl_replay::HyperReducedScope::ClosedExecutions,
+            reductions: vec![fsl_replay::AppliedReduction::CopySwap {
+                classes: vec![vec!["a".to_owned(), "b".to_owned()]],
+            }],
+            stats: Default::default(),
+        },
+    ] {
+        let mut output = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 10_000_000,
+                output_bytes: 16_777_216,
+            },
+        );
+        let record = settle_hyper_check(
+            outcome,
+            &ModelCheckLimits::default(),
+            &[],
+            Some(&request),
+            &mut output,
+            &Cancel::new(),
+            |_, _| panic!("holding result does not replay"),
+        )
+        .expect("checker-free outcome settles uncertified");
+        assert_eq!(record.label, ResultLabel::Proved);
+        assert!(
+            matches!(
+                record.value,
+                TerminalValue::Proved {
+                    certification: fsl_replay::Certification::Uncertified,
+                    ..
+                }
+            ),
+            "{:?}",
+            record.value
+        );
+    }
+}
+
 /// HP-2: the two vaults' `l` differ, so the clause is refuted by one closed
 /// trace of four positions per variable, neither with a loop, and it replays.
 #[trace("TC-2243", "FR-173-AC-6")]

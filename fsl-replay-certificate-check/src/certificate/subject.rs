@@ -268,6 +268,8 @@ pub(crate) fn own_item<'s>(
 #[implements("FR-1051-AC-4")]
 pub fn subject_binding<'a>(simulation: &ModelSimulationRequest<'a>) -> SubjectBinding<'a> {
     SubjectBinding {
+        // A value-only simulation has no original document selector list.
+        universe_selectors: Vec::new(),
         packages: simulation.packages,
         snapshots: simulation.snapshots,
         initial: simulation.initial.clone(),

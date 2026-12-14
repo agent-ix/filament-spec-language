@@ -53,7 +53,7 @@ fn a_possible_claim_proves_with_a_replayed_witness_path_and_refutes() {
             "request_index": 0,
             "seed": "0",
             "settled_by": "result",
-            "tool": {"name": "fsl-analyze", "version": "0.2.4"},
+            "tool": {"name": "fsl-analyze", "version": "0.3.0"},
             "witness_samples": 64,
         })
     );

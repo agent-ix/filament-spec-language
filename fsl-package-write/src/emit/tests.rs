@@ -2992,9 +2992,9 @@ fn a_package_with_an_unplaced_occurrence_refuses() {
 /// test's fixture holds three plain function nodes and no `state`/`frame`
 /// node, so it proves the mechanism, not AC-6's own frame-node claim; the
 /// frame-node case (a fault on the `frame` node of a ConfigVersion
-/// state-clause package) is `fsl-replay`'s
+/// state-clause package) is `fsl-replay-clause`'s
 /// `a_fault_on_the_frame_node_refuses_the_whole_config_version_package`
-/// (`fsl-replay/src/spine/clause/tests.rs`), which reuses this same seam
+/// (`fsl-replay-clause/src/spine/clause/tests.rs`), which reuses this same seam
 /// through `fsl_package::emit_checked_with_fault`.
 ///
 /// When the fault fires on a node partway through the graph-order node

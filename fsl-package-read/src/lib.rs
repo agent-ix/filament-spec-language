@@ -14,6 +14,9 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 
 #[cfg(feature = "std")]
+pub mod refusal_text;
+
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub(crate) mod checked {
     pub(crate) use fsl_package_base::{CheckedPackage, EmitLimits, EmittedPackage};

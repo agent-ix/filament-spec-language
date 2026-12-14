@@ -29,7 +29,7 @@ pub(crate) use crate::{EmitLimits, EmittedPackage};
 /// TC-244 row 2 (FR-087-AC-2): a `SourceCheckedGraph` never becomes a
 /// `CheckedPackage` by any path other than the S4 link step -- in
 /// particular, not by naming this struct's private fields directly from
-/// outside `fsl-package`:
+/// outside `fsl-package-base`:
 /// ```compile_fail,E0451
 /// use fsl_package_base::CheckedPackage;
 /// let forged = CheckedPackage {
@@ -500,7 +500,7 @@ impl CheckedPackage {
     /// The checker-side record of this package (S3's stage output) -- the
     /// delegation point FR-087-AC-9/TC-256 names: every check-owned-type
     /// accessor a consumer needs is reached through this method, not by
-    /// `fsl-package` re-declaring or re-importing `check`'s types itself.
+    /// the package crates re-declaring or re-importing `check`'s types itself.
     /// No shipped `fsl-eval` module calls it (FR-060 T12-H).
     pub fn checker_record(&self) -> &SourceCheckedGraph {
         &self.graph
@@ -745,7 +745,7 @@ mod tests {
     /// `Reference<M::A>` parameter keys `model.A`'s model node and records
     /// it, read back through `CheckedPackage::checker_record().resolve_declaration`
     /// (FR-088-AC-2, ADR-013 O-04: "Consumers read the correspondence from
-    /// the `CheckedPackage`"). It lives here, in layer-4 `fsl-package`: a
+    /// the `CheckedPackage`"). It lives here, in layer-4 `fsl-package-base`: a
     /// layer-3 test cannot name `CheckedPackage` (X-6a).
     #[trace("TC-248", "FR-088-AC-2", "TC-417", "FR-094-AC-2")]
     #[test]

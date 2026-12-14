@@ -16,6 +16,8 @@ relationships:
 
 ## Status
 
+Accepted; the split is carried out. The current crate map is the README `## Crates` section; the open gaps are listed under "Implementation status" below. Under D-9 the FR-650 plan-certificate check stays in `fsl-engine-plan`.
+
 Accepted, 2026-12-08. Amends the layer-A row of ADR-011 section 6.1 (D-2a),
 the `[[crates]]` map of ADR-039 for the replay checkers named in D-4, and
 ADR-039 criterion 3 for this split (D-10). Changes no verdict, code, cause,

@@ -1217,6 +1217,16 @@ pub enum RunCause {
         /// Why it is refused.
         reason: String,
     },
+    /// FSpec FR-833: a `native-prove/1` request member is unknown,
+    /// forbidden, mistyped or inconsistent. Prove shares the analyze
+    /// reader; this is its refusal under the prove request's own name.
+    #[error("invalid prove request member {member}: {reason}")]
+    ProveRequest {
+        /// The member at fault.
+        member: String,
+        /// Why it is refused.
+        reason: String,
+    },
     /// FSL FR-1033: a `memory` entry names no outermost `parallel` of a
     /// protocol of the package, or two entries name one
     /// (`invalid_runtime_input`/`invalid-value`).
@@ -1354,8 +1364,8 @@ pub enum RunCause {
         /// The codec failure.
         #[source]
         error: std::pin::Pin<Box<fsl_replay::CauseCodecError>>,
-        /// The all-or-nothing outcome document for this failed row.
-        outcome: Box<fsl_replay::OutcomeDocument>,
+        /// The zero-based position of the row that failed to encode.
+        row_position: usize,
     },
     /// An item run violated an internal runtime invariant.
     #[error("an items run faulted")]
@@ -1509,6 +1519,7 @@ impl RunCause {
 
     /// Stable catalogued code for this cause, independent of its display message.
     #[implements("FR-286-AC-21", "FR-286-AC-43")]
+    #[implements("FR-862-AC-3")]
     pub fn code(&self) -> Code {
         match self {
             Self::NativeConstruction { .. } => Code::ResourceExhausted,
@@ -1576,7 +1587,7 @@ impl RunCause {
             Self::SpineRun(refusal) => refusal.code(),
             Self::UnknownRequirementClaim { .. } => Code::MissingDeclaration,
             Self::TemporalCorrection(_) => Code::InvalidRuntimeInput,
-            Self::AnalyzeRequest { .. } => Code::InvalidRequest,
+            Self::AnalyzeRequest { .. } | Self::ProveRequest { .. } => Code::InvalidRequest,
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
             Self::AnalyzeComposition(refusal) => match refusal.as_ref() {
@@ -1654,6 +1665,7 @@ impl RunCause {
     /// every other cause takes its code's category.
     #[implements("FSpec-FR-805-AC-13")]
     #[implements("FR-286-AC-21")]
+    #[implements("FR-862-AC-3")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
             Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
@@ -2059,6 +2071,7 @@ impl RunError {
     #[implements("FR-1037-AC-3", "FR-1037-AC-4")]
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     #[implements("FR-286-AC-21", "FR-286-AC-43")]
+    #[implements("FR-862-AC-3")]
     fn refusal_document(&self, operation: fsl_replay::Operation) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -2145,12 +2158,11 @@ impl RunError {
                 ])
             }
             RunCause::MonitorRefused(refusal) => refusal.document(),
-            RunCause::Replay(failure) => {
-                fsl_replay::OutcomeDocument::from_replay_refusal(&failure.refusal)
-            }
-            RunCause::ReplayOutput { error, .. } => {
-                fsl_replay::OutcomeDocument::from_replay_output_failure(0, error)
-            }
+            RunCause::Replay(failure) => OutcomeDocument::from_replay_refusal(&failure.refusal),
+            RunCause::ReplayOutput {
+                error,
+                row_position,
+            } => OutcomeDocument::from_replay_output_failure(*row_position, error),
             RunCause::Source(failure) => OutcomeDocument::new(operation, None, self.category())
                 .with_diagnostics(vec![fsl_replay::spine::from_source_diagnostic(
                     &failure.diagnostic,
@@ -2470,6 +2482,7 @@ impl RunError {
             | RunCause::UnknownExtensionCapability(_)
             | RunCause::CompleteRunSelection(_)
             | RunCause::AnalyzeRequest { .. }
+            | RunCause::ProveRequest { .. }
             | RunCause::AnalyzeUniverse(_)
             | RunCause::AnalyzeEmission(_)
             | RunCause::PlanOutputAdmission(_)
@@ -2613,7 +2626,8 @@ impl RunError {
                 maximum,
             }) => {
                 format!(
-                    "selected files limit {maximum} exceeded: {category:?} requested {requested}, remaining {remaining}"
+                    "selected files limit {maximum} exceeded: {} requested {requested}, remaining {remaining}",
+                    category.as_str()
                 )
             }
             _ => self.to_string(),
@@ -7047,9 +7061,7 @@ mod tests {
 
         let codec = fsl_replay::CauseCodecError::Empty("result row");
         let replay = RunCause::ReplayOutput {
-            outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
-                0, &codec,
-            )),
+            row_position: 0,
             error: Box::pin(codec),
         };
         assert!(replay
@@ -7290,34 +7302,35 @@ mod tests {
     #[test]
     #[trace("FR-862-AC-3", "TC-2443")]
     fn replay_row_output_failure_projects_internal_failure_without_partial_result() {
-        let codec = fsl_replay::CauseCodecError::Empty("result row");
-        let error = RunError::new(
-            RunCause::ReplayOutput {
-                outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
-                    1, &codec,
-                )),
-                error: Box::pin(codec),
-            },
-            crate::Sources::default(),
-        );
-        let replay_document = error.outcome_document(fsl_replay::Operation::Replay);
-        let outcome = crate::outcome_format::outcome_document_value(&replay_document)
-            .expect("failure outcome JSON");
-        assert_eq!(error.category().exit_code(), 30);
-        assert_eq!(outcome["category"], "internal-failure");
-        assert_eq!(outcome["last_stage"], serde_json::Value::Null);
-        assert_eq!(outcome["result"], serde_json::Value::Null);
-        assert_eq!(outcome["diagnostics"][0]["cause"], "output-failure");
-        assert!(
-            outcome["diagnostics"][0]["message"]
-                .as_str()
-                .expect("diagnostic message")
-                .contains("row at position 1"),
-            "{outcome}"
-        );
-        let command = error.value().expect("command error document");
-        assert_eq!(command["stage"], "output");
-        assert_eq!(command["code"], "output-failure");
+        for row_position in [0, 1, 17] {
+            let codec = fsl_replay::CauseCodecError::Empty("result row");
+            let error = RunError::new(
+                RunCause::ReplayOutput {
+                    row_position,
+                    error: Box::pin(codec),
+                },
+                crate::Sources::default(),
+            );
+            let replay_document = error.outcome_document(fsl_replay::Operation::Replay);
+            let outcome = crate::outcome_format::outcome_document_value(&replay_document)
+                .expect("failure outcome JSON");
+            assert_eq!(error.category().exit_code(), 30);
+            assert_eq!(outcome["category"], "internal-failure");
+            assert_eq!(outcome["last_stage"], serde_json::Value::Null);
+            assert_eq!(outcome["result"], serde_json::Value::Null);
+            assert!(outcome.get("results").is_none(), "{outcome}");
+            assert_eq!(outcome["diagnostics"].as_array().unwrap().len(), 1);
+            assert_eq!(outcome["diagnostics"][0]["code"], "output-failure");
+            assert_eq!(outcome["diagnostics"][0]["cause"], "output-failure");
+            assert_eq!(
+                outcome["diagnostics"][0]["message"],
+                format!("replay result row at position {row_position} did not serialize: the member result row is empty"),
+                "{outcome}"
+            );
+            let command = error.value().expect("command error document");
+            assert_eq!(command["stage"], "output");
+            assert_eq!(command["code"], "output-failure");
+        }
     }
 
     /// A package the strict reader refuses, found on the analyze route, stops
