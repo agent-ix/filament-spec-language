@@ -40,6 +40,7 @@ fn entry_sources(entry: &CheckedSourceMapEntry) -> EntrySources<'_> {
 }
 
 /// Each entry's sources under its occurrence key, or `None` when a key repeats.
+#[implements("FR-665-AC-7")]
 fn by_occurrence(
     entries: &[CheckedSourceMapEntry],
 ) -> Option<BTreeMap<(&CheckedNodeId, &CheckedOccurrenceRole, u64), EntrySources<'_>>> {
@@ -55,6 +56,7 @@ fn by_occurrence(
 
 /// Whether two packages' locked sources agree and every occurrence, by node,
 /// role and ordinal, names the same sources in the same order.
+#[implements("FR-665-AC-7")]
 fn same_sources(
     admitted: (&[CheckedSourceRef], &[CheckedSourceMapEntry]),
     compiled: (&[CheckedSourceRef], &[CheckedSourceMapEntry]),
