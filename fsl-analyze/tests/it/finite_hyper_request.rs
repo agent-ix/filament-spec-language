@@ -18,17 +18,7 @@ fn run_items(
     items: Value,
     traces: Value,
 ) -> crate::analyze_cli_support::Run {
-    let mut request = request_members(Some(items));
-    request["documents"] = json!([
-        {"file": "start.json"},
-        {"file": "population.json", "identity": {"authority": "test", "identity": POPULATION}}
-    ]);
-    request["clocks"] = json!({
-        "t": {"kind": "event_position", "sequence_authority": "obs"}
-    });
-    let path = counter_request_with(ws, "", request.clone());
-    ws.write("program.fsl", source.as_bytes());
-    ws.write("population.json", traces.to_string().as_bytes());
+    let path = write_items(ws, source, items, traces, "population.json");
     let run = analyze(&path);
     assert!(
         run.item(0).is_object(),
@@ -36,6 +26,27 @@ fn run_items(
         run.document()
     );
     run
+}
+
+fn write_items(
+    ws: &Workspace,
+    source: &str,
+    items: Value,
+    traces: Value,
+    file: &str,
+) -> std::path::PathBuf {
+    let mut request = request_members(Some(items));
+    request["documents"] = json!([
+        {"file": "start.json"},
+        {"file": file, "identity": {"authority": "test", "identity": POPULATION}}
+    ]);
+    request["clocks"] = json!({
+        "t": {"kind": "event_position", "sequence_authority": "obs"}
+    });
+    let path = counter_request_with(ws, "", request);
+    ws.write("program.fsl", source.as_bytes());
+    ws.write(file, traces.to_string().as_bytes());
+    path
 }
 
 fn unit(body: &str) -> String {
@@ -301,6 +312,48 @@ fn repeated_trace_identities_are_refused_whether_or_not_records_match() {
         ),
     );
     assert_invalid_at(&conflicting, "/traces/1/identity");
+}
+
+/// The public file request supplies provenance that a bytes-only library
+/// provision lacks. The two diagnostics otherwise identify the same defect.
+#[trace("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3", "FR-898-AC-8")]
+#[test]
+fn duplicate_trace_retains_only_the_supplied_population_path() {
+    let ws = Workspace::new("finite-hyper-caller-path");
+    let file = "inputs/population.json";
+    let identity = json!({"authority": "test", "identity": POPULATION});
+    let path = write_items(
+        &ws,
+        &unit(&format!(
+            "record Obs {{ inp: Int[0, 3]; res: Int[0, 3]; }}\n{DET}"
+        )),
+        json!([{"claim":"Det", "kind":"temporal-satisfaction", "traces":identity}]),
+        population(
+            "closed",
+            json!([trace("a", &[(0, 0)]), trace("a", &[(0, 0)])]),
+        ),
+        file,
+    );
+    let bytes_only =
+        crate::analyze_cli_support::native_with_search_controls(&ws, &path, None, None);
+    let run = analyze(&path);
+    assert_eq!(run.exit, 20, "{}", run.document());
+    for (document, expected) in [(bytes_only, Value::Null), (run.document(), json!(file))] {
+        let item = &document["items"][0];
+        assert_eq!(item["record"]["result"], "declined", "{document}");
+        assert_eq!(item["record"]["cause"]["code"], "invalid_runtime_input");
+        assert!(item["record"].get("diagnostic").is_none());
+        assert_eq!(document["diagnostics"], json!([]));
+        assert_eq!(
+            item["diagnostics"],
+            json!([{
+                "code":"invalid_runtime_input", "cause":"invalid-value", "details":null,
+                "message":"trace identity is duplicated",
+                "locus":{"kind":"document", "document":identity, "path":expected,
+                    "pointer":"/traces/1/identity","object":null,"member":"identity"}
+            }])
+        );
+    }
 }
 
 /// FR-898-AC-5: a tuple missing an aligned state remains inconclusive.
