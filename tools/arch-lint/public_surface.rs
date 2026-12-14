@@ -975,6 +975,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
 }
 
 /// An item is test-support gated when it is, or when the item it re-exports is.
+#[implements("FR-060-AC-11")]
 fn gated_for_tests(items: &BTreeMap<ApiKey, ApiItem>, item: &ApiItem) -> bool {
     item.test_support
         || item
