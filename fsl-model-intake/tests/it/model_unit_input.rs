@@ -35,11 +35,19 @@ population orders: Order;
 #[trace("FR-710-AC-14")]
 fn local_model_unit_paths_preserve_labels_and_valid_ir_origins() {
     let parser = fsl_cst::ParserContext::new();
+    let mut documents = std::collections::BTreeMap::new();
     for (path, wire_path) in [
         ("shop.fsl", "shop.fsl"),
-        ("models/./shop.fsl", "models/./shop.fsl"),
+        ("models/shop.fsl", "models/shop.fsl"),
+        ("sub/../models/shop.fsl", "models/shop.fsl"),
+        ("models/./shop.fsl", "models/shop.fsl"),
+        ("models\\shop.fsl", "models/shop.fsl"),
+        ("other/shop.fsl", "other/shop.fsl"),
         ("models/../shop.fsl", "shop.fsl"),
+        ("../x.fsl", "x.fsl"),
+        ("../models/x.fsl", "x.fsl"),
         ("/models/shop.fsl", "shop.fsl"),
+        ("/models/../shop.fsl", "shop.fsl"),
         ("models/../..", "model-unit.fsl"),
     ] {
         let source = fsl_foundation::Source::read_typed(
@@ -82,7 +90,46 @@ fn local_model_unit_paths_preserve_labels_and_valid_ir_origins() {
         assert_eq!(parsed.source().path(), path);
         assert_eq!(source.identity().authority, "agent-ix");
         assert_eq!(source.identity().identity, "test:local-model");
+        documents.insert(path, (compiled.bytes().to_vec(), document));
     }
+    for alias in [
+        "sub/../models/shop.fsl",
+        "models/./shop.fsl",
+        "models\\shop.fsl",
+    ] {
+        assert_eq!(
+            documents["models/shop.fsl"].0, documents[alias].0,
+            "{alias}"
+        );
+    }
+    assert_ne!(
+        documents["models/shop.fsl"].0,
+        documents["other/shop.fsl"].0
+    );
+    let mut model = documents["models/shop.fsl"].1.clone();
+    let mut other = documents["other/shop.fsl"].1.clone();
+    for document in [&mut model, &mut other] {
+        let mut pending = vec![document];
+        while let Some(value) = pending.pop() {
+            match value {
+                serde_json::Value::Object(members) => {
+                    for (name, value) in members {
+                        if name == "path" {
+                            *value = serde_json::json!("same-origin-path");
+                        } else {
+                            pending.push(value);
+                        }
+                    }
+                }
+                serde_json::Value::Array(values) => pending.extend(values),
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(
+        model, other,
+        "only the origin and source-span paths may differ"
+    );
 }
 
 /// A unit selecting `identity` as `M`, with one invariant over `M::Order`.

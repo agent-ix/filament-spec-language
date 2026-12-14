@@ -1622,3 +1622,58 @@ fn model_unit_file_with_parent_segment_inside_root() {
     assert_eq!(Path::new(authored.path()), absolute_path);
     assert_eq!(authored.text(), SHOP);
 }
+
+#[test]
+#[trace("FR-710-AC-14", "FR-026-AC-5")]
+fn model_unit_locator_aliases_keep_equal_bytes_and_authored_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path().join("request");
+    std::fs::create_dir_all(dir.join("models")).unwrap();
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("models/shop.fsl"), SHOP).unwrap();
+    std::fs::write(directory.path().join("x.fsl"), SHOP).unwrap();
+    std::fs::write(dir.join("program.fsl"), program("example/shop")).unwrap();
+    let parser = fsl_cst::ParserContext::new();
+    let mut compilations = Vec::new();
+    let mut outcomes = Vec::new();
+    for locator in ["models/shop.fsl", "sub/../models/shop.fsl", "../x.fsl"] {
+        // The offered labels are fixed independently of the file operand.
+        let mut selected = source("shop.fsl");
+        selected["file"] = json!(locator);
+        let path = run_request(
+            &dir,
+            &[],
+            "program.fsl",
+            json!([{
+                "format": "native-model-unit/1", "source": selected,
+            }]),
+        );
+        let result = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+            .expect("the request layer admits the local model operand");
+        assert_eq!(result.exit_code, 0, "{:?}", result.value);
+        let source = result
+            .sources()
+            .as_slice()
+            .iter()
+            .find(|source| source.identity() == &SourceIdentity::new("agent-ix", "test:shop.fsl"))
+            .expect("the offered labels identify the retained model source");
+        assert_eq!(source.path(), locator);
+        assert_eq!(source.text(), SHOP);
+        let parsed =
+            fsl_forms::cst::parse_source(&parser, source.clone(), fsl_cst::SyntaxLimits::default())
+                .unwrap();
+        let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+        assert_eq!(compiled.identity(), "example/shop");
+        compilations.push(compiled.bytes().to_vec());
+        outcomes.push(result.value.as_value().clone());
+    }
+    assert_eq!(
+        compilations[0], compilations[1],
+        "two locators of the same file have one projected origin path"
+    );
+    assert_eq!(outcomes[0], outcomes[1]);
+    assert_eq!(
+        outcomes[0], outcomes[2],
+        "a leading parent remains a permitted request operand"
+    );
+}
