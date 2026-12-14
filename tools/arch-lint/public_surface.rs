@@ -735,7 +735,7 @@ struct PendingReachability {
 }
 
 #[derive(Clone, Debug)]
-struct PendingReturnType {
+struct PendingValueType {
     function: ApiKey,
     candidates: Vec<Reference>,
 }
@@ -746,7 +746,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     let packages = packages(&workspace_root)?;
     let mut items = BTreeMap::<ApiKey, ApiItem>::new();
     let mut pending_reachability = Vec::new();
-    let mut pending_return_types = Vec::new();
+    let mut pending_value_types = Vec::new();
     let mut pending_reexports = Vec::new();
     let mut pending_wire_variants = Vec::new();
     let mut caller_aliases = ItemIndex::new();
@@ -759,7 +759,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 root,
                 &mut items,
                 &mut pending_reachability,
-                &mut pending_return_types,
+                &mut pending_value_types,
                 &mut pending_reexports,
                 &mut pending_wire_variants,
                 &mut modules,
@@ -816,8 +816,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             });
         }
     }
-    let function_return_types =
-        resolve_function_return_types(&items, pending_return_types, &type_paths);
+    let value_types = resolve_value_types(&items, pending_value_types, &type_paths, &resolver);
     for consumer in &packages {
         let mut aliases = consumer.dependencies.clone();
         aliases.extend(consumer.dev_dependencies.clone());
@@ -829,7 +828,8 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
-                &function_return_types,
+                &value_types,
+                &resolver,
             )?;
             for reference in source_uses
                 .into_iter()
@@ -857,7 +857,8 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &type_paths,
                 &item_index,
                 &trait_items_by_owner,
-                &function_return_types,
+                &value_types,
+                &resolver,
             )?;
             for reference in source_uses {
                 mark_reference(&item_index, &items, &resolver, &reference, &mut test_uses);
@@ -929,24 +930,40 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
 }
 
 #[implements("FR-060-AC-11")]
-fn resolve_function_return_types(
+fn resolve_value_types(
     items: &BTreeMap<ApiKey, ApiItem>,
-    pending: Vec<PendingReturnType>,
+    pending: Vec<PendingValueType>,
     type_paths: &BTreeSet<Reference>,
+    resolver: &WorkspaceResolver<'_>,
 ) -> BTreeMap<Reference, Vec<Reference>> {
     let mut resolved = BTreeMap::<ApiKey, Reference>::new();
     for relation in pending {
-        if let Some(return_type) = relation.candidates.into_iter().find(|candidate| {
-            type_paths.contains(candidate)
-                && items.values().any(|item| {
-                    item.key.package == candidate.package
-                        && item.path == candidate.path
-                        && matches!(
-                            item.key.kind.as_str(),
-                            "struct" | "enum" | "union" | "type" | "reexport"
-                        )
-                })
-        }) {
+        if let Some(return_type) = relation
+            .candidates
+            .into_iter()
+            .flat_map(|candidate| {
+                resolver
+                    .resolve(&candidate.package, &candidate.path, UseNamespace::Type)
+                    .targets
+                    .into_iter()
+                    .map(|target| Reference {
+                        package: target.package,
+                        path: target.path.split("::").map(str::to_owned).collect(),
+                        glob: false,
+                    })
+            })
+            .find(|candidate| {
+                type_paths.contains(candidate)
+                    && items.values().any(|item| {
+                        item.key.package == candidate.package
+                            && item.path == candidate.path
+                            && matches!(
+                                item.key.kind.as_str(),
+                                "struct" | "enum" | "union" | "type" | "reexport"
+                            )
+                    })
+            })
+        {
             resolved.insert(relation.function, return_type);
         }
     }
@@ -1169,7 +1186,7 @@ fn collect_api_items(
     lib_root: &Path,
     items: &mut BTreeMap<ApiKey, ApiItem>,
     pending_reachability: &mut Vec<PendingReachability>,
-    pending_return_types: &mut Vec<PendingReturnType>,
+    pending_value_types: &mut Vec<PendingValueType>,
     pending_reexports: &mut Vec<Reexport>,
     pending_wire_variants: &mut Vec<ApiKey>,
     modules: &mut ModuleIndex,
@@ -1215,8 +1232,9 @@ fn collect_api_items(
             test_support: crate_test_support,
             items,
             pending_reachability,
-            pending_return_types,
+            pending_value_types,
             dependencies: &package.dependencies,
+            generic_types: Vec::new(),
             reexports: &mut reexports,
             support_modules: &mut support_modules,
             unsupported_macro_forms: &mut unsupported_macro_forms,
@@ -2306,8 +2324,9 @@ struct ExportCollector<'a> {
     test_support: bool,
     items: &'a mut BTreeMap<ApiKey, ApiItem>,
     pending_reachability: &'a mut Vec<PendingReachability>,
-    pending_return_types: &'a mut Vec<PendingReturnType>,
+    pending_value_types: &'a mut Vec<PendingValueType>,
     dependencies: &'a BTreeMap<String, String>,
+    generic_types: Vec<BTreeSet<String>>,
     reexports: &'a mut Vec<Reexport>,
     support_modules: &'a mut Vec<Vec<String>>,
     unsupported_macro_forms: &'a mut Vec<String>,
@@ -2337,6 +2356,14 @@ fn derives_serde_codec(attributes: &[Attribute]) -> bool {
 }
 
 impl ExportCollector<'_> {
+    fn enter_generics(&mut self, generics: &syn::Generics) {
+        self.generic_types.push(
+            generics
+                .type_params()
+                .map(|parameter| parameter.ident.to_string())
+                .collect(),
+        );
+    }
     #[implements("FR-060-AC-11")]
     fn set_namespaces(&mut self, path: &[String], kind: &str, namespaces: BindingNamespaces) {
         let key = ApiKey {
@@ -2385,6 +2412,9 @@ impl ExportCollector<'_> {
 
     #[implements("FR-060-AC-11")]
     fn relate_type(&mut self, from: ApiKey, ty: &syn::Type) {
+        if from.kind == "field" {
+            self.relate_value_type(from.clone(), ty);
+        }
         let mut paths = TypePathCollector::default();
         paths.visit_type(ty);
         let targets = paths
@@ -2420,19 +2450,23 @@ impl ExportCollector<'_> {
 
     #[implements("FR-060-AC-11")]
     fn relate_signature(&mut self, function: ApiKey, signature: &syn::Signature) {
+        self.enter_generics(&signature.generics);
         for input in &signature.inputs {
             if let syn::FnArg::Typed(argument) = input {
-                self.relate_type(function.clone(), &argument.ty);
+                if !crate::walk::has_cfg_test(&argument.attrs) {
+                    self.relate_type(function.clone(), &argument.ty);
+                }
             }
         }
         if let syn::ReturnType::Type(_, ty) = &signature.output {
             self.relate_type(function.clone(), ty);
-            self.relate_return_type(function, ty);
+            self.relate_value_type(function, ty);
         }
+        self.generic_types.pop();
     }
 
     #[implements("FR-060-AC-11")]
-    fn relate_return_type(&mut self, function: ApiKey, ty: &syn::Type) {
+    fn relate_value_type(&mut self, function: ApiKey, ty: &syn::Type) {
         let Some(path) = outer_type_path(ty) else {
             return;
         };
@@ -2442,7 +2476,7 @@ impl ExportCollector<'_> {
             .iter()
             .map(|segment| segment.ident.to_string())
             .collect::<Vec<_>>();
-        self.pending_return_types.push(PendingReturnType {
+        self.pending_value_types.push(PendingValueType {
             function,
             candidates: self.resolve_type_path(&segments),
         });
@@ -2453,6 +2487,14 @@ impl ExportCollector<'_> {
         let Some(first) = path.first() else {
             return Vec::new();
         };
+        if self
+            .generic_types
+            .iter()
+            .rev()
+            .any(|scope| scope.contains(first))
+        {
+            return Vec::new();
+        }
         if let Some(package) = self.dependencies.get(first) {
             return vec![Reference {
                 package: package.clone(),
@@ -2572,6 +2614,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
 
     #[implements("FR-060-AC-11")]
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        self.enter_generics(&item.generics);
         if is_public(&item.vis) {
             let type_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
@@ -2616,10 +2659,12 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             }
         }
         syn::visit::visit_item_struct(self, item);
+        self.generic_types.pop();
     }
 
     #[implements("FR-060-AC-11")]
     fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        self.enter_generics(&item.generics);
         if is_public(&item.vis) {
             let type_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
@@ -2649,8 +2694,25 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                         path: path.join("::"),
                     });
                 }
-                for field in &variant.fields {
+                for (index, field) in variant.fields.iter().enumerate() {
                     if !crate::walk::has_cfg_test(&field.attrs) {
+                        let member = field
+                            .ident
+                            .as_ref()
+                            .map(ToString::to_string)
+                            .unwrap_or_else(|| index.to_string());
+                        self.relate_value_type(
+                            ApiKey {
+                                package: self.package.to_owned(),
+                                kind: "field".to_owned(),
+                                path: format!(
+                                    "{}::{}::{member}",
+                                    type_path.join("::"),
+                                    variant.ident
+                                ),
+                            },
+                            &field.ty,
+                        );
                         self.relate_type(
                             ApiKey {
                                 package: self.package.to_owned(),
@@ -2664,10 +2726,12 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             }
         }
         syn::visit::visit_item_enum(self, item);
+        self.generic_types.pop();
     }
 
     #[implements("FR-060-AC-11")]
     fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
+        self.enter_generics(&item.generics);
         if is_public(&item.vis) {
             let type_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
@@ -2696,10 +2760,12 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             }
         }
         syn::visit::visit_item_union(self, item);
+        self.generic_types.pop();
     }
 
     #[implements("FR-060-AC-11")]
     fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        self.enter_generics(&item.generics);
         if is_public(&item.vis) {
             let trait_path = self.item_path(&item.ident.to_string());
             let support = self.test_support || has_test_support(&item.attrs);
@@ -2748,10 +2814,12 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             }
         }
         syn::visit::visit_item_trait(self, item);
+        self.generic_types.pop();
     }
 
     #[implements("FR-060-AC-11")]
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        self.enter_generics(&item.generics);
         if item.trait_.is_none() {
             let owner = type_path(&item.self_ty).map(|mut path| {
                 let mut qualified = self.module_path.clone();
@@ -2783,6 +2851,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
             }
         }
         syn::visit::visit_item_impl(self, item);
+        self.generic_types.pop();
     }
 
     #[implements("FR-060-AC-11")]
@@ -3040,7 +3109,8 @@ fn file_uses(
     type_paths: &BTreeSet<Reference>,
     item_index: &ItemIndex,
     trait_items_by_owner: &BTreeMap<Reference, Vec<Reference>>,
-    function_return_types: &BTreeMap<Reference, Vec<Reference>>,
+    value_types: &BTreeMap<Reference, Vec<Reference>>,
+    resolver: &WorkspaceResolver<'_>,
 ) -> Result<BTreeSet<WorkspaceUse>, String> {
     let syntax = syntax_file(workspace_root, path)?;
     let mut imports = ImportCollector {
@@ -3055,7 +3125,8 @@ fn file_uses(
         type_paths,
         item_index,
         trait_items_by_owner,
-        function_return_types,
+        value_types,
+        resolver,
         bindings: Vec::new(),
         field_bindings: Vec::new(),
         local_types: Vec::new(),
@@ -3157,7 +3228,8 @@ struct UseVisitor<'a> {
     type_paths: &'a BTreeSet<Reference>,
     item_index: &'a ItemIndex,
     trait_items_by_owner: &'a BTreeMap<Reference, Vec<Reference>>,
-    function_return_types: &'a BTreeMap<Reference, Vec<Reference>>,
+    value_types: &'a BTreeMap<Reference, Vec<Reference>>,
+    resolver: &'a WorkspaceResolver<'a>,
     bindings: Vec<BTreeMap<String, Reference>>,
     field_bindings: Vec<BTreeMap<String, BTreeMap<String, Reference>>>,
     local_types: Vec<BTreeMap<String, String>>,
@@ -3166,6 +3238,67 @@ struct UseVisitor<'a> {
 }
 
 impl UseVisitor<'_> {
+    fn projected_type(&self, owner: &Reference, member: &str) -> Option<Reference> {
+        let owners = self
+            .resolver
+            .resolve(&owner.package, &owner.path, UseNamespace::Type);
+        owners.targets.into_iter().find_map(|owner| {
+            let mut path: Vec<_> = owner.path.split("::").map(str::to_owned).collect();
+            path.extend(member.split("::").map(str::to_owned));
+            self.value_types
+                .get(&Reference {
+                    package: owner.package,
+                    path,
+                    glob: false,
+                })
+                .and_then(|values| values.first())
+                .cloned()
+        })
+    }
+
+    fn binding_value(&self, expression: &syn::Expr) -> PatternValue {
+        let mut local = expression;
+        loop {
+            local = match local {
+                syn::Expr::Reference(value) => &value.expr,
+                syn::Expr::Paren(value) => &value.expr,
+                syn::Expr::Group(value) => &value.expr,
+                _ => break,
+            };
+        }
+        let local_type = if let syn::Expr::Path(path) = local {
+            path.path.get_ident().and_then(|name| {
+                self.local_types
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(&name.to_string()).cloned())
+            })
+        } else {
+            self.local_type_from_expr(local)
+        };
+        PatternValue {
+            reference: self.binding(expression),
+            local_type,
+        }
+    }
+
+    fn bind_destructure(
+        &mut self,
+        pattern: &syn::Pat,
+        expression: Option<&syn::Expr>,
+        value: PatternValue,
+    ) {
+        let mut binder = PatternBindings { uses: self };
+        let ControlFlow::Continue(()) = walk(
+            &mut binder,
+            PatternNode {
+                pattern,
+                expression,
+                value,
+            },
+        );
+    }
+
     fn resolve_path(&self, path: &syn::Path) -> Option<Reference> {
         let segments: Vec<String> = path
             .segments
@@ -3312,6 +3445,14 @@ impl UseVisitor<'_> {
                             .get(&member.to_string())
                             .cloned()
                     })
+                    .or_else(|| {
+                        let owner = self
+                            .bindings
+                            .iter()
+                            .rev()
+                            .find_map(|scope| scope.get(&name))?;
+                        self.projected_type(owner, &member.to_string())
+                    })
             }
             syn::Expr::Reference(reference) => self.binding(&reference.expr),
             syn::Expr::Paren(paren) => self.binding(&paren.expr),
@@ -3321,7 +3462,7 @@ impl UseVisitor<'_> {
                     return None;
                 };
                 let reference = self.resolve_path(&path.path)?;
-                if let Some(return_types) = self.function_return_types.get(&reference) {
+                if let Some(return_types) = self.value_types.get(&reference) {
                     if let Some(return_type) = return_types
                         .iter()
                         .find(|reference| self.type_paths.contains(*reference))
@@ -3378,6 +3519,179 @@ impl UseVisitor<'_> {
                 inferred: false,
             });
         }
+    }
+}
+
+#[derive(Clone, Default)]
+struct PatternValue {
+    reference: Option<Reference>,
+    local_type: Option<String>,
+}
+
+struct PatternNode<'ast> {
+    pattern: &'ast syn::Pat,
+    expression: Option<&'ast syn::Expr>,
+    value: PatternValue,
+}
+
+struct PatternBindings<'a, 'uses> {
+    uses: &'a mut UseVisitor<'uses>,
+}
+
+impl<'ast> Walk for PatternBindings<'_, '_> {
+    type Node = PatternNode<'ast>;
+    type Frame = ();
+    type Stop = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: Self::Node,
+        children: &mut Children<'_, Self::Node>,
+    ) -> ControlFlow<Self::Stop, ()> {
+        let PatternNode {
+            pattern,
+            expression,
+            value,
+        } = node;
+        match pattern {
+            syn::Pat::Ident(ident) => {
+                self.uses.bind_pattern(pattern, value.reference.clone());
+                self.uses.bind_local_type(pattern, value.local_type.clone());
+                if let Some((_, subpattern)) = &ident.subpat {
+                    children.push(PatternNode {
+                        pattern: subpattern,
+                        expression,
+                        value,
+                    });
+                }
+            }
+            syn::Pat::Type(typed) => children.push(PatternNode {
+                pattern: &typed.pat,
+                expression,
+                value: PatternValue {
+                    reference: self.uses.resolve_type(&typed.ty).or(value.reference),
+                    local_type: self
+                        .uses
+                        .local_type_from_type(&typed.ty)
+                        .or(value.local_type),
+                },
+            }),
+            syn::Pat::Reference(reference) => children.push(PatternNode {
+                pattern: &reference.pat,
+                expression,
+                value,
+            }),
+            syn::Pat::Paren(paren) => children.push(PatternNode {
+                pattern: &paren.pat,
+                expression,
+                value,
+            }),
+            syn::Pat::Tuple(tuple) => {
+                if let Some(syn::Expr::Tuple(expressions)) = expression {
+                    if tuple.elems.len() == expressions.elems.len() {
+                        for (pattern, expression) in tuple.elems.iter().zip(&expressions.elems) {
+                            children.push(PatternNode {
+                                pattern,
+                                expression: Some(expression),
+                                value: self.uses.binding_value(expression),
+                            });
+                        }
+                    }
+                }
+            }
+            syn::Pat::Struct(structure) => {
+                let variant = value.reference.as_ref().and_then(|owner| {
+                    let resolved =
+                        self.uses
+                            .resolver
+                            .resolve(&owner.package, &owner.path, UseNamespace::Type);
+                    resolved
+                        .targets
+                        .iter()
+                        .any(|owner| owner.kind == "enum")
+                        .then(|| {
+                            structure
+                                .path
+                                .segments
+                                .last()
+                                .expect("struct pattern path")
+                                .ident
+                                .to_string()
+                        })
+                });
+                for field in &structure.fields {
+                    let member = match &field.member {
+                        syn::Member::Named(name) => name.to_string(),
+                        syn::Member::Unnamed(index) => index.index.to_string(),
+                    };
+                    let member = variant
+                        .as_ref()
+                        .map_or(member.clone(), |variant| format!("{variant}::{member}"));
+                    let projected = if let Some(owner) = &value.reference {
+                        self.uses.projected_type(owner, &member)
+                    } else {
+                        value.local_type.as_ref().and_then(|owner| {
+                            self.uses
+                                .local_struct_fields
+                                .get(owner)?
+                                .get(&member)
+                                .cloned()
+                        })
+                    };
+                    children.push(PatternNode {
+                        pattern: &field.pat,
+                        expression: None,
+                        value: PatternValue {
+                            reference: projected,
+                            local_type: None,
+                        },
+                    });
+                }
+            }
+            syn::Pat::TupleStruct(tuple) => {
+                if let Some(owner) = value.reference.as_ref().filter(|_| {
+                    !tuple
+                        .elems
+                        .iter()
+                        .any(|pattern| matches!(pattern, syn::Pat::Rest(_)))
+                }) {
+                    let variant = tuple
+                        .path
+                        .segments
+                        .last()
+                        .expect("tuple pattern path")
+                        .ident
+                        .to_string();
+                    for (index, pattern) in tuple.elems.iter().enumerate() {
+                        children.push(PatternNode {
+                            pattern,
+                            expression: None,
+                            value: PatternValue {
+                                reference: self
+                                    .uses
+                                    .projected_type(owner, &format!("{variant}::{index}")),
+                                local_type: None,
+                            },
+                        });
+                    }
+                }
+            }
+            syn::Pat::Or(or) => {
+                for pattern in &or.cases {
+                    children.push(PatternNode {
+                        pattern,
+                        expression,
+                        value: value.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> ControlFlow<Self::Stop> {
+        ControlFlow::Continue(())
     }
 }
 
@@ -3487,8 +3801,16 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         self.with_scope();
         for input in &item.sig.inputs {
             if let syn::FnArg::Typed(argument) = input {
-                self.bind_pattern(&argument.pat, self.resolve_type(&argument.ty));
-                self.bind_local_type(&argument.pat, self.local_type_from_type(&argument.ty));
+                if !crate::walk::has_cfg_test(&argument.attrs) {
+                    self.bind_destructure(
+                        &argument.pat,
+                        None,
+                        PatternValue {
+                            reference: self.resolve_type(&argument.ty),
+                            local_type: self.local_type_from_type(&argument.ty),
+                        },
+                    );
+                }
             }
         }
         syn::visit::visit_item_fn(self, item);
@@ -3499,8 +3821,16 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         self.with_scope();
         for input in &item.sig.inputs {
             if let syn::FnArg::Typed(argument) = input {
-                self.bind_pattern(&argument.pat, self.resolve_type(&argument.ty));
-                self.bind_local_type(&argument.pat, self.local_type_from_type(&argument.ty));
+                if !crate::walk::has_cfg_test(&argument.attrs) {
+                    self.bind_destructure(
+                        &argument.pat,
+                        None,
+                        PatternValue {
+                            reference: self.resolve_type(&argument.ty),
+                            local_type: self.local_type_from_type(&argument.ty),
+                        },
+                    );
+                }
             }
         }
         syn::visit::visit_impl_item_fn(self, item);
@@ -3553,7 +3883,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                 .as_ref()
                 .and_then(|init| self.local_type_from_expr(&init.expr))
         });
-        self.bind_local_type(&local.pat, local_type);
+        self.bind_local_type(&local.pat, local_type.clone());
         let reference = match &local.pat {
             syn::Pat::Type(pattern) => self.resolve_type(&pattern.ty),
             _ => None,
@@ -3564,8 +3894,65 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                 .as_ref()
                 .and_then(|init| self.binding(&init.expr))
         });
-        self.bind_pattern(&local.pat, reference);
+        self.bind_destructure(
+            &local.pat,
+            local.init.as_ref().map(|init| init.expr.as_ref()),
+            PatternValue {
+                reference,
+                local_type,
+            },
+        );
         syn::visit::visit_local(self, local);
+    }
+
+    fn visit_fn_arg(&mut self, argument: &'ast syn::FnArg) {
+        let attributes = match argument {
+            syn::FnArg::Typed(argument) => &argument.attrs,
+            syn::FnArg::Receiver(receiver) => &receiver.attrs,
+        };
+        if !crate::walk::has_cfg_test(attributes) {
+            syn::visit::visit_fn_arg(self, argument);
+        }
+    }
+
+    fn visit_expr_match(&mut self, expression: &'ast syn::ExprMatch) {
+        self.visit_expr(&expression.expr);
+        for arm in &expression.arms {
+            self.with_scope();
+            self.bind_destructure(
+                &arm.pat,
+                Some(&expression.expr),
+                self.binding_value(&expression.expr),
+            );
+            syn::visit::visit_arm(self, arm);
+            self.leave_scope();
+        }
+    }
+
+    fn visit_expr_let(&mut self, expression: &'ast syn::ExprLet) {
+        self.bind_destructure(
+            &expression.pat,
+            Some(&expression.expr),
+            self.binding_value(&expression.expr),
+        );
+        syn::visit::visit_expr_let(self, expression);
+    }
+
+    fn visit_expr_if(&mut self, expression: &'ast syn::ExprIf) {
+        self.with_scope();
+        self.visit_expr(&expression.cond);
+        self.visit_block(&expression.then_branch);
+        self.leave_scope();
+        if let Some((_, branch)) = &expression.else_branch {
+            self.visit_expr(branch);
+        }
+    }
+
+    fn visit_expr_while(&mut self, expression: &'ast syn::ExprWhile) {
+        self.with_scope();
+        self.visit_expr(&expression.cond);
+        self.visit_block(&expression.body);
+        self.leave_scope();
     }
 
     fn visit_expr_method_call(&mut self, method: &'ast syn::ExprMethodCall) {
@@ -4665,6 +5052,184 @@ mod tests {
                 && error.contains("source-file cycle"),
             "cycle names its declaration and file: {error}"
         );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11", "FR-356-AC-10")]
+    fn workspace_pattern_binding_walks_100000_nodes_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut pattern: syn::Pat = syn::parse_quote!(value);
+                for _ in 0..100_000 {
+                    pattern = syn::Pat::Reference(syn::PatReference {
+                        attrs: Vec::new(),
+                        and_token: Default::default(),
+                        mutability: None,
+                        pat: Box::new(pattern),
+                    });
+                }
+                let definitions = BTreeMap::new();
+                let modules = super::ModuleIndex::new();
+                let resolver = super::WorkspaceResolver::new(&[], &[], &definitions, &modules);
+                let dependencies = BTreeMap::new();
+                let aliases = BTreeMap::new();
+                let types = std::collections::BTreeSet::new();
+                let index = BTreeMap::new();
+                let traits = BTreeMap::new();
+                let values = BTreeMap::new();
+                let mut uses = super::UseVisitor {
+                    dependencies: &dependencies,
+                    local_aliases: &aliases,
+                    type_paths: &types,
+                    item_index: &index,
+                    trait_items_by_owner: &traits,
+                    value_types: &values,
+                    resolver: &resolver,
+                    bindings: Vec::new(),
+                    field_bindings: Vec::new(),
+                    local_types: Vec::new(),
+                    local_struct_fields: BTreeMap::new(),
+                    references: std::collections::BTreeSet::new(),
+                };
+                uses.with_scope();
+                let target = super::Reference {
+                    package: "provider".into(),
+                    path: vec!["Payload".into()],
+                    glob: false,
+                };
+                uses.bind_destructure(
+                    &pattern,
+                    None,
+                    super::PatternValue {
+                        reference: Some(target.clone()),
+                        local_type: None,
+                    },
+                );
+                assert_eq!(uses.bindings[0].get("value"), Some(&target));
+                while let syn::Pat::Reference(reference) = pattern {
+                    pattern = *reference.pat;
+                }
+            })
+            .expect("small-stack pattern thread")
+            .join()
+            .expect("heap pattern binding");
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_generic_bindings_do_not_become_concrete_signature_types() {
+        let root = workspace_use_fixture("pub fn call<T: provider::Contract<u8>>(_: &provider::Envelope<u8>, _: &provider::Bag<u8>, _: &provider::Storage<u8>) { provider::consume(Some(1u8)); provider::consume_real(Some(1u8), None); provider::Service::<u8>::consume(None); provider::Service::<u8>::generic(None::<u8>); T::accept(None); }", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Input; pub fn consume<Input>(_: Option<Input>) {} pub struct Payload; pub struct Envelope<Payload> { pub data: Payload } pub struct Genuine; pub fn consume_real<Input>(_: Option<Input>, _: Option<crate::Genuine>) {} pub struct ImplBound; pub struct MethodBound; pub struct Service<T>(std::marker::PhantomData<T>); impl<ImplBound> Service<ImplBound> { pub fn consume(_: Option<ImplBound>) {} pub fn generic<MethodBound>(_: Option<MethodBound>) {} } pub struct TraitBound; pub trait Contract<TraitBound> { fn accept(_: Option<TraitBound>); } pub struct EnumBound; pub enum Bag<EnumBound> { Value(EnumBound) } pub struct UnionBound; pub union Storage<UnionBound> { pub data: std::mem::ManuallyDrop<UnionBound> }").expect("generic provider");
+        let scan = scan_public_surface(root.path()).expect("generic scan");
+        for name in [
+            "Input",
+            "Payload",
+            "ImplBound",
+            "MethodBound",
+            "TraitBound",
+            "EnumBound",
+            "UnionBound",
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "struct".into(),
+                path: name.into(),
+            };
+            assert!(
+                scan.items.contains(&key) && scan.unused.contains_key(&key),
+                "bound generic {name} does not reference its module namesake"
+            );
+        }
+        for name in ["Envelope", "Genuine"] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "struct".into(),
+                path: name.into(),
+            };
+            assert!(
+                !scan.unused.contains_key(&key),
+                "the real concrete type {name} is referenced"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_test_only_arguments_do_not_create_production_type_edges() {
+        let root = workspace_use_fixture(
+            "pub fn call() { provider::work(); provider::live(None); }",
+            "",
+        );
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct OnlyForTests; pub fn work(#[cfg(test)] _: OnlyForTests) {} pub struct Live; pub fn live(_: Option<Live>) {}").expect("argument provider");
+        let scan = scan_public_surface(root.path()).expect("argument scan");
+        for (name, unused) in [("OnlyForTests", true), ("Live", false)] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "struct".into(),
+                path: name.into(),
+            };
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "argument policy for {name}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_enum_payload_patterns_resolve_only_the_actual_receiver_methods() {
+        let root = workspace_use_fixture("use provider::Decision::Accepted; fn inspect(a: &provider::Decision, b: &provider::Decision, wrong: &provider::WrongDecision) { let (Accepted(a), Accepted(b)) = (a,b) else { return; }; a.bound(); b.counterpart(a); if let provider::WrongDecision::Accepted(value) = wrong { value.bound(); } match wrong { provider::WrongDecision::Accepted(value) => { value.other(); }, _ => {} } }", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Token; impl Token { pub fn bound(&self) {} pub fn counterpart(&self, _: &Self) {} pub fn other(&self) {} pub fn unused(&self) {} } pub enum Decision { Accepted(Token), Rejected } pub struct Wrong; impl Wrong { pub fn bound(&self) {} pub fn other(&self) {} pub fn counterpart(&self, _: &Self) {} } pub enum WrongDecision { Accepted(Wrong), Rejected }").expect("payload provider");
+        let scan = scan_public_surface(root.path()).expect("payload method scan");
+        for (path, unused) in [
+            ("Token::bound", false),
+            ("Token::counterpart", false),
+            ("Token::other", true),
+            ("Token::unused", true),
+            ("Wrong::bound", false),
+            ("Wrong::other", false),
+            ("Wrong::counterpart", true),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "method".into(),
+                path: path.into(),
+            };
+            assert!(scan.items.contains(&key));
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "exact payload receiver for {path}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_destructured_context_preserves_external_field_receiver_types() {
+        let root = workspace_use_fixture("struct Context<'a> { graph: &'a provider::Graph } struct OtherContext<'a> { graph: &'a provider::OtherGraph } fn inspect(cx: Context<'_>, wrong: OtherContext<'_>) { let Context { graph } = cx; graph.retained_key(); let OtherContext { graph } = wrong; graph.other(); }", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Graph; impl Graph { pub fn retained_key(&self) {} pub fn other(&self) {} pub fn unused(&self) {} } pub struct OtherGraph; impl OtherGraph { pub fn retained_key(&self) {} pub fn other(&self) {} }").expect("context provider");
+        let scan = scan_public_surface(root.path()).expect("context scan");
+        for (path, unused) in [
+            ("Graph::retained_key", false),
+            ("Graph::other", true),
+            ("Graph::unused", true),
+            ("OtherGraph::retained_key", true),
+            ("OtherGraph::other", false),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "method".into(),
+                path: path.into(),
+            };
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "destructured context receiver for {path}"
+            );
+        }
     }
 
     #[test]
