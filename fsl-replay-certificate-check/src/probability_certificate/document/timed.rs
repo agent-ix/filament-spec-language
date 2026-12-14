@@ -2512,25 +2512,29 @@ fn enumerate_region_mean_time(
             }
         }
         if given {
-            if let Some(race) = mean_given_choice(
-                system,
-                timed,
-                claim,
-                predicate,
-                binding,
+            let race = mean_given_choice(
+                &mut GivenMeanContext {
+                    system,
+                    timed,
+                    claim,
+                    predicate,
+                    binding,
+                    caps: &caps,
+                    base_scale,
+                    subdivisions,
+                    scale,
+                    route,
+                    limits,
+                    cancel,
+                    track_goals,
+                    meter: &mut *meter,
+                    storage: &mut *storage,
+                    reached: &mut reached,
+                    pending: &mut pending,
+                },
                 &current,
-                &caps,
-                base_scale,
-                subdivisions,
-                scale,
-                route,
-                limits,
-                cancel,
-                storage,
-                &mut reached,
-                &mut pending,
-            )? {
-                charge_work(meter, cancel, 1)?;
+            )?;
+            if let Some(race) = race {
                 edges = edges.saturating_add(u64::try_from(race.edges.len()).unwrap_or(u64::MAX));
                 aliases.push(vec![crate::ProductAction::Identity(race.identity)]);
                 choice_costs.push(race.costs);
@@ -3006,34 +3010,60 @@ struct GivenMeanChoice {
     identity: crate::Schedule,
 }
 
-/// FR-204 / FR-202-AC-8: the mean-time state's Given race, rebuilt from the
-/// declared law. The checker represents the one case with a single racer: the
-/// discrete state enables exactly one operation and that operation has a
-/// `discrete` law. Each support point is a delay; a point whose delayed state
-/// breaks a time invariant, or leaves the operation without its draws enabled,
-/// is conditioned away; the remaining masses renormalize and the operation
-/// fires at the drawn delay. Several racers, a law-free racer, or a quiescent
-/// state is `Unsupported`, never a guess.
-#[allow(clippy::too_many_arguments)]
-#[implements("FR-922-AC-16")]
-fn mean_given_choice(
-    system: &ModelSystem<'_>,
-    timed: &TimedSystem<'_, '_>,
-    claim: &CheckedProbabilisticClaim,
-    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
-    binding: Option<&filament_exact::ObjectReference>,
-    current: &MeanRegionState,
-    caps: &[u64],
+/// What `mean_given_choice` reads and writes besides the state it races at:
+/// the claim's subject, the enumeration's tables and its work and storage
+/// accounts.
+struct GivenMeanContext<'a, 'b> {
+    system: &'a ModelSystem<'b>,
+    timed: &'a TimedSystem<'b, 'b>,
+    claim: &'a CheckedProbabilisticClaim,
+    predicate: &'a filament_checked::model::probabilistic::CheckedPredicate,
+    binding: Option<&'a filament_exact::ObjectReference>,
+    caps: &'a [u64],
     base_scale: u64,
     subdivisions: u64,
     scale: u64,
     route: TimedProbabilityRoute,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    storage: &mut u64,
-    reached: &mut BTreeMap<ProbabilityProductKey, MeanRegionState>,
-    pending: &mut VecDeque<ProbabilityProductKey>,
+    cancel: &'a Cancel,
+    track_goals: bool,
+    meter: &'a mut filament_exact::Meter,
+    storage: &'a mut u64,
+    reached: &'a mut BTreeMap<ProbabilityProductKey, MeanRegionState>,
+    pending: &'a mut VecDeque<ProbabilityProductKey>,
+}
+
+/// FR-922-AC-16: the mean-time state's Given race, rebuilt from the declared
+/// law. The checker represents the one case with a single racer: the discrete
+/// state enables exactly one operation and that operation has a `discrete`
+/// law. Each support point is a delay; a point whose delayed state breaks a
+/// time invariant, or leaves the operation without its draws enabled, is
+/// conditioned away; the remaining masses renormalize and the operation fires
+/// at the drawn delay. Several racers, a law-free racer, a quiescent state, or
+/// a state where no atom fires (the continuation after a unit delay is not
+/// rebuilt here) is `Unsupported`, never a guess. Work and storage are charged
+/// as the race grows.
+#[implements("FR-922-AC-16")]
+fn mean_given_choice(
+    context: &mut GivenMeanContext<'_, '_>,
+    current: &MeanRegionState,
 ) -> Result<Option<GivenMeanChoice>, ProbabilityDocumentError> {
+    let GivenMeanContext {
+        system,
+        timed,
+        claim,
+        predicate,
+        binding,
+        caps,
+        base_scale,
+        subdivisions,
+        scale,
+        route,
+        limits,
+        cancel,
+        track_goals,
+        ..
+    } = *context;
     if current.tail != DigitalTail::Running
         || matches!(
             claim.scheduler(),
@@ -3056,9 +3086,10 @@ fn mean_given_choice(
     };
     let support = discrete_delay(system, &action.identity.operation)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
+    let identity_limits = filament_semantic_value::identity_limits::IdentityLimits::default();
     let mut outcomes = Vec::new();
     for (delay, probability) in support {
-        poll(cancel)?;
+        charge_work(context.meter, cancel, 1)?;
         let ticks = time_units(&delay, scale).ok_or(ProbabilityDocumentError::Unsupported)?;
         if probability.is_zero() {
             continue;
@@ -3081,33 +3112,44 @@ fn mean_given_choice(
         let clocked_steps = timed
             .steps(&delayed)
             .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        let after_delay = MeanRegionState {
+            target: current.target,
+            tail: DigitalTail::Running,
+            timed: delayed,
+            corner,
+        };
         let mut posts = Vec::new();
         let mut enabled = true;
         for draw in &action.draws {
+            charge_work(context.meter, cancel, 1)?;
             let [(transition, discrete_post)] = draw.successors.as_slice() else {
                 return Err(ProbabilityDocumentError::Unsupported);
             };
-            let identity_limits =
-                filament_semantic_value::identity_limits::IdentityLimits::default();
-            let expected = system.state_key(discrete_post, identity_limits).ok();
-            let found = clocked_steps.iter().find(|(step, post)| {
-                step.transition() == transition
-                    && system
-                        .state_key(post.discrete(), identity_limits)
-                        .ok()
-                        .zip(expected.as_ref())
-                        .is_some_and(|(left, right)| left.0 == right.0)
-            });
+            let expected = system
+                .state_key(discrete_post, identity_limits)
+                .map_err(ProbabilityDocumentError::KeyEncoding)?;
+            let mut found = None;
+            for (step, post) in &clocked_steps {
+                if step.transition() != transition {
+                    continue;
+                }
+                let key = system
+                    .state_key(post.discrete(), identity_limits)
+                    .map_err(ProbabilityDocumentError::KeyEncoding)?;
+                if key.0 == expected.0 {
+                    found = Some((step, post));
+                    break;
+                }
+            }
             let Some((step, timed_post)) = found else {
                 enabled = false;
                 break;
             };
-            let after_delay = MeanRegionState {
-                target: current.target,
-                tail: DigitalTail::Running,
-                timed: delayed.clone(),
-                corner: corner.clone(),
-            };
+            reserve_storage(
+                context.storage,
+                std::mem::size_of::<(TimedState, Vec<u64>, Rational)>(),
+                limits,
+            )?;
             let post = TimedState::new(
                 timed_post.discrete().clone(),
                 ClockValuation::new(quantized_clocks(timed_post, caps, scale)?),
@@ -3122,7 +3164,14 @@ fn mean_given_choice(
     }
     let outcomes = condition_on_window(outcomes, |_, _| Ok(true))?;
     if outcomes.is_empty() {
-        return Ok(None);
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
+    if track_goals {
+        reserve_storage(
+            context.storage,
+            std::mem::size_of::<Vec<bool>>(),
+            limits,
+        )?;
     }
     let mut edges: Vec<ProbabilityEdge> = Vec::new();
     let mut costs: Vec<Rational> = Vec::new();
@@ -3130,6 +3179,7 @@ fn mean_given_choice(
     for (ticks, weight, posts) in outcomes {
         let delay = rational_units(ticks, scale)?;
         for (post, corner, draw_probability) in posts {
+            charge_work(context.meter, cancel, 1)?;
             let target = MeanRegionState {
                 target: mean_target(timed, predicate, binding, &post, cancel)?,
                 tail: DigitalTail::Running,
@@ -3140,14 +3190,28 @@ fn mean_given_choice(
                 system, timed, binding, &target, caps, base_scale, subdivisions, scale, route,
             )?;
             let goal = target.target;
-            admit_mean_region_state(key.clone(), target, reached, pending, limits, storage)?;
+            admit_mean_region_state(
+                key.clone(),
+                target,
+                context.reached,
+                context.pending,
+                limits,
+                context.storage,
+            )?;
             let probability = weight.mul(&draw_probability);
-            match edges.iter().position(|edge| edge.target == key) {
-                Some(at) if costs[at] == delay && goals[at] == goal => {
+            let same = edges.iter().enumerate().position(|(at, edge)| {
+                edge.target == key && costs[at] == delay && goals[at] == goal
+            });
+            match same {
+                Some(at) => {
                     edges[at].probability = edges[at].probability.add(&probability);
                 }
-                Some(_) => return Err(ProbabilityDocumentError::Unsupported),
                 None => {
+                    reserve_storage(
+                        context.storage,
+                        std::mem::size_of::<(ProbabilityEdge, Rational, bool)>(),
+                        limits,
+                    )?;
                     edges.push(ProbabilityEdge {
                         target: key,
                         probability,
