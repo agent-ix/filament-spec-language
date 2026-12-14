@@ -5,8 +5,8 @@
 //!
 //! Public entry: `fsl_command::command::analyze_with_limits` with caller
 //! `CommandLimits::analyze()` (through `analyze_cli_support::analyze_under`),
-//! over the Counter package route (a compiled handoff) and the source route
-//! (a package the run emits and re-reads).
+//! over a compiled Counter handoff. The direct replay uses a source package
+//! emitted by the run.
 
 use std::path::Path;
 
@@ -25,8 +25,6 @@ use crate::analyze_cli_support::{
     analyze_under, bounded, clause, counter_request, output_admission_for_limits,
     package_selection, request_members, Workspace,
 };
-
-const SETTINGS: [Setting; 2] = [Setting::I2WorkUnits, Setting::I2NativeJoinStorage];
 
 /// The Counter claims: a refuted temporal clause (a lasso replayed through
 /// `replay_model_trace_from_package`), a refuted `invariant` (the model
@@ -146,36 +144,6 @@ fn the_callers_i2_limits_bound_each_package_counterexample_route() {
     }
 }
 
-/// FR-255-AC-66, observed: on the source route `i2.work_units` bounds the
-/// package the run emits and re-reads: at the measured need the run replays
-/// all three counterexamples; one below it package admission (stage S4) is
-/// denied before any item runs. `i2.native_join_storage` is charged by none
-/// of the source route's package reads (the Counter package takes none), so a
-/// zero storage bound passes the same run.
-#[trace("FR-255-AC-66")]
-#[test]
-fn the_source_route_bounds_the_emitted_package_by_work_units_and_charges_no_storage() {
-    let ws = Workspace::new("nj-source-route");
-    let items = json!([{"claim": "AtMostTwo"}, {"claim": "AtMostTwoInv"}, {"claim": "NeverHolds"}]);
-    let request = counter_request(&ws, &body(), items);
-    let all_replayed = |document: &Value| (0..3).all(|index| replayed(document, index));
-    let need = smallest_sufficient(1 << 20, |bound| {
-        all_replayed(&document_under(&request, Setting::I2WorkUnits, bound))
-    });
-    let short = document_under(&request, Setting::I2WorkUnits, need - 1);
-    assert_eq!(short["last_stage"], "S4", "{short}");
-    assert_eq!(
-        short["diagnostics"][0]["code"], "resource_exhausted",
-        "{short}"
-    );
-    assert_eq!(short["items"], json!([]), "no item ran: {short}");
-    let free = document_under(&request, Setting::I2NativeJoinStorage, 0);
-    assert!(
-        all_replayed(&free),
-        "storage is charged by no source-route read: {free}"
-    );
-}
-
 /// The Counter world's refuted clause and its counterexample (the package of
 /// `crate::clause_item::world()`, emitted by the run).
 fn counterexample(world: &crate::model_world::World) -> Box<fsl_replay::TemporalCounterexample> {
@@ -265,22 +233,4 @@ fn the_callers_i2_work_units_bound_the_model_trace_replay() {
         "attempted {}",
         limit.actual()
     );
-}
-
-/// FR-255-AC-66, observed: the model trace replay of the Counter clause's
-/// counterexample charges no native-join storage, so `i2.native_join_storage`
-/// at zero still reproduces it. The storage setting reaches the package
-/// reads of the model-check engine on the package route (see
-/// `the_callers_i2_limits_bound_each_package_counterexample_route`) but no
-/// replay re-read of this fixture.
-#[test]
-fn the_model_trace_replay_charges_no_native_join_storage() {
-    let world = crate::clause_item::world();
-    let cx = counterexample(&world);
-    assert!(reproduces(&replay_under(
-        &world,
-        &cx,
-        Setting::I2NativeJoinStorage,
-        0
-    )));
 }

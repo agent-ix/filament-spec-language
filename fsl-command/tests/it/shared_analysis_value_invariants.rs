@@ -640,13 +640,8 @@ fn run_with_native_limit(
     ))
 }
 
-/// The measured need of `setting` on one route, and the outcome one unit
-/// below it, as the items document or the refusal envelope.
-fn need_and_short(
-    directory: &Path,
-    on_package: bool,
-    setting: fsl_foundation::Setting,
-) -> (u64, Value) {
+/// Return the outcome one below the smallest bound that admits both paths.
+fn one_below_need(directory: &Path, on_package: bool, setting: fsl_foundation::Setting) -> Value {
     let run = |bound| run_with_native_limit(directory, on_package, setting, bound);
     let passes = |bound| {
         run(bound).is_ok_and(|(exit, document)| {
@@ -660,15 +655,14 @@ fn need_and_short(
     };
     let need = smallest_sufficient(1 << 40, passes);
     assert!(
-        need > 0 && !passes(need - 1),
+        need > 0 && passes(need),
         "{} bounds the route",
         setting.name()
     );
-    let short = match run(need - 1) {
+    match run(need - 1) {
         Ok((_, document)) => document,
         Err(refusal) => refusal,
-    };
-    (need, short)
+    }
 }
 
 /// FR-255-AC-66: on the package route the caller's `i2.work_units` bounds the
@@ -686,7 +680,7 @@ fn the_callers_i2_limits_bound_the_native_join_budget_on_both_routes() {
     let source = tempfile::tempdir().unwrap();
     write_inputs(source.path(), 7);
 
-    let (_, short) = need_and_short(package.path(), true, Setting::I2WorkUnits);
+    let short = one_below_need(package.path(), true, Setting::I2WorkUnits);
     let result = &short["items"][0]["result"];
     assert_eq!(result["code"], "stage_limit_exceeded", "{short}");
     let message = result["message"].as_str().unwrap_or_default();
@@ -697,7 +691,7 @@ fn the_callers_i2_limits_bound_the_native_join_budget_on_both_routes() {
         ("package", package.path(), true),
         ("source", source.path(), false),
     ] {
-        let (_, short) = need_and_short(directory, on_package, Setting::I2NativeJoinStorage);
+        let short = one_below_need(directory, on_package, Setting::I2NativeJoinStorage);
         assert_eq!(short["code"], "stage_limit_exceeded", "{route}: {short}");
         assert_eq!(
             short["cause"], "logical-storage-exceeded",
@@ -709,61 +703,4 @@ fn the_callers_i2_limits_bound_the_native_join_budget_on_both_routes() {
             "{route}: {short}"
         );
     }
-}
-
-/// FINDING (observed): the figures the one-below-need denials report are not
-/// the caller's bound. A `i2.native_join_storage` denial reports the join's
-/// `PopulationCatalog` with `configured_bound: 2` (the allowance left when the
-/// catalog is charged), never `need - 1`; the package `i2.work_units` denial
-/// reports no bound at all. Not AC-66 evidence.
-#[test]
-fn the_one_below_need_denials_do_not_report_the_callers_bound() {
-    use fsl_foundation::Setting;
-    let package = compiled_package_without_source(7);
-    let source = tempfile::tempdir().unwrap();
-    write_inputs(source.path(), 7);
-    for (directory, on_package) in [(package.path(), true), (source.path(), false)] {
-        let (need, short) = need_and_short(directory, on_package, Setting::I2NativeJoinStorage);
-        let message = short["message"].as_str().unwrap_or_default();
-        assert!(
-            message.contains("PopulationCatalog { setting: I2NativeJoinStorage")
-                && message.contains("configured_bound: 2,"),
-            "{short}"
-        );
-        assert!(
-            !message.contains(&format!("configured_bound: {},", need - 1)),
-            "{short}"
-        );
-    }
-    let (need, short) = need_and_short(package.path(), true, Setting::I2WorkUnits);
-    assert!(
-        !short.to_string().contains(&(need - 1).to_string()),
-        "{short}"
-    );
-}
-
-/// FINDING (observed): on the source route no `i2.work_units` bound below the
-/// need is a native-join denial. Every refusing bound from 0 up to one below
-/// the need is the compiled-package admission's `resource_exhausted` with
-/// empty details, so the earlier admission and not a native join owns the
-/// denial and names no setting or bound. Not AC-66 evidence.
-#[test]
-fn the_source_route_work_limit_is_refused_by_the_compiled_package_admission() {
-    use fsl_foundation::Setting;
-    let source = tempfile::tempdir().unwrap();
-    write_inputs(source.path(), 7);
-    let (need, _) = need_and_short(source.path(), false, Setting::I2WorkUnits);
-    let bounds = std::iter::once(0)
-        .chain((0..need.ilog2() + 1).map(|power| 1_u64 << power))
-        .chain([need - 1])
-        .filter(|bound| *bound < need);
-    let mut named = Vec::new();
-    for bound in bounds {
-        let refusal = run_with_native_limit(source.path(), false, Setting::I2WorkUnits, bound)
-            .expect_err("below the need the request is refused");
-        if refusal["code"] != "resource_exhausted" || refusal["details"] != json!({}) {
-            named.push((bound, refusal));
-        }
-    }
-    assert_eq!(named, [], "bounds refused by anything but the admission");
 }

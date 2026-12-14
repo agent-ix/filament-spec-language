@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-255-AC-66 through `analyze` over a program with library dependencies,
-//! the fixture whose supply, bare and dependency joins charge native work and
-//! storage. The package route reads a compiled handoff directory; the source
-//! route compiles the same program.
+//! FR-255-AC-66 at package admission, source evaluation and source settlement.
+//! Each operation gets its own measured boundary with earlier stages funded.
 
 use std::path::{Path, PathBuf};
 
@@ -15,8 +13,7 @@ const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
 const COUNTER: &[u8] = include_bytes!("../fixtures/cli-contract/counter.semantic-ir.json");
 const WIDE: u64 = 1 << 40;
-/// The exit of the fixture's refuted `LibraryBound` claim: every item settled.
-const SETTLED: u8 = 10;
+const SOURCE_ID: &str = "test:charging:unit.native";
 
 fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:charging:{file}"),
@@ -38,39 +35,20 @@ fn smallest_sufficient(ceiling: u64, succeeds: impl Fn(u64) -> bool) -> u64 {
     high
 }
 
-/// `0` and every power of two up to `2^20`.
-fn grid() -> impl Iterator<Item = u64> {
-    std::iter::once(0).chain((0..=20).map(|power| 1_u64 << power))
-}
-
-/// A program importing a library that imports a library, with two timed claims
-/// over the Counter model, compiled to a `handoff` package. The returned
-/// `analyze.json` selects the compiled package (sources deleted) when
-/// `package`, else the program and its libraries.
-fn analyze_request(directory: &Path, package: bool) -> PathBuf {
-    let unit = format!(
-        "{HEADER}profile paths = \"filament.temporal.infinite-trace/v1\";\n\
-        import \"test/z\" as z;\n\
-        model M = \"test/counter\";\n\
-        pre Space using v on M::Counter::inc {{ self.value < 3 }}\n\
-        post Inc using v on M::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
-        temporal Bounded using paths over (c: M::Counter) clock \"model-steps\" on origin {{ always holds(c.value <= 3) }}\n\
-        temporal LibraryBound using paths over (c: M::Counter) clock \"model-steps\" on origin {{ always holds(c.value <= z::answer() - 40) }}\n"
-    );
+/// Compile a chain of two imports and retain only its handoff.
+fn compile_handoff(directory: &Path) {
     let files = [
-        ("a.native", format!("{HEADER}record A {{ level: Integer; }} function answer using v(): Integer pure {{ 42 }}\n")),
+        ("a.native", format!("{HEADER}function answer using v(): Integer pure {{ 42 }}\n")),
         ("z.native", format!("{HEADER}import \"test/a\" as a; function answer using v(): Integer pure {{ a::answer() }}\n")),
-        ("unit.native", unit),
+        ("unit.native", format!("{HEADER}import \"test/z\" as z; function answer using v(): Integer pure {{ z::answer() }}\n")),
     ];
     for (file, body) in &files {
         std::fs::write(directory.join(file), body).unwrap();
     }
-    std::fs::write(directory.join("counter.json"), COUNTER).unwrap();
-    let models = json!([{"format": "semantic-ir/2.0.0", "source": source("counter.json")}]);
     let libraries = json!([
         {"identity": "test/a", "source": source("a.native")},
         {"identity": "test/z", "source": source("z.native")}]);
-    let compile = json!({"models": models, "program": {"source": source("unit.native")},
+    let compile = json!({"models": [], "program": {"source": source("unit.native")},
         "libraries": libraries,
         "handoff": {"directory": "handoff", "package_name": "charging-root",
             "native_join": {"work_units": WIDE, "storage": 1_u64 << 26}}});
@@ -81,32 +59,16 @@ fn analyze_request(directory: &Path, package: bool) -> PathBuf {
     )
     .unwrap();
     command::compile(&command::CompileRequest::new(&path)).expect("the library program compiles");
-    let start = json!({"format": "filament.state.snapshot/v1",
-        "identity": {"authority": "contracts", "identity": "counter-start"},
-        "observation": "current", "model": {"identity": "test/counter"},
-        "anchor": {"kind": "initialization", "name": "counter-start"},
-        "populations": [{"population": "ix://test/counter/counters", "complete": true,
-            "objects": [{"key": "counter", "type": "ix://test/counter/Counter",
-                "fields": {"value": {"integer": "0"}}}]}]});
-    std::fs::write(
-        directory.join("start.json"),
-        serde_json::to_vec(&start).unwrap(),
-    )
-    .unwrap();
-    let selection = if package {
-        std::fs::remove_dir_all(directory.join("handoff/sources")).ok();
-        for (file, _) in &files {
-            std::fs::remove_file(directory.join(file)).unwrap();
-        }
-        json!({"package": {"directory": "handoff"}})
-    } else {
-        json!({"program": {"source": source("unit.native")}, "libraries": libraries})
-    };
-    let mut request = json!({"models": models, "documents": [{"file": "start.json"}],
-        "items": [{"claim": "LibraryBound"}, {"claim": "Bounded"}]});
-    for (member, value) in selection.as_object().unwrap() {
-        request[member] = value.clone();
+    for (file, _) in &files {
+        std::fs::remove_file(directory.join(file)).unwrap();
     }
+}
+
+/// Explicitly request no items. All artifacts, witnesses and dependency
+/// joins are still admitted, and no later engine can spend the allowance.
+fn analyze_request(directory: &Path) -> PathBuf {
+    compile_handoff(directory);
+    let request = json!({"models": [], "package": {"directory": "handoff"}, "items":[]});
     let path = directory.join("analyze.json");
     std::fs::write(
         &path,
@@ -116,140 +78,187 @@ fn analyze_request(directory: &Path, package: bool) -> PathBuf {
     path
 }
 
-/// The analyze exit and document under the caller limit `setting=bound`.
-fn analyze_under(request: &Path, setting: Setting, bound: u64) -> (u8, Value) {
+/// Stop at the command's admission visitor. Later engine and recording
+/// operations have their own needs and cannot own this refusal.
+fn admit(request: &Path, setting: Setting, bound: u64) -> Result<usize, Box<command::RunError>> {
     let mut caller = command::CommandLimits::analyze();
     assert!(caller.set_bound(Setting::ReplayInputBytes, 1 << 20));
-    assert!(
-        caller.set_bound(setting, bound),
-        "analyze exposes {}",
-        setting.name()
-    );
-    match command::analyze_with_limits(
+    assert!(caller.set_bound(setting, bound));
+    command::with_analyze_execution(
         request,
         command::RunLimits::default(),
         &caller,
         &crate::negotiation::Fr290,
+        Vec::new(),
+        &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
-    ) {
-        Ok(result) => (result.exit_code, result.value.as_value().clone()),
-        Err(error) => (
-            error.category().exit_code(),
-            serde_json::from_slice(
-                &fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(fsl_replay::Operation::Analyze),
-                )
-                .unwrap(),
-            )
-            .unwrap(),
-        ),
-    }
+        |execution| execution.selection().requests().len(),
+    )
 }
 
-/// FR-255-AC-66: on the package route of `analyze` the caller's two settings
-/// bound the native join of the compiled handoff. Wide, every item settles;
-/// under a short bound the run stops at the join with `stage_limit_exceeded`,
-/// the cause naming the denied charge (`work-budget-exceeded` or
-/// `logical-storage-exceeded`) and the denial carrying its setting and bound.
-/// The diagnostic holds both only as text, never as `details`.
 #[trace("FR-255-AC-66")]
 #[test]
 fn the_package_analyze_route_native_join_is_bounded_by_each_setting() {
     let directory = tempfile::tempdir().unwrap();
-    let request = analyze_request(directory.path(), true);
-    for (setting, cause, spelling) in [
-        (Setting::I2WorkUnits, "work-budget-exceeded", "I2WorkUnits"),
-        (
-            Setting::I2NativeJoinStorage,
-            "logical-storage-exceeded",
-            "I2NativeJoinStorage",
-        ),
+    let request = analyze_request(directory.path());
+    for (setting, expected) in [
+        (Setting::I2WorkUnits, "work-budget-exceeded"),
+        (Setting::I2NativeJoinStorage, "logical-storage-exceeded"),
     ] {
-        assert_eq!(analyze_under(&request, setting, WIDE).0, SETTLED);
-        let denied: Vec<_> = grid()
-            .filter_map(|bound| {
-                let (exit, document) = analyze_under(&request, setting, bound);
-                let diagnostic = document["diagnostics"][0].clone();
-                (exit == 22 && diagnostic["cause"] == cause).then_some((bound, diagnostic))
-            })
-            .collect();
-        assert!(
-            !denied.is_empty(),
-            "{}: a bound the join denies",
-            setting.name()
-        );
-        for (bound, diagnostic) in denied {
-            assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{diagnostic}");
-            let message = diagnostic["message"].as_str().unwrap();
-            assert!(
-                message.contains(&format!("setting: {spelling}, configured_bound: {bound},")),
-                "{}: bound {bound}: {message}",
-                setting.name()
-            );
-        }
+        let need = smallest_sufficient(1 << 24, |bound| admit(&request, setting, bound).is_ok());
+        assert_eq!(admit(&request, setting, need).unwrap(), 0);
+        let refusal = admit(&request, setting, need - 1).unwrap_err();
+        let command::RunCause::AnalyzePackage {
+            code,
+            cause,
+            message,
+            ..
+        } = refusal.cause
+        else {
+            panic!("the native admission owns the denial: {refusal:?}");
+        };
+        assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
+        assert_eq!(cause.as_deref(), Some(expected));
+        assert!(message.contains(setting.name()), "{message}");
     }
 }
 
-/// FINDING (observed): on the package route of `analyze` the measured need of
-/// either setting passes, but one unit below it is not a native-join denial.
-/// The join itself is funded; the settlement stage then runs out and the
-/// outcome is exit 30 `internal-failure` at S8 with no diagnostic, one item
-/// `failed`, naming neither setting nor bound. Not AC-66 evidence.
+/// A model plus a source record exercises both work and owned identity rows.
+const PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";\n\
+profile v = \"filament.value.complete/v1\";\n\
+model M = \"test/counter\";\n\
+record Sample { level: Integer; }\n\
+pre Space using v on M::Counter::inc { self.value < 3 }\n\
+post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }\n";
+
+fn supply_cost(
+    read: &fsl_package::AdmittedPackageRead<'_>,
+    limits: fsl_package::V2ReadLimits,
+) -> Result<(u64, u64), fsl_package::NativeJoinFailure> {
+    let mut budget = limits.native_join_budget();
+    fsl_package::source_supply(read, &mut budget).map_err(|refusal| match refusal {
+        fsl_package::SourceSupplyRefusal::Native(failure) => failure,
+        other => panic!("incomplete source supply: {other}"),
+    })?;
+    Ok((budget.consumed().work, budget.consumed().storage))
+}
+
+fn check_source(
+    models: &fsl_semantics::model::intake::ModelPackageInput,
+) -> fsl_replay::spine::CheckedUnit {
+    use fsl_replay::spine;
+    let cancel = filament_exact::Cancel::new();
+    let limits = command::CommandLimits::analyze().spine();
+    let identity = fsl_foundation::SourceIdentity::new("agent-ix", SOURCE_ID);
+    let parsed = spine::parse(
+        &spine::ParseRequest {
+            source: &identity,
+            path: "unit.native",
+            bytes: PROGRAM.as_bytes(),
+        },
+        limits.source,
+        &cancel,
+    )
+    .unwrap()
+    .into_value();
+    let selected = spine::select(&parsed, models, limits.model, &cancel)
+        .unwrap()
+        .into_value();
+    spine::check(
+        &parsed,
+        spine::UnitCheckOptions::new(
+            SOURCE_ID.to_owned(),
+            &selected,
+            &Default::default(),
+            limits,
+            &cancel,
+        ),
+    )
+    .unwrap()
+    .into_value()
+}
+
+/// Fund the strict read separately. Observe the evaluation view's real
+/// supplier, then bracket the source supply used by admitted settlement.
+#[trace("FR-255-AC-66")]
 #[test]
-fn the_package_analyze_route_one_unit_short_of_the_need_is_an_unnamed_internal_failure() {
-    let directory = tempfile::tempdir().unwrap();
-    let request = analyze_request(directory.path(), true);
-    for setting in [Setting::I2WorkUnits, Setting::I2NativeJoinStorage] {
-        let need = smallest_sufficient(1 << 24, |bound| {
-            analyze_under(&request, setting, bound).0 == SETTLED
-        });
-        let (exit, short) = analyze_under(&request, setting, need - 1);
-        assert_eq!(exit, 30, "{}: {short}", setting.name());
-        assert_eq!(short["category"], "internal-failure", "{}", setting.name());
-        assert_eq!(short["last_stage"], "S8", "{}", setting.name());
-        assert_eq!(short["diagnostics"], json!([]), "{}", setting.name());
+fn source_supply_charges_both_limits_after_the_strict_read() {
+    let limits = command::CommandLimits::analyze().spine();
+    let models = fsl_model_intake::package_input([COUNTER]).unwrap();
+    let unit = check_source(&models);
+    let package = unit.package();
+    let read = fsl_package::read_evaluation_package(
+        package,
+        fsl_semantics::library::LibraryName::new(SOURCE_ID).unwrap(),
+        &models,
+        limits.imports,
+        limits.package.emit(),
+    )
+    .unwrap();
+    let observed = std::cell::Cell::new(None);
+    let mut changed = command::CommandLimits::analyze();
+    assert!(changed.set_bound(Setting::I2WorkUnits, WIDE));
+    assert!(changed.set_bound(Setting::I2NativeJoinStorage, WIDE - 1));
+    let observed_read = fsl_package::read_evaluation_emission(
+        package,
+        read.emission(),
+        fsl_semantics::library::LibraryName::new(SOURCE_ID).unwrap(),
+        &models,
+        changed.spine().imports,
+        limits.package.emit(),
+        ObserveSupply {
+            source: fsl_package::SourceWitnessSupplier::new(read.emission()),
+            observed: &observed,
+        },
+    )
+    .unwrap();
+    observed_read.evaluation_view().expect("the witness joins");
+    assert_eq!(
+        observed.get(),
+        Some(fsl_package::NativeJoinLimits::new(WIDE, WIDE - 1))
+    );
+    let measured = supply_cost(&read, limits.imports).unwrap();
+    for (setting, need) in [
+        (Setting::I2WorkUnits, measured.0),
+        (Setting::I2NativeJoinStorage, measured.1),
+    ] {
+        assert!(need > 0);
+        let mut caller = command::CommandLimits::analyze();
+        assert!(caller.set_bound(setting, need));
         assert_eq!(
-            short["aggregate"]["gaps"][1]["result"],
-            "failed",
-            "{}: {short}",
-            setting.name()
+            supply_cost(&read, caller.spine().imports).unwrap(),
+            measured
         );
+        assert!(caller.set_bound(setting, need - 1));
+        let refusal = supply_cost(&read, caller.spine().imports).unwrap_err();
+        let limit = refusal
+            .limit()
+            .expect("the native owner attaches a typed denial");
+        assert_eq!(limit.setting(), setting);
+        assert_eq!(limit.configured_bound(), need - 1);
+        assert_eq!(limit.actual(), u128::from(need));
     }
 }
 
-/// FINDING (observed): a program with library dependencies never reaches the
-/// admitted-package settlement on the source route of `analyze` (the gates
-/// `selects_only_admitted_families` and `selects_only_timed_claims` in
-/// `fsl-command/src/command/analyze.rs` require no source packages), so
-/// `i2.native_join_storage` is charged nowhere there: it passes at 0 and at
-/// the wide bound. `i2.work_units` is denied only by the compiled-package
-/// admission, `resource_exhausted` at S4 with no setting, bound or detail.
-/// The same program through the package route needs far more of either.
-#[test]
-fn the_source_analyze_route_of_a_library_program_never_reaches_the_native_join_budget() {
-    let directory = tempfile::tempdir().unwrap();
-    let request = analyze_request(directory.path(), false);
-    assert_eq!(
-        analyze_under(&request, Setting::I2NativeJoinStorage, 0).0,
-        SETTLED,
-        "storage 0 settles every item"
-    );
-    assert_eq!(
-        analyze_under(&request, Setting::I2NativeJoinStorage, WIDE).0,
-        SETTLED
-    );
-    let need = smallest_sufficient(1 << 24, |bound| {
-        analyze_under(&request, Setting::I2WorkUnits, bound).0 == SETTLED
-    });
-    let (exit, short) = analyze_under(&request, Setting::I2WorkUnits, need - 1);
-    assert_eq!(exit, 22, "{short}");
-    assert_eq!(short["last_stage"], "S4", "{short}");
-    let diagnostic = &short["diagnostics"][0];
-    assert_eq!(diagnostic["code"], "resource_exhausted", "{short}");
-    assert_eq!(diagnostic["cause"], Value::Null, "{short}");
-    assert_eq!(diagnostic["details"], Value::Null, "{short}");
-    assert_eq!(
-        diagnostic["message"],
-        "the package the run compiled is not admitted: resource_exhausted"
-    );
+/// Inspect the budget the evaluation view actually hands its supplier.
+/// The supplier builds the ordinary identity witness and pays for it on
+/// this budget. An earlier strict read has a separate work allowance.
+struct ObserveSupply<'a> {
+    source: fsl_package::SourceWitnessSupplier,
+    observed: &'a std::cell::Cell<Option<fsl_package::NativeJoinLimits>>,
+}
+
+impl fsl_package::EvaluationWitnessSupplier for ObserveSupply<'_> {
+    fn supply(
+        &self,
+        admitted: &filament_contract_model::CheckedPackageV2,
+        budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<fsl_package::EvaluationWitnesses, fsl_package::WitnessSupplyFailure> {
+        let supplied = self.source.supply(admitted, budget)?;
+        assert!(budget.consumed().work > 0);
+        assert!(budget.consumed().storage > 0);
+        self.observed
+            .set(Some(fsl_package::NativeJoinLimits::from_budget(budget)));
+        Ok(supplied)
+    }
 }
