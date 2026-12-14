@@ -63,8 +63,7 @@ fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreig
             artifact.as_deref(),
             Some("ix://test/orders/language-source")
         );
-        assert_eq!(span.unwrap().start.line, 7);
-        assert_eq!(span.unwrap().start.column, 3);
+        assert!(span.is_none(), "line/column metadata supplies no byte span");
         assert_eq!(member.to_string(), "TypeDefinition.clauses[0].language");
     }
     for language in ["ocl", "sysml", "fretish", "acme:tla"] {
@@ -491,7 +490,10 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
         ensures.artifact.is_some(),
         "the clause keeps its artifact id"
     );
-    assert!(ensures.span.is_some(), "the clause keeps its span");
+    assert!(
+        ensures.span.is_none(),
+        "line/column metadata supplies no byte span"
+    );
     record_charges(&package, 22);
 }
 

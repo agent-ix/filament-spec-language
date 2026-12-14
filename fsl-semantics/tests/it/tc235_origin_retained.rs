@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-056-AC-33: a normalize-stage declaration refusal retains the artifact
-//! and source position of the refused node's FCD origin, and a
-//! `malformed-declaration` the semantic-IR reader raises at intake retains
-//! them too. Typed vectors over a K2 package whose every node carries a source
+//! without inventing original-artifact bytes from line/column metadata, and a
+//! `malformed-declaration` the semantic-IR reader raises at intake obeys the
+//! same rule. Typed vectors over a K2 package whose every node carries a source
 //! origin. Assertions compare the typed code, cause, node, member path,
-//! artifact and position, never detail text.
+//! artifact and absence of fabricated byte spans, never detail text.
 
 use super::*;
 
@@ -75,7 +75,7 @@ fn refused_package(package: &DomainPackage) -> Vec<ModelRefusal> {
 }
 
 /// `refusal` is a `malformed-declaration` at `node`/`member` that retains the
-/// node's source artifact and position.
+/// node's source artifact without inventing a byte span.
 fn assert_retains_origin(
     refusal: &ModelRefusal,
     lines: &BTreeMap<String, u64>,
@@ -88,9 +88,10 @@ fn assert_retains_origin(
     } else {
         id(node)
     };
-    let line = *lines
-        .get(&identity)
-        .unwrap_or_else(|| panic!("{identity} is a sourced node"));
+    assert!(
+        lines.contains_key(&identity),
+        "{identity} is a sourced node"
+    );
     let ModelRefusalCause::IntakeMalformedDeclaration {
         node: actual,
         artifact,
@@ -107,11 +108,7 @@ fn assert_retains_origin(
         Some(spec_artifact().as_str()),
         "{refusal:?}"
     );
-    let span = span.expect("the node's source position is retained");
-    assert_eq!(
-        (span.start.line as u64, span.start.column as u64),
-        (line, ARTIFACT_COLUMN)
-    );
+    assert!(span.is_none(), "line/column metadata supplies no byte span");
 }
 
 fn only_refusal(
