@@ -16,7 +16,7 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use ix_trace_rs::implements;
 
 /// What assembly takes: what the earlier stages left for the graph.
-pub(in crate::check) struct Input {
+pub(in crate::check) struct Input<'a> {
     pub(in crate::check) remaining: Remaining<()>,
     pub(in crate::check) environment: Environment<ClaimScope>,
     pub(in crate::check) spans: Spans,
@@ -27,16 +27,18 @@ pub(in crate::check) struct Input {
     pub(in crate::check) time_sources: AnchoredTimeSources,
     pub(in crate::check) recorded: RecordedStage,
     /// The refusals kept on the unit.
-    pub(in crate::check) unit_refusals: Vec<SemanticCheckRefusal>,
+    pub(in crate::check) unit_refusals: &'a [SemanticCheckRefusal],
 }
 
-/// Build the checked graph and check it. The protocol refusals move onto it.
+/// Build the checked graph and check it. The protocol refusals move onto it;
+/// the caller attaches the borrowed unit refusals after assembly succeeds.
 ///
 /// # Errors
 ///
 /// The refusals of the first step that refuses.
+#[implements("FR-503-AC-8")]
 pub(in crate::check) fn assemble(
-    input: Input,
+    input: Input<'_>,
     run: &CheckRun<'_>,
     protocol_check_refusals: &mut Vec<ProtocolCheckRefusal>,
 ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
@@ -294,7 +296,7 @@ pub(in crate::check) fn assemble(
         protocol_facts,
         protocol_order,
         protocol_refusals: std::sync::Arc::new(std::mem::take(protocol_check_refusals)),
-        unit_refusals: std::sync::Arc::new(unit_refusals),
+        unit_refusals: std::sync::Arc::new(Vec::new()),
         unit_refusal_region: None,
         temporal_clause_facts: std::sync::Arc::new(records.temporal_clause_facts),
         hyper_clause_facts: std::sync::Arc::new(records.hyper_clause_facts),
