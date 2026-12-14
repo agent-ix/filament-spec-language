@@ -612,6 +612,40 @@ mod tests {
         assert_eq!(certificate_limits(&bounds).max_check_work, 3);
     }
 
+    /// An analyze caller's four distinct `zone_check.*` values reach the EN-6
+    /// limits the item builds, and its `model_check.*` values change none.
+    #[trace("FR-255-AC-64", "FR-255-AC-65")]
+    #[test]
+    fn the_callers_zone_check_values_reach_the_zone_search_limits() {
+        let form = TemporalItem::default();
+        let mut limits =
+            crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded);
+        for (setting, bound) in [
+            (Setting::ZoneCheckMaxSymbolicStates, 13),
+            (Setting::ZoneCheckMaxSymbolicTransitions, 29),
+            (Setting::ZoneCheckMaxAutomatonStates, 31),
+            (Setting::ZoneCheckMaxZoneBytes, 43),
+        ] {
+            assert!(limits.engines.set(setting, bound));
+        }
+        let expected = ZoneCheckLimits {
+            max_symbolic_states: 13,
+            max_symbolic_transitions: 29,
+            max_automaton_states: 31,
+            max_zone_bytes: 43,
+        };
+        assert_eq!(zone_limits(&zone_bounds(&form, limits.engines)), expected);
+
+        for setting in [
+            Setting::ModelCheckMaxStates,
+            Setting::ModelCheckMaxTransitions,
+            Setting::ModelCheckMaxAutomatonStates,
+        ] {
+            assert!(limits.engines.set(setting, 97));
+        }
+        assert_eq!(zone_limits(&zone_bounds(&form, limits.engines)), expected);
+    }
+
     /// FR-255-AC-49: the caller's `certificate_check.*` bounds are the ones
     /// the certificate checker and the probability document run under.
     #[trace("TC-721", "FR-255-AC-49")]

@@ -86,8 +86,8 @@ mod tests {
 
     #[test]
     #[trace("FR-255-AC-61", "FR-239-AC-7")]
-    fn zone_view_preserves_settings_across_caller_and_engine() {
-        let mut caller = EngineLimits::default();
+    fn the_caller_zone_view_is_the_engine_type_at_its_published_defaults() {
+        let caller = EngineLimits::default();
         assert_eq!(
             caller.zone_check,
             ZoneCheckLimits {
@@ -97,19 +97,7 @@ mod tests {
                 max_zone_bytes: 1_073_741_824,
             }
         );
-        let rows = [
-            (Setting::ZoneCheckMaxSymbolicStates, 13),
-            (Setting::ZoneCheckMaxSymbolicTransitions, 29),
-            (Setting::ZoneCheckMaxAutomatonStates, 31),
-            (Setting::ZoneCheckMaxZoneBytes, 43),
-        ];
-        for (setting, bound) in rows {
-            assert!(caller.set_bound(setting, bound));
-        }
-        assert!(caller.set_bound(Setting::ModelCheckMaxStates, 97));
-        let engine: ZoneCheckLimits = caller.zone_check;
-        assert_eq!(engine.bounds(), rows);
-        assert_eq!(ZoneCheckLimits::from_settings(&caller), engine);
+        assert_eq!(caller.zone_check, ZoneCheckLimits::default());
     }
 
     #[test]
