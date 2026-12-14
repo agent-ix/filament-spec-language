@@ -8253,7 +8253,7 @@ mod tests {
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        ))
+        )).map(|execution| execution.outcome)
         .expect("the bounded call returns an incomplete outcome");
         let document = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -10323,7 +10323,7 @@ mod tests {
                 &call,
                 &ObjectEnvironment::default(),
                 &Cancel::new(),
-            ))
+            )).map(|execution| execution.outcome)
             .expect("seven runs");
             result_value_of(
                 &OutcomeDocument::from_call(&mut outcome, None)
@@ -10368,7 +10368,7 @@ mod tests {
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        ))
+        )).map(|execution| execution.outcome)
         .expect("seven runs");
         let completed = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -10393,7 +10393,7 @@ mod tests {
             &starved,
             &ObjectEnvironment::default(),
             &Cancel::new(),
-        ))
+        )).map(|execution| execution.outcome)
         .expect("seven runs");
         let incomplete = OutcomeDocument::from_call(&mut outcome, None)
             .expect("non-semantic call outcome serializes");
@@ -10896,7 +10896,7 @@ mod tests {
             },
             &ObjectEnvironment::default(),
             cancel,
-        ))
+        )).map(|execution| execution.outcome)
     }
 
     /// FR-286-AC-6: `from_run` over each arm of `spine::run`'s result.

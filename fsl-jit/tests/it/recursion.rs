@@ -235,14 +235,17 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
     let cancel = Cancel::new();
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
     let stopped = prepared
-        .call_metered(
-            &crate::common::name("recursive_total"),
-            &arguments,
-            &ObjectEnvironment::default(),
-            &mut meter,
-            &mut run,
-            &cancel,
-        )
+        .call_metered(fsl_eval::execution::PreparedCall {
+            entry: &crate::common::name("recursive_total"),
+            arguments: &arguments,
+            environment: &ObjectEnvironment::default(),
+            limits: &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            meter: &mut meter,
+            run: &mut run,
+            cancel: &cancel,
+        })
         .expect("a metered recursion stop is an evaluation");
     assert!(
         stopped.frame_depth > 0,

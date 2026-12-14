@@ -82,6 +82,7 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &Cancel::new(),
         ))
+        .map(|execution| execution.outcome)
     };
 
     let refusal = invoke(
@@ -180,6 +181,7 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
             &objects,
             &Cancel::new(),
         ))
+        .map(|execution| execution.outcome)
     };
     let argument = |parameter: &str, value| CallArgument {
         parameter: parameter.to_owned(),

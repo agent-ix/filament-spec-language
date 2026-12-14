@@ -900,6 +900,10 @@ accounting limits. In detail:
 
 AOT meets the same seven rules. The outcome carries no member naming the
 backend that ran, because parity makes the backend invisible in the result.
+This restriction concerns the FR-286 outcome document. The typed execution
+result identifies the actual backend beside its evaluation, and the outer
+command run report carries that metadata beside its outcome. Neither changes
+qualification identity or the byte equality required by FR-295-AC-4.
 
 **EB-5 Parity evidence.** Each non-interpreter backend runs the conformance
 corpus and generated programs against the interpreter, and any difference

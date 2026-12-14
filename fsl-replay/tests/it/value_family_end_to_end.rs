@@ -122,6 +122,7 @@ fn execute_p(text: &str, dependencies: &DependencyInput) -> Result<CallOutcome, 
         &Default::default(),
         &Cancel::new(),
     ))
+    .map(|execution| execution.outcome)
     .map_err(|refusal| refusal.to_string())
 }
 

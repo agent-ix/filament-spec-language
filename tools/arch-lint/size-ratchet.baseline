@@ -351,7 +351,6 @@ baseline	file	fsl-engine-zone/src/zone_check/search.rs	-	3585
 baseline	file	fsl-command/src/command.rs	-	7924
 baseline	file	fsl-command/src/command/analyze.rs	-	3950
 baseline	file	fsl-command/src/command/generate.rs	-	5781
-baseline	file	fsl-command/src/command/output.rs	-	3073
 baseline	file	fsl-cst/src/grammar.rs	-	3999
 baseline	file	fsl-cst/src/parser.rs	-	3522
 baseline	file	fsl-eval/src/simulation/model.rs	-	8388
