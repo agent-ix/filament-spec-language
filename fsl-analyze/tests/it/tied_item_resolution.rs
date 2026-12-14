@@ -765,15 +765,15 @@ fn an_operation_pre_item_reaches_negotiation_with_contract_checker() {
 const BOUNDED_COUNTERS: &str = "bound CountersBound on M::counters [2]\n";
 
 /// A `pre` or `post` clause over a bounded population reaches the negotiator
-/// with `[contract-checker]` over a package as over its source. The package
-/// route has no contract check yet (QSL-2934), so it then refuses the request
-/// whole and writes no verdict. FR-940-AC-37 asks for the source route's
-/// record; this holds the refusal until the package evaluator exists. An item
-/// naming `en-1` or an unknown backend, and an undecided tie, are still
-/// written as the source route writes them.
-#[trace("TC-2702", "FR-962-AC-1")]
+/// with `[contract-checker]` over a package as over its source, and the
+/// package route writes the item the source route writes (FR-940-AC-37): the
+/// same verdict, assurance, `settled_by`, basis, kind and extent
+/// classification, the same backends asked in the same order, and the same
+/// exit. An item naming `en-1` or an unknown backend, and an undecided tie,
+/// are written as the source route writes them.
+#[trace("TC-2702", "FR-962-AC-1", "FR-940-AC-37")]
 #[test]
-fn a_bounded_contract_check_item_over_a_package_is_refused_after_negotiation() {
+fn a_bounded_contract_check_item_over_a_package_equals_the_source_route_item() {
     let unit =
         crate::counter::unit_text(&format!("{}{BOUNDED_COUNTERS}", crate::counter::CONTRACT));
     let routes = |case: &str, item: Value| {
@@ -809,20 +809,33 @@ fn a_bounded_contract_check_item_over_a_package_is_refused_after_negotiation() {
                 source["items"][0]["request"]["extent"]["classification"], "bounded",
                 "{source}"
             );
-            let (refused, seen) = analyze_recording(&package, Vec::new());
-            assert_eq!(seen, vec![vec!["contract-checker".to_owned()]], "{refused}");
-            assert_eq!(seen, source_seen, "{refused}");
-            assert_eq!(refused["items"], json!([]), "{refused}");
-            let diagnostic = &refused["diagnostics"][0];
-            assert_eq!(diagnostic["code"], "unsupported_construct", "{refused}");
-            assert_eq!(diagnostic["cause"], "not-yet-implemented", "{refused}");
-            assert!(
-                diagnostic
-                    .to_string()
-                    .contains(&format!("`{name}` (claim occurrence 0)")),
-                "{refused}"
+            let (answered, seen) = analyze_recording(&package, Vec::new());
+            assert_eq!(
+                seen,
+                vec![vec!["contract-checker".to_owned()]],
+                "{answered}"
             );
-            assert_eq!(analyze(&package).exit, 21, "{refused}");
+            assert_eq!(seen, source_seen, "{answered}");
+            assert_eq!(answered["diagnostics"], source["diagnostics"], "{answered}");
+            let (left, right) = (&source["items"][0], &answered["items"][0]);
+            assert_eq!(answered["items"].as_array().map(Vec::len), Some(1));
+            assert_eq!(right["record"]["result"], left["record"]["result"]);
+            assert_eq!(
+                right["record"]["certification"],
+                left["record"]["certification"]
+            );
+            assert_eq!(right["record"]["settled_by"], left["record"]["settled_by"]);
+            assert_eq!(right["record"]["basis"], left["record"]["basis"]);
+            assert!(left.to_string().contains("operation-contract"), "{left}");
+            assert_eq!(right["request"]["kind"], left["request"]["kind"], "{right}");
+            assert_eq!(
+                right["request"]["extent"]["classification"],
+                left["request"]["extent"]["classification"],
+                "{right}"
+            );
+            assert_eq!(right, left, "{answered}");
+            let (source_run, package_run) = (analyze(&program), analyze(&package));
+            assert_eq!(package_run.exit, source_run.exit, "{answered}");
         }
     }
 
