@@ -54,6 +54,25 @@ impl<'a, V> IdMap<'a, V> {
     }
 }
 
+impl<V: Copy + Ord> IdMap<'_, V> {
+    /// Accumulate the minimum separately for each value-equal identity.
+    /// The last matching entry then holds the minimum used by `get`.
+    pub(in crate::emit) fn with_minimum_values(mut self) -> Self {
+        for positions in self.by_digest.values() {
+            for (offset, &at) in positions.iter().enumerate() {
+                let previous = positions[..offset]
+                    .iter()
+                    .rev()
+                    .find(|&&previous| self.entries[previous].0 == self.entries[at].0);
+                if let Some(&previous) = previous {
+                    self.entries[at].1 = self.entries[at].1.min(self.entries[previous].1);
+                }
+            }
+        }
+        self
+    }
+}
+
 /// The digest of `id`: its package, path and ordinal, with each nested operand
 /// id replaced by that id's digest. Digests in `known` or `memo` are reused and
 /// new nested ones are added to `memo`. Iterative, so a deep operand chain does
@@ -124,6 +143,33 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-322-AC-260")]
+    #[test]
+    fn minimum_accumulation_separates_interleaved_equal_ids_in_one_bucket() {
+        let ids = chain(4);
+        let apart = chain(4);
+        let again = chain(4);
+        let mut map: IdMap<'_, (&str, u64, u64)> = [
+            (&ids[4], ("a", 10, 11)),
+            (&ids[3], ("a", 0, 1)),
+            (&apart[4], ("a", 20, 21)),
+            (&again[4], ("a", 30, 31)),
+        ]
+        .into_iter()
+        .collect();
+        let a_digest = digest(&ids[4], &mut HashMap::new(), None);
+        // Force B into A's bucket without changing its real lookup bucket.
+        // The real reducer must distinguish A, B, A', A'' by exact equality.
+        map.by_digest.insert(a_digest, vec![0, 1, 2, 3]);
+        let map = map.with_minimum_values();
+        assert_eq!(map.get(&apart[4]), Some(&("a", 10, 11)));
+        assert_eq!(map.get(&ids[3]), Some(&("a", 0, 1)));
+        assert_eq!(map.entries[2].1, ("a", 10, 11));
+        assert_eq!(map.entries[3].1, ("a", 10, 11));
+        assert_eq!(map.entries[1].1, ("a", 0, 1));
+    }
 
     fn leaf(name: &str, ordinal: u64) -> CheckedNodeId {
         CheckedNodeId {

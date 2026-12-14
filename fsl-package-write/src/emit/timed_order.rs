@@ -18,8 +18,9 @@
 //! replay against FSpec's published `AO` and `CL` vectors.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
+use super::id_map::IdMap;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeTag, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedTerm,
     LiteralKind, TimedModelForm,
@@ -48,22 +49,24 @@ type Triple<'g> = (&'g str, u64, u64);
 
 /// The graph an order key is read from.
 struct Graph<'g> {
-    nodes: BTreeMap<&'g CheckedNodeId, &'g CheckedSemanticNodeV2>,
-    triples: BTreeMap<&'g CheckedNodeId, Triple<'g>>,
+    nodes: IdMap<'g, &'g CheckedSemanticNodeV2>,
+    triples: IdMap<'g, Triple<'g>>,
 }
 
 impl<'g> Graph<'g> {
     fn new(nodes: &'g [CheckedSemanticNodeV2], source_map: &'g [CheckedSourceMapEntry]) -> Self {
-        let mut triples: BTreeMap<&CheckedNodeId, Triple<'_>> = BTreeMap::new();
-        for entry in source_map {
-            for region in &entry.regions {
-                let triple = (region.source.identity.as_ref(), region.start, region.end);
-                triples
-                    .entry(&entry.node_id)
-                    .and_modify(|held| *held = (*held).min(triple))
-                    .or_insert(triple);
-            }
-        }
+        let triples = source_map
+            .iter()
+            .flat_map(|entry| {
+                entry.regions.iter().map(move |region| {
+                    (
+                        &entry.node_id,
+                        (region.source.identity.as_ref(), region.start, region.end),
+                    )
+                })
+            })
+            .collect::<IdMap<'_, Triple<'_>>>()
+            .with_minimum_values();
         Self {
             nodes: nodes.iter().map(|node| (&node.node_id, node)).collect(),
             triples,
@@ -725,6 +728,146 @@ mod tests {
     use crate::read::internal::test_support::reader_fixtures::FixtureSupportError;
     use ix_trace_rs::trace;
     use serde_json::Value;
+    use std::collections::BTreeMap;
+
+    fn nested_id(ordinal: u64, leaf: &str) -> CheckedNodeId {
+        use filament_contract_model::CheckedNodePathSegment as Segment;
+        let mut id = CheckedNodeId {
+            package: "p".into(),
+            path: vec![Segment::Name(leaf.into())],
+            ordinal: 0,
+        };
+        for _ in 0..4 {
+            id = CheckedNodeId {
+                package: "p".into(),
+                path: vec![Segment::Node(std::sync::Arc::new(id))],
+                ordinal: 0,
+            };
+        }
+        id.ordinal = ordinal;
+        id
+    }
+
+    fn source_entry(id: CheckedNodeId, regions: &[(&str, u64, u64)]) -> CheckedSourceMapEntry {
+        use filament_contract_model::{
+            CheckedOccurrenceRole, CheckedSourceRef, CheckedSourceRegion,
+        };
+        CheckedSourceMapEntry {
+            temporal_intervals: None,
+            node_id: id,
+            role: CheckedOccurrenceRole::Expression,
+            ordinal: 0,
+            regions: regions
+                .iter()
+                .map(|&(identity, start, end)| CheckedSourceRegion {
+                    source: CheckedSourceRef {
+                        authority: "a".into(),
+                        identity: identity.into(),
+                    },
+                    start,
+                    end,
+                })
+                .collect(),
+        }
+    }
+
+    #[trace("FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
+    #[test]
+    fn graph_indices_match_ordered_oracle_for_aliases_regions_and_missing_data() {
+        use filament_contract_model::CheckedNodePathSegment as Segment;
+        let a = nested_id(7, "a");
+        let b = nested_id(7, "b");
+        let empty = nested_id(7, "empty");
+        let ghost = nested_id(7, "ghost");
+        let absent = nested_id(7, "absent");
+        let ordinal_miss = nested_id(8, "a");
+        let operand_miss = nested_id(7, "other");
+        let indexed = CheckedNodeId {
+            package: "p".into(),
+            path: vec![
+                Segment::Index(3),
+                Segment::Operand(2),
+                Segment::Dependency {
+                    package: "q".into(),
+                    node: 7,
+                },
+            ],
+            ordinal: 4,
+        };
+        for reversed in [false, true] {
+            let mut nodes: Vec<_> = [
+                (a.clone(), "first"),
+                (b.clone(), "b"),
+                (empty.clone(), "empty"),
+                (indexed.clone(), "indexed"),
+                (nested_id(7, "a"), "last"),
+            ]
+            .into_iter()
+            .map(|(id, form)| {
+                let mut node = node_with(0, form, CheckedTerm::aggregate(vec![]));
+                node.node_id = id;
+                node
+            })
+            .collect();
+            let mut source_map = vec![
+                source_entry(a.clone(), &[("z", 0, 1), ("a", 5, 8)]),
+                source_entry(b.clone(), &[("a", 0, 1)]),
+                source_entry(nested_id(7, "a"), &[("a", 5, 9), ("ä", 0, 1)]),
+                source_entry(nested_id(7, "a"), &[("a", 6, 7)]),
+                source_entry(a.clone(), &[]),
+                source_entry(empty.clone(), &[]),
+                source_entry(ghost.clone(), &[("x", 2, 3)]),
+            ];
+            if reversed {
+                nodes.reverse();
+                source_map.reverse();
+            }
+            let old_nodes: BTreeMap<_, _> =
+                nodes.iter().map(|node| (&node.node_id, node)).collect();
+            let mut old_triples = BTreeMap::new();
+            for entry in &source_map {
+                for region in &entry.regions {
+                    let triple = (region.source.identity.as_ref(), region.start, region.end);
+                    old_triples
+                        .entry(&entry.node_id)
+                        .and_modify(|held: &mut Triple<'_>| *held = (*held).min(triple))
+                        .or_insert(triple);
+                }
+            }
+            let graph = Graph::new(&nodes, &source_map);
+            let apart = nested_id(7, "a");
+            for query in [
+                &apart,
+                &b,
+                &empty,
+                &ghost,
+                &absent,
+                &ordinal_miss,
+                &operand_miss,
+                &indexed,
+            ] {
+                assert_eq!(
+                    graph.node(query).map(|node| node.semantic_form.clone()),
+                    old_nodes
+                        .get(query)
+                        .map(|node| node.semantic_form.clone())
+                        .ok_or(OrderFault::Dangling)
+                );
+                assert_eq!(
+                    graph.triple(query),
+                    old_triples.get(query).copied().ok_or(OrderFault::Unlocated)
+                );
+            }
+            assert_eq!(
+                graph.node(&apart).unwrap().semantic_form.as_ref(),
+                if reversed { "first" } else { "last" }
+            );
+            assert_eq!(graph.triple(&apart), Ok(("a", 5, 8)));
+            assert_eq!(graph.triple(&b), Ok(("a", 0, 1)));
+            assert_eq!(graph.triple(&empty), Err(OrderFault::Unlocated));
+            assert!(matches!(graph.node(&ghost), Err(OrderFault::Dangling)));
+        }
+    }
 
     /// The FSpec checked-package V2 proposal directory, materialized from the
     /// published files; the view lives as long as the returned handle.
@@ -1031,7 +1174,10 @@ mod tests {
             let fixture = case["fixture"]
                 .as_str()
                 .unwrap_or("fixtures/positive-timed-clause-nodes.json");
-            let outcome = crate::read::internal::test_support::reader_fixtures::read_fixture_graph(fixture, case.get("patch"));
+            let outcome = crate::read::internal::test_support::reader_fixtures::read_fixture_graph(
+                fixture,
+                case.get("patch"),
+            );
             if case["schema"] == "invalid" && case.get("expected").is_none() {
                 let Err(FixtureSupportError::Admission { code, locus }) = outcome else {
                     panic!("{id}: expected a typed refusal");
