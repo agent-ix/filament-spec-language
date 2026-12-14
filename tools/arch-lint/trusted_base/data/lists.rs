@@ -325,6 +325,14 @@ pub(super) const SUBJECT_ROUTES: &[&str] = &[
 
 pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     (
+        "fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_claim_bound",
+        &["R-13"],
+    ),
+    (
+        "fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_counterpart_of",
+        &["R-13"],
+    ),
+    (
         "fsl_replay_certificate_check::probability_certificate::subject::ProbabilityCheckSubject::on_each_outcome",
         &["R-14", "R-21"],
     ),
@@ -583,6 +591,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    (
+        "fsl_replay_certificate_check::certificate::task_product::replay::TaskProductTraceReplayRefusal::code",
+        "C-4",
+    ),
     (
         "fsl_replay_certificate_check::probability_certificate::witness::ProbabilitySubsystemCertificate::from_canonical_bytes",
         "C-2",

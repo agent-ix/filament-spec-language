@@ -76,7 +76,12 @@ pub(super) fn deep_world(
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(&context, text, limits_for(levels, text))
+        fsl_forms::parse_clause_form(
+            &context,
+            text,
+            limits_for(levels, text),
+            &filament_exact::Cancel::new(),
+        )
     })
     .expect("the kept operation clauses parse");
     let checking = CheckingLimits::default()

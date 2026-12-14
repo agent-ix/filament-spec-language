@@ -251,7 +251,9 @@ impl ProofBasisSettlement for ProofBasis {
         let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
             return None;
         };
-        if !claim.is_claim_bound() || !counterpart.is_counterpart_of(claim) {
+        if !fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_claim_bound(claim)
+            || !fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_counterpart_of(counterpart, claim)
+        {
             return None;
         }
         let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
@@ -293,7 +295,9 @@ impl ProofBasisSettlement for ProofBasis {
         let Accepted(claim) = claim else {
             return None;
         };
-        if !claim.is_claim_bound() || claim.bound()? != SubsystemBoundKind::Lower {
+        if !fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_claim_bound(claim)
+            || claim.bound()? != SubsystemBoundKind::Lower
+        {
             return None;
         }
         if let ExactBound::Finite(upper) = &upper {

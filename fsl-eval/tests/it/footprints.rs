@@ -237,10 +237,11 @@ fn subject(document: Vec<u8>, clauses: &[&str]) -> Subject {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
+        fsl_forms::parse_clause_form(
             &qsl3309_parser_context,
             text,
             fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     })
     .expect("the kept operation clauses parse");

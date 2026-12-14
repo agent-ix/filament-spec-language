@@ -91,14 +91,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     shared(
         "S-8",
-        "fsl_eval::simulation::model::task_product::TaskProductSystem",
-    ),
-    shared(
-        "S-8",
-        "fsl_eval::simulation::model::task_product::TaskProductSystem::new",
-    ),
-    shared(
-        "S-8",
         "fsl_eval::simulation::model::task_product::TaskProductTraceStep",
     ),
     shared(

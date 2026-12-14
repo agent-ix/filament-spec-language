@@ -752,7 +752,8 @@ pub(crate) fn no_std_kernel_loss_vector() -> Result<Evaluation, CallFailure> {
         &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
         &mut run,
         &cancel,
-    )?;
+    )
+    .map(|executed| executed.evaluation)?;
     let mut reference_run = SuppliedRun::new(SuppliedLimits::default(), Cancel::new())
         .expect("reference supplied run initializes");
     let expected = package
@@ -847,6 +848,7 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         &mut run(),
         &cancel,
     )
+    .map(|executed| executed.evaluation)
     .expect("the interpreter executes");
     assert_eq!(format!("{executed:?}"), format!("{reference:?}"));
     let refused = fsl_eval::execution::execute(
@@ -857,7 +859,8 @@ fn a_prepared_entry_matches_the_synchronous_reference_and_an_unsupported_one_sto
         &mut Meter::new(UNLIMITED).with_cancel(cancel.clone()),
         &mut run(),
         &cancel,
-    );
+    )
+    .map(|executed| executed.evaluation);
     assert_eq!(
         refused.expect_err("an unsupplied backend is not run"),
         CallFailure::Unsupported(UnsupportedEntry {
@@ -1276,7 +1279,8 @@ fn a_pre_cancelled_handle_stops_count_call_and_execute_before_the_first_charge()
         &mut meter,
         &mut run,
         &cancel,
-    );
+    )
+    .map(|executed| executed.evaluation);
     assert_eq!(
         executed.expect_err("a cancelled execute has no value"),
         CallFailure::Cancelled(CancelCause::Requested)

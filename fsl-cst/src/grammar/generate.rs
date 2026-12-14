@@ -78,16 +78,64 @@ fn targeted_cost(rule: &Rule, normal: &[usize], targeted: &[usize]) -> usize {
     }
 }
 
+/// Production nesting past which input bytes no longer steer a derivation:
+/// deeper productions take their least-cost derivation.
+pub const MAX_STEERED_DEPTH: usize = 64;
+
+/// Rendered tokens past which input bytes no longer steer a derivation, so
+/// steered repetitions cannot multiply the source past a fixed size.
+const MAX_STEERED_TOKENS: usize = 4096;
+
+/// Extra copies a steered repetition may add past its minimum.
+const MAX_EXTRA_COPIES: usize = 3;
+
+/// The input bytes that steer a derivation's choices, and the production
+/// nesting reached. Without a byte, every choice is the least-cost one.
+struct Steer<'d> {
+    bytes: &'d [u8],
+    next: usize,
+    depth: usize,
+}
+
+impl<'d> Steer<'d> {
+    fn new(bytes: &'d [u8]) -> Self {
+        Self {
+            bytes,
+            next: 0,
+            depth: 0,
+        }
+    }
+
+    /// The next steering byte, or `None` once the bytes run out, the
+    /// derivation is past [`MAX_STEERED_DEPTH`] or `rendered` tokens reach
+    /// [`MAX_STEERED_TOKENS`].
+    fn take(&mut self, rendered: usize) -> Option<u8> {
+        if self.depth > MAX_STEERED_DEPTH || rendered >= MAX_STEERED_TOKENS {
+            return None;
+        }
+        let byte = *self.bytes.get(self.next)?;
+        self.next += 1;
+        Some(byte)
+    }
+}
+
 struct Builder<'a> {
     grammar: &'a Grammar,
     normal: &'a [usize],
-    targeted: Vec<usize>,
+    targeted: &'a [usize],
     target: Production,
     replacement: Option<(Production, Box<Builder<'a>>)>,
 }
 
 impl Builder<'_> {
-    fn render(&self, rule: &Rule, seek: bool, timed: bool, tokens: &mut Vec<String>) {
+    fn render(
+        &self,
+        rule: &Rule,
+        seek: bool,
+        timed: bool,
+        steer: &mut Steer<'_>,
+        tokens: &mut Vec<String>,
+    ) {
         match rule {
             Rule::Terminal(terminal) => {
                 let token = match terminal {
@@ -113,18 +161,28 @@ impl Builder<'_> {
             }
             Rule::Production(production) => {
                 let start = tokens.len();
-                if let Some((context, replacement)) = &self.replacement {
-                    if production == context {
-                        replacement.render(&replacement.grammar[production], true, timed, tokens);
+                steer.depth += 1;
+                match &self.replacement {
+                    Some((context, replacement)) if production == context => {
+                        replacement.render(
+                            &replacement.grammar[production],
+                            true,
+                            timed,
+                            steer,
+                            tokens,
+                        );
+                        steer.depth -= 1;
                         return;
                     }
+                    _ => self.render(
+                        &self.grammar[production],
+                        seek && *production != self.target,
+                        timed || *production == Production::TimedInterval,
+                        steer,
+                        tokens,
+                    ),
                 }
-                self.render(
-                    &self.grammar[production],
-                    seek && *production != self.target,
-                    timed || *production == Production::TimedInterval,
-                    tokens,
-                );
+                steer.depth -= 1;
                 if matches!(
                     production,
                     Production::Hex32
@@ -148,7 +206,7 @@ impl Builder<'_> {
                                     .enumerate()
                                     .map(|(other, rule)| {
                                         if *index == other {
-                                            targeted_cost(rule, self.normal, &self.targeted)
+                                            targeted_cost(rule, self.normal, self.targeted)
                                         } else {
                                             cost(rule, self.normal)
                                         }
@@ -159,7 +217,7 @@ impl Builder<'_> {
                     })
                     .flatten();
                 for (index, rule) in rules.iter().enumerate() {
-                    self.render(rule, selected == Some(index), timed, tokens);
+                    self.render(rule, selected == Some(index), timed, steer, tokens);
                 }
             }
             Rule::Choice(rules) => {
@@ -170,28 +228,50 @@ impl Builder<'_> {
                         .iter()
                         .find(|rule| matches!(rule, Rule::Production(Production::QuantityLiteral)))
                     {
-                        self.render(rule, seek, timed, tokens);
+                        self.render(rule, seek, timed, steer, tokens);
                         return;
                     }
                 }
-                if let Some(rule) = rules.iter().min_by_key(|rule| {
+                let price = |rule: &Rule| {
                     if seek {
-                        targeted_cost(rule, self.normal, &self.targeted)
+                        targeted_cost(rule, self.normal, self.targeted)
                     } else {
                         cost(rule, self.normal)
                     }
-                }) {
-                    self.render(rule, seek, timed, tokens);
+                };
+                // A steering byte picks among the alternatives that still
+                // derive a finite unit (and, when seeking, reach the target).
+                let finite: Vec<&Rule> =
+                    rules.iter().filter(|rule| price(rule) < INFINITE).collect();
+                let steered = (finite.len() > 1)
+                    .then(|| steer.take(tokens.len()))
+                    .flatten()
+                    .map(|byte| finite[usize::from(byte) % finite.len()]);
+                if let Some(rule) = steered.or_else(|| rules.iter().min_by_key(|rule| price(rule)))
+                {
+                    self.render(rule, seek, timed, steer, tokens);
                 }
             }
             Rule::Optional(rule) => {
                 if seek {
-                    self.render(rule, true, timed, tokens);
+                    self.render(rule, true, timed, steer, tokens);
+                } else if cost(rule, self.normal) < INFINITE
+                    && steer.take(tokens.len()).is_some_and(|byte| byte & 1 == 1)
+                {
+                    self.render(rule, false, timed, steer, tokens);
                 }
             }
             Rule::Repeat { rule, minimum, .. } => {
                 for index in 0..(*minimum).max(usize::from(seek)) {
-                    self.render(rule, seek && index == 0, timed, tokens);
+                    self.render(rule, seek && index == 0, timed, steer, tokens);
+                }
+                if cost(rule, self.normal) < INFINITE {
+                    for _ in 0..MAX_EXTRA_COPIES {
+                        if !steer.take(tokens.len()).is_some_and(|byte| byte & 1 == 1) {
+                            break;
+                        }
+                        self.render(rule, false, timed, steer, tokens);
+                    }
                 }
             }
         }
@@ -273,34 +353,58 @@ fn target_costs(
     targeted
 }
 
-/// Derive one bounded complete-unit context per grammar-table production.
-///
-/// The finite least-cost calculation bounds recursion without filtering parser
-/// results. The caller must check admission and actual CST coverage: ambiguous
-/// grammar alternatives can derive identical source, so a derivation alone is
-/// deliberately not reported as parser coverage.
-pub fn covering_derivations() -> Vec<Derivation> {
-    let grammar = complete_v1();
-    let mut normal = vec![INFINITE; Production::all().len()];
-    for _ in 0..grammar.len() {
-        let previous = normal.clone();
-        for (production, rule) in &grammar {
-            normal[*production as usize] = cost(rule, &previous).saturating_add(1).min(INFINITE);
+/// The grammar table with its least-cost and per-target costs, computed once.
+struct Table {
+    grammar: Grammar,
+    normal: Vec<usize>,
+    contexts: Contexts,
+    /// Every production a complete unit can contain, in grammar-table
+    /// order, with its targeted costs.
+    targets: Vec<(Production, Vec<usize>)>,
+}
+
+impl Table {
+    fn get() -> &'static Self {
+        static TABLE: std::sync::OnceLock<Table> = std::sync::OnceLock::new();
+        TABLE.get_or_init(Self::new)
+    }
+
+    fn new() -> Self {
+        let grammar = complete_v1();
+        let mut normal = vec![INFINITE; Production::all().len()];
+        for _ in 0..grammar.len() {
+            let previous = normal.clone();
+            for (production, rule) in &grammar {
+                normal[*production as usize] =
+                    cost(rule, &previous).saturating_add(1).min(INFINITE);
+            }
+            if normal == previous {
+                break;
+            }
         }
-        if normal == previous {
-            break;
+        let contexts = contexts(&grammar, &normal);
+        let targets = grammar
+            .keys()
+            .copied()
+            .map(|target| (target, target_costs(&contexts, &normal, target)))
+            .filter(|(_, targeted)| targeted[Production::CompleteUnit as usize] < INFINITE)
+            .collect();
+        Self {
+            grammar,
+            normal,
+            contexts,
+            targets,
         }
     }
-    let contexts = contexts(&grammar, &normal);
-    let mut output = Vec::new();
-    for target in grammar.keys().copied() {
-        let targeted = target_costs(&contexts, &normal, target);
-        if targeted[Production::CompleteUnit as usize] >= INFINITE {
-            continue;
-        }
+
+    /// The complete unit for target `index` of [`Self::targets`], its
+    /// choices steered by `steer`.
+    fn derive(&self, index: usize, steer: &mut Steer<'_>) -> Derivation {
+        let (target, targeted) = &self.targets[index];
+        let target = *target;
         let builder = Builder {
-            grammar: &grammar,
-            normal: &normal,
+            grammar: &self.grammar,
+            normal: &self.normal,
             targeted,
             target,
             replacement: None,
@@ -308,11 +412,13 @@ pub fn covering_derivations() -> Vec<Derivation> {
         // `a.step.op` is also an ordinary member path. In a `holds`
         // condition that earlier grammar branch wins; MatchBlock is the
         // grammar's unambiguous hyper-expression context.
+        let step_context;
         let builder = if target == Production::StepLabel {
+            step_context = target_costs(&self.contexts, &self.normal, Production::MatchBlock);
             Builder {
-                grammar: &grammar,
-                normal: &normal,
-                targeted: target_costs(&contexts, &normal, Production::MatchBlock),
+                grammar: &self.grammar,
+                normal: &self.normal,
+                targeted: &step_context,
                 target: Production::MatchBlock,
                 replacement: Some((Production::MatchBlock, Box::new(builder))),
             }
@@ -324,12 +430,101 @@ pub fn covering_derivations() -> Vec<Derivation> {
             &Rule::Production(Production::CompleteUnit),
             true,
             false,
+            steer,
             &mut tokens,
         );
-        output.push(Derivation {
+        Derivation {
             target,
             source: tokens.join(" "),
-        });
+        }
     }
-    output
+}
+
+/// Derive one bounded complete-unit context per grammar-table production.
+///
+/// The finite least-cost calculation bounds recursion without filtering parser
+/// results. The caller must check admission and actual CST coverage: ambiguous
+/// grammar alternatives can derive identical source, so a derivation alone is
+/// deliberately not reported as parser coverage.
+pub fn covering_derivations() -> Vec<Derivation> {
+    let table = Table::get();
+    (0..table.targets.len())
+        .map(|index| table.derive(index, &mut Steer::new(&[])))
+        .collect()
+}
+
+/// The productions [`steered_derivation`] can target, in the order its
+/// selector bytes index them: every production a complete unit can contain.
+pub fn steered_targets() -> Vec<Production> {
+    Table::get()
+        .targets
+        .iter()
+        .map(|(target, _)| *target)
+        .collect()
+}
+
+/// Derive one complete unit from the real grammar table, steered by `data`.
+///
+/// The first byte (two bytes, little-endian, when there are more than 256
+/// targets) selects the target production from [`steered_targets`]; the
+/// derivation seeks it on its least-cost path. Each later byte steers one
+/// decision on the way: which alternative of a choice, whether an optional
+/// part is present, and whether a repetition adds another copy (at most
+/// `MAX_EXTRA_COPIES` past its minimum). A choice steered while seeking
+/// picks only among alternatives that still reach the target.
+///
+/// Once the bytes run out, the production nesting passes
+/// [`MAX_STEERED_DEPTH`], or the unit reaches `MAX_STEERED_TOKENS` tokens,
+/// every remaining decision takes its least-cost derivation, so every input
+/// yields a finite, bounded unit. With no steering bytes the unit is the target's
+/// [`covering_derivations`] entry.
+pub fn steered_derivation(data: &[u8]) -> Derivation {
+    let table = Table::get();
+    let count = table.targets.len();
+    let width = if count > 256 { 2 } else { 1 };
+    let mut selector = [0u8; 2];
+    for (slot, byte) in selector.iter_mut().zip(data.iter().take(width)) {
+        *slot = *byte;
+    }
+    let index = usize::from(u16::from_le_bytes(selector)) % count;
+    let rest = data.get(width..).unwrap_or(&[]);
+    table.derive(index, &mut Steer::new(rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{covering_derivations, Steer, Table, MAX_STEERED_DEPTH};
+    use ix_trace_rs::trace;
+
+    /// QSL-2114: past [`MAX_STEERED_DEPTH`] steering stops while bytes
+    /// remain. A derivation that starts at the cap takes no byte and is the
+    /// target's least-cost unit, though the same bytes steer it from the
+    /// root.
+    #[trace("TC-903")]
+    #[test]
+    fn steering_stops_past_the_depth_cap_while_bytes_remain() {
+        let bytes = [0xFF; 64];
+        let mut steer = Steer::new(&bytes);
+        steer.depth = MAX_STEERED_DEPTH;
+        assert_eq!(steer.take(0), Some(0xFF));
+        steer.depth = MAX_STEERED_DEPTH + 1;
+        assert_eq!(steer.take(0), None);
+        assert_eq!(steer.next, 1);
+
+        let table = Table::get();
+        let unsteered = covering_derivations();
+        for (index, least_cost) in unsteered.iter().enumerate() {
+            // The unit's own production is then at depth `MAX_STEERED_DEPTH + 1`.
+            let mut capped = Steer::new(&bytes);
+            capped.depth = MAX_STEERED_DEPTH;
+            let derivation = table.derive(index, &mut capped);
+            assert_eq!(capped.next, 0, "{:?}", least_cost.target);
+            assert_eq!(derivation.source, least_cost.source);
+
+            let mut root = Steer::new(&bytes);
+            let steered = table.derive(index, &mut root);
+            assert!(root.next > 0, "{:?}", least_cost.target);
+            assert_ne!(steered.source, least_cost.source, "{:?}", least_cost.target);
+        }
+    }
 }

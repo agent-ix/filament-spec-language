@@ -36,6 +36,7 @@ fn call(
         &ObjectEnvironment::default(),
         &Cancel::new(),
     ))
+    .map(|execution| execution.outcome)
 }
 
 fn integer(parameter: &str, value: i64) -> CallArgument {

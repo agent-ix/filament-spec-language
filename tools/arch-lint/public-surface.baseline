@@ -1073,6 +1073,9 @@ baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::SourceObservationInvalid
 baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::SourceObservationRequired
 baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::StateGraphAdmission
 baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::TaskProofRetention
+# QSL-4591, coordinator ruling 15686a5c: native task readmission refusals.
+baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::TaskReplay
+baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::TaskCounterexampleWire
 baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::ZoneSourceKey
 baseline	fsl-analyze	variant	analyze::AnalyzeRefusal::ZoneValueRetention
 baseline	fsl-analyze	variant	analyze::Counterexample::Contract
@@ -6718,7 +6721,6 @@ baseline	fsl-eval	variant	execution::CoverageValueType::Timestamp
 baseline	fsl-eval	variant	execution::CoverageValueType::Union
 baseline	fsl-eval	variant	execution::EntrySelection::Expression
 baseline	fsl-eval	variant	execution::EntrySelection::Named
-baseline	fsl-eval	variant	execution::ExecuteSelection::Clause
 baseline	fsl-eval	variant	execution::ExecuteSelection::Expression
 baseline	fsl-eval	variant	execution::NamedEntryKind::Clause
 baseline	fsl-eval	variant	execution::NamedEntryKind::Function
@@ -8939,7 +8941,6 @@ baseline	fsl-foundation	variant	selection::ProfileCatalogError::DuplicateProfile
 baseline	fsl-foundation	variant	selection::ProfileCatalogError::ResourceLimit
 baseline	fsl-foundation	variant	setting::CountKind::HighWater
 baseline	fsl-foundation	variant	source::provenance::InvalidProvenance::DuplicateOccurrence
-baseline	fsl-foundation	variant	source::provenance::InvalidProvenance::EmptyAuthority
 baseline	fsl-foundation	variant	source::provenance::InvalidProvenance::EmptyIdentity
 baseline	fsl-foundation	variant	source::provenance::InvalidProvenance::NoRegion
 baseline	fsl-foundation	variant	source::provenance::InvalidProvenance::ReversedRegion
@@ -12150,7 +12151,6 @@ baseline	fsl-replay	reexport	TaskProductShapeReason
 baseline	fsl-replay	reexport	TaskProductShapeRefusal
 baseline	fsl-replay	reexport	TaskQueueBound
 baseline	fsl-replay	reexport	TaskReplayResourceRefusal
-baseline	fsl-replay	reexport	TaskReplayResources
 baseline	fsl-replay	reexport	TaskSchedulerControl
 baseline	fsl-replay	reexport	TaskSet
 baseline	fsl-replay	reexport	TaskSubtraction
@@ -12335,7 +12335,6 @@ baseline	fsl-replay	reexport	spine::FiniteWindowPremises
 baseline	fsl-replay	reexport	spine::FiniteWindowReport
 baseline	fsl-replay	reexport	spine::FiniteWindowSupport
 baseline	fsl-replay	reexport	spine::LateEntry
-baseline	fsl-replay	reexport	spine::ProgramBatchCallOutcome
 baseline	fsl-replay	reexport	spine::ProgramBatchOutcome
 baseline	fsl-replay	reexport	spine::ProtocolReplayRefusal
 baseline	fsl-replay	reexport	spine::RenderedClauseAtom
@@ -19411,12 +19410,7 @@ baseline	fsl-semantics-model	field	model::domain_package::PackageUnitRecord::nam
 baseline	fsl-semantics-model	field	model::domain_package::PackageUnitRecord::offset
 baseline	fsl-semantics-model	field	model::domain_package::PackageUnitRecord::scale
 baseline	fsl-semantics-model	field	model::domain_package::PackageUnitRecord::target
-baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::artifact
 baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::expression
-baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::kind
-baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::operation
-baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::position
-baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::span
 baseline	fsl-semantics-model	field	model::domain_package::ParsedTypeInvariant::clause
 baseline	fsl-semantics-model	field	model::domain_package::ParsedTypeInvariant::expression
 baseline	fsl-semantics-model	field	model::domain_package::ParsedTypeInvariant::owner
@@ -19842,7 +19836,6 @@ baseline	fsl-semantics-model	method	model::refusal::IntakeLimit::as_str
 baseline	fsl-semantics-model	method	model::refusal::IntakeLimit::setting
 baseline	fsl-semantics-model	method	model::refusal::MemberPath::child
 baseline	fsl-semantics-model	method	model::refusal::MemberPath::index
-baseline	fsl-semantics-model	method	model::refusal::MemberPath::new
 baseline	fsl-semantics-model	method	model::refusal::MemberPath::operation_contract
 baseline	fsl-semantics-model	method	model::refusal::MemberPath::root
 baseline	fsl-semantics-model	method	model::refusal::MemberPath::segments
@@ -20178,7 +20171,6 @@ baseline	fsl-semantics-model	variant	model::refusal::IntakeLimit::SequenceMaximu
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Constructs
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Dimension
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Field
-baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Operation
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Package
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::PopulationDefinition
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Relationship

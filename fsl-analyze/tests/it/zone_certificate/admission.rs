@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Independent scope and recurrent-progress obligations.
+
+use super::*;
+use fsl_eval::simulation::model::{TimedVacuity, DEFAULT_MAX_CLOCKS};
+use fsl_replay::{CertifiedItem, DivergenceWitness, ZoneCertificateRequest};
+
+fn bounded_ping(guard_expires: bool) -> World {
+    let invariant = if guard_expires {
+        ""
+    } else {
+        "time invariant Bounded when { true } { self.x <= 1 ms }\n"
+    };
+    let guard = if guard_expires {
+        "self.x < 1 ms and self.y > 0 ms"
+    } else {
+        "self.y > 0 ms"
+    };
+    quiet(&["x", "y"], &[("ping", &["y"]), ("go", &["phase"]), ("tock", &["phase", "x", "y"])], "", DENSE, &format!(
+        "pre Ping using v on M::Call::ping {{ self.phase = 0 and {guard} }}\n\
+         post Pinged using v on M::Call::ping {{ self.y = 0 ms }}\n\
+         pre Go using v on M::Call::go {{ self.phase = 0 }}\n\
+         post Gone using v on M::Call::go {{ self.phase = 1 }}\n\
+         pre Tock using v on M::Call::tock {{ self.phase = 1 and self.x >= 1 ms }}\n\
+         post Tocked using v on M::Call::tock {{ self.phase = 0 and self.x = 0 ms and self.y = 0 ms }}\n{invariant}"
+    ))
+}
+
+fn ping_witness(certificate: &Certificate) -> (DivergenceWitness, usize) {
+    let ping = certificate
+        .edges
+        .iter()
+        .position(|edge| {
+            edge.from == edge.to
+                && edge
+                    .transition
+                    .as_ref()
+                    .is_some_and(|step| step.operation().contains("Call/ping\""))
+        })
+        .expect("a ping self-loop");
+    let start = certificate.initials[0];
+    let goal = certificate.edges[ping].from;
+    let mut paths = std::collections::BTreeMap::from([(start, Vec::new())]);
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(node) = queue.pop_front() {
+        for (index, edge) in certificate.edges.iter().enumerate() {
+            if edge.from == node && !paths.contains_key(&edge.to) {
+                let mut path = paths[&node].clone();
+                path.push(index);
+                paths.insert(edge.to, path);
+                queue.push_back(edge.to);
+            }
+        }
+    }
+    (
+        DivergenceWitness {
+            start,
+            path: paths.remove(&goal).expect("reachable ping"),
+            target: DivergentTarget::Cycle(vec![ping]),
+        },
+        goal,
+    )
+}
+
+#[trace("FR-245-AC-2", "FR-245-AC-7")]
+#[test]
+fn a_bounded_total_time_cycle_is_not_an_admitted_divergent_witness() {
+    for expires in [false, true] {
+        let world = bounded_ping(expires);
+        let mut certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
+        assert_verdict(
+            &verdict(&world, &certificate),
+            &ZoneCertificateVerdict::Accepted,
+        );
+        let (witness, endpoint) = ping_witness(&certificate);
+        certificate.admitted = Some(witness);
+        assert_verdict(
+            &verdict(&world, &certificate),
+            &rejected(
+                CertificateRule::WitnessFails,
+                CertificateLocus::ZoneNode {
+                    node: endpoint as u64,
+                },
+            ),
+        );
+    }
+}
+
+#[trace("FR-245-AC-2", "FSpec-FR-418-AC-5")]
+#[test]
+fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
+    let world = bounded_ping(false);
+    let mut certificate = proved(crate::zone_search::time_lock_item(&world));
+    let check = |certificate: &Certificate| {
+        let native = fsl_replay::read_stored_certificate(certificate).expect("native zones");
+        fsl_replay::check_zone_certificate(
+            ZoneCertificateRequest {
+                subject: fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap(),
+                package_provision: Ok(None),
+                model: "M",
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: CertifiedItem::TimeLockFreedom,
+            },
+            &native.obligation,
+            &native,
+            CertificateCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("a valid subject")
+    };
+    assert_verdict(&check(&certificate), &ZoneCertificateVerdict::Accepted);
+    let (mut witness, endpoint) = ping_witness(&certificate);
+    let reporting = certificate
+        .nodes
+        .iter()
+        .enumerate()
+        .find_map(|(node, _)| (node != endpoint).then_some(node))
+        .expect("another reporting node");
+    let mut paths = std::collections::BTreeMap::from([(reporting, Vec::new())]);
+    let mut queue = std::collections::VecDeque::from([reporting]);
+    while let Some(node) = queue.pop_front() {
+        for (index, edge) in certificate.edges.iter().enumerate() {
+            if edge.from == node && !paths.contains_key(&edge.to) {
+                let mut path = paths[&node].clone();
+                path.push(index);
+                paths.insert(edge.to, path);
+                queue.push_back(edge.to);
+            }
+        }
+    }
+    witness.start = reporting;
+    witness.path = paths
+        .remove(&endpoint)
+        .expect("reporting node reaches ping");
+    assert_ne!(
+        reporting, endpoint,
+        "the failure is at the reporting node, not the path endpoint"
+    );
+    certificate.divergence.as_mut().expect("node witnesses")[reporting] = witness;
+    assert_verdict(
+        &check(&certificate),
+        &rejected(
+            CertificateRule::WitnessFails,
+            CertificateLocus::ZoneNode {
+                node: reporting as u64,
+            },
+        ),
+    );
+}
+
+#[trace("FR-245-AC-2")]
+#[test]
+fn several_short_whole_laps_can_accumulate_recurrent_progress() {
+    let world = quiet(
+        &["x"],
+        &[("ping", &["x"])],
+        "",
+        DENSE,
+        "pre Ping using v on M::Call::ping { self.x > 0 ms }\n\
+         post Pinged using v on M::Call::ping { self.x = 0 ms }\n\
+         time invariant Short when { true } { self.x < 1 ms }\n",
+    );
+    let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
+    assert_verdict(
+        &verdict(&world, &certificate),
+        &ZoneCertificateVerdict::Accepted,
+    );
+}
+
+fn graph_world() -> World {
+    quiet(
+        &[],
+        &[],
+        "",
+        DENSE,
+        "possible P using v { true }\n\
+         always possible A using v { true }\n\
+         unique path U using v from (true) to (true);\n\
+         possible PO using v over (c: M::Call) { c.phase = 0 }\n\
+         always possible AO using v over (c: M::Call) { c.phase = 0 }\n\
+         unique path UO using v over (c: M::Call) from (true) to (c.phase = 0);\n",
+    )
+}
+
+#[trace("FR-125-AC-4", "FR-125-AC-13", "FR-125-AC-23", "FR-245-AC-18")]
+#[test]
+fn possible_with_no_admitted_initial_point_is_not_certified() {
+    let world = graph_world();
+    let honest = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
+    for graph_claim in world.package.checked().state_graph_claims() {
+        let mut certificate = honest.clone();
+        certificate.obligation.kind =
+            ObligationKind::StateGraphAuthored(graph_claim.occurrence().unwrap().clone());
+        certificate.admitted = None;
+        certificate.state_graph = matches!(
+            graph_claim.form().view(),
+            filament_checked::model::state_graph::StateGraphFormView::AlwaysPossible { .. }
+        )
+        .then(|| fsl_replay::StateGraphPart {
+            form: fsl_replay::StateGraphCertificateForm::AlwaysPossible,
+            ef_nodes: (0..certificate.nodes.len()).collect(),
+        });
+        let reference = world.reference("c");
+        let native = fsl_replay::read_stored_certificate(&certificate).expect("native zones");
+        let checked = |empty: bool, bounded: bool| {
+            let mut simulation = world.request();
+            if empty {
+                simulation.initial.clear();
+            }
+            if !bounded {
+                simulation.universes.clear();
+            }
+            fsl_replay::check_state_graph_certificate(
+                ZoneCertificateRequest {
+                    subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
+                    package_provision: Ok(None),
+                    model: "M",
+                    max_clocks: DEFAULT_MAX_CLOCKS,
+                    item: CertifiedItem::StateGraph {
+                        claim: graph_claim,
+                        over: graph_claim.over().map(|_| &reference),
+                    },
+                },
+                &native.obligation,
+                &native,
+                CertificateCheckLimits::default(),
+                &Cancel::new(),
+            )
+        };
+        let valid = checked(false, true).expect("the honest subject");
+        assert!(
+            matches!(valid.0, ZoneCertificateVerdict::Accepted),
+            "{}: {valid:?}",
+            graph_claim.name()
+        );
+        let empty = checked(true, true);
+        assert!(
+            matches!(
+                empty,
+                Err(ZoneCertificateRefusal::Vacuous(
+                    TimedVacuity::NoInitialState
+                ))
+            ),
+            "{}: {empty:?}",
+            graph_claim.name()
+        );
+        if graph_claim.over().is_some() {
+            let unbounded = checked(true, false);
+            assert!(
+                matches!(unbounded, Err(ZoneCertificateRefusal::TimedSubject(ref refusal))
+                    if matches!(refusal.as_ref(), fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(
+                        fsl_eval::simulation::NotSimulated::RequiresBound(_)))),
+                "RequiresBound precedes empty scope: {unbounded:?}"
+            );
+        }
+    }
+}
+
+#[trace("FR-125-AC-13", "FR-125-AC-23", "FR-245-AC-18")]
+#[test]
+fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
+    use fsl_semantics::model::domain_package::DomainPackageRecord;
+    use serde_json::json;
+    let mut world = crate::timed_world::world(
+        &document(&[], &[]),
+        INFINITE,
+        &format!(
+            "{DENSE}object Base {{ population bases; }}\n\
+         object Derived extends Base {{ }}\n\
+         possible PO using v over (c: Base) {{ true }}\n"
+        ),
+    );
+    let bases = world
+        .package
+        .checker_record()
+        .source_packages()
+        .iter()
+        .flat_map(|source| &source.records)
+        .find_map(|record| match record {
+            DomainPackageRecord::Population(population) => Some(population.key.clone()),
+            _ => None,
+        })
+        .expect("the unit owns bases");
+    let original_snapshot: serde_json::Value =
+        serde_json::from_slice(world.documents.snapshots.values().next().unwrap()).unwrap();
+    world.initial.clear();
+    world.documents.snapshots.clear();
+    for (index, kind) in ["Base", "Derived"].into_iter().enumerate() {
+        let mut snapshot = original_snapshot.clone();
+        snapshot["identity"]["identity"] = json!(format!("state-{index}"));
+        snapshot["populations"].as_array_mut().unwrap().push(json!({
+            "population": "bases", "complete": true,
+            "objects": [{"key": "c", "type": kind, "fields": {}}]
+        }));
+        let bytes = serde_json::to_vec(&snapshot).unwrap();
+        let reference = fsl_semantics::model::observation::document_reference(&bytes).unwrap();
+        world.initial.push(reference.clone());
+        world.documents.snapshots.insert(reference, bytes);
+    }
+    let original = graph_world();
+    let mut certificate = fsl_replay::read_stored_certificate(&proved(claim(
+        &original,
+        ZoneCheckLimits::default(),
+        &Cancel::new(),
+    )))
+    .unwrap();
+    let graph_claim = &world.package.checked().state_graph_claims()[0];
+    certificate.obligation.kind =
+        ObligationKind::StateGraphAuthored(graph_claim.occurrence().unwrap().clone());
+    certificate.admitted = None;
+    let over = original.reference("c");
+    for (bounded, empty) in [(true, false), (false, false), (true, true), (false, true)] {
+        let mut simulation = world.request();
+        if bounded {
+            simulation
+                .universes
+                .push(fsl_eval::simulation::model::PopulationUniverse {
+                    population: bases.clone(),
+                    keys: vec!["c".to_owned()],
+                });
+        }
+        if empty {
+            simulation.initial.clear();
+        }
+        let result = fsl_replay::check_state_graph_certificate(
+            ZoneCertificateRequest {
+                subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
+                package_provision: Ok(None),
+                model: "M",
+                max_clocks: DEFAULT_MAX_CLOCKS,
+                item: CertifiedItem::StateGraph {
+                    claim: graph_claim,
+                    over: Some(&over),
+                },
+            },
+            &certificate.obligation,
+            &certificate,
+            CertificateCheckLimits::default(),
+            &Cancel::new(),
+        );
+        if !bounded {
+            assert!(
+                matches!(result, Err(ZoneCertificateRefusal::TimedSubject(ref error))
+                if matches!(error.as_ref(), fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_)))),
+                "{result:?}"
+            );
+        } else if empty {
+            assert!(
+                matches!(
+                    result,
+                    Err(ZoneCertificateRefusal::Vacuous(
+                        TimedVacuity::NoInitialState
+                    ))
+                ),
+                "{result:?}"
+            );
+        } else {
+            let Err(ZoneCertificateRefusal::TimedSubject(error)) = result else {
+                panic!("native conflicting identity: {result:?}");
+            };
+            let fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(
+                fsl_eval::simulation::NotSimulated::ConflictingIdentity(conflict),
+            ) = *error
+            else {
+                panic!("the original conflict is retained: {error:?}");
+            };
+            assert_eq!(conflict.key, "c");
+            assert_ne!(conflict.first_type, conflict.second_type);
+            assert!(
+                conflict.first_type.contains("Base") && conflict.second_type.contains("Derived")
+            );
+        }
+    }
+}
+
+#[trace("FR-125-AC-7", "FR-125-AC-13", "FR-245-AC-18")]
+#[test]
+fn state_graph_scope_admission_precedes_the_written_reference_check() {
+    let world = graph_world();
+    let honest = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
+    for graph_claim in world
+        .package
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .filter(|claim| claim.over().is_some())
+    {
+        let mut certificate = fsl_replay::read_stored_certificate(&honest).unwrap();
+        certificate.obligation.kind =
+            ObligationKind::StateGraphAuthored(graph_claim.occurrence().unwrap().clone());
+        certificate.admitted = None;
+        certificate.state_graph = matches!(
+            graph_claim.form().view(),
+            filament_checked::model::state_graph::StateGraphFormView::AlwaysPossible { .. }
+        )
+        .then(|| fsl_replay::StateGraphPart {
+            form: fsl_replay::StateGraphCertificateForm::AlwaysPossible,
+            ef_nodes: vec![0],
+        });
+        let missing = world.reference("missing");
+        for no_instance in [false, true] {
+            let mut simulation = world.request();
+            let mut empty_snapshots = std::collections::BTreeMap::new();
+            if no_instance {
+                simulation.universes[0].keys.clear();
+                let mut snapshot: serde_json::Value =
+                    serde_json::from_slice(world.documents.snapshots.values().next().unwrap())
+                        .unwrap();
+                snapshot["populations"][0]["objects"] = serde_json::json!([]);
+                let bytes = serde_json::to_vec(&snapshot).unwrap();
+                let initial =
+                    fsl_semantics::model::observation::document_reference(&bytes).unwrap();
+                empty_snapshots.insert(initial.clone(), bytes);
+                simulation.initial = vec![initial];
+                simulation.snapshots = &empty_snapshots;
+            }
+            let result = fsl_replay::check_state_graph_certificate(
+                ZoneCertificateRequest {
+                    subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
+                    package_provision: Ok(None),
+                    model: "M",
+                    max_clocks: DEFAULT_MAX_CLOCKS,
+                    item: CertifiedItem::StateGraph {
+                        claim: graph_claim,
+                        over: Some(&missing),
+                    },
+                },
+                &certificate.obligation,
+                &certificate,
+                CertificateCheckLimits::default(),
+                &Cancel::new(),
+            );
+            if no_instance {
+                assert!(
+                    matches!(
+                        result,
+                        Err(ZoneCertificateRefusal::Vacuous(TimedVacuity::NoInstance))
+                    ),
+                    "{}: {result:?}",
+                    graph_claim.name()
+                );
+            } else {
+                assert!(
+                    matches!(result, Err(ZoneCertificateRefusal::Undecided)),
+                    "{}: {result:?}",
+                    graph_claim.name()
+                );
+            }
+        }
+    }
+}

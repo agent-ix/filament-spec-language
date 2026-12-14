@@ -300,6 +300,8 @@ pub(super) struct SpineRunReport<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub package: Option<&'a serde_json::Value>,
     pub function: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backend: Option<&'static str>,
     pub outcome: SpineOutcome,
     /// FR-963: one FR-621 entry per settled requirement item, present
     /// exactly when the call carried `requirements`.

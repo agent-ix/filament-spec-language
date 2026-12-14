@@ -1726,6 +1726,8 @@ pub struct Operation {
     pub(crate) mode: Option<OperationMode>,
     /// The operation's member, or `None` (JSON `null`).
     pub(crate) member: Option<Member>,
+    /// The original authored position of an imported model clause.
+    pub(crate) imported_operation_position: Option<u64>,
     /// The operation's leaves.
     pub(crate) leaves: Vec<OperationLeaf>,
 }
@@ -1751,6 +1753,12 @@ impl Operation {
         self.member.as_ref()
     }
 
+    /// The authored position of an imported clause, absent for a unit clause.
+    #[implements("FR-105-AC-20")]
+    pub fn imported_operation_position(&self) -> Option<u64> {
+        self.imported_operation_position
+    }
+
     /// The operation's leaves, in order.
     pub fn leaves(&self) -> &[OperationLeaf] {
         &self.leaves
@@ -1763,6 +1771,7 @@ impl Operation {
             laws: Vec::new(),
             mode: None,
             member: None,
+            imported_operation_position: None,
             leaves: Vec::new(),
         }
     }

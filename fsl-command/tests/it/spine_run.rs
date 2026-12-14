@@ -443,6 +443,7 @@ fn tc_450_step_1_seven_completes_through_the_spine() {
                 "path": "program.native",
             },
             "function": "seven",
+            "backend": "interpreter",
             "outcome": {"kind": "completed", "value": {"type": "integer", "value": "7"}},
         })
     );
@@ -1282,7 +1283,8 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
             },
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &filament_exact::Cancel::new(),
-        ));
+        ))
+        .map(|execution| execution.outcome);
         let category = match direct {
             Ok(outcome) => outcome.category(),
             Err(refusal) => refusal.category(),

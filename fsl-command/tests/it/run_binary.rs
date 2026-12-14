@@ -22,6 +22,7 @@ pub(crate) mod negotiation;
 #[path = "../support/run_support.rs"]
 pub(crate) mod support;
 
+mod backend_conformance;
 mod clock_derivation;
 mod clock_selection;
 mod compile_command;

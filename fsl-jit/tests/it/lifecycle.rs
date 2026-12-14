@@ -19,6 +19,40 @@ const SOURCE: &str = "\
  function narrow using v(a: Int[0, 9], b: Int[0, 9]): Int[0, 18] pure { a + b }\n\
  function id using v(a: Int[0, 9]): Integer pure { a + 0 }\n";
 
+mod backend_conformance {
+    use super::*;
+
+    #[trace("FR-294-AC-8")]
+    #[test]
+    fn call_session_limit_is_enforced() {
+        let package = package_of("function seven using v(): Integer pure { 7 }");
+        let prepared = prepare(&package, &["seven"]);
+        let cancel = Cancel::new();
+        let mut meter = filament_exact::Meter::new(UNLIMITED);
+        let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap();
+        let result = prepared
+            .call(PreparedCall {
+                entry: &crate::common::name("seven"),
+                arguments: &[],
+                environment: &fsl_semantics::model::object_environment::ObjectEnvironment::default(
+                ),
+                limits: &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits {
+                        live_occurrences: 0,
+                        held: 0,
+                    },
+                },
+                meter: &mut meter,
+                run: &mut run,
+                cancel: &cancel,
+            })
+            .expect("session limit stops with an evaluation");
+        assert!(matches!(result.outcome,
+            filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(ref stop))
+                if stop.limit_kind == filament_exact::LimitKind::LiveOccurrences));
+    }
+}
+
 #[trace("TC-1385")]
 #[test]
 fn a_declared_result_bound_gives_the_interpreters_outcome_and_charges() {

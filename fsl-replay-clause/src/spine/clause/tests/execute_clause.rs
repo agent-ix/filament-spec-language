@@ -129,7 +129,8 @@ fn execute_a_clause_returns_what_evaluate_clause_returns() {
             &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
                 .expect("existing supplied limits initialize"),
             &cancel,
-        );
+        )
+        .map(|executed| executed.evaluation);
         let expected = reference(&compiled, "ParentOrder", &input);
         assert_eq!(format!("{through:?}"), format!("{expected:?}"), "{root}");
         let value = boolean_outcome(through.expect("the clause evaluates"));
@@ -234,6 +235,10 @@ struct Refuses;
 struct RefusesPrepared(Vec<(EntrySelection, UnsupportedEntry)>);
 
 impl ExecutionBackend for Refuses {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = RefusesPrepared;
 
     fn prepare(
@@ -328,6 +333,7 @@ fn a_clause_the_backend_lists_unsupported_is_returned() {
             .expect("existing supplied limits initialize"),
         &cancel,
     )
+    .map(|executed| executed.evaluation)
     .expect_err("the stand-in lists the clause unsupported");
     assert!(
         matches!(failure, CallFailure::Unsupported(ref entry) if entry.backend == ExecutionBackendChoice::Jit),
