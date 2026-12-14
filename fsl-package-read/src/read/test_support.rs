@@ -70,7 +70,7 @@ pub fn admitted_fixture(
     Ok(read_wire(envelope, name, &evidence)?.admitted)
 }
 
-/// The authored grouped witness in compact wire encoding, without operand repair.
+/// The grouped witness read from its authored bytes without operand repair.
 pub fn admitted_guard_family_witness(
 ) -> Result<std::sync::Arc<filament_contract_model::CheckedPackageV2>, FixtureSupportError> {
     let directory = fspec_directory()?;
@@ -82,8 +82,6 @@ pub fn admitted_guard_family_witness(
             .join(fixture),
     )
     .map_err(FixtureSupportError::Io)?;
-    let document: Value = serde_json::from_slice(&bytes).map_err(FixtureSupportError::Json)?;
-    let bytes = serde_json::to_vec(&document).map_err(FixtureSupportError::Json)?;
     admitted_fixture_bytes(fixture, &bytes)
 }
 
