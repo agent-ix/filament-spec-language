@@ -14,18 +14,10 @@
 //! request whole, typed and naming the family, rather than settle
 //! `unsupported` for a fact the source route reads.
 //!
-//! Operation-contract items fall short of that (QSL-2934): the contract check
-//! and an external provider have no evaluator over a package. Each item is
-//! negotiated first, and what negotiation settles itself is written as on the
-//! source route. A named `pre` or `post` clause over a bounded extent that is
-//! routed to the contract check then refuses the request whole. An item
-//! routed to the check over an unbounded extent settles `requires_bound`, as
-//! on the source route. These settle
-//! `unsupported`/`unsupported-requested-capability`, although the source route
-//! may evaluate them: a `pre` or `post` clause or an invariant routed to an
-//! external provider, an invariant routed to the contract check over a
-//! bounded extent, and a default `pre` or `post` item (a request with no
-//! `items`) routed to the check over a bounded extent.
+//! Authored operation-contract items select their exact admitted requirement
+//! row and execute through the same model-system contract adapter as source.
+//! Unbounded items retain negotiation's `requires_bound` result. External
+//! operation-contract providers retain their explicit unsupported boundary.
 
 use fsl_semantics::check::{
     capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
@@ -83,9 +75,8 @@ use super::{
 /// A `package` request (FR-850) whose item names a family the package route
 /// does not settle yet (FR-940 "Package forms of the source-checked
 /// evaluators"): the request is refused whole rather than settle that item
-/// `unsupported`. Some operation-contract items settle `unsupported` all the
-/// same until their evaluators read a package (QSL-2934; the module
-/// documentation lists them).
+/// `unsupported`. External operation-contract providers retain their explicit
+/// unsupported boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PendingPackageFamily {
     /// The request index of the first such item, `None` for the default
@@ -445,9 +436,8 @@ enum Route<'a> {
     ProtocolAnalysis,
     SuppliedProtocol(String),
     Deadlock,
-    /// A state clause, with the refusal it gets if negotiation routes it to
-    /// the contract check (QSL-2934).
-    StateClause(Option<Box<PendingPackageFamily>>),
+    /// An authored clause read from its original admitted requirement row.
+    StateClause,
     StateGraph(Box<PackageStateGraphSubject<'a>>),
     Hyper(Box<PackageHyperSubject<'a>>),
     Relation(Box<PackageRelationSubject<'a>>),
@@ -1043,9 +1033,9 @@ fn with_package_settlement<R>(
                 selection,
             } => match reads.state_clause(index, name, &declaration, ordinal, selection)? {
                 Resolution::Settled(settled) => resolved.push(settled),
-                Resolution::Claim(claim, unevaluated) => {
+                Resolution::Claim(claim, ()) => {
                     invariant_claims.push(claim.item.claim.clone());
-                    routes.insert(index, Route::StateClause(unevaluated));
+                    routes.insert(index, Route::StateClause);
                     resolved.push(ResolvedItem::Claim(claim));
                 }
             },
@@ -1286,18 +1276,6 @@ fn with_package_settlement<R>(
             engines: limits.engines,
         },
     )?;
-    // QSL-2934: the contract check reads no package yet, so a clause held
-    // for refusal that negotiation routed to it refuses the request.
-    for item in &negotiated {
-        let contract_check = item.disposition.target().is_some_and(|backend| {
-            backend.id().as_str() == crate::contract_check::manifest::BACKEND_ID
-        });
-        if let (true, Some(Route::StateClause(Some(pending)))) =
-            (contract_check, routes.get(&item.item.request_index))
-        {
-            return Err(PackageRunError::Pending((**pending).clone()));
-        }
-    }
     if let Some(model) = model_input.as_ref() {
         // FR-624: the shared subject binding is admitted before any item
         // runs, as on the source route.
@@ -4135,10 +4113,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// occurrence, with the extent of its admitted requirement row, kind
     /// `operation-contract` unless the item names another, and, for an
     /// invariant over a model subject, FR-489's tie narrowed to EN-1
-    /// (FR-962). A named `pre` or `post` clause over a bounded extent also
-    /// returns the refusal it gets if negotiation routes it to the contract
-    /// check, which reads no package yet (QSL-2934; the module documentation).
+    /// (FR-962). Pre/post clauses retain their admitted operation-contract
+    /// record for the shared contract checker.
     /// A default item with no model subject refuses the request.
+    #[implements("FR-940-AC-28", "FR-940-AC-33")]
     fn state_clause(
         &self,
         index: RequestIndex,
@@ -4146,7 +4124,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         declaration: &CheckedNodeId,
         ordinal: u64,
         selection: &ItemSelection,
-    ) -> Result<Resolution<Option<Box<PendingPackageFamily>>>, PackageRunError> {
+    ) -> Result<Resolution<()>, PackageRunError> {
         let pending = |family| {
             PackageRunError::Pending(PendingPackageFamily {
                 request_index: Some(index),
@@ -4212,11 +4190,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             )
         };
         let extent = ExtentClassification::of(&extent);
-        // An unbounded extent is not held: the shared contract-check decision
-        // settles it `requires_bound` without an evaluator.
-        let unevaluated =
-            (self.explicit_items && !record.invariant && extent == ExtentClassification::Bounded)
-                .then(|| Box::new(requirement_record_family()));
         let own_subject = self.own_subject(index, selection)?;
         let kind = match selection.kind.as_deref() {
             Some(label) => match capability_from_wire(label) {
@@ -4282,7 +4255,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 subject: own_subject,
                 unrouted,
             }),
-            unevaluated,
+            (),
         ))
     }
 }
@@ -4438,6 +4411,26 @@ struct WorkInputs<'w, 'a> {
 }
 
 impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
+    #[implements("FR-940-AC-28")]
+    fn uses_authored_contract_checker(negotiated: &NegotiatedItem) -> bool {
+        negotiated.item.kind == Capability::OperationContract
+            && negotiated.disposition.target().is_some_and(|backend| {
+                backend.id().as_str() == crate::contract_check::manifest::BACKEND_ID
+            })
+    }
+
+    #[implements("FR-940-AC-28")]
+    fn carried_contract_item(&self, negotiated: &'w NegotiatedItem) -> AnalyzeItem<'w> {
+        let item = &negotiated.item;
+        crate::analyze::package_contract_item(
+            item.request_index,
+            item.claim.clone(),
+            self.input,
+            super::super::request::simulation(&self.input.input(), self.binding, &self.limits),
+            item.options.max_cases,
+        )
+    }
+
     /// The analysis item of the negotiated `negotiated` on the package
     /// route, as the source route's `work` builds it: a temporal clause
     /// over its package form, a derived deadlock-freedom item over the
@@ -4736,9 +4729,10 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     ),
                 }
             }
-            // FR-489's tie routed the invariant over the model subject to
-            // EN-1 (FR-625, FR-951), as on the source route.
-            (_, Some(Route::StateClause(_)))
+            (_, Some(Route::StateClause)) if Self::uses_authored_contract_checker(negotiated) => {
+                self.carried_contract_item(negotiated)
+            }
+            (_, Some(Route::StateClause))
                 if item.kind == Capability::OperationContract
                     && negotiated.disposition.target().is_some_and(|backend| {
                         backend.id().as_str() == crate::model_check::manifest::BACKEND_ID

@@ -387,3 +387,29 @@ fn a_package_with_a_source_enumeration_settles_as_the_source_route() {
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     assert_equal_documents(&source, &package);
 }
+
+/// A carried invariant violation writes the admitted model's enum fields and
+/// independently replays after its source material has been removed.
+#[trace("FR-940-AC-28", "FSpec-FR-485-AC-18")]
+#[test]
+fn a_package_contract_preserves_the_original_enumeration_environment() {
+    let ws = Workspace::new("package-contract-enum-environment");
+    let path = request_over(
+        &ws,
+        &unit(concat!(
+            "bound Machines on M::machines [1]\n",
+            "invariant RemainsIdle using v on M::Machine at current { self.mode = M::Mode::Idle }\n"
+        )),
+        &document(),
+        &[snapshot("Idle")],
+        json!({"items":[{"claim":"RemainsIdle", "kind":"operation-contract", "backend":"contract-checker"}]}),
+    );
+    let source = analyze(&path);
+    assert_eq!(label(&source.item(0)), "refuted", "{}", source.document());
+    let (members, _) = package_selection(&ws, &request_of(&path));
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let package = analyze_members(&ws, "enum-contract-package.json", &members);
+    assert_equal_documents(&source, &package);
+    assert_eq!(package.item(0)["replay"]["reproduced"], true);
+}

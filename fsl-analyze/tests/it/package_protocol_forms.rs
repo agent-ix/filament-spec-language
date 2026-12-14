@@ -553,7 +553,11 @@ fn same_named_loop_proofs_in_sibling_cases_keep_distinct_source_ordinals() {
         .iter()
         .filter(|control| control.name() == "Shared")
         .collect::<Vec<_>>();
-    assert_eq!(repeated_controls.len(), 2, "both case-local repeats are present");
+    assert_eq!(
+        repeated_controls.len(),
+        2,
+        "both case-local repeats are present"
+    );
     let mut expected = repeated_controls
         .iter()
         .flat_map(|control| {
@@ -589,7 +593,10 @@ fn same_named_loop_proofs_in_sibling_cases_keep_distinct_source_ordinals() {
                 .expect("ordinal")
         })
         .collect::<Vec<_>>();
-    assert_eq!(actual, expected, "case-local ordinals must not join by path");
+    assert_eq!(
+        actual, expected,
+        "case-local ordinals must not join by path"
+    );
     let package = package_without_sources(&ws, &path);
     assert_eq!(package.exit, source.exit, "{}", package.document());
     assert_eq!(package.document()["items"], result["items"]);
@@ -1302,8 +1309,8 @@ fn quorum_joins_at_the_second_distinct_completion_and_applies_its_outstanding_ru
 }
 
 #[test]
-#[trace("TC-3215", "FR-1048-AC-7", "FR-895-AC-36")]
-fn predicate_join_retains_its_typed_package_capability_boundary() {
+#[trace("TC-3215", "FR-1048-AC-7")]
+fn predicate_join_executes_from_the_original_package_function() {
     let ws = Workspace::new("package-predicate-boundary");
     let run = format!(
         "parallel Main {{ branch a {} branch b {} }}
@@ -1315,20 +1322,7 @@ fn predicate_join_retains_its_typed_package_capability_boundary() {
         + "function enough using v(a: Boolean, b: Boolean): Boolean pure { a or b }\n"
         + &crate::fill::protocol("P", "", &run, "true");
     let path = request(&ws, &body, "P", &["w"]);
-    let source = analyze(&path);
-    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
-    let package = package_without_sources(&ws, &path);
-    let item = package.item(0);
-    assert_eq!(item["category"], "unsupported", "{item}");
-    assert_eq!(
-        item["record"]["diagnostic"]["code"], "unsupported_construct",
-        "{item}"
-    );
-    assert_eq!(
-        item["record"]["diagnostic"]["cause"], "not-yet-implemented",
-        "{item}"
-    );
-    assert!(item.get("exploration").is_none(), "{item}");
+    assert_parity(&ws, &path, "proved");
 }
 
 /// FR-1051-AC-20, FSpec FR-430 "Scheduler constraints" (ADR-027 PA-3): the
@@ -1481,4 +1475,38 @@ fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
         "an honest binding is admitted on both routes: {bound:?}"
     );
     assert_eq!(bound[1], bound[0], "the two routes agree");
+}
+
+#[test]
+#[trace("FR-1048-AC-7")]
+fn a_package_predicate_join_refutation_retains_deciding_evidence_and_reproduced_replay() {
+    let ws = Workspace::new("package-predicate-refutation");
+    let run = format!(
+        "parallel Main {{ branch a {} branch b {} }}
+         join predicate(both) [a, b] outstanding continue;",
+        crate::fill::attempt("A", "touch", "TouchPre", "a", "true"),
+        crate::fill::attempt("Blocked", "setTwo", "TwoPre, TwoPost", "b", "true")
+    );
+    let body = crate::fill::contracts("false")
+        + "function both using v(a: Boolean, b: Boolean): Boolean pure { a and b }\n"
+        + &crate::fill::protocol("P", "", &run, "true");
+    let path = request(&ws, &body, "P", &["w"]);
+    let item = assert_parity(&ws, &path, "refuted");
+    assert_eq!(item["replay"]["reproduced"], true);
+    let prefix = item["counterexample"]["prefix"]
+        .as_array()
+        .expect("deciding prefix");
+    assert!(
+        prefix
+            .iter()
+            .any(|step| step["transition"]["step"] == "attempt"),
+        "a real branch completes before the predicate remains false: {item}"
+    );
+    assert!(
+        !item["counterexample"]["blocked"]
+            .as_array()
+            .expect("blocked evidence")
+            .is_empty(),
+        "the deadlock has deciding blocked evidence: {item}"
+    );
 }

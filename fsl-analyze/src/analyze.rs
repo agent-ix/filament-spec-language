@@ -158,7 +158,9 @@ pub use items::{
     ModelItem, ProtocolItem, ProtocolReplayFn, RefinementReplayFn, TimedItem, TimedRefinementItem,
 };
 pub use operation_contract_item::contract_item;
-pub(crate) use operation_contract_item::{package_simulation_item, package_step_relation_item};
+pub(crate) use operation_contract_item::{
+    package_contract_item, package_simulation_item, package_step_relation_item,
+};
 pub use simulation_item::{SimulationItem, SimulationMode, SimulationSelection};
 #[cfg(feature = "test-support")]
 pub use state_graph_item::AlterEvidence;

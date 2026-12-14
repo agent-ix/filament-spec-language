@@ -571,6 +571,92 @@ impl<'a> ModelCheckInput<'a> {
         self.source
     }
 
+    /// The original operation anchor and whether its frame has an implementation binding.
+    ///
+    /// # Errors
+    /// A selected operation whose admitted owner facts cannot be read.
+    #[implements("FR-940-AC-28")]
+    pub fn contract_operation(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+    ) -> Result<Option<(NodeKey, bool)>, InternalFault> {
+        let fault = || InternalFault::new("contract-check", "operation-owner-is-admitted");
+        if let Some(package) = self.source_package() {
+            let checked = package.checked();
+            let Some(frame) = checked.operation_frames().iter().find(|frame| {
+                frame.operation().declaring() == declaring
+                    && frame.operation().declaration().name() == name
+            }) else {
+                return Ok(None);
+            };
+            let key = filament_checked::model::operation::OperationKey {
+                declaring: checked
+                    .object_type_key(declaring)
+                    .cloned()
+                    .ok_or_else(fault)?,
+                operation: filament_exact::Identifier::new(name)
+                    .map_err(|filament_exact::InvalidIdentifier| fault())?,
+            };
+            return Ok(Some((
+                frame.anchor().clone(),
+                package.abstraction_binds_operation(key),
+            )));
+        }
+        let owner = self.package_owner().ok_or_else(fault)?;
+        let package = owner.package();
+        let bindings = fsl_package_read::analysis_view::AnalysisView::abstraction_bindings(package)
+            .map_err(|fsl_package_read::AbstractionBindingRefusal::MalformedNode(_)| fault())?;
+        for node in &package.package().resolved_graph().nodes {
+            let Some((context, operation_name)) = package.operation_anchor(&node.node_id) else {
+                continue;
+            };
+            if operation_name != name {
+                continue;
+            }
+            let operation = package
+                .protocol_operation(&node.node_id)
+                .map_err(|failure| match failure {
+                    fsl_package_read::BareSelectionFailure::Slot(
+                        fsl_package_read::SlotSelectionFailure::Fault(original),
+                    ) => original,
+                    fsl_package_read::BareSelectionFailure::Identity(_)
+                    | fsl_package_read::BareSelectionFailure::Equality(_)
+                    | fsl_package_read::BareSelectionFailure::NativeJoin(_)
+                    | fsl_package_read::BareSelectionFailure::Slot(_)
+                    | fsl_package_read::BareSelectionFailure::Unsupported(_)
+                    | fsl_package_read::BareSelectionFailure::FunctionParameterType { .. }
+                    | fsl_package_read::BareSelectionFailure::FunctionResultType { .. } => fault(),
+                })?;
+            if &operation.declaring == declaring {
+                let anchor = package.node_key(&node.node_id).ok_or_else(fault)?;
+                return Ok(Some((anchor, bindings.binds_frame(context, name))));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Resolve an admitted contract population domain to its original declaration.
+    /// `None` when the member type, selected model or original ordinal is absent.
+    #[implements("FR-940-AC-28")]
+    pub fn contract_population(
+        &self,
+        member_type: &CheckedNodeId,
+        ordinal: u64,
+    ) -> Option<filament_checked::key::DeclarationKey> {
+        let owner = self.package_owner()?;
+        let member = owner.package().object_declaration_key(member_type)?;
+        let tables =
+            fsl_semantics::model::state::selected_declaration_tables(owner.refinement_model());
+        let population = tables
+            .iter()
+            .filter(|table| table.selection.identity == member.package)
+            .flat_map(|table| table.population_domains())
+            .find(|(position, _, _)| u64::try_from(*position).ok() == Some(ordinal))
+            .map(|(_, population, _)| population.key.clone());
+        population
+    }
+
     /// The checked-source owner while this input's model/type authority and
     /// evaluator still borrow its genuine tables. This checks authority for
     /// reference conversion; it does not admit a byte package or a snapshot.
@@ -4596,13 +4682,14 @@ impl ModelEvaluator for BarePackage<'_> {
         crate::value::evaluate_generated_package_protocol_proof(self, proof, supply, meter)
     }
 
+    #[implements("FR-895-AC-36")]
     fn evaluate_join_predicate(
         &self,
-        _function: &NodeKey,
-        _arguments: Vec<Value>,
-        _meter: &mut Meter,
+        function: &NodeKey,
+        arguments: Vec<Value>,
+        meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
-        Err(SOURCE_FORM)
+        crate::value::evaluate_bare_join_predicate(self, function, arguments, meter)
     }
 
     fn evaluate_reward(
