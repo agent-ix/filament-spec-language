@@ -128,6 +128,7 @@ impl ModelTraceReplayResult {
 
     /// The strong fairness hints in canonical operation order.
     #[implements("FR-1051-AC-41")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn hints(&self) -> &[StrongFairnessHint] {
         &self.hints
     }

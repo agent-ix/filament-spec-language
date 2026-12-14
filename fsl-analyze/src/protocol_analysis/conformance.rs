@@ -3108,11 +3108,6 @@ impl ConformanceReplayRefusal {
         refusal
     }
 
-    /// The independent checker's exact original native refusal.
-    pub fn native_checker(&self) -> Option<&fsl_replay::ReplayRefusal> { self.checker.as_deref() }
-
-    /// A retained checker observation when no decisive global reading exists.
-    pub fn native_checker_result(&self) -> Option<&fsl_replay::ModelTraceReplayResult> { self.checker_result.as_deref() }
     fn invalid(detail: impl Into<String>, position: Option<usize>) -> Self {
         Self {
             code: CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -3216,6 +3211,7 @@ impl CatalogCoded for ConformanceReplayRefusal {
 #[ix_trace_rs::string_edge]
 #[implements("FR-255-AC-49")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[cfg(any(test, feature = "test-support"))]
 pub fn replay_counterexample(
     selection: ConformanceReplaySelection<'_, '_, '_>,
     counterexample: &ConformanceCounterexample,
@@ -3249,6 +3245,7 @@ pub fn replay_counterexample(
 }
 
 /// Native selection data for the two global-conformance evidence sources.
+#[cfg(any(test, feature = "test-support"))]
 pub enum ConformanceReplaySelection<'a, 'p, 'r> {
     /// Actual global claim and original checker resources; requires no source text.
     Protocol(&'a fsl_replay::GlobalConformanceRequest<'p, 'r>),

@@ -172,13 +172,25 @@ impl std::fmt::Debug for StepCertification<'_, '_> {
 /// Candidate data for the original Base query, never a replay decision.
 pub struct InitialRefinementReplay<'a> {
     /// The original Initial record, which is record zero.
+    #[cfg(feature = "test-support")]
     pub record: usize,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) record: usize,
     /// The original backend query part; only Base is Initial evidence.
+    #[cfg(feature = "test-support")]
     pub query: QueryPart,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) query: QueryPart,
     /// Initial index retained from the original query's candidate.
+    #[cfg(feature = "test-support")]
     pub initial: usize,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) initial: usize,
     /// The candidate's initial-only evidence.
+    #[cfg(feature = "test-support")]
     pub payload: &'a fsl_replay_base::model_check::counterexample::TemporalCounterexample,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) payload: &'a fsl_replay_base::model_check::counterexample::TemporalCounterexample,
 }
 
 /// Why certificate checking or owner-funded retention stopped.

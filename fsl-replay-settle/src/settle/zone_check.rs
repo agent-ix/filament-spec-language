@@ -275,14 +275,29 @@ pub struct ZoneSettlementRequest<'a> {
 /// Acquisition data beside the one native timed-refinement selection.
 pub struct TimedRefinementProofData {
     /// The original live-clock ceiling of the timed run.
+    #[cfg(feature = "test-support")]
     pub max_clocks: std::num::NonZeroU64,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) max_clocks: std::num::NonZeroU64,
     /// Original package-wide emission acquisition, separate from native clocks.
+    #[cfg(feature = "test-support")]
     pub emission_selections: Result<
         Vec<fsl_package_base::TemporalClockSelection>,
         Box<fsl_replay_base::outcome::front_end_refusal::CompileRefusal>,
     >,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) emission_selections: Result<
+        Vec<fsl_package_base::TemporalClockSelection>,
+        Box<fsl_replay_base::outcome::front_end_refusal::CompileRefusal>,
+    >,
     /// Original abstract package bytes and reader join evidence.
+    #[cfg(feature = "test-support")]
     pub abstract_package: Result<
+        fsl_replay_certificate_check::certificate::zone_certificate::AbstractPackageProvision,
+        fsl_package::EmitRefusal,
+    >,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) abstract_package: Result<
         fsl_replay_certificate_check::certificate::zone_certificate::AbstractPackageProvision,
         fsl_package::EmitRefusal,
     >,
