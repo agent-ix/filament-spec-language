@@ -109,6 +109,18 @@ pub fn try_project_native_protocol_record(
 pub fn try_record_native_protocol_record(
     original: NativeCauseProtocolRecord,
 ) -> Result<RecordedProtocolRecord, NativeCauseProtocolRecord> {
+    try_record_native_protocol_record_with_inline_denial(original, false)
+}
+
+/// Production may retain a fixed inline stop when its shared stream envelope
+/// reservation was denied, but never for a recording observation that needs
+/// shared ownership. The denied token is otherwise returned unchanged.
+#[allow(clippy::result_large_err)]
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn try_record_native_protocol_record_with_inline_denial(
+    original: NativeCauseProtocolRecord,
+    allow_inline_denial: bool,
+) -> Result<RecordedProtocolRecord, NativeCauseProtocolRecord> {
     // The actual verdict-only finalizer leaves this field absent. Preserve an
     // adverse caller's existing field rather than silently replacing it.
     if original
@@ -120,7 +132,9 @@ pub fn try_record_native_protocol_record(
         return Err(original);
     }
     let (record, outcome, previous, mut output) = original;
-    if output.as_ref().is_some_and(Result::is_err) {
+    if output.as_ref().is_some_and(Result::is_err)
+        && (!allow_inline_denial || record.recording_identity.is_some())
+    {
         // Early producer exits can skip `prepare_output`; retain its exact
         // denial in this original tuple for the outer failure path.
         return Err((record, outcome, previous, output));
@@ -140,9 +154,14 @@ pub fn try_record_native_protocol_record(
             }
             match RecordedDiagnosticStream::from_inline(original) {
                 Ok(inline) => Ok(Some(inline)),
-                Err(original) => match output.take() {
-                    Some(Ok(reserved)) => Ok(Some(reserved.finish(original))),
-                    Some(Err(_)) => unreachable!("reservation denial returned above"),
+                Err(original) => match output.as_ref() {
+                    Some(Err(_)) => Err((Some(original), ())),
+                    Some(Ok(_)) => {
+                        let Some(Ok(reserved)) = output.take() else {
+                            unreachable!("successful reservation was checked before consumption")
+                        };
+                        Ok(Some(reserved.finish(original)))
+                    }
                     None => Err((Some(original), ())),
                 },
             }
@@ -171,7 +190,8 @@ pub(in crate::analyze) fn finish_native_protocol_record(
 ) -> Result<AnalyzeRecord, super::super::AnalyzeRefusal> {
     let projected = try_project_native_protocol_record(original)
         .map_err(|_| super::super::AnalyzeRefusal::NativeProtocolDiagnostic("projection"))?;
-    let (record, outcome, _, _) = try_record_native_protocol_record(projected)
+    let (record, outcome, _, _) =
+        try_record_native_protocol_record_with_inline_denial(projected, true)
         .map_err(|_| super::super::AnalyzeRefusal::NativeProtocolDiagnostic("recording"))?;
     let mut record = match record.try_map_terminal(|terminal| {
         Ok::<_, (TerminalRecord, core::convert::Infallible)>(Box::new(terminal))
