@@ -5,10 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::budget::OutputAdmission;
-use fsl_replay_base::certificate::subject::CheckedSubject;
 use fsl_replay_base::model_check::subject_identity::project_settlement_scope;
 
-use crate::certificate::subject::subject_simulation;
+use crate::certificate::subject::{subject_simulation, CheckedSubject};
 use crate::execute::ReplayRefusal;
 
 /// SMT product identity admits universe keys even with no initial states
