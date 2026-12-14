@@ -66,8 +66,8 @@ fn parsed_report(report: &fsl_replay::spine::ParseReport) -> Value {
                 "used": report.tokens.to_string()},
             {"setting": "s1.nodes", "bound": report.limits.nodes.to_string(),
                 "used": report.nodes.to_string()},
-            {"setting": "s1.work_units", "bound": report.limits.work_units.to_string(),
-                "used": report.work_units.to_string()},
+            {"setting": "s1.work_units", "bound": report.parser_work.budget.to_string(),
+                "used": report.parser_work.steps.to_string()},
         ],
     })
 }
@@ -101,7 +101,7 @@ fn a_driver_serializes_parse_success_at_s2_without_artifacts() {
         limits: SpineLimits::default().source,
         tokens: syntax.cst().tokens().len(),
         nodes: syntax.cst().nodes().len(),
-        work_units: parsed.work().s1,
+        parser_work: syntax.parser_work(),
     });
     assert_eq!(document.operation(), fsl_replay::Operation::Parse);
     assert_eq!(document.last_stage(), Some(fsl_replay::OutcomeStage::S2));

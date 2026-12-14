@@ -89,8 +89,8 @@ fn the_fixture_parses_to_an_admissible_source_and_a_success_document() {
                         "used": syntax.cst().tokens().len().to_string()},
                     {"setting": "s1.nodes", "bound": limits.nodes.to_string(),
                         "used": syntax.cst().nodes().len().to_string()},
-                    {"setting": "s1.work_units", "bound": limits.work_units.to_string(),
-                        "used": parsed.work().s1.to_string()},
+                    {"setting": "s1.work_units", "bound": syntax.parser_work().budget.to_string(),
+                        "used": syntax.parser_work().steps.to_string()},
                 ],
             }
         })
@@ -335,11 +335,11 @@ fn a_recovered_unit_refuses_at_s1_with_both_diagnostics() {
     assert_eq!(value["diagnostics"].as_array().map(Vec::len), Some(2));
 }
 
-/// NFR-001, FR-255 (QSL-4594): the `s1.work_units` usage row a successful
+/// FR-663-AC-7 (QSL-4594): the `s1.work_units` usage row a successful
 /// `parse` reports never shows more units used than the bound it reports
 /// beside them.
 #[test]
-#[trace("NFR-001")]
+#[trace("FR-663-AC-7")]
 fn parse_work_units_never_exceed_reported_bound() {
     let identity = SourceIdentity::new("agent-ix", "test:work-bound");
     let (result, document) = parse_with(
