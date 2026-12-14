@@ -108,7 +108,7 @@ admitted, and each item adds the stage that settled it:
 | An item settled by a negotiated backend, or by its negotiation's `unsupported` disposition | `S6b` |
 | An item settled by an FSL in-process engine (EN-1 to EN-7, the zone search, the native composition backend `fsl-composition`): `proved`, `measured`, `incomplete` at a budget, `inconclusive` (an unknown verdict or a rejected certificate) | `S6c` |
 | An item whose counterexample is built as a typed witness and not replayed | `S7` |
-| An item whose counterexample is replayed (its `replay` member is present) | `S8` |
+| An item that actually enters counterexample replay/readmission, including one whose native accounting limit stops it without a `replay` member | `S8` |
 | A cancelled request, and an internal failure (an engine or evaluator fault), category internal-failure | `null` (FR-286) |
 | An item whose package, or a dependency it is analyzed over, has no available graph for an id it must hold | The greatest stage it entered, at least `S4`; it reports the emit limit or unavailable graph's typed cause and does not prevent another item from settling |
 
@@ -116,6 +116,14 @@ A document with several items takes the greatest of `S4` and its items'
 stages. Every settled document therefore names a stage, `S4` or later, and
 `null` appears only for request intake, cancellation and faults, as for
 every other operation.
+
+Replay entry is native execution provenance, independent of whether replay
+finishes and retains evidence. A task readmission accounting stop therefore
+contributes S8 while its indexed item is incomplete and carries no replay or
+counterexample member. Aggregation uses actual entered stages across all
+items; it does not infer entry from the result label or diagnostic text.
+Stops before replay keep their earlier stage, and cancellation/fault rules
+above still apply.
 
 ### Item members
 
