@@ -105,7 +105,7 @@ pub enum InventoryList {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error(
     "unknown inventory list {given:?}; expected one of {}",
-    InventoryList::NAMES
+    InventoryList::names()
 )]
 pub struct UnknownInventoryList {
     /// The value that was given.
@@ -123,7 +123,9 @@ impl InventoryList {
     ];
 
     /// The five wire names, joined for a refusal message.
-    const NAMES: &'static str = "editions, profiles, families, features, consumers";
+    fn names() -> String {
+        Self::ALL.map(Self::as_wire).join(", ")
+    }
 
     /// The list's member name in the document.
     pub const fn as_wire(self) -> &'static str {
