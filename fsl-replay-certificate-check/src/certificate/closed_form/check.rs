@@ -189,11 +189,6 @@ impl CheckedSchedule {
         })
     }
 
-    /// The claim occurrence this schedule was admitted for.
-    pub fn claim(&self) -> &ClaimTriple {
-        &self.claim
-    }
-
     /// Recompute `outcome`'s evidence over the admitted subject.
     #[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3", "FR-248-AC-6")]
     pub fn recompute(&self, outcome: &ClosedFormOutcome, cancel: &Cancel) -> ClosedFormCheck {

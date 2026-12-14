@@ -12222,11 +12222,6 @@ baseline	fsl-replay	reexport	check_smt_proof
 baseline	fsl-replay	reexport	check_state_graph
 baseline	fsl-replay	reexport	check_zone_certificate_accounted
 baseline	fsl-replay	reexport	clone_recording_json_with_budget
-baseline	fsl-replay	reexport	closed_form_analysed_tasks
-baseline	fsl-replay	reexport	closed_form_analysis
-baseline	fsl-replay	reexport	closed_form_higher_priority_tasks
-baseline	fsl-replay	reexport	closed_form_response_bound
-baseline	fsl-replay	reexport	closed_form_tasks_by_priority
 baseline	fsl-replay	reexport	compile_admitted
 baseline	fsl-replay	reexport	decode_replay_request_package_route
 baseline	fsl-replay	reexport	encode_hyper_query

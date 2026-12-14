@@ -101,6 +101,7 @@ The FR-331 terminal record of the claim.
 | `result.outcome` is `SufficientTestFailed` and the checker agrees with it | `inconclusive` | `unsettled` | `Inconclusive(SufficientTestFailed)` | inconclusive |
 | any `result.outcome` the checker disagrees with | `inconclusive` | `unsettled` | `Inconclusive(ReplayParity)` | inconclusive |
 | `claim` unresolved in the recompiled package (`clause-root-unresolved`) | `failed` | `unavailable` | `Failed` | failed (ADR-013 O-16 internal failure) |
+| the checker refuses the task set or claim it reads from the package after the producer admitted it (a task-set, identifier or row refusal) | `failed` | `unavailable` | `Failed` (`runtime_invariant`, `established-invariant-broken`) | failed (ADR-013 O-16 internal failure) |
 | `result.outcome` is `Stopped` | `incomplete`, execution `resource-incomplete` | `unavailable` | `Incomplete(LimitReached{limit, value, setting})` or `Incomplete(Cancelled{source})` (ADR-018 V-7) | incomplete |
 
 - `analysis` SHALL be `FixedPriorityRta`, `EdfQpa` or `AmcRtb`.

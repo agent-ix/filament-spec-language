@@ -1036,7 +1036,6 @@ pub use certificate::closed_form::check::{
     CertificateRefusal, CheckedSchedule, ClaimTriple, ClosedFormResult,
 };
 pub use certificate::closed_form::recompute::{ClosedFormCheck, ClosedFormDisagreement};
-pub use certificate::closed_form::settle::ClosedFormSettlement;
 pub use certificate::closed_form::task_set::{
     refusal_cause as task_set_refusal_cause, refusal_code as task_set_refusal_code,
     ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
