@@ -1052,3 +1052,125 @@ fn insufficient_accounting_is_a_typed_stop_and_only_an_absent_sample_is_missing(
         assert_eq!(requirement_rows(&monitor.summary().assessment), missing);
     });
 }
+
+/// FR-644-AC-34, FR-895-AC-69: the prefix summary reads the typed assessment.
+/// A complete (proved) prefix is withheld as incomplete input; a refuted
+/// prefix is refuted; an open prefix is inconclusive; a retention limit is
+/// incomplete whatever the rows say.
+#[test]
+#[trace("FR-644-AC-34", "FR-895-AC-69")]
+fn the_prefix_summary_decides_from_the_typed_assessment_result() {
+    use fsl_replay::TerminalValue;
+    let case = flow_case();
+    let observations = complete_observations();
+    with_package_input(&case, "Flow", |input, _| {
+        let cancel = Cancel::new();
+        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
+        observation(&mut monitor, &observations[0], None).expect("admitted");
+        let summary = monitor.summary();
+        assert!(!summary.assessment.global.complete);
+        assert!(
+            matches!(summary.terminal.value(), TerminalValue::Inconclusive(_)),
+            "{:?}",
+            summary.terminal.value()
+        );
+
+        for (value, correlates) in the_flow_stream().into_iter().skip(1) {
+            observation(&mut monitor, &value, correlates).expect("admitted");
+        }
+        let run = recording(complete_observations(), local_order(), "closed");
+        close(&mut monitor, &run).expect("closure");
+        let summary = monitor.summary();
+        assert!(
+            summary.assessment.global.complete,
+            "{:?}",
+            summary.assessment.global
+        );
+        assert!(
+            matches!(summary.terminal.value(), TerminalValue::Declined { .. }),
+            "{:?}",
+            summary.terminal.value()
+        );
+
+        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
+        observation(&mut monitor, &observations[0], None).expect("admitted");
+        let mut again = observations[0].clone();
+        again["keys"] = json!({"message": "m-2", "delivery": "d-2"});
+        observation(&mut monitor, &again, None).expect("admitted");
+        let summary = monitor.summary();
+        assert!(!summary.assessment.global.complete);
+        assert!(
+            matches!(summary.terminal.value(), TerminalValue::Refuted),
+            "{:?}",
+            summary.terminal.value()
+        );
+
+        let limits = ProtocolMonitorLimits {
+            retained_positions: 1,
+            ..ProtocolMonitorLimits::default()
+        };
+        let mut monitor = open(input, "Flow", &cancel, limits);
+        observation(&mut monitor, &observations[0], None).expect("admitted");
+        observation(&mut monitor, &observations[1], Some(0)).expect("absorbed");
+        let summary = monitor.summary();
+        assert!(summary.limit.is_some());
+        assert!(
+            matches!(summary.terminal.value(), TerminalValue::Incomplete(_)),
+            "{:?}",
+            summary.terminal.value()
+        );
+    });
+}
+
+/// FR-895-AC-67: the requirement fallback reads the admitted closure fact: a
+/// requirement with no sample is pending on an open recording and violated
+/// `Missing` on a closed one, on the source and the package route.
+#[test]
+#[trace("FR-895-AC-67")]
+fn an_unsampled_requirement_is_pending_while_open_and_missing_once_closed() {
+    let absent = requirement_case_of(
+        "requires temporal Gone;\n",
+        "record Gone { gone: Boolean; }\n\
+         temporal Gone using ev over (g: Gone) clock \"events\" \
+         on each (trigger: Gone) { always[0,0] holds(g.gone) }\n",
+        "",
+    );
+    for (closure, wanted) in [
+        ("open", (RecordingVerdict::Pending, None)),
+        (
+            "closed",
+            (RecordingVerdict::Violated, Some(RecordingCause::Missing)),
+        ),
+    ] {
+        let run = recording(complete_observations(), local_order(), closure);
+        let bytes = run.to_string();
+        let source = fsl_analyze::protocol_analysis::recording::assess_recording(
+            &absent.checked,
+            bytes.as_bytes(),
+            Some(&workflow_key()),
+            None,
+        )
+        .expect("the source route assesses");
+        let rows = |assessment: &RecordingAssessment| -> Vec<_> {
+            assessment
+                .obligations
+                .iter()
+                .filter(|row| row.obligation.kind == "requirement")
+                .map(|row| (row.verdict, row.cause))
+                .collect()
+        };
+        assert_eq!(rows(&source), [wanted], "{closure}");
+        with_package_input(&absent, "Flow", |input, _| {
+            let package = recording_assessment_package(
+                input,
+                "Flow",
+                bytes.as_bytes(),
+                Some(&workflow_key()),
+                None,
+                &Default::default(),
+            )
+            .expect("the package route assesses");
+            assert_eq!(rows(&package), [wanted], "{closure}");
+        });
+    }
+}

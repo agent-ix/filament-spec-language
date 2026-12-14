@@ -164,7 +164,6 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
     /// Where the stream stands before it settles through the finite item: a
     /// retention limit's `incomplete`, or the admitted prefix of a cancelled
     /// stream. No lifecycle is qualified here, so this summary never proves.
-    #[ix_trace_rs::string_edge]
     #[implements("FR-895-AC-69", "FR-644-AC-34")]
     pub fn summary(&self) -> ProtocolSummary {
         let assessment = self.session.assessment().clone();
@@ -177,7 +176,10 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
                 backend,
                 fsl_replay::IncompleteCause::ResourceExhausted,
             )
-        } else if assessment.global.label == "proved" {
+        } else if assessment.global.complete {
+            // `complete` is the typed fact of a proof: every obligation and
+            // closure premise decided. The prefix has no qualified lifecycle,
+            // so a proof is withheld as incomplete input.
             super::conformance::recording_incomplete_input(index)
         } else {
             super::conformance::recording_complete_terminal(index, &assessment, backend)

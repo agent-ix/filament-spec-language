@@ -117,6 +117,8 @@ pub(super) struct RequirementEnv<'s> {
     pub(super) monitor: RequirementMonitor,
     pub(super) cancel: &'s filament_exact::Cancel,
     pub(super) accounting: filament_exact::ScalarLimits,
+    /// Whether the admitted closure record is `closed`, read once at admission.
+    pub(super) closed: bool,
 }
 
 /// The published accounting limits (FR-100), for an entry that has no caller

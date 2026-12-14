@@ -2464,26 +2464,24 @@ fn assess_admitted_input<'tables>(
         accounting,
         ..
     } = selection;
-    let requirement = RequirementEnv {
-        monitor: monitor_requirement,
-        cancel,
-        accounting,
-    };
     document.join_tables = match join_tables {
         Some(tables) => Cow::Borrowed(tables),
         None => Cow::Owned(predicate_join_tables(package, protocol)?),
     };
     let mut document = document;
-    if !matches!(
-        document.closure.state.as_str(),
-        "open" | "closed" | "incomplete" | "contradicted"
-    ) {
+    let Some(closed) = admitted_closure_closed(&document.closure.state) else {
         return Err(RecordingRefusal::new(
             "invalid-value",
             "closure state must be open, closed, incomplete or contradicted",
             None,
         ));
-    }
+    };
+    let requirement = RequirementEnv {
+        monitor: monitor_requirement,
+        cancel,
+        accounting,
+        closed,
+    };
     validate_population(protocol, &document, population)?;
     let closure_scope_complete = validate_closure_premises(protocol, &document, population)?;
 
@@ -5043,7 +5041,19 @@ fn compensation_registration_obligations(
     Ok(())
 }
 
+/// The admitted closure record's state read once into the typed fact the
+/// assessment branches on: `Some(true)` for `closed`, `Some(false)` for
+/// `open`, `incomplete` or `contradicted`, `None` for any other spelling.
 #[ix_trace_rs::string_edge]
+#[implements("FR-895-AC-67")]
+fn admitted_closure_closed(state: &str) -> Option<bool> {
+    match state {
+        "closed" => Some(true),
+        "open" | "incomplete" | "contradicted" => Some(false),
+        _ => None,
+    }
+}
+
 #[implements("FR-895-AC-8", "FR-895-AC-67")]
 fn requirement_obligations(
     requirement_env: RequirementEnv<'_>,
@@ -5056,7 +5066,7 @@ fn requirement_obligations(
         let result = requirement_verdict(requirement_env, package, requirement, protocol, document)?;
         let (verdict, cause) = match result {
             Some(result) => result,
-            _ if document.closure.state == "closed" => {
+            _ if requirement_env.closed => {
                 (RecordingVerdict::Violated, Some(RecordingCause::Missing))
             }
             _ => (RecordingVerdict::Pending, None),
@@ -5086,7 +5096,6 @@ fn requirement_obligations(
 /// The verdict of one requirement clause over the recording's records, read
 /// through the route the package gives: the source package's checked clause, or
 /// the admitted package's own.
-#[ix_trace_rs::string_edge]
 #[implements("FR-895-AC-67")]
 fn requirement_verdict(
     env: RequirementEnv<'_>,
@@ -5095,7 +5104,7 @@ fn requirement_verdict(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
-    let closed = document.closure.state == "closed";
+    let closed = env.closed;
     let ordered = causal_topological_order(protocol, document);
     let (route, subject, name) = match (package, requirement) {
         (CheckedPackage::Source(source), Requirement::Source(requirement)) => {
