@@ -299,7 +299,8 @@ impl DiagnosticBudget {
     #[must_use]
     #[implements("FR-226-AC-13")]
     pub fn retained_bound(&self) -> u64 {
-        self.budget.held_bound(crate::held_setting!(Setting::AnalysisRetainedBytes))
+        self.budget
+            .held_bound(crate::held_setting!(Setting::AnalysisRetainedBytes))
     }
 
     /// Snapshot the cumulative admitted work and retained bytes of this owner.
@@ -308,7 +309,9 @@ impl DiagnosticBudget {
     pub fn usage(&self) -> DiagnosticUsage {
         DiagnosticUsage {
             work_units: self.budget.work_scope().consumed_work(),
-            retained_bytes: self.budget.held_consumed(crate::held_setting!(Setting::AnalysisRetainedBytes)),
+            retained_bytes: self
+                .budget
+                .held_consumed(crate::held_setting!(Setting::AnalysisRetainedBytes)),
         }
     }
 }

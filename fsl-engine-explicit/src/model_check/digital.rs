@@ -252,7 +252,9 @@ pub fn run_digital<L: ModelLetters>(
     let budget = Budget::from_settings(&request.limits, meter, cancel);
     let mut automaton = match position_automaton(
         evaluator_clause,
-        budget.held_bound(fsl_foundation::held_setting!(Setting::ModelCheckMaxAutomatonStates)),
+        budget.held_bound(fsl_foundation::held_setting!(
+            Setting::ModelCheckMaxAutomatonStates
+        )),
         Meter::new(meter).with_cancel(cancel.clone()),
     ) {
         Ok(automaton) => automaton,

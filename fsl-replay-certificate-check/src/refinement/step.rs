@@ -40,10 +40,6 @@ pub use vocabulary::{
     ConcreteStep, ProtocolRelationError, ProtocolStateRelation, RefinementPosition,
 };
 
-use fsl_replay_base::model_check::counterexample::{
-    MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
-};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::refinement::failure::{
     CandidateStep, ProtocolTrace, RefinementFailure, StepRejection, StepResult, StepVerdict, Taken,
     Undetermined,
@@ -63,6 +59,10 @@ use crate::refinement::protocol_system::{
     protocol_successors_and_terminal, protocol_transition_key,
 };
 use crate::refinement::vocabulary::ProtocolCandidate;
+use fsl_replay_base::model_check::counterexample::{
+    MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+};
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 /// Builds a refinement-step fault.
 fn refinement_step(invariant: &'static str) -> StepVerdict {

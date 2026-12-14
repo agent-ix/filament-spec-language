@@ -518,10 +518,9 @@ impl Exploration<'_, '_, '_> {
             }
             record.set_limit(
                 ModelCheckLimit::AnalysisRetainedBytes.as_str(),
-                self.retained
-                    .held_bound(fsl_foundation::held_setting!(
-                        fsl_foundation::Setting::AnalysisRetainedBytes
-                    )),
+                self.retained.held_bound(fsl_foundation::held_setting!(
+                    fsl_foundation::Setting::AnalysisRetainedBytes
+                )),
             )?;
             if let Some(options) = self.fingerprint {
                 record.set_fingerprint(

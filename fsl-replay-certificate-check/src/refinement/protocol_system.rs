@@ -12,17 +12,15 @@ use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
     ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
 };
-use fsl_eval::simulation::{
-    Cut, Expansion, ExpansionStop, SubjectSystem, TransitionSystem,
-};
-use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_eval::simulation::{Cut, Expansion, ExpansionStop, SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
-pub(crate) use fsl_replay_base::refinement::protocol_system::vocabulary;
 use self::vocabulary::AbstractProtocolSystem;
 pub(crate) use self::vocabulary::{ProtocolSystemKind, ReplayStop};
+pub(crate) use fsl_replay_base::refinement::protocol_system::vocabulary;
 
 use super::vocabulary::{ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};

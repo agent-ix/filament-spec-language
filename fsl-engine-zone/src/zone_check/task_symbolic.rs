@@ -852,7 +852,9 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         graph.discrete.dedup();
         graph.time.sort_unstable();
         graph.time.dedup();
-        graph.work = budget.held_consumed(fsl_foundation::held_setting!(Setting::ZoneCheckMaxCheckWork));
+        graph.work = budget.held_consumed(fsl_foundation::held_setting!(
+            Setting::ZoneCheckMaxCheckWork
+        ));
         Ok(graph)
     }
 

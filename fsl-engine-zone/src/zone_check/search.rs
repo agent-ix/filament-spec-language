@@ -950,7 +950,9 @@ fn reads_unreduced_graph<S>(
                     clause,
                     instances,
                     request.subject.tick_period().cloned(),
-                    budget.held_bound(fsl_foundation::held_setting!(Setting::ZoneCheckMaxAutomatonStates)),
+                    budget.held_bound(fsl_foundation::held_setting!(
+                        Setting::ZoneCheckMaxAutomatonStates
+                    )),
                 )?
                 .is_none()
             }
@@ -984,8 +986,9 @@ fn judge_plan<'r, S>(
 ) -> Result<(Judged<'r>, Option<WindowClaim>, Option<PositionAutomaton>), ZoneCheckRefusal> {
     let mut window = None;
     let mut live = None;
-    let max_automaton_states =
-        budget.held_bound(fsl_foundation::held_setting!(Setting::ZoneCheckMaxAutomatonStates));
+    let max_automaton_states = budget.held_bound(fsl_foundation::held_setting!(
+        Setting::ZoneCheckMaxAutomatonStates
+    ));
     let judged = match request.item {
         ZoneCheckItem::Clause { clause, letters } => {
             let evaluator_clause = clause;

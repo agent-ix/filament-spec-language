@@ -954,11 +954,15 @@ fn prove<'a>(
         accounting::update(accounting, |record| {
             record.set_limit(
                 fsl_replay::ModelCheckLimit::ZoneMaxCheckWork.as_str(),
-                budget.held_bound(fsl_foundation::held_setting!(Setting::ZoneCheckMaxCheckWork)),
+                budget.held_bound(fsl_foundation::held_setting!(
+                    Setting::ZoneCheckMaxCheckWork
+                )),
             )?;
             record.set_limit(
                 fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.as_str(),
-                budget.held_bound(fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes)),
+                budget.held_bound(fsl_foundation::held_setting!(
+                    Setting::AnalysisRetainedBytes
+                )),
             )
         });
         let graph = match crate::zone_check::explore_task_symbolic(

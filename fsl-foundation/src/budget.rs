@@ -129,8 +129,7 @@ macro_rules! held_setting {
 /// ```
 /// use fsl_foundation::budget::HeldSetting;
 /// use fsl_foundation::Setting;
-/// let retained = fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes);
-/// assert_eq!(retained.setting(), Setting::AnalysisRetainedBytes);
+/// let _retained = fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes);
 /// assert!(HeldSetting::new(Setting::I2WorkUnits).is_none());
 /// ```
 ///
@@ -141,7 +140,6 @@ macro_rules! held_setting {
 #[cfg(target_has_atomic = "64")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeldSetting {
-    setting: Setting,
     row: usize,
 }
 
@@ -151,15 +149,9 @@ impl HeldSetting {
     #[must_use]
     pub const fn new(setting: Setting) -> Option<Self> {
         match row(setting) {
-            Some(row) => Some(Self { setting, row }),
+            Some(row) => Some(Self { row }),
             None => None,
         }
-    }
-
-    /// The setting.
-    #[must_use]
-    pub const fn setting(self) -> Setting {
-        self.setting
     }
 }
 
