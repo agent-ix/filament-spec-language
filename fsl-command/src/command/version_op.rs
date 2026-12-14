@@ -65,7 +65,7 @@ impl VersionRequest {
 
 /// Write the build inventory of the registry the caller passes. The
 /// operation builds no registry of its own: a binary passes the set of every
-/// provider it links, and FSL alone passes [`crate::linked_registry`].
+/// provider it links, and FSL alone passes `crate::linked_registry`.
 ///
 /// # Errors
 ///
