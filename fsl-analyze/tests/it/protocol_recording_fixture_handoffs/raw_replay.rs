@@ -54,15 +54,15 @@ fn genuine_source_and_package_raw_replay_checks_observed_and_absent_deciding_nod
                 "execution_instance":execution,
                 "observations":[{"kind":"event","node":"R::Main::Work","role":"w","record":false}],
                 "local_order":{"w":[0]}, "correlations":[], "closure":{"state":"open","premises":[]}});
-            let replay = |recording: &Value, position, decidreplay_counterexample(ConformanceReplaySelection::Recording {
-                    subject: subject, limits: ReplayLimits::default(), cancel: cancel,
+            let replay = |recording: &Value, position, deciding_node| {
+                replay_counterexample(ConformanceReplaySelection::Recording {
+                    subject, limits: ReplayLimits::default(), cancel,
                     selected_execution_instance: Some(&execution), selected_workflow_bindings: None,
                 }, &ConformanceCounterexample::Recording {
                         recording: serde_json::to_vec(recording).expect("raw fixture recording"),
                         trace_position: position,
                         deciding_node,
-                    })     None,
-                )
+                    })
             };
             assert_eq!(
                 replay(&observed, Some(0), work.clone()).expect(route),
@@ -135,15 +135,15 @@ fn genuine_source_and_package_raw_replay_checks_observed_and_absent_deciding_nod
             )
             .expect("explicit original selection");
             let recording = json!({"format":"filament.protocol-recording/1", "protocol":"R", "execution_instance":execution,
-                "observations":[], "local_order":{}, "correlations":[], "closure":{"state":"open","premises":[]}})replay_counterexample(ConformanceReplaySelection::Recording {
-                    subject: subject, limits: ReplayLimits::default(), cancel: cancel,
+                "observations":[], "local_order":{}, "correlations":[], "closure":{"state":"open","premises":[]}});
+            let refused = replay_counterexample(ConformanceReplaySelection::Recording {
+                    subject, limits: ReplayLimits::default(), cancel,
                     selected_execution_instance: Some(&execution), selected_workflow_bindings: None,
                 }, &ConformanceCounterexample::Recording {
                     recording: serde_json::to_vec(&recording).expect("valid original recording"),
                     trace_position: None,
                     deciding_node: finish,
-                })         None,
-            )
+                })
             .expect_err(
                 "the same original package owner has no invocation allowance in this phase",
             );
@@ -351,15 +351,14 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                     );
                 }
                 assert_eq!(actual_eligibility, eligible, "{route}/{name}");
- replay_counterexample(ConformanceReplaySelection::Recording {
-                    subject: subject, limits: ReplayLimits::default(), cancel: cancel,
+                let actual = replay_counterexample(ConformanceReplaySelection::Recording {
+                    subject, limits: ReplayLimits::default(), cancel,
                     selected_execution_instance: Some(&execution), selected_workflow_bindings: None,
                 }, &ConformanceCounterexample::Recording {
                         recording: bytes,
                         trace_position: None,
                         deciding_node: finish.clone(),
-                    })     None,
-                )
+                    })
                 .unwrap();
                 if eligible {
                     assert_eq!(actual, ConformanceReplay::Reproduced, "{route}/{name}");
