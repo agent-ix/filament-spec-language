@@ -562,7 +562,7 @@ protocol Handover using pp over (lock: L::Lock) on origin {
 /// placed gives the receive's enabledness row `violated`, cause `unexpected`.
 /// No native prefix covers it, so the item is declined `incomplete-input` with
 /// its rows kept, never an internal failure (QSL-4376).
-#[trace("FR-895-AC-5")]
+#[trace("FR-895-AC-5", "FSpec-FR-737-AC-12")]
 #[test]
 fn a_receive_with_no_send_is_declined_with_its_rows_kept() {
     let item = conformance(
@@ -598,6 +598,7 @@ fn a_receive_with_no_send_is_declined_with_its_rows_kept() {
             && row["obligation"]["node"] == "Flow::Main::Got"
             && row["verdict"] == "violated"
             && row["cause"] == "unexpected"
+            && row["witness"] == json!([0])
     });
     assert!(unexpected, "the unasked receive keeps its violated row: {item}");
 }
@@ -605,7 +606,7 @@ fn a_receive_with_no_send_is_declined_with_its_rows_kept() {
 /// FR-895-AC-5: the lock `protocol-recording-unasked` example, whose holder
 /// hears a request that was never sent, settles with a typed outcome and its
 /// violated rows, never an internal failure (QSL-4376).
-#[trace("FR-895-AC-5")]
+#[trace("FR-895-AC-5", "FSpec-FR-737-AC-12")]
 #[test]
 fn the_lock_unasked_recording_settles_with_a_typed_outcome() {
     const HANDOVER: &str = r#"language "ix:native" edition "1-draft";
@@ -684,9 +685,17 @@ protocol Handover using pp over (lock: L::Lock) on origin {
     );
     let run = analyze(&request);
     let item = run.item(0);
-    assert_ne!(run.exit, 30, "never an internal failure: {item}");
+    assert_eq!(run.exit, 20, "declined, never an internal failure: {item}");
     assert_eq!(label(&item), "declined", "{item}");
     assert_eq!(item["record"]["cause"]["kind"], "incomplete-input", "{item}");
+    let unexpected = obligations(&item).iter().any(|row| {
+        row["obligation"]["kind"] == "enabledness"
+            && row["obligation"]["node"] == "Handover::Main::Heard"
+            && row["verdict"] == "violated"
+            && row["cause"] == "unexpected"
+            && row["witness"] == json!([0])
+    });
+    assert!(unexpected, "the unasked receive keeps its violated row: {item}");
 }
 
 /// FR-990-AC-5: a run stopped by `max_states` leaves its undecided
