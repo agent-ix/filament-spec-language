@@ -59,7 +59,7 @@ fn protocol_subject() -> Value {
 /// QSL-4596: `fsl check` admits the refinement, and `fsl analyze` with a
 /// `refinement` item over it decides or settles `unsupported`; it never
 /// refuses the compiler's own package as `invalid_package`.
-#[trace("FR-940-AC-6")]
+#[trace("FR-940-AC-75")]
 #[test]
 fn protocol_concrete_refinement_package_reads_back() {
     let ws = Workspace::new("protocol-concrete-refinement");
