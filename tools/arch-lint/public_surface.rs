@@ -3543,7 +3543,7 @@ struct PatternBindings<'a, 'uses> {
     uses: &'a mut UseVisitor<'uses>,
 }
 
-impl<'ast> Walk for PatternBindings<'_, '_> {
+impl<'ast> Walk for PatternBindings<'ast, '_> {
     type Node = PatternNode<'ast>;
     type Frame = ();
     type Stop = std::convert::Infallible;
