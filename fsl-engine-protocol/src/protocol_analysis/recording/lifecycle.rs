@@ -400,12 +400,22 @@ pub(super) fn preserve_causality(
                     prepared,
                 ))
         {
-            let position = prepared.binding_positions[original_right].ok_or_else(|| {
-                RecordingRefusal::fault(
-                    "recording-lifecycle-binding",
-                    "a bound observation lost its original pair",
-                )
-            })?;
+            let entry = |original: usize| {
+                prepared.binding_positions[original].ok_or_else(|| {
+                    RecordingRefusal::fault(
+                        "recording-lifecycle-binding",
+                        "a bound observation lost its original pair",
+                    )
+                })
+            };
+            // A reversed edge names the later observation's binding; two
+            // observations of one step name the later supplied binding entry,
+            // whatever the observations' order (FSpec FR-737-AC-17).
+            let position = if a == b {
+                entry(original_left)?.max(entry(original_right)?)
+            } else {
+                entry(original_right)?
+            };
             let pair = metadata_index("/lifecycle/bindings", position, charge)?;
             Err(fail(
                 "invalid-value",
@@ -1187,10 +1197,12 @@ fn ordinary_failure(cause: &'static str, pointer: String, original: usize) -> Re
 }
 
 /// Whether `node` is a `recommend` step of another role than the step at
-/// `position`, with no correlation from that role to the step's role. Such a
-/// step changes no state and sends no message (FSpec FR-822), so no recording
-/// can order it against the step; it is no enabledness predecessor. Lifecycle
-/// matching still requires its occurrence.
+/// `position`, with no correlated message from that role to the step's role
+/// in the step's instance. Such a step changes no state and sends no message
+/// (FSpec FR-822), so no recording can order it against the step; it is no
+/// enabledness predecessor. Lifecycle matching still requires its occurrence.
+/// A message counts only under the causal-edge rule
+/// ([`super::correlation_matches`]); a pair in another instance does not.
 #[implements("FR-895-AC-70")]
 pub(super) fn unordered_recommendation(
     protocol: &super::CheckedProtocol<'_>,
@@ -1201,49 +1213,103 @@ pub(super) fn unordered_recommendation(
     let Some(recommending) = protocol.recommendations.get(&node) else {
         return false;
     };
-    let role = &document.observations[position].role;
-    recommending != role
+    let step = &document.observations[position];
+    recommending != &step.role
         && !document.correlations.iter().any(|pair| {
-            document.observations[pair.send].role == *recommending
-                && document.observations[pair.receive].role == *role
+            let (send, receive) = (
+                &document.observations[pair.send],
+                &document.observations[pair.receive],
+            );
+            send.role == *recommending
+                && receive.role == step.role
+                && receive.instance == step.instance
+                && super::correlation_matches(protocol, send, receive)
         })
 }
 
-/// A `recommend` observation's closed shape and its checked `recommend`
-/// control, refused at ordinary admission. The typed reader cannot tell an
-/// empty `keys` or `clocks` object from an absent one.
+/// The members a `recommend` observation may supply.
+const RECOMMEND_MEMBERS: [&str; 6] = [
+    "kind",
+    "node",
+    "role",
+    "record",
+    "instance",
+    "role_instance",
+];
+
+/// The members a `recommend` observation must supply.
+const RECOMMEND_REQUIRED: [&str; 3] = ["node", "role", "record"];
+
+/// The closed member set of every `recommend` observation in the supplied
+/// recording `raw`, read from the supplied member names before the typed
+/// reader's defaults and `Option`s erase presence: a member outside the set,
+/// whatever its value (`keys: {}`, `outcome: null`), refuses `unknown-member`
+/// and an absent required member `missing-member`, at the member under its
+/// original observation index `original(i)`.
+#[implements("FSpec-FR-737-AC-16")]
+pub(super) fn recommend_shape(
+    raw: &serde_json::Value,
+    original: impl Fn(usize) -> usize,
+) -> Result<(), RecordingRefusal> {
+    let observations = raw
+        .get("observations")
+        .and_then(serde_json::Value::as_array);
+    for (position, observation) in observations.into_iter().flatten().enumerate() {
+        let Some(members) = observation.as_object() else {
+            continue;
+        };
+        if members.get("kind").and_then(serde_json::Value::as_str) != Some("recommend") {
+            continue;
+        }
+        let original = original(position);
+        let refuse = |cause: &'static str, member: &str| {
+            Err(ordinary_failure(
+                cause,
+                format!("/observations/{original}/{member}"),
+                original,
+            ))
+        };
+        if let Some(member) = members
+            .keys()
+            .find(|member| !RECOMMEND_MEMBERS.contains(&member.as_str()))
+        {
+            return refuse("unknown-member", member);
+        }
+        if let Some(member) = RECOMMEND_REQUIRED
+            .iter()
+            .find(|member| !members.contains_key(**member))
+        {
+            return refuse("missing-member", member);
+        }
+    }
+    Ok(())
+}
+
+/// A `recommend` observation whose `node` names no protocol node: refused
+/// `invalid-value` at its `node`, like one that names a control other than a
+/// `recommend`.
+#[implements("FSpec-FR-737-AC-16")]
+pub(super) fn unresolved_recommend_node(original: usize) -> RecordingRefusal {
+    ordinary_failure(
+        "invalid-value",
+        format!("/observations/{original}/node"),
+        original,
+    )
+}
+
+/// A `recommend` observation's checked `recommend` control, refused at
+/// ordinary admission. Its closed member set is [`recommend_shape`].
 #[implements("FSpec-FR-737-AC-16")]
 pub(super) fn admit_recommend(
     protocol: &super::CheckedProtocol<'_>,
     observation: &Observation,
     original: usize,
 ) -> Result<(), RecordingRefusal> {
-    let refuse = |cause: &'static str, member: &str| {
-        Err(ordinary_failure(
-            cause,
-            format!("/observations/{original}/{member}"),
-            original,
-        ))
-    };
-    for (member, present) in [
-        ("keys", !observation.keys.is_empty()),
-        ("outcome", observation.outcome.is_some()),
-        ("clocks", !observation.clocks.is_empty()),
-        ("occurrence", observation.occurrence.is_some()),
-        ("evidence", observation.evidence.is_some()),
-    ] {
-        if present {
-            return refuse("unknown-member", member);
-        }
-    }
-    if observation.record.is_none() {
-        return refuse("missing-member", "record");
-    }
     if !observation
         .checked_node
         .is_some_and(|node| protocol.recommendations.contains_key(&node))
     {
-        return refuse("invalid-value", "node");
+        return Err(unresolved_recommend_node(original));
     }
     Ok(())
 }
@@ -2010,11 +2076,16 @@ fn inspect_origin<'p, M: MemoryModel>(
                         prepared,
                     )
                 {
+                    // The later supplied binding entry is the duplicate,
+                    // whatever the observations' order.
+                    let entry = |position: usize| {
+                        prepared.binding_positions[original_indices[position]]
+                            .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))
+                    };
                     return evidence_invalid_at(
                         prefix,
                         "/lifecycle/bindings",
-                        prepared.binding_positions[original_indices[*right]]
-                            .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?,
+                        entry(*left)?.max(entry(*right)?),
                         "transition",
                     );
                 }

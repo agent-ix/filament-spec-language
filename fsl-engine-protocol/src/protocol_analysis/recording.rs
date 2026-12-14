@@ -1558,6 +1558,59 @@ mod bounded_input_tests {
             CatalogCode::new("invalid_runtime_input", "invalid-value")
         );
     }
+
+    /// Prefix admission reads a `recommend` observation's supplied member
+    /// names before typed defaults erase them.
+    #[test]
+    #[trace("FSpec-FR-737-AC-16")]
+    fn prefix_assessment_refuses_a_recommend_member_outside_its_closed_set() {
+        let honest = serde_json::json!({"kind":"recommend", "node":"P::Main::Advise",
+            "role":"r", "record":{}});
+        let mut cases = Vec::new();
+        for (member, value) in [
+            ("keys", serde_json::json!({})),
+            ("clocks", serde_json::json!({})),
+            ("outcome", serde_json::Value::Null),
+            ("occurrence", serde_json::Value::Null),
+            ("evidence", serde_json::Value::Null),
+            ("keys", serde_json::json!(5)),
+            ("fresh", serde_json::json!(1)),
+        ] {
+            let mut observation = honest.clone();
+            observation[member] = value;
+            cases.push((observation, "unknown-member", member));
+        }
+        for member in ["node", "role", "record"] {
+            let mut observation = honest.clone();
+            observation
+                .as_object_mut()
+                .expect("observation")
+                .remove(member);
+            cases.push((observation, "missing-member", member));
+        }
+        for (observation, cause, member) in cases {
+            let recording = serde_json::json!({
+                "format":"filament.protocol-recording/1", "protocol":"P",
+                "observations":[{"kind":"event", "node":"P::Main::Ready", "role":"r"}, observation],
+                "local_order":{}, "correlations":[],
+                "closure":{"state":"open", "premises":[]}
+            })
+            .to_string();
+            let refusal =
+                assess_prefixes(
+                    recording.as_bytes(),
+                    |_, _, _| Ok::<_, RecordingRefusal>(()),
+                )
+                .expect_err("a recommend observation's member set is closed");
+            assert_eq!(refusal.prefix, 0, "{member}");
+            assert_eq!(refusal.refusal.cause(), cause, "{member}");
+            assert_eq!(
+                refusal.refusal.pointer(),
+                Some(format!("/observations/1/{member}").as_str()),
+                "{member}"
+            );
+        }
+    }
 }
 
 /// The assessment of each observation prefix, in causal order, of the
@@ -1566,6 +1619,11 @@ fn assess_prefixes<R>(
     bytes: &[u8],
     mut assess: impl FnMut(&serde_json::Value, &[usize], usize) -> Result<R, RecordingRefusal>,
 ) -> Result<Vec<R>, PrefixRefusal> {
+    // A `recommend` observation's member set, before typed defaults erase it.
+    if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(bytes) {
+        lifecycle::recommend_shape(&raw, |position| position)
+            .map_err(|refusal| PrefixRefusal { prefix: 0, refusal })?;
+    }
     serde_json::from_slice::<RecordingDocument>(bytes).map_err(|error| PrefixRefusal {
         prefix: 0,
         refusal: RecordingRefusal::new("invalid-value", error.to_string(), None),
@@ -2391,6 +2449,14 @@ fn assess_with_input_retained_by<'a>(
     })?;
     filament_canonical::read(bytes, extent)
         .map_err(|error| RecordingRefusal::new("invalid-value", error.to_string(), None))?;
+    // A `recommend` observation's member set, before typed defaults erase it.
+    if let Ok(raw) = serde_json::from_slice::<serde_json::Value>(bytes) {
+        lifecycle::recommend_shape(&raw, |position| {
+            original_indices
+                .and_then(|(indices, _)| indices.get(position).copied())
+                .unwrap_or(position)
+        })?;
+    }
     let mut document: RecordingDocument = serde_json::from_slice(bytes)
         .map_err(|error| RecordingRefusal::new("invalid-value", error.to_string(), None))?;
     bind_evidence_ranges(&mut document, bytes)?;
@@ -2528,6 +2594,11 @@ fn assess_admitted_input<'tables>(
             }
         }
         let Some((expected_kind, checked_node)) = nodes.get(observation.node.as_str()) else {
+            if observation.kind == ObservationKind::Recommend {
+                return Err(lifecycle::unresolved_recommend_node(
+                    original_indices.map_or(position, |indices| indices[position]),
+                ));
+            }
             return Err(RecordingRefusal::new(
                 "missing-name",
                 format!("unknown protocol node `{}`", observation.node),
@@ -7127,7 +7198,7 @@ fn collect_predecessors(
         position,
         out,
     };
-    let Ok(()) = fold(&mut walk, Reach::Node(node, occurrence));
+    let Ok(()) = fold(&mut walk, Reach::Node(node, occurrence, true));
 }
 
 /// One branch of a `parallel`, as the step at some position sees it.
@@ -7144,8 +7215,10 @@ struct BranchSteps {
 #[derive(Clone, Copy)]
 enum Reach<'r> {
     /// The predecessors a control supplies, with the iteration of the
-    /// `repeat` the later step runs in or follows.
-    Node(ProtocolNodeId, Option<usize>),
+    /// `repeat` the later step runs in or follows, and whether the control is
+    /// a rule-1 `sequence` predecessor: an earlier sibling of the step's
+    /// sequence or reached from one through nested sequences only.
+    Node(ProtocolNodeId, Option<usize>, bool),
     /// A case a `choice` took, read without an iteration: its `case`
     /// observation, then its children's predecessors.
     Case(&'r CheckedControl),
@@ -7188,7 +7261,7 @@ impl<'r> Predecessors<'r, '_, '_, '_> {
     fn last_iteration(&self, repeat: &CheckedControl) -> Option<Reach<'r>> {
         let body = repeat.children().first()?;
         let iterations = iteration_count(self.protocol, self.document, self.position, *body);
-        (iterations > 0).then_some(Reach::Node(*body, Some(iterations)))
+        (iterations > 0).then_some(Reach::Node(*body, Some(iterations), false))
     }
 
     /// How many observations of the step `name` the instance holds.
@@ -7241,14 +7314,14 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
         kids: &mut Kids<'_, '_, Reach<'r>>,
     ) -> Result<Entered<Gather<'r>, ()>, Self::Err> {
         let protocol = self.protocol;
-        let (node, occurrence) = match reach {
+        let (node, occurrence, rule_one) = match reach {
             Reach::Case(case) => {
                 self.out
                     .push(Predecessor::Node(qualified_name(protocol, case)));
                 kids.extend(
                     case.children()
                         .iter()
-                        .map(|child| Reach::Node(*child, None)),
+                        .map(|child| Reach::Node(*child, None, false)),
                 );
                 return Ok(Entered::Open(Gather::Plain));
             }
@@ -7257,23 +7330,27 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                     branch
                         .children()
                         .iter()
-                        .map(|child| Reach::Node(*child, occurrence)),
+                        .map(|child| Reach::Node(*child, occurrence, false)),
                 );
                 return Ok(Entered::Open(Gather::Plain));
             }
-            Reach::Node(node, occurrence) => (node, occurrence),
+            Reach::Node(node, occurrence, rule_one) => (node, occurrence, rule_one),
         };
         let Some(control) = protocol.controls.control(node) else {
             return Ok(Entered::Done(()));
         };
         Ok(match control.kind().label() {
             "send" | "receive" | "event" | "attempt" | "effect" | "commit" => {
-                if lifecycle::unordered_recommendation(
-                    protocol,
-                    self.document,
-                    self.position,
-                    control.node(),
-                ) {
+                // Only a rule-1 sequence predecessor may be exempt: one under
+                // a choice, parallel or repeat keeps that control's rule.
+                if rule_one
+                    && lifecycle::unordered_recommendation(
+                        protocol,
+                        self.document,
+                        self.position,
+                        control.node(),
+                    )
+                {
                     return Ok(Entered::Done(()));
                 }
                 let name = qualified_name(protocol, control);
@@ -7288,7 +7365,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                     control
                         .children()
                         .iter()
-                        .map(|child| Reach::Node(*child, occurrence)),
+                        .map(|child| Reach::Node(*child, occurrence, rule_one)),
                 );
                 Entered::Open(Gather::Plain)
             }
@@ -7333,7 +7410,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                     kids.extend(
                         case.iter()
                             .flat_map(|case| case.children())
-                            .map(|child| Reach::Node(*child, Some(times))),
+                            .map(|child| Reach::Node(*child, Some(times), false)),
                     );
                     Entered::Open(Gather::Plain)
                 }
@@ -7366,7 +7443,7 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
                         .children()
                         .iter()
                         .skip(1)
-                        .map(|child| Reach::Node(*child, None)),
+                        .map(|child| Reach::Node(*child, None, false)),
                 );
                 Entered::Open(Gather::Repeat {
                     body: body.is_some(),

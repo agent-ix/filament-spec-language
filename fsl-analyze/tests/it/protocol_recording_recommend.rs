@@ -10,7 +10,7 @@ use crate::protocol_recording_fixture_handoffs::{
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::Cancel;
 use fsl_analyze::protocol_analysis::recording::{
-    recording_assessment_native, RecordingAssessment, RecordingCause, RecordingObligationId,
+    recording_assessment_native, RecordingAssessment, RecordingCause, RecordingObligation,
     RecordingRefusal, RecordingVerdict,
 };
 use fsl_eval::simulation::model::ReferenceBudget;
@@ -142,6 +142,17 @@ fn assess(
     cancel: &Cancel,
     recording: &Value,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
+    assess_in(system, budget, cancel, recording, Some(&selected()))
+}
+
+/// [`assess`] with the selected execution instance `selection`.
+fn assess_in(
+    system: &ProtocolSystem<'_, Sc>,
+    budget: &ReferenceBudget,
+    cancel: &Cancel,
+    recording: &Value,
+    selection: Option<&WorkflowInstanceKey>,
+) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
     recording_assessment_native(
         system,
         &serde_json::to_vec(recording).expect("recording bytes"),
@@ -150,7 +161,7 @@ fn assess(
             identity: "recording".into(),
         },
         &Default::default(),
-        Some(&selected()),
+        selection,
         None,
         budget,
         cancel,
@@ -202,25 +213,79 @@ fn settled_outcome(route: &str, assessed: &RecordingAssessment) -> ConformanceRe
     summaries[0].outcome
 }
 
-/// The lifecycle refusal at `pointer`, with the raw rows kept.
-fn refused_at(route: &str, assessed: &RecordingAssessment, pointer: &str) {
+/// The raw rows are retained: one enabledness row for each observation, each
+/// naming its own observation, and the published output carries every row
+/// with no lifecycle summary. With no summary the caller declines the item
+/// `incomplete-input` (FR-059), since only complete native coverage makes the
+/// summaries publishable.
+fn rows_retained(route: &str, assessed: &RecordingAssessment, observations: &[&str]) {
+    for (position, node) in observations.iter().enumerate() {
+        let rows: Vec<_> = assessed
+            .obligations
+            .iter()
+            .filter(|row| row.obligation.kind == "enabledness" && row.witness == [position])
+            .collect();
+        assert_eq!(rows.len(), 1, "{route}: observation {position}: {rows:?}");
+        assert_eq!(
+            rows[0].obligation.node.as_deref(),
+            Some(*node),
+            "{route}: observation {position}"
+        );
+    }
+    let published = assessed
+        .safe_output()
+        .unwrap_or_else(|| panic!("{route}: the raw rows are published"));
+    assert_eq!(
+        published.obligations.len(),
+        assessed.obligations.len(),
+        "{route}"
+    );
+    assert!(
+        published.instance_recovery.is_none(),
+        "{route}: no lifecycle summary is published"
+    );
+}
+
+/// The lifecycle refusal at `pointer`, with the raw rows of `observations`
+/// kept. Its only native cause is the prefix reader's own post-key mismatch
+/// for a `/lifecycle/prefix/<k>/post_state` pointer, and none otherwise.
+fn refused_at(route: &str, assessed: &RecordingAssessment, pointer: &str, observations: &[&str]) {
     let native = assessed.native_facts().expect("retained native facts");
     let refusal = native
         .evidence_refusal()
         .unwrap_or_else(|| panic!("{route}: expected {pointer}: {}", diagnostic(assessed)));
     assert_eq!(refusal.pointer(), Some(pointer), "{route}: {refusal:?}");
     assert_eq!(refusal.cause(), "invalid-value", "{route}: {refusal:?}");
-    assert!(native.instance_recovery().is_none(), "{route}");
-    assert!(
-        !assessed.obligations.is_empty(),
-        "{route}: the raw rows are retained"
+    let post_key = pointer
+        .strip_prefix("/lifecycle/prefix/")
+        .and_then(|rest| rest.strip_suffix("/post_state"))
+        .map(|step| NativeProtocolPrefixRefusal::Mismatch {
+            step: step.parse().expect("a prefix step"),
+            member: NativeProtocolPrefixMember::PostState,
+        });
+    assert_eq!(
+        native.prefix_refusal(),
+        post_key.as_ref(),
+        "{route}: {}",
+        diagnostic(assessed)
     );
+    assert!(
+        native.owner_refusal().is_none(),
+        "{route}: {}",
+        diagnostic(assessed)
+    );
+    assert!(native.instance_recovery().is_none(), "{route}");
+    rows_retained(route, assessed, observations);
 }
 
-fn incomplete(route: &str, assessed: &RecordingAssessment) {
+/// Lifecycle authority is unavailable with no refusal of any kind: missing
+/// coverage, with the raw rows of `observations` kept.
+fn incomplete(route: &str, assessed: &RecordingAssessment, observations: &[&str]) {
     let native = assessed.native_facts().expect("retained native facts");
     assert!(
-        native.evidence_refusal().is_none() && native.owner_refusal().is_none(),
+        native.evidence_refusal().is_none()
+            && native.prefix_refusal().is_none()
+            && native.owner_refusal().is_none(),
         "{route}: {}",
         diagnostic(assessed)
     );
@@ -229,12 +294,14 @@ fn incomplete(route: &str, assessed: &RecordingAssessment) {
         "{route}: lifecycle authority is unavailable: {}",
         diagnostic(assessed)
     );
+    rows_retained(route, assessed, observations);
 }
 
 /// The wrapper at `step` is no successor the protocol offers there. The
 /// existing prefix reader leaves lifecycle authority unavailable for any such
-/// wrapper; the recording is never accepted as conforming.
-fn not_offered(route: &str, assessed: &RecordingAssessment, step: usize) {
+/// wrapper, as missing coverage and never an evidence refusal; the recording
+/// is never accepted as conforming.
+fn not_offered(route: &str, assessed: &RecordingAssessment, step: usize, observations: &[&str]) {
     let native = assessed.native_facts().expect("retained native facts");
     assert_eq!(
         native.prefix_refusal(),
@@ -245,12 +312,17 @@ fn not_offered(route: &str, assessed: &RecordingAssessment, step: usize) {
         "{route}: {}",
         diagnostic(assessed)
     );
-    assert!(native.instance_recovery().is_none(), "{route}");
     assert!(
-        !assessed.obligations.is_empty(),
-        "{route}: the raw rows are retained"
+        native.evidence_refusal().is_none() && native.owner_refusal().is_none(),
+        "{route}: {}",
+        diagnostic(assessed)
     );
+    assert!(native.instance_recovery().is_none(), "{route}");
+    rows_retained(route, assessed, observations);
 }
+
+const ADVISE: &str = "Review::Main::Advise";
+const APPLY: &str = "Review::Main::Apply";
 
 /// Run `inspect` on the source route. The package recording slice
 /// (`package_recording_supported`) admits no `recommend` control, so the
@@ -287,46 +359,59 @@ fn encoded(key: &Value) -> Value {
     ))
 }
 
-type Row = (
-    RecordingObligationId,
-    RecordingVerdict,
-    Option<RecordingCause>,
-    Vec<usize>,
-);
-
-/// Every obligation row except those of `node`, without publication keys,
-/// whose anchors name the declaring protocol text.
-fn rows_except(assessed: &RecordingAssessment, node: &str) -> Vec<Row> {
-    assessed
-        .obligations
-        .iter()
-        .filter(|row| row.obligation.node.as_deref() != Some(node))
-        .map(|row| {
-            (
-                row.obligation.clone(),
-                row.verdict,
-                row.cause,
-                row.witness.clone(),
-            )
-        })
-        .collect()
+/// One obligation row without its publication key, whose anchor names the
+/// declaring protocol text, and with every witness index moved by `shift`.
+fn row(entry: &RecordingObligation, shift: usize) -> impl PartialEq + std::fmt::Debug {
+    (
+        entry.obligation.clone(),
+        entry.verdict,
+        entry.cause,
+        entry
+            .witness
+            .iter()
+            .map(|index| index + shift)
+            .collect::<Vec<_>>(),
+        entry.attempt_outcomes.clone(),
+        entry.violations.clone(),
+        entry.awaiting.clone(),
+    )
 }
 
-/// The enabledness verdict and cause of the observation at `position`.
+/// The enabledness verdict and cause of the only enabledness row of the
+/// observation at `position`.
 fn enabledness(
     assessed: &RecordingAssessment,
     position: usize,
 ) -> (RecordingVerdict, Option<RecordingCause>) {
-    let row = assessed
+    let rows: Vec<_> = assessed
         .obligations
         .iter()
-        .find(|row| row.obligation.kind == "enabledness" && row.witness == [position])
-        .expect("one enabledness row per observation");
-    (row.verdict, row.cause)
+        .filter(|row| row.obligation.kind == "enabledness" && row.witness == [position])
+        .collect();
+    assert_eq!(
+        rows.len(),
+        1,
+        "one enabledness row per observation: {rows:?}"
+    );
+    (rows[0].verdict, rows[0].cause)
 }
 
-/// The rows of a recording with no lifecycle prefix: the raw rows are kept
-/// whatever the lifecycle outcome.
+/// The raw rows of a recording of `observations` in `state`, with no
+/// lifecycle prefix: they are kept whatever the lifecycle outcome. A closed
+/// history names the premises of `premises`.
+fn history(
+    route: &str,
+    system: &ProtocolSystem<'_, Sc>,
+    (budget, cancel): (&ReferenceBudget, &Cancel),
+    observations: Vec<Value>,
+    local_order: Value,
+    (state, premises): (&str, Value),
+) -> Arc<RecordingAssessment> {
+    let mut recording = document(observations, local_order, 0, Vec::new(), json!([]));
+    recording["closure"] = json!({"state": state, "premises": premises});
+    admitted(route, system, budget, cancel, &recording)
+}
+
 fn raw_rows(
     route: &str,
     system: &ProtocolSystem<'_, Sc>,
@@ -335,13 +420,63 @@ fn raw_rows(
     observations: Vec<Value>,
     local_order: Value,
 ) -> Arc<RecordingAssessment> {
-    let recording = document(observations, local_order, 0, Vec::new(), json!([]));
-    admitted(route, system, budget, cancel, &recording)
+    history(
+        route,
+        system,
+        (budget, cancel),
+        observations,
+        local_order,
+        ("open", json!([])),
+    )
 }
 
+/// The open and the closed history of `observations`, with the verdict each
+/// gives the omitted predecessor's dependent step at `position`.
+fn omitted(
+    route: &str,
+    system: &ProtocolSystem<'_, Sc>,
+    (budget, cancel): (&ReferenceBudget, &Cancel),
+    (observations, local_order): (Vec<Value>, Value),
+    premises: Value,
+    position: usize,
+) {
+    for (state, premises, expected) in [
+        ("open", json!([]), (RecordingVerdict::Pending, None)),
+        (
+            "closed",
+            premises,
+            (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
+        ),
+    ] {
+        let assessed = history(
+            route,
+            system,
+            (budget, cancel),
+            observations.clone(),
+            local_order.clone(),
+            (state, premises),
+        );
+        assert_eq!(
+            enabledness(&assessed, position),
+            expected,
+            "{route}: {state} history"
+        );
+    }
+}
+
+fn closed_premises() -> Value {
+    json!([{"kind": "execution", "node": "Review::Closed"}])
+}
+
+fn advise_by(role: &str) -> Value {
+    json!({"kind": "recommend", "node": ADVISE, "role": role, "record": {}})
+}
+
+/// SR-013 FND-001, SR-014 FND-001: [Advise, Apply] against `Apply` alone over
+/// the protocol without `Advise`, each over its own genuine prefix.
 #[test]
 #[trace("FSpec-FR-737-AC-15", "FR-895-AC-70")]
-fn review_recording_with_advise_before_apply_settles_like_the_same_recording_without_the_step() {
+fn review_recording_with_advise_before_apply_settles_like_apply_alone_without_the_step() {
     let without = std::cell::RefCell::new(None);
     with_review(&without_advice(), |route, system, budget, cancel| {
         let native = native(system, false);
@@ -353,64 +488,81 @@ fn review_recording_with_advise_before_apply_settles_like_the_same_recording_wit
             json!([{"observation": 0, "transition": 0}]),
         );
         let assessed = admitted(route, system, budget, cancel, &recording);
+        // Apply is observation 0 here and 1 with the step.
         without.replace(Some((
             settled_outcome(route, &assessed),
             assessed.global.clone(),
             assessed.closure.clone(),
-            rows_except(&assessed, "Review::Main::Advise"),
+            assessed
+                .obligations
+                .iter()
+                .map(|entry| row(entry, 1))
+                .collect::<Vec<_>>(),
         )));
     });
-    let without = without
+    let (outcome, global, closure, common) = without
         .into_inner()
         .expect("the recording without the step was assessed");
-    assert_eq!(without.0, ConformanceRecoveryOutcome::Untriggered);
+    assert_eq!(outcome, ConformanceRecoveryOutcome::Untriggered);
     with_review(REVIEW, |route, system, budget, cancel| {
         let native = native(system, true);
-        // [Advise, Apply]: Apply is observation 1 here and 0 without the step.
         let assessed = admitted(route, system, budget, cancel, &review_recording(&native));
         assert_ne!(assessed.global.label, "refuted", "{route}");
-        assert_eq!(
-            enabledness(&assessed, 0),
-            (RecordingVerdict::Satisfied, None),
-            "{route}: the extra Advise row is satisfied"
-        );
         assert_eq!(
             enabledness(&assessed, 1),
             (RecordingVerdict::Satisfied, None),
             "{route}: another role's recommendation is no enabledness predecessor"
         );
-        let mut expected = without.clone();
-        for row in &mut expected.3 {
-            for witness in &mut row.3 {
-                *witness += 1;
-            }
+        assert_eq!(settled_outcome(route, &assessed), outcome, "{route}");
+        assert_eq!(assessed.global, global, "{route}");
+        assert_eq!(assessed.closure, closure, "{route}");
+        let mut extra: Vec<&RecordingObligation> = assessed.obligations.iter().collect();
+        for expected in &common {
+            let at = extra
+                .iter()
+                .position(|entry| row(entry, 0) == *expected)
+                .unwrap_or_else(|| panic!("{route}: no row equals {expected:?}: {extra:?}"));
+            extra.remove(at);
         }
-        assert_eq!(
-            (
-                settled_outcome(route, &assessed),
-                assessed.global.clone(),
-                assessed.closure.clone(),
-                rows_except(&assessed, "Review::Main::Advise"),
-            ),
-            expected,
-            "{route}: equal to the recording without the step on every other member"
-        );
+        // The extra rows are exactly the observed Advise step's own: its one
+        // enabledness row and its one `as (...) { true }` constraint row,
+        // both satisfied.
+        let kinds: Vec<&str> = extra
+            .iter()
+            .map(|entry| entry.obligation.kind.as_str())
+            .collect();
+        assert_eq!(kinds, ["enabledness", "constraint"], "{route}: {extra:?}");
+        for advise in extra {
+            assert_eq!(advise.obligation.node.as_deref(), Some(ADVISE), "{route}");
+            assert_eq!(advise.witness, [0], "{route}");
+            assert_eq!(
+                (advise.verdict, advise.cause),
+                (RecordingVerdict::Satisfied, None),
+                "{route}"
+            );
+            assert!(
+                advise.attempt_outcomes.is_none()
+                    && advise.violations.is_empty()
+                    && advise.awaiting.is_empty(),
+                "{route}: {advise:?}"
+            );
+        }
     });
 }
 
+/// SR-014 FND-002: a `recommend` step of the step's own role keeps rule 1,
+/// observed but reversed and omitted.
 #[test]
 #[trace("FR-895-AC-70")]
 fn recommend_step_of_the_same_role_stays_an_enabledness_predecessor() {
     let source = REVIEW.replace("recommend Advise by Buyer", "recommend Advise by Seller");
     with_review(&source, |route, system, budget, cancel| {
-        let advise = json!({"kind": "recommend", "node": "Review::Main::Advise",
-            "role": "Seller", "record": {}});
         let assessed = raw_rows(
             route,
             system,
             budget,
             cancel,
-            vec![apply_observation(), advise],
+            vec![apply_observation(), advise_by("Seller")],
             json!({"Seller": [0, 1]}),
         );
         assert_eq!(
@@ -419,41 +571,78 @@ fn recommend_step_of_the_same_role_stays_an_enabledness_predecessor() {
             "{route}: Apply before its own role's Advise"
         );
         assert_eq!(assessed.global.label, "refuted", "{route}");
+        omitted(
+            route,
+            system,
+            (budget, cancel),
+            (vec![apply_observation()], json!({"Seller": [0]})),
+            closed_premises(),
+            0,
+        );
     });
+}
 
-    // A required same-role event before Apply, omitted from the recording:
-    // undecided while the history is open, violated once it is closed.
-    let source = without_advice().replace(
-        "attempt Apply by Seller",
-        "event Ready by Seller as (ready: Boolean) { true };\nattempt Apply by Seller",
+/// SR-014 FND-002: with the cross-role `Advise` present, an omitted
+/// same-role event and an omitted or unordered cross-role ordinary
+/// predecessor stay required.
+#[test]
+#[trace("FR-895-AC-70")]
+fn other_predecessors_stay_required_with_a_cross_role_recommendation_present() {
+    let advise_line =
+        "recommend Advise by Buyer on M::Cell::add contracts [Room] as (advice: Boolean) { true };\n";
+    let source = REVIEW.replace(
+        advise_line,
+        &format!("{advise_line}event Ready by Seller as (ready: Boolean) {{ true }};\n"),
     );
     with_review(&source, |route, system, budget, cancel| {
-        for (state, expected) in [
-            ("open", (RecordingVerdict::Pending, None)),
+        omitted(
+            route,
+            system,
+            (budget, cancel),
             (
-                "closed",
-                (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
+                vec![advise_by("Buyer"), apply_observation()],
+                json!({"Buyer": [0], "Seller": [1]}),
             ),
-        ] {
-            let mut recording = document(
-                vec![apply_observation()],
-                json!({"Seller": [0]}),
-                0,
-                Vec::new(),
-                json!([]),
-            );
-            recording["closure"]["state"] = json!(state);
-            if state == "closed" {
-                recording["closure"]["premises"] =
-                    json!([{"kind": "execution", "node": "Review::Closed"}]);
-            }
-            let assessed = admitted(route, system, budget, cancel, &recording);
-            assert_eq!(
-                enabledness(&assessed, 0),
-                expected,
-                "{route}: {state} history without Ready"
-            );
-        }
+            closed_premises(),
+            1,
+        );
+    });
+    let source = REVIEW
+        .replace(
+            "role Seller on M::Cell;",
+            "role Seller on M::Cell;\nrole Carol on M::Cell;",
+        )
+        .replace(
+            advise_line,
+            &format!("{advise_line}event Told by Carol as (told: Boolean) {{ true }};\n"),
+        );
+    with_review(&source, |route, system, budget, cancel| {
+        omitted(
+            route,
+            system,
+            (budget, cancel),
+            (
+                vec![advise_by("Buyer"), apply_observation()],
+                json!({"Buyer": [0], "Seller": [1]}),
+            ),
+            closed_premises(),
+            1,
+        );
+        let told = json!({"kind": "event", "node": "Review::Main::Told", "role": "Carol",
+            "record": true});
+        let assessed = raw_rows(
+            route,
+            system,
+            budget,
+            cancel,
+            vec![advise_by("Buyer"), apply_observation(), told],
+            json!({"Buyer": [0], "Seller": [1], "Carol": [2]}),
+        );
+        assert_eq!(
+            enabledness(&assessed, 1),
+            (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
+            "{route}: Told observed but not ordered before Apply"
+        );
     });
 }
 
@@ -484,6 +673,179 @@ fn cross_role_step_that_is_not_a_recommendation_stays_an_enabledness_predecessor
     });
 }
 
+/// SR-012 FND-001: a `recommend` step that a `join all` branch or a taken
+/// case supplies keeps that control's rule. Dropping it would leave its
+/// branch empty and Apply satisfied.
+#[test]
+#[trace("FR-895-AC-70")]
+fn recommend_step_under_a_join_or_a_taken_case_stays_an_enabledness_predecessor() {
+    let advise =
+        "recommend Advise by Buyer on M::Cell::add contracts [Room] as (advice: Boolean) { true };";
+    let joined = REVIEW.replace(
+        advise,
+        &format!(
+            "parallel Both {{ branch left sequence Left {{ {advise} }} \
+             branch right sequence Right {{ event Ready by Seller as (ready: Boolean) {{ true }}; }} }} \
+             join all [left, right];"
+        ),
+    );
+    with_review(&joined, |route, system, budget, cancel| {
+        let ready = json!({"kind": "event", "node": "Review::Main::Both::right::Right::Ready",
+            "role": "Seller", "record": true});
+        omitted(
+            route,
+            system,
+            (budget, cancel),
+            (vec![ready, apply_observation()], json!({"Seller": [0, 1]})),
+            json!([
+                {"kind": "execution", "node": "Review::Closed"},
+                {"kind": "branch", "node": "Review::Main::Both::left"},
+                {"kind": "branch", "node": "Review::Main::Both::right"}
+            ]),
+            1,
+        );
+    });
+    let cased = REVIEW.replace(
+        advise,
+        &format!(
+            "event Ready by Seller as (ready: Boolean) {{ true }};\n\
+             choice Decide by Seller visible (ready) {{ case yes when {{ ready }} sequence Yes {{ {advise} }} \
+             case no when {{ not ready }} sequence No {{ }} }}"
+        ),
+    );
+    with_review(&cased, |route, system, budget, cancel| {
+        let ready = json!({"kind": "event", "node": "Review::Main::Ready", "role": "Seller",
+            "record": true});
+        let case = json!({"kind": "case", "node": "Review::Main::Decide::yes", "role": "Seller",
+            "keys": {}});
+        let assessed = raw_rows(
+            route,
+            system,
+            budget,
+            cancel,
+            vec![ready, case, apply_observation()],
+            json!({"Seller": [0, 1, 2]}),
+        );
+        assert_eq!(
+            enabledness(&assessed, 2),
+            (RecordingVerdict::Pending, None),
+            "{route}: the taken case's Advise is still required"
+        );
+    });
+}
+
+/// An `on each` protocol in which `Buyer` can also message `Seller` after
+/// `Apply`.
+fn channel_review() -> String {
+    REVIEW
+        .replace(
+            "protocol Review using pp over (k: M::Core) on origin {",
+            "record Ack { ok: Boolean; }\n\
+             protocol Review using pp over (k: M::Core) on each (trigger: M::Cell) {",
+        )
+        .replace("observe role Buyer on M::Cell;", "role Buyer on M::Cell;")
+        .replace(
+            "role Seller on M::Cell;",
+            "role Seller on M::Cell;\n\
+             channel Order from Buyer to Seller carries Ack ordering unordered delivery exactly-once-premise capacity 4 overflow reject;",
+        )
+        .replace(
+            "event Noted by Seller as (noted: Boolean) { true };",
+            "event Noted by Seller as (noted: Boolean) { true };\n\
+             send Placed via Order as (placed: Ack) { true };\n\
+             receive Got via Order of Placed as (got: Ack) { true };",
+        )
+}
+
+fn workflow(identity: &[u8]) -> Value {
+    json!({"authority": "test/workflow", "kind": "workflow-instance", "identity": identity})
+}
+
+/// An `on each` recording of `observations`, with no lifecycle.
+fn on_each(observations: Vec<Value>, local_order: Value, correlations: Value) -> Value {
+    json!({"format": "filament.protocol-recording/1", "protocol": "Review",
+        "identity": {"authority": "test", "identity": "recording"},
+        "observations": observations, "local_order": local_order,
+        "correlations": correlations, "closure": {"state": "open", "premises": []}})
+}
+
+/// SR-012 FND-002: only a correlated message in the step's own instance
+/// keeps another role's `recommend` step a predecessor.
+#[test]
+#[trace("FR-895-AC-70")]
+fn only_a_channel_in_the_steps_instance_keeps_a_cross_role_recommendation() {
+    with_review(&channel_review(), |route, system, budget, cancel| {
+        let at = |kind: &str, node: &str, role: &str, instance: &[u8], extra: Value| {
+            let mut observation = json!({"kind": kind, "node": format!("Review::Main::{node}"),
+                "role": role, "instance": workflow(instance)});
+            for (member, value) in extra.as_object().expect("members") {
+                observation[member] = value.clone();
+            }
+            observation
+        };
+        let message = json!({"keys": {"message": "m", "delivery": "d"}, "record": {"ok": true}});
+        let recording = |channel: &[u8]| {
+            on_each(
+                vec![
+                    at(
+                        "recommend",
+                        "Advise",
+                        "Buyer",
+                        b"w-1",
+                        json!({"record": {}}),
+                    ),
+                    at(
+                        "attempt",
+                        "Apply",
+                        "Seller",
+                        b"w-1",
+                        json!({"keys": {"attempt": "apply-1"}, "outcome": "successful"}),
+                    ),
+                    at("send", "Placed", "Buyer", channel, message.clone()),
+                    at("receive", "Got", "Seller", channel, message.clone()),
+                ],
+                // The message is sent before Advise and received after Apply,
+                // so Advise is never causally before Apply.
+                json!({"Buyer": [2, 0], "Seller": [1, 3]}),
+                json!([{"send": 2, "receive": 3}]),
+            )
+        };
+        let assess = |recording: &Value| {
+            assess_in(system, budget, cancel, recording, None)
+                .unwrap_or_else(|error| panic!("{route}: the authored rows must admit: {error}"))
+        };
+        let unrelated = assess(&recording(b"w-2"));
+        assert_eq!(
+            enabledness(&unrelated, 1),
+            (RecordingVerdict::Satisfied, None),
+            "{route}: a channel in another instance leaves Apply unchanged"
+        );
+        let relevant = assess(&recording(b"w-1"));
+        assert_eq!(
+            enabledness(&relevant, 1),
+            (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
+            "{route}: a channel in Apply's instance keeps Advise a predecessor"
+        );
+
+        // SR-014 FND-003: an `on each` recommendation with no instance keeps
+        // the ordinary `on each` admission refusal, so no relationship or
+        // lifecycle authority follows.
+        let mut missing = recording(b"w-2");
+        missing["observations"][0]
+            .as_object_mut()
+            .expect("observation")
+            .remove("instance");
+        let error = assess_in(system, budget, cancel, &missing, None)
+            .err()
+            .unwrap_or_else(|| panic!("{route}: an on-each observation names its instance"));
+        assert_eq!(error.cause(), "missing-member", "{route}: {error}");
+        assert_eq!(
+            error.pointer(),
+            Some("/observations/0/instance"),
+            "{route}: {error}"
+        );
+    });
+}
 #[test]
 #[trace("FSpec-FR-737-AC-16")]
 fn recording_whose_recommendation_the_protocol_does_not_offer_there_is_a_mismatch() {
@@ -499,7 +861,7 @@ fn recording_whose_recommendation_the_protocol_does_not_offer_there_is_a_mismatc
         recording["observations"][0]["record"] =
             recording["lifecycle"]["prefix"][0]["transition"]["recommendation"].clone();
         let assessed = admitted(route, system, budget, cancel, &recording);
-        not_offered(route, &assessed, 0);
+        not_offered(route, &assessed, 0, &[ADVISE, APPLY]);
 
         // Each FR-822 member of the bound record is compared.
         let record = &native.advise["transition"]["recommendation"];
@@ -523,19 +885,29 @@ fn recording_whose_recommendation_the_protocol_does_not_offer_there_is_a_mismatc
             let mut recording = honest.clone();
             recording["observations"][0]["record"][member] = changed;
             let assessed = admitted(route, system, budget, cancel, &recording);
-            refused_at(route, &assessed, "/observations/0/record");
+            refused_at(route, &assessed, "/observations/0/record", &[ADVISE, APPLY]);
         }
 
         // Another checked recommend control, and another role.
         let mut recording = honest.clone();
         recording["observations"][0]["node"] = json!("Review::Main::Again");
         let assessed = admitted(route, system, budget, cancel, &recording);
-        refused_at(route, &assessed, "/lifecycle/bindings/0/transition");
+        refused_at(
+            route,
+            &assessed,
+            "/lifecycle/bindings/0/transition",
+            &["Review::Main::Again", APPLY],
+        );
         let mut recording = honest.clone();
         recording["observations"][0]["role"] = json!("Seller");
         recording["local_order"] = json!({"Seller": [0, 1]});
         let assessed = admitted(route, system, budget, cancel, &recording);
-        refused_at(route, &assessed, "/lifecycle/bindings/0/transition");
+        refused_at(
+            route,
+            &assessed,
+            "/lifecycle/bindings/0/transition",
+            &[ADVISE, APPLY],
+        );
 
         // A node that is no checked recommend control, of the same construct
         // kind and of another kind, is refused at ordinary admission.
@@ -553,39 +925,54 @@ fn recording_whose_recommendation_the_protocol_does_not_offer_there_is_a_mismatc
             );
         }
 
-        // The observation's member set is closed.
+        // SR-012 FND-004: a node that names no protocol node is refused at
+        // its `node`, like a wrong control.
+        let mut recording = honest.clone();
+        recording["observations"][0]["node"] = json!("Review::Main::Absent");
+        let error = assess(system, budget, cancel, &recording)
+            .err()
+            .unwrap_or_else(|| panic!("{route}: an unknown node is no recommend control"));
+        assert_eq!(error.cause(), "invalid-value", "{route}: {error}");
+        assert_eq!(error.pointer(), Some("/observations/0/node"), "{route}");
+
+        // SR-012 FND-003/FND-004: the observation's member set is closed and
+        // read from the supplied member names, whatever their values.
+        let mut cases = Vec::new();
         for (member, value) in [
             ("keys", json!({"attempt": "advise-1"})),
+            ("keys", json!({})),
+            ("keys", json!(5)),
+            ("clocks", json!({})),
             ("outcome", json!("successful")),
+            ("outcome", Value::Null),
             ("evidence", json!({"checkpoint": 1})),
             ("occurrence", json!({"path": {"steps": []}, "ordinal": 0})),
+            ("occurrence", Value::Null),
+            ("fresh", json!(1)),
         ] {
             let mut recording = honest.clone();
             recording["observations"][0][member] = value;
+            cases.push((recording, "unknown-member", member));
+        }
+        for member in ["node", "role", "record"] {
+            let mut recording = honest.clone();
+            recording["observations"][0]
+                .as_object_mut()
+                .expect("observation")
+                .remove(member);
+            cases.push((recording, "missing-member", member));
+        }
+        for (recording, cause, member) in cases {
             let error = assess(system, budget, cancel, &recording)
                 .err()
-                .unwrap_or_else(|| panic!("{route}: `{member}` is not a recommend member"));
-            assert_eq!(
-                error.cause(),
-                "unknown-member",
-                "{route}: {member}: {error}"
-            );
+                .unwrap_or_else(|| panic!("{route}: `{member}`: {cause}"));
+            assert_eq!(error.cause(), cause, "{route}: {member}: {error}");
             assert_eq!(
                 error.pointer(),
                 Some(format!("/observations/0/{member}").as_str()),
                 "{route}: {error}"
             );
         }
-        let mut recording = honest.clone();
-        recording["observations"][0]
-            .as_object_mut()
-            .expect("observation")
-            .remove("record");
-        let error = assess(system, budget, cancel, &recording)
-            .err()
-            .unwrap_or_else(|| panic!("{route}: a recommend observation requires its record"));
-        assert_eq!(error.cause(), "missing-member", "{route}: {error}");
-        assert_eq!(error.pointer(), Some("/observations/0/record"), "{route}");
     });
 }
 
@@ -613,6 +1000,44 @@ fn recommend_observation_with_an_explicit_origin_instance_matches_like_one_that_
     });
 }
 
+/// SR-014 FND-003: a replicated role's recommendation, naming its member, is
+/// admitted, and an explicit origin instance assesses like an inherited one.
+#[test]
+#[trace("FSpec-FR-737-AC-15", "FSpec-FR-737-AC-16")]
+fn replicated_recommendation_admits_with_an_explicit_or_an_inherited_origin_instance() {
+    let source = REVIEW.replace(
+        "observe role Buyer on M::Cell;",
+        "observe role Buyer each M::Cell from cells max 1 lifetime workflow;",
+    );
+    with_review(&source, |route, system, budget, cancel| {
+        let advise = json!({"kind": "recommend", "node": ADVISE, "role": "Buyer",
+            "role_instance": {"authority": "test", "identity": "cell-a"}, "record": {}});
+        let rows_of = |advise: Value| {
+            let assessed = raw_rows(
+                route,
+                system,
+                budget,
+                cancel,
+                vec![advise, apply_observation()],
+                json!({"Buyer": [0], "Seller": [1]}),
+            );
+            assert_eq!(
+                enabledness(&assessed, 1),
+                (RecordingVerdict::Satisfied, None),
+                "{route}"
+            );
+            assessed
+                .obligations
+                .iter()
+                .map(|entry| row(entry, 0))
+                .collect::<Vec<_>>()
+        };
+        let mut explicit = advise.clone();
+        explicit["instance"] = execution_instance();
+        assert_eq!(rows_of(advise), rows_of(explicit), "{route}");
+    });
+}
+
 #[test]
 #[trace("FSpec-FR-737-AC-17")]
 fn recording_that_omits_the_recommendation_before_apply_is_not_conforming() {
@@ -628,7 +1053,7 @@ fn recording_that_omits_the_recommendation_before_apply_is_not_conforming() {
             json!([{"observation": 0, "transition": 0}]),
         );
         let assessed = admitted(route, system, budget, cancel, &recording);
-        not_offered(route, &assessed, 0);
+        not_offered(route, &assessed, 0, &[APPLY]);
     });
 }
 
@@ -645,7 +1070,7 @@ fn recommend_step_without_a_bound_observation_is_incomplete() {
             json!([{"observation": 0, "transition": 1}]),
         );
         let assessed = admitted(route, system, budget, cancel, &recording);
-        incomplete(route, &assessed);
+        incomplete(route, &assessed, &[APPLY]);
     });
 }
 
@@ -670,7 +1095,28 @@ fn recommend_step_with_two_bound_observations_refuses_at_bindings() {
             ]),
         );
         let assessed = admitted(route, system, budget, cancel, &recording);
-        refused_at(route, &assessed, "/lifecycle/bindings/1/transition");
+        refused_at(
+            route,
+            &assessed,
+            "/lifecycle/bindings/1/transition",
+            &[ADVISE, ADVISE, APPLY],
+        );
+
+        // SR-012 FND-005: the later supplied entry is named whatever the
+        // observations' order: bindings naming observations [1, 0, 2].
+        let mut permuted = recording.clone();
+        permuted["lifecycle"]["bindings"] = json!([
+            {"observation": 1, "transition": 0},
+            {"observation": 0, "transition": 0},
+            {"observation": 2, "transition": 1}
+        ]);
+        let assessed = admitted(route, system, budget, cancel, &permuted);
+        refused_at(
+            route,
+            &assessed,
+            "/lifecycle/bindings/1/transition",
+            &[ADVISE, ADVISE, APPLY],
+        );
     });
 }
 
@@ -704,7 +1150,12 @@ fn recommend_successor_changes_only_control_and_a_forged_post_key_refuses() {
         let mut recording = review_recording(&native);
         recording["lifecycle"]["prefix"][0]["post_state"] = native.initial.clone();
         let assessed = admitted(route, system, budget, cancel, &recording);
-        refused_at(route, &assessed, "/lifecycle/prefix/0/post_state");
+        refused_at(
+            route,
+            &assessed,
+            "/lifecycle/prefix/0/post_state",
+            &[ADVISE, APPLY],
+        );
 
         // A changed model value with the honest control advance.
         let mut forged = after.clone();
@@ -712,6 +1163,11 @@ fn recommend_successor_changes_only_control_and_a_forged_post_key_refuses() {
         let mut recording = review_recording(&native);
         recording["lifecycle"]["prefix"][0]["post_state"] = encoded(&forged);
         let assessed = admitted(route, system, budget, cancel, &recording);
-        refused_at(route, &assessed, "/lifecycle/prefix/0/post_state");
+        refused_at(
+            route,
+            &assessed,
+            "/lifecycle/prefix/0/post_state",
+            &[ADVISE, APPLY],
+        );
     });
 }
