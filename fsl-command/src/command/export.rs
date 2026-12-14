@@ -679,7 +679,7 @@ fn finish(
     observer: Option<&AdmittedObserver>,
     output: Option<&Path>,
 ) -> Result<Option<RunResult>> {
-    let application = fsl_replay::build_inventory(&fsl_route::Registry::new()).application;
+    let application = fsl_replay::Application::BUILD;
     let composed = fsl_export::outcome::compose(
         mapped,
         &fsl_export::outcome::OutcomeMetadata::new(

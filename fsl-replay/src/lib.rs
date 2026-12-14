@@ -1027,7 +1027,8 @@ pub use admitted::{
 };
 pub use bounds::{BoundExceeded, ReplayLimits, DEFAULT_REPLAY_INPUT_BYTES};
 pub use build_inventory::{
-    build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, Profile,
+    build_inventory, Advertisement, Application, BuildInventory, Consumer, Family, InventoryList,
+    Profile, UnknownInventoryList,
 };
 pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,

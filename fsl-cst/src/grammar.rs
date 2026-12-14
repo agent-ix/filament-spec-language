@@ -419,7 +419,12 @@ fn source_and_types(g: &mut Grammar) {
             x("language"),
             Rule::Terminal(Terminal::TextValue("ix:native")),
             x("edition"),
-            Rule::Terminal(Terminal::TextValue(crate::EDITION)),
+            Rule::Choice(
+                crate::EDITIONS
+                    .iter()
+                    .map(|edition| Rule::Terminal(Terminal::TextValue(edition)))
+                    .collect(),
+            ),
             x(";"),
         ]),
     );
