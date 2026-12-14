@@ -3118,7 +3118,7 @@ impl<'a> ModelSystem<'a> {
     /// A universe of no selected model's population is refused either way.
     #[implements("FR-940-AC-61")]
     #[implements("FR-226-AC-9")]
-    #[implements("FR-1051-AC-43", "FR-940-AC-61")]
+    #[implements("FR-1051-AC-43")]
     fn over_model_of(
         mut request: ModelSimulationRequest<'a>,
         model: &str,
