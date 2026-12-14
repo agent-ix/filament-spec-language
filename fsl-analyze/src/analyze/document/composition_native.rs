@@ -464,19 +464,23 @@ pub(super) fn bind_run_digest(
     items: &mut [Value],
     request: &[u8],
 ) -> Result<(), AnalyzeDocumentError> {
+    let native = |item: &Value| {
+        item.get("record")
+            .and_then(|record| record.get("backend"))
+            .and_then(Value::as_str)
+            == Some(NATIVE_COMPOSITION_BACKEND)
+            && item.get("discharge").is_some()
+    };
+    // A run with no native composition item reads no request document.
+    if !items.iter().any(native) {
+        return Ok(());
+    }
     let document: Value =
         serde_json::from_slice(request).map_err(|_| AnalyzeDocumentError::Fault)?;
     let digest = fsl_replay::planner::canonical_digest(&document)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
-    for item in items {
-        let native = item
-            .get("record")
-            .and_then(|record| record.get("backend"))
-            .and_then(Value::as_str)
-            == Some(NATIVE_COMPOSITION_BACKEND);
-        if let Some(discharge) = item.get_mut("discharge").filter(|_| native) {
-            discharge["run"] = json!({"digest": digest});
-        }
+    for item in items.iter_mut().filter(|item| native(item)) {
+        item["discharge"]["run"] = json!({"digest": digest});
     }
     Ok(())
 }
@@ -490,7 +494,7 @@ impl super::SettledRun {
     ///
     /// [`AnalyzeDocumentError::Fault`] when `request` is not a JSON document.
     #[implements("FR-1044-AC-18")]
-    pub fn bind_composition_run(&mut self, request: &[u8]) -> Result<(), AnalyzeDocumentError> {
+    pub fn bind_run(&mut self, request: &[u8]) -> Result<(), AnalyzeDocumentError> {
         bind_run_digest(&mut self.items, request)?;
         if let Some(items) = self.document.get_mut("items").and_then(Value::as_array_mut) {
             bind_run_digest(items, request)?;

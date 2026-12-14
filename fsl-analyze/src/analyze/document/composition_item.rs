@@ -564,26 +564,50 @@ impl CompositionFront for Context<'_> {
 
     #[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
     fn documents(&self) -> Vec<DocumentDigest> {
-        let mut documents: Vec<DocumentDigest> = Vec::new();
-        for reference in self
-            .binding
-            .initial
-            .iter()
-            .chain(&self.binding.universe_selectors)
-        {
-            let wire = json!({"authority": reference.authority, "identity": reference.identity});
-            if documents.iter().any(|entry| entry.reference == wire) {
-                continue;
-            }
-            if let Some(bytes) = self.binding.snapshots.get(reference) {
-                documents.push(DocumentDigest {
-                    reference: wire,
-                    digest: fsl_replay::planner::content_digest(bytes),
-                });
-            }
-        }
-        documents
+        subject_documents(self.binding)
     }
+}
+
+/// The content digest of each snapshot and universe document `binding`'s
+/// default subject names, each once, in subject order.
+#[implements("FR-1044-AC-18", "FSpec-FR-176-AC-10")]
+pub(super) fn subject_documents(binding: &SubjectBinding<'_>) -> Vec<DocumentDigest> {
+    let mut documents: Vec<DocumentDigest> = Vec::new();
+    for reference in binding.initial.iter().chain(&binding.universe_selectors) {
+        let wire = json!({"authority": reference.authority, "identity": reference.identity});
+        if documents.iter().any(|entry| entry.reference == wire) {
+            continue;
+        }
+        if let Some(bytes) = binding.snapshots.get(reference) {
+            documents.push(DocumentDigest {
+                reference: wire,
+                digest: fsl_replay::planner::content_digest(bytes),
+            });
+        }
+    }
+    documents
+}
+
+/// The precondition and postcondition clauses of a component.
+pub(super) type Contracts = Vec<(StateClauseKind, NodeKey)>;
+
+/// The precondition and postcondition clauses the admitted component
+/// `package` declares, by clause key (FSpec FR-176 "Shared subject").
+#[implements("FR-1044-AC-17")]
+pub(super) fn package_contracts(package: &fsl_package::BarePackage<'_>) -> Option<Contracts> {
+    use filament_checked::model::observation::Observation;
+    let mut contracts: Contracts = package
+        .state_clause_declarations()
+        .ok()?
+        .into_iter()
+        .filter_map(|clause| match clause.observation {
+            Observation::Pre => Some((StateClauseKind::Precondition, clause.identity)),
+            Observation::Post => Some((StateClauseKind::Postcondition, clause.identity)),
+            _ => None,
+        })
+        .collect();
+    contracts.sort_by(|left, right| left.1.cmp(&right.1));
+    Some(contracts)
 }
 
 /// The selection a premise item of the guarantee `clause` is resolved from.
