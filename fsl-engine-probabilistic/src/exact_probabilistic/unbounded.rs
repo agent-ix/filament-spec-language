@@ -238,17 +238,18 @@ pub struct LongRunResult {
     /// state whose optimum leaves its component takes the exit, and the rest of
     /// the component heads for it.
     pub policy: Option<Vec<Option<usize>>>,
-    /// Over every scheduler, the action each component state takes to realise
-    /// its own component's value inside it (the policy its gain–bias pair
-    /// belongs to); absent for workloads.
+    /// Component proof actions over every scheduler; absent for workloads.
+    /// A mixed weighted MEC uses a positive-denominator attaining policy for
+    /// its primary pair. The separate `policy` attains the combined values.
     pub component_policy: Option<Vec<Option<usize>>>,
-    /// Gain–bias equations per recurrent component.
+    /// Gain–bias equations per recurrent component, with the positive ratio
+    /// in a mixed weighted MEC. Its combined result is in `components`.
     pub gain_bias: Vec<GainBias>,
     /// One scalar unweighted pair and attaining subcomponent per mixed MEC.
     pub zero_weight: Vec<ZeroWeightResult>,
 }
 
-/// Numerical zero-subcomponent evidence, independently checked on emission.
+/// Candidate numerical zero-subcomponent evidence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ZeroWeightResult {
     /// The complete parent maximal end component.
