@@ -8,6 +8,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::node_wire::node_key_to_json;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::certificate::subject::vocabulary::SubjectBinding;
 use fsl_replay_base::proof_result::subject_universes::{bind_universes, SubjectDocuments};
 use fsl_semantics::check::ExtentClass;
 use ix_trace_rs::implements;
@@ -241,6 +242,8 @@ pub enum TransferSettlementRefusal {
 /// Settle a transfer from its owning checked declarations and original
 /// terminal records. Premise keys select and spell slots; they confer no
 /// in-process proof or stutter-closure authority.
+/// The concrete and abstract subject bindings are the selected request inputs.
+/// Every origin is matched against them; they grant no native proof custody.
 ///
 /// Callers cannot construct unchecked facts or settlements.
 ///
@@ -267,13 +270,21 @@ pub enum TransferSettlementRefusal {
 ///
 /// # Errors
 /// Refuses a missing declaration, a mismatched slot, or a native record
-/// without its unchanged original checked-obligation custody.
-#[implements("FR-1030-AC-13", "FR-1030-AC-11")]
+/// proof without its unchanged original checked-obligation custody. Nonproof
+/// records retain their unproved slot outcome after subject admission.
+#[implements(
+    "FR-1030-AC-3",
+    "FR-1030-AC-13",
+    "FR-1030-AC-11",
+    "FSpec-FR-820-AC-3",
+    "FSpec-FR-820-AC-4"
+)]
 pub fn settle_transfer(
     package: &CheckedPackage,
     refinement: &NodeKey,
     clause: &OccurrenceKey,
     premises: [TransferPremise<'_>; 2],
+    subjects: [&SubjectBinding<'_>; 2],
     budget: Budget,
     policy: CertificationPolicy,
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
@@ -283,6 +294,7 @@ pub fn settle_transfer(
         admit_identity(package, premise.parts().0)?;
     }
     let [refinement_premise, claim_premise] = premises;
+    let [concrete_binding, abstract_binding] = subjects;
     let (refinement_key, refinement_record) = refinement_premise.parts();
     let (claim_key, claim_record) = claim_premise.parts();
     let (declaration, refinement_facts) = graph
@@ -336,39 +348,48 @@ pub fn settle_transfer(
             "abstract fairness identity",
         ));
     }
-    let (stutter_closure, _) = admit_record(package, read, claim_premise, &abstract_subject)?;
-    let (_, subject) = admit_record(package, read, refinement_premise, &subject)?;
+    let (stutter_closure, _) = admit_record(
+        package,
+        read,
+        claim_premise,
+        &abstract_subject,
+        abstract_binding,
+    )?;
+    let (_, subject) = admit_record(
+        package,
+        read,
+        refinement_premise,
+        &subject,
+        concrete_binding,
+    )?;
     let facts = TransferFacts::from_package(package, refinement, clause, subject, identities)?;
-    if let (Some(refinement), Some(claim)) = (
-        refinement_record.transfer_context(),
-        claim_record.transfer_context(),
-    ) {
-        if refinement.abstract_initial() != Some(claim.initial()) {
+    if let Some(refinement) = refinement_record.transfer_context() {
+        if refinement.abstract_initial() != Some(abstract_binding.initial.as_slice()) {
             return Err(TransferSettlementRefusal::Binding(
                 "abstract initial document references",
             ));
         }
-        if claim.initial().iter().any(|document| {
+        if abstract_binding.initial.iter().any(|document| {
             SubjectDocuments::get(&refinement.documents(), document)
-                != SubjectDocuments::get(&claim.documents(), document)
+                != abstract_binding.snapshots.get(document).map(Vec::as_slice)
                 || SubjectDocuments::get(&refinement.documents(), document).is_none()
         }) {
             return Err(TransferSettlementRefusal::Binding(
                 "abstract initial document contents",
             ));
         }
-        if declaration.populations().len() != claim.universes().len()
+    }
+    if declaration.populations().len() != abstract_binding.universes.len()
             || declaration.populations().iter().any(|row| {
-                let concrete = refinement.universes().iter()
+                let concrete = concrete_binding.universes.iter()
                     .find(|universe| &universe.population == row.concrete_population());
-                let abstract_universe = claim.universes().iter()
+                let abstract_universe = abstract_binding.universes.iter()
                     .find(|universe| &universe.population == row.abstract_population());
                 !matches!((concrete, abstract_universe), (Some(concrete), Some(abstract_universe)) if concrete.keys == abstract_universe.keys)
             })
         {
             return Err(TransferSettlementRefusal::Binding("refinement population mapping"));
         }
-    }
     let settled = TransferSettlement::from_settled_facts(
         &facts,
         stutter_closure,
@@ -419,17 +440,29 @@ fn admit_identity(
     Ok(())
 }
 
-#[implements("FR-1030-AC-13")]
+#[implements(
+    "FR-1030-AC-3",
+    "FR-1030-AC-13",
+    "FSpec-FR-820-AC-3",
+    "FSpec-FR-820-AC-4"
+)]
 fn admit_record(
     package: &CheckedPackage,
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
     premise: TransferPremise<'_>,
     subject: &Value,
+    binding: &SubjectBinding<'_>,
 ) -> Result<(bool, Value), TransferSettlementRefusal> {
     let (key, record) = premise.parts();
     let temporal = key.temporal.as_ref().ok_or(super::KeyWireError)?;
+    let selected_subject = selected_subject(package, binding)?;
+    if subject != &selected_subject {
+        return Err(TransferSettlementRefusal::Binding(
+            "original subject selection",
+        ));
+    }
     if premise.is_supplied() {
-        return Ok((temporal.stutter_closure, subject.clone()));
+        return Ok((temporal.stutter_closure, selected_subject));
     }
     match record.transfer_context() {
         Some(context) => {
@@ -482,6 +515,14 @@ fn admit_record(
                     "original subject selection",
                 ));
             }
+            if binding.initial.iter().any(|document| {
+                SubjectDocuments::get(&context.documents(), document)
+                    != binding.snapshots.get(document).map(Vec::as_slice)
+            }) {
+                return Err(TransferSettlementRefusal::Binding(
+                    "initial document contents",
+                ));
+            }
             if context
                 .universe_selectors()
                 .iter()
@@ -502,12 +543,58 @@ fn admit_record(
                     "admitted population universes",
                 ));
             }
+            if universes != binding.universes {
+                return Err(TransferSettlementRefusal::Binding(
+                    "selected population universes",
+                ));
+            }
             Ok((context.stutter_closure(), original_subject))
+        }
+        None if !matches!(record.value(), TerminalValue::Proved { .. }) => {
+            Ok((temporal.stutter_closure, selected_subject))
         }
         None => Err(TransferSettlementRefusal::Binding(
             "checked premise custody",
         )),
     }
+}
+
+/// Normalize the selected concrete input once for either premise origin.
+#[implements("FR-1030-AC-3", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]
+fn selected_subject(
+    package: &CheckedPackage,
+    binding: &SubjectBinding<'_>,
+) -> Result<Value, TransferSettlementRefusal> {
+    if binding.initial.is_empty()
+        || binding
+            .initial
+            .iter()
+            .chain(&binding.universe_selectors)
+            .any(|document| !binding.snapshots.contains_key(document))
+    {
+        return Err(TransferSettlementRefusal::Binding(
+            "selected subject provision",
+        ));
+    }
+    let universes = bind_universes(
+        binding.universe_selectors.iter().cloned(),
+        SubjectDocuments::from_provision(binding.snapshots),
+        package.checker_record().source_packages(),
+    )?;
+    if universes != binding.universes {
+        return Err(TransferSettlementRefusal::Binding(
+            "selected population universes",
+        ));
+    }
+    let documents = |references: &[fsl_semantics::model::observation::DocumentRef]| {
+        references
+            .iter()
+            .map(|document| json!({"authority":document.authority,"identity":document.identity}))
+            .collect::<Vec<_>>()
+    };
+    Ok(
+        json!({"initial_states":documents(&binding.initial),"universes":documents(&binding.universe_selectors),"proof_bounds":[]}),
+    )
 }
 
 #[implements("FSpec-FR-820-AC-1")]

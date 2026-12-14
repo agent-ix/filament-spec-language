@@ -765,7 +765,7 @@ struct ResolvedTransferPremise {
 }
 
 /// Execute selection, premise admission, analysis, and transfer settlement.
-#[implements("FR-1052-AC-17", "FR-1030-AC-2")]
+#[implements("FR-1052-AC-17", "FR-1030-AC-2", "FR-1030-AC-3", "FR-1030-AC-13")]
 pub fn execute_transfer(
     input: TransferExecutionInput<'_>,
 ) -> Result<TransferExecutionResult, TransferExecutionFailure> {
@@ -931,7 +931,7 @@ pub fn execute_transfer(
         None => {
             let analyzed = analyze_transfer_items(
                 (checked, package),
-                concrete_binding,
+                concrete_binding.clone(),
                 vec![clone_transfer_claim(&refinement_premise.resolved)?],
                 engines,
                 limits,
@@ -966,7 +966,7 @@ pub fn execute_transfer(
             .collect::<Result<Vec<_>, _>>()?;
         analyze_transfer_items(
             (checked, package),
-            abstract_binding,
+            abstract_binding.clone(),
             items,
             engines,
             limits,
@@ -1026,6 +1026,7 @@ pub fn execute_transfer(
             &refinement_node,
             &claim_key.claim,
             [refinement_input, claim_input],
+            [&concrete_binding, &abstract_binding],
             budget,
             certification,
             None,
