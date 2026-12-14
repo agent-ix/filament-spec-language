@@ -9629,6 +9629,7 @@ fn enum_members(graph: &SemanticGraph) -> HashMap<NodeKey, Vec<NodeKey>> {
 /// at the least declared type name that reaches it (a declared record,
 /// tuple or enum no function names, and the nodes only it names). A node
 /// no declaration reaches has no entry.
+#[implements("FR-096-AC-1", "FR-105-AC-21")]
 fn enclosing_declarations(
     graph: &SemanticGraph,
     occurrences: &DeclarationOccurrences<Location>,
@@ -9647,6 +9648,7 @@ fn enclosing_declarations(
                 Origin::Body { .. }
                     | Origin::Measure { .. }
                     | Origin::StateClause { .. }
+                    | Origin::ModelOperationClause { .. }
                     | Origin::ProtocolAttempt { .. }
             )
         }),

@@ -3236,10 +3236,20 @@ impl SourceCheckedGraph {
         &self.source
     }
 
-    /// Every source reference contributing a declaration, in canonical
+    /// Every source reference contributing a declaration or imported clause body, in canonical
     /// `(authority, identity)` order.
+    #[implements("FR-105-AC-21")]
     pub fn sources(&self) -> Vec<&fsl_foundation::source::provenance::RawSourceRef> {
-        self.sources.iter().collect()
+        self.sources
+            .iter()
+            .chain(
+                self.operation_clause_facts
+                    .values()
+                    .filter_map(|facts| facts.source.as_ref()),
+            )
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
     }
 
     /// The raw source document that declared a source-owned name.

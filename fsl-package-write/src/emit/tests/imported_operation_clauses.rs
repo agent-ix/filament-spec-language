@@ -4,7 +4,7 @@
 use super::receiver_frames::fixture;
 use super::*;
 
-const BEFORE: &str = "\"é\" = \"é\" and self.value >= amount";
+const BEFORE: &str = "true and // é\nself.value >= amount";
 const AFTER: &str = "result >= amount and self.value >= amount";
 
 fn document() -> Value {
@@ -47,20 +47,20 @@ fn document() -> Value {
 }
 
 fn declarations(capture: bool, named: bool) -> (PackageDeclarations, Vec<u8>) {
-    declarations_from(document(), capture, named)
+    declarations_from(document(), capture, named.then_some(BEFORE))
 }
 
 fn declarations_from(
     document: Value,
     capture: bool,
-    named: bool,
+    named: Option<&str>,
 ) -> (PackageDeclarations, Vec<u8>) {
     let document = wire_bytes(&document).unwrap();
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let mut text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel M = {:?};\nfunction marker using v(): Boolean pure {{ true }}", fixture::PACKAGE);
-    if named {
+    if let Some(body) = named {
         text.push_str(&format!(
-            "\npre Named using v on M::Counter::bump {{ {BEFORE} }}\n"
+            "\npre Named using v on M::Counter::bump {{ {body} }}\n"
         ));
     }
     let parsed = fsl_cst::parse(
@@ -300,7 +300,7 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
 #[trace("FR-105-AC-21")]
 fn imported_operation_clauses_check_refusals_use_genuine_clause_text_coordinates() {
     let mut document = document();
-    let text = "self = M::Counter#\"\"";
+    let text = "self = Counter#\"\"";
     let counter = document["types"]
         .as_array_mut()
         .unwrap()
@@ -308,7 +308,7 @@ fn imported_operation_clauses_check_refusals_use_genuine_clause_text_coordinates
         .find(|ty| ty["identity"] == fixture::id("Counter"))
         .unwrap();
     counter["clauses"][0]["text"] = json!(text);
-    let (declarations, _) = declarations_from(document, true, false);
+    let (declarations, _) = declarations_from(document, true, None);
     let regions = declarations.regions();
     let refusals = declarations
         .check(
@@ -427,4 +427,58 @@ fn imported_operation_clauses_preserve_only_the_authored_claim_name() {
     let names = admitted.claim_names().unwrap();
     assert_eq!(names.len(), 1);
     assert_eq!(names[0].name.as_ref(), "Named");
+}
+
+#[test]
+#[trace("FR-105-AC-20", "FR-105-AC-21")]
+fn imported_operation_clauses_preserve_string_equality_facts_and_generated_type_regions() {
+    const STRING_BODY: &str = "\"é\" = \"é\" and self.value >= amount";
+    for (imported, named) in [(false, true), (true, false), (true, true)] {
+        let mut document = document();
+        let counter = document["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|ty| ty["identity"] == fixture::id("Counter"))
+            .unwrap();
+        if imported {
+            counter["clauses"][0]["text"] = json!(STRING_BODY);
+            counter["clauses"][1]["text"] = json!(STRING_BODY);
+        } else {
+            counter["clauses"] = json!([]);
+            counter["operations"][0]["pre"] = json!([]);
+            counter["operations"][0]["post"] = json!([]);
+        }
+        let (declarations, document) =
+            declarations_from(document, true, named.then_some(STRING_BODY));
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .unwrap();
+        let emission = emit_checked(&CheckedPackage::link(graph)).unwrap_or_else(|refusal| {
+            panic!("string equality emits, imported={imported}, named={named}: {refusal:?}")
+        });
+        assert!(emission.omitted().is_empty());
+        super::source_objects::assert_published_checked_package_schema(emission.package().bytes());
+        let wire = wire(&emission);
+        let mut evidence = CheckedPackageEvidence::new();
+        for feature in wire["lock"]["required_features"].as_array().unwrap() {
+            evidence.support_feature(feature.as_str().unwrap());
+        }
+        evidence
+            .insert_domain_package_document(package_identity(&document), document.as_slice())
+            .unwrap();
+        crate::read::read_checked_package_v2(
+            emission.package().bytes(),
+            library(),
+            V2ReadLimits::fixture(),
+            &evidence,
+        )
+        .unwrap_or_else(|refusal| {
+            panic!("strict string equality intake, imported={imported}, named={named}: {refusal:?}")
+        });
+    }
 }
