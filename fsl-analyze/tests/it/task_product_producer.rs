@@ -151,7 +151,7 @@ fn no_release_emitted(
     )
 }
 
-fn unreachable_release() -> World {
+pub(crate) fn unreachable_release() -> World {
     world(&document(&[], &[("fire_a", &["phase"])]), TIMED, &format!(
         "{DENSE}taskset N {{ task a periodic 4 ms deadline 4 ms bcet 1 ms wcet 2 ms priority 1 lo; }}\n\
          schedulable NFp on N under fixed_priority;\n\
@@ -161,7 +161,7 @@ fn unreachable_release() -> World {
     ))
 }
 
-fn release_after_enable() -> World {
+pub(crate) fn release_after_enable() -> World {
     world(&document(&[], &[("fire_a", &["phase"]), ("enable", &["phase"])]), TIMED, &format!(
         "{DENSE}taskset N {{ task a periodic 4 ms deadline 4 ms bcet 1 ms wcet 2 ms priority 1 lo; }}\n\
          schedulable NFp on N under fixed_priority;\n\

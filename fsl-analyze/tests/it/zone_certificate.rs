@@ -9,7 +9,7 @@
 mod false_claim_tests;
 mod mutation_tests;
 mod terminal_classification;
-mod admission;
+pub(crate) mod admission;
 
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
@@ -973,7 +973,7 @@ fn an_admitted_path_is_one_some_behaviour_takes() {
 
 /// `Lock` with a second clock `w`, bounded only by an invariant of a phase
 /// never reached; `ping` resets `x` when `resets`.
-fn lock_with_w(resets: bool) -> World {
+pub(crate) fn lock_with_w(resets: bool) -> World {
     let ping: &[&str] = if resets { &["x"] } else { &[] };
     let reset = if resets {
         "post Pinged using v on M::Call::ping { self.x = 0 ms }\n"
@@ -1140,7 +1140,7 @@ fn every_constant_is_exact_at_the_scale() {
 
 /// A model whose divergence cycle leaves a clock unreset: `loop`, guarded
 /// `y >= 1`, resets `y`, held to `y <= 2`, while `x` grows forever.
-fn drifting() -> World {
+pub(crate) fn drifting() -> World {
     world(
         &document(&["x", "y"], &[("loop", &["y"])]),
         INFINITE,
@@ -1425,28 +1425,45 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
 #[trace("FSpec-TC-371")]
 #[test]
 fn a_strict_guard_at_the_reset_value_is_not_an_advancing_cycle() {
-    let world = quiet(
-        &["x", "y"],
-        &[
-            ("ping", &["y"]),
-            ("go", &["phase"]),
-            ("tock", &["phase", "x"]),
-        ],
-        "",
-        DENSE,
-        "pre Ping using v on M::Call::ping { self.phase = 0 and self.y > 0 ms }\n\
-         post Pinged using v on M::Call::ping { self.y = 0 ms }\n\
-         pre Go using v on M::Call::go { self.phase = 0 }\n\
-         post Gone using v on M::Call::go { self.phase = 1 }\n\
-         pre Tock using v on M::Call::tock { self.phase = 1 and self.x >= 1 ms }\n\
-         post Tocked using v on M::Call::tock { self.phase = 0 and self.x = 0 ms }\n\
-         time invariant Bounded when { true } { self.x <= 1 ms }\n",
-    );
+    let world = strict_reset_world();
     let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
     assert_verdict(
         &(verdict(&world, &certificate)),
         &(ZoneCertificateVerdict::Accepted),
     );
+    check_strict_reset_witness(&world, certificate);
+}
+
+pub(crate) fn strict_reset_world() -> World {
+    guarded_ping_world(false)
+}
+
+pub(crate) fn never_reset_world() -> World {
+    guarded_ping_world(true)
+}
+
+fn guarded_ping_world(never_reset: bool) -> World {
+    let (guard, reset) = if never_reset { ("self.y <= 0 ms", "x") } else { ("self.y > 0 ms", "y") };
+    quiet(
+        &["x", "y"],
+        &[
+            ("ping", &[reset]),
+            ("go", &["phase"]),
+            ("tock", &["phase", "x"]),
+        ],
+        "",
+        DENSE,
+        &format!("pre Ping using v on M::Call::ping {{ self.phase = 0 and {guard} }}\n\
+         post Pinged using v on M::Call::ping {{ self.{reset} = 0 ms }}\n\
+         pre Go using v on M::Call::go {{ self.phase = 0 }}\n\
+         post Gone using v on M::Call::go {{ self.phase = 1 }}\n\
+         pre Tock using v on M::Call::tock {{ self.phase = 1 and self.x >= 1 ms }}\n\
+         post Tocked using v on M::Call::tock {{ self.phase = 0 and self.x = 0 ms }}\n\
+         time invariant Bounded when {{ true }} {{ self.x <= 1 ms }}\n"),
+    )
+}
+
+fn check_strict_reset_witness(world: &World, certificate: Certificate) {
     let ping = certificate
         .edges
         .iter()
@@ -1498,23 +1515,7 @@ fn a_strict_guard_at_the_reset_value_is_not_an_advancing_cycle() {
 #[trace("FR-245-AC-2")]
 #[test]
 fn a_guard_on_a_never_reset_clock_is_not_an_advancing_cycle() {
-    let world = quiet(
-        &["x", "y"],
-        &[
-            ("ping", &["x"]),
-            ("go", &["phase"]),
-            ("tock", &["phase", "x"]),
-        ],
-        "",
-        DENSE,
-        "pre Ping using v on M::Call::ping { self.phase = 0 and self.y <= 0 ms }\n\
-         post Pinged using v on M::Call::ping { self.x = 0 ms }\n\
-         pre Go using v on M::Call::go { self.phase = 0 }\n\
-         post Gone using v on M::Call::go { self.phase = 1 }\n\
-         pre Tock using v on M::Call::tock { self.phase = 1 and self.x >= 1 ms }\n\
-         post Tocked using v on M::Call::tock { self.phase = 0 and self.x = 0 ms }\n\
-         time invariant Bounded when { true } { self.x <= 1 ms }\n",
-    );
+    let world = never_reset_world();
     let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
     assert_verdict(
         &(verdict(&world, &certificate)),

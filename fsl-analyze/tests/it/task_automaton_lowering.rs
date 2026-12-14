@@ -82,7 +82,7 @@ const PAIR: &str = "taskset Pair {\n\
 
 /// Task set `B`, `(C, T = D)` of `(1, 4)`, `(2, 6)` and
 /// `(third, 10)` ms, priorities by period, every task fixed-work.
-fn task_set_b(third: u32) -> String {
+pub(crate) fn task_set_b(third: u32) -> String {
     format!(
         "taskset B {{\n\
          task t1 periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo;\n\
@@ -1064,15 +1064,8 @@ fn an_unequal_budget_product_never_proves_and_stops_with_task_search_evidence() 
 /// is enabled until it fires, releasing the one-shot task `s` whose demand
 /// exceeds its deadline.
 fn run_once(name: &str, items: Value) -> Run {
-    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
-    let body = format!(
-        "{DENSE}\
-         pre GoReady using v on M::Call::go {{ self.phase = 0 }}\n\
-         post GoFired using v on M::Call::go {{ self.phase = 1 }}\n\
-         taskset Once {{ task s sporadic 10 ms deadline 2 ms bcet 3 ms wcet 3 ms priority 1 lo; }}\n\
-         release Once.s on M::Call::go;\n\
-         schedulable OnceFp on Once under fixed_priority;\n"
-    );
+    use crate::timed_world::{document, unit_text, PACKAGE};
+    let body = once_body();
     let ws = Workspace::new(name);
     analyze(&request_over(
         &ws,
@@ -1081,6 +1074,18 @@ fn run_once(name: &str, items: Value) -> Run {
         &[rpc_snapshot()],
         json!({"items": items}),
     ))
+}
+
+pub(crate) fn once_body() -> String {
+    use crate::timed_world::DENSE;
+    format!(
+        "{DENSE}\
+         pre GoReady using v on M::Call::go {{ self.phase = 0 }}\n\
+         post GoFired using v on M::Call::go {{ self.phase = 1 }}\n\
+         taskset Once {{ task s sporadic 10 ms deadline 2 ms bcet 3 ms wcet 3 ms priority 1 lo; }}\n\
+         release Once.s on M::Call::go;\n\
+         schedulable OnceFp on Once under fixed_priority;\n"
+    )
 }
 
 /// FSpec FR-331: the `task_search` evidence EN-6 writes is read, unchanged, by

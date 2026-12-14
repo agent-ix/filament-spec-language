@@ -5,7 +5,7 @@ use super::*;
 use fsl_eval::simulation::model::{TimedVacuity, DEFAULT_MAX_CLOCKS};
 use fsl_replay::{CertifiedItem, DivergenceWitness, ZoneCertificateRequest};
 
-fn bounded_ping(guard_expires: bool) -> World {
+pub(crate) fn bounded_ping(guard_expires: bool) -> World {
     let invariant = if guard_expires {
         ""
     } else {
@@ -151,15 +151,7 @@ fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
 #[trace("FR-245-AC-2")]
 #[test]
 fn several_short_whole_laps_can_accumulate_recurrent_progress() {
-    let world = quiet(
-        &["x"],
-        &[("ping", &["x"])],
-        "",
-        DENSE,
-        "pre Ping using v on M::Call::ping { self.x > 0 ms }\n\
-         post Pinged using v on M::Call::ping { self.x = 0 ms }\n\
-         time invariant Short when { true } { self.x < 1 ms }\n",
-    );
+    let world = short_laps();
     let certificate = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
     assert_verdict(
         &verdict(&world, &certificate),
@@ -167,7 +159,19 @@ fn several_short_whole_laps_can_accumulate_recurrent_progress() {
     );
 }
 
-fn graph_world() -> World {
+pub(crate) fn short_laps() -> World {
+    quiet(
+        &["x"],
+        &[("ping", &["x"])],
+        "",
+        DENSE,
+        "pre Ping using v on M::Call::ping { self.x > 0 ms }\n\
+         post Pinged using v on M::Call::ping { self.x = 0 ms }\n\
+         time invariant Short when { true } { self.x < 1 ms }\n",
+    )
+}
+
+pub(crate) fn graph_world() -> World {
     quiet(
         &[],
         &[],

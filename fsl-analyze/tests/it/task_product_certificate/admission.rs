@@ -129,7 +129,7 @@ fn an_unrelated_model_mode_switch_is_outside_the_selected_product() {
     );
 }
 
-fn mode_product(binding: Option<&str>) -> World {
+pub(crate) fn mode_product(binding: Option<&str>) -> World {
     let doc = document(&[], &[("fire_a", &["phase"]), ("fire_b", &["phase"])]);
     let foreign = crate::timed_world::renamed_package(&doc, "test/foreign");
     let switch = binding
@@ -155,20 +155,7 @@ fn mode_product(binding: Option<&str>) -> World {
 #[test]
 fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() {
     for mode in [false, true] {
-        let switch = if mode {
-            "mode S hi on N::Call::fire_b;\n"
-        } else {
-            ""
-        };
-        let world = world(
-            &document(&[], &[("fire_b", &["phase"])]), TIMED, &format!(
-                "model N = \"test/timed\";\n{DENSE}\
-                 taskset S {{ task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
-                 schedulable SFp on S under fixed_priority;\n\
-                 release S.b on N::Call::fire_b;\n{switch}\
-                 post B using v on M::Call::fire_b {{ self.phase = pre(self.phase) }}\n"
-            ),
-        );
+        let world = sole_alias(mode);
         // The producer omits the N binding by spelling. Its source closure
         // and S queue row are otherwise complete; the checker must find the
         // one reachable aliased release before accepting NoRelease.
@@ -192,33 +179,45 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
     }
 }
 
+pub(crate) fn sole_alias(mode: bool) -> World {
+    let switch = if mode { "mode S hi on N::Call::fire_b;\n" } else { "" };
+    world(
+        &document(&[], &[("fire_b", &["phase"])]), TIMED, &format!(
+            "model N = \"test/timed\";\n{DENSE}\
+             taskset S {{ task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
+             schedulable SFp on S under fixed_priority;\n\
+             release S.b on N::Call::fire_b;\n{switch}\
+             post B using v on M::Call::fire_b {{ self.phase = pre(self.phase) }}\n"
+        ),
+    )
+}
+
 #[trace("FR-249-AC-18", "FSpec-FR-418-AC-14")]
 #[test]
 fn unrelated_task_declarations_leave_a_genuine_no_release_product_accepted() {
-    let doc = document(&[], &[]);
-    let other =
-        crate::timed_world::renamed_package(&document(&[], &[("go", &["phase"])]), "test/other");
-    let world = crate::timed_world::world_built_with_packages(&doc, &[&other], TIMED, &format!(
-        "model F = \"test/other\";\n{DENSE}\
-         taskset N {{ task a periodic 4 ms deadline 4 ms bcet 1 ms wcet 2 ms priority 1 lo; }}\n\
-         schedulable NFp on N under fixed_priority;\n\
-         taskset Other {{ task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
-         release Other.b on F::Call::go;\nmode Other hi on F::Call::go;\n"
-    ));
+    let world = unrelated_declarations();
     let certificate = no_release_certificate(&world, "NFp");
     assert_task_verdict(
-        verdict(
-            &world,
-            "NFp",
-            &certificate,
-            CertificateCheckLimits::default(),
-        ),
+        verdict(&world, "NFp", &certificate, CertificateCheckLimits::default()),
         Ok(ZoneCertificateVerdict::Accepted),
         format_args!("unrelated releases do not enter N"),
     );
 }
 
-fn alias_product(binding: &str, switch: bool) -> World {
+pub(crate) fn unrelated_declarations() -> World {
+    let doc = document(&[], &[]);
+    let other =
+        crate::timed_world::renamed_package(&document(&[], &[("go", &["phase"])]), "test/other");
+    crate::timed_world::world_built_with_packages(&doc, &[&other], TIMED, &format!(
+        "model F = \"test/other\";\n{DENSE}\
+         taskset N {{ task a periodic 4 ms deadline 4 ms bcet 1 ms wcet 2 ms priority 1 lo; }}\n\
+         schedulable NFp on N under fixed_priority;\n\
+         taskset Other {{ task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
+         release Other.b on F::Call::go;\nmode Other hi on F::Call::go;\n"
+    ))
+}
+
+pub(crate) fn alias_product(binding: &str, switch: bool) -> World {
     let mode = if switch {
         format!("mode S hi on {binding}::Call::fire_b;\n")
     } else {
