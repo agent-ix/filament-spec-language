@@ -4,8 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
+use filament_walk::{walk, Children, Walk};
 use ix_trace_rs::implements;
 use syn::parse::{Parse, ParseStream};
 use syn::visit::Visit;
@@ -624,6 +626,7 @@ struct ApiItem {
     test_support: bool,
     alias_of: Option<ApiKey>,
     namespaces: BindingNamespaces,
+    resolution: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -687,6 +690,7 @@ struct Reexport {
     glob: bool,
     test_support: bool,
     public: bool,
+    resolution: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -715,6 +719,7 @@ struct WorkspaceUse {
 
 type Unused = BTreeMap<ApiKey, &'static str>;
 type ItemIndex = BTreeMap<(String, String), Vec<ApiKey>>;
+type ModuleIndex = BTreeSet<(String, Vec<String>)>;
 
 struct PublicSurface {
     unused: Unused,
@@ -745,6 +750,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     let mut pending_reexports = Vec::new();
     let mut pending_wire_variants = Vec::new();
     let mut caller_aliases = ItemIndex::new();
+    let mut modules = ModuleIndex::new();
     for package in &packages {
         if let Some(root) = &package.lib_root {
             collect_api_items(
@@ -756,10 +762,11 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &mut pending_return_types,
                 &mut pending_reexports,
                 &mut pending_wire_variants,
+                &mut modules,
             )?;
         }
     }
-    let resolver = WorkspaceResolver::new(&packages, &pending_reexports, &items);
+    let resolver = WorkspaceResolver::new(&packages, &pending_reexports, &items, &modules);
     resolve_reexports(
         &packages,
         &pending_reexports,
@@ -1166,13 +1173,21 @@ fn collect_api_items(
     pending_return_types: &mut Vec<PendingReturnType>,
     pending_reexports: &mut Vec<Reexport>,
     pending_wire_variants: &mut Vec<ApiKey>,
+    modules: &mut ModuleIndex,
 ) -> Result<(), String> {
     let src_root = lib_root.parent().unwrap_or(&package.root);
+    let active = active_source_files(workspace_root, lib_root)?;
+    let mut resolution_files = BTreeSet::new();
     let sources = source_files(workspace_root, src_root, false)?
         .into_iter()
         .map(|path| {
             let syntax = syntax_file(workspace_root, &path)?;
             let module_path = module_path(src_root, &path);
+            let canonical = fs::canonicalize(&path)
+                .map_err(|error| format!("io: {error} ({})", path.display()))?;
+            if active.contains(&canonical) {
+                resolution_files.insert(module_path.clone());
+            }
             Ok((module_path, syntax))
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -1201,6 +1216,8 @@ fn collect_api_items(
         imports.visit_file(&syntax);
         let mut collector = ExportCollector {
             package: &package.name,
+            resolution: resolution_files.contains(&module_path),
+            modules,
             module_path,
             test_support: crate_test_support,
             items,
@@ -1234,6 +1251,165 @@ fn collect_api_items(
             .any(|module| item.path.starts_with(module));
     }
     Ok(())
+}
+
+enum ActiveSourceNode {
+    File {
+        location: crate::walk::ModuleLocation,
+        declared: Option<(String, PathBuf)>,
+    },
+    Items {
+        location: crate::walk::ModuleLocation,
+        items: Vec<Item>,
+    },
+    Item {
+        location: crate::walk::ModuleLocation,
+        item: Box<Item>,
+    },
+}
+
+struct ActiveSources<'a> {
+    root: &'a Path,
+    files: BTreeSet<PathBuf>,
+    open: BTreeSet<PathBuf>,
+}
+
+fn active_source_files(root: &Path, target: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    let mut sources = ActiveSources {
+        root,
+        files: BTreeSet::new(),
+        open: BTreeSet::new(),
+    };
+    match walk(
+        &mut sources,
+        ActiveSourceNode::File {
+            location: crate::walk::ModuleLocation::root(target),
+            declared: None,
+        },
+    ) {
+        ControlFlow::Continue(()) => Ok(sources.files),
+        ControlFlow::Break(error) => Err(error),
+    }
+}
+
+impl Walk for ActiveSources<'_> {
+    type Node = ActiveSourceNode;
+    type Frame = Option<PathBuf>;
+    type Stop = String;
+
+    fn enter(
+        &mut self,
+        node: ActiveSourceNode,
+        children: &mut Children<'_, ActiveSourceNode>,
+    ) -> ControlFlow<String, Self::Frame> {
+        match node {
+            ActiveSourceNode::File { location, declared } => {
+                let canonical = match fs::canonicalize(&location.source) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        return ControlFlow::Break(format!(
+                            "io: {error} ({})",
+                            location.source.display()
+                        ))
+                    }
+                };
+                if !self.open.insert(canonical.clone()) {
+                    let (name, source) = declared
+                        .unwrap_or_else(|| ("crate root".to_owned(), location.source.clone()));
+                    return ControlFlow::Break(format!(
+                        "public-surface: module {name} in {} closes a source-file cycle to {}",
+                        source.display(),
+                        location.source.display()
+                    ));
+                }
+                self.files.insert(canonical.clone());
+                let syntax = match syntax_file(self.root, &location.source) {
+                    Ok(syntax) => syntax,
+                    Err(error) => return ControlFlow::Break(error),
+                };
+                if !crate::walk::has_cfg_test(&syntax.attrs) {
+                    children.push(ActiveSourceNode::Items {
+                        location,
+                        items: syntax.items,
+                    });
+                }
+                return ControlFlow::Continue(Some(canonical));
+            }
+            ActiveSourceNode::Items { location, items } => {
+                children.extend(items.into_iter().map(|item| ActiveSourceNode::Item {
+                    location: location.clone(),
+                    item: Box::new(item),
+                }));
+            }
+            ActiveSourceNode::Item { location, item } => {
+                if item_attributes(&item).is_some_and(crate::walk::has_cfg_test) {
+                    return ControlFlow::Continue(None);
+                }
+                match *item {
+                    Item::Mod(mut module) => {
+                        if let Some((_, items)) = module.content.take() {
+                            children.push(ActiveSourceNode::Items {
+                                location: location.inline(&module),
+                                items,
+                            });
+                        } else {
+                            match location.file(&module) {
+                                Ok(child) => children.push(ActiveSourceNode::File {
+                                    location: child,
+                                    declared: Some((module.ident.to_string(), location.source)),
+                                }),
+                                Err(_)
+                                    if module
+                                        .attrs
+                                        .iter()
+                                        .any(|attribute| attribute.path().is_ident("cfg")) => {}
+                                Err(expected) => {
+                                    return ControlFlow::Break(format!(
+                                        "public-surface: module {} in {} has no source at {}",
+                                        module.ident,
+                                        location.source.display(),
+                                        expected.display()
+                                    ))
+                                }
+                            }
+                        }
+                    }
+                    Item::Macro(mac)
+                        if mac
+                            .mac
+                            .path
+                            .segments
+                            .last()
+                            .is_some_and(|segment| segment.ident == "test_support_public") =>
+                    {
+                        if let Ok(input) = mac.mac.parse_body::<TestSupportPublicInput>() {
+                            children.push(ActiveSourceNode::Item {
+                                location,
+                                item: Box::new(input.item),
+                            });
+                        }
+                    }
+                    Item::Macro(mac) if mac.mac.path.is_ident("include") => {
+                        if let Ok(path) = mac.mac.parse_body::<syn::LitStr>() {
+                            children.push(ActiveSourceNode::File {
+                                location: location.included(Path::new(&path.value())),
+                                declared: Some(("include!".to_owned(), location.source)),
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ControlFlow::Continue(None)
+    }
+
+    fn exit(&mut self, file: Self::Frame) -> ControlFlow<String> {
+        if let Some(file) = file {
+            self.open.remove(&file);
+        }
+        ControlFlow::Continue(())
+    }
 }
 
 #[implements("FR-060-AC-11")]
@@ -1276,6 +1452,7 @@ fn resolve_wire_variants(
                 test_support,
                 alias_of: Some(variant),
                 namespaces: BindingNamespaces::ALL,
+                resolution: true,
             });
         }
     }
@@ -1289,17 +1466,31 @@ fn resolve_reachability(
     let mut edges = BTreeMap::<ApiKey, BTreeSet<ApiKey>>::new();
     for relation in pending {
         for candidates in relation.target_candidates {
-            for candidate in candidates {
-                let target =
-                    resolver.resolve(&candidate.package, &candidate.path, UseNamespace::Type);
-                if !target.targets.is_empty() {
-                    edges
-                        .entry(relation.from.clone())
-                        .or_default()
-                        .extend(target.used);
+            let actual = candidates
+                .iter()
+                .map(|candidate| {
+                    resolver.resolve(&candidate.package, &candidate.path, UseNamespace::Type)
+                })
+                .find(|target| !target.targets.is_empty());
+            let Some(mut actual) = actual else {
+                continue;
+            };
+            for candidate in &candidates {
+                let exposed = resolver.resolve_with_mode(
+                    &candidate.package,
+                    &candidate.path,
+                    UseNamespace::Type,
+                    ResolutionMode::Public,
+                );
+                if !exposed.targets.is_empty() && exposed.targets == actual.targets {
+                    actual.used.extend(exposed.used);
                     break;
                 }
             }
+            edges
+                .entry(relation.from.clone())
+                .or_default()
+                .extend(actual.used);
         }
     }
     edges
@@ -1920,12 +2111,7 @@ fn resolved_reexport_candidates(
     } else {
         UseNamespace::Any
     };
-    let resolved = resolver.source(
-        export,
-        namespace,
-        ResolutionMode::Internal,
-        &mut BTreeSet::new(),
-    );
+    let resolved = resolver.source(export, namespace, ResolutionMode::Internal);
     let mut candidates = Vec::new();
     for target in resolved.targets {
         if target.kind == "reexport" {
@@ -2091,6 +2277,7 @@ fn insert_reexport(
         test_support: reexport.test_support,
         alias_of,
         namespaces: BindingNamespaces::ALL,
+        resolution: reexport.resolution,
     });
 }
 
@@ -2118,6 +2305,8 @@ fn normalize_use_path(module: &[String], source: &[String]) -> Vec<String> {
 
 struct ExportCollector<'a> {
     package: &'a str,
+    resolution: bool,
+    modules: &'a mut ModuleIndex,
     module_path: Vec<String>,
     test_support: bool,
     items: &'a mut BTreeMap<ApiKey, ApiItem>,
@@ -2161,7 +2350,11 @@ impl ExportCollector<'_> {
             kind: kind.to_owned(),
             path: path.join("::"),
         };
-        if let Some(item) = self.items.get_mut(&key) {
+        if let Some(item) = self
+            .items
+            .get_mut(&key)
+            .filter(|item| self.resolution || !item.resolution)
+        {
             item.namespaces = namespaces;
         }
     }
@@ -2172,13 +2365,22 @@ impl ExportCollector<'_> {
             kind: kind.to_owned(),
             path: path.join("::"),
         };
-        self.items.entry(key.clone()).or_insert(ApiItem {
-            key,
-            path,
-            test_support,
-            alias_of: None,
-            namespaces: BindingNamespaces::for_kind(kind),
-        });
+        self.items
+            .entry(key.clone())
+            .and_modify(|item| {
+                if self.resolution {
+                    item.resolution = true;
+                    item.test_support = test_support;
+                }
+            })
+            .or_insert(ApiItem {
+                key,
+                path,
+                test_support,
+                alias_of: None,
+                namespaces: BindingNamespaces::for_kind(kind),
+                resolution: self.resolution,
+            });
     }
 
     fn item_path(&self, name: &str) -> Vec<String> {
@@ -2255,6 +2457,10 @@ impl ExportCollector<'_> {
             return;
         }
         let module_path = self.item_path(&module.ident.to_string());
+        if self.resolution {
+            self.modules
+                .insert((self.package.to_owned(), module_path.clone()));
+        }
         if has_test_support(&module.attrs) {
             self.support_modules.push(module_path.clone());
         }
@@ -2538,6 +2744,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                 glob,
                 test_support: self.test_support || has_test_support(&item.attrs),
                 public: is_public(&item.vis),
+                resolution: self.resolution,
             });
         }
         syn::visit::visit_item_use(self, item);
@@ -3404,9 +3611,9 @@ struct ResolvedUse {
 
 impl ResolvedUse {
     #[implements("FR-060-AC-11")]
-    fn extend(&mut self, other: Self) {
-        self.targets.extend(other.targets);
-        self.used.extend(other.used);
+    fn extend(&mut self, mut other: Self) {
+        self.targets.append(&mut other.targets);
+        self.used.append(&mut other.used);
     }
 }
 
@@ -3419,10 +3626,16 @@ enum ResolutionMode {
 
 type MemberQuery = (String, Vec<String>, String, UseNamespace, ResolutionMode);
 
+#[derive(Default)]
+struct ScopeBindings<'a> {
+    named: BTreeMap<String, Vec<&'a Reexport>>,
+    globs: Vec<&'a Reexport>,
+}
+
 struct WorkspaceResolver<'a> {
     definitions: BTreeMap<(String, String), Vec<ApiItem>>,
     modules: BTreeSet<(String, Vec<String>)>,
-    exports: BTreeMap<(String, Vec<String>), Vec<&'a Reexport>>,
+    exports: BTreeMap<(String, Vec<String>), ScopeBindings<'a>>,
     packages: BTreeMap<&'a str, &'a Package>,
 }
 
@@ -3432,31 +3645,29 @@ impl<'a> WorkspaceResolver<'a> {
         packages: &'a [Package],
         exports: &'a [Reexport],
         items: &BTreeMap<ApiKey, ApiItem>,
+        modules: &ModuleIndex,
     ) -> Self {
         let mut definitions = BTreeMap::<_, Vec<_>>::new();
-        let mut modules = BTreeSet::new();
-        for item in items.values() {
+        for item in items.values().filter(|item| item.resolution) {
             definitions
                 .entry((item.key.package.clone(), item.key.path.clone()))
                 .or_default()
                 .push(item.clone());
-            for length in 0..item.path.len() {
-                modules.insert((item.key.package.clone(), item.path[..length].to_vec()));
-            }
         }
-        let mut by_module = BTreeMap::<_, Vec<_>>::new();
-        for export in exports {
-            for length in 0..=export.module.len() {
-                modules.insert((export.package.clone(), export.module[..length].to_vec()));
-            }
-            by_module
+        let mut by_module = BTreeMap::<_, ScopeBindings<'a>>::new();
+        for export in exports.iter().filter(|export| export.resolution) {
+            let scope = by_module
                 .entry((export.package.clone(), export.module.clone()))
-                .or_default()
-                .push(export);
+                .or_default();
+            if export.glob {
+                scope.globs.push(export);
+            } else if let Some(name) = export.alias.as_ref().or_else(|| export.source.last()) {
+                scope.named.entry(name.clone()).or_default().push(export);
+            }
         }
         Self {
             definitions,
-            modules,
+            modules: modules.clone(),
             exports: by_module,
             packages: packages
                 .iter()
@@ -3478,7 +3689,12 @@ impl<'a> WorkspaceResolver<'a> {
         namespace: UseNamespace,
         mode: ResolutionMode,
     ) -> ResolvedUse {
-        self.resolve_path(package, path, namespace, mode, &mut BTreeSet::new())
+        self.evaluate(LookupNode::Path {
+            package: package.to_owned(),
+            path: path.to_vec(),
+            namespace,
+            mode,
+        })
     }
 
     #[implements("FR-060-AC-11")]
@@ -3487,233 +3703,16 @@ impl<'a> WorkspaceResolver<'a> {
             return ResolvedUse::default();
         };
         let owner = self.resolve(package, parent, UseNamespace::Type);
-        self.consume(
-            owner.targets,
-            std::slice::from_ref(name),
-            UseNamespace::Any,
-            ResolutionMode::Public,
-            &mut BTreeSet::new(),
-        )
-    }
-
-    #[implements("FR-060-AC-11")]
-    fn resolve_path(
-        &self,
-        package: &str,
-        path: &[String],
-        namespace: UseNamespace,
-        mode: ResolutionMode,
-        visiting: &mut BTreeSet<MemberQuery>,
-    ) -> ResolvedUse {
-        if path.is_empty() && matches!(namespace, UseNamespace::Value | UseNamespace::Macro) {
-            return ResolvedUse::default();
-        }
-        let root = ApiKey {
-            package: package.to_owned(),
-            kind: "module".to_owned(),
-            path: String::new(),
-        };
-        self.consume(BTreeSet::from([root]), path, namespace, mode, visiting)
-    }
-
-    #[implements("FR-060-AC-11")]
-    fn consume(
-        &self,
-        targets: BTreeSet<ApiKey>,
-        path: &[String],
-        namespace: UseNamespace,
-        mode: ResolutionMode,
-        visiting: &mut BTreeSet<MemberQuery>,
-    ) -> ResolvedUse {
-        let mut resolution = ResolvedUse {
-            targets,
-            used: BTreeSet::new(),
-        };
-        for (index, name) in path.iter().enumerate() {
-            let namespace = if index + 1 == path.len() {
-                namespace
-            } else {
-                UseNamespace::Type
-            };
-            let mut next = ResolvedUse::default();
-            for owner in &resolution.targets {
-                if !matches!(
-                    owner.kind.as_str(),
-                    "module"
-                        | "struct"
-                        | "enum"
-                        | "union"
-                        | "type"
-                        | "trait"
-                        | "variant"
-                        | "reexport"
-                ) {
-                    continue;
-                }
-                let module = if owner.path.is_empty() {
-                    Vec::new()
-                } else {
-                    owner
-                        .path
-                        .split("::")
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>()
-                };
-                next.extend(self.member(&owner.package, &module, name, namespace, mode, visiting));
-            }
-            next.used.extend(resolution.used);
-            if next.targets.is_empty() {
-                return next;
-            }
-            next.used.extend(next.targets.iter().cloned());
-            resolution = next;
-        }
-        resolution
-    }
-
-    #[implements("FR-060-AC-11")]
-    fn member(
-        &self,
-        package: &str,
-        module: &[String],
-        name: &str,
-        namespace: UseNamespace,
-        mode: ResolutionMode,
-        visiting: &mut BTreeSet<MemberQuery>,
-    ) -> ResolvedUse {
-        if namespace == UseNamespace::Any {
-            let mut result = ResolvedUse::default();
-            for namespace in [UseNamespace::Type, UseNamespace::Value, UseNamespace::Macro] {
-                result.extend(self.member(package, module, name, namespace, mode, visiting));
-            }
-            return result;
-        }
-        let query = (
-            package.to_owned(),
-            module.to_vec(),
-            name.to_owned(),
-            namespace,
-            mode,
-        );
-        if !visiting.insert(query.clone()) {
-            return ResolvedUse::default();
-        }
-        let result = self.member_inner(package, module, name, namespace, mode, visiting);
-        visiting.remove(&query);
-        result
-    }
-
-    #[implements("FR-060-AC-11")]
-    fn member_inner(
-        &self,
-        package: &str,
-        module: &[String],
-        name: &str,
-        namespace: UseNamespace,
-        mode: ResolutionMode,
-        visiting: &mut BTreeSet<MemberQuery>,
-    ) -> ResolvedUse {
-        let mut path = module.to_vec();
-        path.push(name.to_owned());
-        let mut direct = ResolvedUse::default();
-        if let Some(items) = self.definitions.get(&(package.to_owned(), path.join("::"))) {
-            direct.targets.extend(
-                items
-                    .iter()
-                    .filter(|item| item.namespaces.accepts(namespace))
-                    .map(|item| item.key.clone()),
-            );
-        }
-        if direct.targets.is_empty()
-            && namespace == UseNamespace::Type
-            && mode != ResolutionMode::Public
-            && self.modules.contains(&(package.to_owned(), path.clone()))
-        {
-            direct.targets.insert(ApiKey {
-                package: package.to_owned(),
-                kind: "module".to_owned(),
-                path: path.join("::"),
-            });
-        }
-        if !direct.targets.is_empty() {
-            direct.used.extend(direct.targets.iter().cloned());
-            return direct;
-        }
-        let Some(exports) = self.exports.get(&(package.to_owned(), module.to_vec())) else {
-            return direct;
-        };
-        let mut explicit = ResolvedUse::default();
-        let mut hidden = false;
-        for export in exports.iter().filter(|export| {
-            !export.glob
-                && export
-                    .alias
-                    .as_ref()
-                    .or_else(|| export.source.last())
-                    .is_some_and(|alias| alias == name)
-        }) {
-            let mut target = self.source(export, namespace, mode, visiting);
-            if target.targets.is_empty()
-                && mode != ResolutionMode::Probe
-                && self
-                    .source(export, UseNamespace::Any, ResolutionMode::Probe, visiting)
-                    .targets
-                    .is_empty()
-            {
-                // A named declaration remains an API item when its definition
-                // is opaque to the scanner, for example a macro-produced type.
-                target.targets.insert(ApiKey {
-                    package: package.to_owned(),
-                    kind: "reexport".to_owned(),
-                    path: path.join("::"),
-                });
-            }
-            if !target.targets.is_empty() {
-                if !export.public && mode == ResolutionMode::Public {
-                    hidden = true;
-                    continue;
-                }
-                target.used.insert(ApiKey {
-                    package: package.to_owned(),
-                    kind: "reexport".to_owned(),
-                    path: path.join("::"),
-                });
-                explicit.extend(target);
-            }
-        }
-        if hidden || !explicit.targets.is_empty() {
-            return explicit;
-        }
-        let mut glob = ResolvedUse::default();
-        for export in exports
-            .iter()
-            .filter(|export| export.glob && (export.public || mode != ResolutionMode::Public))
-        {
-            let source = self.source(export, UseNamespace::Type, mode, visiting);
-            for owner in source.targets {
-                let module = if owner.path.is_empty() {
-                    Vec::new()
-                } else {
-                    owner
-                        .path
-                        .split("::")
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>()
-                };
-                let mut target =
-                    self.member(&owner.package, &module, name, namespace, mode, visiting);
-                if !target.targets.is_empty() {
-                    target.used.extend(source.used.iter().cloned());
-                    target.used.insert(ApiKey {
-                        package: package.to_owned(),
-                        kind: "reexport".to_owned(),
-                        path: path.join("::"),
-                    });
-                    glob.extend(target);
-                }
-            }
-        }
-        glob
+        self.evaluate(LookupNode::Consume {
+            resolution: ResolvedUse {
+                targets: owner.targets,
+                used: BTreeSet::new(),
+            },
+            path: vec![name.clone()],
+            position: 0,
+            namespace: UseNamespace::Any,
+            mode: ResolutionMode::Public,
+        })
     }
 
     #[implements("FR-060-AC-11")]
@@ -3722,37 +3721,574 @@ impl<'a> WorkspaceResolver<'a> {
         export: &Reexport,
         namespace: UseNamespace,
         mode: ResolutionMode,
-        visiting: &mut BTreeSet<MemberQuery>,
     ) -> ResolvedUse {
-        let mode = if mode == ResolutionMode::Probe {
-            mode
+        self.evaluate(LookupNode::Source {
+            export: export.clone(),
+            namespace,
+            mode,
+        })
+    }
+
+    fn evaluate(&self, node: LookupNode) -> ResolvedUse {
+        let mut lookup = LookupWalk {
+            resolver: self,
+            results: Vec::new(),
+            visiting: BTreeSet::new(),
+        };
+        let ControlFlow::Continue(()) = walk(&mut lookup, node);
+        lookup.pop().value
+    }
+
+    fn direct_binding(&self, query: &MemberQuery) -> ResolvedUse {
+        let (package, module, name, namespace, mode) = query;
+        let mut path = module.clone();
+        path.push(name.clone());
+        let mut direct = ResolvedUse::default();
+        if let Some(items) = self.definitions.get(&(package.clone(), path.join("::"))) {
+            direct.targets.extend(
+                items
+                    .iter()
+                    .filter(|item| item.namespaces.accepts(*namespace))
+                    .map(|item| item.key.clone()),
+            );
+        }
+        if direct.targets.is_empty()
+            && *namespace == UseNamespace::Type
+            && *mode != ResolutionMode::Public
+            && self.modules.contains(&(package.clone(), path.clone()))
+        {
+            direct.targets.insert(ApiKey {
+                package: package.clone(),
+                kind: "module".to_owned(),
+                path: path.join("::"),
+            });
+        }
+        direct.used.extend(direct.targets.iter().cloned());
+        direct
+    }
+}
+
+#[derive(Default)]
+struct LookupResult {
+    value: ResolvedUse,
+    hidden: bool,
+}
+
+enum LookupNode {
+    Path {
+        package: String,
+        path: Vec<String>,
+        namespace: UseNamespace,
+        mode: ResolutionMode,
+    },
+    Consume {
+        resolution: ResolvedUse,
+        path: Vec<String>,
+        position: usize,
+        namespace: UseNamespace,
+        mode: ResolutionMode,
+    },
+    AfterMembers {
+        used: BTreeSet<ApiKey>,
+        path: Vec<String>,
+        position: usize,
+        namespace: UseNamespace,
+        mode: ResolutionMode,
+        count: usize,
+    },
+    Member(MemberQuery),
+    MemberBody(MemberQuery),
+    FinishMember(MemberQuery),
+    Explicit {
+        export: Reexport,
+        alias: ApiKey,
+        namespace: UseNamespace,
+        mode: ResolutionMode,
+    },
+    AfterExplicit {
+        export: Reexport,
+        alias: ApiKey,
+        mode: ResolutionMode,
+    },
+    AfterProbe {
+        export: Reexport,
+        alias: ApiKey,
+        mode: ResolutionMode,
+        target: ResolvedUse,
+    },
+    AfterExplicitGroup {
+        query: MemberQuery,
+        count: usize,
+    },
+    Glob {
+        export: Reexport,
+        alias: ApiKey,
+        namespace: UseNamespace,
+        mode: ResolutionMode,
+    },
+    AfterGlobSource {
+        alias: ApiKey,
+        namespace: UseNamespace,
+        mode: ResolutionMode,
+    },
+    AfterGlobMembers {
+        used: BTreeSet<ApiKey>,
+        alias: ApiKey,
+        count: usize,
+    },
+    Source {
+        export: Reexport,
+        namespace: UseNamespace,
+        mode: ResolutionMode,
+    },
+    AfterSource {
+        export: Reexport,
+        namespace: UseNamespace,
+        mode: ResolutionMode,
+    },
+    Group(usize),
+}
+
+struct LookupWalk<'r, 'a> {
+    resolver: &'r WorkspaceResolver<'a>,
+    results: Vec<LookupResult>,
+    visiting: BTreeSet<MemberQuery>,
+}
+
+impl LookupWalk<'_, '_> {
+    fn push(&mut self, value: ResolvedUse) {
+        self.results.push(LookupResult {
+            value,
+            hidden: false,
+        });
+    }
+
+    fn pop(&mut self) -> LookupResult {
+        // Every evaluation produces one result before its continuation runs.
+        self.results
+            .pop()
+            .expect("resolver evaluation produces one result")
+    }
+
+    fn take(&mut self, count: usize) -> LookupResult {
+        let start = self
+            .results
+            .len()
+            .checked_sub(count)
+            .expect("resolver children produce their results");
+        let mut result = LookupResult::default();
+        for child in self.results.split_off(start) {
+            result.hidden |= child.hidden;
+            result.value.extend(child.value);
+        }
+        result
+    }
+
+    fn finish_explicit(
+        &mut self,
+        export: &Reexport,
+        alias: ApiKey,
+        mode: ResolutionMode,
+        mut target: ResolvedUse,
+    ) {
+        if target.targets.is_empty() {
+            self.push(ResolvedUse::default());
+        } else if !export.public && mode == ResolutionMode::Public {
+            self.results.push(LookupResult {
+                value: ResolvedUse::default(),
+                hidden: true,
+            });
         } else {
-            ResolutionMode::Internal
-        };
-        let Some(package) = self.packages.get(export.package.as_str()) else {
-            return ResolvedUse::default();
-        };
-        if let Some(dependency) = export
-            .source
-            .first()
-            .and_then(|name| package.dependencies.get(name))
-        {
-            return self.resolve_path(dependency, &export.source[1..], namespace, mode, visiting);
+            target.used.insert(alias);
+            self.push(target);
         }
-        let path = normalize_use_path(&export.module, &export.source);
-        let result = self.resolve_path(&export.package, &path, namespace, mode, visiting);
-        if !result.targets.is_empty()
-            || export.module.is_empty()
-            || export
-                .source
-                .first()
-                .is_some_and(|name| matches!(name.as_str(), "crate" | "self" | "super"))
-        {
-            return result;
+    }
+
+    fn alias(query: &MemberQuery) -> ApiKey {
+        let mut path = query.1.clone();
+        path.push(query.2.clone());
+        ApiKey {
+            package: query.0.clone(),
+            kind: "reexport".to_owned(),
+            path: path.join("::"),
         }
-        let mut relative = export.module.clone();
-        relative.extend(export.source.iter().cloned());
-        self.resolve_path(&export.package, &relative, namespace, mode, visiting)
+    }
+}
+
+impl Walk for LookupWalk<'_, '_> {
+    type Node = LookupNode;
+    type Frame = ();
+    type Stop = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: LookupNode,
+        children: &mut Children<'_, LookupNode>,
+    ) -> ControlFlow<Self::Stop, ()> {
+        match node {
+            LookupNode::Path {
+                package,
+                path,
+                namespace,
+                mode,
+            } => {
+                if path.is_empty() && matches!(namespace, UseNamespace::Value | UseNamespace::Macro)
+                {
+                    self.push(ResolvedUse::default());
+                } else {
+                    let root = ApiKey {
+                        package,
+                        kind: "module".to_owned(),
+                        path: String::new(),
+                    };
+                    children.push(LookupNode::Consume {
+                        resolution: ResolvedUse {
+                            targets: BTreeSet::from([root]),
+                            used: BTreeSet::new(),
+                        },
+                        path,
+                        position: 0,
+                        namespace,
+                        mode,
+                    });
+                }
+            }
+            LookupNode::Consume {
+                resolution,
+                path,
+                position,
+                namespace,
+                mode,
+            } => {
+                if position == path.len() {
+                    self.push(resolution);
+                } else {
+                    let current = if position + 1 == path.len() {
+                        namespace
+                    } else {
+                        UseNamespace::Type
+                    };
+                    let mut count = 0;
+                    for owner in resolution.targets {
+                        if matches!(
+                            owner.kind.as_str(),
+                            "module"
+                                | "struct"
+                                | "enum"
+                                | "union"
+                                | "type"
+                                | "trait"
+                                | "variant"
+                                | "reexport"
+                        ) {
+                            let module = if owner.path.is_empty() {
+                                Vec::new()
+                            } else {
+                                owner.path.split("::").map(str::to_owned).collect()
+                            };
+                            children.push(LookupNode::Member((
+                                owner.package,
+                                module,
+                                path[position].clone(),
+                                current,
+                                mode,
+                            )));
+                            count += 1;
+                        }
+                    }
+                    children.push(LookupNode::AfterMembers {
+                        used: resolution.used,
+                        path,
+                        position,
+                        namespace,
+                        mode,
+                        count,
+                    });
+                }
+            }
+            LookupNode::AfterMembers {
+                mut used,
+                path,
+                position,
+                namespace,
+                mode,
+                count,
+            } => {
+                let mut next = self.take(count).value;
+                next.used.append(&mut used);
+                if next.targets.is_empty() {
+                    self.push(next);
+                } else {
+                    next.used.extend(next.targets.iter().cloned());
+                    children.push(LookupNode::Consume {
+                        resolution: next,
+                        path,
+                        position: position + 1,
+                        namespace,
+                        mode,
+                    });
+                }
+            }
+            LookupNode::Member(query) => {
+                if query.3 == UseNamespace::Any {
+                    for namespace in [UseNamespace::Type, UseNamespace::Value, UseNamespace::Macro]
+                    {
+                        let mut concrete = query.clone();
+                        concrete.3 = namespace;
+                        children.push(LookupNode::Member(concrete));
+                    }
+                    children.push(LookupNode::Group(3));
+                } else if self.visiting.insert(query.clone()) {
+                    children.push(LookupNode::MemberBody(query.clone()));
+                    children.push(LookupNode::FinishMember(query));
+                } else {
+                    self.push(ResolvedUse::default());
+                }
+            }
+            LookupNode::MemberBody(query) => {
+                let direct = self.resolver.direct_binding(&query);
+                if !direct.targets.is_empty() {
+                    self.push(direct);
+                } else {
+                    let mut count = 0;
+                    if let Some(scope) = self
+                        .resolver
+                        .exports
+                        .get(&(query.0.clone(), query.1.clone()))
+                    {
+                        if let Some(exports) = scope.named.get(&query.2) {
+                            for export in exports {
+                                children.push(LookupNode::Explicit {
+                                    export: (**export).clone(),
+                                    alias: Self::alias(&query),
+                                    namespace: query.3,
+                                    mode: query.4,
+                                });
+                                count += 1;
+                            }
+                        }
+                    }
+                    children.push(LookupNode::AfterExplicitGroup { query, count });
+                }
+            }
+            LookupNode::FinishMember(query) => {
+                self.visiting.remove(&query);
+            }
+            LookupNode::Explicit {
+                export,
+                alias,
+                namespace,
+                mode,
+            } => {
+                children.push(LookupNode::Source {
+                    export: export.clone(),
+                    namespace,
+                    mode,
+                });
+                children.push(LookupNode::AfterExplicit {
+                    export,
+                    alias,
+                    mode,
+                });
+            }
+            LookupNode::AfterExplicit {
+                export,
+                alias,
+                mode,
+            } => {
+                let target = self.pop().value;
+                if target.targets.is_empty() && mode != ResolutionMode::Probe {
+                    children.push(LookupNode::Source {
+                        export: export.clone(),
+                        namespace: UseNamespace::Any,
+                        mode: ResolutionMode::Probe,
+                    });
+                    children.push(LookupNode::AfterProbe {
+                        export,
+                        alias,
+                        mode,
+                        target,
+                    });
+                } else {
+                    self.finish_explicit(&export, alias, mode, target);
+                }
+            }
+            LookupNode::AfterProbe {
+                export,
+                alias,
+                mode,
+                mut target,
+            } => {
+                if self.pop().value.targets.is_empty() {
+                    target.targets.insert(alias.clone());
+                }
+                self.finish_explicit(&export, alias, mode, target);
+            }
+            LookupNode::AfterExplicitGroup { query, count } => {
+                let explicit = self.take(count);
+                if explicit.hidden || !explicit.value.targets.is_empty() {
+                    self.results.push(explicit);
+                } else {
+                    let mut count = 0;
+                    if let Some(scope) = self
+                        .resolver
+                        .exports
+                        .get(&(query.0.clone(), query.1.clone()))
+                    {
+                        for export in scope
+                            .globs
+                            .iter()
+                            .filter(|export| export.public || query.4 != ResolutionMode::Public)
+                        {
+                            children.push(LookupNode::Glob {
+                                export: (**export).clone(),
+                                alias: Self::alias(&query),
+                                namespace: query.3,
+                                mode: query.4,
+                            });
+                            count += 1;
+                        }
+                    }
+                    children.push(LookupNode::Group(count));
+                }
+            }
+            LookupNode::Glob {
+                export,
+                alias,
+                namespace,
+                mode,
+            } => {
+                children.push(LookupNode::Source {
+                    export,
+                    namespace: UseNamespace::Type,
+                    mode,
+                });
+                children.push(LookupNode::AfterGlobSource {
+                    alias,
+                    namespace,
+                    mode,
+                });
+            }
+            LookupNode::AfterGlobSource {
+                alias,
+                namespace,
+                mode,
+            } => {
+                let source = self.pop().value;
+                let name = alias
+                    .path
+                    .rsplit("::")
+                    .next()
+                    .expect("binding has a name")
+                    .to_owned();
+                let count = source.targets.len();
+                for owner in source.targets {
+                    let module = if owner.path.is_empty() {
+                        Vec::new()
+                    } else {
+                        owner.path.split("::").map(str::to_owned).collect()
+                    };
+                    children.push(LookupNode::Member((
+                        owner.package,
+                        module,
+                        name.clone(),
+                        namespace,
+                        mode,
+                    )));
+                }
+                children.push(LookupNode::AfterGlobMembers {
+                    used: source.used,
+                    alias,
+                    count,
+                });
+            }
+            LookupNode::AfterGlobMembers {
+                mut used,
+                alias,
+                count,
+            } => {
+                let mut target = self.take(count).value;
+                if !target.targets.is_empty() {
+                    target.used.append(&mut used);
+                    target.used.insert(alias);
+                }
+                self.push(target);
+            }
+            LookupNode::Source {
+                export,
+                namespace,
+                mode,
+            } => {
+                let mode = if mode == ResolutionMode::Probe {
+                    mode
+                } else {
+                    ResolutionMode::Internal
+                };
+                if let Some(package) = self.resolver.packages.get(export.package.as_str()) {
+                    if let Some(dependency) = export
+                        .source
+                        .first()
+                        .and_then(|name| package.dependencies.get(name))
+                    {
+                        children.push(LookupNode::Path {
+                            package: dependency.clone(),
+                            path: export.source[1..].to_vec(),
+                            namespace,
+                            mode,
+                        });
+                    } else {
+                        let path = normalize_use_path(&export.module, &export.source);
+                        children.push(LookupNode::Path {
+                            package: export.package.clone(),
+                            path,
+                            namespace,
+                            mode,
+                        });
+                        children.push(LookupNode::AfterSource {
+                            export,
+                            namespace,
+                            mode,
+                        });
+                    }
+                } else {
+                    self.push(ResolvedUse::default());
+                }
+            }
+            LookupNode::AfterSource {
+                export,
+                namespace,
+                mode,
+            } => {
+                let target = self.pop().value;
+                if !target.targets.is_empty()
+                    || export.module.is_empty()
+                    || export
+                        .source
+                        .first()
+                        .is_some_and(|name| matches!(name.as_str(), "crate" | "self" | "super"))
+                {
+                    self.push(target);
+                } else {
+                    let mut relative = export.module;
+                    relative.extend(export.source);
+                    children.push(LookupNode::Path {
+                        package: export.package,
+                        path: relative,
+                        namespace,
+                        mode,
+                    });
+                }
+            }
+            LookupNode::Group(count) => {
+                let result = self.take(count);
+                self.results.push(result);
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn exit(&mut self, (): ()) -> ControlFlow<Self::Stop> {
+        ControlFlow::Continue(())
     }
 }
 
@@ -3911,12 +4447,122 @@ mod tests {
         check_with_baseline, check_with_origin_and_baseline, engine_homes_replacement_is_planned,
         extracted_source_package, has_test_support, planned_owner, replay_base_origin_aliases,
         replay_replacement_is_planned, replay_split_assignments, same_replacement_item,
-        scan_public_surface, source_split_replacement_is_planned, ApiKey, PlannedSourcePaths,
+        scan_public_surface, source_split_replacement_is_planned, ApiItem, ApiKey,
+        BindingNamespaces, ModuleIndex, Package, PlannedSourcePaths, Reexport, UseNamespace,
+        WorkspaceResolver,
     };
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
     use std::fs;
     use std::io::Write;
+
+    #[test]
+    #[trace("FR-060-AC-11", "FR-356-AC-10")]
+    fn workspace_resolution_walks_100000_imports_on_a_small_stack() {
+        let used = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                const DEPTH: usize = 100_000;
+                let packages = vec![Package {
+                    name: "provider".into(),
+                    library_name: "provider".into(),
+                    root: std::path::PathBuf::new(),
+                    lib_root: None,
+                    dependencies: BTreeMap::new(),
+                    dev_dependencies: BTreeMap::new(),
+                }];
+                let target = ApiKey {
+                    package: "provider".into(),
+                    kind: "struct".into(),
+                    path: "Payload".into(),
+                };
+                let items = BTreeMap::from([(
+                    target.clone(),
+                    ApiItem {
+                        key: target.clone(),
+                        path: vec!["Payload".into()],
+                        test_support: false,
+                        alias_of: None,
+                        namespaces: BindingNamespaces::TYPE_AND_VALUE,
+                        resolution: true,
+                    },
+                )]);
+                let exports: Vec<_> = (0..DEPTH)
+                    .map(|index| Reexport {
+                        package: "provider".into(),
+                        module: Vec::new(),
+                        source: vec![
+                            "crate".into(),
+                            if index == 0 {
+                                "Payload".into()
+                            } else {
+                                format!("Alias{}", index - 1)
+                            },
+                        ],
+                        alias: Some(format!("Alias{index}")),
+                        glob: false,
+                        test_support: false,
+                        public: true,
+                        resolution: true,
+                    })
+                    .collect();
+                let resolver =
+                    WorkspaceResolver::new(&packages, &exports, &items, &ModuleIndex::new());
+                let result = resolver.resolve(
+                    "provider",
+                    &[format!("Alias{}", DEPTH - 1)],
+                    UseNamespace::Type,
+                );
+                assert_eq!(result.targets, std::collections::BTreeSet::from([target]));
+                result.used.len()
+            })
+            .expect("small-stack resolver thread")
+            .join()
+            .expect("heap walk returns normally");
+        assert_eq!(
+            used, 100_001,
+            "the payload and every traversed import are used"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11", "FR-356-AC-10")]
+    fn workspace_declared_source_cycles_are_reported_at_the_module() {
+        let root = workspace_use_fixture("", "");
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "#[path = \"lib.rs\"] mod again;",
+        )
+        .expect("cyclic fixture source");
+        let error = scan_public_surface(root.path())
+            .err()
+            .expect("module cycle is refused");
+        assert!(
+            error.contains("again")
+                && error.contains("lib.rs")
+                && error.contains("source-file cycle"),
+            "cycle names its declaration and file: {error}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_inferred_payload_use_marks_only_the_matching_public_type_path() {
+        for (source, public_payload_used) in [
+            ("mod defs { pub struct Payload; } mod contract { use crate::defs::Payload; pub struct Envelope { pub payload: Payload } } pub use contract::Envelope; pub use defs::Payload; pub use defs::Payload as UnusedAlias;", true),
+            ("mod defs { pub struct Payload; } mod contract { use crate::defs::Payload; pub struct Envelope { pub payload: Payload } } pub use contract::Envelope; pub struct Payload; pub use defs::Payload as UnusedAlias;", false),
+        ] {
+            let root = workspace_use_fixture("fn inspect(value: &provider::Envelope) { let _ = &value.payload; }", "");
+            fs::write(root.path().join("provider/src/lib.rs"), source).expect("payload provider");
+            let scan = scan_public_surface(root.path()).expect("payload scan");
+            let actual = ApiKey { package: "provider".into(), kind: "struct".into(), path: "defs::Payload".into() };
+            assert!(!scan.unused.contains_key(&actual), "inferred field use reaches its actual payload type");
+            let published = ApiKey { package: "provider".into(), kind: if public_payload_used { "reexport".into() } else { "struct".into() }, path: "Payload".into() };
+            assert_eq!(scan.unused.contains_key(&published), !public_payload_used, "only the public spelling of the same type is credited");
+            let unused = ApiKey { package: "provider".into(), kind: "reexport".into(), path: "UnusedAlias".into() };
+            assert!(scan.items.contains(&unused) && scan.unused.contains_key(&unused), "an unrelated alias remains unused");
+        }
+    }
 
     fn workspace_use_fixture(source: &str, integration: &str) -> tempfile::TempDir {
         let root = tempfile::tempdir().expect("fixture root");
@@ -4128,6 +4774,11 @@ mod tests {
     #[trace("FR-060-AC-11")]
     fn workspace_private_imports_and_opaque_exports_preserve_facade_consumers() {
         let root = workspace_use_fixture("use provider::Choice::*; fn consume(_: provider::Opaque) { let _ = provider::Record { value: 7 }; let _ = First; }", "");
+        fs::write(
+            root.path().join("provider/src/hidden.rs"),
+            "pub struct Record { pub value: usize }",
+        )
+        .expect("undeclared source file");
         fs::write(root.path().join("provider/src/lib.rs"),
             "mod defs { pub struct Record { pub value: usize } pub enum Choice { First, Second } } use crate::defs as hidden; pub use hidden::{Record, Choice}; macro_rules! declare { () => { pub struct Opaque; }; } mod generated { declare!(); } pub use generated::Opaque;"
         ).expect("provider source");
@@ -4160,6 +4811,15 @@ mod tests {
                 .iter()
                 .any(|key| key.kind == "reexport" && key.path == "hidden"),
             "private imports do not become public inventory rows"
+        );
+        let orphan = ApiKey {
+            package: "provider".into(),
+            kind: "struct".into(),
+            path: "hidden::Record".into(),
+        };
+        assert!(
+            scan.unused.contains_key(&orphan),
+            "an undeclared physical file cannot replace the real private import binding"
         );
     }
 
