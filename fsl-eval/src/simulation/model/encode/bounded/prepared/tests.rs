@@ -392,6 +392,9 @@ fn prepared_emitted_denial_keeps_the_real_first_stop_before_late_cancellation() 
         assert_eq!((stop.limit, stop.consumed), (0, 0));
         assert_eq!(stop.next_charge, Integer::from(1_u64));
         assert_eq!(stop.charge_point, ChargePoint::GraphResultRetain);
+        // The key already returned its original denial. Observe the later
+        // requested cancellation through the caller's native poll now.
+        assert!(cancel.poll());
         assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
         assert!(owner.base.meter.consumed(LimitKind::WorkUnits) > before);
     });
