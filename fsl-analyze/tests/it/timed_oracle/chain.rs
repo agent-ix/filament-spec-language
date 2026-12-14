@@ -231,6 +231,42 @@ fn qsl4565_given_expected_elapsed_value_settlement_preserves_its_law() {
     }
 }
 
+/// The Given law's least expected elapsed time is 2 ms, so a bound of 3 ms
+/// does not hold and settles with no proof and no refuting chain.
+#[trace("FR-922-AC-15", "FR-202-AC-8")]
+#[test]
+fn qsl4600_given_expected_elapsed_bound_above_the_value_is_not_proved() {
+    let world = declared_delay_world("delay M::Call::step ~ discrete { 2 ms: 1 };", ">= 3 ms");
+    let answer = routes::exact(&world, "Late");
+    assert!(
+        matches!(answer.verdict, Verdict::Declined(ref cause) if cause == "unsupported:not-yet-implemented"),
+        "{answer:?}"
+    );
+}
+
+/// The checker solves the Given graph itself: one altered value breaks its
+/// one-step equation and the claim is not proved.
+#[trace("FR-922-AC-15", "FR-202-AC-8")]
+#[test]
+fn qsl4600_given_expected_elapsed_altered_value_is_rejected() {
+    let world = declared_delay_world("delay M::Call::step ~ discrete { 2 ms: 1 };", ">= 2 ms");
+    let answer = routes::exact_certificate_tampered(&world, "Late", |certificate| {
+        certificate
+            .values
+            .iter_mut()
+            .find(|entry| entry.value == ratio(2, 1))
+            .expect("the initial state carries the expected elapsed time")
+            .value = ratio(3, 1);
+    });
+    let Verdict::Broken(rejection) = &answer.verdict else {
+        panic!("{answer:?}");
+    };
+    assert!(
+        rejection.contains("CertificateRejected") && rejection.contains("InequalityFails"),
+        "{answer:?}"
+    );
+}
+
 #[trace("FR-922-AC-15", "FR-920-AC-16")]
 #[test]
 fn qsl4565_given_elapsed_comparison_preserves_atom_probabilities() {

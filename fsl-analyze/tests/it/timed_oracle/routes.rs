@@ -100,6 +100,23 @@ pub(super) fn exact_chain_tampered_under(
     })
 }
 
+/// [`exact`] with the solved certificate altered between the producer and the
+/// checker.
+pub(super) fn exact_certificate_tampered(
+    world: &World,
+    claim: &str,
+    tamper: impl Fn(&mut fsl_replay::ExactProbabilityCertificate) + 'static,
+) -> Answer {
+    exact_item(
+        world,
+        claim,
+        ExactProbLimits::default(),
+        move |index, request| {
+            fsl_analyze::analyze::exact_probabilistic_item_tampered(index, request, tamper)
+        },
+    )
+}
+
 fn exact_item<'a>(
     world: &'a World,
     claim: &str,
