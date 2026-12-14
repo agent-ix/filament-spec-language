@@ -3,6 +3,14 @@
 
 use super::*;
 
+/// Compare both emission entries with bytes retained from the preceding implementation.
+pub(super) fn assert_checked_owner_bytes(package: &CheckedPackage, expected: &[u8]) {
+    let emission = emit_checked(package).expect("the source operation emits");
+    assert_eq!(emission.package().bytes(), expected);
+    let (emission, _) = emit_checked_with_typed_graph(package);
+    assert_eq!(emission.package().bytes(), expected);
+}
+
 /// The entry with the fixture ceiling the caller must state. A package that
 /// carries its original prepared owner emits through that explicit operation.
 pub(super) fn emit_checked(package: &CheckedPackage) -> Result<Emission, EmitRefusal> {
@@ -41,8 +49,7 @@ pub(super) fn emit_checked_with_limits(
     limits: crate::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
     if crate::has_original_source_operation(&package) {
-        crate::original_source_operation(&package)?
-            .emit(&crate::EmitRequest::new(limits))
+        crate::original_source_operation(&package)?.emit(&crate::EmitRequest::new(limits))
     } else {
         crate::emit(package, &crate::EmitRequest::new(limits))
     }

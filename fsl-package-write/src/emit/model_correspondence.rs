@@ -60,7 +60,11 @@ pub(super) fn append<'a>(
         return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
     }
     let mut selected = Vec::new();
-    for ((selection, _), location) in graph.model_roots().zip(graph.model_root_locations().iter()) {
+    for (index, ((selection, _), location)) in graph
+        .model_roots()
+        .zip(graph.model_root_locations().iter())
+        .enumerate()
+    {
         let Some(view) = views
             .iter()
             .find(|view| view.model_selection() == selection)
@@ -68,7 +72,7 @@ pub(super) fn append<'a>(
             continue;
         };
         let region = regions(location).ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-        selected.push((selection.identity.as_str(), *view, source_region(&region)));
+        selected.push((index, *view, source_region(&region)));
     }
     let Some((_, _, first_region)) = selected.first() else {
         return Ok(Vec::new());
@@ -87,7 +91,7 @@ pub(super) fn append<'a>(
     push_scalar_type(nodes, source_map, &integer_type, "integer", first_region);
 
     let mut correspondence_nodes = Vec::with_capacity(selected.len());
-    for (identity, view, region) in selected {
+    for (index, view, region) in selected {
         let mut literal_types = vec![integer_type.clone()];
         if !view.declarations().is_empty() {
             literal_types.push(text_type.clone());
@@ -108,11 +112,11 @@ pub(super) fn append<'a>(
                 section.push(&CheckedCompactModelCorrespondenceMember { type_ref, value })
             })
         })?;
-        let key = fsl_semantics::value::node_path::model_correspondence_path(identity)
-            .and_then(|path| {
-                fsl_semantics::value::node_path::node_key(graph.checked().package_name(), path, 0)
-            })
-            .map_err(encoding)?;
+        let key = graph
+            .model_correspondence_key(index)
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
+            .map_err(encoding)?
+            .clone();
         let id = node_id(ids, key.clone());
         let occurrence = CheckedOccurrence {
             role: CheckedOccurrenceRole::Generated,

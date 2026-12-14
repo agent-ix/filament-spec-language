@@ -1577,28 +1577,7 @@ fn two_units_timing_two_packages_under_one_alias_emit_their_own_clock_places() {
 #[trace("FR-480-AC-22")]
 #[test]
 fn two_packages_timed_under_one_alias_emit_two_timed_roots() {
-    const OTHER: &str = "example/other-config-version";
-    let first = clocked_document();
-    let second = String::from_utf8(clocked_document_with(false))
-        .expect("the document is UTF-8")
-        .replace("example/config-version", OTHER);
-    let a = clocked_unit("unit s : Time = rational(1000, 1) * ms;\n");
-    let b = "language \"ix:native\" edition \"1-draft\";\n\
-             profile v = \"filament.model.complete/v1\";\n\
-             profile t = \"filament.temporal.complete/v1\";\n"
-        .to_owned()
-        + &format!("model Config = {OTHER:?};\ntime Config dense unit s;\n");
-    let graph = assemble_units_with_models(
-        &[("a", &a), ("b", &b)],
-        &[first.as_slice(), second.as_bytes()],
-    )
-    .expect("the units assemble")
-    .check(
-        CheckMode::Linked,
-        CheckingLimits::default(),
-        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-    )
-    .unwrap_or_else(|refusals| panic!("each unit times its own package: {refusals:?}"));
+    let graph = two_packages_timed_under_one_alias();
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("both timed models emit");
     let wire = wire(&emission);
     let mut places: Vec<usize> = nodes(&wire)
@@ -1618,6 +1597,45 @@ fn two_packages_timed_under_one_alias_emit_two_timed_roots() {
         .collect();
     places.sort_unstable();
     assert_eq!(places, [1, 2], "two timed roots, one per package");
+}
+
+fn two_packages_timed_under_one_alias() -> fsl_semantics::check::SourceCheckedGraph {
+    const OTHER: &str = "example/other-config-version";
+    let first = clocked_document();
+    let second = String::from_utf8(clocked_document_with(false))
+        .expect("the document is UTF-8")
+        .replace("example/config-version", OTHER);
+    let a = clocked_unit("unit s : Time = rational(1000, 1) * ms;\n");
+    let b = "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.model.complete/v1\";\n\
+             profile t = \"filament.temporal.complete/v1\";\n"
+        .to_owned()
+        + &format!("model Config = {OTHER:?};\ntime Config dense unit s;\n");
+    assemble_units_with_models(
+        &[("a", &a), ("b", &b)],
+        &[first.as_slice(), second.as_bytes()],
+    )
+    .expect("the units assemble")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("each unit times its own package: {refusals:?}"))
+}
+
+#[trace("FR-093-CON-2", "FR-480-AC-22")]
+#[test]
+fn shared_alias_preserves_checked_owner_bytes() {
+    let graph = two_packages_timed_under_one_alias();
+    for (index, expected_ordinal) in [0, 1].into_iter().enumerate() {
+        let key = graph.time_source_root_key(index).unwrap().unwrap();
+        assert_eq!(key.ordinal(), expected_ordinal);
+    }
+    super::emission::assert_checked_owner_bytes(
+        &CheckedPackage::link(graph),
+        include!("checked_owner_bytes/shared_alias.rs"),
+    );
 }
 
 /// FR-230-AC-60 (TC-1334), FSpec FR-322 "Population references": a time
