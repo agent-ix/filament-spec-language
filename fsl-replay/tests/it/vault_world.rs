@@ -2203,6 +2203,56 @@ mod tp4 {
         ));
     }
 
+    /// FR-314-AC-24: a four-command proof with no `assume` whose `la_generic`
+    /// steps carry a zero coefficient is rejected at its first command and
+    /// the item settles inconclusive, never certified.
+    #[trace("TC-893", "FR-314-AC-24")]
+    #[test]
+    fn temporal_smt_zero_coefficient_la_generic_settles_rejected() {
+        let world = tp2_world();
+        let request = tp2_request(&world);
+        let clause = world.temporal_clause.as_ref().expect("fixture is a clause");
+        let query = encode_smt_query(
+            &world.subject(),
+            SmtItem::Clause(clause),
+            SmtQueryKind::Unrolling { depth: 3 },
+            &request.smt_encoding,
+        )
+        .expect("default encoding admits the query");
+        let proof = "(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))\n\
+             (step t2 (cl (<= (abs 1) 1)) :rule la_generic :args (0))\n\
+             (step t3 (cl (not (>= (abs 1) 2)) (not (<= (abs 1) 1))) \
+             :rule la_generic :args (1 1))\n\
+             (step t4 (cl) :rule resolution :premises (t1 t3 t2))";
+        let settled = settle_smt_proof(
+            &request,
+            &SmtProofOutcome {
+                basis: SmtProofBasis::BoundedComplete { depth: 3 },
+                certificate: Some(SmtProofCertificate::BoundedComplete {
+                    format: ProofFormat::Alethe,
+                    unrolling: RefutedQuery {
+                        query,
+                        proof: proof.as_bytes().to_vec(),
+                    },
+                }),
+            },
+            &CertificateCheckLimits::default(),
+            &mut super::settlement_output_owner(),
+            &Cancel::new(),
+        )
+        .expect("the fixture native construction succeeds");
+        assert!(matches!(
+            settled,
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
+                rule: CertificateRule::ProofStepInvalid,
+                at,
+            }) if matches!(at.as_locus(), CertificateLocus::ProofStep {
+                part: fsl_replay::QueryPart::Unrolling,
+                index: 0,
+            })
+        ));
+    }
+
     /// FR-314-AC-6: a rejected temporal proof settles inconclusive rather
     /// than certifying the engine's claim.
     #[trace("TC-1199", "FR-314-AC-6", "TC-1199", "FR-127-AC-14")]
