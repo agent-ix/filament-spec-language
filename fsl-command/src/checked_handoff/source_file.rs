@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use ix_trace_rs::implements;
+
 use super::Error;
 
 /// What a source is to the handoff, which names its directory under `sources/`.
@@ -38,6 +40,7 @@ const NUMBERED_DEVICES: [&str; 2] = ["COM", "LPT"];
 
 /// The file under the handoff directory that holds the source of `role` read
 /// from `path`. A `path` with a `..` segment is [`Error::Label`].
+#[implements("FR-517-AC-34")]
 pub(super) fn file_for(role: Role, path: &str) -> Result<String, Error> {
     if path.split('/').any(|segment| segment == "..") {
         return Err(Error::Label {
@@ -50,6 +53,7 @@ pub(super) fn file_for(role: Role, path: &str) -> Result<String, Error> {
 
 /// The file that holds the unit: the source the command read from
 /// `command_source_file`, or else the unit's request `source` path.
+#[implements("FR-517-AC-34")]
 pub(super) fn unit_file(source: &Path, command_source_file: Option<&str>) -> Result<String, Error> {
     match command_source_file {
         Some(file) => file_for(Role::Source, file),
@@ -58,6 +62,7 @@ pub(super) fn unit_file(source: &Path, command_source_file: Option<&str>) -> Res
 }
 
 /// The file that holds the library read from `path`.
+#[implements("FR-517-AC-35")]
 pub(super) fn library_file(path: &str) -> Result<String, Error> {
     file_for(Role::Library, path)
 }
@@ -65,6 +70,7 @@ pub(super) fn library_file(path: &str) -> Result<String, Error> {
 /// The path a source of `role` was read from, recovered from its handoff file
 /// `file`. A file that is not the one [`file_for`] writes for the path it
 /// decodes to is [`Error::Label`].
+#[implements("FR-517-AC-34")]
 pub(super) fn path_for_file(file: &str, role: Role) -> Result<PathBuf, Error> {
     let refused = || Error::Label {
         label: file.to_owned(),
@@ -88,6 +94,7 @@ pub(super) fn path_for_file(file: &str, role: Role) -> Result<PathBuf, Error> {
 
 /// `segment` with every character or ending Windows refuses written as `%` and
 /// the upper-case hexadecimal digits of each of its bytes.
+#[implements("FR-517-AC-34")]
 fn escape_segment(segment: &str) -> String {
     if segment.is_empty() {
         return "%".to_owned();
@@ -118,6 +125,7 @@ fn escape_segment(segment: &str) -> String {
 /// Whether `segment` names a Windows device: its stem, the text before the
 /// first `.` with trailing spaces removed, is in any letter case `CON`, `PRN`,
 /// `AUX`, `NUL`, or `COM` or `LPT` followed by `1` to `9`, `¹`, `²` or `³`.
+#[implements("FR-517-AC-34")]
 fn is_reserved(segment: &str) -> bool {
     let stem = segment
         .split('.')
@@ -139,6 +147,7 @@ fn is_reserved(segment: &str) -> bool {
 
 /// The text `escaped` stands for, or `None` for a `%` that is not followed by
 /// two upper-case hexadecimal digits or bytes that are not UTF-8.
+#[implements("FR-517-AC-34")]
 fn unescape_segment(escaped: &str) -> Option<String> {
     if escaped == "%" {
         return Some(String::new());

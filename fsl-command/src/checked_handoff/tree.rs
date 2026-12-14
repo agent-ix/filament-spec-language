@@ -3,6 +3,7 @@
 //! a sibling temporary directory and renamed, so a failure leaves nothing at
 //! the requested path or beside it.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -23,6 +24,7 @@ impl Files {
     }
 
     /// Add `contents` at `path`, which must stay inside the directory.
+    #[implements("FR-517-AC-35")]
     pub(super) fn insert(&mut self, path: &str, contents: Vec<u8>) -> Result<(), Error> {
         inside(path)?;
         let folded: String = path.chars().flat_map(char::to_lowercase).collect();

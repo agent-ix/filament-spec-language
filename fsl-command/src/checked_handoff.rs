@@ -791,6 +791,7 @@ fn emission_equality_file(
 }
 
 /// The exact input bytes under `sources/` and `models/`.
+#[implements("FR-517-AC-34", "FR-517-AC-35")]
 fn insert_inputs(
     files: &mut tree::Files,
     compiled: &EmittedPackageInputs,
