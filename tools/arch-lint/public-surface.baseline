@@ -11112,17 +11112,9 @@ baseline	fsl-replay-settle	variant	settle::plugin_replay::PluginReplayRefusal::N
 baseline	fsl-replay-settle	variant	settle::plugin_replay::PluginReplayRefusal::PackageRead
 baseline	fsl-replay-settle	variant	settle::plugin_replay::PluginReplayRefusal::UnknownOccurrence
 # QSL-4484, coordinator ruling eec2616a: consumed by filament-driver fsl version
-baseline	fsl-replay-spine	const	build_inventory::FORMAT
-baseline	fsl-replay-spine	field	build_inventory::Consumer::backend
-baseline	fsl-replay-spine	field	build_inventory::Consumer::capabilities
-baseline	fsl-replay-spine	field	build_inventory::Family::family
-baseline	fsl-replay-spine	field	build_inventory::UnknownInventoryList::given
 baseline	fsl-replay-spine	method	build_inventory::BuildInventory::to_text
-baseline	fsl-replay-spine	method	build_inventory::InventoryList::as_wire
 baseline	fsl-replay-spine	method	build_inventory::InventorySelection::to_bytes
 baseline	fsl-replay-spine	method	build_inventory::InventorySelection::to_text
-baseline	fsl-replay-spine	field	build_inventory::Advertisement::kind
-baseline	fsl-replay-spine	field	build_inventory::Advertisement::mode
 baseline	fsl-replay-spine	field	build_inventory::Application::name
 baseline	fsl-replay-spine	field	build_inventory::Application::version
 baseline	fsl-replay-spine	field	build_inventory::BuildInventory::consumers

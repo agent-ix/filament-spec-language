@@ -2094,17 +2094,24 @@ fn the_empty_engine_set_refuses_duplicate_provider_ids() {
 #[trace("TC-1742", "FR-661-AC-8", "FR-964-AC-3")]
 fn the_inventory_lists_no_consumer_for_an_unsupported_pair() {
     let advertising = |registry: &fsl_route::Registry| -> Vec<String> {
-        let inventory = fsl_replay::build_inventory(registry);
-        inventory
-            .consumers
+        let inventory: serde_json::Value = serde_json::from_slice(
+            &fsl_replay::build_inventory(registry)
+                .to_bytes()
+                .expect("the inventory writes"),
+        )
+        .expect("the inventory is JSON");
+        inventory["consumers"]
+            .as_array()
+            .expect("consumers")
             .iter()
             .filter(|consumer| {
-                consumer
-                    .capabilities
+                consumer["capabilities"]
+                    .as_array()
+                    .expect("capabilities")
                     .iter()
-                    .any(|pair| pair.kind == "temporal-satisfaction")
+                    .any(|pair| pair["kind"] == "temporal-satisfaction")
             })
-            .map(|consumer| consumer.backend.clone())
+            .map(|consumer| consumer["backend"].as_str().expect("backend").to_owned())
             .collect()
     };
     let (_case, path) = counter(
