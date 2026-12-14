@@ -613,6 +613,13 @@ impl World {
             wire.documents.iter().map(Vec::as_slice),
         )
         .expect("model documents admit");
+        let native = self.subject(keys, UNLIMITED);
+        let reference_budget = native
+            .simulation
+            .input
+            .reference_budget()
+            .map(|(ledger, identity)| (std::sync::Arc::clone(ledger), identity));
+        let identity = fsl_replay::ModelCheckLimits::default().identity;
         let ReplayResult::ModelGraph(replayed) =
             fsl_replay::replay_model_graph_with_temporal_selections(
                 wire,
@@ -620,6 +627,9 @@ impl World {
                 &subject,
                 &temporal_clock_selections,
                 &package_provision,
+                None,
+                reference_budget,
+                identity,
                 limits,
             )?
         else {

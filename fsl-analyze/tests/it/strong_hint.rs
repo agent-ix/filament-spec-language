@@ -81,28 +81,38 @@ fn settled(
     let replayed = replay(payload, &mut output_owner).expect("replays");
     let record = settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &world.unlimited(),
-            &[],
-            &ModelCheckItem::Clause {
-                clause: &world.extra.clauses[0],
-                letters: &letters,
-            },
-            Some(
-                &fsl_analyze::model_check::ModelCheckRequest::clause_claim(
-                    &world.unlimited(),
-                    &world.extra.clauses[0],
-                )
-                .expect("the package lists the clause"),
-            ),
-            fsl_replay::SmtEncodingLimits::default(),
-        )
-        .expect("the certificate request names the subject's package and clause"),
+        fsl_replay::ModelSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
+                &world.unlimited(),
+                &[],
+                &ModelCheckItem::Clause {
+                    clause: &world.extra.clauses[0],
+                    letters: &letters,
+                },
+                Some(
+                    &fsl_analyze::model_check::ModelCheckRequest::clause_claim(
+                        &world.unlimited(),
+                        &world.extra.clauses[0],
+                    )
+                    .expect("the package lists the clause"),
+                ),
+                fsl_replay::SmtEncodingLimits::default(),
+            )
+            .expect("the certificate request names the subject's package and clause"),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(model_settle_support::source_trace_data(
+                &world.package,
+                &world.extra.unit,
+                clause_node.clone(),
+                occurrence.clone(),
+                &[],
+            )),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        replay,
     )
     .expect("the fixture native construction succeeds");
     (replayed, record)
