@@ -447,7 +447,7 @@ pub enum RunRefusal {
         incomplete: fsl_semantics::model::population::AdmissionIncomplete,
     },
     /// FR-296, FR-294: the chosen backend is not supplied, or did not
-    /// prepare the entry (category unsupported, `unimplemented_capability`).
+    /// prepare the entry. A required host resource denial is `environment_refused`.
     #[error(transparent)]
     Unsupported(filament_eval::UnsupportedEntry),
     /// FR-279, FR-294: `prepare` reached a `PrepareLimits` bound (category
@@ -456,13 +456,22 @@ pub enum RunRefusal {
     PrepareLimit(filament_eval::PrepareLimitReached),
 }
 
+fn prepare_setting(setting: filament_eval::PrepareSetting) -> fsl_foundation::Setting {
+    match setting {
+        filament_eval::PrepareSetting::CompileWorkUnits => {
+            fsl_foundation::Setting::PrepareCompileWorkUnits
+        }
+        filament_eval::PrepareSetting::CodeBytes => fsl_foundation::Setting::PrepareCodeBytes,
+    }
+}
+
 impl RunRefusal {
     /// The stage FR-100's refusal table names: the wrapped compile
     /// refusal's own stage, or `call` for every refusal this module raises
     /// itself, including [`Self::Fault`] (the internal-failure envelope's
     /// own stage is `call`, FR-100). A cancel has no stage (FR-286: its
     /// `last_stage` is null whichever stage it stopped), so this is `None`
-    /// for [`Self::Cancelled`].
+    /// for [`Self::Cancelled`]. An unavailable backend precedes every stage.
     #[implements("FR-404-AC-11")]
     pub fn stage(&self) -> Option<&'static str> {
         if self.cancel_cause().is_some() {
@@ -487,11 +496,15 @@ impl RunRefusal {
             | Self::UnsupportedHelper(_)
             | Self::ObjectEnvironment(_)
             | Self::PopulationIncomplete { .. }
-            | Self::Unsupported(_)
             | Self::PrepareLimit(_)
             | Self::PackageProjection(_)
             | Self::SourceNotSupplied { .. }
             | Self::Fault(_) => "call",
+            Self::Unsupported(entry) => match entry.cause {
+                filament_eval::UnsupportedCause::NotSupplied => return None,
+                filament_eval::UnsupportedCause::Untranslatable { .. }
+                | filament_eval::UnsupportedCause::EnvironmentRefused(_) => "call",
+            },
             Self::RelationshipRequest { .. } => "request",
             Self::Cancelled(_) => return None,
         })
@@ -536,6 +549,20 @@ impl RunRefusal {
             | Self::RelationshipRequest { .. }
             | Self::PackageProjection(_)
             | Self::Fault(_) => None,
+        }
+    }
+
+    /// The execution diagnostic shared by the command envelope and the outcome.
+    pub fn execution_cause(&self) -> Option<&'static str> {
+        match self {
+            Self::Unsupported(entry) => Some(entry.catalog_code().cause()),
+            Self::PrepareLimit(limit) => {
+                Some(prepare_setting(limit.setting).kind().catalog_cause())
+            }
+            _ => self.cancel_cause().map(|cause| match cause {
+                CancelCause::Requested => "requested",
+                CancelCause::Deadline => "deadline",
+            }),
         }
     }
 
@@ -585,7 +612,13 @@ impl RunRefusal {
             Self::Cancelled(_) => Code::Cancelled,
             Self::Supplied(stop) => fsl_eval::value::supplied_stop_code(stop),
             Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
-            Self::Unsupported(_) => Code::UnimplementedCapability,
+            Self::Unsupported(entry) => match entry.cause {
+                filament_eval::UnsupportedCause::NotSupplied
+                | filament_eval::UnsupportedCause::Untranslatable { .. } => {
+                    Code::UnimplementedCapability
+                }
+                filament_eval::UnsupportedCause::EnvironmentRefused(_) => Code::EnvironmentRefused,
+            },
             Self::PackageProjection(_) => Code::UnknownRequiredFeature,
             Self::PrepareLimit(_) => Code::StageLimitExceeded,
             Self::ObjectEnvironment(record) => {
@@ -741,12 +774,33 @@ impl RunRefusal {
                 "invariant": fault.invariant(),
             })),
             Self::SourceNotSupplied { .. } => object(json!({"field": "sources"})),
+            Self::PrepareLimit(limit) => object(json!({
+                "kind": prepare_setting(limit.setting).kind().catalog_cause(),
+                "bound": limit.bound.to_string(),
+                "actual": limit.actual.to_string(),
+                "setting": limit.setting.name(),
+            })),
+            Self::Unsupported(entry) => {
+                let payload = entry.payload();
+                let mut details = json!({"backend": payload.backend});
+                match &entry.cause {
+                    filament_eval::UnsupportedCause::NotSupplied => {}
+                    filament_eval::UnsupportedCause::Untranslatable { location, .. } => {
+                        details["construct"] = json!(payload.construct);
+                        details["construct_name"] = json!(payload.construct_name);
+                        details["location"] =
+                            fsl_replay_base::result::expression_location_json(location);
+                    }
+                    filament_eval::UnsupportedCause::EnvironmentRefused(
+                        filament_eval::EnvironmentRefusal::ExecutableMemoryRefused,
+                    ) => details["resource"] = json!("executable-memory"),
+                }
+                object(details)
+            }
             Self::Compile(_)
             | Self::RunTokenExhausted
             | Self::ObjectEnvironment(_)
-            | Self::Cancelled(_)
-            | Self::Unsupported(_)
-            | Self::PrepareLimit(_) => None,
+            | Self::Cancelled(_) => None,
         }
     }
 }

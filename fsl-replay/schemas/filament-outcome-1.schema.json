@@ -98,19 +98,52 @@
     },
     "documentObject": {"type": "object", "required": ["population", "key"], "properties": {"population": {"type": "string"}, "key": {"type": "string"}}, "unevaluatedProperties": false},
     "sourceCoordinate": {"type": "object", "required": ["line", "column"], "properties": {"line": {"type": "integer", "minimum": 1}, "column": {"type": "integer", "minimum": 1}}, "unevaluatedProperties": false},
+    "backendMissing": {
+      "type": "object", "required": ["backend"],
+      "properties": {"backend": {"enum": ["interpreter", "aot", "jit"]}},
+      "additionalProperties": false
+    },
+    "untranslatableEntry": {
+      "type": "object", "required": ["backend", "construct", "construct_name", "location"],
+      "properties": {
+        "backend": {"enum": ["interpreter", "aot", "jit"]},
+        "construct": {"enum": ["expression-form", "value-type", "operation"]},
+        "construct_name": {"type": "string", "minLength": 1},
+        "location": {"$ref": "#/$defs/expressionLocation"}
+      },
+      "additionalProperties": false
+    },
+    "environmentRefused": {
+      "type": "object", "required": ["backend", "resource"],
+      "properties": {"backend": {"enum": ["aot", "jit"]}, "resource": {"const": "executable-memory"}},
+      "additionalProperties": false
+    },
     "diagnostic": {
       "type": "object", "required": ["cause", "code", "details", "locus", "message"],
       "properties": {
         "cause": {"type": ["string", "null"]}, "code": {"type": "string"},
         "construct": {"type": "string"}, "declaration": {"type": "string"},
-        "details": {"oneOf": [{"type": "null"}, {"type": "object", "minProperties": 1, "properties": {"function": {"type": "string"}, "position": {"type": "integer", "minimum": 0}, "path": {"type": "string"}, "parameter": {"type": "string"}, "model_identity": {"type": "string"}, "population": {"type": "object"}, "expected": {"type": "object"}, "member": {"type": "string"}, "type": {"type": "object"}, "required": {"type": "object"}, "supplied": {"type": "object"}, "stage": {"type": "string"}, "invariant": {"type": "string"}, "capability": {"type": "string"}, "kind": {"type": "string"}, "bound": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "actual": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "setting": {"type": "string"}, "requested": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "location": {"$ref": "#/$defs/expressionLocation"}, "missing": {"type": "array", "items": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}}, "accepted": {"type": "array", "items": {"type": "string"}}}, "dependentRequired": {"location": ["requested"]}, "unevaluatedProperties": false}, {"type":"object","required":["pointer"],"properties":{"pointer":{"type":"string","pattern":"^(|/([^~/]|~[01])*)+$"}},"additionalProperties":false}]},
+        "details": {"oneOf": [{"type": "null"}, {"type": "object", "minProperties": 1, "properties": {"function": {"type": "string"}, "position": {"type": "integer", "minimum": 0}, "path": {"type": "string"}, "parameter": {"type": "string"}, "model_identity": {"type": "string"}, "population": {"type": "object"}, "expected": {"type": "object"}, "member": {"type": "string"}, "type": {"type": "object"}, "required": {"type": "object"}, "supplied": {"type": "object"}, "stage": {"type": "string"}, "invariant": {"type": "string"}, "capability": {"type": "string"}, "kind": {"type": "string"}, "bound": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "actual": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "setting": {"type": "string"}, "requested": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "location": {"$ref": "#/$defs/expressionLocation"}, "missing": {"type": "array", "items": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}}, "accepted": {"type": "array", "items": {"type": "string"}}}, "dependentRequired": {"location": ["requested"]}, "unevaluatedProperties": false}, {"type":"object","required":["pointer"],"properties":{"pointer":{"type":"string","pattern":"^(|/([^~/]|~[01])*)+$"}},"additionalProperties":false},
+          {"$ref": "#/$defs/backendMissing"},
+          {"$ref": "#/$defs/untranslatableEntry"},
+          {"$ref": "#/$defs/environmentRefused"}
+        ]},
         "selection": {"enum": ["model", "library", "sibling-unit", "unimported-library", "function-owner", "byte-provision", "extension-definition", "source", "package-reference"]},
         "hint": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000-\\u001F\\u007F-\\u009F]*\\.$"},
         "label": {"enum": ["authority", "identity"]},
         "locus": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/locus"}]}, "message": {"type": "string"},
         "profile": {"type": "string"}, "text": {"type": "string"}
       },
-      "allOf":[{"if":{"required":["details"],"properties":{"details":{"type":"object","required":["pointer"]}}},"then":{"properties":{"code":{"const":"invalid_runtime_input"},"cause":{"enum":["invalid-value","missing-member","unknown-member"]},"locus":{"type":"object","required":["kind","document","pointer"],"properties":{"kind":{"const":"document"},"document":{"$ref":"#/$defs/identity"},"pointer":{"type":"string","pattern":"^(|/([^~/]|~[01])*)+$"}}}}}}],
+      "allOf":[{"if":{"required":["details"],"properties":{"details":{"type":"object","required":["pointer"]}}},"then":{"properties":{"code":{"const":"invalid_runtime_input"},"cause":{"enum":["invalid-value","missing-member","unknown-member"]},"locus":{"type":"object","required":["kind","document","pointer"],"properties":{"kind":{"const":"document"},"document":{"$ref":"#/$defs/identity"},"pointer":{"type":"string","pattern":"^(|/([^~/]|~[01])*)+$"}}}}}},
+        {"if": {"properties": {"cause": {"const": "backend-not-supplied"}}},
+         "then": {"properties": {"code": {"const": "unimplemented_capability"}, "details": {"$ref": "#/$defs/backendMissing"}}}},
+        {"if": {"properties": {"cause": {"const": "untranslatable-entry"}}},
+         "then": {"properties": {"code": {"const": "unimplemented_capability"}, "details": {"$ref": "#/$defs/untranslatableEntry"}}}},
+        {"if": {"properties": {"cause": {"const": "environment-refused"}}},
+         "then": {"properties": {"code": {"const": "environment_refused"}, "details": {"$ref": "#/$defs/environmentRefused"}}}},
+        {"if": {"properties": {"details": {"type": "object", "required": ["backend"]}}},
+         "then": {"properties": {"cause": {"enum": ["backend-not-supplied", "untranslatable-entry", "environment-refused"]}, "locus": {"type": "null"}}}}
+      ],
       "unevaluatedProperties": false
     },
     "itemDiagnostic": {
