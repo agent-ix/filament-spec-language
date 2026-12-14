@@ -61,6 +61,7 @@ pub(in crate::probability_certificate) use window::activation_members;
     "FR-201-AC-89"
 )]
 #[implements("FR-196-AC-9")]
+#[implements("FR-920-AC-16")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -274,6 +275,9 @@ pub(super) fn check(
         }
         return Err(ProbabilityDocumentError::Unsupported);
     };
+    if matches!(watch, Watch::Elapsed(_)) {
+        return Err(ProbabilityDocumentError::ObjectiveMismatch);
+    }
     // FR-920: a window monitor's document states `bounded-window` on the
     // region route, every other bounded form `deadline`.
     let window = matches!(watch, Watch::Residual { .. });
