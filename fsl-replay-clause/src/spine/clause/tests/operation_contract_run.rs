@@ -355,7 +355,7 @@ fn imported_operation_refusal_uses_retained_compiled_clause_source() {
     );
     let request = input.request;
     let unit = request.source.unit();
-    let colliding_identity = SourceIdentity::new(
+    let colliding_identity = fsl_foundation::SourceIdentity::new(
         CONFIG_VERSION_PACKAGE_IDENTITY,
         format!("ix://{CONFIG_VERSION_PACKAGE_IDENTITY}/ConfigVersion/ensures0"),
     );
