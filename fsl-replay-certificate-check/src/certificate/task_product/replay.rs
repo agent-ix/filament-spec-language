@@ -172,6 +172,13 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
             pointer: "/prefix/0/transition/type".to_owned(),
         });
     }
+    // The task alphabet excludes closure-stutter records. Classify the
+    // supplied alphabet before expanding any source or task state.
+    if let Some(step) = counterexample.closure_stutters.first() {
+        return Err(Refused::TraceAlphabet {
+            pointer: format!("{}/transition/type", step.site.pointer()),
+        });
+    }
     let SubjectPackage::Source { package, .. } = subject.package else {
         return Err(Refused::Claim);
     };
