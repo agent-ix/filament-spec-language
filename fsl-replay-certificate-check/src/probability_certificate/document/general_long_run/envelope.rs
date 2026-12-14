@@ -699,11 +699,11 @@ fn read_role(
         if policy.as_ref().is_none_or(Vec::is_empty) {
             return Err(ProbabilityDocumentError::MissingMember("policy"));
         }
-        if !component.zero_weight_bias.is_empty() {
+        if component.zero_weight.is_some() {
             return Err(ProbabilityDocumentError::MalformedMember("components"));
         }
         components.push(LongRunProbabilityComponent {
-            zero_weight_bias: Vec::new(),
+            zero_weight: None,
             value,
             gain,
             bias,
@@ -947,13 +947,13 @@ fn write_role(
     cx.rows(certificate.components.len())?;
     let mut components = Vec::with_capacity(certificate.components.len());
     for component in &certificate.components {
-        if !component.zero_weight_bias.is_empty() {
+        if component.zero_weight.is_some() {
             return Err(ProbabilityDocumentError::MalformedMember("components"));
         }
         check_scalar(&component.value, limits)?;
         check_scalar(&component.gain, limits)?;
         components.push(long_run::Component {
-            zero_weight_bias: Vec::new(),
+            zero_weight: None,
             value: wire_ratio(&component.value),
             gain: wire_ratio(&component.gain),
             bias: wire_values(&component.bias),

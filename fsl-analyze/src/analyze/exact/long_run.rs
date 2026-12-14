@@ -378,7 +378,7 @@ pub(super) fn run_in_scope(
         Ok(certificate) => certificate,
         Err(error) => return document_failure(error, subject),
     };
-    let components = match components(&product, reference, &solution, None, &mut candidate) {
+    let components = match components(&product, reference, &solution, None, None, &mut candidate) {
         Ok(components) => components,
         Err(error) => return document_failure(error, subject),
     };
@@ -655,7 +655,7 @@ fn every_scheduler(
                     policy: Some(solution.deterministic.clone()),
                     component_policy: Some(solution.component_policy.clone()),
                     gain_bias: solution.gain_bias.clone(),
-                    zero_weight_bias: Vec::new(),
+                    zero_weight: Vec::new(),
                 };
                 (
                     solution.values,
@@ -703,6 +703,7 @@ fn every_scheduler(
             binding,
             &solution,
             Some((system, ComponentPolicy::Deterministic(&policy))),
+            weight,
             candidate,
         ) {
             Ok(components) => components,
@@ -882,6 +883,7 @@ fn every_scheduler(
         binding,
         &evidence,
         Some((system, ComponentPolicy::Deterministic(&policy))),
+        None,
         candidate,
     ) {
         Ok(components) => components,
@@ -1074,6 +1076,7 @@ fn fair_randomized_refutation(
         binding,
         &solution,
         Some((system, ComponentPolicy::Randomized(&fair_witness.policy))),
+        None,
         budget,
     ) {
         Ok(components) => components,
@@ -1291,6 +1294,7 @@ fn admit_weights<'e>(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 enum ComponentPolicy<'a> {
     Deterministic(&'a [Option<usize>]),
     Randomized(&'a [Option<crate::exact_probabilistic::SchedulerChoice>]),
@@ -1298,27 +1302,53 @@ enum ComponentPolicy<'a> {
 
 #[implements("FR-199-AC-6", "FR-201-AC-33")]
 fn bias_rows(
-    product: &ProbProduct, binding: Option<&ObjectReference>,
-    evidence: &crate::exact_probabilistic::GainBias, budget: &mut CandidateBudget<'_>,
+    product: &ProbProduct,
+    binding: Option<&ObjectReference>,
+    evidence: &crate::exact_probabilistic::GainBias,
+    budget: &mut CandidateBudget<'_>,
 ) -> Result<Vec<ExactProbabilityValue>, ProbabilityDocumentError> {
-    budget.reserve(evidence.bias.len().saturating_mul(std::mem::size_of::<ExactProbabilityValue>()))?;
+    budget.reserve(
+        evidence
+            .bias
+            .len()
+            .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
+    )?;
     let mut rows = Vec::with_capacity(evidence.bias.len());
     for (state, value) in &evidence.bias {
-        let state = product.states.get(state.index()).ok_or(ProbabilityDocumentError::Malformed)?;
+        let state = product
+            .states
+            .get(state.index())
+            .ok_or(ProbabilityDocumentError::Malformed)?;
         budget.reserve(rational_bytes(value))?;
-        rows.push(ExactProbabilityValue { state: budget.key(binding, &state.model)?, value: value.clone() });
+        rows.push(ExactProbabilityValue {
+            state: budget.key(binding, &state.model)?,
+            value: value.clone(),
+        });
     }
-    sort(&mut rows, |row| &row.state, &mut budget.meter, budget.cancel)?;
-    let offset = rows.first().ok_or(ProbabilityDocumentError::Malformed)?.value.clone();
+    sort(
+        &mut rows,
+        |row| &row.state,
+        &mut budget.meter,
+        budget.cancel,
+    )?;
+    let offset = rows
+        .first()
+        .ok_or(ProbabilityDocumentError::Malformed)?
+        .value
+        .clone();
     for row in &mut rows {
         row.value = match filament_exact::evaluate_rational_arithmetic(
-            filament_exact::RationalArithmetic::Subtract(&row.value, &offset), None, &mut budget.meter,
+            filament_exact::RationalArithmetic::Subtract(&row.value, &offset),
+            None,
+            &mut budget.meter,
         ) {
             filament_exact::Outcome::Completed(value) => value,
-            filament_exact::Outcome::Incomplete(incomplete) => return Err(match budget.cancel.tripped() {
-                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
-            }),
+            filament_exact::Outcome::Incomplete(incomplete) => {
+                return Err(match budget.cancel.tripped() {
+                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
+                    None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
+                })
+            }
             _ => return Err(ProbabilityDocumentError::Malformed),
         };
     }
@@ -1333,6 +1363,7 @@ fn components(
     // Under every scheduler: the system and the policy each component's rows
     // name the actions of.
     policy: Option<(&ModelSystem<'_>, ComponentPolicy<'_>)>,
+    centered_weight: Option<&str>,
     budget: &mut CandidateBudget<'_>,
 ) -> Result<Vec<LongRunProbabilityComponent>, ProbabilityDocumentError> {
     use crate::exact_probabilistic::{policy_action, ProductAction};
@@ -1354,7 +1385,8 @@ fn components(
             return Err(ProbabilityDocumentError::Malformed);
         }
         let bias = bias_rows(product, binding, evidence, budget)?;
-        let policy = match policy {
+        let source_policy = policy;
+        let policy = match source_policy {
             None => None,
             Some((system, ComponentPolicy::Deterministic(selected))) => {
                 let mut rows = Vec::with_capacity(component.states.len());
@@ -1468,21 +1500,30 @@ fn components(
             }
         };
         components.push(LongRunProbabilityComponent {
-            value: component.rho.clone(),
-            gain: evidence.gain.clone(),
+            value: evidence.gain.clone(),
+            gain: if centered_weight.is_some() {
+                Rational::from_integer(0_u64.into())
+            } else {
+                evidence.gain.clone()
+            },
             bias,
             policy,
-            zero_weight_bias: {
-                let mut rows = Vec::new();
-                for zero in &solution.zero_weight_bias {
-                    if zero.bias.iter().all(|(state, _)| component.states.contains(state)) {
-                        if zero.gain != component.rho { return Err(ProbabilityDocumentError::Malformed); }
-                        rows.push(bias_rows(product, binding, zero, budget)?);
-                    }
-                }
-                sort(&mut rows, |rows| &rows[0].state, &mut budget.meter, budget.cancel)?;
-                rows
-            },
+            zero_weight: solution
+                .zero_weight
+                .iter()
+                .find(|pair| pair.component == component.states)
+                .map(|pair| {
+                    zero_weight_pair(
+                        product,
+                        binding,
+                        pair,
+                        source_policy
+                            .map(|(system, _)| system)
+                            .ok_or(ProbabilityDocumentError::Malformed)?,
+                        budget,
+                    )
+                })
+                .transpose()?,
         });
     }
     sort(
@@ -1492,6 +1533,62 @@ fn components(
         budget.cancel,
     )?;
     Ok(components)
+}
+
+#[implements("FR-199-AC-6", "FR-201-AC-92")]
+fn zero_weight_pair(
+    product: &ProbProduct,
+    binding: Option<&ObjectReference>,
+    pair: &crate::exact_probabilistic::ZeroWeightResult,
+    system: &ModelSystem<'_>,
+    budget: &mut CandidateBudget<'_>,
+) -> Result<fsl_replay::LongRunClassPair, ProbabilityDocumentError> {
+    budget.reserve(
+        product
+            .states
+            .len()
+            .saturating_mul(std::mem::size_of::<Option<usize>>()),
+    )?;
+    budget.reserve(
+        pair.policy
+            .len()
+            .saturating_mul(std::mem::size_of::<fsl_replay::LongRunPolicyRow>()),
+    )?;
+    let mut selected = vec![None; product.states.len()];
+    for (state, choice) in &pair.policy {
+        selected[state.index()] = Some(*choice);
+    }
+    let mut policy = Vec::new();
+    for (state, _) in &pair.policy {
+        let action = match crate::exact_probabilistic::policy_action(product, *state, &selected) {
+            Some(crate::exact_probabilistic::ProductAction::Identity(identity)) => {
+                fsl_replay::ProductAction::Identity(
+                    fsl_replay::Schedule::of(system, &identity)
+                        .map_err(|_| ProbabilityDocumentError::Unsupported)?,
+                )
+            }
+            Some(crate::exact_probabilistic::ProductAction::TerminalStutter) => {
+                fsl_replay::ProductAction::TerminalStutter
+            }
+            _ => return Err(ProbabilityDocumentError::Unsupported),
+        };
+        policy.push(fsl_replay::LongRunPolicyRow {
+            state: budget.key(binding, &product.states[state.index()].model)?,
+            choice: fsl_replay::LongRunPolicyChoice::Deterministic(action),
+        });
+    }
+    sort(
+        &mut policy,
+        |row| &row.state,
+        &mut budget.meter,
+        budget.cancel,
+    )?;
+    Ok(fsl_replay::LongRunClassPair {
+        value: pair.gain_bias.gain.clone(),
+        gain: Rational::from_integer(0_u64.into()),
+        bias: bias_rows(product, binding, &pair.gain_bias, budget)?,
+        policy,
+    })
 }
 
 #[cfg(test)]

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Independent zero-action end components and their unweighted potentials.
+//! Independently derived zero subcomponents, scalar bound and witness policy.
 use super::*;
 use ix_trace_rs::implements;
 
 type Actions = [Vec<Vec<(usize, Rational)>>];
 
-#[implements("FR-199-AC-6", "FR-201-AC-33", "FR-201-AC-92")]
+#[implements("FR-199-AC-6", "FR-201-AC-92")]
 pub(super) fn components(
     keys: &[&ProbabilityProductKey],
     actions: &Actions,
@@ -34,8 +34,9 @@ pub(super) fn components(
                 .ok_or(ProbabilityDocumentError::Malformed)?;
             for (action, successors) in actions[*state].iter().enumerate() {
                 cx.work(1)?;
-                let zero = per_action.get(action).is_none_or(Rational::is_zero);
-                if zero && successors.iter().all(|(next, _)| local.contains_key(next)) {
+                if per_action.get(action).is_none_or(Rational::is_zero)
+                    && successors.iter().all(|(next, _)| local.contains_key(next))
+                {
                     shape[at].push(successors.iter().map(|(next, _)| local[next]).collect());
                 }
             }
@@ -52,12 +53,10 @@ pub(super) struct Evidence<'a> {
     pub(super) component: &'a LongRunProbabilityComponent,
     pub(super) graph: &'a CheckerGraph,
     pub(super) parts: &'a [Vec<usize>],
-    pub(super) parent: &'a [usize],
     pub(super) keys: &'a [&'a ProbabilityProductKey],
     pub(super) actions: &'a Actions,
     pub(super) weights: Option<&'a BTreeMap<ProbabilityProductKey, Vec<Rational>>>,
-    pub(super) policy: &'a BTreeMap<usize, std::collections::BTreeSet<usize>>,
-    pub(super) zero_recurrent: &'a [bool],
+    pub(super) schedules: &'a BTreeMap<ProbabilityProductKey, Vec<crate::Schedule>>,
     pub(super) minimum: bool,
 }
 
@@ -71,40 +70,115 @@ fn value<'a>(
         .map(|row| &row.value)
 }
 
-#[implements("FR-199-AC-6", "FR-201-AC-33", "FR-201-AC-92")]
+#[implements("FR-201-AC-92")]
+pub(super) fn combined(component: &LongRunProbabilityComponent, minimum: bool) -> Rational {
+    match &component.zero_weight {
+        None => component.value.clone(),
+        Some(pair) if minimum => component.value.clone().min(pair.value.clone()),
+        Some(pair) => component.value.clone().max(pair.value.clone()),
+    }
+}
+
+#[implements("FR-201-AC-92")]
+fn selected(
+    choice: &LongRunPolicyChoice,
+    offered: Option<&Vec<crate::Schedule>>,
+) -> Option<Vec<usize>> {
+    let index = |action: &crate::ProductAction| match (action, offered) {
+        (crate::ProductAction::TerminalStutter, None) => Some(0),
+        (crate::ProductAction::Identity(schedule), Some(offered)) => {
+            offered.iter().position(|row| row == schedule)
+        }
+        _ => None,
+    };
+    match choice {
+        LongRunPolicyChoice::Deterministic(action) => Some(vec![index(action)?]),
+        LongRunPolicyChoice::Randomized(rows) => {
+            rows.iter().map(|(action, _)| index(action)).collect()
+        }
+    }
+}
+
+#[implements("FR-199-AC-6", "FR-201-AC-92")]
 pub(super) fn check(
     e: Evidence<'_>,
     cx: &mut Context<'_>,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
-    let mut entries = vec![None; e.parts.len()];
-    for rows in &e.component.zero_weight_bias {
-        let part = e.parts.iter().position(|part| {
-            part.len() == rows.len()
-                && part
-                    .iter()
-                    .all(|state| value(rows, e.keys[*state]).is_some())
-        });
-        let Some(part) = part else {
-            return Ok(Some(malformed_member("components")));
-        };
-        if entries[part].replace(rows).is_some() {
-            return Ok(Some(malformed_member("components")));
-        }
+    if e.parts.is_empty() {
+        return Ok(e
+            .component
+            .zero_weight
+            .as_ref()
+            .map(|_| malformed_member("components")));
     }
-    if entries.iter().any(Option::is_none) {
+    let Some(pair) = &e.component.zero_weight else {
+        return Ok(Some(malformed_member("components")));
+    };
+    let union = e
+        .parts
+        .iter()
+        .flatten()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    if pair.bias.len() != union.len()
+        || union
+            .iter()
+            .any(|state| value(&pair.bias, e.keys[*state]).is_none())
+    {
         return Ok(Some(malformed_member("components")));
     }
-    for (part, rows) in e.parts.iter().zip(entries.into_iter().flatten()) {
-        let first = rows.first().ok_or(ProbabilityDocumentError::Malformed)?;
-        if !first.value.is_zero() {
-            return Ok(Some(rejected(
-                ProbabilityCertificateRule::InequalityFails,
-                first.state.clone(),
-            )));
+    let witness = e.parts.iter().find(|part| {
+        part.len() == pair.policy.len()
+            && part
+                .iter()
+                .all(|state| pair.policy.iter().any(|row| &row.state == e.keys[*state]))
+    });
+    let Some(witness) = witness else {
+        return Ok(Some(malformed_member("policy")));
+    };
+    let mut policy = BTreeMap::new();
+    for row in &pair.policy {
+        cx.work(1)?;
+        let Some(state) = witness.iter().find(|state| e.keys[**state] == &row.state) else {
+            return Ok(Some(malformed_member("policy")));
+        };
+        let Some(indices) = selected(&row.choice, e.schedules.get(&row.state)) else {
+            return Ok(Some(malformed_member("policy")));
+        };
+        for action in &indices {
+            cx.work(1)?;
+            let zero = e
+                .weights
+                .and_then(|weights| weights.get(e.keys[*state]))
+                .and_then(|row| row.get(*action))
+                .is_none_or(Rational::is_zero);
+            if !zero
+                || !e.actions[*state].get(*action).is_some_and(|successors| {
+                    successors.iter().all(|(next, _)| witness.contains(next))
+                })
+            {
+                return Ok(Some(malformed_member("policy")));
+            }
         }
+        if policy.insert(*state, indices).is_some() {
+            return Ok(Some(malformed_member("policy")));
+        }
+    }
+    let first = pair
+        .bias
+        .first()
+        .ok_or(ProbabilityDocumentError::Malformed)?;
+    if !pair.gain.is_zero() {
+        return Ok(Some(rejected(
+            ProbabilityCertificateRule::InequalityFails,
+            first.state.clone(),
+        )));
+    }
+    for part in e.parts {
         for state in part {
             cx.work(1)?;
-            let own = value(rows, e.keys[*state]).ok_or(ProbabilityDocumentError::Malformed)?;
+            let own =
+                value(&pair.bias, e.keys[*state]).ok_or(ProbabilityDocumentError::Malformed)?;
             let indicator = if e.graph.states[e.keys[*state]].terminal == Some(true) {
                 rational(1)
             } else {
@@ -112,7 +186,7 @@ pub(super) fn check(
             };
             let reward = cx.arithmetic(filament_exact::RationalArithmetic::Subtract(
                 &indicator,
-                &e.component.value,
+                &pair.value,
             ))?;
             for (action, successors) in e.actions[*state].iter().enumerate() {
                 let weight = e
@@ -127,8 +201,8 @@ pub(super) fn check(
                 let mut sum = reward.clone();
                 for (next, probability) in successors {
                     cx.work(1)?;
-                    let next =
-                        value(rows, e.keys[*next]).ok_or(ProbabilityDocumentError::Malformed)?;
+                    let next = value(&pair.bias, e.keys[*next])
+                        .ok_or(ProbabilityDocumentError::Malformed)?;
                     let term = cx.arithmetic(filament_exact::RationalArithmetic::Multiply(
                         probability,
                         next,
@@ -136,16 +210,12 @@ pub(super) fn check(
                     sum = cx.arithmetic(filament_exact::RationalArithmetic::Add(&sum, &term))?;
                 }
                 let on_side = if e.minimum { own <= &sum } else { own >= &sum };
-                let recurrent = e
-                    .parent
-                    .iter()
-                    .position(|offered| offered == state)
-                    .is_some_and(|local| e.zero_recurrent[local]);
-                let selected = e
-                    .policy
-                    .get(state)
-                    .is_some_and(|policy| policy.contains(&action));
-                if !on_side || (recurrent && selected && *own != sum) {
+                if !on_side
+                    || (policy
+                        .get(state)
+                        .is_some_and(|selected| selected.contains(&action))
+                        && *own != sum)
+                {
                     return Ok(Some(rejected(
                         ProbabilityCertificateRule::InequalityFails,
                         e.keys[*state].clone(),

@@ -134,7 +134,7 @@ use probability_certificate::{
     digital_probability_product_key, ActivationPhase,
     CertificateRole, ClaimClock, ClockPlace, Corner, DigitalProductKeyInput, DigitalTail,
     ExactProbabilityCertificateCheck, GeneralLongRunControl, GeneralLongRunDocument,
-    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
+    LongRunClassPair, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
     MonitorMember, ProbabilityCertificateLocus, ProbabilityCertificatePart,
     ProbabilityCertificateRejection, ProbabilityCertificateRule, ProbabilityConditional,
     ProbabilityDocumentLimit, ProbabilityKeyAdmission, ProbabilityLimitReading,

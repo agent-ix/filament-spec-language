@@ -119,7 +119,7 @@ pub(crate) use long_run::{
 pub use long_run::{
     read_long_run_probability_certificate, read_weighted_long_run_probability_certificate,
     write_long_run_probability_certificate, write_weighted_long_run_probability_certificate,
-    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
+    LongRunClassPair, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
     LongRunProbabilityDocument, WeightedLongRunProbabilityDocument,
 };
 mod timed;

@@ -55,7 +55,7 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         component
             .as_object_mut()
             .unwrap()
-            .remove("zero_weight_bias");
+            .remove("zero_weight");
     }
     let mut document = fsl_replay::read_weighted_long_run_probability_certificate(
         &serde_json::to_vec(&value).unwrap(),
@@ -70,6 +70,7 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         .iter()
         .find(|action| action.identity.operation.contains("edge_a"))
         .unwrap();
+    let d = actions0.iter().find(|action| action.identity.operation.contains("edge_d")).unwrap();
     let state1 = a.draws[0].successors[0].1.clone();
     let actions1 = system.actions(&state1).unwrap().unwrap();
     let b = actions1
@@ -109,6 +110,7 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
             row.value = ratio(1, 2);
         }
         let component = &mut document.certificate.components[0];
+        component.zero_weight = None;
         component.value = ratio(1, 2);
         component.gain = ratio(1, 2);
         for row in &mut component.bias {
@@ -153,10 +155,26 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
             limits(),
             &Cancel::new(),
         );
-        assert!(
-            matches!(checked, Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection { rule: ProbabilityCertificateRule::InequalityFails, at: ProbabilityCertificateLocus::ProductState(ref key) })) if *key == key1),
-            "{name}: true zero weight must reject at state1: {checked:?}"
+        assert!(matches!(checked, Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+            rule: ProbabilityCertificateRule::Malformed, at: ProbabilityCertificateLocus::Member("components"),
+        }))), "the old incomplete shape must refuse: {checked:?}");
+        let component = &mut document.certificate.components[0];
+        component.gain = ratio(0, 1);
+        let policy = component.policy.as_ref().unwrap().iter().map(|row| fsl_replay::LongRunPolicyRow {
+            state: row.state.clone(), choice: fsl_replay::LongRunPolicyChoice::Deterministic(fsl_replay::ProductAction::Identity(
+                fsl_replay::Schedule::of(&system, if row.state == key0 { &d.identity } else { &b.identity }).unwrap())),
+        }).collect();
+        component.zero_weight = Some(fsl_replay::LongRunClassPair {
+            value: ratio(1, 2), gain: ratio(0, 1), bias: component.bias.clone(), policy,
+        });
+        let bytes = fsl_replay::write_weighted_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
+        let checked = world.checker().check_document_as(
+            world.package.checked().probabilistic_model().claims(), &document.certificate.identity,
+            &bytes, CertificateRole::Claim, limits(), &Cancel::new(),
         );
+        assert!(matches!(checked, Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+            rule: ProbabilityCertificateRule::InequalityFails, at: ProbabilityCertificateLocus::ProductState(ref key),
+        })) if *key == key1), "{name}: actual primary weights must reject at state1: {checked:?}");
     }
 }
 
@@ -187,11 +205,9 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
         .unwrap();
         assert_eq!(document.certificate.components[0].value, ratio(1, 2));
         let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        let zero = encoded["components"][0]["zero_weight_bias"]
-            .as_array()
-            .expect("nested zero component has its independent potential");
-        assert_eq!(zero.len(), 1);
-        assert_eq!(zero[0].as_array().unwrap().len(), 2);
+        let zero = &encoded["components"][0]["zero_weight"];
+        assert_eq!(zero["bias"].as_array().unwrap().len(), 2);
+        assert_eq!(zero["policy"].as_array().unwrap().len(), 2);
         assert!(matches!(
             world.checker().check_document_as(
                 world.package.checked().probabilistic_model().claims(),
@@ -226,7 +242,7 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
         missing["components"][0]
             .as_object_mut()
             .unwrap()
-            .remove("zero_weight_bias");
+            .remove("zero_weight");
         assert!(matches!(
             check(&missing),
             Ok(ExactProbabilityCertificateCheck::Rejected(
@@ -237,7 +253,7 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
             ))
         ));
         let mut duplicate = encoded.clone();
-        let duplicate_rows = duplicate["components"][0]["zero_weight_bias"]
+        let duplicate_rows = duplicate["components"][0]["zero_weight"]["bias"]
             .as_array_mut()
             .unwrap();
         duplicate_rows.push(duplicate_rows[0].clone());
@@ -251,7 +267,7 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
             ))
         ));
         let mut wrong = encoded.clone();
-        wrong["components"][0]["zero_weight_bias"][0][1]["value"] =
+        wrong["components"][0]["zero_weight"]["bias"][1]["value"] =
             serde_json::json!({"numerator":"0", "denominator":"1"});
         // The selected zero-weight A-B recurrence must attain 1/2 as well as
         // bound it. With both auxiliary biases zero, its A equation is

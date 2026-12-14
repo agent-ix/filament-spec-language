@@ -276,7 +276,7 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         &item,
         values,
         vec![fsl_replay::LongRunProbabilityComponent {
-            zero_weight_bias: Vec::new(),
+            zero_weight: None,
             value: rational(1800, 1801),
             gain: rational(1800, 1801),
             bias,
@@ -1746,7 +1746,7 @@ fn scheduled_long_run(
         (
             values,
             fsl_replay::LongRunProbabilityComponent {
-                zero_weight_bias: Vec::new(),
+                zero_weight: None,
                 value: rational(1),
                 gain: rational(1),
                 bias,
@@ -1774,7 +1774,7 @@ fn scheduled_long_run(
         (
             vec![row(&down, rational(0))],
             fsl_replay::LongRunProbabilityComponent {
-                zero_weight_bias: Vec::new(),
+                zero_weight: None,
                 value: rational(0),
                 gain: rational(0),
                 bias: vec![row(&down, rational(0))],
@@ -2061,7 +2061,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
         &item,
         values,
         vec![fsl_replay::LongRunProbabilityComponent {
-            zero_weight_bias: Vec::new(),
+            zero_weight: None,
             value: zero.clone(),
             gain: zero.clone(),
             bias: vec![row(&down_key)],

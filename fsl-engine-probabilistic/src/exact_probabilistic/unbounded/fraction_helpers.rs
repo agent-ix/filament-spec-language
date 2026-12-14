@@ -58,17 +58,16 @@ pub(super) fn zero_weight_graph<'a>(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-199-AC-6")]
-pub(super) fn zero_biases(
+pub(super) fn zero_pair(
     graph: &Graph<'_>,
     component: &[usize],
     predicate: &[bool],
     weight: FractionWeight<'_>,
     objective: UnboundedObjective,
-    rho: &Rational,
     control: SolveControl<'_>,
     meter: &mut Meter,
     shared: Option<&Budget>,
-) -> Result<Vec<GainBias>, UnboundedError> {
+) -> Result<Option<ZeroWeightResult>, UnboundedError> {
     let members = component
         .iter()
         .copied()
@@ -99,7 +98,7 @@ pub(super) fn zero_biases(
         }
     }
     if !positive {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     let zero = zero_weight_graph(
         graph,
@@ -113,9 +112,11 @@ pub(super) fn zero_biases(
     let parts = maximal_end_components_from_with_work(&zero, members, &mut || {
         charge_refinement_work(meter, control.cancel)
     })?;
-    let mut result = Vec::new();
+    let mut bias_union = Vec::new();
+    let mut extremum: Option<Rational> = None;
+    let mut witness = Vec::new();
     for part in parts {
-        let (_, _, bias, _) = optimize_mec_fraction_with_budget(
+        let (rho, policy, bias, _) = optimize_mec_fraction_with_budget(
             &zero,
             &part,
             predicate,
@@ -127,16 +128,51 @@ pub(super) fn zero_biases(
             meter,
             shared,
         )?;
-        result.push(GainBias {
-            gain: rho.clone(),
-            bias: part
-                .into_iter()
-                .zip(bias)
-                .map(|(state, value)| (ProbStateId(state), value))
-                .collect(),
+        let better = extremum.as_ref().is_none_or(|current| match objective {
+            UnboundedObjective::Min => rho < *current,
+            UnboundedObjective::Max => rho > *current,
         });
+        if better {
+            witness.clear();
+            for state in &part {
+                let selected = policy[*state].ok_or(UnboundedError::MissingAction)?;
+                let edge = zero.choices[*state][selected]
+                    .edges
+                    .first()
+                    .ok_or(UnboundedError::MissingAction)?;
+                let mut original = None;
+                for (index, choice) in graph.choices[*state].iter().enumerate() {
+                    charge_refinement_work(meter, control.cancel)?;
+                    if choice
+                        .edges
+                        .first()
+                        .is_some_and(|first| same_action(&first.choice, &edge.choice))
+                    {
+                        original = Some(index);
+                        break;
+                    }
+                }
+                witness.push((
+                    ProbStateId(*state),
+                    original.ok_or(UnboundedError::MissingAction)?,
+                ));
+            }
+            extremum = Some(rho);
+        }
+        bias_union.extend(
+            part.into_iter()
+                .zip(bias)
+                .map(|(state, value)| (ProbStateId(state), value)),
+        );
     }
-    Ok(result)
+    Ok(extremum.map(|gain| ZeroWeightResult {
+        component: component.iter().copied().map(ProbStateId).collect(),
+        gain_bias: GainBias {
+            gain,
+            bias: bias_union,
+        },
+        policy: witness,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -244,7 +280,9 @@ pub(super) fn enumerate_fraction_policies(
                 weights[component_local] = step_weight;
             }
             if denominator.is_zero() {
-                if matches!(weight, FractionWeight::Elapsed) {
+                if matches!(weight, FractionWeight::Elapsed)
+                    || (matches!(weight, FractionWeight::Reward(_)) && !unweighted_component)
+                {
                     if next_fraction_policy(&mut indices, internal) {
                         continue 'policies;
                     }

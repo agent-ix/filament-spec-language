@@ -14,6 +14,8 @@ use num_integer::Integer as BigInteger;
 mod general;
 pub use general::decide_general_delay_long_run_mdp;
 mod fraction_helpers;
+#[cfg(test)]
+mod weighted_pair_tests;
 use fraction_helpers::enumerate_fraction_policies;
 mod proper_terminal;
 #[cfg(test)]
@@ -242,9 +244,19 @@ pub struct LongRunResult {
     pub component_policy: Option<Vec<Option<usize>>>,
     /// Gain–bias equations per recurrent component.
     pub gain_bias: Vec<GainBias>,
-    /// Independent unweighted potentials for zero-action end components,
-    /// each used as a bound at its parent weighted MEC's ratio.
-    pub zero_weight_bias: Vec<GainBias>,
+    /// One scalar unweighted pair and attaining subcomponent per mixed MEC.
+    pub zero_weight: Vec<ZeroWeightResult>,
+}
+
+/// Numerical zero-subcomponent evidence, independently checked on emission.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ZeroWeightResult {
+    /// The complete parent maximal end component.
+    pub component: Vec<ProbStateId>,
+    /// Its extremal zero-subcomponent ratio and the union of their biases.
+    pub gain_bias: GainBias,
+    /// Original graph action indices on exactly one attaining subcomponent.
+    pub policy: Vec<(ProbStateId, usize)>,
 }
 
 /// Exact long-run value for one bottom component or maximal end component.
@@ -1317,7 +1329,7 @@ pub fn decide_long_run_workload(
         policy: None,
         component_policy: None,
         gain_bias,
-        zero_weight_bias: Vec::new(),
+        zero_weight: Vec::new(),
     })
 }
 
@@ -1448,10 +1460,11 @@ fn long_run_mdp(
         return Err(UnboundedError::InvalidState);
     }
     let mut selected_policy = vec![None; predicate.len()];
+    let mut proof_policy = vec![None; predicate.len()];
     let mut components = Vec::new();
     let mut gain_bias = Vec::new();
     let mut zero_elapsed = Vec::new();
-    let mut zero_weight_bias = Vec::new();
+    let mut zero_weight = Vec::new();
     for component in mecs {
         let optimized = optimize_mec_fraction_with_budget(
             &graph,
@@ -1471,18 +1484,47 @@ fn long_run_mdp(
             }
             other => other?,
         };
-        if matches!(weight, FractionWeight::Reward(_)) {
-            zero_weight_bias.extend(fraction_helpers::zero_biases(
-                &graph, &component, predicate, weight, objective, &rho,
-                control, meter, shared_budget,
-            )?);
-        }
         for state in &component {
             selected_policy[*state] = component_policy[*state];
+            proof_policy[*state] = component_policy[*state];
+        }
+        let mut combined = rho.clone();
+        if matches!(weight, FractionWeight::Reward(_)) {
+            if let Some(pair) = fraction_helpers::zero_pair(
+                &graph,
+                &component,
+                predicate,
+                weight,
+                objective,
+                control,
+                meter,
+                shared_budget,
+            )? {
+                let better = match objective {
+                    UnboundedObjective::Min => pair.gain_bias.gain < combined,
+                    UnboundedObjective::Max => pair.gain_bias.gain > combined,
+                };
+                if better {
+                    combined = pair.gain_bias.gain.clone();
+                    let mut ends = Vec::new();
+                    for (state, action) in &pair.policy {
+                        ends.push(state.index());
+                        selected_policy[state.index()] = Some(*action);
+                    }
+                    route_within_component_with_work(
+                        &graph,
+                        &component,
+                        &ends,
+                        &mut selected_policy,
+                        &mut || charge_refinement_work(meter, cancel),
+                    )?;
+                }
+                zero_weight.push(pair);
+            }
         }
         components.push(ComponentValue {
             states: component.iter().copied().map(ProbStateId).collect(),
-            rho: rho.clone(),
+            rho: combined,
         });
         gain_bias.push(GainBias {
             gain: rho,
@@ -1512,9 +1554,9 @@ fn long_run_mdp(
         components,
         values: values.into_iter().map(ExtRational::Finite).collect(),
         policy: Some(policy),
-        component_policy: Some(selected_policy),
+        component_policy: Some(proof_policy),
         gain_bias,
-        zero_weight_bias,
+        zero_weight,
     })
 }
 
@@ -1811,9 +1853,7 @@ impl<'a> Graph<'a> {
     /// A numerical view of independently decided physical outcomes. Original
     /// source actions remain in the product for law and continuation checks.
     #[implements("FR-204-AC-44", "FR-924-AC-10")]
-    pub fn with_absorbing_decisions(
-        product: &'a ProbProduct,
-    ) -> Result<Self, UnboundedError> {
+    pub fn with_absorbing_decisions(product: &'a ProbProduct) -> Result<Self, UnboundedError> {
         Self::build(product, &[], true)
     }
 
@@ -2979,10 +3019,7 @@ pub fn maximal_end_components_from_with_meter(
     })
 }
 
-pub fn charge_refinement_work(
-    meter: &mut Meter,
-    cancel: &Cancel,
-) -> Result<(), UnboundedError> {
+pub fn charge_refinement_work(meter: &mut Meter, cancel: &Cancel) -> Result<(), UnboundedError> {
     if cancel.poll() {
         if let Some(cause) = cancel.tripped() {
             return Err(UnboundedError::Cancelled(cause));
@@ -3310,7 +3347,6 @@ pub(super) fn optimize_mec_fraction_with_budget(
             meter,
             examined,
             FractionWeight::Elapsed,
-            None,
         )?;
         return Ok((rho, policy, bias, examined));
     }
@@ -3350,20 +3386,19 @@ pub(super) fn optimize_mec_fraction_with_budget(
             // FR-411's recurrent fallback classification. It is not the
             // elapsed objective's positive-progress linear functional.
             if !fraction_bias_holds(
-                    graph,
-                    component,
-                    predicate,
-                    &internal,
-                    &candidate.rho,
-                    &bias,
-                    &candidate.choices,
-                    objective,
-                    linear_weight,
-                    limits,
-                    cancel,
-                    meter,
-                )?
-            {
+                graph,
+                component,
+                predicate,
+                &internal,
+                &candidate.rho,
+                &bias,
+                &candidate.choices,
+                objective,
+                linear_weight,
+                limits,
+                cancel,
+                meter,
+            )? {
                 let (policy, bias, rounds) = fraction_bias(
                     graph,
                     component,
@@ -3376,8 +3411,12 @@ pub(super) fn optimize_mec_fraction_with_budget(
                     meter,
                     examined.saturating_add(rounds),
                     linear_weight,
-                    matches!(linear_weight, FractionWeight::Reward(_)).then_some(candidate.choices.as_slice()),
                 )?;
+                let mut policy = policy;
+                for state in &candidate.recurrent {
+                    charge_refinement_work(meter, cancel)?;
+                    policy[*state] = candidate.choices[*state];
+                }
                 return Ok((candidate.rho.clone(), policy, bias, rounds));
             }
             return Ok((
@@ -3561,7 +3600,6 @@ fn fraction_bias(
     meter: &mut Meter,
     mut examined: u64,
     weight: FractionWeight<'_>,
-    attaining: Option<&[Option<usize>]>,
 ) -> Result<FractionBiasSolution, UnboundedError> {
     let count = component.len();
     if count == 0 {
@@ -3686,10 +3724,7 @@ fn fraction_bias(
                         tight[*local].push(*action);
                     }
                 }
-                if feasible && (attaining.is_some() || component.iter().all(|state| policy[*state].is_some())) {
-                    if let Some(attaining) = attaining {
-                        return Ok((attaining.to_vec(), bias, examined));
-                    }
+                if feasible && component.iter().all(|state| policy[*state].is_some()) {
                     if matches!(weight, FractionWeight::Elapsed) {
                         drop(policy);
                         if let Some(policy) = tight_elapsed_policy(

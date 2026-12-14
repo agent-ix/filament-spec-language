@@ -169,7 +169,7 @@ pub(super) fn document(
                 candidate.cancel,
             )?;
             components.push(LongRunProbabilityComponent {
-                zero_weight_bias: Vec::new(),
+                zero_weight: None,
                 value: component.rho.clone(),
                 gain: pair.gain.clone(),
                 bias,

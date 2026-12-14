@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent gain–bias checking of the closed DTMC long-run profiles.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
 use filament_canonical::{Encode, Error, Sink, Writer};
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
 
@@ -51,9 +51,21 @@ pub struct LongRunProbabilityComponent {
     /// with one row per state of the component in ascending key order (FR-412
     /// "Long-run certificate wire shape and witnesses").
     pub policy: Option<Vec<LongRunPolicyRow>>,
-    /// Independent unweighted bound potentials, one per zero-action end
-    /// component inside a positive-weight MEC, each at this component's value.
-    pub zero_weight_bias: Vec<Vec<ExactProbabilityValue>>,
+    /// Independent unweighted bound and one attaining zero subcomponent.
+    pub zero_weight: Option<LongRunClassPair>,
+}
+
+/// Scalar evidence over the independently rebuilt zero-weight subcomponents.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LongRunClassPair {
+    /// The extremal unweighted fraction of the zero subcomponents.
+    pub value: Rational,
+    /// Gain of the centered reward, exactly zero.
+    pub gain: Rational,
+    /// One signed row per state in their exact union, in complete-key order.
+    pub bias: Vec<ExactProbabilityValue>,
+    /// An attaining policy covering exactly one zero subcomponent.
+    pub policy: Vec<LongRunPolicyRow>,
 }
 
 /// One state's action in a component's policy.
@@ -171,8 +183,18 @@ pub(super) struct Component {
     pub(super) bias: Vec<WireValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) policy: Option<Vec<WirePolicy>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) zero_weight_bias: Vec<Vec<WireValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) zero_weight: Option<WireClassPair>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WireClassPair {
+    value: WireRational,
+    gain: WireRational,
+    bias: Vec<WireValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    policy: Option<Vec<WirePolicy>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -322,7 +344,9 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
     let mut total = 0usize;
     for component in &wire.components {
         total = total.saturating_add(component.bias.len());
-        for bias in &component.zero_weight_bias { total = total.saturating_add(bias.len()); }
+        if let Some(pair) = &component.zero_weight {
+            total = total.saturating_add(pair.bias.len());
+        }
     }
     cx.rows(total)?;
     let node = fsl_foundation::node_wire::node_key_from_text(wire.identity.node_id.get())
@@ -386,15 +410,13 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
                 Some(policy)
             }
         };
-        let mut zero_weight_bias: Vec<Vec<ExactProbabilityValue>> = Vec::new();
-        for rows in component.zero_weight_bias {
-            let rows = read_rows(rows, false, cx)?;
-            if rows.is_empty() || zero_weight_bias.last().is_some_and(|previous| previous[0].state >= rows[0].state) {
-                return Err(ProbabilityDocumentError::MalformedMember("components"));
-            }
-            zero_weight_bias.push(rows);
-        }
-        if !zero_weight_bias.is_empty() && (weight.is_none() || optimization == LongRunOptimization::Workload) {
+        let zero_weight = component
+            .zero_weight
+            .map(|pair| read_class_pair(pair, cx))
+            .transpose()?;
+        if zero_weight.is_some()
+            && (weight.is_none() || optimization == LongRunOptimization::Workload)
+        {
             return Err(ProbabilityDocumentError::MalformedMember("components"));
         }
         components.push(LongRunProbabilityComponent {
@@ -402,7 +424,7 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
             gain,
             bias,
             policy,
-            zero_weight_bias,
+            zero_weight,
         });
     }
     Ok(Decoded {
@@ -453,14 +475,64 @@ fn admit_members(
             return Err(ProbabilityDocumentError::MalformedMember("components"));
         }
         rows(component.get("bias"), "components", cx)?;
-        if let Some(biases) = component.get("zero_weight_bias") {
-            let filament_canonical::Node::Array(biases) = biases.node() else {
+        if let Some(pair) = component.get("zero_weight") {
+            if pair.get("value").is_none() || pair.get("gain").is_none() {
                 return Err(ProbabilityDocumentError::MalformedMember("components"));
+            }
+            rows(pair.get("bias"), "components", cx)?;
+            let Some(policy) = pair.get("policy") else {
+                return Err(ProbabilityDocumentError::MalformedMember("policy"));
             };
-            for bias in biases { rows(Some(bias), "components", cx)?; }
+            let filament_canonical::Node::Array(policy) = policy.node() else {
+                return Err(ProbabilityDocumentError::MalformedMember("policy"));
+            };
+            for row in policy {
+                cx.work(1)?;
+                if row.get("state").is_none() || row.get("choice").is_none() {
+                    return Err(ProbabilityDocumentError::MalformedMember("policy"));
+                }
+            }
         }
     }
     Ok(())
+}
+
+#[implements("FR-201-AC-92")]
+fn read_class_pair(
+    pair: WireClassPair,
+    cx: &mut Context<'_>,
+) -> Result<LongRunClassPair, ProbabilityDocumentError> {
+    let value = ratio(pair.value, cx.limits.scalar_bits, &mut cx.meter, cx.cancel)?;
+    let gain = ratio_checked(
+        pair.gain,
+        cx.limits.scalar_bits,
+        &mut cx.meter,
+        cx.cancel,
+        false,
+    )?;
+    let bias = read_rows(pair.bias, false, cx)?;
+    let mut policy: Vec<LongRunPolicyRow> = Vec::new();
+    for row in pair
+        .policy
+        .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?
+    {
+        cx.work(1)?;
+        let state = decode_key(&row.state, cx.limits)?;
+        if policy.last().is_some_and(|last| last.state >= state) {
+            return Err(ProbabilityDocumentError::MalformedMember("policy"));
+        }
+        policy.push(LongRunPolicyRow {
+            state,
+            choice: parse_long_run_policy_choice(row.choice.get(), cx)?,
+        });
+    }
+    cx.rows(policy.len())?;
+    Ok(LongRunClassPair {
+        value,
+        gain,
+        bias,
+        policy,
+    })
 }
 
 fn read_rows(
@@ -535,7 +607,12 @@ fn policy_choices(
     let mut all = Vec::new();
     for component in &document.components {
         let mut rows = Vec::new();
-        for row in component.policy.iter().flatten() {
+        for row in component
+            .policy
+            .iter()
+            .flatten()
+            .chain(component.zero_weight.iter().flat_map(|pair| &pair.policy))
+        {
             let choice = match &row.choice {
                 LongRunPolicyChoice::Deterministic(action) => {
                     super::super::ProbabilisticSchedulerChoice::Deterministic(action.clone())
@@ -615,11 +692,33 @@ impl Encode for Events<'_> {
             }
             writer.name("value")?;
             self.ratio(&component.value, writer)?;
-            if !component.zero_weight_bias.is_empty() {
-                writer.name("zero_weight_bias")?;
+            if let Some(pair) = &component.zero_weight {
+                writer.name("zero_weight")?;
+                writer.begin_object()?;
+                writer.name("bias")?;
+                self.rows(&pair.bias, writer)?;
+                writer.name("gain")?;
+                self.ratio(&pair.gain, writer)?;
+                writer.name("policy")?;
                 writer.begin_array()?;
-                for rows in &component.zero_weight_bias { self.rows(rows, writer)?; }
+                let offset = component.policy.as_ref().map_or(0, Vec::len);
+                for (row, choice) in pair
+                    .policy
+                    .iter()
+                    .zip(self.choices[index].iter().skip(offset))
+                {
+                    self.text.poll()?;
+                    writer.begin_object()?;
+                    writer.name("choice")?;
+                    choice.root().encode_into(writer)?;
+                    writer.name("state")?;
+                    self.text.key(&row.state, writer, false)?;
+                    writer.end_object()?;
+                }
                 writer.end_array()?;
+                writer.name("value")?;
+                self.ratio(&pair.value, writer)?;
+                writer.end_object()?;
             }
             writer.end_object()?;
         }
@@ -1353,7 +1452,12 @@ fn check_with_context(
         LongRunRefutation::Checked(check) => {
             if matches!(&*check, ExactProbabilityCertificateCheck::Accepted(_)) {
                 let roots = super::super::initial_roots::model_roots(
-                    system, claims, item, cx.limits, cx.cancel, cx.work_scope,
+                    system,
+                    claims,
+                    item,
+                    cx.limits,
+                    cx.cancel,
+                    cx.work_scope,
                 )?;
                 super::super::initial_roots::retain_checked(*check, roots, &[])
             } else {
@@ -2359,8 +2463,14 @@ fn check_mdp(
             mec_of[state] = Some(index);
         }
     }
-    let zero_components = zero_weight::components(&keys, &actions, &mecs,
-        action_weights, &zero_weight_component, cx)?;
+    let zero_components = zero_weight::components(
+        &keys,
+        &actions,
+        &mecs,
+        action_weights,
+        &zero_weight_component,
+        cx,
+    )?;
     // One entry per component; a missing or an extra one is malformed.
     let mut entry_of = vec![None; mecs.len()];
     for (index, component) in document.components.iter().enumerate() {
@@ -2469,8 +2579,22 @@ fn check_mdp(
                 return Ok(malformed_member("policy"));
             }
         }
-        let mut policy_recurrent_states = vec![false; mecs[mec].len()];
-        let policy_zero_weight_states = if let Some(weights) = action_weights {
+        if let Some(rejection) = zero_weight::check(
+            zero_weight::Evidence {
+                component,
+                graph,
+                parts: &zero_components[mec],
+                keys: &keys,
+                actions: &actions,
+                weights: action_weights,
+                schedules: &schedules,
+                minimum,
+            },
+            cx,
+        )? {
+            return Ok(rejection);
+        }
+        let policy_has_positive = if let Some(weights) = action_weights {
             let local_of = mecs[mec]
                 .iter()
                 .enumerate()
@@ -2508,27 +2632,20 @@ fn check_mdp(
                 super::super::bottom_components(&policy_edges, &policy_reverse, &mut |_| {
                     cx.work(1)
                 })?;
-            let mut zero_weight_states = vec![false; mecs[mec].len()];
-            for (class, is_bottom) in bottom.iter().enumerate() {
-                if *is_bottom {
-                    for state in &classes[class] { policy_recurrent_states[*state] = true; }
-                }
-                if *is_bottom && classes[class].iter().all(|state| state_zero_weight[*state]) {
-                    for &state in &classes[class] {
-                        zero_weight_states[state] = true;
-                    }
-                }
-            }
-            zero_weight_states
+            bottom.iter().enumerate().any(|(class, is_bottom)| {
+                *is_bottom
+                    && classes[class]
+                        .iter()
+                        .any(|state| !state_zero_weight[*state])
+            })
         } else {
-            vec![false; mecs[mec].len()]
+            false
         };
-        let local_of = mecs[mec]
-            .iter()
-            .enumerate()
-            .map(|(local, state)| (*state, local))
-            .collect::<BTreeMap<_, _>>();
-        if component.gain != component.value || first.value != rational(0) {
+        if (action_weights.is_some()
+            && (!component.gain.is_zero() || (!zero_weight_component[mec] && !policy_has_positive)))
+            || (action_weights.is_none()
+                && (component.gain != component.value || !first.value.is_zero()))
+        {
             return Ok(rejected(
                 ProbabilityCertificateRule::InequalityFails,
                 first.state.clone(),
@@ -2589,8 +2706,6 @@ fn check_mdp(
                 let attained = !policy
                     .get(&state)
                     .is_some_and(|selected| selected.contains(&index))
-                    || (action_weights.is_some() && !zero_weight_component[mec]
-                        && local_of.get(&state).is_some_and(|local| !policy_recurrent_states[*local]))
                     || *own == sum;
                 if !optimal || !attained {
                     return Ok(rejected(
@@ -2600,11 +2715,6 @@ fn check_mdp(
                 }
             }
         }
-        if let Some(rejection) = zero_weight::check(zero_weight::Evidence {
-            component, graph, parts: &zero_components[mec], parent: &mecs[mec],
-            keys: &keys, actions: &actions, weights: action_weights, policy: &policy,
-            zero_recurrent: &policy_zero_weight_states, minimum,
-        }, cx)? { return Ok(rejection); }
     }
     // A component's states share one value, which may be better than the
     // component's own `rho` because a scheduler can leave it for another
@@ -2614,7 +2724,8 @@ fn check_mdp(
         let component = &document.components[entry.ok_or(ProbabilityDocumentError::Malformed)?];
         let first = mecs[mec][0];
         let shared = values[first];
-        let mut attained = *shared == component.value;
+        let rho = zero_weight::combined(component, minimum);
+        let mut attained = *shared == rho;
         let on_side = |sum: &Rational| {
             if minimum {
                 shared <= sum
@@ -2622,7 +2733,7 @@ fn check_mdp(
                 shared >= sum
             }
         };
-        if !on_side(&component.value) {
+        if !on_side(&rho) {
             return Ok(rejected(
                 ProbabilityCertificateRule::InequalityFails,
                 keys[first].clone(),
@@ -2828,7 +2939,7 @@ mod wire_round_trip_tests {
                     value: Rational::new(Integer::from(0_i64), Integer::from(1_i64)).unwrap(),
                 }],
                 policy: None,
-                zero_weight_bias: Vec::new(),
+                zero_weight: None,
             }],
         }
     }

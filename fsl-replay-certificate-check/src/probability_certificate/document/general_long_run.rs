@@ -1290,7 +1290,7 @@ mod tests {
                     value: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
                 }],
                 components: vec![LongRunProbabilityComponent {
-                    zero_weight_bias: Vec::new(),
+                    zero_weight: None,
                     value: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
                     gain: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
                     bias: vec![ExactProbabilityValue {
@@ -1491,8 +1491,11 @@ mod tests {
             super::super::LongRunOptimization::Minimum,
             ProbabilityLimitReading::Liminf,
         );
-        document.certificate.components[0].zero_weight_bias =
-            vec![document.certificate.components[0].bias.clone()];
+        let component = &mut document.certificate.components[0];
+        component.zero_weight = Some(super::super::LongRunClassPair {
+            value: component.value.clone(), gain: filament_exact::Rational::from_integer(0_u64.into()),
+            bias: component.bias.clone(), policy: component.policy.clone().unwrap(),
+        });
         assert!(matches!(
             write_general_long_run_probability_certificate(&document, limits(), &Cancel::new()),
             Err(ProbabilityDocumentError::MalformedMember("components"))

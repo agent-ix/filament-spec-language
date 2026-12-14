@@ -1557,7 +1557,7 @@ another same-dimension UnitId SHALL NOT substitute for that identity.
   weighted every-scheduler MEC with positive internal weight, every primary
   inequality keeps the actual action weight, including zero. Its selected
   policy must attain the primary equations on recurrent states; transient
-  routing actions need not be tight. The component carries `zero_weight_bias`
+  routing actions need not be tight. The component carries `zero_weight`
   exactly when it contains zero-action end components: one independently
   normalized signed bias-row vector per maximal end component of its
   zero-weight staying actions, ordered by first complete key. These vectors
