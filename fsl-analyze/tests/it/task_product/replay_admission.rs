@@ -173,20 +173,23 @@ fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
 #[trace("FR-237-AC-16")]
 #[test]
 fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
-    let world = world(
-        &document(&[], &[("first", &["phase"]), ("later", &["phase"])]),
-        "",
-        &format!(
-            "{DENSE}\
+    let make = |jitter: &str| {
+        world(
+            &document(&[], &[("first", &["phase"]), ("later", &["phase"])]),
+            "",
+            &format!(
+                "{DENSE}\
          post First using v on M::Call::first {{ self.phase = 1 }}\n\
          post Later using v on M::Call::later {{ self.phase = 2 }}\n\
          taskset Pair {{ task a sporadic 10 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 1 lo; \
-         task b sporadic 10 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 2 jitter 1 ms lo; }}\n\
+         task b sporadic 10 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 2{jitter} lo; }}\n\
          release Pair.a on M::Call::first;\nrelease Pair.b on M::Call::later;\n\
          schedulable PairFp on Pair under fixed_priority;\n"
-        ),
-    );
-    let system = world.system();
+            ),
+        )
+    };
+    let control = make("");
+    let system = control.system();
     let product =
         TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "PairFp").unwrap();
     let initial = product.initial().unwrap().remove(0);
@@ -212,6 +215,11 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
         }],
     };
     let payload = finite_payload(&product, &trace);
+    replay_finite(&control, &product, &trace);
+    // Only the other checked task's jitter changes. This genuine first-task
+    // prefix remains selected, while a later candidate has a native refusal.
+    let world = make(" jitter 1 ms");
+    let system = world.system();
     let (subject, claim) = replay_inputs(&world);
     let cancel = filament_exact::Cancel::new();
     let mut meter = Meter::new(world.request().meter).with_cancel(cancel.clone());
