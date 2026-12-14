@@ -30,7 +30,7 @@ use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter
 /// than the model it comes from: each preimage's terms are charged to `meter` as
 /// they are built (FR-264 Behavior 5), and an over-limit body is refused before
 /// the rest of it exists.
-#[implements("FR-264-AC-9", "FR-400-AC-14", "FSpec-FR-322-AC-553")]
+#[implements("FR-093-CON-2", "FR-264-AC-9", "FR-400-AC-14", "FSpec-FR-322-AC-553")]
 pub(super) fn append<'a>(
     ids: &StructuralIds,
     graph: &'a SourceCheckedGraph,

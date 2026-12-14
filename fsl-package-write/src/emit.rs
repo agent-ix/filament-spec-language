@@ -6871,6 +6871,7 @@ fn with_keyed_operands(
 /// The FSpec FR-322 producer identity for a timed node. Declared roots keep
 /// their qualified declaration path; derived forms flatten their typed body
 /// operands after the family and form path segments.
+#[implements("FR-093-CON-2", "FR-531-AC-68", "FSpec-FR-322-AC-120")]
 fn timed_model_node_id(
     ids: &StructuralIds,
     keys: &mut StructuralKeys,
@@ -9001,6 +9002,7 @@ fn emit_time_source_models(
 }
 
 /// One time source's timed model nodes, scalar types and source-map entries.
+#[implements("FR-093-CON-2", "FSpec-FR-322-AC-137")]
 fn write_time_source(
     cx: TimedSourceContext<'_, '_>,
     index: usize,

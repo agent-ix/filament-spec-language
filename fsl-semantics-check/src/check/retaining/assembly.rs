@@ -36,7 +36,7 @@ pub(in crate::check) struct Input<'a> {
 /// # Errors
 ///
 /// The refusals of the first step that refuses.
-#[implements("FR-503-AC-8")]
+#[implements("FR-093-CON-2", "FR-503-AC-8")]
 pub(in crate::check) fn assemble(
     input: Input<'_>,
     run: &CheckRun<'_>,
