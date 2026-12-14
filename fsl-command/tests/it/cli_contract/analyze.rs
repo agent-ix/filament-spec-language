@@ -388,6 +388,73 @@ fn request_byte_ceiling_is_reached_and_raised() {
     fits.expect("analyze", "success", 0);
 }
 
+/// `fsl analyze` of `path` under `--limit emit.output_bytes=bound`.
+fn analyze_with_emit_limit(path: &std::path::Path, bound: u64) -> super::Outcome {
+    use fsl_command::command::CommandLimits;
+    use fsl_foundation::{Setting, SettingName};
+
+    let mut limits = CommandLimits::analyze();
+    limits
+        .set(SettingName::Stage(Setting::EmitOutputBytes), bound)
+        .expect("analyze exposes emit.output_bytes");
+    match fsl_command::command::analyze_with_providers_and_limits(
+        path,
+        RunLimits::default(),
+        &limits,
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    ) {
+        Ok(result) => super::Outcome::from_value(result.value.as_value(), result.exit_code),
+        Err(error) => super::Outcome::refusal(&error, fsl_replay::Operation::Analyze),
+    }
+}
+
+/// FR-264-AC-7, FR-255-AC-24: `--limit emit.output_bytes=B` below the package
+/// size settles the analyze request `incomplete` with `stage_limit_exceeded`
+/// naming `emit.output_bytes`, exit 22, as `fsl compile` does; never
+/// `internal-failure`. The counter request emits at the source; the corpus
+/// hyper requests emit inside the item's replay.
+#[test]
+#[trace("FR-264-AC-7", "FR-255-AC-24")]
+fn analyze_emit_output_bytes_limit_is_incomplete_not_internal_failure() {
+    let corpus =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/corpus/refinement");
+    let (_case, counter_path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let requests = [
+        ("counter", counter_path),
+        (
+            "hyper-single-impossible",
+            corpus.join("hyper-single-impossible.analyze.json"),
+        ),
+        (
+            "hyper-single-reaches-three",
+            corpus.join("hyper-single-reaches-three.analyze.json"),
+        ),
+    ];
+    for (name, path) in &requests {
+        for bound in [0, 10] {
+            let outcome = analyze_with_emit_limit(path, bound);
+            let document = outcome.expect("analyze", "incomplete", 22);
+            let limited = document["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|item| &item["record"]["diagnostic"])
+                .find(|diagnostic| diagnostic["code"] == "stage_limit_exceeded")
+                .unwrap_or_else(|| panic!("{name} at {bound}: no limit item: {document}"));
+            assert!(
+                limited.to_string().contains("emit.output_bytes"),
+                "{name} at {bound}: {limited}"
+            );
+        }
+    }
+}
+
 /// `--provider-limit` with no provider configured changes no FSL-settled
 /// item (: limits are carried by provider requests only).
 #[test]
