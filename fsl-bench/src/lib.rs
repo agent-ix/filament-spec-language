@@ -53,7 +53,7 @@ pub mod counters;
 pub mod deep_input;
 pub mod eval_checked;
 pub mod format_idempotent;
-#[cfg(any(feature = "grammar-generator", test))]
+#[cfg(any(feature = "test-support", test))]
 pub mod grammar_generator;
 pub mod kernel;
 pub mod mc;
