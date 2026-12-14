@@ -888,10 +888,10 @@ fn an_undeclared_signature_type_keeps_the_operations_origin() {
         };
         assert_eq!(operation, &key("ConfigVersion/setCount"));
         assert_eq!(site.artifact.as_deref(), Some(id("spec").as_str()));
-        assert!(
-            site.span.is_none(),
-            "model source positions supply no byte span"
-        );
+        let coordinates = site.span.expect("the operation's original coordinates are retained");
+        assert_eq!(coordinates.start.line.get(), 1);
+        assert_eq!(coordinates.start.column.get(), 1);
+        assert_eq!(coordinates.end, coordinates.start);
         members.push(site.member.to_string());
     }
     members.sort();
