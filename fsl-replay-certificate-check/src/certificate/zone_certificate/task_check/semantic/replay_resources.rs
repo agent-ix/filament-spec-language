@@ -272,10 +272,12 @@ impl ReplayResources for Scope<'_, '_> {
     fn allocation(&self) -> Self::Stop {
         TaskReplayResourceRefusal::Allocation
     }
+    #[implements("FR-237-AC-16")]
     fn size_overflow(&self) -> Self::Stop {
         TaskReplayResourceRefusal::SizeOverflow
     }
 
+    #[implements("FR-237-AC-16")]
     fn prepare_key<'s, 'a>(
         &self,
         source: &'s ModelSystem<'a>,
@@ -292,6 +294,7 @@ impl ReplayResources for Scope<'_, '_> {
         result.map_err(|error| self.native_key_stop(error))
     }
 
+    #[implements("FR-237-AC-16")]
     fn source_key(
         &self,
         encoder: &mut ModelKeyEncoder<'_, '_>,
@@ -333,6 +336,7 @@ impl ReplayResources for Scope<'_, '_> {
 }
 
 impl Scope<'_, '_> {
+    #[implements("FR-237-AC-16")]
     fn native_key_stop(&self, error: ModelKeyError) -> ReplayStop<TaskReplayResourceRefusal> {
         match error {
             ModelKeyError::Denied => ReplayStop::Resource(self.denied()),

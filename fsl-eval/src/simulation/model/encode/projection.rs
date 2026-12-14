@@ -424,6 +424,7 @@ fn map_key_bytes(value: &Enc) -> Vec<u8> {
 }
 
 impl ValueSink for Retained<'_, '_, '_> {
+    #[implements("FR-120-AC-4")]
     fn empty_map(&mut self) -> Result<(), Self::Error> {
         project_empty_map(self)
     }
@@ -838,6 +839,7 @@ impl StructuralSink for InitialProjectionSink<'_> {
 }
 
 impl ValueSink for InitialProjectionSink<'_> {
+    #[implements("FR-120-AC-4")]
     fn empty_map(&mut self) -> Result<(), Self::Error> {
         project_empty_map(self)
     }
@@ -1205,6 +1207,7 @@ fn map<S: ValueSink>(
 }
 
 /// The schema's fixed empty map; independent of all model state and custody.
+#[implements("FR-120-AC-4")]
 pub(super) fn project_empty_map<S: ValueSink>(sink: &mut S) -> Result<(), S::Error> {
     map(sink, ArrayOrder::Retained, |_| Ok(()))
 }

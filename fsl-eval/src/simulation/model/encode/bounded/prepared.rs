@@ -6,6 +6,7 @@ use super::super::super::{ModelSimState, ModelSystem};
 #[cfg(test)]
 mod tests;
 use super::*;
+use ix_trace_rs::implements;
 
 /// A native key encoder bound to one rebuilt system and explicit identity policy.
 ///
@@ -18,6 +19,7 @@ pub struct ModelKeyEncoder<'s, 'm> {
 }
 
 impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
+    #[implements("FR-120-AC-42")]
     pub(in super::super::super) fn new(
         system: &'s ModelSystem<'m>,
         identity: IdentityLimits,
@@ -39,6 +41,7 @@ impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
     /// chunks retain the explicit purpose's original callback and units.
     /// # Errors
     /// The original work, representation, storage, identity or cancellation stop.
+    #[implements("FR-120-AC-4", "FR-120-AC-42")]
     pub fn encode(
         &mut self,
         state: &ModelSimState,
@@ -92,6 +95,7 @@ struct Fragment {
 pub(super) struct Fragments(Vec<Fragment>);
 
 impl Fragments {
+    #[implements("FR-120-AC-42")]
     pub(super) fn find(
         &self,
         key: &FragmentKey<'_>,
@@ -120,6 +124,7 @@ impl Fragments {
         Ok(None)
     }
 
+    #[implements("FR-120-AC-42")]
     pub(super) fn insert(
         &mut self,
         key: FragmentKey<'_>,
@@ -153,6 +158,7 @@ impl Fragments {
     }
 }
 
+#[implements("FR-120-AC-42")]
 fn retained_text(scope: &Scope<'_>, value: &str) -> Result<String, ModelKeyError> {
     scope.work(value.len() as u64)?;
     scope.initialize(value.len())?;
@@ -168,6 +174,7 @@ fn retained_text(scope: &Scope<'_>, value: &str) -> Result<String, ModelKeyError
 
 impl Bounded<'_, '_> {
     /// Prepare through the same native writer and original temporary admission.
+    #[implements("FR-120-AC-42")]
     fn certified(&self) -> Result<CanonicalValue, ModelKeyError> {
         let root = self
             .root
@@ -201,6 +208,7 @@ impl Bounded<'_, '_> {
         self.scope.encoding_result(result, false)
     }
 
+    #[implements("FR-120-AC-42")]
     pub(super) fn prepared(
         &mut self,
         key: FragmentKey<'_>,

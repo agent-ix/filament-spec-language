@@ -1044,6 +1044,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         self.text(target, &self.shown(Diagnostic::Count(&value))?)
     }
 
+    #[implements("FR-237-AC-16")]
     fn hex(&self, bytes: &[u8]) -> Check<String, R::Stop> {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
         let length = bytes

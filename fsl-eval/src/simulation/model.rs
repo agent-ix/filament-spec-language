@@ -4218,6 +4218,7 @@ impl<'a> ModelSystem<'a> {
     /// The caller lends the same original budget/cancellation on every encode.
     /// # Errors
     /// Original caller work or cancellation denial during construction.
+    #[implements("FR-120-AC-42")]
     pub fn state_key_encoder<'s>(
         &'s self,
         identity: IdentityLimits,

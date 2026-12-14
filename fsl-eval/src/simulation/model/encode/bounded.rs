@@ -306,6 +306,7 @@ impl<'a> Scope<'a> {
         Ok(output.bytes)
     }
 
+    #[implements("FR-120-AC-42")]
     fn encoding_result<T>(
         &self,
         result: Result<T, Error>,
@@ -427,6 +428,7 @@ impl<'a> Scope<'a> {
         Ok(count.bytes)
     }
 
+    #[implements("FR-120-AC-42")]
     fn text_equal(&self, left: &str, right: &str) -> Result<bool, ModelKeyError> {
         if self.admission.is_none() {
             return Ok(left == right);
@@ -570,6 +572,7 @@ enum Emit {
 }
 
 #[implements("FR-226-AC-13")]
+#[implements("FR-120-AC-42")]
 fn write_arena<S: Sink + ?Sized>(
     scope: &Scope<'_>,
     nodes: &[ArenaNode],
@@ -580,6 +583,7 @@ fn write_arena<S: Sink + ?Sized>(
 }
 
 #[implements("FR-226-AC-13")]
+#[implements("FR-120-AC-42")]
 fn write_arena_using<S: Sink + ?Sized>(
     scope: &Scope<'_>,
     nodes: &[ArenaNode],
@@ -821,6 +825,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
             produced: 0,
         }
     }
+    #[implements("FR-120-AC-42")]
     fn with_fragments(scope: &'s Scope<'a>, fragments: &'s RefCell<Fragments>) -> Self {
         Self {
             fragments: Some(fragments),
@@ -831,6 +836,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
         self.scope
             .canonical(|writer| write_arena(self.scope, &self.nodes, node, writer))
     }
+    #[implements("FR-120-AC-42")]
     fn order_bytes(&self, node: usize) -> Result<OrderBytes, ModelKeyError> {
         if let Some(ArenaNode::Prepared(value)) = self.nodes.get(node) {
             // Its opaque native owner already certifies the exact canonical
@@ -862,6 +868,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
         self.push(identity)
     }
     #[implements("FR-226-AC-13")]
+    #[implements("FR-120-AC-42")]
     fn push(&mut self, node: usize) -> Result<(), ModelKeyError> {
         let order_bytes = match self.stack.last().map(|frame| frame.order) {
             Some(ArrayOrder::CanonicalBytes) => Some(self.order_bytes(node)?),
@@ -1156,6 +1163,7 @@ impl fsl_foundation::node_wire::NodeIdentitySink for Bounded<'_, '_> {
 }
 
 impl ValueSink for Bounded<'_, '_> {
+    #[implements("FR-120-AC-4", "FR-120-AC-42")]
     fn empty_map(&mut self) -> Result<(), Self::Error> {
         if self.prepared(FragmentKey::EmptyMap, |nested| projection::project_empty_map(nested))? {
             return Ok(());
@@ -1196,6 +1204,7 @@ impl ValueSink for Bounded<'_, '_> {
     fn visit(&mut self) -> Result<(), Self::Error> {
         self.scope.work(1)
     }
+    #[implements("FR-120-AC-4", "FR-120-AC-42")]
     fn scalar(&mut self, source: Scalar<'_>) -> Result<(), Self::Error> {
         match source {
             Scalar::Null => {
