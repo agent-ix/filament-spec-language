@@ -74,6 +74,7 @@ impl<'de> Deserialize<'de> for DiagnosticUsage {
 mod tests {
     use super::DiagnosticUsage;
     use crate::budget::DiagnosticBudget;
+    use alloc::string::ToString;
     use filament_exact::{Cancel, Charge, ChargePoint, Integer};
     use ix_trace_rs::trace;
     use serde_json::json;
