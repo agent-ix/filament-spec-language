@@ -165,6 +165,11 @@ at `select`. Its message SHALL explain that only unit state clauses are
 selected by name and identify `items.value_invariants` as the type-invariant
 selection route.
 
+This guidance applies only to ordinary `Clause` and `ClauseWithPath`
+selections. A missing function or temporal selection, or a report projected
+without its selection, SHALL retain its existing missing-name record
+without this state-clause guidance.
+
 ### Compilation
 
 The compiler SHALL map each declaration to the document node FSpec FR-154
