@@ -43,6 +43,7 @@ mod model_unit_identity;
 mod model_unit_inheritance;
 mod model_unit_input;
 mod semantic_ir_schema;
+mod source_locus;
 mod synthesis_plan_value;
 
 #[allow(dead_code, reason = "shared pure semantics fixture builders")]
