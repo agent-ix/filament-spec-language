@@ -675,7 +675,6 @@ where
         Option<ObjectReference>,
         &mut OutputAdmission,
     ) -> Result<EngineReport, AnalyzeRefusal>,
-    T: FnOnce(EngineReport) -> EngineReport,
 {
     type Output = Result<EngineReport, AnalyzeRefusal>;
 
@@ -802,7 +801,7 @@ where
 
 struct NativeProtocolSettlement<'run, 'owner, 'output, F, T> {
     finish: Option<F>,
-    transform: T,
+    transform: Option<T>,
     owner: &'output mut OutputAdmission,
     backend: Option<fsl_foundation::BackendId>,
     index: RequestIndex,
@@ -823,6 +822,7 @@ where
         Option<ObjectReference>,
         &mut OutputAdmission,
     ) -> Result<EngineReport, AnalyzeRefusal>,
+    T: FnOnce(EngineReport) -> EngineReport,
 {
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn main_record(

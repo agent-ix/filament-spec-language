@@ -166,13 +166,17 @@ pub fn try_record_native_protocol_record(
 /// the ordinary analyze record owner. The already-admitted outcome item moves
 /// with the record so the later document writer does not charge output twice.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
-pub(super) fn finish_native_protocol_record(
+pub(in crate::analyze) fn finish_native_protocol_record(
     original: NativeProtocolRecord,
 ) -> Result<AnalyzeRecord, super::super::AnalyzeRefusal> {
     let projected = try_project_native_protocol_record(original)
-        .map_err(|_| super::super::AnalyzeRefusal::Failed(super::super::BROKEN))?;
+        .map_err(|_| {
+            super::super::AnalyzeRefusal::Failed(super::super::items::BROKEN)
+        })?;
     let (record, outcome, _, _) = try_record_native_protocol_record(projected)
-        .map_err(|_| super::super::AnalyzeRefusal::Failed(super::super::BROKEN))?;
+        .map_err(|_| {
+            super::super::AnalyzeRefusal::Failed(super::super::items::BROKEN)
+        })?;
     let mut record = match record.try_map_terminal(|terminal| {
         Ok::<_, (TerminalRecord, core::convert::Infallible)>(Box::new(terminal))
     }) {

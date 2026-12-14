@@ -82,7 +82,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ExpansionLimits, SubjectRunLimits};
 use fsl_eval::simulation::protocol::ProtocolTransition;
-use fsl_foundation::budget::{Budget, DiagnosticBudget, DiagnosticGrant};
+use fsl_foundation::budget::{Budget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
@@ -3790,9 +3790,8 @@ impl Refusal {
 }
 
 /// Borrowed authority from the one owner spanning a native request.
+#[derive(Clone, Copy)]
 pub(crate) struct DiagnosticExecution<'a> {
-    pub(crate) budget: &'a DiagnosticBudget,
-    pub(crate) grant: &'a DiagnosticGrant,
     pub(crate) load_buffering: &'a fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'a>,
 }
 /// The work an engine runs for one item.
@@ -5266,11 +5265,7 @@ pub fn analyze_items_with_diagnostics(
         owned
             .as_ref()
             .zip(load_buffering.as_ref())
-            .map(|((budget, grant), load_buffering)| DiagnosticExecution {
-                budget,
-                grant,
-                load_buffering,
-            });
+            .map(|((_, _), load_buffering)| DiagnosticExecution { load_buffering });
     analyze_items_with_context(
         engines,
         items,
