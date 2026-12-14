@@ -19,6 +19,7 @@ use crate::wire_id::{WireGraph, WireGraphPreparationError};
 /// Primitive funding of the original type interpretation. No evaluator or
 /// diagnostic custody capability is implied by this native input capability.
 pub(crate) trait NativeTypeProvision {
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn node<'p>(
         &self,
         package: &'p CheckedPackageV2,
@@ -116,6 +117,7 @@ impl<'a> NativeTypePreparation<'a> {
         }
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     pub(crate) fn borrowed(
         input: &'a dyn InputLoan,
         failure: &'a RefCell<Option<InputPreparationFailure>>,

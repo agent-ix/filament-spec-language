@@ -1711,6 +1711,7 @@ impl<'wire> WireIndex<'wire> {
         })
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn node(&self, id: &CheckedNodeId) -> Option<&'wire CheckedSemanticNodeV2> {
         match self.native {
             Some(native) => native.lookup_node(self.admitted, id),
@@ -1718,6 +1719,7 @@ impl<'wire> WireIndex<'wire> {
         }
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn id(&self, key: &NodeKey) -> Option<&'wire CheckedNodeId> {
         match self.native {
             Some(native) => native.id(&self.native_ids, key),
@@ -1862,6 +1864,7 @@ impl<'wire> WireIndex<'wire> {
         }
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn key(&self, id: &CheckedNodeId) -> Result<NodeKey, InternalFault> {
         if let Some(native) = self.native {
             return native
@@ -2119,6 +2122,7 @@ pub struct BareWalker<'wire> {
 
 impl<'wire> BareWalker<'wire> {
     /// Read named population operands from the already admitted catalog.
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     pub(crate) fn with_populations(
         mut self,
         package: &'wire crate::bare::BarePackage<'wire>,
@@ -2488,6 +2492,7 @@ impl<'wire> BareWalker<'wire> {
     }
 
     /// The pure function `function` selects, when the package holds it.
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn selected_function(&self, function: FunctionSelector<'_>) -> Option<&CheckedSemanticNodeV2> {
         match function {
             FunctionSelector::Name(name) if self.index.native.is_some() => {

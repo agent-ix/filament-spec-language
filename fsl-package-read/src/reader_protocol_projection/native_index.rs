@@ -92,6 +92,7 @@ pub(crate) struct LookupPreparation<'ctx, 'input, 'budget> {
 }
 
 impl<'ctx, 'input, 'budget> LookupPreparation<'ctx, 'input, 'budget> {
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     pub(crate) fn new(preparation: &'ctx RefCell<&'input mut InputPreparation<'budget>>) -> Self {
         Self {
             preparation,
@@ -99,16 +100,19 @@ impl<'ctx, 'input, 'budget> LookupPreparation<'ctx, 'input, 'budget> {
         }
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     pub(crate) fn take_failure(&self) -> Option<InputPreparationFailure> {
         self.failure.borrow_mut().take()
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn types(&self) -> NativeTypePreparation<'_> {
         NativeTypePreparation::borrowed(self, &self.failure)
     }
 }
 
 impl InputLoan for LookupPreparation<'_, '_, '_> {
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn run(
         &self,
         visit: &mut dyn FnMut(&mut InputPreparation<'_>) -> Result<(), InputPreparationFailure>,
@@ -118,6 +122,7 @@ impl InputLoan for LookupPreparation<'_, '_, '_> {
 }
 
 impl NativeLookup for LookupPreparation<'_, '_, '_> {
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn entries<'p>(
         &self,
         admitted: &'p CheckedPackageV2,
@@ -138,6 +143,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
         Ok(entries)
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn graph(&self, admitted: &CheckedPackageV2) -> Result<WireGraph, InputPreparationFailure> {
         let original = admitted.resolved_graph();
         WireGraph::try_with_operand_rows_native(
@@ -148,6 +154,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
         .map_err(Into::into)
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn dependency_room<'p>(
         &self,
         dependencies: &mut Vec<WireIndex<'p>>,
@@ -155,6 +162,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
         room(dependencies, &mut self.preparation.borrow_mut())
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn lookup_node<'p>(
         &self,
         admitted: &'p CheckedPackageV2,
@@ -182,6 +190,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             .flatten()
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn id<'p>(
         &self,
         entries: &[(NodeKey, &'p CheckedNodeId)],
@@ -209,6 +218,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             .flatten()
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn function_named<'p>(
         &self,
         admitted: &'p CheckedPackageV2,
@@ -262,6 +272,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
 }
 
 impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn node<'p>(
         &self,
         package: &'p CheckedPackageV2,
@@ -274,24 +285,30 @@ impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
             Ok(node)
         }
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn work(&self, units: usize) -> Result<(), TypeError> {
         self.types().work(units)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn storage(&self, units: usize, bytes: usize) -> Result<(), TypeError> {
         self.types().storage(units, bytes)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn permit(&self, bytes: usize) -> Result<(), TypeError> {
         self.types().permit(bytes)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn allocation(
         &self,
         result: Result<(), std::collections::TryReserveError>,
     ) -> Result<(), TypeError> {
         self.types().allocation(result)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn overflow(&self) {
         self.types().overflow();
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn compare_ids(
         &self,
         left: &CheckedNodeId,
@@ -299,15 +316,18 @@ impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
     ) -> Result<std::cmp::Ordering, TypeError> {
         self.types().compare_ids(left, right)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn key(&self, graph: &WireGraph, id: &CheckedNodeId) -> Result<NodeKey, TypeError> {
         self.types().key(graph, id)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn literal_read<'a>(
         &self,
         term: &'a CheckedTerm,
     ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, TypeError> {
         self.types().literal_read(term)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn kind(
         &self,
         package: &CheckedPackageV2,
@@ -315,27 +335,33 @@ impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
     ) -> Result<Option<CheckedNodeKind>, TypeError> {
         self.types().kind(package, id)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, TypeError> {
         self.types().copy_type(value)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn copy_effective(
         &self,
         value: &filament_exact::EffectiveId,
     ) -> Result<filament_exact::EffectiveId, TypeError> {
         self.types().copy_effective(value)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn copy_unit(
         &self,
         value: &filament_exact::UnitId,
     ) -> Result<filament_exact::UnitId, TypeError> {
         self.types().copy_unit(value)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn copy_node(&self, value: &NodeKey) -> Result<NodeKey, TypeError> {
         self.types().copy_node(value)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn growth(&self, length: usize, capacity: usize, width: usize) -> Result<usize, TypeError> {
         self.types().growth(length, capacity, width)
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn parse_integer(&self, text: &str) -> Result<Option<filament_exact::Integer>, TypeError> {
         self.types().parse_integer(text)
     }
