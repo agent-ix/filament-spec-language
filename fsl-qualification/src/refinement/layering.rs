@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::state_clause::CheckedStateClause;
+#[cfg(test)]
 use fsl_analyze::analyze::Engines;
 use fsl_cst::token::Kind;
 use fsl_foundation::source::provenance::{InvalidProvenance, RawSourceRef};
@@ -22,10 +23,16 @@ use fsl_route::{
     BackendDescriptor, Candidate, CandidateOutcome, ItemEvidence, RegistrationRefusal, Registry,
 };
 use fsl_semantics::value::{HeaderLayer, WitnessKind, WitnessRequest};
+use ix_trace_rs::implements;
 use logos::Logos;
 use serde::{Deserialize, Serialize};
 
 use super::compare::CaseResult;
+
+#[cfg(any(feature = "test-support", test))]
+mod corpus;
+#[cfg(any(feature = "test-support", test))]
+pub use corpus::{generate_corpus, CorpusError, CONFIG_VERSION_MODEL};
 
 /// A caller-owned, immutable view of the backend registry used by one gate
 /// run. It is a snapshot of FR-075 registrations; it performs no discovery.
@@ -35,19 +42,19 @@ pub struct RegistrySnapshot {
 }
 
 impl RegistrySnapshot {
-    /// Build a fresh snapshot from the descriptors owned by FSL's linked
-    /// analyzer engines.
+    /// Build a fresh snapshot from `fsl_command::linked_registry()`, the one
+    /// set of descriptors FSL links (FR-489-AC-1).
     ///
     /// # Errors
     ///
     /// Returns [`RegistryBuildError`] if the linked descriptor source fails
     /// or if the registry refuses any descriptor. No partial snapshot is
     /// returned.
+    #[implements("FR-489-AC-1")]
     pub fn production() -> Result<Self, RegistryBuildError> {
-        let engines = Engines::fsl().map_err(RegistryBuildError::DescriptorSource)?;
-        Self::build_registrations(engines.registrations().cloned(), |builder, descriptor| {
-            builder.register(descriptor)
-        })
+        fsl_command::linked_registry()
+            .map(Self::from_registry)
+            .map_err(RegistryBuildError::DescriptorSource)
     }
 
     /// Take ownership of a caller-built FSL registry as one immutable run snapshot.
@@ -423,9 +430,12 @@ pub struct Report {
     pub verdict: super::report::Verdict,
     /// FR-344 exit code.
     pub exit: u8,
+    /// What the report is evidence of: always the listed cases (FR-344-AC-8).
+    scope: super::report::Scope,
 }
 
 impl Report {
+    #[implements("FR-344-AC-8")]
     fn new(mut results: Vec<EntryResult>) -> Self {
         results.sort_by_key(EntryResult::order_key);
         let verdict = results
@@ -437,6 +447,7 @@ impl Report {
             results,
             verdict,
             exit: verdict.exit_code(),
+            scope: super::report::Scope::ListedCases,
         }
     }
 
@@ -1199,7 +1210,7 @@ mod tests {
 
     /// FR-345-AC-1 (TC-867): each literal is the expected row result, not a
     /// result derived by calling the comparison implementation.
-    #[trace("TC-867", "FR-345-AC-1")]
+    #[trace("TC-867", "FR-345-AC-1", "FSpec-FR-453-AC-2")]
     #[test]
     fn every_parent_and_child_class_pair_matches_the_normative_table() {
         let table: [(RefinementClass, [CaseResult; 7]); 7] = [
@@ -1224,7 +1235,7 @@ mod tests {
     }
 
     /// FR-345-AC-3 (TC-867): a parent prohibition does not constrain the child.
-    #[trace("TC-867", "FR-345-AC-3")]
+    #[trace("TC-867", "FR-345-AC-3", "FSpec-FR-453-AC-2")]
     #[test]
     fn a_parent_prohibition_followed_by_admission_is_not_applicable() {
         assert_eq!(compare_case(P, A), N);
@@ -1238,6 +1249,7 @@ mod tests {
         let descriptor = BackendDescriptor::new(
             Candidate::new(BackendId::new("backend-a")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [(Capability::OperationContract, Mode::Bounded)],
             Some(BTreeSet::from([DomainKind::Collection])),
             None,
@@ -1259,6 +1271,7 @@ mod tests {
         fsl_route::descriptor_from_manifest(
             Candidate::new(BackendId::new("injected-invalid")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [(Some("unknown-kind"), Some("bounded"))],
             fsl_route::ManifestMembers::default(),
         )
@@ -1275,6 +1288,13 @@ mod tests {
         let second = RegistrySnapshot::production().expect("linked registry builds again");
 
         assert_eq!(first, second);
+        assert_eq!(
+            first,
+            RegistrySnapshot::from_registry(
+                fsl_command::linked_registry().expect("the linked registry builds")
+            ),
+            "production reads the one linked set"
+        );
         let CandidateOutcome::Candidates(temporal) =
             first.candidates(Capability::TemporalSatisfaction)
         else {
@@ -1438,6 +1458,7 @@ mod tests {
         let descriptor = BackendDescriptor::new(
             Candidate::new(BackendId::new("backend-a")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [
                 (Capability::OperationContract, Mode::Bounded),
                 (Capability::ValueValidity, Mode::Bounded),
@@ -1470,7 +1491,7 @@ mod tests {
     }
 
     /// The edge table is exactly the six lock rows' direct `requires` edges.
-    #[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7")]
+    #[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7", "FSpec-FR-453-AC-4")]
     #[test]
     fn the_edge_table_has_the_six_fr453_pairs() {
         let expected: Vec<(HeaderLayer, HeaderLayer)> = HeaderLayer::ALL
@@ -1496,7 +1517,7 @@ mod tests {
 
     /// FR-345-AC-4/7 (TC-868): every edge gets a case and a distinguishing
     /// entry, and the core compares both sides supplied by its compile seam.
-    #[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7")]
+    #[trace("TC-868", "FR-345-AC-4", "FR-345-AC-7", "FSpec-FR-453-AC-6")]
     #[test]
     fn the_core_compares_cases_and_distinguishing_entries_on_all_edges() {
         let temp = crate::test_support::tempdir();
@@ -1594,7 +1615,7 @@ mod tests {
 
     /// FR-345-AC-2 (TC-867): a typed parent refusal followed by child
     /// admission is reported with both raw source references and parent codes.
-    #[trace("TC-867", "FR-345-AC-2")]
+    #[trace("TC-867", "FR-345-AC-2", "FSpec-FR-453-AC-1")]
     #[test]
     fn a_case_regression_names_both_sources_edge_layers_and_parent_code() {
         let temp = crate::test_support::tempdir();
@@ -1715,7 +1736,7 @@ mod tests {
 
     /// FR-345-AC-5 (TC-868): parent and child bytes may differ only at the
     /// profile identity string.
-    #[trace("TC-868", "FR-345-AC-5")]
+    #[trace("TC-868", "FR-345-AC-5", "FSpec-FR-453-AC-3")]
     #[test]
     fn a_case_pair_with_another_byte_change_is_a_tool_failure() {
         let temp = crate::test_support::tempdir();

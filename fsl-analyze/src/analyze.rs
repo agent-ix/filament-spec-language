@@ -459,6 +459,7 @@ impl Engine {
             fsl_route::descriptor_from_manifest(
                 Candidate::new(BackendId::new(id)),
                 ProviderOrigin::Linked,
+                fsl_route::ProviderParty::FirstParty,
                 advertisements,
                 fsl_route::ManifestMembers {
                     domains: Some(&[fsl_foundation::bound::DomainKind::Population.to_wire()]),
@@ -601,6 +602,7 @@ fn hybrid_reference_descriptor() -> Result<BackendDescriptor, RegistrationRefusa
     fsl_route::descriptor_from_manifest_with_dynamics(
         Candidate::new(BackendId::new(BACKEND)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [Mode::Bounded, Mode::Unbounded].map(|mode| {
             (
                 Some(capability_wire(Capability::TemporalSatisfaction)),
@@ -640,6 +642,7 @@ fn combined_value_hybrid_descriptor() -> Result<BackendDescriptor, RegistrationR
     fsl_route::descriptor_from_manifest_with_dynamics(
         Candidate::new(BackendId::new(COMBINED_VALUE_HYBRID_BACKEND)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [
             (
                 Some(capability_wire(Capability::ValueValidity)),
@@ -6249,7 +6252,7 @@ fn settle(
         }),
         EngineReport::Provider(report) => boxed_arm(|| {
             let provider =
-                crate::provider::settle_report(*report, index, backend, engine.descriptor.origin());
+                crate::provider::settle_report(*report, index, backend, engine.descriptor.party());
             let mut settled = record(terminal(provider.record), None);
             settled.provider_diagnostic = provider.diagnostic.map(Box::new);
             if let Some(accounting) = provider.accounting {
@@ -6634,7 +6637,9 @@ fn settle(
                     settle_reference_output_error(index, backend, error)
                 }
                 Refusal::TaskReplay(error) => return Err(AnalyzeRefusal::TaskReplay(error)),
-                Refusal::TaskCounterexampleWire(error) => return Err(AnalyzeRefusal::TaskCounterexampleWire(error)),
+                Refusal::TaskCounterexampleWire(error) => {
+                    return Err(AnalyzeRefusal::TaskCounterexampleWire(error))
+                }
                 Refusal::ReplayMaterialization(original) => {
                     return Err(AnalyzeRefusal::ReplayMaterialization(original))
                 }

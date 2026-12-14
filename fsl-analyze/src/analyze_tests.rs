@@ -366,6 +366,7 @@ mod tests {
             descriptor_from_manifest(
                 Candidate::new(BackendId::new(id)),
                 ProviderOrigin::Linked,
+                fsl_route::ProviderParty::FirstParty,
                 [(Some(capability_wire(kind)), Some(Mode::Bounded.to_wire()))],
                 fsl_route::ManifestMembers {
                     domains: Some(&[DomainKind::Population.to_wire()]),
@@ -388,6 +389,7 @@ mod tests {
             descriptor_from_manifest(
                 Candidate::new(BackendId::new(id)),
                 ProviderOrigin::Linked,
+                fsl_route::ProviderParty::FirstParty,
                 advertisements,
                 fsl_route::ManifestMembers {
                     domains: Some(&[DomainKind::Population.to_wire()]),

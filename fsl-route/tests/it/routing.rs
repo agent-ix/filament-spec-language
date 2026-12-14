@@ -31,6 +31,7 @@ fn admit(
     descriptor_from_manifest(
         candidate(id),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         advertised.iter().map(|&(kind, mode)| (kind, Some(mode))),
         ManifestMembers {
             domains: Some(&["collection", "integer"]),
@@ -61,6 +62,7 @@ fn descriptor_from_manifest_is_the_shared_conversion_entry_point() {
     let linked = descriptor_from_manifest(
         backend.clone(),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         advertised,
         ManifestMembers {
             domains: None,
@@ -74,6 +76,7 @@ fn descriptor_from_manifest_is_the_shared_conversion_entry_point() {
     let process = descriptor_from_manifest(
         backend,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         advertised,
         ManifestMembers {
             domains: None,
@@ -175,6 +178,7 @@ fn absent_mode_and_a_doubly_bad_pair_refuse_with_the_pinned_cause() {
     let absent_mode = descriptor_from_manifest(
         candidate("absent-mode"),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("value-validity"), None)],
         ManifestMembers {
             domains: Some(&["collection"]),
@@ -353,6 +357,7 @@ fn admit_domains(
     descriptor_from_manifest(
         candidate("plug"),
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         advertised.iter().map(|&(kind, mode)| (kind, Some(mode))),
         ManifestMembers {
             domains,
@@ -484,6 +489,7 @@ fn the_typed_constructor_applies_the_same_domains_rules() {
         BackendDescriptor::new(
             candidate("plug"),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(Capability::ValueValidity, advertises)],
             domains,
             None,

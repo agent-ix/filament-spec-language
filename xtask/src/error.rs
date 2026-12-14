@@ -4,7 +4,7 @@ use std::{fmt, io, path::PathBuf};
 
 use ix_trace_rs::implements;
 
-use crate::refinement::report::Verdict;
+use fsl_qualification::refinement::report::Verdict;
 
 /// Stable failure category, independent of message prose.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -406,12 +406,19 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+    /// FR-345-AC-14: the real layering corpus could not be generated.
+    #[error("{source}")]
+    RefinementLayeringCorpus {
+        /// The generation failure.
+        #[source]
+        source: fsl_qualification::refinement::layering::CorpusError,
+    },
     /// FR-489: a production linked-provider snapshot could not be built.
     #[error("refinement: cannot build the production provider registry: {source}")]
     RefinementRegistryBuild {
         /// The descriptor-source or registration failure.
         #[source]
-        source: crate::refinement::layering::RegistryBuildError,
+        source: fsl_qualification::refinement::layering::RegistryBuildError,
     },
     /// FR-345-AC-9: the layering CLI's run is not the expected
     /// no-negotiation run.
@@ -477,6 +484,7 @@ impl Error {
             Self::TestSuitesCargoFailed { .. } | Self::TestSuitesFound { .. } => Code::TestSuites,
             Self::RefinementReport { .. }
             | Self::RefinementCorpus { .. }
+            | Self::RefinementLayeringCorpus { .. }
             | Self::RefinementRegistryBuild { .. }
             | Self::LayeringUnexpectedRun { .. } => Code::Refinement,
             Self::QualificationRefusal(_) | Self::Qualification(_) => Code::Qualification,

@@ -26,6 +26,7 @@ fn temporal(id: &str, kinds: &[FairnessKind]) -> BackendDescriptor {
     BackendDescriptor::new(
         candidate(id),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Capability::TemporalSatisfaction, Mode::Unbounded)],
         None,
         None,
@@ -156,6 +157,7 @@ fn admit(
     descriptor_from_manifest(
         candidate(id),
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         pairs.iter().map(|&(kind, mode)| (Some(kind), Some(mode))),
         ManifestMembers {
             domains,
@@ -178,6 +180,7 @@ fn manifest(id: &str, labels: &[FairnessLabel<'_>]) -> BackendDescriptor {
     descriptor_from_manifest(
         candidate(id),
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         [(Some("temporal-satisfaction"), Some("unbounded"))],
         ManifestMembers {
             domains: None,

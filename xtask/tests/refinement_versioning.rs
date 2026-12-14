@@ -8,11 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_qualification::refinement::compare::CaseResult;
+use fsl_qualification::refinement::report::{
+    CaseEntry, CaseName, Report, SelectionName, SideReport, Verdict,
+};
+use fsl_qualification::refinement::versioning;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
-use xtask::refinement::compare::CaseResult;
-use xtask::refinement::report::{CaseEntry, CaseName, Report, SelectionName, SideReport, Verdict};
-use xtask::refinement::{corpus, versioning};
+use xtask::refinement::corpus;
 
 #[path = "../../examples/config-version/spine_unit.rs"]
 mod config_version;
@@ -338,7 +341,7 @@ fn exit_code(corpus: &Path) -> i32 {
 /// both revisions, and the report holds exactly two case results naming the
 /// pair's two source references and the selection.
 #[test]
-#[trace("TC-860", "FR-340-AC-1")]
+#[trace("TC-860", "FR-340-AC-1", "FSpec-FR-452-AC-1")]
 fn a_well_formed_pair_reports_one_result_per_case() {
     let corpus = corpus(&[("pair", identity_pair())]);
     let report = versioning::run(corpus.path(), &repository());
@@ -373,7 +376,7 @@ fn a_well_formed_pair_reports_one_result_per_case() {
 /// pair still runs; a corpus with no pair is one tool failure naming the
 /// corpus path; both exit 30.
 #[test]
-#[trace("TC-860", "FR-340-AC-2")]
+#[trace("TC-860", "FR-340-AC-2", "FSpec-FR-452-AC-5")]
 fn each_malformed_pair_is_one_tool_failure_and_the_rest_still_run() {
     let corpus = corpus(&[("good", identity_pair())]);
     let root = corpus.path();
@@ -435,7 +438,10 @@ fn each_malformed_pair_is_one_tool_failure_and_the_rest_still_run() {
     assert!(defect_of("repo-escape/pair.json").contains("repo:../outside resolves outside"));
     assert!(defect_of("repo-absolute/pair.json").contains("repo:/etc/hostname is an absolute path"));
     let mismatch = defect_of("identity/pair.json");
-    assert!(mismatch.contains(IDENTITY) && mismatch.contains("ix://example/another-spec"));
+    assert!(
+        mismatch.contains(IDENTITY) && mismatch.contains("ix://example/another-spec"),
+        "{mismatch}"
+    );
     assert!(mismatch.contains(AUTHORITY));
     // Tool-failure results come first, then the good pair's cases.
     assert!(entries[..8].iter().all(|entry| entry.get("pair").is_some()));
@@ -555,7 +561,13 @@ fn a_copied_corpus_gives_a_byte_equal_report() {
 /// violating-parent case, which the prior revision refuses, does not apply;
 /// the identity pair holds. The gate exits 10.
 #[test]
-#[trace("TC-864", "FR-343-AC-2", "FR-344-AC-5", "FR-340-AC-7")]
+#[trace(
+    "TC-864",
+    "FR-343-AC-2",
+    "FR-344-AC-5",
+    "FR-340-AC-7",
+    "FSpec-FR-452-AC-1"
+)]
 fn a_seeded_regression_fails_the_gate_naming_exactly_that_case() {
     let corpus = corpus(&[("identity", identity_pair()), ("seed", seed_pair())]);
     let report = versioning::run(corpus.path(), &repository());
@@ -591,7 +603,7 @@ fn a_seeded_regression_fails_the_gate_naming_exactly_that_case() {
 
 /// FR-343-AC-3: a removed clause holds, a removed function regresses.
 #[test]
-#[trace("TC-864", "FR-343-AC-3")]
+#[trace("TC-864", "FR-343-AC-3", "FSpec-FR-452-AC-2")]
 fn a_dropped_clause_holds_and_a_dropped_function_regresses() {
     let corpus = corpus(&[(
         "dropped",
@@ -1034,4 +1046,59 @@ fn a_violation_exits_10_and_a_success_exits_0() {
     assert_eq!(exit_code(violation.path()), 10);
     let success = corpus(&[("identity", identity_pair())]);
     assert_eq!(exit_code(success.path()), 0);
+}
+
+/// The probe `Probe::<T>::CONVERTS` is `true` exactly when `T: Into<Target>`.
+struct Probe<T, Target>(std::marker::PhantomData<(T, Target)>);
+
+trait NoConversion {
+    const CONVERTS: bool = false;
+}
+
+impl<T, Target> NoConversion for Probe<T, Target> {}
+
+impl<T: Into<Target>, Target> Probe<T, Target> {
+    const CONVERTS: bool = true;
+}
+
+/// FR-344-AC-8, FR-1069-AC-1: a gate report ends with the closed member
+/// `scope` `listed-cases` after `exit`, whatever its verdict, and names no
+/// proof; no report type converts into a terminal record or a terminal value.
+#[trace("TC-866", "FR-344-AC-8", "FR-1069-AC-1", "TC-3309")]
+#[test]
+fn every_report_ends_with_its_scope_and_is_no_claim() {
+    for (label, report) in [
+        (
+            "success",
+            versioning::run(corpus(&[("pair", identity_pair())]).path(), &repository()),
+        ),
+        (
+            "violation",
+            versioning::run(corpus(&[("seed", seed_pair())]).path(), &repository()),
+        ),
+        (
+            "tool failure",
+            versioning::run(tempfile::tempdir().unwrap().path(), &repository()),
+        ),
+    ] {
+        let text = report.to_json().unwrap();
+        let exit = text
+            .find("\"exit\"")
+            .unwrap_or_else(|| panic!("{label}: {text}"));
+        let scope = text
+            .find("\"scope\": \"listed-cases\"")
+            .unwrap_or_else(|| panic!("{label}: {text}"));
+        assert!(exit < scope, "{label}: scope follows exit: {text}");
+        assert!(
+            text.trim_end().ends_with("\"scope\": \"listed-cases\"\n}"),
+            "{label}: {text}"
+        );
+        assert!(!text.contains("proved"), "{label}: {text}");
+    }
+    assert!(!<Probe<Report, fsl_replay::TerminalRecord>>::CONVERTS);
+    assert!(!<Probe<Report, fsl_replay::TerminalValue>>::CONVERTS);
+    assert!(!<Probe<Report, fsl_replay::OutcomeDocument>>::CONVERTS);
+    assert!(!<Probe<fsl_qualification::refinement::layering::Report, fsl_replay::TerminalRecord>>::CONVERTS);
+    assert!(!<Probe<fsl_qualification::refinement::layering::Report, fsl_replay::TerminalValue>>::CONVERTS);
+    assert!(!<Probe<CaseEntry, fsl_replay::TerminalRecord>>::CONVERTS);
 }

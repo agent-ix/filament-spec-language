@@ -12,7 +12,7 @@ use fsl_package::CheckedPackage;
 
 use super::{
     read_result_entry, read_settlement_request_with_budget, settle, Budget, DependencyGraphs,
-    EntryOrigin, ReadLimits, RequestRefusal, SettleRefusal, SettlementRequest, SlotValue,
+    ProviderParty, ReadLimits, RequestRefusal, SettleRefusal, SettlementRequest, SlotValue,
 };
 use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::CertificationPolicy;
@@ -413,7 +413,7 @@ fn validate_outcome_payload(outcome: &str, member: &str, payload: &Value) -> boo
         return false;
     };
     let _previous = object.insert(member.to_owned(), payload.clone());
-    read_result_entry(&entry, 0, EntryOrigin::FirstParty).is_ok()
+    read_result_entry(&entry, 0, ProviderParty::FirstParty).is_ok()
 }
 
 fn validate_planner_only_cause(outcome: &str, cause: &Value) -> bool {

@@ -727,8 +727,12 @@ mod persisted_analyze {
                             },
                             _ => ProviderVerdict::Unknown,
                         };
-                        fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
-                            .expect("the actual routed item index")
+                        fsl_analyze::provider::ProviderAnswer::new(
+                            item.index(),
+                            item.kind(),
+                            verdict,
+                        )
+                        .expect("the actual routed item index")
                     })
                     .collect()
             })
@@ -753,6 +757,10 @@ mod persisted_analyze {
         let descriptor = fsl_route::descriptor_from_manifest(
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
             origin,
+            match origin {
+                fsl_route::ProviderOrigin::Linked => fsl_route::ProviderParty::FirstParty,
+                fsl_route::ProviderOrigin::Process => fsl_route::ProviderParty::ThirdParty,
+            },
             [
                 (Some("value-validity"), Some("bounded")),
                 (Some("value-validity"), Some("unbounded")),
@@ -1143,7 +1151,7 @@ mod persisted_analyze {
                     let unsupported = json!({"result":"failed", "settled_by":"result", "backend":BACKEND,
                         "cause":{"kind":"tool-failure","defect":"crash"}});
                     assert!(matches!(fsl_replay::planner::read_analyze_record(&unsupported, 0, "value-validity",
-                        fsl_replay::planner::EntryOrigin::FirstParty, false),
+                        fsl_replay::planner::ProviderParty::FirstParty, false),
                         Err(fsl_replay::planner::ResultEntryRefusal { cause: fsl_replay::planner::EntryCause::UnsupportedFeature { .. }, .. })),
                         "the analyze adapter must not coarsen an unsupported terminal family");
 

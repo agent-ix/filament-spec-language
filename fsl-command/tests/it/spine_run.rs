@@ -45,24 +45,27 @@ fn front_end_package_is_independent_of_provider_registry() {
     let source = fsl_foundation::SourceIdentity::new("agent-ix", "test:fr-289-front-end");
     let empty = Registry::new();
     let mut populated = Registry::new();
-    for (identity, capability, mode, origin) in [
+    for (identity, capability, mode, origin, party) in [
         (
             "provider-a",
             "value-validity",
             "unbounded",
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
         ),
         (
             "provider-b",
             "operation-contract",
             "bounded",
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
         ),
         (
             "provider-c",
             "finite-replay",
             "bounded",
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
         ),
     ] {
         populated
@@ -70,6 +73,7 @@ fn front_end_package_is_independent_of_provider_registry() {
                 descriptor_from_manifest(
                     Candidate::new(BackendId::new(identity)),
                     origin,
+                    party,
                     [(Some(capability), Some(mode))],
                     ManifestMembers {
                         domains: Some(&["collection"]),
