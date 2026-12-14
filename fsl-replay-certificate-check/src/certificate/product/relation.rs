@@ -208,12 +208,14 @@ fn reconstruct(
     Ok(graph)
 }
 
+#[implements("FR-255-AC-1")]
 fn successor_identity_refusal(
     error: fsl_foundation::diagnostic::EncodingRefusal,
 ) -> ProductClosureRefusal {
     ProductClosureRefusal::Identity(error)
 }
 
+#[implements("FR-255-AC-1")]
 fn transition_identity_refusal(
     error: &filament_canonical::Error,
     identity: filament_semantic_value::identity_limits::IdentityLimits,

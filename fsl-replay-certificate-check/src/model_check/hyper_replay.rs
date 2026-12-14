@@ -1215,6 +1215,7 @@ fn halted(
     witness_halt_result(product.take_halt(), replay.max_witness_set)
 }
 
+#[implements("FR-255-AC-1")]
 fn witness_halt_result(
     halt: Option<HyperProductHalt>,
     max_witness_set: u64,

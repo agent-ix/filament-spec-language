@@ -1008,6 +1008,7 @@ fn product_halt_result(
     graph_halt_result(halt, max_candidates, accounting)
 }
 
+#[implements("FR-255-AC-1")]
 fn graph_halt_result(
     halt: fsl_eval::hyper::HyperProductHalt,
     max_candidates: u64,

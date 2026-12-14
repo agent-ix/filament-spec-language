@@ -1056,6 +1056,7 @@ fn product_stop(
     )
 }
 
+#[implements("FR-255-AC-1")]
 fn encoding_product_stop(
     halt: fsl_eval::hyper::HyperProductHalt,
 ) -> ProductClosureRefusal {
