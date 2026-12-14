@@ -277,6 +277,12 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
         .as_array_mut()
         .unwrap()
         .retain(|row| row["root"]["declaration"] != removed);
+    let selected_root = missing["semantic_graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|node| node["semantic_form"] == "model_root")
+        .unwrap();
     match filament_contract_model::CheckedPackageV2::read(
         &jcs(&missing),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
@@ -290,6 +296,11 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
             assert_eq!(
                 refusal.cause,
                 Some(filament_contract_model::CheckedPackageRefusalCause::MalformedDeclaration)
+            );
+            assert_eq!(refusal.loci.len(), 1);
+            assert_eq!(
+                refusal.loci[0].path.as_ref().map(|path| path.as_str()),
+                Some(format!("/semantic_graph/nodes/{selected_root}").as_str())
             );
         }
         other => panic!("removing a whole required postcondition group refuses: {other:?}"),
@@ -338,8 +349,37 @@ fn imported_operation_clauses_check_refusals_use_genuine_clause_text_coordinates
 #[test]
 #[trace("FR-105-AC-21")]
 fn imported_operation_clauses_refuse_unavailable_source_capture() {
+    let (valid, valid_document) = declarations(true, false);
+    let valid = valid
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap();
+    let valid = emit_checked(&CheckedPackage::link(valid)).expect("the complete fixture emits");
+    super::source_objects::assert_published_checked_package_schema(valid.package().bytes());
+    let wire = wire(&valid);
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in wire["lock"]["required_features"].as_array().unwrap() {
+        evidence.support_feature(feature.as_str().unwrap());
+    }
+    evidence
+        .insert_domain_package_document(
+            package_identity(&valid_document),
+            valid_document.as_slice(),
+        )
+        .unwrap();
+    crate::read::read_checked_package_v2(
+        valid.package().bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .expect("the same complete fixture independently admits before removing capture");
     for capture in [true, false] {
-        let (declarations, _) = declarations(capture, false);
+        let (declarations, document) = declarations(capture, false);
+        assert_eq!(document, valid_document, "only source capture changes");
         let regions = declarations.regions();
         let graph = declarations
             .check(
@@ -348,6 +388,16 @@ fn imported_operation_clauses_refuse_unavailable_source_capture() {
                 &fsl_semantics::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap();
+        let imported_occurrences = graph
+            .occurrences()
+            .filter(|(_, _, location)| {
+                matches!(
+                    location.origin,
+                    filament_semantic_value::location::ExpressionOwner::ModelOperationClause { .. }
+                )
+            })
+            .map(|(node, origin, _)| (node.clone(), checked_occurrence(&origin).unwrap()))
+            .collect::<Vec<_>>();
         let package = CheckedPackage::link(graph);
         let result = if capture {
             emit_package(&package, |location| {
@@ -363,9 +413,22 @@ fn imported_operation_clauses_refuse_unavailable_source_capture() {
         } else {
             emit_checked(&package)
         };
+        let refusal = result.expect_err("missing source capture refuses");
+        assert_eq!(refusal.code(), fsl_foundation::Code::UnsupportedProjection);
+        assert_eq!(refusal.cause(), None);
+        let EmitRefusal::UnlocatedOccurrence {
+            node,
+            role,
+            ordinal,
+        } = refusal
+        else {
+            panic!("the capture failure has its typed occurrence locus: {refusal:?}");
+        };
         assert!(
-            matches!(result, Err(EmitRefusal::UnlocatedOccurrence { .. })),
-            "missing imported source capture refuses, capture={capture}: {result:?}"
+            imported_occurrences.iter().any(|(candidate, occurrence)| {
+                candidate == &node && occurrence.role == role && occurrence.ordinal == ordinal
+            }),
+            "the refused occurrence belongs to the imported clause, capture={capture}"
         );
     }
 }

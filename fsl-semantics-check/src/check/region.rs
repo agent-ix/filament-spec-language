@@ -844,11 +844,10 @@ impl SourceCheckedGraph {
             )?;
             let span = span_at(facts.spans.as_ref()?, location)?;
             let span = clause_text_span(&facts.text, span)?;
-            return SourceRegionRef::new(
-                facts.source.as_ref()?,
-                u64::try_from(span.start).ok()?,
-                u64::try_from(span.end).ok()?,
-            );
+            let (Ok(start), Ok(end)) = (u64::try_from(span.start), u64::try_from(span.end)) else {
+                return None;
+            };
+            return SourceRegionRef::new(facts.source.as_ref()?, start, end);
         }
         resolve(
             span_at,
