@@ -254,17 +254,32 @@ pub(super) fn admit(request: &DocumentRequest) -> Result<ParsedSource, DocumentF
             StageFailure::Cancelled(cause),
         )));
     }
-    let parsed = request
-        .parser
-        .context
-        .parse_source(
-            request.snapshot.source.clone(),
-            request.inputs.limits.spine.source,
-        )
-        .map_err(DocumentFailure::Cst)?;
+    let parsed = parse(request, &request.snapshot.source)?;
     super::validate_binding(&parsed, &request.binding, &request.inputs.catalog)
         .map_err(DocumentFailure::Cst)?;
     Ok(parsed)
+}
+
+#[implements("FSpec-FR-303-AC-1", "FSpec-FR-303-AC-2")]
+pub(super) fn parse(
+    request: &DocumentRequest,
+    source: &Source,
+) -> Result<ParsedSource, DocumentFailure> {
+    let result = request.parser.context.parse_with_cancel(
+        source.identity().clone(),
+        source.path(),
+        source.text().as_bytes(),
+        request.inputs.limits.spine.source,
+        &request.inputs.cancel,
+    );
+    // A parser stop belongs to the original cancellation owner, including a
+    // stop reached while recovering syntax, rather than to a CST error map.
+    if let Some(cause) = request.inputs.cancel.cause() {
+        return Err(DocumentFailure::Compiler(Box::new(
+            StageFailure::Cancelled(cause),
+        )));
+    }
+    result.map_err(DocumentFailure::Cst)
 }
 
 #[implements("FSpec-FR-303-AC-2")]
@@ -282,14 +297,7 @@ pub(super) fn analyze(request: &DocumentRequest) -> Result<DocumentSnapshot, Doc
 pub(super) fn format(request: &DocumentRequest) -> Result<FormatResponse, DocumentFailure> {
     let parsed = admit(request)?;
     let original = super::checking::emitted(request, parsed.source())?;
-    let response = super::format_syntax(
-        &request.parser,
-        &parsed,
-        request.binding.clone(),
-        &request.inputs.catalog,
-        request.inputs.limits.spine.source,
-        request.inputs.limits.format,
-    )?;
+    let response = super::format_syntax(request, &parsed)?;
     let candidate = &response.candidate;
     let emitted = super::checking::emitted_formatted(request, candidate, &response.correspondence)
         .map_err(|failure| DocumentFailure::FormatCandidate {
@@ -344,6 +352,15 @@ mod tests {
         profile: &str,
         selections: &[fsl_package_base::TemporalClockSelection],
     ) -> DocumentRequest {
+        capture_with_cancel(owner, profile, selections, &Cancel::new())
+    }
+
+    fn capture_with_cancel(
+        owner: &AuthoringDocument,
+        profile: &str,
+        selections: &[fsl_package_base::TemporalClockSelection],
+        cancel: &Cancel,
+    ) -> DocumentRequest {
         let packages = ModelPackageInput::new();
         let dependencies = DependencyInput::default();
         let mut compile = CompileRequest::new(
@@ -364,7 +381,7 @@ mod tests {
             "filament.temporal.timestamped-event.finite-window/v1",
         ])
         .unwrap();
-        owner.request(profile, &catalog, compile, &Cancel::new())
+        owner.request(profile, &catalog, compile, cancel)
     }
 
     #[test]
@@ -434,5 +451,42 @@ mod tests {
             owner.apply_format(response),
             DocumentResult::Current { outcome: Ok(_), .. }
         ));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-303-AC-1")]
+    fn candidate_parse_retains_the_original_cancellation_owner_and_candidate_source() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            OnceLock,
+        };
+        let (owner, first) = request(1);
+        let parsed = admit(&first).unwrap();
+        let slot = Arc::new(OnceLock::<Cancel>::new());
+        let held = Arc::downgrade(&slot);
+        let polls = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&polls);
+        let cancel = Cancel::observing(move || {
+            if count.fetch_add(1, Ordering::SeqCst) + 1 == 2 {
+                held.upgrade()
+                    .unwrap()
+                    .get()
+                    .unwrap()
+                    .cancel(filament_exact::CancelCause::Requested);
+            }
+        });
+        slot.set(cancel.clone()).unwrap();
+        let origin = capture_with_cancel(&owner, "filament.value.complete/v1", &[], &cancel);
+        let failure = super::super::format_syntax(&origin, &parsed).unwrap_err();
+        let DocumentFailure::FormatCandidate { source, refusal } = failure else {
+            panic!("candidate-only parser stop retains its bytes");
+        };
+        assert_ne!(source.text(), owner.text());
+        assert_eq!(source.identity(), first.snapshot.source.identity());
+        assert_eq!(source.path(), first.snapshot.source.path());
+        assert_eq!(polls.load(Ordering::SeqCst), 2);
+        assert!(
+            matches!(*refusal, DocumentFailure::Compiler(failure) if matches!(*failure, StageFailure::Cancelled(filament_exact::CancelCause::Requested)))
+        );
     }
 }

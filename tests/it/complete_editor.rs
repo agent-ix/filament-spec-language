@@ -2,7 +2,7 @@
 //! Public authoring requests over the same lossless parser and real compiler.
 use std::sync::Arc;
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause};
 use filament_spec_language::complete::{
     self, AuthoringDocument, DocumentAnswer, DocumentBinding, DocumentRequest, DocumentResult,
     DocumentSnapshot, FormatResponse, SourceEdit,
@@ -163,7 +163,7 @@ fn formatting_is_idempotent_and_preserves_semantic_tokens() {
 }
 
 #[test]
-#[trace("FSpec-FR-302-AC-3", "FSpec-FR-303-AC-2")]
+#[trace("FSpec-FR-303-AC-2")]
 fn incremental_and_full_reparse_publish_identical_language_outputs() {
     let text = source("function f using p(): Integer pure { 1 }");
     let mut incremental = open(&text);
@@ -215,26 +215,65 @@ fn an_incomplete_document_keeps_real_recoveries_without_a_checked_artifact() {
     let text = source("function f using p(): Integer pure {");
     let document = open(&text);
     let catalog = complete::header_profile_catalog();
-    let request = request(
+    let incomplete = request(
         &document,
         PROFILE,
         &catalog,
         StageLimits::default(),
         &Cancel::new(),
     );
-    let (_, snapshot) = current(&document, complete::analyze_document(&request));
+    let (_, snapshot) = current(&document, complete::analyze_document(&incomplete));
     assert!(!snapshot.diagnostics.is_empty());
     assert!(snapshot
         .diagnostics
         .iter()
         .all(|diagnostic| diagnostic.source == identity()));
     assert!(matches!(
-        document.receive(complete::format_document(&request)),
+        document.receive(complete::format_document(&incomplete)),
         DocumentResult::Current {
             outcome: Err(_),
             ..
         }
     ));
+    let valid = source("function f using p(): Integer pure { 1 }");
+    let mut edited = open(&valid);
+    let origin = request(
+        &edited,
+        PROFILE,
+        &catalog,
+        StageLimits::default(),
+        &Cancel::new(),
+    );
+    let start = valid.find(" 1 }").unwrap();
+    assert!(matches!(
+        edited.edit(
+            &origin,
+            &[SourceEdit {
+                range: Span {
+                    start,
+                    end: valid.len()
+                },
+                replacement: String::new()
+            }],
+            &catalog,
+            SyntaxLimits::default()
+        ),
+        DocumentResult::Current { outcome: Ok(_), .. }
+    ));
+    assert_eq!(edited.text(), text);
+    let edited_request = request(
+        &edited,
+        PROFILE,
+        &catalog,
+        StageLimits::default(),
+        &Cancel::new(),
+    );
+    let (_, incremental) = current(&edited, complete::analyze_document(&edited_request));
+    assert_eq!(
+        incremental.diagnostics, snapshot.diagnostics,
+        "recovery diagnostics retain exact ordered loci after editing"
+    );
+    assert_eq!(incremental.symbols, snapshot.symbols);
 }
 
 #[test]
@@ -279,7 +318,7 @@ fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
 }
 
 #[test]
-#[trace("FSpec-FR-303-AC-2", "FSpec-FR-302-AC-3")]
+#[trace("FSpec-FR-303-AC-2")]
 fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
     let text = source("function f using p(): Integer pure { 1 }");
     let mut owner = open(&text);
@@ -417,34 +456,187 @@ fn failure<T: std::fmt::Debug>(result: DocumentResult<T>) -> complete::DocumentF
 #[test]
 #[trace("FR-003-AC-4", "FR-003-AC-5", "FSpec-FR-303-AC-1")]
 fn formatter_checks_trailing_comment_and_newline_capacity_before_append() {
-    let original = source("function f using p():Integer pure{1}// λ");
     let catalog = complete::header_profile_catalog();
     let cancel = Cancel::new();
-    let mut full = open(&original);
-    let first = request(&full, PROFILE, &catalog, StageLimits::default(), &cancel);
-    let (_, format) = current(&full, complete::format_document(&first));
-    assert!(matches!(
-        full.apply_format(format),
-        DocumentResult::Current { outcome: Ok(_), .. }
-    ));
-    let bound = u64::try_from(full.text().len()).unwrap();
-    assert!(full.text().ends_with('\n'));
-    for (limit, succeeds) in [(bound, true), (bound - 1, false), (0, false)] {
-        let owner = open(&original);
-        let limited = request(
-            &owner,
-            PROFILE,
-            &catalog,
-            StageLimits::from_iter([(Setting::FormatOutputBytes, limit)]),
-            &cancel,
-        );
-        assert_eq!(
-            matches!(
-                owner.receive(complete::format_document(&limited)),
-                DocumentResult::Current { outcome: Ok(_), .. }
-            ),
-            succeeds
-        );
-        assert_eq!(owner.text(), original);
+    for comment in [false, true] {
+        let original = source(if comment {
+            "function f using p():Integer pure{1}// λ"
+        } else {
+            "function f using p():Integer pure{1}"
+        });
+        let mut full = open(&original);
+        let first = request(&full, PROFILE, &catalog, StageLimits::default(), &cancel);
+        let (_, format) = current(&full, complete::format_document(&first));
+        assert!(matches!(
+            full.apply_format(format),
+            DocumentResult::Current { outcome: Ok(_), .. }
+        ));
+        let bound = u64::try_from(full.text().len()).unwrap();
+        assert!(full.text().ends_with('\n'));
+        let expected = full.text().to_owned();
+        for limit in [bound, bound - 1] {
+            let mut owner = open(&original);
+            let limited = request(
+                &owner,
+                PROFILE,
+                &catalog,
+                StageLimits::from_iter([(Setting::FormatOutputBytes, limit)]),
+                &cancel,
+            );
+            match owner.receive(complete::format_document(&limited)) {
+            DocumentResult::Current { outcome: Ok(response), .. } if limit == bound => {
+                assert!(matches!(owner.apply_format(response), DocumentResult::Current { outcome: Ok(_), .. }));
+                assert_eq!(owner.text(), expected, "the exact bound applies unrestricted bytes");
+            }
+            DocumentResult::Current { outcome: Err(complete::DocumentFailure::Cst(error)), .. } if limit == bound - 1 => {
+                assert_eq!(error.code, fsl_cst::CompleteCode::ResourceExhausted);
+                assert_eq!(error.cause, fsl_cst::CompleteCause::StageLimit(fsl_foundation::diagnostic::LimitKind::InputBytes));
+                assert_eq!(error.limit(), Some(fsl_foundation::SyntaxLimit::SourceBytes { bound: usize::try_from(limit).unwrap() }));
+                let expected_span = if comment { let start = original.find("// λ").unwrap(); Span { start, end: original.len() } } else { Span { start: original.len(), end: original.len() } };
+                assert_eq!(error.byte_span(), Some(expected_span));
+                assert_eq!(error.source, identity());
+                assert_eq!(owner.text(), original);
+            }
+            other => panic!("exact/one-short formatter boundary, trailing comment {comment}, limit {limit}: {other:?}"),
+        }
+        }
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-303-AC-2")]
+fn incomplete_request_obeys_exact_and_one_short_source_byte_limits() {
+    let text = source("function f using p(): Integer pure {");
+    let owner = open(&text);
+    let catalog = complete::header_profile_catalog();
+    let cancel = Cancel::new();
+    let exact = request(
+        &owner,
+        PROFILE,
+        &catalog,
+        StageLimits::from_iter([(Setting::S1InputBytes, u64::try_from(text.len()).unwrap())]),
+        &cancel,
+    );
+    let (_, snapshot) = current(&owner, complete::analyze_document(&exact));
+    assert!(
+        !snapshot.diagnostics.is_empty(),
+        "the exact bound still admits recovering syntax"
+    );
+    let short = request(
+        &owner,
+        PROFILE,
+        &catalog,
+        StageLimits::from_iter([(
+            Setting::S1InputBytes,
+            u64::try_from(text.len() - 1).unwrap(),
+        )]),
+        &cancel,
+    );
+    match owner.receive(complete::analyze_document(&short)) {
+        DocumentResult::Current {
+            requested,
+            outcome: Err(complete::DocumentFailure::Cst(error)),
+        } => {
+            assert_eq!(requested.source, identity());
+            assert_eq!(requested.profile, PROFILE);
+            assert_eq!(error.code, fsl_cst::CompleteCode::StageLimitExceeded);
+            assert_eq!(
+                error.cause,
+                fsl_cst::CompleteCause::StageLimit(
+                    fsl_foundation::diagnostic::LimitKind::InputBytes
+                )
+            );
+            assert_eq!(
+                error.limit(),
+                Some(fsl_foundation::SyntaxLimit::SourceBytes {
+                    bound: text.len() - 1
+                })
+            );
+            assert!(error.region.is_none());
+            assert_eq!(error.source, identity());
+        }
+        other => panic!("one-short recovering input must refuse before parsing: {other:?}"),
+    }
+    assert_eq!(owner.text(), text);
+}
+
+#[test]
+#[trace("FSpec-FR-303-AC-2", "FSpec-FR-303-AC-3")]
+fn cancellation_during_recovering_parse_keeps_the_owner_cause_and_late_answer_stale() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        OnceLock,
+    };
+    let text = source("function f using p(): Integer pure {");
+    let mut owner = open(&text);
+    let catalog = complete::header_profile_catalog();
+    let polls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&polls);
+    let baseline = Cancel::observing(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let baseline_request = request(&owner, PROFILE, &catalog, StageLimits::default(), &baseline);
+    let (_, snapshot) = current(&owner, complete::analyze_document(&baseline_request));
+    assert!(!snapshot.diagnostics.is_empty());
+    let last_parse_charge = polls.load(Ordering::SeqCst);
+    assert!(
+        last_parse_charge > 2,
+        "there are parser charges after the public entry poll"
+    );
+    let slot = Arc::new(OnceLock::<Cancel>::new());
+    let held = Arc::downgrade(&slot);
+    let polls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&polls);
+    let cancel = Cancel::observing(move || {
+        if count.fetch_add(1, Ordering::SeqCst) + 1 == last_parse_charge {
+            held.upgrade()
+                .unwrap()
+                .get()
+                .unwrap()
+                .cancel(CancelCause::Deadline);
+        }
+    });
+    slot.set(cancel.clone()).unwrap();
+    let pending = request(&owner, PROFILE, &catalog, StageLimits::default(), &cancel);
+    assert_eq!(polls.load(Ordering::SeqCst), 0);
+    let binding = match owner.receive(complete::analyze_document(&pending)) {
+        DocumentResult::Current {
+            requested,
+            outcome: Err(complete::DocumentFailure::Compiler(failure)),
+        } => {
+            assert!(matches!(
+                *failure,
+                fsl_foundation::diagnostic::StageFailure::Cancelled(CancelCause::Deadline)
+            ));
+            requested
+        }
+        other => panic!("the original cancellation during recovery must win: {other:?}"),
+    };
+    assert_eq!(polls.load(Ordering::SeqCst), last_parse_charge);
+    let late = complete::analyze_document(&pending);
+    let changed = match owner.edit(
+        &pending,
+        &[SourceEdit {
+            range: Span {
+                start: text.len(),
+                end: text.len(),
+            },
+            replacement: "1 }".into(),
+        }],
+        &catalog,
+        SyntaxLimits::default(),
+    ) {
+        DocumentResult::Current {
+            outcome: Ok(binding),
+            ..
+        } => binding,
+        other => panic!("raw edits remain separate from cancelled analysis: {other:?}"),
+    };
+    match owner.receive(late) {
+        DocumentResult::Stale { requested, current } => {
+            assert_eq!(requested, binding);
+            assert_eq!(current, changed.revision);
+        }
+        other => panic!("the late cancelled answer must be stale: {other:?}"),
     }
 }

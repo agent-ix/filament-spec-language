@@ -295,14 +295,15 @@ pub fn format_document(request: &DocumentRequest) -> DocumentAnswer<FormatRespon
     }
 }
 
+#[implements("FSpec-FR-303-AC-1", "FR-003-AC-9")]
 fn format_syntax(
-    parser: &super::CompleteParser,
+    request: &DocumentRequest,
     parsed: &ParsedSource,
-    binding: DocumentBinding,
-    catalog: &ProfileCatalog,
-    limits: SyntaxLimits,
-    format_limits: fsl_cst::format::FormatLimits,
 ) -> Result<FormatResponse, DocumentFailure> {
+    let binding = request.binding.clone();
+    let catalog = &request.inputs.catalog;
+    let limits = request.inputs.limits.spine.source;
+    let format_limits = request.inputs.limits.format;
     validate_binding(parsed, &binding, catalog).map_err(DocumentFailure::Cst)?;
     if !parsed.is_admissible() {
         // The refusal retains the originating code and cause. The parser
@@ -336,17 +337,17 @@ fn format_syntax(
         format_limits.output_bytes,
     )
     .map_err(DocumentFailure::Cst)?;
-    let candidate = super::parse_with_catalog(
-        parser,
-        binding.source.clone(),
-        parsed.source().path(),
-        formatted.as_bytes(),
-        catalog,
-        limits,
-    )
-    .map_err(|failure| DocumentFailure::FormatCandidate {
-        source: candidate_source.clone(),
-        refusal: Box::new(DocumentFailure::Cst(failure)),
+    let candidate = authoring::parse(request, &candidate_source).map_err(|failure| {
+        DocumentFailure::FormatCandidate {
+            source: candidate_source.clone(),
+            refusal: Box::new(failure),
+        }
+    })?;
+    validate_binding(&candidate, &binding, catalog).map_err(|failure| {
+        DocumentFailure::FormatCandidate {
+            source: candidate_source.clone(),
+            refusal: Box::new(DocumentFailure::Cst(failure)),
+        }
     })?;
     if !candidate.is_admissible() {
         let failure = candidate
@@ -451,13 +452,11 @@ fn validate_binding(
     if selected && catalog.contains(&binding.profile) {
         return Ok(());
     }
-    Err(fsl_cst::diagnostic::error(
+    Err(fsl_cst::diagnostic::error_without_region(
         parsed.source(),
         CompleteCode::UnknownProfile,
         CompleteCause::UnsupportedSelection,
         Phase::Profile,
-        0,
-        0,
         "editor request did not select a known complete-V1 profile",
     ))
 }

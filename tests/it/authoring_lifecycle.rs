@@ -130,9 +130,6 @@ fn refusal(failure: &fsl_replay::spine::FrontEndFailure) -> &CompileRefusal {
 
 #[test]
 #[trace(
-    "FSpec-FR-302-AC-1",
-    "FSpec-FR-302-AC-2",
-    "FSpec-FR-302-AC-3",
     "FSpec-FR-303-AC-1",
     "FSpec-FR-303-AC-2",
     "FSpec-FR-303-AC-3",
@@ -266,6 +263,10 @@ fn one_host_lifecycle_drives_the_registered_authoring_boundary() {
         } => {
             assert_eq!(requested.profile, "host:unknown-profile");
             assert_eq!(error.code, fsl_cst::CompleteCode::UnknownProfile);
+            assert!(
+                error.region.is_none(),
+                "a request-only profile has no authored locus"
+            );
         }
         other => panic!("original profile refusal: {other:?}"),
     }
@@ -388,7 +389,7 @@ fn related(failure: &fsl_replay::spine::FrontEndFailure) -> Vec<Span> {
 }
 
 #[test]
-#[trace("FSpec-FR-302-AC-3", "FSpec-FR-303-AC-2")]
+#[trace("FSpec-FR-303-AC-2")]
 fn incremental_checker_records_keep_exact_non_ascii_crlf_primary_and_related_spans() {
     let text = format!("// λ\r\n{}", text("profile t=\"filament.temporal.complete/v1\";object O{n:Integer;operation step() modifies self.n;}workload W on O{weight O::step=1;}workload W on O{weight O::step=1;}"));
     let mut owner = open(&text);
@@ -429,7 +430,7 @@ fn incremental_checker_records_keep_exact_non_ascii_crlf_primary_and_related_spa
 }
 
 #[test]
-#[trace("FSpec-FR-303-AC-2", "FSpec-FR-303-AC-3")]
+#[trace("FSpec-FR-303-AC-2")]
 fn compiler_failures_retain_dependency_owner_and_unlocated_cause() {
     let catalog = complete::header_profile_catalog();
     let cancel = Cancel::new();

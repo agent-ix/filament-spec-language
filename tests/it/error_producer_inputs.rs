@@ -267,7 +267,7 @@ fn real_host_edits_reach_predecessor_and_range_causes() {
 fn real_editor_requests_reach_revision_profile_and_cancellation_producers() {
     let value = editor_source();
     let supported = catalog();
-    let document = AuthoringDocument::open(
+    let mut document = AuthoringDocument::open(
         std::sync::Arc::new(complete::CompleteParser::new()),
         value.source().clone(),
         SyntaxLimits::default(),
@@ -292,14 +292,22 @@ fn real_editor_requests_reach_revision_profile_and_cancellation_producers() {
         )
     };
     let cancel = Cancel::new();
+    let initial = request(identity(), "filament.value.complete/v1", &cancel);
+    let DocumentResult::Current {
+        requested: initial_binding,
+        outcome: Ok(_),
+    } = document.receive(complete::analyze_document(&initial))
+    else {
+        panic!("valid initial request");
+    };
     let foreign = request(
         SourceIdentity::new("other", "document"),
         "filament.value.complete/v1",
         &cancel,
     );
     let DocumentResult::Current {
+        requested: foreign_binding,
         outcome: Err(DocumentFailure::Cst(wrong)),
-        ..
     } = document.receive(complete::analyze_document(&foreign))
     else {
         panic!("foreign source must retain its CST refusal")
@@ -325,8 +333,51 @@ fn real_editor_requests_reach_revision_profile_and_cancellation_producers() {
         CompleteCause::UnsupportedSelection,
         Phase::Profile,
     );
-    cancel.cancel(CancelCause::Requested);
+    assert!(
+        wrong.region.is_none(),
+        "request-only profiles have no source selection locus"
+    );
     let cancelled = request(identity(), "filament.value.complete/v1", &cancel);
+    let before = document.text().to_owned();
+    let DocumentResult::Current {
+        requested,
+        outcome: Err(DocumentFailure::Cst(wrong)),
+    } = document.edit(
+        &foreign,
+        &[SourceEdit {
+            range: Span {
+                start: before.len(),
+                end: before.len(),
+            },
+            replacement: " ".into(),
+        }],
+        &supported,
+        SyntaxLimits::default(),
+    )
+    else {
+        panic!("a current foreign request must refuse raw mutation");
+    };
+    assert_eq!(requested, foreign_binding);
+    assert_eq!(requested.source, SourceIdentity::new("other", "document"));
+    assert_eq!(requested.profile, "filament.value.complete/v1");
+    assert_eq!(requested.revision, initial_binding.revision);
+    produced(
+        &wrong,
+        CompleteCode::InvalidSourceMap,
+        CompleteCause::Host(HostCause::RequestRevision),
+        Phase::SourceMap,
+    );
+    assert!(wrong.region.is_none());
+    assert_eq!(document.text(), before);
+    let DocumentResult::Current {
+        requested,
+        outcome: Ok(_),
+    } = document.receive(complete::analyze_document(&initial))
+    else {
+        panic!("foreign edit preserves the current revision");
+    };
+    assert_eq!(requested, initial_binding);
+    cancel.cancel(CancelCause::Requested);
     let DocumentResult::Current {
         outcome: Err(DocumentFailure::Compiler(failure)),
         ..
