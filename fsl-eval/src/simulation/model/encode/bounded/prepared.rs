@@ -2,6 +2,9 @@
 //! Immutable native projection fragments; never a memo of states or custody.
 
 use super::super::super::{ModelSimState, ModelSystem};
+
+#[cfg(test)]
+mod tests;
 use super::*;
 
 /// A native key encoder bound to one rebuilt system and explicit identity policy.
