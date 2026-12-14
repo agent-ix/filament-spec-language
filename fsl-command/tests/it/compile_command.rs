@@ -952,6 +952,8 @@ fn an_unresolved_end_type_beats_a_reversed_multiplicity_at_intake() {
 /// Apply one published `relationship_document_cases` patch operation to
 /// `document`. A path segment `@<Name>` selects the array element whose
 /// `identity` ends in `/<Name>`; `-` appends, creating the array when absent.
+/// Unlike RFC 6902, `replace` on an absent member adds it: the published
+/// unknown-member cases replace an `extra` member the document lacks.
 fn apply_published_patch(document: &mut Value, operation: &Value) {
     let op = operation["op"].as_str().unwrap();
     let path = operation["path"].as_str().unwrap();
@@ -997,16 +999,29 @@ fn apply_published_patch(document: &mut Value, operation: &Value) {
     }
 }
 
-/// FSpec FR-154-AC-10 (TC-280): the published `adverse.json`
-/// `relationship_document_cases` that state an order between two refusals of
-/// one relationship declaration, and the single refusals they combine, read
-/// through the public intake route over the published `acme/orders` document,
-/// each refuse with its published code and cause: malformed declaration
-/// before unresolved end type, unresolved end type before reversed
-/// multiplicity, and duplicate identity before reversed multiplicity.
-#[test]
-#[trace("TC-145", "FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-154-AC-10")]
-fn published_relationship_refusal_order_cases_refuse_as_published() {
+/// The member path a published case names, when the refusal carries one.
+fn published_refusal_member(cause: &fsl_model_intake::ModelRefusalCause) -> Option<String> {
+    use fsl_model_intake::ModelRefusalCause;
+    match cause {
+        ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+        | ModelRefusalCause::IntakeMissingDeclaration { member, .. }
+        | ModelRefusalCause::UnpreservedModelMeaning { member, .. }
+        | ModelRefusalCause::ConflictingBinding {
+            member: Some(member),
+            ..
+        } => Some(member.to_string()),
+        _ => None,
+    }
+}
+
+/// Read every published `adverse.json` case of `group` through the public
+/// intake route over the published `acme/orders` document. An admitted case
+/// (`outcome` `admitted`) is admitted by `package_input` and
+/// `parse_document_with_causes`; every other case refuses with its published
+/// code, cause and, when it names one, `expected_member`, both as the intake
+/// summary and as the first entry of the retained refusal list. Returns one
+/// line per disagreement and the number of cases read.
+fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
     let published = |path: &str| -> Value {
         serde_json::from_slice(
             filament_specification::published_file(path)
@@ -1016,39 +1031,91 @@ fn published_relationship_refusal_order_cases_refuse_as_published() {
     };
     let base = published("proposals/checked-package-v2/domain-package-acme-orders.json");
     let adverse = published("proposals/checked-package-v2/fixtures/adverse.json");
-    let cases = adverse["relationship_document_cases"].as_array().unwrap();
-    fsl_model_intake::package_input([base.to_string().as_bytes()])
-        .expect("the published acme/orders document is admitted");
-    let ordered = [
-        "relationship-target-role-empty",
-        "relationship-target-end-type-unresolved",
-        "relationship-end-multiplicity-reversed",
-        "relationship-identity-repeated-under-two-owners",
-        "relationship-malformed-role-beats-unresolved-end-type",
-        "relationship-unresolved-end-type-beats-reversed-multiplicity",
-        "relationship-duplicate-identity-beats-reversed-multiplicity",
-    ];
+    let cases = adverse[group].as_array().unwrap();
     let mut mismatches = Vec::new();
-    for id in ordered {
-        let case = cases
-            .iter()
-            .find(|case| case["id"] == id)
-            .unwrap_or_else(|| panic!("{id} is a published relationship case"));
+    for case in cases {
+        let id = case["id"].as_str().unwrap();
         let mut document = base.clone();
         for operation in case["patch"].as_array().unwrap() {
             apply_published_patch(&mut document, operation);
         }
-        let refusal =
-            fsl_model_intake::package_input([document.to_string().as_bytes()]).expect_err(id);
-        let actual = (refusal.code.as_str(), refusal.cause.as_str());
+        let bytes = document.to_string();
+        let summary = fsl_model_intake::package_input([bytes.as_bytes()]);
+        let causes = fsl_model_intake::parse_document_with_causes(
+            bytes.as_bytes(),
+            fsl_model_intake::IntakeLimits::default(),
+        );
+        if case["outcome"] == "admitted" {
+            if let Err(refusal) = &summary {
+                mismatches.push(format!("{id}: expected admission, got {refusal:?}"));
+            }
+            if let Err(causes) = &causes {
+                let first = causes.iter().next();
+                mismatches.push(format!("{id}: expected admission, list head {first:?}"));
+            }
+            continue;
+        }
         let expected = (
             case["expected_code"].as_str().unwrap(),
             case["expected_cause"].as_str().unwrap(),
+            case["expected_member"].as_str(),
         );
-        if actual != expected {
-            mismatches.push(format!("{id}: expected {expected:?}, got {refusal:?}"));
+        let observed = |code: fsl_foundation::Code, cause: &fsl_model_intake::ModelRefusalCause| {
+            let member = published_refusal_member(cause);
+            (code.as_str(), cause.as_str(), member)
+        };
+        let matches = |(code, cause, member): &(&str, &str, Option<String>)| {
+            (*code, *cause) == (expected.0, expected.1)
+                && expected.2.is_none_or(|expected| member.as_deref() == Some(expected))
+        };
+        match &summary {
+            Ok(_) => mismatches.push(format!("{id}: expected {expected:?}, summary admitted")),
+            Err(refusal) => {
+                let actual = observed(refusal.code, &refusal.cause);
+                if !matches(&actual) {
+                    mismatches.push(format!("{id}: expected {expected:?}, summary {refusal:?}"));
+                }
+            }
+        }
+        match causes.as_ref().map_err(|causes| causes.iter().next()) {
+            Err(Some(first)) => {
+                let actual = observed(first.code, &first.cause);
+                if !matches(&actual) {
+                    mismatches.push(format!("{id}: expected {expected:?}, list head {first:?}"));
+                }
+            }
+            _ => mismatches.push(format!("{id}: expected {expected:?}, no refusal list")),
         }
     }
+    (mismatches, cases.len())
+}
+
+/// FSpec FR-154-AC-10 (TC-280): every published `adverse.json`
+/// `relationship_document_cases` entry, read through the public intake route
+/// over the published `acme/orders` document, is admitted or refuses with its
+/// published code and cause, at the summary and first in the refusal list.
+/// The ordered entries hold the stated precedence: malformed declaration
+/// before unresolved end type, unresolved end type before reversed
+/// multiplicity, duplicate identity before reversed multiplicity, and two
+/// missing identities as malformed declarations, not conflicting ones.
+#[test]
+#[trace("TC-145", "FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-154-AC-10")]
+fn published_relationship_refusal_order_cases_refuse_as_published() {
+    let (mismatches, read) = published_case_mismatches("relationship_document_cases");
+    assert!(read >= 30, "{read} relationship cases are published");
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+/// FSpec FR-154-AC-14 (TC-280): every published `adverse.json`
+/// `parameter_name_cases` entry is admitted or refuses with its published
+/// code, cause and member, at the summary and first in the refusal list. A
+/// repeated parameter identity is checked first and suppresses the name check
+/// of both colliding parameters (`parameter-name-repeated-after-malformed-name`).
+#[test]
+#[trace("TC-145", "FR-056-AC-19", "FSpec-FR-154-AC-14")]
+fn published_parameter_name_cases_refuse_as_published() {
+    let (mismatches, read) = published_case_mismatches("parameter_name_cases");
+    assert_eq!(read, 13, "the published parameter-name cases");
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 

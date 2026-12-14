@@ -650,6 +650,58 @@ fn model_intake_boundary_orders_relationship_refusals_by_fr_154_kind() {
     );
 }
 
+/// FR-056-AC-73's duplicate-identity shape and FSpec FR-154-AC-14: an
+/// operation whose second parameter repeats both the first one's identity
+/// and its name refuses once, `invalid_model_binding`/`conflicting-binding`,
+/// at intake (the summary) and first in the retained refusal list. A field
+/// that repeats an earlier field's identity, where the earlier field's name
+/// is malformed, also refuses `conflicting-binding`: a repeated identity is
+/// checked first and suppresses the name check of both colliding members.
+#[trace("FR-056-AC-73", "FR-056-AC-19", "FSpec-FR-154-AC-14")]
+#[test]
+fn model_intake_boundary_reports_a_repeated_member_identity_before_its_name() {
+    let document = boundary_document();
+    let origin = document["types"][0]["origin"].clone();
+    let parameter = json!({
+        "identity": "ix://acme/orders/Widget/op0/first", "name": "same",
+        "typeRef": "ix://filament/native/Integer", "presence": "required",
+        "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": origin
+    });
+    let mut repeated_parameter = document.clone();
+    repeated_parameter["types"][0]["operations"] = json!([{
+        "identity": "ix://acme/orders/Widget/op0", "name": "op0",
+        "params": [parameter.clone(), parameter],
+        "returns": {"typeRef": "ix://filament/native/Integer", "nullable": false,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}},
+        "pre": [], "post": [], "origin": origin,
+        "frame": {"modifies": [], "creates": [], "deletes": []}
+    }]);
+    let refusal = summary_and_first_cause(&repeated_parameter);
+    assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
+    assert!(
+        matches!(&refusal.cause, ModelRefusalCause::ConflictingBinding { key, .. }
+            if key.node == "ix://acme/orders/Widget/op0/first"),
+        "{refusal:?}"
+    );
+
+    let mut repeated_field = document;
+    let field = repeated_field["types"][0]["fields"][0].clone();
+    repeated_field["types"][0]["fields"][0]["name"] = json!("");
+    repeated_field["types"][0]["fields"]
+        .as_array_mut()
+        .expect("fields")
+        .push(field.clone());
+    let refusal = summary_and_first_cause(&repeated_field);
+    assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
+    assert!(
+        matches!(&refusal.cause, ModelRefusalCause::ConflictingBinding { key, .. }
+            if key.node == field["identity"].as_str().expect("identity")),
+        "{refusal:?}"
+    );
+}
+
 #[trace("FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-208-AC-12")]
 #[test]
 fn model_intake_boundary_keeps_dangling_clause_reader_locus() {
