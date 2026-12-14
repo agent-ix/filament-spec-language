@@ -1487,14 +1487,16 @@ fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
         ),
     ] {
         let workspace = Workspace::new(&format!("hybrid-plan-scope-{name}"));
+        let horizon = if name == "state-dependent" { 1 } else { 10 };
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.temporal.infinite-trace/v1\";\n\
              hybrid Tank using p {{\n\
-               initial {{ mode Fill when {{ {initial} }}; }}\n\
-               mode Fill invariant {{ h <= 10 }} flow {{ h' = {rate}; }}\n\
-                 transition to Drain when {{ {guard} }} reset {{ h = h }};\n\
-               mode Drain invariant {{ h >= 0 }} flow {{ h' = 0; }}\n\
+               initial {{ mode Fill when {{ {initial} and t = 0 }}; }}\n\
+               mode Fill invariant {{ h <= 10 and t <= {horizon} }}\n\
+                 flow {{ h' = {rate}; t' = 1; }}\n\
+                 transition to Drain when {{ {guard} }} reset {{ h = h and t = t }};\n\
+               mode Drain invariant {{ h >= 0 }} flow {{ h' = 0; t' = 0; }}\n\
              }}\n\
              type Lengths = Int[1, 1];\n\
              synthesis Reach using p grammar Tank domain Lengths\n\
