@@ -116,6 +116,7 @@ pub(super) fn applications<'s, 'a>(
         }
         .into());
     }
+    refuse_unenumerable(subject)?;
     let mut applications = Vec::new();
     for (receiver, object) in subject.objects.iter().enumerate() {
         for operation in &object.operations {
@@ -129,6 +130,30 @@ pub(super) fn applications<'s, 'a>(
         }
     }
     Ok(applications)
+}
+
+/// Refuse `parameter-domain` for the first parameter whose domain is not
+/// enumerated, so no operation is dropped from the step relation.
+///
+/// # Errors
+///
+/// [`Refusal::ParameterDomain`] naming the operation and the parameter.
+#[implements("FR-315-AC-63")]
+fn refuse_unenumerable(subject: &SymbolicSubject<'_>) -> Result<(), SmtEncodingRefusal> {
+    for object in &subject.objects {
+        for operation in &object.operations {
+            for ((name, _), domain) in operation.parameters.iter().zip(&operation.domains) {
+                if !matches!(domain, ParameterValues::Values(_)) {
+                    return Err(Refusal::ParameterDomain {
+                        operation: operation.name.clone(),
+                        parameter: name.clone(),
+                    }
+                    .into());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Every argument vector of `operation`, the first parameter most
