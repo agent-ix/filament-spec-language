@@ -953,7 +953,7 @@ also_called_by = ["fsl-replay"]
 [[item]]
 item = "fsl_replay_base::result::expression_location_json"
 widened = "fsl-replay-outcome"
-also_called_by = ["fsl-replay"]
+also_called_by = ["fsl-replay", "fsl-replay-spine"]
 
 [[item]]
 item = "fsl_replay_base::result::hybrid_counterexample"

@@ -166,7 +166,7 @@ productions! {
     DeliveryInterval,
     #[doc = "`( [ | ( ) <quantity-literal> , <quantity-literal> ( ] | ) )`: a temporal operator's timed interval, each end closed or open (FR-393)."]
     TimedInterval,
-    #[doc = "`time <identifier> (dense | tick <qualified-name> period <quantity-literal>) unit <qualified-name> ;`: a model's time source (FR-393)."]
+    #[doc = "`time <identifier> [:: <member-name>] (dense | tick <qualified-name> period <quantity-literal>) unit <qualified-name> ;`: a model's time source (FR-393)."]
     TimeDeclaration,
     #[doc = "`time invariant <identifier> when <block> { <clock-bound | quantified-clock-bound> (and ...)* }`: a time invariant (FR-393)."]
     TimeInvariant,

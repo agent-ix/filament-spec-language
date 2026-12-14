@@ -4124,8 +4124,8 @@ pub struct FiniteWindowReport {
     /// run's correction refuses `admitted-not-late` (FR-526).
     pub unmatched_admissions: Vec<String>,
     /// FR-526: the run's place in a correction chain, once the run settles
-    /// its relation.
-    pub correction: Option<super::correction::CorrectionRecord>,
+    /// its relation, shared by native and lifecycle output projections.
+    pub correction: Option<std::sync::Arc<super::correction::CorrectionRecord>>,
     /// FR-975: the obligation instance the result is of, the key of its
     /// evidence ledger entry.
     pub key: fsl_replay_spine::spine::evidence_ledger::EvidenceKey,
@@ -4160,8 +4160,8 @@ pub struct SharedFiniteWindowReport {
     pub admitted_late: Vec<AdmittedLate>,
     /// Admission names that match no late observation.
     pub unmatched_admissions: Vec<String>,
-    /// This report's correction-chain record, when settled.
-    pub correction: Option<super::correction::CorrectionRecord>,
+    /// This report's settled correction-chain owner, shared by output projections.
+    pub correction: Option<std::sync::Arc<super::correction::CorrectionRecord>>,
     /// The obligation instance whose evidence this report retains.
     pub key: fsl_replay_spine::spine::evidence_ledger::EvidenceKey,
 }
@@ -4231,13 +4231,15 @@ impl FiniteWindowReportView {
     /// The retained correction-chain record.
     pub fn correction(&self) -> Option<&super::correction::CorrectionRecord> {
         match self {
-            Self::Owned(report) => report.correction.as_ref(),
-            Self::Shared(report) => report.correction.as_ref(),
+            Self::Owned(report) => report.correction.as_deref(),
+            Self::Shared(report) => report.correction.as_deref(),
         }
     }
 
     /// The correction-chain slot owned by this report's attribution.
-    pub fn correction_mut(&mut self) -> &mut Option<super::correction::CorrectionRecord> {
+    pub fn correction_mut(
+        &mut self,
+    ) -> &mut Option<std::sync::Arc<super::correction::CorrectionRecord>> {
         match self {
             Self::Owned(report) => &mut report.correction,
             Self::Shared(report) => &mut report.correction,

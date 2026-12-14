@@ -531,28 +531,17 @@ pub fn extract_filament_fences(
 }
 
 /// Locate every native fence using Quire and verify its source correspondence.
+///
+/// The original's byte and line limits fail first with their typed
+/// [`Cause::Preflight`] (FR-030), as [`extract`]'s do; a located fence that
+/// does not correspond fails with [`Cause::Join`].
 #[ix_trace_rs::string_edge]
+#[implements("FR-662-AC-4")]
 pub fn extract_native_fences(
     original: &Source,
     limits: SourceReadLimits,
-) -> Result<Vec<NativeFence>, Box<Diagnostic>> {
-    if original.text().len() > limits.source_bytes {
-        return Err(failure(
-            original,
-            Code::ResourceExhausted,
-            "original document exceeds the extraction source-byte limit",
-        ));
-    }
-    if original
-        .position(original.text().len())
-        .is_none_or(|position| position.line > limits.lines)
-    {
-        return Err(failure(
-            original,
-            Code::ResourceExhausted,
-            "original document exceeds the extraction line limit",
-        ));
-    }
+) -> Result<Vec<NativeFence>, Cause> {
+    preflight::original_limits(original, limits)?;
     let lines = quire_rs::semantic::scan::lines(original.text());
     let fences = quire_rs::semantic::scan::fences_in(&lines, 1, lines.len().saturating_add(1));
     let mut headings = Vec::new();

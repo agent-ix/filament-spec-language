@@ -54,6 +54,9 @@ pub enum BareTimedModelFailure {
     /// The original availability-index codec or preparation failure.
     #[error(transparent)]
     SourceInput(crate::source_model_read::SourceModelInputReadError),
+    /// A scoped guard family needs selected-slot union evaluation.
+    #[error("timed guard families at {0:?} are not directly readable")]
+    GuardFamilies(CheckedNodeId),
     /// The original native preparation allowance or cancellation stopped the read.
     #[error(transparent)]
     Stopped(crate::input_preparation::InputPreparationStop),
@@ -265,6 +268,8 @@ impl BarePackage<'_> {
     /// identifies an unread node; no partial tables are returned.
     #[implements("FR-940-AC-39")]
     #[implements("FR-940-AC-29")]
+    #[implements("FR-940-AC-80")]
+    #[implements("FR-940-AC-67")]
     pub fn direct_dense_tables(
         &self,
         state: &StateModel,
@@ -305,6 +310,40 @@ impl BarePackage<'_> {
             return Ok((Vec::new(), Vec::new()));
         };
         let failure = || BareTimedModelFailure::Unread(first.clone());
+        for root in roots {
+            preparation
+                .work(1)
+                .map_err(BareTimedModelFailure::Stopped)?;
+            for guard in &root.guards {
+                preparation
+                    .work(1)
+                    .map_err(BareTimedModelFailure::Stopped)?;
+                for part in &guard.parts {
+                    preparation
+                        .work(1)
+                        .map_err(BareTimedModelFailure::Stopped)?;
+                    if !part.families.is_empty() {
+                        preparation
+                            .storage(1, std::mem::size_of::<CheckedNodeId>() as u128)
+                            .map_err(BareTimedModelFailure::Stopped)?;
+                        for _ in &guard.metadata.node_id.path {
+                            preparation
+                                .work(1)
+                                .map_err(BareTimedModelFailure::Stopped)?;
+                            preparation
+                                .storage(
+                                    1,
+                                    std::mem::size_of::<filament_contract_model::CheckedNodePathSegment>() as u128,
+                                )
+                                .map_err(BareTimedModelFailure::Stopped)?;
+                        }
+                        return Err(BareTimedModelFailure::GuardFamilies(
+                            guard.metadata.node_id.clone(),
+                        ));
+                    }
+                }
+            }
+        }
         let declarations = self
             .clock_declarations()
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;

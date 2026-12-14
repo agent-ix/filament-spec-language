@@ -16,30 +16,6 @@ impl From<SourceModelInputReadError> for PendingPackageForm {
     }
 }
 
-#[implements("FR-940-AC-67", "FR-940-AC-77")]
-pub(super) fn dense_failure(
-    original: fsl_package_read::BareTimedModelFailure,
-) -> PendingPackageForm {
-    use fsl_package_read::BareTimedModelFailure;
-    match original {
-        BareTimedModelFailure::SourceInput(original) => original.into(),
-        BareTimedModelFailure::Stopped(original) => {
-            PendingPackageForm::Preparation(original.into())
-        }
-        BareTimedModelFailure::Selection(original) => PendingPackageForm::World(*original),
-        BareTimedModelFailure::Operation(original) => PendingPackageForm::Probabilistic(original),
-        BareTimedModelFailure::Unread(node) => PendingPackageForm::Form {
-            form: UnreadModelForm::TimedModel,
-            node,
-        },
-        BareTimedModelFailure::MultiplePreconditions { node, count } => {
-            PendingPackageForm::MultipleTimedPreconditions { node, count }
-        }
-        BareTimedModelFailure::MultiplePostconditions { node, count } => {
-            PendingPackageForm::MultipleTimedPostconditions { node, count }
-        }
-    }
-}
 
 #[cfg(test)]
 mod task_lookup_tests;

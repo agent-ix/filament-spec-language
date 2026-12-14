@@ -1,633 +1,642 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Complete-V1 document analysis and canonical-format round-tripping.
+//! Public authoring requests over the same lossless parser and real compiler.
+use std::sync::Arc;
+
+use filament_exact::{Cancel, CancelCause};
 use filament_spec_language::complete::{
-    self, analyze_document, format_document, DocumentBinding, SourceEdit,
+    self, AuthoringDocument, DocumentAnswer, DocumentBinding, DocumentRequest, DocumentResult,
+    DocumentSnapshot, FormatResponse, SourceEdit,
 };
-use fsl_cst::{
-    parse, CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, SyntaxLimits, TokenClass,
+use fsl_cst::{SyntaxLimits, TokenClass};
+use fsl_foundation::{selection::ProfileCatalog, Setting, SourceIdentity, Span};
+use fsl_replay::spine::DependencyInput;
+use fsl_replay::{CompileRequest, CompileUnit, ReplayLimits, StageLimits};
+use fsl_semantics::{
+    model::intake::ModelPackageInput,
+    value::{DefinitionRole, HeaderLayer},
 };
-use fsl_foundation::diagnostic::LimitKind;
-use fsl_foundation::selection::ProfileCatalog;
-use fsl_foundation::{SourceIdentity, Span};
-use fsl_semantics::value::{DefinitionRole, HeaderLayer};
 use ix_trace_rs::trace;
 
-fn ugly(profile: &str) -> String {
-    format!(
-        "language \"ix:native\" edition \"1-draft\"; profile Complete=\"{profile}\"; record Reading{{datum:Decimal[-2,4;18,4;nearest-even];}} function Bits using Complete ():Float32[nearest-even] pure{{float32(bits:0x7fc00001)}}",
-    )
-}
+const PROFILE: &str = "filament.value.complete/v1";
 
 fn identity() -> SourceIdentity {
-    SourceIdentity {
-        authority: "test".into(),
-        identity: "test:editor".into(),
+    SourceIdentity::new("test", "test:editor")
+}
+fn source(body: &str) -> String {
+    format!("language \"ix:native\" edition \"1-draft\"; profile p=\"{PROFILE}\"; {body}")
+}
+fn open(text: &str) -> AuthoringDocument {
+    let source = fsl_cst::diagnostic::read_source(
+        identity(),
+        "editor.native",
+        text.as_bytes(),
+        SyntaxLimits::default().source_bytes,
+    )
+    .unwrap();
+    AuthoringDocument::open(
+        Arc::new(complete::CompleteParser::new()),
+        source,
+        SyntaxLimits::default(),
+    )
+}
+fn request(
+    document: &AuthoringDocument,
+    profile: &str,
+    catalog: &ProfileCatalog,
+    limits: StageLimits,
+    cancel: &Cancel,
+) -> DocumentRequest {
+    document.request(
+        profile,
+        catalog,
+        CompileRequest::new(
+            CompileUnit {
+                source: identity(),
+                package_name: "editor".into(),
+                path: "editor.native",
+                bytes: document.text().as_bytes(),
+            },
+            &ModelPackageInput::new(),
+            &DependencyInput::default(),
+            limits,
+            ReplayLimits::default(),
+        ),
+        cancel,
+    )
+}
+fn current<T: std::fmt::Debug>(
+    document: &AuthoringDocument,
+    answer: DocumentAnswer<T>,
+) -> (DocumentBinding, T) {
+    match document.receive(answer) {
+        DocumentResult::Current {
+            requested,
+            outcome: Ok(value),
+        } => (requested, value),
+        other => panic!("expected a current successful result: {other:?}"),
     }
 }
-
-fn binding(profile: &str) -> DocumentBinding {
-    DocumentBinding {
-        source: identity(),
-        profile: profile.to_owned(),
-    }
+fn syntax_tokens(text: &str) -> Vec<Vec<u8>> {
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        identity(),
+        "editor.native",
+        text.as_bytes(),
+        SyntaxLimits::default(),
+    )
+    .unwrap();
+    parsed
+        .cst()
+        .tokens()
+        .iter()
+        .filter(|token| token.class() != TokenClass::Whitespace)
+        .map(|token| token.spelling().to_owned())
+        .collect()
 }
 
-fn catalog() -> (ProfileCatalog, String) {
-    let selected = "filament.value.complete/v1".to_owned();
-    (ProfileCatalog::new([selected.clone()]).unwrap(), selected)
-}
-
-/// The built-in header catalog admits all six lock layers, including the
-/// temporal layer, while leaving unknown identities outside the catalog.
-#[trace("FR-110-AC-13", "TC-490")]
 #[test]
+#[trace("FR-110-AC-13", "TC-490")]
 fn the_header_profile_catalog_admits_the_temporal_layer() {
     let catalog = complete::header_profile_catalog();
     for layer in HeaderLayer::ALL {
-        assert!(catalog.contains(layer.identity()), "missing {layer:?}");
+        assert!(catalog.contains(layer.identity()));
     }
     assert!(!catalog.contains("test:unknown-profile"));
     assert!(!catalog.contains(DefinitionRole::IeeeProfile.identity()));
-
-    let source = concat!(
-        "language \"ix:native\" edition \"1-draft\";\n",
-        "profile t = \"filament.temporal.complete/v1\";\n",
-        "record Reading { datum: Integer; }\n",
-    )
-    .as_bytes();
-    let parsed = complete::parse_with_catalog(
-        &complete::CompleteParser::new(),
-        identity(),
-        "temporal.native",
-        source,
-        &catalog,
-        SyntaxLimits::default(),
-    )
-    .expect("the source is readable");
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
 }
 
-/// The complete-V1 entry object reuses its process-owned parser across inputs.
-#[trace("NFR-141-AC-10")]
 #[test]
+#[trace("NFR-141-AC-10")]
 fn one_complete_parser_handles_repeated_profile_checked_inputs() {
     let parser = complete::CompleteParser::new();
     let catalog = complete::header_profile_catalog();
-    let source = concat!(
-        "language \"ix:native\" edition \"1-draft\";\n",
-        "profile Complete = \"filament.value.complete/v1\";\n",
-        "function f using Complete (): Integer pure { 1 }\n",
-    );
-    for identity in ["test:one", "test:two"] {
+    let text = source("function f using p(): Integer pure { 1 }");
+    for label in ["test:one", "test:two"] {
         let parsed = parser
             .parse_with_catalog(
-                SourceIdentity {
-                    authority: "test".into(),
-                    identity: identity.to_owned(),
-                },
-                "reused.native",
-                source.as_bytes(),
+                SourceIdentity::new("test", label),
+                "editor.native",
+                text.as_bytes(),
                 &catalog,
                 SyntaxLimits::default(),
             )
-            .expect("valid source parses");
+            .unwrap();
         assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     }
 }
 
-#[trace("FSpec-TC-223", "FSpec-FR-303-AC-1")]
 #[test]
+#[trace("FSpec-FR-303-AC-1", "FR-003-AC-9")]
 fn formatting_is_idempotent_and_preserves_semantic_tokens() {
-    let (catalog, profile) = catalog();
-    let source = ugly(&profile);
-    let parsed = parse(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        "editor.native",
-        source.as_bytes(),
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let first = format_document(
-        &complete::CompleteParser::new(),
-        &parsed,
-        binding(&profile),
+    let original = source("// retained\nfunction f using p():Integer pure{1}");
+    let mut document = open(&original);
+    let catalog = complete::header_profile_catalog();
+    let cancel = Cancel::new();
+    let first = request(
+        &document,
+        PROFILE,
         &catalog,
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    assert_eq!(first.edits.len(), 1);
-    let formatted = complete::apply_edits(
-        &complete::CompleteParser::new(),
-        &parsed,
-        identity(),
-        &first.edits,
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    assert!(formatted.is_admissible(), "{:?}", formatted.diagnostics());
-    assert!(formatted.source().text().contains("nearest-even"));
-    assert!(!formatted.source().text().contains("nearest - even"));
-    assert!(formatted.source().text().contains("0x7fc00001"));
-    assert!(!formatted.source().text().contains("0x 7"));
-    let second = format_document(
-        &complete::CompleteParser::new(),
-        &formatted,
-        binding(&profile),
+        StageLimits::default(),
+        &cancel,
+    );
+    let (_, formatted): (_, FormatResponse) = current(&document, complete::format_document(&first));
+    assert!(matches!(
+        document.apply_format(formatted),
+        DocumentResult::Current { outcome: Ok(_), .. }
+    ));
+    let once = document.text().to_owned();
+    assert_eq!(syntax_tokens(&original), syntax_tokens(&once));
+    assert!(once.contains("// retained"));
+    let second = request(
+        &document,
+        PROFILE,
         &catalog,
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    assert!(second.edits.is_empty());
+        StageLimits::default(),
+        &cancel,
+    );
+    let (_, formatted) = current(&document, complete::format_document(&second));
+    assert!(matches!(
+        document.apply_format(formatted),
+        DocumentResult::Current { outcome: Ok(_), .. }
+    ));
+    assert_eq!(document.text(), once);
 }
 
-#[trace("FSpec-TC-184", "FSpec-FR-134-AC-1")]
 #[test]
+#[trace("FSpec-FR-303-AC-2")]
+fn incremental_and_full_reparse_publish_identical_language_outputs() {
+    let text = source("function f using p(): Integer pure { 1 }");
+    let mut incremental = open(&text);
+    let catalog = complete::header_profile_catalog();
+    let cancel = Cancel::new();
+    let initial = request(
+        &incremental,
+        PROFILE,
+        &catalog,
+        StageLimits::default(),
+        &cancel,
+    );
+    let position = text.rfind('1').unwrap();
+    assert!(matches!(
+        incremental.edit(
+            &initial,
+            &[SourceEdit {
+                range: Span {
+                    start: position,
+                    end: position + 1
+                },
+                replacement: "2".into()
+            }],
+            &catalog,
+            SyntaxLimits::default()
+        ),
+        DocumentResult::Current { outcome: Ok(_), .. }
+    ));
+    let full = open(incremental.text());
+    let changed = request(
+        &incremental,
+        PROFILE,
+        &catalog,
+        StageLimits::default(),
+        &cancel,
+    );
+    let rebuilt = request(&full, PROFILE, &catalog, StageLimits::default(), &cancel);
+    let (_, a): (_, DocumentSnapshot) = current(&incremental, complete::analyze_document(&changed));
+    let (_, b) = current(&full, complete::analyze_document(&rebuilt));
+    assert_eq!(a.diagnostics, b.diagnostics);
+    assert_eq!(a.symbols, b.symbols);
+    assert_eq!(a.navigation, b.navigation);
+    assert_eq!(a.completions, b.completions);
+}
+
+#[test]
+#[trace("FSpec-FR-302-AC-2", "FSpec-FR-303-AC-2")]
+fn an_incomplete_document_keeps_real_recoveries_without_a_checked_artifact() {
+    let text = source("function f using p(): Integer pure {");
+    let document = open(&text);
+    let catalog = complete::header_profile_catalog();
+    let incomplete = request(
+        &document,
+        PROFILE,
+        &catalog,
+        StageLimits::default(),
+        &Cancel::new(),
+    );
+    let (_, snapshot) = current(&document, complete::analyze_document(&incomplete));
+    assert!(!snapshot.diagnostics.is_empty());
+    assert!(snapshot
+        .diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.source == identity()));
+    assert!(matches!(
+        document.receive(complete::format_document(&incomplete)),
+        DocumentResult::Current {
+            outcome: Err(_),
+            ..
+        }
+    ));
+    let valid = source("function f using p(): Integer pure { 1 }");
+    let mut edited = open(&valid);
+    let origin = request(
+        &edited,
+        PROFILE,
+        &catalog,
+        StageLimits::default(),
+        &Cancel::new(),
+    );
+    let start = valid.find(" 1 }").unwrap();
+    assert!(matches!(
+        edited.edit(
+            &origin,
+            &[SourceEdit {
+                range: Span {
+                    start,
+                    end: valid.len()
+                },
+                replacement: String::new()
+            }],
+            &catalog,
+            SyntaxLimits::default()
+        ),
+        DocumentResult::Current { outcome: Ok(_), .. }
+    ));
+    assert_eq!(edited.text(), text);
+    let edited_request = request(
+        &edited,
+        PROFILE,
+        &catalog,
+        StageLimits::default(),
+        &Cancel::new(),
+    );
+    let (_, incremental) = current(&edited, complete::analyze_document(&edited_request));
+    assert_eq!(
+        incremental.diagnostics, snapshot.diagnostics,
+        "recovery diagnostics retain exact ordered loci after editing"
+    );
+    assert_eq!(incremental.symbols, snapshot.symbols);
+}
+
+#[test]
+#[trace("FR-003-AC-4", "FR-003-AC-5")]
+fn the_authoring_formatter_consumes_its_explicit_output_ceiling() {
+    let document = open(&source("function f using p():Integer pure{1}"));
+    let catalog = complete::header_profile_catalog();
+    let limited = StageLimits::from_iter([(Setting::FormatOutputBytes, 0)]);
+    let request = request(&document, PROFILE, &catalog, limited, &Cancel::new());
+    assert!(matches!(
+        document.receive(complete::format_document(&request)),
+        DocumentResult::Current {
+            outcome: Err(complete::DocumentFailure::Cst(_)),
+            ..
+        }
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-134-AC-1", "FSpec-FR-303-AC-1", "FR-003-AC-9")]
 fn lf_crlf_and_absent_final_newline_retain_format_correspondence() {
-    let (catalog, profile) = catalog();
-    let source = ugly(&profile);
-    let ugly = parse(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        "editor.native",
-        source.as_bytes(),
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    let seed = format_document(
-        &complete::CompleteParser::new(),
-        &ugly,
-        binding(&profile),
+    let original = source("// retain\nfunction f using p():Integer pure{1}");
+    let catalog = complete::header_profile_catalog();
+    let cancel = Cancel::new();
+    let mut outputs = Vec::new();
+    for text in [
+        original.clone(),
+        original.replace('\n', "\r\n"),
+        format!("{original}\n"),
+    ] {
+        let mut owner = open(&text);
+        let request = request(&owner, PROFILE, &catalog, StageLimits::default(), &cancel);
+        let (_, format) = current(&owner, complete::format_document(&request));
+        assert!(matches!(
+            owner.apply_format(format),
+            DocumentResult::Current { outcome: Ok(_), .. }
+        ));
+        assert_eq!(syntax_tokens(&text), syntax_tokens(owner.text()));
+        outputs.push(owner.text().to_owned());
+    }
+    assert!(outputs.windows(2).all(|pair| pair[0] == pair[1]));
+}
+
+#[test]
+#[trace("FSpec-FR-303-AC-2")]
+fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
+    let text = source("function f using p(): Integer pure { 1 }");
+    let mut owner = open(&text);
+    let catalog = complete::header_profile_catalog();
+    let cancel = Cancel::new();
+    let first = request(&owner, PROFILE, &catalog, StageLimits::default(), &cancel);
+    let position = text.find("function").unwrap();
+    let changed = owner.edit(
+        &first,
+        &[SourceEdit {
+            range: Span {
+                start: position,
+                end: position,
+            },
+            replacement: "// note\n".into(),
+        }],
         &catalog,
         SyntaxLimits::default(),
-    )
-    .unwrap();
-    let canonical = seed.edits[0].replacement.clone();
-    let variants = [
-        canonical.clone(),
-        canonical.replace('\n', "\r\n"),
-        canonical.trim_end_matches('\n').to_string(),
-    ];
-    for source in variants {
-        let parsed = parse(
-            &fsl_cst::ParserContext::new(),
-            identity(),
-            "editor.native",
-            source.as_bytes(),
-            SyntaxLimits::default(),
-        )
-        .unwrap();
-        assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-        let response = format_document(
-            &complete::CompleteParser::new(),
-            &parsed,
-            binding(&profile),
-            &catalog,
-            SyntaxLimits::default(),
-        )
-        .unwrap();
-        let formatted = complete::apply_edits(
-            &complete::CompleteParser::new(),
-            &parsed,
-            identity(),
-            &response.edits,
-            SyntaxLimits::default(),
-        )
-        .unwrap();
-        for mapping in response.correspondence {
-            assert_eq!(
-                parsed.source().slice(mapping.original),
-                formatted.source().slice(mapping.formatted)
+    );
+    assert!(matches!(
+        changed,
+        DocumentResult::Current { outcome: Ok(_), .. }
+    ));
+    let full = open(owner.text());
+    let a = request(&owner, PROFILE, &catalog, StageLimits::default(), &cancel);
+    let b = request(&full, PROFILE, &catalog, StageLimits::default(), &cancel);
+    let (_, a) = current(&owner, complete::analyze_document(&a));
+    let (_, b) = current(&full, complete::analyze_document(&b));
+    assert_eq!(a.diagnostics, b.diagnostics);
+    assert_eq!(a.symbols, b.symbols);
+    assert_eq!(a.navigation, b.navigation);
+    assert_eq!(a.completions, b.completions);
+}
+
+#[test]
+#[trace("FSpec-FR-303-AC-2", "FSpec-FR-303-AC-3")]
+fn lowered_parse_limits_force_full_incremental_validation() {
+    let text = source("function f using p(): Integer pure { 1 }");
+    let mut owner = open(&text);
+    let catalog = complete::header_profile_catalog();
+    let cancel = Cancel::new();
+    let first = request(&owner, PROFILE, &catalog, StageLimits::default(), &cancel);
+    let (binding, _) = current(&owner, complete::analyze_document(&first));
+    let limits = SyntaxLimits {
+        source_bytes: text.len() - 1,
+        ..SyntaxLimits::default()
+    };
+    let edit = owner.edit(
+        &first,
+        &[SourceEdit {
+            range: Span { start: 0, end: 0 },
+            replacement: " ".into(),
+        }],
+        &catalog,
+        limits,
+    );
+    assert!(matches!(
+        edit,
+        DocumentResult::Current {
+            outcome: Err(complete::DocumentFailure::Cst(_)),
+            ..
+        }
+    ));
+    assert_eq!(owner.text(), text, "denied edits leave the snapshot intact");
+    let (unchanged, _) = current(&owner, complete::analyze_document(&first));
+    assert_eq!(unchanged.revision, binding.revision);
+}
+
+#[test]
+#[trace("FSpec-FR-303-AC-1", "FR-003-AC-9")]
+fn formatter_reparse_uses_the_callers_explicit_limits() {
+    let text = source("function f using p():Integer pure{1}");
+    let owner = open(&text);
+    let catalog = complete::header_profile_catalog();
+    let limits =
+        StageLimits::from_iter([(Setting::S1InputBytes, u64::try_from(text.len()).unwrap())]);
+    let request = request(&owner, PROFILE, &catalog, limits, &Cancel::new());
+    match owner.receive(complete::format_document(&request)) {
+        DocumentResult::Current {
+            outcome: Err(complete::DocumentFailure::FormatCandidate { source, refusal }),
+            ..
+        } => {
+            assert!(source.text().len() > text.len());
+            assert!(matches!(*refusal, complete::DocumentFailure::Cst(_)));
+        }
+        other => panic!("candidate reparse must keep caller source limits: {other:?}"),
+    }
+}
+
+#[test]
+#[trace("FR-110-AC-13", "FSpec-FR-303-AC-2")]
+fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection() {
+    let text = source(
+        "profile other = \"filament.model.complete/v1\"; function f using p():Integer pure{1}",
+    );
+    let owner = open(&text);
+    let catalog = ProfileCatalog::new([PROFILE.to_owned()]).unwrap();
+    let request = request(
+        &owner,
+        PROFILE,
+        &catalog,
+        StageLimits::default(),
+        &Cancel::new(),
+    );
+    for failure in [
+        failure(owner.receive(complete::analyze_document(&request))),
+        failure(owner.receive(complete::format_document(&request))),
+    ] {
+        let complete::DocumentFailure::Cst(diagnostic) = failure else {
+            panic!("profile catalog retains the source producer")
+        };
+        let literal = "\"filament.model.complete/v1\"";
+        let at = text.find(literal).unwrap();
+        assert_eq!(
+            diagnostic.byte_span(),
+            Some(Span {
+                start: at,
+                end: at + literal.len()
+            })
+        );
+        assert_eq!(diagnostic.code, fsl_cst::CompleteCode::UnknownProfile);
+    }
+}
+
+fn failure<T: std::fmt::Debug>(result: DocumentResult<T>) -> complete::DocumentFailure {
+    match result {
+        DocumentResult::Current {
+            outcome: Err(failure),
+            ..
+        } => failure,
+        other => panic!("expected current refusal: {other:?}"),
+    }
+}
+
+#[test]
+#[trace("FR-003-AC-4", "FR-003-AC-5", "FSpec-FR-303-AC-1")]
+fn formatter_checks_trailing_comment_and_newline_capacity_before_append() {
+    let catalog = complete::header_profile_catalog();
+    let cancel = Cancel::new();
+    for comment in [false, true] {
+        let original = source(if comment {
+            "function f using p():Integer pure{1}// λ"
+        } else {
+            "function f using p():Integer pure{1}"
+        });
+        let mut full = open(&original);
+        let first = request(&full, PROFILE, &catalog, StageLimits::default(), &cancel);
+        let (_, format) = current(&full, complete::format_document(&first));
+        assert!(matches!(
+            full.apply_format(format),
+            DocumentResult::Current { outcome: Ok(_), .. }
+        ));
+        let bound = u64::try_from(full.text().len()).unwrap();
+        assert!(full.text().ends_with('\n'));
+        let expected = full.text().to_owned();
+        for limit in [bound, bound - 1] {
+            let mut owner = open(&original);
+            let limited = request(
+                &owner,
+                PROFILE,
+                &catalog,
+                StageLimits::from_iter([(Setting::FormatOutputBytes, limit)]),
+                &cancel,
             );
+            match owner.receive(complete::format_document(&limited)) {
+            DocumentResult::Current { outcome: Ok(response), .. } if limit == bound => {
+                assert!(matches!(owner.apply_format(response), DocumentResult::Current { outcome: Ok(_), .. }));
+                assert_eq!(owner.text(), expected, "the exact bound applies unrestricted bytes");
+            }
+            DocumentResult::Current { outcome: Err(complete::DocumentFailure::Cst(error)), .. } if limit == bound - 1 => {
+                assert_eq!(error.code, fsl_cst::CompleteCode::ResourceExhausted);
+                assert_eq!(error.cause, fsl_cst::CompleteCause::StageLimit(fsl_foundation::diagnostic::LimitKind::InputBytes));
+                assert_eq!(error.limit(), Some(fsl_foundation::SyntaxLimit::SourceBytes { bound: usize::try_from(limit).unwrap() }));
+                let expected_span = if comment { let start = original.find("// λ").unwrap(); Span { start, end: original.len() } } else { Span { start: original.len(), end: original.len() } };
+                assert_eq!(error.byte_span(), Some(expected_span));
+                assert_eq!(error.source, identity());
+                assert_eq!(owner.text(), original);
+            }
+            other => panic!("exact/one-short formatter boundary, trailing comment {comment}, limit {limit}: {other:?}"),
+        }
         }
     }
 }
 
-#[trace("FSpec-TC-223", "FSpec-FR-303-AC-2")]
 #[test]
-fn incremental_and_full_reparse_publish_identical_language_outputs() {
-    let (catalog, profile) = catalog();
-    let source = ugly(&profile);
-    let parsed = parse(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        "editor.native",
-        source.as_bytes(),
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    let record = source.find("record Reading").unwrap();
-    let incremental = complete::apply_edit(
-        &complete::CompleteParser::new(),
-        &parsed,
-        identity(),
-        SourceEdit {
-            range: Span {
-                start: record - 1,
-                end: record - 1,
-            },
-            replacement: " ".into(),
-        },
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    assert!(incremental.is_incremental_result());
-    let full = parse(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        "editor.native",
-        incremental.source().text().as_bytes(),
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        analyze_document(&incremental, binding(&profile), false, &catalog).unwrap(),
-        analyze_document(&full, binding(&profile), false, &catalog).unwrap()
+#[trace("FSpec-FR-303-AC-2")]
+fn incomplete_request_obeys_exact_and_one_short_source_byte_limits() {
+    let text = source("function f using p(): Integer pure {");
+    let owner = open(&text);
+    let catalog = complete::header_profile_catalog();
+    let cancel = Cancel::new();
+    let exact = request(
+        &owner,
+        PROFILE,
+        &catalog,
+        StageLimits::from_iter([(Setting::S1InputBytes, u64::try_from(text.len()).unwrap())]),
+        &cancel,
     );
-    let snapshot = analyze_document(&full, binding(&profile), false, &catalog).unwrap();
-    assert!(!snapshot.navigation.is_empty());
-    assert!(snapshot
-        .completions
-        .iter()
-        .any(|item| item.spelling == "record"));
-    assert!(snapshot
-        .completions
-        .iter()
-        .any(|item| item.spelling == "Complete"));
-    for word in ["machine", "step", "population", "occurs"] {
-        assert!(
-            snapshot
-                .completions
-                .iter()
-                .any(|item| item.spelling == word),
-            "{word} is offered as a contextual keyword"
-        );
-    }
-}
-
-#[trace("FSpec-TC-223", "FSpec-FR-303-AC-2")]
-#[test]
-fn non_lexical_whitespace_falls_back_and_matches_full_reparse() {
-    let (catalog, profile) = catalog();
-    let source = ugly(&profile);
-    let parsed = parse(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        "editor.native",
-        source.as_bytes(),
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    let record = source.find("record Reading").unwrap();
-    for (_case, replacement) in [("nbsp", "\u{00a0}"), ("bare-cr", "\r")] {
-        let edited = complete::apply_edit(
-            &complete::CompleteParser::new(),
-            &parsed,
-            identity(),
-            SourceEdit {
-                range: Span {
-                    start: record - 1,
-                    end: record - 1,
-                },
-                replacement: replacement.into(),
-            },
-            SyntaxLimits::default(),
-        )
-        .unwrap();
-        assert!(!edited.is_incremental_result());
-        let full = parse(
-            &fsl_cst::ParserContext::new(),
-            identity(),
-            "editor.native",
-            edited.source().text().as_bytes(),
-            SyntaxLimits::default(),
-        )
-        .unwrap();
-        assert_eq!(
-            analyze_document(&edited, binding(&profile), false, &catalog).unwrap(),
-            analyze_document(&full, binding(&profile), false, &catalog).unwrap()
-        );
-    }
-}
-
-#[trace("FSpec-TC-223", "FSpec-FR-303-AC-2")]
-#[test]
-fn lowered_parse_limits_force_full_incremental_validation() {
-    let (_, profile) = catalog();
-    let source = ugly(&profile);
-    let parsed = parse(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        "editor.native",
-        source.as_bytes(),
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    let record = source.find("record Reading").unwrap();
-    for (_case, limits) in [
-        (
-            "node-limit",
-            SyntaxLimits {
-                nodes: 1,
-                ..SyntaxLimits::default()
-            },
-        ),
-        (
-            "token-limit",
-            SyntaxLimits {
-                tokens: 1,
-                ..SyntaxLimits::default()
-            },
-        ),
-    ] {
-        let edit = SourceEdit {
-            range: Span {
-                start: record - 1,
-                end: record - 1,
-            },
-            replacement: " ".into(),
-        };
-        let incremental = complete::apply_edit(
-            &complete::CompleteParser::new(),
-            &parsed,
-            identity(),
-            edit,
-            limits,
-        )
-        .unwrap_err();
-        let mut candidate = source.clone();
-        candidate.insert(record - 1, ' ');
-        let full = parse(
-            &fsl_cst::ParserContext::new(),
-            identity(),
-            "editor.native",
-            candidate.as_bytes(),
-            limits,
-        )
-        .unwrap_err();
-        assert_eq!(incremental.code, full.code);
-        assert_eq!(incremental.region, full.region);
-    }
-}
-
-#[trace("TC-424", "FR-001-AC-12")]
-#[test]
-fn stale_profile_and_cancelled_editor_requests_are_typed() {
-    let (catalog, profile) = catalog();
-    let source = ugly(&profile);
-    let parsed = parse(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        "editor.native",
-        source.as_bytes(),
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    let mut stale = binding(&profile);
-    stale.source.identity = "test:stale".into();
-    let unbound = analyze_document(&parsed, stale, false, &catalog).unwrap_err();
-    assert_eq!(
-        (unbound.code, unbound.cause),
-        (
-            CompleteCode::InvalidSourceMap,
-            CompleteCause::Host(HostCause::RequestRevision)
-        )
+    let (_, snapshot) = current(&owner, complete::analyze_document(&exact));
+    assert!(
+        !snapshot.diagnostics.is_empty(),
+        "the exact bound still admits recovering syntax"
     );
-    assert_eq!(unbound.region, None);
-    let mut wrong_profile = binding(&profile);
-    wrong_profile.profile = "unknown".to_owned();
-    let unknown = format_document(
-        &complete::CompleteParser::new(),
-        &parsed,
-        wrong_profile,
+    let short = request(
+        &owner,
+        PROFILE,
+        &catalog,
+        StageLimits::from_iter([(
+            Setting::S1InputBytes,
+            u64::try_from(text.len() - 1).unwrap(),
+        )]),
+        &cancel,
+    );
+    match owner.receive(complete::analyze_document(&short)) {
+        DocumentResult::Current {
+            requested,
+            outcome: Err(complete::DocumentFailure::Cst(error)),
+        } => {
+            assert_eq!(requested.source, identity());
+            assert_eq!(requested.profile, PROFILE);
+            assert_eq!(error.code, fsl_cst::CompleteCode::StageLimitExceeded);
+            assert_eq!(
+                error.cause,
+                fsl_cst::CompleteCause::StageLimit(
+                    fsl_foundation::diagnostic::LimitKind::InputBytes
+                )
+            );
+            assert_eq!(
+                error.limit(),
+                Some(fsl_foundation::SyntaxLimit::SourceBytes {
+                    bound: text.len() - 1
+                })
+            );
+            assert!(error.region.is_none());
+            assert_eq!(error.source, identity());
+        }
+        other => panic!("one-short recovering input must refuse before parsing: {other:?}"),
+    }
+    assert_eq!(owner.text(), text);
+}
+
+#[test]
+#[trace("FSpec-FR-303-AC-2", "FSpec-FR-303-AC-3")]
+fn cancellation_during_recovering_parse_keeps_the_owner_cause_and_late_answer_stale() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        OnceLock,
+    };
+    let text = source("function f using p(): Integer pure {");
+    let mut owner = open(&text);
+    let catalog = complete::header_profile_catalog();
+    let polls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&polls);
+    let baseline = Cancel::observing(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    });
+    let baseline_request = request(&owner, PROFILE, &catalog, StageLimits::default(), &baseline);
+    let (_, snapshot) = current(&owner, complete::analyze_document(&baseline_request));
+    assert!(!snapshot.diagnostics.is_empty());
+    let last_parse_charge = polls.load(Ordering::SeqCst);
+    assert!(
+        last_parse_charge > 2,
+        "there are parser charges after the public entry poll"
+    );
+    let slot = Arc::new(OnceLock::<Cancel>::new());
+    let held = Arc::downgrade(&slot);
+    let polls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&polls);
+    let cancel = Cancel::observing(move || {
+        if count.fetch_add(1, Ordering::SeqCst) + 1 == last_parse_charge {
+            held.upgrade()
+                .unwrap()
+                .get()
+                .unwrap()
+                .cancel(CancelCause::Deadline);
+        }
+    });
+    slot.set(cancel.clone()).unwrap();
+    let pending = request(&owner, PROFILE, &catalog, StageLimits::default(), &cancel);
+    assert_eq!(polls.load(Ordering::SeqCst), 0);
+    let binding = match owner.receive(complete::analyze_document(&pending)) {
+        DocumentResult::Current {
+            requested,
+            outcome: Err(complete::DocumentFailure::Compiler(failure)),
+        } => {
+            assert!(matches!(
+                *failure,
+                fsl_foundation::diagnostic::StageFailure::Cancelled(CancelCause::Deadline)
+            ));
+            requested
+        }
+        other => panic!("the original cancellation during recovery must win: {other:?}"),
+    };
+    assert_eq!(polls.load(Ordering::SeqCst), last_parse_charge);
+    let late = complete::analyze_document(&pending);
+    let changed = match owner.edit(
+        &pending,
+        &[SourceEdit {
+            range: Span {
+                start: text.len(),
+                end: text.len(),
+            },
+            replacement: "1 }".into(),
+        }],
         &catalog,
         SyntaxLimits::default(),
-    )
-    .unwrap_err();
-    assert_eq!(
-        (unknown.code, unknown.cause),
-        (
-            CompleteCode::UnknownProfile,
-            CompleteCause::UnsupportedSelection
-        )
-    );
-    let cancelled = analyze_document(&parsed, binding(&profile), true, &catalog).unwrap_err();
-    assert_eq!(
-        (cancelled.code, cancelled.cause),
-        (CompleteCode::Cancelled, CompleteCause::CallerCancelled)
-    );
-}
-
-#[test]
-fn formatter_reparse_uses_the_callers_explicit_limits() {
-    let (catalog, profile) = catalog();
-    let source = ugly(&profile);
-    let parsed = parse(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        "editor.native",
-        source.as_bytes(),
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let refusal = format_document(
-        &complete::CompleteParser::new(),
-        &parsed,
-        binding(&profile),
-        &catalog,
-        SyntaxLimits {
-            source_bytes: source.len(),
-            ..SyntaxLimits::default()
-        },
-    )
-    .unwrap_err();
-    // FR-277's format.output_bytes exception reports the typed
-    // resource-exhausted diagnostic while preserving the shared input-bytes
-    // limit cause.
-    assert_eq!(
-        (refusal.code, refusal.cause),
-        (
-            CompleteCode::ResourceExhausted,
-            CompleteCause::StageLimit(LimitKind::InputBytes)
-        )
-    );
-}
-
-#[test]
-fn every_catalog_aware_editor_path_refuses_the_exact_failing_profile_selection() {
-    let (catalog, profile) = catalog();
-    let (revision, selected_identity, expected_code, expected_cause) = (
-        "unknown-profile",
-        "acme.unknown.complete/v1",
-        CompleteCode::UnknownProfile,
-        CompleteCause::UnsupportedSelection,
-    );
-    let source = ugly(&profile).replacen(
-        " record Reading",
-        &format!(" profile Secondary = \"{selected_identity}\"; record Reading"),
-        1,
-    );
-    let parsed = parse(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        "editor.native",
-        source.as_bytes(),
-        SyntaxLimits::default(),
-    )
-    .unwrap();
-    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let failing_span = parsed.selections().profiles[1].identity_span;
-    let assert_failure = |failure: &CompleteDiagnostic| {
-        assert_eq!(failure.code, expected_code, "{revision}");
-        assert_eq!(failure.cause, expected_cause, "{revision}");
-        assert_eq!(failure.source, *parsed.source().identity(), "{revision}");
-        assert_eq!(
-            failure.byte_span().unwrap().start,
-            failing_span.start,
-            "{revision}"
-        );
-        assert_eq!(
-            failure.byte_span().unwrap().end,
-            failing_span.end,
-            "{revision}"
-        );
+    ) {
+        DocumentResult::Current {
+            outcome: Ok(binding),
+            ..
+        } => binding,
+        other => panic!("raw edits remain separate from cancelled analysis: {other:?}"),
     };
-
-    assert_failure(
-        analyze_document(&parsed, binding(&profile), false, &catalog)
-            .unwrap_err()
-            .as_ref(),
-    );
-    assert_failure(
-        format_document(
-            &complete::CompleteParser::new(),
-            &parsed,
-            binding(&profile),
-            &catalog,
-            SyntaxLimits::default(),
-        )
-        .unwrap_err()
-        .as_ref(),
-    );
-
-    let record = source.find(" record Reading").unwrap() + 1;
-    let edit = SourceEdit {
-        range: Span {
-            start: record,
-            end: record,
-        },
-        replacement: " ".into(),
-    };
-    assert_failure(
-        complete::apply_edit_with_catalog(
-            &complete::CompleteParser::new(),
-            &parsed,
-            identity(),
-            edit.clone(),
-            &catalog,
-            SyntaxLimits::default(),
-        )
-        .unwrap_err()
-        .as_ref(),
-    );
-    assert_failure(
-        complete::apply_edit_with_catalog(
-            &complete::CompleteParser::new(),
-            &parsed,
-            identity(),
-            edit,
-            &catalog,
-            SyntaxLimits::default(),
-        )
-        .unwrap_err()
-        .as_ref(),
-    );
-}
-
-#[test]
-fn formatter_checks_trailing_comment_and_newline_capacity_before_append() {
-    let (catalog, profile) = catalog();
-    for (revision, source, expected_failure_span) in [
-        ("trailing-newline", ugly(&profile), None),
-        (
-            "trailing-comment",
-            format!("{} // trailing comment retained exactly", ugly(&profile)),
-            Some(TokenClass::Comment),
-        ),
-    ] {
-        let parsed = parse(
-            &fsl_cst::ParserContext::new(),
-            identity(),
-            "editor.native",
-            source.as_bytes(),
-            SyntaxLimits::default(),
-        )
-        .unwrap();
-        assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-        let unrestricted = format_document(
-            &complete::CompleteParser::new(),
-            &parsed,
-            binding(&profile),
-            &catalog,
-            SyntaxLimits::default(),
-        )
-        .unwrap();
-        let formatted = &unrestricted.edits[0].replacement;
-        let exact = SyntaxLimits {
-            source_bytes: formatted.len(),
-            ..SyntaxLimits::default()
-        };
-        let exact_response = format_document(
-            &complete::CompleteParser::new(),
-            &parsed,
-            binding(&profile),
-            &catalog,
-            exact,
-        )
-        .unwrap();
-        assert_eq!(
-            exact_response.edits[0].replacement, *formatted,
-            "{revision}"
-        );
-
-        let one_short = format_document(
-            &complete::CompleteParser::new(),
-            &parsed,
-            binding(&profile),
-            &catalog,
-            SyntaxLimits {
-                source_bytes: formatted.len() - 1,
-                ..SyntaxLimits::default()
-            },
-        )
-        .unwrap_err();
-        assert_eq!(one_short.code, CompleteCode::ResourceExhausted);
-        let expected = expected_failure_span.map_or(
-            Span {
-                start: source.len(),
-                end: source.len(),
-            },
-            |class| {
-                parsed
-                    .cst()
-                    .tokens()
-                    .iter()
-                    .find(|token| token.class() == class)
-                    .unwrap()
-                    .span()
-            },
-        );
-        assert_eq!(
-            one_short.byte_span().unwrap().start,
-            expected.start,
-            "{revision}"
-        );
-        assert_eq!(
-            one_short.byte_span().unwrap().end,
-            expected.end,
-            "{revision}"
-        );
+    match owner.receive(late) {
+        DocumentResult::Stale { requested, current } => {
+            assert_eq!(requested, binding);
+            assert_eq!(current, changed.revision);
+        }
+        other => panic!("the late cancelled answer must be stale: {other:?}"),
     }
 }

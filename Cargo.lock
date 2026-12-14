@@ -932,7 +932,7 @@ dependencies = [
 [[package]]
 name = "filament-checked"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=532da20abfdef4f4e0a2e498ba28d279de87bbb4#532da20abfdef4f4e0a2e498ba28d279de87bbb4"
+source = "git+https://github.com/agent-ix/filament-eval?rev=84326a0eab4f6bf5d961f37e9056f7cf1ee1b232#84326a0eab4f6bf5d961f37e9056f7cf1ee1b232"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -945,7 +945,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.3"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=d5da7359dd0a1ba37658c351474f144eddc7cfde#d5da7359dd0a1ba37658c351474f144eddc7cfde"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=a6398b2c092fcd9b08204c1e53d25fc201dc4123#a6398b2c092fcd9b08204c1e53d25fc201dc4123"
 dependencies = [
  "filament-canonical",
  "filament-exact",
@@ -971,7 +971,7 @@ dependencies = [
 [[package]]
 name = "filament-eval"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=532da20abfdef4f4e0a2e498ba28d279de87bbb4#532da20abfdef4f4e0a2e498ba28d279de87bbb4"
+source = "git+https://github.com/agent-ix/filament-eval?rev=84326a0eab4f6bf5d961f37e9056f7cf1ee1b232#84326a0eab4f6bf5d961f37e9056f7cf1ee1b232"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -984,7 +984,7 @@ dependencies = [
 [[package]]
 name = "filament-eval-corpus"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=532da20abfdef4f4e0a2e498ba28d279de87bbb4#532da20abfdef4f4e0a2e498ba28d279de87bbb4"
+source = "git+https://github.com/agent-ix/filament-eval?rev=84326a0eab4f6bf5d961f37e9056f7cf1ee1b232#84326a0eab4f6bf5d961f37e9056f7cf1ee1b232"
 dependencies = [
  "filament-eval",
  "filament-exact",
@@ -1084,6 +1084,7 @@ dependencies = [
  "fsl-package",
  "fsl-package-base",
  "fsl-replay",
+ "fsl-replay-base",
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs 0.1.3",
@@ -1095,6 +1096,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
+ "serde_stacker",
  "syn 2.0.119",
  "tempfile",
  "thiserror",
@@ -1105,7 +1107,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-specification?rev=45b47fdca9d82dbd99530faaa734cca63ddb6e21#45b47fdca9d82dbd99530faaa734cca63ddb6e21"
+source = "git+https://github.com/agent-ix/filament-specification?rev=6ae176ebd8d8812aa8bc53dde311b9b34210d7d2#6ae176ebd8d8812aa8bc53dde311b9b34210d7d2"
 dependencies = [
  "ix-trace-rs 0.1.3",
  "serde_json",
@@ -1316,6 +1318,7 @@ dependencies = [
  "fsl-forms",
  "fsl-foundation",
  "fsl-inspect",
+ "fsl-jit",
  "fsl-model-intake",
  "fsl-package",
  "fsl-package-base",

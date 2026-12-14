@@ -17,7 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
-use filament_exact::{ChargePoint, Integer, LimitKind, Meter, ScalarLimits, UniverseId};
+use filament_exact::{
+    ChargePoint, Integer, LimitKind, Meter, NodeKey, ObjectId, ObjectReference,
+    OriginalDeclarationKey, PathSegment, ScalarLimits, UniverseId, Value,
+};
 use filament_semantic_value::absence::AbsenceMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
@@ -308,11 +311,21 @@ fn member_with_fields(
             .into_iter()
             .map(|(field, values)| MemberFieldValues {
                 field: DeclarationKey::fixture(field),
-                values: values.into_iter().map(str::to_owned).collect(),
+                values: values.into_iter().map(reference_value).collect(),
             })
             .collect(),
         ..member(object, type_identity)
     }
+}
+
+fn reference_value(object: &str) -> Value {
+    Value::Reference(ObjectReference::new(
+        UniverseId::new(
+            NodeKey::new("fixture", vec![PathSegment::Text("Root".to_owned())], 0).expect("node"),
+        ),
+        EffectiveId::new(None, OriginalDeclarationKey::new("test/orders", "model.A")),
+        ObjectId::new(object).expect("object identity"),
+    ))
 }
 
 /// FCD FR-121 document **P1**: members `a1`/`a2` of `model.A`, `b1` of `model.B`.
@@ -2313,13 +2326,59 @@ fn r06_subsetting_violation_refuses_after_the_charged_subset_value() {
     assert_eq!(admission.consumed(AdmissionLimitKind::WorkUnits), 4);
 }
 
+/// FR-151-AC-10 under a caller's budget: the violating `r06` population needs
+/// four work units (three `binding.member` charges and one
+/// `binding.subset-value`). Three units deny the subset charge before any
+/// comparison, so the result is `Incomplete`, not a refusal; four units reach
+/// the comparison and refuse `subsetting-violation`.
+#[test]
+#[trace("FSpec-FR-151-AC-10", "FR-106-AC-93")]
+fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficient_one() {
+    let domain_package = r06_bundle();
+    let view = view_of(&domain_package);
+    let document = PopulationDocument {
+        model_identity: "test/orders".to_owned(),
+        members: vec![
+            member_with_fields(
+                "a1",
+                "model.A",
+                vec![("model.A.all", vec!["a2"]), ("model.A.some", vec!["a3"])],
+            ),
+            member("a2", "model.A"),
+            member("a3", "model.A"),
+        ],
+    };
+    for (work_units, refused) in [(3, false), (4, true)] {
+        let mut admission = AdmissionMeter::new(PopulationAdmissionLimits {
+            work_units,
+            ..PopulationAdmissionLimits::UNLIMITED
+        });
+        let outcome = admit_binding(
+            &view,
+            &document,
+            &p1_population_key(),
+            GeneralizationClosure::Closed,
+            Some(3),
+            &mut admission,
+        );
+        match (outcome, refused) {
+            (AdmissionOutcome::Incomplete(_), false) => {}
+            (AdmissionOutcome::Refused(refusal), true) => assert!(
+                matches!(refusal.cause, ModelRefusalCause::SubsettingViolation { .. }),
+                "{refusal:?}"
+            ),
+            (other, _) => panic!("{work_units} work units: unexpected {other:?}"),
+        }
+    }
+}
+
 /// FR-403-AC-8 (TC-1121): a population document whose members are listed in
 /// two different orders, with a subsetting violation on two of them, refuses
 /// both times naming the violating member with the lowest reference key, on
 /// each of ten runs. The admission walks its members in ascending
 /// reference-key order, so the lookup map's order reaches no refusal.
 #[test]
-#[trace("FR-403-AC-8", "TC-1121")]
+#[trace("FR-403-AC-8", "TC-1121", "FR-106-AC-93")]
 fn the_subsetting_refusal_names_the_lowest_violating_member_in_any_listing_order() {
     let domain_package = r06_bundle();
     let view = view_of(&domain_package);
@@ -3129,7 +3188,7 @@ fn enforce_frame_refuses_a_field_write_at_a_package_the_declared_grant_does_not_
             type_identity: DeclarationKey::fixture("model.A"),
             field_values: vec![MemberFieldValues {
                 field: write_in_another_package.clone(),
-                values: vec!["a2".to_owned()],
+                values: vec![reference_value("a2")],
             }],
         }],
     };
@@ -3140,7 +3199,7 @@ fn enforce_frame_refuses_a_field_write_at_a_package_the_declared_grant_does_not_
             type_identity: DeclarationKey::fixture("model.A"),
             field_values: vec![MemberFieldValues {
                 field: write_in_another_package.clone(),
-                values: vec!["a9".to_owned()],
+                values: vec![reference_value("a9")],
             }],
         }],
     };
@@ -4711,7 +4770,7 @@ fn decide_frame_scopes_a_modifies_entry_to_the_receiver() {
             },
             &state(0),
             &state(1),
-            |_, before, after| before == after,
+            |_, before, after| Ok(before == after),
             &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
         )
         .map_err(|stop| match stop {

@@ -1450,10 +1450,7 @@ mod backend_reports {
         }})).unwrap()).unwrap();
             let run = |backend| {
                 command::run(&RunRequest {
-                    execution: Some(RunExecution {
-                        backend,
-                        implementations: &backends,
-                    }),
+                    execution: Some(RunExecution::supplied(backend, &backends)),
                     ..RunRequest::new(&path, &NoWitnessNegotiation)
                 })
                 .expect("the supplied backend runs")

@@ -302,8 +302,8 @@ pub use state_graph_root::{
 };
 pub(crate) use timed_model::ClockPlaces;
 pub use timed_model::{
-    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier,
-    CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
+    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
     ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, ResolvedClockPathStep,
     TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedModelReadFailure,
     TimedNodeMetadata, UrgencyNode,

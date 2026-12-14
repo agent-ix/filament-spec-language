@@ -23,8 +23,8 @@
 //! [`TimedModelDraft`] for each dense time source.
 //!
 //! The predicate of a time invariant and of `urgent when` reads the model's
-//! state object as `self`, as a `terminal when` predicate does (FR-124): the
-//! one object type the model's populations range over.
+//! state object as `self`. An explicit owner selects that type without
+//! narrowing the populations visible to the predicate.
 
 use crate::check::Edge;
 use filament_checked::construct;
@@ -3824,28 +3824,64 @@ fn read_clause(
     Ok(read)
 }
 
-/// The state object of `model` and its population, which a time invariant
-/// or `urgent when` predicate reads as `self`.
-fn state_object(
+/// The type of `self` for ownership evidence, before requiring its population.
+#[implements("FR-230-AC-75", "FR-230-AC-76")]
+fn state_context(
     model: &AdmittedModel,
-    models: &[AdmittedModel],
-    types: &TypeEnvironment,
+    inputs: &Inputs<'_>,
     span: Span,
-) -> Result<(EffectiveId, Option<PopulationDomain>), TemporalCause> {
-    let objects: Vec<EffectiveId> = model.population_objects().into_iter().collect();
+) -> Result<EffectiveId, TemporalCause> {
+    // A source-object spelling names only the root. A selected model
+    // binds self to the root's declaration, keeping all other populations
+    // available to named reads and operation contexts.
+    let objects: Vec<EffectiveId> = if model.source_package().is_some() {
+        model.population_objects().into_iter().collect()
+    } else {
+        let source = inputs
+            .time_sources
+            .iter()
+            .find(|source| source.times(model))
+            .ok_or(TemporalCause::TimedStateObject {
+                ambiguous: false,
+                span,
+            })?;
+        model
+            .object_types()
+            .filter(|(key, _)| model.model_node_key(key).as_ref() == Some(&source.model_node))
+            .map(|(_, id)| id)
+            .collect()
+    };
     let [context] = objects.as_slice() else {
         return Err(TemporalCause::TimedStateObject {
             ambiguous: !objects.is_empty(),
             span,
         });
     };
-    let population = population_of(models, context.clone(), types).map_err(|_| {
+    Ok(context.clone())
+}
+
+/// The state object of `model` and its population, which a time invariant
+/// or `urgent when` predicate reads as `self`.
+#[implements("FR-230-AC-75")]
+fn state_object(
+    model: &AdmittedModel,
+    inputs: &Inputs<'_>,
+    span: Span,
+) -> Result<(EffectiveId, Option<PopulationDomain>), TemporalCause> {
+    let context = state_context(model, inputs, span)?;
+    let population = population_of(inputs.models, context.clone(), inputs.types).map_err(|_| {
         TemporalCause::TimedStateObject {
             ambiguous: true,
             span,
         }
     })?;
-    Ok((context.clone(), population))
+    if population.is_none() {
+        return Err(TemporalCause::TimedStateObject {
+            ambiguous: false,
+            span,
+        });
+    }
+    Ok((context, population))
 }
 
 /// A predicate over the state object that reads no clock.
@@ -4196,7 +4232,20 @@ pub(crate) fn prepare(
             }),
         });
     }
-    prepare_models(inputs, state_clauses, meter).map_err(refusal)
+    prepare_models(inputs, state_clauses, meter)
+}
+
+/// A timed predicate's spans are relative to the declaration's own unit.
+#[implements("FR-230-AC-2", "FR-900-AC-8")]
+#[implements("FR-230-AC-61", "FR-230-AC-75")]
+fn declaration_refusal(form: &TimedDeclaration, cause: CheckCause) -> SemanticCheckRefusal {
+    use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+    SemanticCheckRefusal {
+        location: ExpressionLocation::root(ExpressionOwner::TypeDeclaration {
+            name: form.source_owner().to_owned(),
+        }),
+        cause: Box::new(cause),
+    }
 }
 
 /// The name of one timed declaration, used to bind it to the time source
@@ -4210,12 +4259,20 @@ fn timed_declaration_name(declaration: &TimedDeclaration) -> &str {
 }
 
 /// Select a timed declaration's source from the models named by its reads.
+#[implements("FR-230-AC-2", "FR-900-AC-8")]
+#[implements("FR-230-AC-75")]
 fn timed_declaration_owner(
     declaration: &TimedDeclaration,
     inputs: &Inputs<'_>,
     timed_models: &[(&str, &AdmittedModel)],
 ) -> Result<String, TemporalCause> {
     let declaration_span = match declaration {
+        TimedDeclaration::TimeInvariant(form) if inputs.time_sources.is_empty() => {
+            return Err(TemporalCause::TimeInvariantWithoutTimeSource { span: form.span });
+        }
+        TimedDeclaration::Urgent(form) if inputs.time_sources.is_empty() => {
+            return Err(TemporalCause::UrgencyWithoutTimeSource { span: form.span });
+        }
         TimedDeclaration::TimeInvariant(form) => form.span,
         TimedDeclaration::Urgent(form) => form.span,
         TimedDeclaration::TimeSource { .. } | TimedDeclaration::ClockType(_) => {
@@ -4297,26 +4354,21 @@ fn timed_declaration_owner(
                     let owners = timed_models
                         .iter()
                         .filter(|(_, model)| {
-                            let clock_path = clock_fields(model).iter().any(|clock| {
-                                clock
-                                    .path
-                                    .iter()
-                                    .filter_map(|step| match step {
-                                        ClockPlaceStep::Field(name) => Some(name.as_str()),
-                                        ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_) => None,
-                                    })
-                                    .eq(names.iter().copied())
-                            });
-                            clock_path
-                                || state_object(
-                                    model,
-                                    inputs.models,
-                                    inputs.types,
-                                    declaration_span,
-                                )
-                                .ok()
-                                .is_some_and(|(context, _)| {
-                                    model_declares_field_path(inputs.types, &context, &names)
+                            let Ok(context) = state_context(model, inputs, declaration_span) else {
+                                return false;
+                            };
+                            model_declares_field_path(inputs.types, &context, &names)
+                                || clock_fields(model).iter().any(|clock| {
+                                    model.conforms(context.clone(), clock.owner.clone())
+                                        && clock
+                                            .path
+                                            .iter()
+                                            .filter_map(|step| match step {
+                                                ClockPlaceStep::Field(name) => Some(name.as_str()),
+                                                ClockPlaceStep::Slot(_)
+                                                | ClockPlaceStep::Union(_) => None,
+                                            })
+                                            .eq(names.iter().copied())
                                 })
                         })
                         .map(|(candidate, _)| (*candidate).to_owned())
@@ -4357,7 +4409,7 @@ fn timed_declaration_owner(
             Ok(owner.clone())
         }
         _ => Err(TemporalCause::AmbiguousTimedDeclaration {
-            span: evidence_span,
+            span: declaration_span,
         }),
     }
 }
@@ -4447,11 +4499,14 @@ fn note_parameter_ranges(
 
 #[implements("FR-480-AC-22")]
 #[implements("FR-254-AC-19")]
+#[implements("FR-230-AC-2", "FR-900-AC-8")]
+#[implements("FR-230-AC-61", "FR-230-AC-75")]
+#[implements("FR-230-AC-73")]
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
     meter: &mut Meter,
-) -> Result<TimedDrafts, CheckCause> {
+) -> Result<TimedDrafts, SemanticCheckRefusal> {
     let mut budget = PartBudget {
         limit: inputs.nodes,
         used: 0,
@@ -4468,18 +4523,21 @@ fn prepare_models(
         inputs.source_owners,
     );
     for declaration in inputs.clock_reading {
-        reading::check_declaration(declaration, &declarations).map_err(timed)?;
+        reading::check_declaration(declaration, &declarations)
+            .map_err(|cause| refusal(timed(cause)))?;
     }
     for body in inputs.operation_bodies {
         if let Some(span) = reading::first_call(&declarations, &body.body, &body.spans.body) {
-            return Err(timed(TemporalCause::ClockReadOutsideConstraint { span }));
+            return Err(refusal(timed(TemporalCause::ClockReadOutsideConstraint {
+                span,
+            })));
         }
     }
     let source_of = |model: &AdmittedModel| {
         inputs
             .time_sources
             .iter()
-            .find(|source| source.times(model))
+            .find(|source| source.covers_clocks_of(model))
     };
     let clocks_of = |model| {
         let fields = clock_fields(model);
@@ -4519,10 +4577,10 @@ fn prepare_models(
                 if AdmittedModel::clock_places(model).iter().any(|place| {
                     place.optional && !((place.bit && bit_path(&place.path)) || place.case)
                 }) {
-                    return Err(CheckCause::TimedNotChecked {
+                    return Err(refusal(CheckCause::TimedNotChecked {
                         construct: TimedConstruct::Clock,
                         span: source.span,
-                    });
+                    }));
                 }
                 continue;
             }
@@ -4547,7 +4605,10 @@ fn prepare_models(
             }),
         };
         if let Some(span) = span {
-            return Err(timed(TemporalCause::ClockWithoutDenseTime { field, span }));
+            return Err(refusal(timed(TemporalCause::ClockWithoutDenseTime {
+                field,
+                span,
+            })));
         }
     }
     let declarations: Vec<&TimedDeclaration> = inputs
@@ -4560,23 +4621,6 @@ fn prepare_models(
             )
         })
         .collect();
-    if let Some(form) = declarations.first() {
-        if inputs.time_sources.is_empty() {
-            match form {
-                TimedDeclaration::TimeInvariant(form) => {
-                    return Err(timed(TemporalCause::TimeInvariantWithoutTimeSource {
-                        span: form.span,
-                    }));
-                }
-                TimedDeclaration::Urgent(form) => {
-                    return Err(timed(TemporalCause::UrgencyWithoutTimeSource {
-                        span: form.span,
-                    }));
-                }
-                TimedDeclaration::TimeSource { .. } | TimedDeclaration::ClockType(_) => {}
-            }
-        }
-    }
     let timed_models: Vec<(&str, &AdmittedModel)> = inputs
         .time_sources
         .iter()
@@ -4591,10 +4635,11 @@ fn prepare_models(
     let declaration_owners: BTreeMap<String, String> = declarations
         .iter()
         .map(|form| {
-            let owner = timed_declaration_owner(form, inputs, &timed_models).map_err(timed)?;
+            let owner = timed_declaration_owner(form, inputs, &timed_models)
+                .map_err(|cause| declaration_refusal(form, timed(cause)))?;
             Ok((timed_declaration_name(form).to_owned(), owner))
         })
-        .collect::<Result<_, CheckCause>>()?;
+        .collect::<Result<_, SemanticCheckRefusal>>()?;
     let mut models = Vec::new();
     for source in inputs.time_sources {
         let Some(model) = inputs.models.iter().find(|model| source.times(model)) else {
@@ -4644,7 +4689,7 @@ fn prepare_models(
             if let Some(operation) = &clause.operation {
                 note_parameter_ranges(&mut parameter_ranges, operation, &parameters);
             }
-            match read_clause(clause, &clocks, parameters, &mut budget)? {
+            match read_clause(clause, &clocks, parameters, &mut budget).map_err(refusal)? {
                 ClauseClocks::None => {}
                 ClauseClocks::Guard(parts) => {
                     let first = parts
@@ -4686,8 +4731,9 @@ fn prepare_models(
                 }
             }
         }
-        selection_presence(&resets, state_clauses).map_err(timed)?;
-        unwritten_presence(&resets, &guards, state_clauses).map_err(timed)?;
+        selection_presence(&resets, state_clauses).map_err(|cause| refusal(timed(cause)))?;
+        unwritten_presence(&resets, &guards, state_clauses)
+            .map_err(|cause| refusal(timed(cause)))?;
         let mut invariants = Vec::new();
         let mut urgency_drafts = Vec::new();
         for form in &declarations {
@@ -4696,30 +4742,35 @@ fn prepare_models(
                 TimedDeclaration::Urgent(form) => form.span,
                 TimedDeclaration::TimeSource { .. } | TimedDeclaration::ClockType(_) => continue,
             };
-            let state = || state_object(model, inputs.models, inputs.types, span);
+            let state = || state_object(model, inputs, span);
+            let at_declaration = |cause| declaration_refusal(form, cause);
             match form {
                 TimedDeclaration::TimeInvariant(form) => {
-                    let (context, population) = state().map_err(timed)?;
+                    let (context, population) = state().map_err(timed).map_err(at_declaration)?;
                     let mut invariant =
-                        time_invariant(form, &clocks, &context, population, &mut budget)?;
+                        time_invariant(form, &clocks, &context, population, &mut budget)
+                            .map_err(at_declaration)?;
                     invariant.source_owner = inputs.source_owners.get(&form.name.name).cloned();
                     invariants.push(invariant);
                 }
                 TimedDeclaration::Urgent(form) => {
-                    urgency_drafts.push(urgency(
-                        form,
-                        inputs.source_owners.get(&form.name.name).cloned(),
-                        model,
-                        &clocks,
-                        state,
-                        &guarded,
-                        &mut budget,
-                    )?);
+                    urgency_drafts.push(
+                        urgency(
+                            form,
+                            inputs.source_owners.get(&form.name.name).cloned(),
+                            model,
+                            &clocks,
+                            state,
+                            &guarded,
+                            &mut budget,
+                        )
+                        .map_err(at_declaration)?,
+                    );
                 }
                 TimedDeclaration::TimeSource { .. } | TimedDeclaration::ClockType(_) => {}
             }
         }
-        invariants.extend(clock_bounds(model, &clocks, inputs, source.span)?);
+        invariants.extend(clock_bounds(model, &clocks, inputs, source.span).map_err(refusal)?);
         let dimensions = model
             .object_types()
             .map(|(_, object)| {

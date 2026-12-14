@@ -28,9 +28,6 @@ baseline	filament-spec-language	field	complete::editor::DocumentSymbol::producti
 baseline	filament-spec-language	field	complete::editor::DocumentSymbol::span
 baseline	filament-spec-language	field	complete::editor::FormatCorrespondence::formatted
 baseline	filament-spec-language	field	complete::editor::FormatCorrespondence::original
-baseline	filament-spec-language	field	complete::editor::FormatResponse::binding
-baseline	filament-spec-language	field	complete::editor::FormatResponse::correspondence
-baseline	filament-spec-language	field	complete::editor::FormatResponse::edits
 baseline	filament-spec-language	field	population_fixtures::Fixture::bytes
 baseline	filament-spec-language	field	population_fixtures::Fixture::node_kinds
 baseline	filament-spec-language	field	population_fixtures::VariantFixture::bytes
@@ -1450,9 +1447,9 @@ baseline	fsl-command	field	command::RequirementResults::records
 baseline	fsl-command	field	command::RequirementResults::registry
 baseline	fsl-command	field	command::RunError::cause
 baseline	fsl-command	field	command::RunError::sources
-baseline	fsl-command	field	command::RunExecution::backend
-baseline	fsl-command	field	command::RunExecution::implementations
 baseline	fsl-command	field	command::RunRequest::execution
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+baseline	fsl-command	field	command::RunRequest::execution_cancel
 baseline	fsl-command	field	command::RunRequest::negotiate
 baseline	fsl-command	field	command::RunRequest::path
 baseline	fsl-command	field	command::RunResult::requirements
@@ -1646,6 +1643,8 @@ baseline	fsl-command	function	command::check_fences
 baseline	fsl-command	function	command::check_outcome
 baseline	fsl-command	function	command::execute_package_run
 baseline	fsl-command	function	command::execute_tl_lowering
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+baseline	fsl-command	function	command::execution::preflight_execution
 baseline	fsl-command	function	command::flow::analyze_flow_report
 baseline	fsl-command	function	command::generate::generate
 baseline	fsl-command	function	command::generate::generate_bytes
@@ -1717,6 +1716,10 @@ baseline	fsl-command	method	command::analyze::persisted::AnalyzeReadContext::sel
 baseline	fsl-command	method	command::analyze::persisted::AnalyzeReadContext::validate_fresh
 baseline	fsl-command	method	command::analyze::persisted::AnalyzeValue::document
 baseline	fsl-command	method	command::analyze::persisted::AnalyzeValue::facts
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+baseline	fsl-command	method	command::execution::LinkedExecution::execution
+# QSL-4482 explicit supply replaces the former public implementations field.
+baseline	fsl-command	method	command::execution::RunExecution::supplied	replaces	fsl-command	field	command::RunExecution::implementations
 baseline	fsl-command	method	command::generate::GenerateAdmittedInputs::package_mut
 baseline	fsl-command	method	command::generate::GenerateClaimContext::occurrence
 baseline	fsl-command	method	command::generate::GenerateDispositionDiagnostic::new
@@ -1907,6 +1910,8 @@ baseline	fsl-command	struct	command::analyze::persisted::AnalyzeFacts
 baseline	fsl-command	struct	command::analyze::persisted::AnalyzeReadContext
 baseline	fsl-command	struct	command::analyze::persisted::AnalyzeReadLimits
 baseline	fsl-command	struct	command::analyze::persisted::AnalyzeValue
+# QSL-4482, coordinator ruling 8dc1ba4b, for agent-ix/filament-driver fsl-cli/src/cli/commands.rs
+baseline	fsl-command	struct	command::execution::LinkedExecution
 baseline	fsl-command	struct	command::generate::GenerateAdmissionError
 baseline	fsl-command	struct	command::generate::GenerateClaimContext
 baseline	fsl-command	struct	command::generate::GenerateDispositionDiagnostic
@@ -2174,7 +2179,6 @@ baseline	fsl-cst	field	cst::NodeIdentity::span
 baseline	fsl-cst	field	cst::SourceChange::inserted
 baseline	fsl-cst	field	cst::SourceChange::range
 baseline	fsl-cst	field	diagnostic::CompleteDiagnostic::related
-baseline	fsl-cst	field	format::FormatLimits::output_bytes
 baseline	fsl-cst	field	lexer::SyntaxLimits::diagnostics
 baseline	fsl-cst	field	lexer::Token::kind
 baseline	fsl-cst	field	lexer::Token::span
@@ -6903,7 +6907,6 @@ baseline	fsl-foundation	module	scalar_wire::runtime_usize
 baseline	fsl-foundation	module	scalar_wire::runtime_usize_list
 baseline	fsl-foundation	reexport	Code::AmbiguousDispatch
 baseline	fsl-foundation	reexport	Code::CardinalityOutOfBound
-baseline	fsl-foundation	reexport	Code::DanglingReference
 baseline	fsl-foundation	reexport	Code::DuplicateObject
 baseline	fsl-foundation	reexport	Code::DuplicateSelection
 baseline	fsl-foundation	reexport	Code::FrameViolation
@@ -6911,8 +6914,6 @@ baseline	fsl-foundation	reexport	Code::InvalidProbabilisticModel
 baseline	fsl-foundation	reexport	Code::InvalidSourceIdentity
 baseline	fsl-foundation	reexport	Code::InvalidUtf8
 baseline	fsl-foundation	reexport	Code::PopulationDeltaMismatch
-baseline	fsl-foundation	reexport	Code::RunTokenExhausted
-baseline	fsl-foundation	reexport	Code::UnimplementedCapability
 baseline	fsl-foundation	reexport	Code::UnrepresentableConstraint
 baseline	fsl-foundation	reexport	Code::is_incomplete
 baseline	fsl-foundation	reexport	Code::is_unsupported
@@ -7002,7 +7003,6 @@ baseline	fsl-jit	method	prepared::PreparedJit::return_out_of_range_status_for_te
 baseline	fsl-jit	reexport	CallableEntry
 baseline	fsl-jit	reexport	CallableEntry::call
 baseline	fsl-jit	reexport	CallableEntry::name
-baseline	fsl-jit	reexport	Jit
 baseline	fsl-jit	reexport	Jit::prepare_with_executable_memory_provider_for_test
 baseline	fsl-jit	reexport	PreparedJit
 baseline	fsl-jit	reexport	PreparedJit::call_metered
@@ -7012,7 +7012,6 @@ baseline	fsl-jit	reexport	PreparedJit::recorded_signature_for_test
 baseline	fsl-jit	reexport	PreparedJit::return_out_of_range_status_for_test
 baseline	fsl-jit	reexport	coverage
 baseline	fsl-jit	struct	prepared::CallableEntry
-baseline	fsl-jit	struct	prepared::Jit
 baseline	fsl-jit	struct	prepared::PreparedJit
 baseline	fsl-model-intake	field	inventory::InventoryArtifact::id
 baseline	fsl-model-intake	field	inventory::InventoryArtifact::object
@@ -9069,7 +9068,6 @@ baseline	fsl-replay-base	field	limits::AccountingLimits::0
 baseline	fsl-replay-base	field	limits::CallerLimits::engines
 baseline	fsl-replay-base	field	limits::CallerLimits::explore
 baseline	fsl-replay-base	field	limits::CallerLimits::library
-baseline	fsl-replay-base	field	limits::CallerLimits::prepare
 baseline	fsl-replay-base	field	limits::CallerLimits::render
 baseline	fsl-replay-base	field	limits::CallerLimits::temporal_evidence
 baseline	fsl-replay-base	field	limits::CallerLimits::workers
@@ -9312,7 +9310,6 @@ baseline	fsl-replay-base	method	limits::plan_search::PlanLimit::from_setting
 baseline	fsl-replay-base	method	limits::plan_search::PlanSearchLimits::get
 baseline	fsl-replay-base	method	limits::spine_limits::StageLimits::accounting_entries
 baseline	fsl-replay-base	method	limits::spine_limits::StageLimits::bound
-baseline	fsl-replay-base	method	limits::spine_limits::StageLimits::iter
 baseline	fsl-replay-base	method	limits::statistical_limits::StatisticalLimit::as_str
 baseline	fsl-replay-base	method	limits::statistical_limits::StatisticalLimit::setting
 baseline	fsl-replay-base	method	model_check::bound::BoundForm::as_str
@@ -13384,3 +13381,22 @@ baseline	fsl-string-edge	variant	error::Error::RulePathOutsideBase
 baseline	fsl-string-edge	variant	error::Error::RuleReasonEmpty
 baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 baseline	fsl-string-edge	variant	error::Error::RulesRead
+# QSL-4485: active rows for the named external-boundary registration in public-surface.origin.
+baseline	filament-spec-language	enum	complete::editor::DocumentFailure
+baseline	filament-spec-language	enum	complete::editor::DocumentResult
+baseline	filament-spec-language	field	complete::editor::DocumentBinding::revision
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::apply_format
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::edit
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::open
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::receive
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::request
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::text
+baseline	filament-spec-language	struct	complete::editor::AuthoringDocument
+baseline	filament-spec-language	struct	complete::editor::DocumentAnswer
+baseline	filament-spec-language	struct	complete::editor::DocumentRequest
+baseline	filament-spec-language	struct	complete::editor::DocumentRevision
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::Compiler
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::Cst
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::FormatCandidate
+baseline	filament-spec-language	variant	complete::editor::DocumentResult::Current
+baseline	filament-spec-language	variant	complete::editor::DocumentResult::Stale

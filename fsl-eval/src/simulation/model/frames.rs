@@ -2705,6 +2705,7 @@ impl Run<'_, '_, '_> {
     }
 
     /// The frame decision for `population` from `before` to `after`.
+    #[implements("FR-120-AC-3")]
     fn decide_population(
         &self,
         population: &DeclarationKey,
@@ -2754,10 +2755,12 @@ impl Run<'_, '_, '_> {
             &frame,
             &frame_objects(before),
             &frame_objects(after),
-            |_, left, right| match (left, right) {
-                (None, None) => true,
-                (Some(left), Some(right)) => values_equal(left, right),
-                (Some(_), None) | (None, Some(_)) => false,
+            |_, left, right| {
+                Ok(match (left, right) {
+                    (None, None) => true,
+                    (Some(left), Some(right)) => values_equal(left, right),
+                    (Some(_), None) | (None, Some(_)) => false,
+                })
             },
             &mut |_| Ok::<(), Infallible>(()),
         );

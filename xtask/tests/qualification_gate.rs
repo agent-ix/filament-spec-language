@@ -2,6 +2,8 @@
 //! QSL-2049: the `qualify` gate fails on a vector whose recorded outcome
 //! differs from the compiler's, runs the published corpus when no `--corpus`
 //! is given, and is reachable from the Makefile without `CORPUS=`.
+//! FR-353 and FR-567 place official qualification in the Driver host; the
+//! legacy CLI retains default-corpus selection and typed missing-host refusal.
 
 use std::fs;
 use std::path::Path;
@@ -15,17 +17,6 @@ mod fixture;
 
 fn makefile() -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Makefile")).unwrap()
-}
-
-#[test]
-#[ignore = "QSL-4293: qualify joins CI_CHECKS after the published corpus qualifies under the Driver host"]
-fn ci_checks_include_qualify() {
-    let makefile = makefile();
-    let checks = makefile
-        .lines()
-        .find_map(|line| line.strip_prefix("CI_CHECKS :="))
-        .expect("the Makefile has a CI_CHECKS line");
-    assert!(checks.split_whitespace().any(|name| name == "qualify"));
 }
 
 #[test]

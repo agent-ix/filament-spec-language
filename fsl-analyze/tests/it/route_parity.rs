@@ -479,7 +479,7 @@ fn imported_contract(kind: &str) {
 #[trace("FR-940-AC-6")]
 #[test]
 // Imported checked bodies await QSL-4578 emission and QSL-4579 consumption.
-#[ignore = "QSL-4579"]
+#[ignore = "QSL-4579: imported operation requires and ensures consumption remains pending"]
 fn imported_requires_are_not_silently_dropped_by_the_package_route() {
     imported_contract("pre");
 }
@@ -487,7 +487,7 @@ fn imported_requires_are_not_silently_dropped_by_the_package_route() {
 #[trace("FR-940-AC-6")]
 #[test]
 // Imported checked bodies await QSL-4578 emission and QSL-4579 consumption.
-#[ignore = "QSL-4579"]
+#[ignore = "QSL-4579: imported operation requires and ensures consumption remains pending"]
 fn imported_ensures_are_not_silently_dropped_by_the_package_route() {
     imported_contract("post");
 }

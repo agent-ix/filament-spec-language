@@ -3,6 +3,7 @@
 
 use super::{SemanticContext, Source, SourceReadLimits, SourceSelection, CONTRACT_VERSION};
 use fsl_foundation::Code;
+use ix_trace_rs::implements;
 
 /// Failure before invoking Quire, with a typed discriminator and actual context.
 #[derive(Debug, Eq, PartialEq, thiserror::Error, serde::Serialize)]
@@ -72,11 +73,12 @@ impl PreflightFailure {
     }
 }
 
-#[ix_trace_rs::string_edge]
-pub(super) fn check(
+/// FR-030: the original document's byte and line limits, checked before any
+/// extraction, each failing with its typed cause and the actual and
+/// configured values. Clause extraction and native-fence extraction share it.
+#[implements("FR-030-AC-5", "FR-662-AC-4")]
+pub(super) fn original_limits(
     original: &Source,
-    context: &SemanticContext,
-    selection: &SourceSelection,
     limits: SourceReadLimits,
 ) -> Result<(), Box<PreflightFailure>> {
     let actual = original.text().len();
@@ -91,6 +93,17 @@ pub(super) fn check(
     if actual.is_none_or(|actual| actual > maximum) {
         return Err(Box::new(PreflightFailure::SourceLines { actual, maximum }));
     }
+    Ok(())
+}
+
+#[ix_trace_rs::string_edge]
+pub(super) fn check(
+    original: &Source,
+    context: &SemanticContext,
+    selection: &SourceSelection,
+    limits: SourceReadLimits,
+) -> Result<(), Box<PreflightFailure>> {
+    original_limits(original, limits)?;
     if context.module.contract_version != CONTRACT_VERSION {
         return Err(Box::new(PreflightFailure::ContractVersion {
             actual: context.module.contract_version.clone(),

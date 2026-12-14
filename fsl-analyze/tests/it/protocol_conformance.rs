@@ -111,18 +111,7 @@ fn conformance(name: &str, unit: &str, members: Value, documents: &[(&str, Value
     let extra = json!({"items": [item]});
     let request = litmus_request(&ws, unit, extra);
     if !files.is_empty() {
-        let mut document: Value =
-            serde_json::from_slice(&std::fs::read(&request).expect("the analyzer request exists"))
-                .expect("the analyzer request is JSON");
-        document["request"]["documents"]
-            .as_array_mut()
-            .expect("the request retains the model snapshots")
-            .extend(files);
-        std::fs::write(
-            &request,
-            serde_json::to_vec(&document).expect("the analyzer request serializes"),
-        )
-        .expect("the analyzer request keeps snapshots and recording");
+        crate::recording_fixture::append_documents(&request, files);
     }
     analyze(&request).item(0)
 }
@@ -304,7 +293,6 @@ fn global_conformance_classifies_empty_over_as_no_instance() {
     "FSpec-FR-059-AC-2"
 )]
 #[test]
-#[ignore = "QSL-4360: rebuild out-of-protocol recording fixture with qualified native lifecycle"]
 fn an_out_of_protocol_send_declines_conformance() {
     let mut recording = order_recording(json!({"state": "closed", "premises": order_premises()}));
     recording["observations"]
@@ -334,7 +322,8 @@ fn an_out_of_protocol_send_declines_conformance() {
         }),
         "{item}"
     );
-    assert_eq!(item["global"]["complete"], false);
+    assert_eq!(item["record"]["cause"]["kind"], "incomplete-input", "{item}");
+    assert_no_authority(&item, &crate::recording_fixture::recording_identity());
     assert!(item["replay"].is_null(), "{item}");
 }
 
@@ -937,7 +926,6 @@ fn a_missing_role_is_declined_with_empty_universes() {
 /// withhold it without changing a decided verdict.
 #[trace("TC-2801", "FR-990-AC-3", "FSpec-FR-059-AC-5", "FSpec-FR-247-AC-5")]
 #[test]
-#[ignore = "QSL-4360: rebuild closure recording fixture with qualified native lifecycle"]
 fn only_a_closed_recording_closure_gives_complete_success() {
     let run = |state: &str| {
         conformance(
@@ -989,7 +977,6 @@ fn only_a_closed_recording_closure_gives_complete_success() {
 /// recording naming it, and an observed `finish` never upgrades `open`.
 #[trace("TC-2801", "FR-990-AC-4", "FSpec-FR-059-AC-5", "FSpec-FR-247-AC-3")]
 #[test]
-#[ignore = "QSL-4360: rebuild malformed recording fixtures with qualified native lifecycle"]
 fn a_malformed_closure_premise_set_refuses_the_recording() {
     let premises = order_premises();
     let all = premises.as_array().expect("premises").clone();

@@ -259,7 +259,7 @@ fn retained_timed_projection_preserves_original_work_storage_and_cancellation() 
                     &owner.timed_keys,
                     &mut preparation,
                 )
-                .map_err(dense_failure)
+                .map_err(pending_timed_model)
         };
         let counting = cancel.count_charges();
         let mut full = NativeJoinBudget::new(u64::MAX, u64::MAX);
@@ -326,7 +326,7 @@ fn retained_timed_projection_preserves_original_work_storage_and_cancellation() 
             )
             .unwrap_err();
         assert!(matches!(
-            Some(stopped(dense_failure(failure))),
+            Some(stopped(pending_timed_model(failure))),
             Some(InputPreparationStop::Native(
                 filament_contract_model::CheckedTraversalBudgetError::Cancelled {
                     cause: CancelCause::Deadline,

@@ -15,6 +15,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, EqualityOperator};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package_base::CheckedPackage;
+use ix_trace_rs::implements;
 
 use super::{
     BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType, EntryKind,
@@ -54,11 +55,28 @@ pub fn first_outside(
 ///
 /// # Errors
 /// Returns an internal fault if a checked operation has lost its semantic key.
-pub fn first_outside_body(
+#[implements("FR-560-AC-3")]
+fn first_outside_body(
     graph: &CheckedGraph,
     parameters: &[(String, ValueType)],
     body: CheckedNode<'_>,
     coverage: &BackendCoverage,
+) -> Result<Option<OutsideCoverage>, InternalFault> {
+    first_outside_body_with_calls(graph, parameters, body, coverage, |_, _| {})
+}
+
+/// Visit the calls preceding the first local coverage failure in clause-node
+/// order. A backend must resolve these targets before reporting that failure.
+///
+/// # Errors
+/// Returns an internal fault if a checked operation has lost its semantic key.
+#[implements("FR-560-AC-3")]
+pub fn first_outside_body_with_calls<'a>(
+    graph: &CheckedGraph,
+    parameters: &[(String, ValueType)],
+    body: CheckedNode<'a>,
+    coverage: &BackendCoverage,
+    mut visit_call: impl FnMut(usize, CheckedNode<'a>),
 ) -> Result<Option<OutsideCoverage>, InternalFault> {
     for (_, value_type) in parameters {
         if !coverage.lists_type(graph, value_type) {
@@ -75,6 +93,9 @@ pub fn first_outside_body(
                 construct,
                 location: node.location().clone(),
             }));
+        }
+        if let NodeKind::Call { function, .. } = node.kind() {
+            visit_call(*function, node);
         }
         pending.extend(node.children_iter().rev());
     }
