@@ -4652,7 +4652,6 @@ baseline	fsl-eval	enum	simulation::model::NativeCandidateVisit
 baseline	fsl-eval	enum	simulation::model::clock_domain::ClockDomainRefusal
 baseline	fsl-eval	enum	simulation::model::footprints::WithinStop
 baseline	fsl-eval	enum	simulation::model::input::ProtocolNodeReadError
-baseline	fsl-eval	enum	simulation::model::key_budget::ModelKeyPurpose
 baseline	fsl-eval	enum	simulation::model::operation_coverage::ModelCancelSource
 baseline	fsl-eval	enum	simulation::model::operation_coverage::ModelOperationCoverageLimit
 baseline	fsl-eval	enum	simulation::model::operation_coverage::ModelOperationCoverageReason
@@ -6761,7 +6760,6 @@ baseline	fsl-eval	variant	simulation::model::footprints::WithinStop::Violation
 baseline	fsl-eval	variant	simulation::model::input::ProtocolNodeReadError::Footprint
 baseline	fsl-eval	variant	simulation::model::input::ProtocolNodeReadError::Selection
 baseline	fsl-eval	variant	simulation::model::key_budget::ModelKeyPurpose::Emitted
-baseline	fsl-eval	variant	simulation::model::key_budget::ModelKeyPurpose::Temporary
 baseline	fsl-eval	variant	simulation::model::letters::LettersRefusal::ComponentsMismatch
 baseline	fsl-eval	variant	simulation::model::letters::LettersRefusal::HyperClauseOccurrenceMissing
 baseline	fsl-eval	variant	simulation::model::letters::LettersRefusal::OverNotReference
@@ -7500,7 +7498,6 @@ baseline	fsl-export	method	evidence::outcome::EvidenceOutcome::into_document
 baseline	fsl-export	method	evidence::settle::SettleContext::new
 baseline	fsl-export	method	map::ClauseFact::new
 baseline	fsl-export	method	map::PopulationBound::new
-baseline	fsl-export	method	outcome::ComposedOutcome::into_parts
 baseline	fsl-export	method	outcome::CompositionDiagnostic::into_parts
 baseline	fsl-export	method	tools::EvidenceBudget::new
 baseline	fsl-export	method	tools::HostTools::lean_environment
@@ -12129,7 +12126,6 @@ baseline	fsl-replay	reexport	TaskProductReferenceError
 baseline	fsl-replay	reexport	TaskProductShapeReason
 baseline	fsl-replay	reexport	TaskProductShapeRefusal
 baseline	fsl-replay	reexport	TaskQueueBound
-baseline	fsl-replay	reexport	TaskReplayResourceRefusal
 baseline	fsl-replay	reexport	TaskSchedulerControl
 baseline	fsl-replay	reexport	TaskSubtraction
 baseline	fsl-replay	reexport	TaskTimeProgress
@@ -14595,7 +14591,6 @@ baseline	fsl-replay-certificate-check	variant	certificate::task_product::replay:
 baseline	fsl-replay-certificate-check	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::MissingDelay
 baseline	fsl-replay-certificate-check	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Plan
 baseline	fsl-replay-certificate-check	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Product
-baseline	fsl-replay-certificate-check	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Resources
 baseline	fsl-replay-certificate-check	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::StateKey
 baseline	fsl-replay-certificate-check	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::TaskKey
 baseline	fsl-replay-certificate-check	variant	certificate::task_product::replay::TaskProductTraceReplayRefusal::Timed

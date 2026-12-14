@@ -90,10 +90,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_eval::value::expression::ModelRelationEvaluation",
     ),
     shared(
-        "S-8",
-        "fsl_eval::simulation::model::task_product::TaskProductTraceStep",
-    ),
-    shared(
         "S-9",
         "fsl_eval::simulation::protocol::ProtocolLoopProofKind",
     ),

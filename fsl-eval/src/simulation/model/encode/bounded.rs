@@ -25,8 +25,9 @@ use super::Typing;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 mod prepared;
+mod admission;
 pub use prepared::ModelKeyEncoder;
-use prepared::{FragmentKey, Fragments};
+use prepared::{FragmentKey, Fragments, OrderBytes};
 
 #[derive(Clone, Copy)]
 enum OutputPurpose {
@@ -306,41 +307,6 @@ impl<'a> Scope<'a> {
         Ok(output.bytes)
     }
 
-    #[implements("FR-120-AC-42")]
-    fn encoding_result<T>(
-        &self,
-        result: Result<T, Error>,
-        ordered: bool,
-    ) -> Result<T, ModelKeyError> {
-        let native_allocation =
-            self.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
-        let result = result.map_err(|error| {
-            let original = match error {
-                Error::Limit(_) | Error::Allocation { .. } => {
-                    ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))
-                }
-                Error::ReservationDenied { .. } => ModelKeyError::Denied,
-                _ => ModelKeyError::Unsupported("canonical value"),
-            };
-            self.preserve_key_failure(original)
-        });
-        if ordered {
-            // The diagnostic envelope keeps its original first failed operation.
-            if let Some(error) = self.refused.borrow_mut().take() {
-                return Err(error);
-            }
-        }
-        // Admission and physical failures retain precedence over later polling.
-        // Ordinary semantic refusals retain their post-action cancellation order.
-        if !self.has_admission_or_allocation_refusal() && !native_allocation {
-            self.poll()?;
-        }
-        if let Some(error) = self.refused.borrow_mut().take() {
-            return Err(error);
-        }
-        result
-    }
-
     fn decimal(
         &self,
         value: &Integer,
@@ -426,26 +392,6 @@ impl<'a> Scope<'a> {
             _ => ModelKeyError::Unsupported("canonical string measurement"),
         })?;
         Ok(count.bytes)
-    }
-
-    #[implements("FR-120-AC-42")]
-    fn text_equal(&self, left: &str, right: &str) -> Result<bool, ModelKeyError> {
-        if self.admission.is_none() {
-            return Ok(left == right);
-        }
-        self.work(1)?;
-        if left.len() != right.len() {
-            return Ok(false);
-        }
-        let (mut left, mut right) = (left.bytes(), right.bytes());
-        loop {
-            self.work(1)?;
-            match (left.next(), right.next()) {
-                (Some(left), Some(right)) if left == right => {}
-                (None, None) => return Ok(true),
-                _ => return Ok(false),
-            }
-        }
     }
 
     #[implements("FR-226-AC-13")]
@@ -787,19 +733,6 @@ struct ArenaMember {
     node: usize,
     order_bytes: Option<OrderBytes>,
 }
-enum OrderBytes {
-    Owned(Vec<u8>),
-    Prepared(Arc<CanonicalValue>),
-}
-impl std::ops::Deref for OrderBytes {
-    type Target = [u8];
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Owned(bytes) => bytes,
-            Self::Prepared(value) => value.as_bytes(),
-        }
-    }
-}
 struct Frame {
     members: Vec<ArenaMember>,
     object: bool,
@@ -825,27 +758,9 @@ impl<'s, 'a> Bounded<'s, 'a> {
             produced: 0,
         }
     }
-    #[implements("FR-120-AC-42")]
-    fn with_fragments(scope: &'s Scope<'a>, fragments: &'s RefCell<Fragments>) -> Self {
-        Self {
-            fragments: Some(fragments),
-            ..Self::new(scope)
-        }
-    }
     fn encode_node(&self, node: usize) -> Result<Vec<u8>, ModelKeyError> {
         self.scope
             .canonical(|writer| write_arena(self.scope, &self.nodes, node, writer))
-    }
-    #[implements("FR-120-AC-42")]
-    fn order_bytes(&self, node: usize) -> Result<OrderBytes, ModelKeyError> {
-        if let Some(ArenaNode::Prepared(value)) = self.nodes.get(node) {
-            // Its opaque native owner already certifies the exact canonical
-            // bytes used by ordering. Borrow that immutable projection;
-            // comparisons below still charge every examined byte.
-            self.scope.work(1)?;
-            return Ok(OrderBytes::Prepared(Arc::clone(value)));
-        }
-        self.encode_node(node).map(OrderBytes::Owned)
     }
     #[implements("FR-120-AC-42")]
     fn finish_bytes(&self) -> Result<Vec<u8>, ModelKeyError> {

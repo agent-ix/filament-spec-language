@@ -18,6 +18,42 @@ pub struct ModelKeyEncoder<'s, 'm> {
     fragments: RefCell<Fragments>,
 }
 
+pub(super) enum OrderBytes {
+    Owned(Vec<u8>),
+    Prepared(Arc<CanonicalValue>),
+}
+impl std::ops::Deref for OrderBytes {
+    type Target = [u8];
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Prepared(value) => value.as_bytes(),
+        }
+    }
+}
+
+impl<'s, 'a> Bounded<'s, 'a> {
+    #[implements("FR-120-AC-42")]
+    fn with_fragments(scope: &'s Scope<'a>, fragments: &'s RefCell<Fragments>) -> Self {
+        Self {
+            fragments: Some(fragments),
+            ..Self::new(scope)
+        }
+    }
+
+    #[implements("FR-120-AC-42")]
+    pub(super) fn order_bytes(&self, node: usize) -> Result<OrderBytes, ModelKeyError> {
+        if let Some(ArenaNode::Prepared(value)) = self.nodes.get(node) {
+            // Its opaque native owner already certifies the exact canonical
+            // bytes used by ordering. Borrow that immutable projection;
+            // comparisons below still charge every examined byte.
+            self.scope.work(1)?;
+            return Ok(OrderBytes::Prepared(Arc::clone(value)));
+        }
+        self.encode_node(node).map(OrderBytes::Owned)
+    }
+}
+
 impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
     #[implements("FR-120-AC-42")]
     pub(in super::super::super) fn new(
