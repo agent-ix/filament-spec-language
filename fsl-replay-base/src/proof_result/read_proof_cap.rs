@@ -104,10 +104,14 @@ impl TerminalValue {
 impl<A, D> super::TerminalStorage<A, D> {
     /// Cap only byte-read proof certification while preserving all original
     /// record metadata, diagnostics, warnings, and the proof source itself.
-    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
+    #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8", "FR-1030-AC-13")]
     pub fn cap_certification_from_bytes(self) -> Self {
         Self {
             value: self.value.cap_certification_from_bytes(),
+            transfer_context: self.transfer_context.map(|mut context| {
+                context.cap_from_bytes();
+                context
+            }),
             ..self
         }
     }

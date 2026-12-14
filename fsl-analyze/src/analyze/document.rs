@@ -54,7 +54,6 @@ use super::{
     NegotiatedItem, Payload, SourceProvision, SubjectBinding, TemporalItem,
 };
 pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
-use fsl_eval::simulation::model::PopulationUniverse;
 
 mod admitted;
 mod resolve_item;
@@ -93,19 +92,18 @@ pub struct SubjectSelection {
     pub memory: Vec<fsl_eval::simulation::protocol::MemorySelection>,
 }
 
-#[implements("FR-480-AC-2")]
+#[cfg(test)]
 fn unique_source_population(
     population: &str,
     declarations: impl IntoIterator<Item = DeclarationKey>,
 ) -> Result<Option<DeclarationKey>, AmbiguousSourcePopulation> {
-    let declarations: BTreeSet<_> = declarations.into_iter().collect();
-    if declarations.len() > 1 {
-        return Err(AmbiguousSourcePopulation {
-            population: PopulationName::decode(population.to_owned()),
-            declarations: declarations.into_iter().collect(),
-        });
-    }
-    Ok(declarations.into_iter().next())
+    fsl_replay::unique_source_population(population, declarations).map_err(|refusal| {
+        let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
+        AmbiguousSourcePopulation {
+            population: PopulationName::decode(population),
+            declarations,
+        }
+    })
 }
 
 /// FSL FR-1033: an `over` binding, FSpec FR-433's `{reference}` spelling.
@@ -488,28 +486,18 @@ impl SubjectSelection {
     /// [`UniverseRefusal::Unprovisioned`] naming the first entry no
     /// provisioned snapshot answers, and [`UniverseRefusal::Incomplete`]
     /// naming the first population a referenced snapshot marks incomplete.
+    #[implements("FR-620-AC-10", "FR-1030-AC-13")]
     pub fn check_universes(&self, documents: &DocumentProvision) -> Result<(), UniverseRefusal> {
-        for (position, selection) in self.universes.iter().enumerate() {
-            let Some(read) = documents
-                .get(&selection.reference())
-                .and_then(|bytes| snapshot(bytes))
-            else {
-                return Err(UniverseRefusal::Unprovisioned {
-                    position,
-                    entry: selection.clone(),
-                });
-            };
-            if let Some(population) = read
-                .populations
-                .iter()
-                .find(|population| !population.complete)
-            {
-                return Err(UniverseRefusal::Incomplete {
-                    population: population.population.clone(),
-                });
-            }
-        }
-        Ok(())
+        use fsl_replay::{check_universes, SubjectDocuments, UniverseSelectionRefusal};
+        check_universes(self.universes.iter().map(DocumentSelection::reference), SubjectDocuments::from_provision(documents))
+            .map_err(|refusal| match refusal {
+                UniverseSelectionRefusal::Unprovisioned { position, entry } => UniverseRefusal::Unprovisioned {
+                    position, entry: DocumentSelection::of(&entry),
+                },
+                UniverseSelectionRefusal::Incomplete { population } => UniverseRefusal::Incomplete {
+                    population: PopulationKey::decode(population),
+                },
+            })
     }
 
     /// The binding `analyze` takes over this subject: the initial states,
@@ -535,7 +523,7 @@ impl SubjectSelection {
     ///
     /// Returns [`AmbiguousSourcePopulation`] when more than one checked
     /// source declaration has the scheme-less population name.
-    #[implements("FR-569-AC-9", "FR-480-AC-2")]
+    #[implements("FR-569-AC-9", "FR-480-AC-2", "FR-1030-AC-13")]
     #[ix_trace_rs::string_edge]
     pub fn binding_with_source_packages<'a>(
         &self,
@@ -543,64 +531,21 @@ impl SubjectSelection {
         documents: &'a DocumentProvision,
         source_packages: &[fsl_semantics::model::domain_package::DomainPackage],
     ) -> Result<SubjectBinding<'a>, AmbiguousSourcePopulation> {
-        let mut universes: BTreeMap<DeclarationKey, (Vec<String>, BTreeSet<String>)> =
-            BTreeMap::new();
-        for read in self.universes.iter().filter_map(|selection| {
-            documents
-                .get(&selection.reference())
-                .and_then(|bytes| snapshot(bytes))
-        }) {
-            for population in read
-                .populations
-                .iter()
-                .filter(|population| population.complete)
-            {
-                // A hyper subject can share one snapshot across selected
-                // models. Its `model` header names one model, while each
-                // population identity names its own declaring package.
-                let source_declaration = if population.population.as_str().starts_with("ix://") {
-                    None
-                } else {
-                    unique_source_population(
-                        population.population.as_str(),
-                        source_packages
-                            .iter()
-                            .flat_map(|source| &source.records)
-                            .filter_map(|record| match record {
-                                fsl_semantics::model::domain_package::DomainPackageRecord::Population(
-                                    source_population,
-                                ) if source_population.key.node.rsplit('/').next()
-                                    == Some(population.population.as_str()) =>
-                                {
-                                    Some(source_population.key.clone())
-                                }
-                                _ => None,
-                            }),
-                    )?
-                };
-                let declaration = population
-                    .population
-                    .as_str()
-                    .strip_prefix("ix://")
-                    .and_then(|identity| identity.rsplit_once('/'))
-                    .map(|(package, _)| DeclarationKey {
-                        package: package.to_owned(),
-                        node: population.population.to_string(),
-                    })
-                    .or(source_declaration)
-                    .unwrap_or_else(|| DeclarationKey {
-                        package: read.model.identity.clone(),
-                        node: population.population.to_string(),
-                    });
-                let (keys, seen) = universes.entry(declaration).or_default();
-                for object in &population.objects {
-                    if seen.insert(object.key.clone()) {
-                        keys.push(object.key.clone());
-                    }
-                }
-            }
-        }
+        let universes = fsl_replay::bind_universes(
+            self.universes.iter().map(DocumentSelection::reference),
+            fsl_replay::SubjectDocuments::from_provision(documents),
+            source_packages,
+        )
+        .map_err(|refusal| {
+            let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
+            AmbiguousSourcePopulation { population: PopulationName::decode(population), declarations }
+        })?;
         Ok(SubjectBinding {
+            universe_selectors: self
+                .universes
+                .iter()
+                .map(DocumentSelection::reference)
+                .collect(),
             packages,
             snapshots: documents,
             initial: self
@@ -608,10 +553,7 @@ impl SubjectSelection {
                 .iter()
                 .map(DocumentSelection::reference)
                 .collect(),
-            universes: universes
-                .into_iter()
-                .map(|(population, (keys, _))| PopulationUniverse { population, keys })
-                .collect(),
+            universes,
         })
     }
 
@@ -752,7 +694,8 @@ pub enum UniverseRefusal {
 /// is admitted by the engine's binding.
 #[derive(Deserialize)]
 struct SnapshotRead {
-    model: SnapshotModel,
+    #[serde(rename = "model")]
+    _model: SnapshotModel,
     anchor: SnapshotAnchor,
     #[serde(default)]
     populations: Vec<SnapshotPopulation>,
@@ -767,7 +710,8 @@ impl SnapshotRead {
 
 #[derive(Deserialize)]
 struct SnapshotModel {
-    identity: String,
+    #[serde(rename = "identity")]
+    _identity: String,
 }
 
 #[derive(Deserialize)]
@@ -779,13 +723,14 @@ struct SnapshotAnchor {
 struct SnapshotPopulation {
     population: PopulationKey,
     complete: bool,
-    #[serde(default)]
-    objects: Vec<SnapshotObject>,
+    #[serde(default, rename = "objects")]
+    _objects: Vec<SnapshotObject>,
 }
 
 #[derive(Deserialize)]
 struct SnapshotObject {
-    key: String,
+    #[serde(rename = "key")]
+    _key: String,
 }
 
 fn snapshot(bytes: &[u8]) -> Option<SnapshotRead> {
@@ -1708,8 +1653,7 @@ fn resolve_probabilistic_selection(
         selection: Ok(ProbabilisticSelection::default()),
         stated_limits: Vec::new(),
     };
-    let Some(input) =
-        input.or((kind == Capability::ProbabilisticSatisfaction).then_some(&default))
+    let Some(input) = input.or((kind == Capability::ProbabilisticSatisfaction).then_some(&default))
     else {
         return Ok(None);
     };
@@ -5796,7 +5740,8 @@ mod composition_gate_tests {
             let inline = TerminalRecord::proved(index(1), BackendId::new("fixture"), checks);
             assert_eq!(super::is_nonvacuous_proof(inline.value()), checks > 0);
             let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 1024, output_bytes: 65_536,
+                work_units: 1024,
+                output_bytes: 65_536,
             });
             let (shared, original) = inline.try_share_value(&mut owner).expect("share proof");
             assert_eq!(super::is_nonvacuous_proof(shared.value()), checks > 0);
@@ -5814,8 +5759,9 @@ mod composition_gate_tests {
             assert_eq!(original.certification(), Some(Certification::Certified));
 
             let composition = TerminalRecord::proved(index(0), BackendId::new("fixture"), 1);
-            let (composition, composition_source) =
-                composition.try_share_value(&mut owner).expect("share composition");
+            let (composition, composition_source) = composition
+                .try_share_value(&mut owner)
+                .expect("share composition");
             let composition = composition.cap_certification_from_bytes();
             let mut records = vec![composition, capped];
             gate_compositions(&mut records, &BTreeMap::from([(index(0), entries(&[1]))]));

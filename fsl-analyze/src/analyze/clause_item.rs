@@ -243,6 +243,7 @@ impl<'a> ClauseSubject<'a> {
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-621-AC-37")]
+    #[implements("FR-1030-AC-13")]
     pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
         let subject = self.clone();
         let claim = OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone());
@@ -285,11 +286,13 @@ impl<'a> ClauseSubject<'a> {
                     clause: subject.node.clause(),
                     letters: &letters,
                 };
-                let Some(certificate_subject) =
+                let Some(mut certificate_subject) =
                     super::checked_model_subject(&subject.model_subject())
                 else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
+                certificate_subject.binding.universe_selectors =
+                    subject.binding.universe_selectors.clone();
                 let package_provision = crate::provider::package_provision_for_analysis(
                     subject.package,
                     &subject.selections,
@@ -1474,6 +1477,7 @@ impl<'a> PackageClauseSubject<'a> {
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-621-AC-37")]
+    #[implements("FR-1030-AC-13")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let output_claim = claim.clone();
@@ -1518,11 +1522,13 @@ impl<'a> PackageClauseSubject<'a> {
                     clause: &subject.source_clause,
                     letters: &letters,
                 };
-                let Some(certificate_subject) =
+                let Some(mut certificate_subject) =
                     super::checked_model_subject(&subject.model_subject())
                 else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
+                certificate_subject.binding.universe_selectors =
+                    subject.binding.universe_selectors.clone();
                 let report = settle_model_item(
                     index,
                     ModelItem {
@@ -2481,6 +2487,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         .with_temporal_selections(vec![selection]);
         let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
         let binding = SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &packages,
             snapshots: &snapshots,
             initial: vec![],

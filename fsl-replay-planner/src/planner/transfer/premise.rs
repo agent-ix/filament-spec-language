@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Original native records and strictly admitted supplied transfer pairs.
+
+use fsl_replay_settle::TerminalRecord;
+use ix_trace_rs::implements;
+use serde_json::Value;
+
+use super::super::{
+    read_premise_item, read_result_entry, EntryOrigin, Fault, ItemKey, RequestRefusal,
+};
+
+/// One native record selector or one immutable supplied-pair admission.
+#[derive(Clone, Copy)]
+pub struct TransferPremise<'a>(Origin<'a>);
+
+#[derive(Clone, Copy)]
+enum Origin<'a> {
+    Native(&'a ItemKey, &'a TerminalRecord),
+    Supplied(&'a SuppliedTransferPremise),
+}
+
+impl<'a> TransferPremise<'a> {
+    /// Select an original native record. This grants no custody: settlement
+    /// checks the record's retained origin and complete selected key.
+    #[implements("FR-1030-AC-13")]
+    pub fn native(key: &'a ItemKey, record: &'a TerminalRecord) -> Self {
+        Self(Origin::Native(key, record))
+    }
+
+    pub(super) fn parts(self) -> (&'a ItemKey, &'a TerminalRecord) {
+        match self.0 {
+            Origin::Native(key, record) => (key, record),
+            Origin::Supplied(pair) => (&pair.key, &pair.record),
+        }
+    }
+
+    pub(super) fn is_supplied(self) -> bool {
+        matches!(self.0, Origin::Supplied(_))
+    }
+}
+
+/// A complete first-party request/result pair, bound to its actual parsed
+/// key and capped record. Neither member can be replaced after admission.
+///
+/// ```compile_fail
+/// use fsl_replay_planner::planner::SuppliedTransferPremise;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1030-AC-3", "FR-1030-AC-13")]
+/// fn forge(pair: &mut SuppliedTransferPremise, key: fsl_replay_planner::planner::ItemKey) {
+///     pair.key = key;
+/// }
+/// ```
+#[derive(Debug)]
+pub struct SuppliedTransferPremise {
+    key: ItemKey,
+    record: TerminalRecord,
+}
+
+impl SuppliedTransferPremise {
+    /// The immutable identity actually read from the paired request.
+    #[implements("FR-1030-AC-3")]
+    pub fn key(&self) -> &ItemKey {
+        &self.key
+    }
+
+    /// Borrow the original admitted pair without exposing a record setter.
+    #[implements("FR-1030-AC-3", "FR-1030-AC-13")]
+    pub fn as_premise(&self) -> TransferPremise<'_> {
+        TransferPremise(Origin::Supplied(self))
+    }
+}
+
+/// Strictly read an AC-3 supplied request/result pair before granting its
+/// distinct supplied origin. Native records cannot acquire this origin.
+///
+/// # Errors
+/// Retains the request or first-party entry refusal, or refuses either
+/// request/result join mismatch before capping and retaining the record.
+#[implements("FR-1030-AC-3", "FR-1030-AC-13", "FR-529-AC-13")]
+#[ix_trace_rs::string_edge]
+pub fn read_supplied_transfer_premise(
+    value: &Value,
+) -> Result<SuppliedTransferPremise, RequestRefusal> {
+    let members = super::super::json::object(value, "")?;
+    super::super::json::check_members(members, "", &["request", "result"], &["counterexamples"])?;
+    if let Some(counterexamples) = members.get("counterexamples") {
+        super::super::json::object(counterexamples, "/counterexamples")?;
+    }
+    let request = super::super::json::require(members, "request", "")?;
+    let item = read_premise_item(request).map_err(|fault| fault.under("/request"))?;
+    let result = super::super::json::require(members, "result", "")?;
+    let entry = read_result_entry(result, 0, EntryOrigin::FirstParty).map_err(|refusal| {
+        RequestRefusal::Entry {
+            pointer: "/result".to_owned(),
+            refusal: Box::new(refusal),
+        }
+    })?;
+    if entry.request_index != item.request_index {
+        return Err(Fault::invalid("/result/request_index".to_owned()).into());
+    }
+    if entry.kind != item.key.kind {
+        return Err(Fault::invalid("/result/kind".to_owned()).into());
+    }
+    let entry = entry.read_from_bytes();
+    Ok(SuppliedTransferPremise {
+        key: item.key,
+        record: entry.record,
+    })
+}

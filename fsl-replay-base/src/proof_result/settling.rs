@@ -4,12 +4,13 @@
 //! Provider records use the uninhabited authority. Settlement uses a distinct
 //! authority with a private constructor. The storage is invariant in that type
 //! and never returns a key, including when splitting or mapping a record.
-use ix_trace_rs::implements;
 use super::InconclusiveCause;
+use ix_trace_rs::implements;
 
-
-use super::{warning_retention, CrossCheckRun, RecordWarnings, RetainedWarningSource,
-    TerminalStorage, TerminalValue};
+use super::{
+    warning_retention, CrossCheckRun, RecordWarnings, RetainedWarningSource, TerminalStorage,
+    TerminalValue,
+};
 use crate::probability_certificate_data::ExactProbabilityCertificate;
 use crate::result::ReplayResult;
 use crate::shared_wire::diagnostic::RecordedDiagnosticStream;
@@ -19,16 +20,27 @@ use fsl_foundation::budget::VerdictCancellation;
 #[doc(hidden)]
 pub enum SettlementWrite {
     /// Original verdict, replay and proof documents.
-    Verdict(TerminalValue, Option<ReplayResult>, Option<Box<ExactProbabilityCertificate>>,
-        Option<Box<[u8]>>, Option<Box<[u8]>>),
+    Verdict(
+        TerminalValue,
+        Option<ReplayResult>,
+        Option<Box<ExactProbabilityCertificate>>,
+        Option<Box<[u8]>>,
+        Option<Box<[u8]>>,
+    ),
     /// Source owners, transferred without copying.
-    Provenance(Option<RetainedWarningSource>, Option<VerdictCancellation>, Option<RecordedDiagnosticStream>),
+    Provenance(
+        Option<RetainedWarningSource>,
+        Option<VerdictCancellation>,
+        Option<RecordedDiagnosticStream>,
+    ),
     /// A disagreement drops the previous evidence.
     Disagreement(InconclusiveCause),
     /// The admitted warnings of the checked model.
     Warnings(RecordWarnings),
     /// A solver report.
     CrossCheck(CrossCheckRun),
+    /// Original checked transfer premise and its unchanged settlement value.
+    TransferContext(std::sync::Arc<super::transfer_context::TransferContextInput>),
 }
 
 impl<A> TerminalStorage<A> {
@@ -55,7 +67,9 @@ impl<A> TerminalStorage<A> {
                     self.load_buffering_diagnostics = Some(stream);
                 }
             }
-            SettlementWrite::Warnings(warnings) => self.warnings = warnings.into_terminal_warnings(),
+            SettlementWrite::Warnings(warnings) => {
+                self.warnings = warnings.into_terminal_warnings()
+            }
             SettlementWrite::Disagreement(cause) => {
                 let mut disagreement =
                     Self::from_value(self.request_index, TerminalValue::Inconclusive(cause));
@@ -66,6 +80,11 @@ impl<A> TerminalStorage<A> {
                 *self = disagreement;
             }
             SettlementWrite::CrossCheck(run) => self.cross_check = Some(run),
+            SettlementWrite::TransferContext(context) => {
+                let context = super::transfer_context::TransferContext::new(context);
+                self.transfer_context =
+                    Some(super::transfer_context::TransferCustody::native(context));
+            }
         }
     }
 }

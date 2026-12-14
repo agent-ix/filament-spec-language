@@ -1076,6 +1076,10 @@ pub use certificate::subject::{
     ModelTraceSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     TimedReplay,
 };
+pub use fsl_replay_base::proof_result::subject_universes::{
+    bind_universes, check_universes, unique_source_population, AmbiguousUniversePopulation,
+    SubjectDocuments, UniverseSelectionRefusal,
+};
 pub use certificate::task_product::wire::{
     task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,
     task_product_to_wire_with_references,

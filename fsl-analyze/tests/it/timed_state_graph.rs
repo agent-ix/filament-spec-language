@@ -1072,6 +1072,7 @@ fn settle_over_base_with(
         keys: vec!["c".to_owned()],
     });
     let binding = SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: request.packages,
         snapshots: &snapshots,
         initial: request.initial.clone(),
@@ -2529,6 +2530,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
     }
     let input = RunInput::source(package);
     let binding = SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: request.packages,
         snapshots: &snapshots,
         initial: request.initial,

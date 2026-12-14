@@ -306,6 +306,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
         UNLIMITED,
     );
     let mut binding = fsl_analyze::analyze::SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: &documents.packages,
         snapshots: &documents.snapshots,
         initial: vec![initial],
