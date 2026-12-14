@@ -99,7 +99,8 @@ which settles by "Behavior" below (ADR-026 CF-4, ADR-028 CE-5) and not
   (FR-750 "Dispatch"): the certificate of a `proved` record and the witness
   of a trace exact replay returns `NotExact` for. Every other certificate
   is read and recorded unchecked.
-- A flowpipe's stated coverage SHALL be checked against its dwells and the claim's required clock dimension and extent. Caller-supplied coverage is an obligation, never evidence. The pre-jump endpoint reading SHALL be removed only when every endpoint state is proved unable to continue flowing under the source invariant, the sole transition is definitely enabled over that whole endpoint, and its checked child starts at the exact shared instant. Enabledness alone does not force a jump; an unknown boundary reading keeps the source reading.
+- The checker SHALL check a flowpipe's stated coverage against its dwells and the claim's required clock dimension and extent. Caller-supplied coverage is an obligation, never evidence.
+- The checker SHALL remove the pre-jump endpoint reading only when every endpoint state is proved unable to continue flowing under the source invariant, the sole transition is definitely enabled over that whole endpoint, and its checked child starts at the exact shared instant. Enabledness alone does not force a jump; an unknown boundary reading keeps the source reading.
 
 ## Acceptance Criteria
 
