@@ -111,18 +111,7 @@ fn conformance(name: &str, unit: &str, members: Value, documents: &[(&str, Value
     let extra = json!({"items": [item]});
     let request = litmus_request(&ws, unit, extra);
     if !files.is_empty() {
-        let mut document: Value =
-            serde_json::from_slice(&std::fs::read(&request).expect("the analyzer request exists"))
-                .expect("the analyzer request is JSON");
-        document["request"]["documents"]
-            .as_array_mut()
-            .expect("the request retains the model snapshots")
-            .extend(files);
-        std::fs::write(
-            &request,
-            serde_json::to_vec(&document).expect("the analyzer request serializes"),
-        )
-        .expect("the analyzer request keeps snapshots and recording");
+        crate::recording_fixture::append_documents(&request, files);
     }
     analyze(&request).item(0)
 }

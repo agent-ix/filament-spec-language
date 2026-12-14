@@ -2,6 +2,7 @@
 //! FR-895: replay-mode reading and obligation assessment of protocol recordings.
 
 use crate::fill::CellStarts as _;
+use crate::recording_fixture::origin::{FinalCheckpoint, PAY};
 use fsl_analyze::protocol_analysis::recording::{
     assess_recording, RecordingAssessment, RecordingFact, RecordingGlobalResult, RecordingVerdict,
 };
@@ -446,7 +447,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         ]
     }))
     .unwrap();
-    let assess = |run: &Value| {
+    let assess = |run: &Value, bindings: &RecordingWorkflowBindings| {
         recording_assessment_native_prefixes(
             &system,
             run.to_string().as_bytes(),
@@ -456,7 +457,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
             },
             &Default::default(),
             None,
-            Some(&bindings),
+            Some(bindings),
             &budget,
             &cancel,
             filament_contract_model::NativeJoinLocus {
@@ -466,7 +467,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         )
         .expect("the genuine recording owner settles")
     };
-    let (settled, prefixes) = assess(&run);
+    let (settled, prefixes) = assess(&run, &bindings);
     let prefixes = prefixes.expect("the future original-index entry does not refuse a prefix");
     assert_eq!(prefixes.len(), 2);
     let first = prefixes[0]
@@ -485,8 +486,10 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
     assert!(final_facts.owner_refusal().is_none());
     assert!(final_facts.evidence_refusal().is_none());
     // The receive appears only at the second causal prefix, at original index 0.
-    run["observations"][0]["instance"] = json!(second_workflow_key());
-    let (contradicted, _) = assess(&run);
+    let mut contradictory = serde_json::to_value(&bindings).unwrap();
+    contradictory["entries"][0]["instance"] = json!(second_workflow_key());
+    let contradictory = serde_json::from_value(contradictory).unwrap();
+    let (contradicted, _) = assess(&run, &contradictory);
     let refusal = contradicted
         .native_facts()
         .unwrap()
@@ -628,7 +631,7 @@ fn global_pay_item(name: &str, body: &str, mut recording: Value) -> Value {
                        Some(crate::recording_fixture::fill_subject(body, "Pay", "cells", "c")))],
               "clocks":{"c":{"kind":"timed", "unit":"s"}}}),
     );
-    crate::recording_fixture::append_document(&path, "recording.json");
+    crate::recording_fixture::append_documents(&path, vec![json!({"file": "recording.json"})]);
     analyze(&path).item(0)
 }
 
@@ -685,17 +688,6 @@ pub(crate) fn compensation_attempt(identity: &str, outcome: &str, retry_of: Opti
     })
 }
 
-pub(crate) fn recovery(outcome: &str) -> Value {
-    json!({
-        "kind": "recovery",
-        "node": "Pay::Main::Paid",
-        "role": "w",
-        "instance": workflow_key(),
-        "keys": {"registration": "registration-1"},
-        "outcome": outcome
-    })
-}
-
 pub(crate) fn paid_effect(identity: &str, attempt: &str) -> Value {
     paid_effect_at(identity, attempt, 0)
 }
@@ -713,6 +705,48 @@ fn paid_effect_at(identity: &str, attempt: &str, ordinal: u64) -> Value {
         },
         "occurrence": {"path": [], "ordinal": ordinal}
     })
+}
+
+/// Project recovery records from the same checked owner's original native checkpoints.
+fn with_paid_recoveries(
+    source: &str,
+    checkpoints: &[FinalCheckpoint],
+    inspect: impl Fn(&fsl_package::CheckedPackage, &[Value]),
+) {
+    use crate::recording_fixture::origin::{
+        authored_checkpoint, with_fixture_routes_and_subject_for, FixtureModel,
+    };
+
+    with_fixture_routes_and_subject_for(
+        source,
+        "Pay",
+        FixtureModel::Fill,
+        Some(("c", "s")),
+        |_, _, system, budget, cancel, definitions, _, package| {
+            let recoveries: Vec<_> = checkpoints
+                .iter()
+                .map(|checkpoint| {
+                    let completed = authored_checkpoint(
+                        system,
+                        budget,
+                        cancel,
+                        definitions.get(&0).expect("Refund definition"),
+                        *checkpoint,
+                    );
+                    let mut recovery = completed["observations"]
+                        .as_array()
+                        .expect("authored observations")
+                        .iter()
+                        .find(|row| row["kind"] == "recovery")
+                        .expect("the original native completion")
+                        .clone();
+                    recovery["instance"] = json!(workflow_key());
+                    recovery
+                })
+                .collect();
+            inspect(package, &recoveries);
+        },
+    );
 }
 
 fn assess_paid(
@@ -1533,32 +1567,12 @@ fn two_effect_keys_for_one_paid_occurrence_report_a_duplicate_fact() {
 #[trace("TC-2528", "FR-894-AC-3")]
 #[test]
 fn failed_attempt_then_successful_retry_has_one_effect_and_no_duplicate() {
-    use crate::recording_fixture::origin::{
-        authored_checkpoint, with_fixture_routes_and_subject_for, FinalCheckpoint, FixtureModel,
-        PAY,
-    };
     let source = PAY.to_owned();
-    with_fixture_routes_and_subject_for(
+    with_paid_recoveries(
         &source,
-        "Pay",
-        FixtureModel::Fill,
-        Some(("c", "s")),
-        |_, _, system, budget, cancel, definitions, _, package| {
-            let completed = authored_checkpoint(
-                system,
-                budget,
-                cancel,
-                definitions.get(&0).expect("Refund definition"),
-                FinalCheckpoint::Recovered,
-            );
-            let mut recovery = completed["observations"]
-                .as_array()
-                .expect("authored observations")
-                .iter()
-                .find(|row| row["kind"] == "recovery")
-                .expect("the original native completion")
-                .clone();
-            recovery["instance"] = json!(workflow_key());
+        &[FinalCheckpoint::Recovered],
+        |package, recoveries| {
+            let recovery = recoveries[0].clone();
             let run = paid_recording(json!([
                 paid_effect("effect-2", "operation-2"),
                 compensation_attempt("comp-1", "failed", None),
@@ -1604,32 +1618,12 @@ fn failed_attempt_then_successful_retry_has_one_effect_and_no_duplicate() {
 #[trace("TC-2528", "FR-894-AC-3")]
 #[test]
 fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
-    use crate::recording_fixture::origin::{
-        authored_checkpoint, with_fixture_routes_and_subject_for, FinalCheckpoint, FixtureModel,
-        PAY,
-    };
     let source = PAY.to_owned();
-    with_fixture_routes_and_subject_for(
+    with_paid_recoveries(
         &source,
-        "Pay",
-        FixtureModel::Fill,
-        Some(("c", "s")),
-        |_, _, system, budget, cancel, definitions, _, package| {
-            let completed = authored_checkpoint(
-                system,
-                budget,
-                cancel,
-                definitions.get(&0).expect("Refund definition"),
-                FinalCheckpoint::Recovered,
-            );
-            let mut recovery = completed["observations"]
-                .as_array()
-                .expect("authored observations")
-                .iter()
-                .find(|row| row["kind"] == "recovery")
-                .expect("the original native completion")
-                .clone();
-            recovery["instance"] = json!(workflow_key());
+        &[FinalCheckpoint::Recovered],
+        |package, recoveries| {
+            let recovery = recoveries[0].clone();
             let run = paid_recording(json!([
                 paid_effect("effect-1", "operation-1"),
                 paid_effect("effect-2", "operation-2"),
@@ -1892,47 +1886,13 @@ fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_sa
 )]
 #[test]
 fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cause() {
-    use crate::recording_fixture::origin::{
-        authored_checkpoint, with_fixture_routes_and_subject_for, FinalCheckpoint, FixtureModel,
-        PAY,
-    };
     let source = PAY.replace("attempts 2 of Attempt;", "attempts 1 of Attempt;");
-    with_fixture_routes_and_subject_for(
+    with_paid_recoveries(
         &source,
-        "Pay",
-        FixtureModel::Fill,
-        Some(("c", "s")),
-        |_, _, system, budget, cancel, definitions, _, package| {
-            let completed = authored_checkpoint(
-                system,
-                budget,
-                cancel,
-                definitions.get(&0).expect("Refund definition"),
-                FinalCheckpoint::Recovered,
-            );
-            let mut recovery = completed["observations"]
-                .as_array()
-                .expect("authored observations")
-                .iter()
-                .find(|row| row["kind"] == "recovery")
-                .expect("the original native completion")
-                .clone();
-            recovery["instance"] = json!(workflow_key());
-            let failed = authored_checkpoint(
-                system,
-                budget,
-                cancel,
-                definitions.get(&0).expect("Refund definition"),
-                FinalCheckpoint::Unrecovered,
-            );
-            let mut failed_recovery = failed["observations"]
-                .as_array()
-                .expect("authored observations")
-                .iter()
-                .find(|row| row["kind"] == "recovery")
-                .expect("the original native failed completion")
-                .clone();
-            failed_recovery["instance"] = json!(workflow_key());
+        &[FinalCheckpoint::Recovered, FinalCheckpoint::Unrecovered],
+        |package, recoveries| {
+            let recovery = recoveries[0].clone();
+            let failed_recovery = recoveries[1].clone();
             let replay = paid_recording(json!([
                 paid_effect("effect-0", "operation-0"),
                 compensation_attempt("comp-0", "successful", None),
@@ -2176,32 +2136,12 @@ fn conflicting_registration_binding_is_refused_before_assessment() {
 #[trace("FR-895-AC-47", "FR-895-AC-49")]
 #[test]
 fn closed_compensation_without_forward_effect_is_misordered() {
-    use crate::recording_fixture::origin::{
-        authored_checkpoint, with_fixture_routes_and_subject_for, FinalCheckpoint, FixtureModel,
-        PAY,
-    };
     let source = PAY.replace("attempts 2 of Attempt;", "attempts 1 of Attempt;");
-    with_fixture_routes_and_subject_for(
+    with_paid_recoveries(
         &source,
-        "Pay",
-        FixtureModel::Fill,
-        Some(("c", "s")),
-        |_, _, system, budget, cancel, definitions, _, package| {
-            let completed = authored_checkpoint(
-                system,
-                budget,
-                cancel,
-                definitions.get(&0).expect("Refund definition"),
-                FinalCheckpoint::Recovered,
-            );
-            let mut recovery = completed["observations"]
-                .as_array()
-                .expect("authored observations")
-                .iter()
-                .find(|row| row["kind"] == "recovery")
-                .expect("the original native completion")
-                .clone();
-            recovery["instance"] = json!(workflow_key());
+        &[FinalCheckpoint::Recovered],
+        |package, recoveries| {
+            let recovery = recoveries[0].clone();
             let mut run = paid_recording(json!([
                 compensation_attempt("comp-1", "successful", None),
                 recovery.clone()
@@ -2262,32 +2202,12 @@ fn an_unregistered_compensation_is_not_required_when_its_effect_was_not_observed
 #[trace("FR-895-AC-2", "FR-895-AC-47")]
 #[test]
 fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
-    use crate::recording_fixture::origin::{
-        authored_checkpoint, with_fixture_routes_and_subject_for, FinalCheckpoint, FixtureModel,
-        PAY,
-    };
     let source = PAY.replace("attempts 2 of Attempt;", "attempts 1 of Attempt;");
-    with_fixture_routes_and_subject_for(
+    with_paid_recoveries(
         &source,
-        "Pay",
-        FixtureModel::Fill,
-        Some(("c", "s")),
-        |_, _, system, budget, cancel, definitions, _, package| {
-            let completed = authored_checkpoint(
-                system,
-                budget,
-                cancel,
-                definitions.get(&0).expect("Refund definition"),
-                FinalCheckpoint::Recovered,
-            );
-            let mut recovery = completed["observations"]
-                .as_array()
-                .expect("authored observations")
-                .iter()
-                .find(|row| row["kind"] == "recovery")
-                .expect("the original native completion")
-                .clone();
-            recovery["instance"] = json!(workflow_key());
+        &[FinalCheckpoint::Recovered],
+        |package, recoveries| {
+            let recovery = recoveries[0].clone();
             let run = json!({
                 "format": "filament.protocol-recording/1", "execution_instance": workflow_key(),
                 "protocol": "Pay",
@@ -2329,36 +2249,16 @@ fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
 )]
 #[test]
 fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_selected_commit() {
-    use crate::recording_fixture::origin::{
-        authored_checkpoint, with_fixture_routes_and_subject_for, FinalCheckpoint, FixtureModel,
-        PAY,
-    };
     let source = PAY.replace("commit never;", "commit Main::Committed;")
         .replace(
             "event Fail by w as (failed: Boolean) { true };",
             "event Fail by w as (failed: Boolean) { true }; commit Committed by w as (ok: M::Cell) { true };",
         );
-    with_fixture_routes_and_subject_for(
+    with_paid_recoveries(
         &source,
-        "Pay",
-        FixtureModel::Fill,
-        Some(("c", "s")),
-        |_, _, system, budget, cancel, definitions, _, package| {
-            let completed = authored_checkpoint(
-                system,
-                budget,
-                cancel,
-                definitions.get(&0).expect("Refund definition"),
-                FinalCheckpoint::Recovered,
-            );
-            let mut recovery = completed["observations"]
-                .as_array()
-                .expect("authored observations")
-                .iter()
-                .find(|row| row["kind"] == "recovery")
-                .expect("the original native completion")
-                .clone();
-            recovery["instance"] = json!(workflow_key());
+        &[FinalCheckpoint::Recovered],
+        |package, recoveries| {
+            let recovery = recoveries[0].clone();
             let first = compensation_attempt("comp-1", "failed", None);
             let completion = recovery.clone();
             let observations = json!([
@@ -2878,8 +2778,11 @@ fn repeated_same_case_checks_each_guard_observation() {
             serde_json::to_value(workflow_key()).expect("typed workflow key"),
             Some(crate::recording_fixture::litmus_subject(&source, "Flow", "cores", "core")))]}),
     );
-    crate::recording_fixture::append_document(&path, "recording.json");
-    let result = crate::analyze_cli_support::analyze(&path);
+    crate::recording_fixture::append_documents(&path, vec![json!({"file": "recording.json"})]);
+    let result = crate::analyze_cli_support::analyze_under(
+        &path,
+        &[(fsl_foundation::Setting::I2WorkUnits, 10_000_000)],
+    );
     let item = result.item(0);
     assert_eq!(
         crate::analyze_cli_support::label(&item),
@@ -3225,7 +3128,7 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
             Some(crate::recording_fixture::fill_subject(&body, "Pay", "cells", "c")))],
             "clocks":{"c":{"kind":"timed", "unit":"s"}}}),
     );
-    crate::recording_fixture::append_document(&path, "recording.json");
+    crate::recording_fixture::append_documents(&path, vec![json!({"file": "recording.json"})]);
     let run = analyze(&path);
     let item = run.item(0);
     // The observed attempt precedes its forward effect, so no native prefix
@@ -3275,10 +3178,14 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
     .expect("same actual assessment before publication");
     assert_eq!(rows.len(), assessment.obligations.len());
     for (published, direct) in rows.iter().zip(&assessment.obligations) {
-        let direct = serde_json::to_value(direct).expect("original raw obligation row");
-        for (field, value) in direct.as_object().expect("raw obligation object") {
-            assert_eq!(published.get(field), Some(value), "{field}: {published}");
+        let mut expected = serde_json::to_value(direct).expect("original raw obligation row");
+        match direct.obligation.kind.as_str() {
+            "causal-edge" => expected["obligation"]["kind"] = json!("causal-order"),
+            "join" => expected["obligation"]["kind"] = json!("control"),
+            _ => {}
         }
+        expected["basis"] = json!("observed");
+        assert_eq!(published, &expected);
     }
 }
 
@@ -3326,7 +3233,7 @@ fn v1_protocol_019_native_await_window_publication_retains_witnesses() {
             serde_json::to_value(workflow_key()).expect("typed workflow key"),
             Some(crate::recording_fixture::fill_subject(&body, "P", "cells", "c")))]}),
     );
-    crate::recording_fixture::append_document(&path, "recording.json");
+    crate::recording_fixture::append_documents(&path, vec![json!({"file": "recording.json"})]);
     let result = analyze(&path);
     let item = result.item(0);
     // This one-shot await cannot cover three supplied Seen1 events. Its raw

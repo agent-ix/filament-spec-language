@@ -689,7 +689,10 @@ fn a_recording_conformance_proof_is_withheld_when_certification_is_required() {
         );
         let extra = json!({"items": [item], "require_certified": required});
         let request = litmus_request(&ws, &order_protocol(true), extra);
-        crate::recording_fixture::append_document(&request, "recording.json");
+        crate::recording_fixture::append_documents(
+            &request,
+            vec![json!({"file": "recording.json"})],
+        );
         analyze(&request).item(0)
     };
     let default = recorded("require-1052-9-default", false);

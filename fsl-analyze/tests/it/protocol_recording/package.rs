@@ -146,7 +146,8 @@ fn with_subject_package_input<R>(
         &fsl_package::EmitRequest {
             temporal_selections: Some(&clocks),
             ..fsl_package::EmitRequest::new(EmitLimits::fixture())
-        },
+        }
+        .through_original_operation(),
     )
     .unwrap();
     let mut evidence = emitted.evidence().clone();
