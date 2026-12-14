@@ -1556,7 +1556,9 @@ fn execute_inner(
             return Ok(result);
         }
         Work::ModelTest(work) => {
-            let mut result = model_test::execute(&bare, &packages, model_limits, budget, *work)?;
+            let cancel = filament_exact::Cancel::new();
+            let mut result = model_test::execute(&bare, &packages, model_limits, budget, *work,
+                settle.map_or(&cancel, |settle| settle.cancel))?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);
         }

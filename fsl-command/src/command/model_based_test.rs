@@ -936,7 +936,7 @@ pub(super) fn prepare(
         position_limit: published.position_limit,
     };
     let record = fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(package),
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(package)),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
         &cancel,
@@ -1019,7 +1019,7 @@ mod tests {
     ) -> ModelBasedTestResult {
         let max_trace_length = subject.is_some().then_some(8);
         run_model_based_test(
-            fsl_eval::simulation::model::ModelBasedTestInput::Source(package),
+            fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(package)),
             &ModelBasedTestRequest {
                 clause: Some(clause),
                 profile: filament_semantic_value::selection::DefinitionRef::new(

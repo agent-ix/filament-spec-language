@@ -87,9 +87,10 @@ pub(super) fn execute(
     normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
     mut budget: filament_contract_model::NativeJoinBudget,
     work: Work,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let model =
-        PackageModelInput::of_with_native_budget(bare, packages, normalization, &mut budget)
+        PackageModelInput::of_item_inputs_cancellable(bare, None, &[], packages, normalization, cancel, &mut budget)
             .map_err(|cause| {
                 super::super::analyze::package_input_refusal(cause, bare.package().name())
             })?;
@@ -112,8 +113,10 @@ pub(super) fn execute(
         super::super::model_based_test::ClauseSelector::Name(name) => model
             .state_clauses()
             .iter()
-            .find(|clause| clause.name == *name)
+            .find(|clause| clause.name == *name && clause.identity.package() == bare.package().name())
             .map(|clause| clause.identity.clone())
+            .or_else(|| bare.clause_names().iter().find(|row| row.name.as_ref() == name)
+                .and_then(|row| bare.node_key(&row.declaration)))
             .or_else(|| bare.value_function(name).and_then(|function| bare.node_key(&function.node)))
             .ok_or_else(|| super::super::model_based_test::refuse("clause", "invalid-value"))?,
     };
@@ -172,7 +175,7 @@ pub(super) fn execute(
         ModelBasedTestInput::Package(&model),
         &request,
         &fsl_eval::simulation::model::NativeAdmission,
-        &filament_exact::Cancel::new(),
+        cancel,
     )
     .map_err(super::super::model_based_test::model_test_error)?;
     let result = super::super::model_based_test::result_record(&record, bare.package().name())?;

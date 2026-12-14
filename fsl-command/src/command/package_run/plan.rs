@@ -131,10 +131,13 @@ pub(super) fn execute(
     work: Work,
     settle: &super::super::settle::Settle<'_>,
 ) -> Result<RunResult> {
-    let model = PackageModelInput::of_with_native_budget(
+    let model = PackageModelInput::of_item_inputs_cancellable(
         bare,
+        None,
+        &[],
         packages,
         limits.subject.normalization,
+        settle.cancel,
         &mut budget,
     )
     .map_err(|error| super::super::analyze::package_input_refusal(error, bare.package().name()))?

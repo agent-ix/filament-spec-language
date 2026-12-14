@@ -18,6 +18,7 @@ mod package_preparation;
 mod prepared_facts;
 mod source_models;
 mod task_selection;
+mod value_worlds;
 use source_models::UnavailableSourceModels;
 
 use filament_checked::model::probabilistic::{
@@ -593,13 +594,15 @@ impl<'a> ModelCheckInput<'a> {
     ) -> Result<Option<(NodeKey, bool)>, InternalFault> {
         let fault = || InternalFault::new("contract-check", "operation-owner-is-admitted");
         if let Some(package) = self.source_package() {
-            let checked = package.checked();
-            let Some(frame) = checked.operation_frames().iter().find(|frame| {
+            let Some((package, frame)) = std::iter::once(package)
+                .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+                .find_map(|package| package.checked().operation_frames().iter().find(|frame| {
                 frame.operation().declaring() == declaring
                     && frame.operation().declaration().name() == name
-            }) else {
+                }).map(|frame| (package, frame))) else {
                 return Ok(None);
             };
+            let checked = package.checked();
             let key = filament_checked::model::operation::OperationKey {
                 declaring: checked
                     .object_type_key(declaring)
@@ -1158,6 +1161,7 @@ struct TraceInputRequest<'package, 'request> {
 pub struct PackageModelInput<'p> {
     package: &'p BarePackage<'p>,
     world: std::sync::Arc<fsl_package_read::BareWorld>,
+    value_worlds: std::sync::Mutex<Vec<std::sync::Arc<fsl_package_read::BareWorld>>>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
@@ -1876,6 +1880,7 @@ impl<'p> PackageModelInput<'p> {
             time_sources,
             reference_budget: None,
             clock_declarations,
+            value_worlds: std::sync::Mutex::new(Vec::new()),
         })
     }
 

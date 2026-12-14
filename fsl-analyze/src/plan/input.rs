@@ -230,7 +230,7 @@ impl<'a> ResolvedPlan<'a> {
 
     pub(super) fn tester(&self) -> ModelBasedTestInput<'_> {
         match &self.owner {
-            PlanPackage::Source(package) => ModelBasedTestInput::Source(package),
+            PlanPackage::Source(_) => ModelBasedTestInput::Source(self.model_input()),
             PlanPackage::Package(package) => ModelBasedTestInput::Package(package.model),
         }
     }

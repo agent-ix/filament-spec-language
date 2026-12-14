@@ -27,7 +27,9 @@ mod temporal_target;
 use temporal_target::TemporalTarget;
 mod input_failure;
 use input_failure::package_failure_catalog;
-use graph_reads::{frame_by_anchor, function_name, state_clause_of};
+mod source_input;
+use source_input::source_owner;
+use graph_reads::{function_name, state_clause_of};
 
 use crate::simulation::order::Expanded;
 use crate::simulation::{
@@ -687,10 +689,10 @@ pub type ModelBasedTestRecord = ModelBasedTestResult;
 pub const MAX_CASES_COUNT: u64 = (1 << 53) - 1;
 
 /// The admitted owner of the facts used by the single model-based entry.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum ModelBasedTestInput<'a> {
     /// An S4 source package.
-    Source(&'a fsl_package_base::CheckedPackage),
+    Source(ModelCheckInput<'a>),
     /// A model input prepared from admitted package facts and original supply.
     Package(&'a super::PackageModelInput<'a>),
 }
@@ -698,7 +700,7 @@ pub enum ModelBasedTestInput<'a> {
 impl ModelBasedTestInput<'_> {
     fn input(&self) -> ModelCheckInput<'_> {
         match self {
-            Self::Source(package) => ModelCheckInput::source(package),
+            Self::Source(input) => input.clone(),
             Self::Package(package) => package.input(),
         }
     }
@@ -717,9 +719,10 @@ pub fn run_model_based_test(
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
-    let mut record = match package {
-        ModelBasedTestInput::Source(source) => {
-            run_selected_clause(source, request, admission, cancel)?
+    let mut record = match &package {
+        ModelBasedTestInput::Source(input) => {
+            let source = source_owner(input)?;
+            run_selected_clause(source, input.clone(), request, admission, cancel)?
         }
         ModelBasedTestInput::Package(input) => {
             run_selected_package_clause(input, request, admission, cancel)?
@@ -791,12 +794,17 @@ fn run_selected_package_clause(
         ).map_err(refusal_of);
     }
     let bare = package.package();
-    let frame = bare.package().resolved_graph().nodes.iter().find(|node| {
-        bare.node_key(&node.node_id).as_ref() == Some(identity)
-            && bare.package().node_kind(&node.node_id) == Some(
+    let frame_owner = std::iter::once(bare).chain(bare.dependency_views()).find(|owner| {
+        owner.package().resolved_graph().nodes.iter().any(|node| {
+        owner.node_key(&node.node_id).as_ref() == Some(identity)
+            && owner.package().node_kind(&node.node_id) == Some(
                 filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame),
             )
-    }).map(|_| bare.frame_operation(identity).map_err(|_| refuse_fault())).transpose()?;
+        })
+    });
+    let frame = frame_owner.map(|owner| owner.frame_operation(identity).map_err(|_| refuse_fault())).transpose()?;
+    let frame = frame.filter(|frame| package.input().operations.declared_by(frame.declaring.clone()).iter()
+        .any(|operation| operation.name() == frame.operation && !operation.effect().is_empty()));
     use fsl_package_read::AnalysisView;
     let temporal = bare.clause_names().iter().any(|row| bare.node_key(&row.declaration).as_ref() == Some(identity));
     if package.state_clause_at(identity).is_none() && frame.is_none() && !temporal {
@@ -814,6 +822,7 @@ fn run_selected_package_clause(
 #[implements("FR-752-AC-12")]
 fn run_selected_clause(
     package: &fsl_package_base::CheckedPackage,
+    input: ModelCheckInput<'_>,
     request: &ModelBasedTestRequest<'_>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
@@ -821,15 +830,14 @@ fn run_selected_clause(
     let identity = request_identity(request)?;
     let declaring_packages =
         std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref));
-    // FSpec FR-190 accepts the FR-322 `state`/`frame` identity. Retain the
-    // earlier anchor identity accepted by FR-485's frame route as well.
+    // FSpec FR-190 selects the FR-322 state/frame identity. An operation
+    // anchor is separate evidence, not this entry's clause selector.
     let frame = declaring_packages
         .clone()
         .find_map(|declaring| {
             declaring
                 .checked()
                 .operation_frame_by_identity(identity)
-                .or_else(|| frame_by_anchor(declaring.checked(), identity))
         })
         .map(|frame| frame.operation())
         .filter(|operation| !operation.declaration().effect().is_empty());
@@ -896,7 +904,7 @@ fn run_selected_clause(
     }
 
     run_model_subject(
-        ModelCheckInput::source(package),
+        input,
         request,
         identity,
         frame.map(|operation| {

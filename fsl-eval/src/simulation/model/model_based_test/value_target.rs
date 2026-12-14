@@ -8,7 +8,7 @@ use fsl_package_read::{AnalysisView, ReaderProtocolProjection};
 enum Owner<'a> {
     Source(&'a fsl_package_base::CheckedPackage),
     Package {
-        input: &'a super::super::PackageModelInput<'a>,
+        world: std::sync::Arc<fsl_package_read::BareWorld>,
         projection: ReaderProtocolProjection,
     },
 }
@@ -18,7 +18,6 @@ pub(super) struct ValueTarget<'a> {
     name: String,
     parameters: Vec<(String, ValueType)>,
     parameter_nodes: Vec<NodeKey>,
-    types: &'a TypeEnvironment,
 }
 
 impl<'a> ValueTarget<'a> {
@@ -40,7 +39,6 @@ impl<'a> ValueTarget<'a> {
                 .node(identity)?
                 .function_parameters()?
                 .to_vec(),
-            types: package.checked().scope().types(),
         })
     }
 
@@ -73,9 +71,14 @@ impl<'a> ValueTarget<'a> {
             else {
                 return Ok(None);
             };
+            let world = input.value_world_for(bare).map_err(|failure| ModelBasedTestError::PackageValueInput {
+                node: identity.clone(), failure: Box::new(failure),
+            })?;
             let projection = bare
-                .project_value_function_in_world(&function, input.refinement_world())
-                .map_err(|_| ModelBasedTestError::Unspelled)?
+                .project_value_function_in_world(&function, &world)
+                .map_err(|failure| ModelBasedTestError::PackageValueInput {
+                    node: identity.clone(), failure: Box::new(super::super::PendingPackageForm::World(failure)),
+                })?
                 .ok_or(ModelBasedTestError::Unspelled)?;
             let selected = projection
                 .selected_function()
@@ -92,8 +95,7 @@ impl<'a> ValueTarget<'a> {
                     .iter()
                     .map(|parameter| parameter.node.clone())
                     .collect(),
-                types: input.input().types,
-                owner: Owner::Package { input, projection },
+                owner: Owner::Package { world, projection },
             }));
         }
         Ok(None)
@@ -106,7 +108,10 @@ impl<'a> ValueTarget<'a> {
         &self.parameters
     }
     pub(super) fn types(&self) -> &TypeEnvironment {
-        self.types
+        match &self.owner {
+            Owner::Source(package) => package.checked().scope().types(),
+            Owner::Package { world, .. } => world.types(),
+        }
     }
 
     pub(super) fn evaluate(
@@ -121,8 +126,8 @@ impl<'a> ValueTarget<'a> {
             Owner::Source(package) => {
                 package.call(function, assignment.to_vec(), &objects, &mut meter)
             }
-            Owner::Package { input, projection } => crate::value::call_prepared_package_function(
-                input.refinement_world(),
+            Owner::Package { world, projection } => crate::value::call_prepared_package_function(
+                world,
                 projection,
                 assignment.to_vec(),
                 &objects,
@@ -162,7 +167,7 @@ impl<'a> ValueTarget<'a> {
             .map(|(parameter, value)| {
                 Ok(ModelBasedAssignedValue {
                     parameter: parameter.clone(),
-                    value: super::super::typed_value_json(value, self.types, &[], &[])
+                    value: super::super::typed_value_json(value, self.types(), &[], &[])
                         .ok_or(ModelBasedTestError::Unspelled)?,
                 })
             })
