@@ -2,11 +2,14 @@
 //! Concrete metadata for the data-only settlement scope boundary.
 
 use core::mem::size_of;
+use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::key::DeclarationKey;
 use filament_exact::{
     Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, IntegerDecimalError, NodeKey,
     NodePathIter, Reservation, ReservationDenied, ValueFundingError,
 };
+use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use serde_json::Value;
@@ -26,45 +29,115 @@ impl SubjectIdentity {
     /// # Errors
     /// The original output owner's refusal or the requested allocation failure.
     pub fn to_settlement_scope(&self, owner: &mut OutputAdmission) -> Result<Value, Error> {
-        let mut output = Projection { owner };
-        let mut root = output.array(5)?;
-        root.push(output.text("model-subject/v1")?);
-        let mut initial = output.array(self.initial.len())?;
-        for (authority, identity) in &self.initial {
-            let mut row = output.array(2)?;
-            row.push(output.text(authority)?);
-            row.push(output.text(identity)?);
-            initial.push(Value::Array(row));
-        }
-        root.push(Value::Array(initial));
-        let mut universes = output.array(self.universes.len())?;
-        for (key, members) in &self.universes {
-            let mut row = output.array(3)?;
-            row.push(output.text(&key.package)?);
-            row.push(output.text(&key.node)?);
-            row.push(output.strings(members)?);
-            universes.push(Value::Array(row));
-        }
-        root.push(Value::Array(universes));
-        let mut packages = output.array(self.packages.len())?;
-        for package in &self.packages {
-            packages.push(output.text(package)?);
-        }
-        root.push(Value::Array(packages));
-        let mut bounds = output.array(self.proof_bounds.len())?;
-        for (domain, kind, bound) in &self.proof_bounds {
-            let mut row = output.array(3)?;
-            row.push(output.domain(domain)?);
-            row.push(match kind {
-                Some(kind) => output.text(kind.to_wire())?,
-                None => Value::Null,
-            });
-            row.push(output.bound(bound)?);
-            bounds.push(Value::Array(row));
-        }
-        root.push(Value::Array(bounds));
-        Ok(Value::Array(root))
+        project_scope(
+            &self.initial,
+            &self.universes,
+            &self.packages,
+            BoundRows::Stored(&self.proof_bounds),
+            owner,
+        )
     }
+}
+
+/// Write supplied canonical identity components as settlement metadata.
+/// Set/map rows and proof bounds must already have their canonical order.
+/// Universe member order is retained. No identity is constructed or derived.
+///
+/// # Errors
+/// Preserves the supplied owner's denial and native allocation failure.
+pub fn project_settlement_scope(
+    initial: &BTreeSet<(String, String)>,
+    universes: &BTreeMap<DeclarationKey, Vec<String>>,
+    packages: &BTreeSet<String>,
+    proof_bounds: &[ProofBound],
+    owner: &mut OutputAdmission,
+) -> Result<Value, Error> {
+    project_scope(
+        initial,
+        universes,
+        packages,
+        BoundRows::Supplied(proof_bounds),
+        owner,
+    )
+}
+
+enum BoundRows<'a> {
+    Stored(&'a BTreeSet<super::BoundKey>),
+    Supplied(&'a [ProofBound]),
+}
+
+fn project_scope(
+    initial_rows: &BTreeSet<(String, String)>,
+    universe_rows: &BTreeMap<DeclarationKey, Vec<String>>,
+    package_rows: &BTreeSet<String>,
+    bound_rows: BoundRows<'_>,
+    owner: &mut OutputAdmission,
+) -> Result<Value, Error> {
+    let mut output = Projection { owner };
+    let mut root = output.array(5)?;
+    root.push(output.text("model-subject/v1")?);
+    let mut initial = output.array(initial_rows.len())?;
+    for (authority, identity) in initial_rows {
+        let mut row = output.array(2)?;
+        row.push(output.text(authority)?);
+        row.push(output.text(identity)?);
+        initial.push(Value::Array(row));
+    }
+    root.push(Value::Array(initial));
+    let mut universes = output.array(universe_rows.len())?;
+    for (key, members) in universe_rows {
+        let mut row = output.array(3)?;
+        row.push(output.text(&key.package)?);
+        row.push(output.text(&key.node)?);
+        row.push(output.strings(members)?);
+        universes.push(Value::Array(row));
+    }
+    root.push(Value::Array(universes));
+    let mut packages = output.array(package_rows.len())?;
+    for package in package_rows {
+        packages.push(output.text(package)?);
+    }
+    root.push(Value::Array(packages));
+    let length = match &bound_rows {
+        BoundRows::Stored(rows) => rows.len(),
+        BoundRows::Supplied(rows) => rows.len(),
+    };
+    let mut bounds = output.array(length)?;
+    match bound_rows {
+        BoundRows::Stored(rows) => {
+            for (domain, kind, bound) in rows {
+                let bound = match bound {
+                    Bound::Cardinality(n) => BoundValue::Cardinality(*n),
+                    Bound::IntegerRange(a, b) => BoundValue::IntegerRange(a, b),
+                    Bound::Depth(n) => BoundValue::Depth(*n),
+                    Bound::Variants(members) => BoundValue::Variants(members),
+                };
+                bounds.push(output.bound_row(domain, *kind, bound)?);
+            }
+        }
+        BoundRows::Supplied(rows) => {
+            for bound in rows {
+                let value = match bound.bound() {
+                    FiniteBound::Cardinality { maximum } => BoundValue::Cardinality(*maximum),
+                    FiniteBound::IntegerRange(range) => {
+                        BoundValue::IntegerRange(range.lower(), range.upper())
+                    }
+                    FiniteBound::Depth { maximum } => BoundValue::Depth(maximum.get()),
+                    FiniteBound::Variants { members } => BoundValue::Variants(members),
+                };
+                bounds.push(output.bound_row(bound.domain(), bound.kind(), value)?);
+            }
+        }
+    }
+    root.push(Value::Array(bounds));
+    Ok(Value::Array(root))
+}
+
+enum BoundValue<'a> {
+    Cardinality(u64),
+    IntegerRange(&'a Integer, &'a Integer),
+    Depth(u64),
+    Variants(&'a [String]),
 }
 
 /// All retained values and traversal storage debit the caller's owner before
@@ -170,27 +243,43 @@ impl Projection<'_> {
             })
     }
 
-    fn bound(&mut self, bound: &Bound) -> Result<Value, Error> {
-        let mut values = self.array(if matches!(bound, Bound::IntegerRange(..)) {
+    fn bound_row(
+        &mut self,
+        domain: &DomainKey,
+        kind: Option<DomainKind>,
+        bound: BoundValue<'_>,
+    ) -> Result<Value, Error> {
+        let mut row = self.array(3)?;
+        row.push(self.domain(domain)?);
+        row.push(match kind {
+            Some(kind) => self.text(kind.to_wire())?,
+            None => Value::Null,
+        });
+        row.push(self.bound(bound)?);
+        Ok(Value::Array(row))
+    }
+
+    fn bound(&mut self, bound: BoundValue<'_>) -> Result<Value, Error> {
+        let mut values = self.array(if matches!(bound, BoundValue::IntegerRange(..)) {
             3
         } else {
             2
         })?;
         match bound {
-            Bound::Cardinality(maximum) => {
+            BoundValue::Cardinality(maximum) => {
                 values.push(self.text("cardinality")?);
-                values.push(self.unsigned(*maximum)?);
+                values.push(self.unsigned(maximum)?);
             }
-            Bound::IntegerRange(lower, upper) => {
+            BoundValue::IntegerRange(lower, upper) => {
                 values.push(self.text("integer-range")?);
                 values.push(self.integer(lower)?);
                 values.push(self.integer(upper)?);
             }
-            Bound::Depth(maximum) => {
+            BoundValue::Depth(maximum) => {
                 values.push(self.text("depth")?);
-                values.push(self.unsigned(*maximum)?);
+                values.push(self.unsigned(maximum)?);
             }
-            Bound::Variants(members) => {
+            BoundValue::Variants(members) => {
                 values.push(self.text("variants")?);
                 values.push(self.strings(members)?);
             }
@@ -356,6 +445,92 @@ mod tests {
 
     fn scope(identity: &SubjectIdentity) -> Value {
         identity.to_settlement_scope(&mut owner()).unwrap()
+    }
+
+    #[test]
+    #[trace("FR-336-AC-6", "FR-1051-AC-43")]
+    fn supplied_scope_rows_share_the_stored_identity_encoder_for_every_bound() {
+        let low: Integer = "-184467440737095516160000000001".parse().unwrap();
+        let high: Integer = "184467440737095516160000000001".parse().unwrap();
+        let bounds = [
+            (
+                Some(DomainKind::Population),
+                FiniteBound::Cardinality { maximum: u64::MAX },
+                Bound::Cardinality(u64::MAX),
+            ),
+            (
+                Some(DomainKind::Recursive),
+                FiniteBound::Depth {
+                    maximum: std::num::NonZeroU64::new(u64::MAX).unwrap(),
+                },
+                Bound::Depth(u64::MAX),
+            ),
+            (
+                Some(DomainKind::Integer),
+                FiniteBound::IntegerRange(
+                    filament_exact::IntegerInterval::new(low.clone(), high.clone()).unwrap(),
+                ),
+                Bound::IntegerRange(low, high),
+            ),
+            (
+                None,
+                FiniteBound::Variants {
+                    members: vec!["b".into(), "a".into()],
+                },
+                Bound::Variants(vec!["b".into(), "a".into()]),
+            ),
+        ];
+        let mut output = owner();
+        for (kind, native, stored) in bounds {
+            let identity = SubjectIdentity {
+                initial: BTreeSet::from([("a".into(), "i".into())]),
+                universes: BTreeMap::from([(
+                    DeclarationKey {
+                        package: "p".into(),
+                        node: "N".into(),
+                    },
+                    vec!["b".into(), "a".into()],
+                )]),
+                packages: BTreeSet::from(["p".into()]),
+                proof_bounds: BTreeSet::from([(domain(), kind, stored)]),
+            };
+            let supplied = [ProofBound::new(domain(), kind, native).unwrap()];
+            assert_eq!(
+                identity.to_settlement_scope(&mut output).unwrap(),
+                project_settlement_scope(
+                    &identity.initial,
+                    &identity.universes,
+                    &identity.packages,
+                    &supplied,
+                    &mut output
+                )
+                .unwrap()
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
+    fn supplied_scope_rows_keep_the_invocations_prior_work_denial() {
+        let mut output = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 3,
+            output_bytes: 4096,
+        });
+        output.admit_work(3).unwrap();
+        assert!(matches!(
+            project_settlement_scope(
+                &BTreeSet::new(),
+                &BTreeMap::new(),
+                &BTreeSet::new(),
+                &[],
+                &mut output
+            ),
+            Err(Error::Policy(OutputAdmissionFailure::Work {
+                limit: 3,
+                consumed: 3,
+                requested: 1
+            }))
+        ));
     }
 
     #[trace("FR-336-AC-6", "FR-1051-AC-42", "FR-1051-AC-43")]

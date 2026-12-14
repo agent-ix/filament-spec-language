@@ -12,6 +12,7 @@ use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
 use ix_trace_rs::implements;
 
 mod settlement_scope;
+pub use settlement_scope::project_settlement_scope;
 
 /// An initial state's document, as the identity reads it: the four source
 /// labels.
