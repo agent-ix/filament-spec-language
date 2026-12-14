@@ -2432,6 +2432,10 @@ mod generator_tests {
     }
 
     impl ExecutionBackend for KernelMutationBackend {
+        fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+            filament_eval::ExecutionBackendChoice::Jit
+        }
+
         type Prepared<'p> = KernelMutationPrepared<'p>;
 
         fn prepare<'p>(

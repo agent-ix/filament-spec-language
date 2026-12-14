@@ -172,6 +172,10 @@ struct WrongValueBackend;
 struct WrongValuePrepared<'p>(InterpreterPrepared<'p>);
 
 impl ExecutionBackend for WrongValueBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = WrongValuePrepared<'p>;
 
     fn prepare<'p>(
@@ -248,6 +252,10 @@ struct AlternatingPrepared<'p> {
 }
 
 impl ExecutionBackend for AlternatingBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = AlternatingPrepared<'p>;
 
     fn prepare<'p>(
@@ -325,6 +333,10 @@ impl PreparedEntries for AlternatingPrepared<'_> {
 struct PrepareLimitBackend;
 
 impl ExecutionBackend for PrepareLimitBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = InterpreterPrepared<'p>;
 
     fn prepare<'p>(
@@ -361,6 +373,10 @@ struct LetUnsupportedPrepared<'p> {
 }
 
 impl ExecutionBackend for LetUnsupportedBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = LetUnsupportedPrepared<'p>;
 
     fn prepare<'p>(
@@ -481,6 +497,10 @@ struct MutationPrepared<'p> {
 }
 
 impl ExecutionBackend for MutationBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = MutationPrepared<'p>;
 
     fn prepare<'p>(
@@ -621,6 +641,10 @@ impl PreparedEntries for MutationPrepared<'_> {
 }
 
 impl ExecutionBackend for UnsupportedBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = UnsupportedPrepared<'p>;
 
     fn prepare<'p>(
@@ -699,6 +723,10 @@ struct NamingBackend {
 }
 
 impl ExecutionBackend for NamingBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = UnsupportedPrepared<'p>;
 
     fn prepare<'p>(
@@ -744,6 +772,10 @@ struct UnmeteredCallBackend;
 struct UnmeteredCallPrepared<'p>(InterpreterPrepared<'p>);
 
 impl ExecutionBackend for UnmeteredCallBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = UnmeteredCallPrepared<'p>;
 
     fn prepare<'p>(
@@ -829,6 +861,10 @@ struct CountingBackend {
 }
 
 impl ExecutionBackend for CountingBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = InterpreterPrepared<'p>;
 
     fn prepare<'p>(
@@ -1389,6 +1425,10 @@ impl FirstPrepareFails {
 }
 
 impl ExecutionBackend for FirstPrepareFails {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = InterpreterPrepared<'p>;
 
     fn prepare<'p>(
@@ -2046,6 +2086,10 @@ struct CompletingBackend;
 struct CompletingPrepared<'p>(InterpreterPrepared<'p>);
 
 impl ExecutionBackend for CompletingBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = CompletingPrepared<'p>;
 
     fn prepare<'p>(

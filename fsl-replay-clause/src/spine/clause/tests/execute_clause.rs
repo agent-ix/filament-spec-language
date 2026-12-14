@@ -235,6 +235,10 @@ struct Refuses;
 struct RefusesPrepared(Vec<(EntrySelection, UnsupportedEntry)>);
 
 impl ExecutionBackend for Refuses {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = RefusesPrepared;
 
     fn prepare(

@@ -7,17 +7,13 @@ use fsl_eval::execution::{Interpreter, SuppliedBackends};
 use ix_trace_rs::trace;
 use serde_json::json;
 
-#[trace("FR-100-AC-27", "FR-279-AC-7", "FR-295-AC-4", "FR-296-AC-4")]
+#[trace("FR-100-AC-27", "FR-279-AC-7", "FR-296-AC-2", "FR-296-AC-6")]
 #[test]
-fn supplied_backend_identity_survives_plain_and_requirement_calls() {
+fn misplaced_interpreter_and_missing_supply_refuse_plain_and_requirement_calls() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("unit.native"),
         "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; function seven using v(): Integer pure { 7 }").unwrap();
     let path = directory.path().join("run.json");
-    let backends = SuppliedBackends {
-        jit: Some(&Interpreter),
-        aot: None,
-    };
     for requirements in [None, Some(json!({}))] {
         let mut call = json!({"function":"seven", "arguments":[]});
         if let Some(requirements) = requirements {
@@ -26,32 +22,30 @@ fn supplied_backend_identity_survives_plain_and_requirement_calls() {
         std::fs::write(&path, serde_json::to_vec(&json!({"format":"native-run/1", "request": {
             "models":[], "program":{"source":{"file":"unit.native", "authority":"backend-contract", "identity":"unit", "document":"Contract", "formal_revision":1}}, "call":call,
         }})).unwrap()).unwrap();
-        let run = |backend| {
-            command::run(&RunRequest {
-                execution: Some(RunExecution {
-                    backend,
-                    implementations: &backends,
-                }),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
-            })
-            .expect("the supplied backend runs")
-        };
-        let interpreted = run(ExecutionBackendChoice::Interpreter);
-        let supplied = run(ExecutionBackendChoice::Jit);
-        assert_eq!(interpreted.value.as_value()["backend"], "interpreter");
-        assert_eq!(supplied.value.as_value()["backend"], "jit");
-        assert_eq!(
-            fsl_command::outcome_format::outcome_document_bytes(
-                interpreted.outcome.as_ref().unwrap()
-            )
-            .unwrap(),
-            fsl_command::outcome_format::outcome_document_bytes(supplied.outcome.as_ref().unwrap())
-                .unwrap()
-        );
-        assert_eq!(
-            interpreted.value.as_value()["outcome"],
-            supplied.value.as_value()["outcome"]
-        );
+        for backends in [
+            SuppliedBackends::default(),
+            SuppliedBackends {
+                jit: Some(&Interpreter),
+                aot: Some(&Interpreter),
+            },
+        ] {
+            for backend in [ExecutionBackendChoice::Jit, ExecutionBackendChoice::Aot] {
+                let failure = command::run(&RunRequest {
+                    execution: Some(RunExecution {
+                        backend,
+                        implementations: &backends,
+                    }),
+                    ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                })
+                .expect_err("missing or misplaced implementation cannot execute");
+                assert!(
+                    matches!(failure.cause, command::RunCause::SpineRun(ref refusal)
+                    if matches!(refusal.as_ref(), fsl_replay::spine::RunRefusal::Unsupported(entry)
+                        if entry.backend == backend && matches!(entry.cause, filament_eval::UnsupportedCause::NotSupplied))),
+                    "{failure:?}"
+                );
+            }
+        }
     }
 }
 

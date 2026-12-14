@@ -56,6 +56,10 @@ struct RunFieldBackend;
 struct RunFieldPrepared;
 
 impl ExecutionBackend for RunFieldBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = RunFieldPrepared;
 
     fn prepare<'p>(
@@ -224,6 +228,7 @@ fn direct(
 /// for the entries it supports, lists `unsupported` entries as such, and
 /// counts its `prepare` calls and the calls that reach the interpreter.
 struct Stub {
+    kind: ExecutionBackendChoice,
     unsupported: Vec<(QualifiedName, UnsupportedCause)>,
     prepared: Cell<usize>,
     interpreted: Rc<Cell<usize>>,
@@ -233,6 +238,7 @@ struct Stub {
 impl Stub {
     fn new() -> Self {
         Self {
+            kind: ExecutionBackendChoice::Jit,
             unsupported: Vec::new(),
             prepared: Cell::new(0),
             interpreted: Rc::new(Cell::new(0)),
@@ -248,6 +254,10 @@ struct StubPrepared<'p> {
 }
 
 impl ExecutionBackend for Stub {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        self.kind
+    }
+
     type Prepared<'p> = StubPrepared<'p>;
 
     fn prepare<'p>(
@@ -580,6 +590,7 @@ fn a_compile_work_units_stop_exits_22() {
     let cancel = Cancel::new();
     let unit = checked();
     let mut aot = Stub::new();
+    aot.kind = ExecutionBackendChoice::Aot;
     aot.refuse = Some(PrepareFailure::Limit(LimitExceeded::new(
         Setting::PrepareCompileWorkUnits,
         1,
@@ -619,6 +630,7 @@ fn a_prepare_limit_and_a_prepare_fault_reach_the_call_failure() {
     let cancel = Cancel::new();
     let unit = checked();
     let mut aot = Stub::new();
+    aot.kind = ExecutionBackendChoice::Aot;
     aot.refuse = Some(PrepareFailure::Limit(LimitExceeded::new(
         Setting::PrepareCodeBytes,
         1,
@@ -694,6 +706,7 @@ fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
         LimitExceeded::new(Setting::PrepareCodeBytes, 1, u128::from(u64::MAX) + 1),
     ] {
         let mut aot = Stub::new();
+        aot.kind = ExecutionBackendChoice::Aot;
         aot.refuse = Some(PrepareFailure::Limit(limit));
         let backends = SuppliedBackends {
             aot: Some(&aot),
@@ -897,6 +910,10 @@ fn a_cancelled_handle_stops_prepare_and_call() {
 struct PerEntry;
 
 impl ExecutionBackend for PerEntry {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = <Interpreter as ExecutionBackend>::Prepared<'p>;
 
     fn prepare<'p>(
@@ -1046,6 +1063,10 @@ impl Translator {
 }
 
 impl ExecutionBackend for Translator {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = StubPrepared<'p>;
 
     fn prepare<'p>(
@@ -1739,7 +1760,8 @@ fn only_the_chosen_supplied_backend_prepares() {
     let cancel = Cancel::new();
     let unit = checked();
     let jit = Stub::new();
-    let aot = Stub::new();
+    let mut aot = Stub::new();
+    aot.kind = ExecutionBackendChoice::Aot;
     let backends = SuppliedBackends {
         aot: Some(&aot),
         jit: Some(&jit),
@@ -1794,4 +1816,34 @@ fn only_the_chosen_supplied_backend_prepares() {
         matches!(outcome, CallOutcome::Completed(CallValue::Integer(ref v)) if v.to_string() == "7")
     );
     assert_eq!((jit.prepared.get(), aot.prepared.get()), (2, 0));
+}
+
+#[trace("FR-296-AC-6", "FR-279-AC-7")]
+#[test]
+fn mismatched_implementation_kind_refuses_before_prepare() {
+    let cancel = Cancel::new();
+    let unit = checked();
+    let mut misplaced = Stub::new();
+    misplaced.kind = ExecutionBackendChoice::Interpreter;
+    let backends = SuppliedBackends {
+        aot: Some(&misplaced),
+        jit: Some(&misplaced),
+    };
+    for backend in [ExecutionBackendChoice::Jit, ExecutionBackendChoice::Aot] {
+        let failure = fsl_eval::execution::execute(
+            unit.package(),
+            &request("seven", vec![], backend),
+            &backends,
+            &limits(),
+            &mut Meter::new(default_accounting(DEFAULT_WORK_UNITS)),
+            &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap(),
+            &cancel,
+        )
+        .expect_err("mismatched kind cannot dispatch");
+        assert!(
+            matches!(failure, CallFailure::Unsupported(UnsupportedEntry { backend: actual, cause: UnsupportedCause::NotSupplied }) if actual == backend)
+        );
+    }
+    assert_eq!(misplaced.prepared.get(), 0);
+    assert_eq!(misplaced.interpreted.get(), 0);
 }

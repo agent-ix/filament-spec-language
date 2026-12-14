@@ -374,6 +374,10 @@ impl Jit {
 }
 
 impl ExecutionBackend for Jit {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = PreparedJit<'p>;
 
     fn prepare<'p>(

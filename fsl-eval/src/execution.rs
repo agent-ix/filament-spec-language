@@ -450,6 +450,9 @@ pub trait PreparedEntries {
 
 /// An execution backend (ADR-029 EB-1).
 pub trait ExecutionBackend {
+    /// The stable implementation kind, checked before a supplied slot is dispatched.
+    fn backend_kind(&self) -> ExecutionBackendChoice;
+
     /// What this backend prepared; it may borrow the package.
     type Prepared<'p>: PreparedEntries + 'p;
 
@@ -472,6 +475,9 @@ pub trait ExecutionBackend {
 /// The object-safe form of [`ExecutionBackend`] (FR-296), implemented for
 /// every backend by boxing its prepared value.
 pub trait SuppliedBackend {
+    /// The kind declared by the supplied execution implementation.
+    fn backend_kind(&self) -> ExecutionBackendChoice;
+
     /// [`ExecutionBackend::prepare`], boxed.
     ///
     /// # Errors
@@ -486,6 +492,10 @@ pub trait SuppliedBackend {
 }
 
 impl<B: ExecutionBackend> SuppliedBackend for B {
+    fn backend_kind(&self) -> ExecutionBackendChoice {
+        ExecutionBackend::backend_kind(self)
+    }
+
     fn prepare_entries<'p>(
         &self,
         package: &'p CheckedPackage,
@@ -514,7 +524,7 @@ impl<'a> SuppliedBackends<'a> {
     ///
     /// # Errors
     /// [`UnsupportedEntry`] with cause `NotSupplied` when `choice` is a
-    /// backend the caller did not supply.
+    /// backend the caller did not supply under its declared kind.
     pub fn member(
         &self,
         choice: ExecutionBackendChoice,
@@ -524,10 +534,13 @@ impl<'a> SuppliedBackends<'a> {
             ExecutionBackendChoice::Aot => self.aot,
             ExecutionBackendChoice::Jit => self.jit,
         };
-        member.map(Some).ok_or(UnsupportedEntry {
-            backend: choice,
-            cause: UnsupportedCause::NotSupplied,
-        })
+        member
+            .filter(|implementation| implementation.backend_kind() == choice)
+            .map(Some)
+            .ok_or(UnsupportedEntry {
+                backend: choice,
+                cause: UnsupportedCause::NotSupplied,
+            })
     }
 }
 
@@ -610,6 +623,10 @@ pub struct InterpreterPrepared<'p> {
 }
 
 impl ExecutionBackend for Interpreter {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Interpreter
+    }
+
     type Prepared<'p> = InterpreterPrepared<'p>;
 
     fn prepare<'p>(
@@ -805,6 +822,7 @@ pub fn execute(
         .member(request.backend)
         .map_err(CallFailure::Unsupported)?
         .unwrap_or(&interpreter);
+    let backend = chosen.backend_kind();
     let prepared = chosen
         .prepare_entries(
             package,
@@ -855,7 +873,7 @@ pub fn execute(
         ),
     }?;
     Ok(Executed {
-        backend: request.backend,
+        backend,
         evaluation,
     })
 }
