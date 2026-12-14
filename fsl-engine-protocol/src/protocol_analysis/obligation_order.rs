@@ -38,6 +38,8 @@ pub enum Subject {
         kind: EdgeKind,
     },
     Enabledness(NodeSubject),
+    /// An additional distinct business effect at the same checked node.
+    DuplicateEffect(NodeSubject),
     Channel(NodeKey),
     Constraint(NodeSubject),
     Control(NodeSubject),
@@ -55,12 +57,14 @@ pub enum Subject {
 }
 
 impl Subject {
+    #[implements("FR-990-AC-14", "FR-990-AC-21")]
     fn anchor(&self) -> Option<&NodeKey> {
         match self {
             Self::Communication { source, .. } | Self::CompiledEdge { source, .. } => {
                 Some(&source.anchor)
             }
             Self::Enabledness(node)
+            | Self::DuplicateEffect(node)
             | Self::Constraint(node)
             | Self::Control(node)
             | Self::Window { node, .. }
@@ -76,8 +80,53 @@ pub enum Occurrence {
     Static,
     NoObservation,
     Observed(usize),
-    Communication { send: usize, receive: usize },
-    EdgeObserved { source: usize, target: usize },
+    Communication {
+        send: usize,
+        receive: usize,
+    },
+    EdgeObserved {
+        source: usize,
+        target: usize,
+    },
+    /// One additional business effect, in semantic publication order.
+    DuplicateEffect {
+        /// First witness in the supplied observation array.
+        first: usize,
+        /// Zero-based rank among duplicates in the causal extension.
+        rank: usize,
+        /// Later witness in the supplied observation array.
+        duplicate: usize,
+    },
+}
+
+impl Occurrence {
+    /// Remap only observation references. The extension rank stays unchanged.
+    #[implements("FR-895-AC-61", "FR-895-AC-71")]
+    pub(super) fn remap<E>(
+        &mut self,
+        mut index: impl FnMut(&mut usize) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+            Self::Observed(value) => index(value),
+            Self::Communication {
+                send: first,
+                receive: second,
+            }
+            | Self::EdgeObserved {
+                source: first,
+                target: second,
+            }
+            | Self::DuplicateEffect {
+                first,
+                duplicate: second,
+                ..
+            } => {
+                index(first)?;
+                index(second)
+            }
+            Self::Static | Self::NoObservation => Ok(()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
