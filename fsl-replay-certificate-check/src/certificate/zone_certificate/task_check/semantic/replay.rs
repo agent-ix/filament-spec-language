@@ -34,6 +34,7 @@ pub(in super::super) trait ReplayResources: Funding {
 
     fn denied(&self) -> Self::Stop;
     fn allocation(&self) -> Self::Stop;
+    fn size_overflow(&self) -> Self::Stop;
     fn prepare_key<'s, 'a>(
         &self,
         source: &'s ModelSystem<'a>,
@@ -42,7 +43,7 @@ pub(in super::super) trait ReplayResources: Funding {
         &self,
         encoder: &mut ModelKeyEncoder<'_, '_>,
         state: &ModelSimState,
-    ) -> Result<StateKey, ReplayStop<Self::Stop>>;
+    ) -> Result<Vec<u8>, ReplayStop<Self::Stop>>;
     /// The original native transition's canonical JSON object spelling.
     fn identity(&self, value: &ModelTransition) -> Result<String, Self::Stop>;
     /// Exact reduced numerator/denominator spelling, including `/1`.
@@ -946,7 +947,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 self.charge(1)?;
                 let end = at
                     .checked_add(value.len())
-                    .ok_or(ReplayStop::Resource(self.resources.allocation()))?;
+                    .ok_or(ReplayStop::Resource(self.resources.size_overflow()))?;
                 let recorded = expected
                     .get(*at..end)
                     .unwrap_or_else(|| expected.get(*at..).unwrap_or_default());
@@ -983,16 +984,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     frame.source.discrete(),
                 )?
             };
-            let bytes = key
-                .as_bytes()
-                .len()
-                .checked_mul(2)
-                .ok_or(ReplayStop::Resource(self.resources.allocation()))?;
-            self.charge(bytes)?;
-            if !self.resources.retain(bytes) {
-                return Err(ReplayStop::Resource(self.resources.denied()));
-            }
-            let _ = frame.discrete_key.set(key.hex());
+            let _ = frame.discrete_key.set(self.hex(&key)?);
         }
         self.emit(
             text,
@@ -1048,8 +1040,30 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
     fn number(&self, target: &mut String, value: impl TryInto<u64>) -> Check<(), R::Stop> {
         let value = value
             .try_into()
-            .map_err(|_| ReplayStop::Resource(self.resources.allocation()))?;
+            .map_err(|_| ReplayStop::Resource(self.resources.size_overflow()))?;
         self.text(target, &self.shown(Diagnostic::Count(&value))?)
+    }
+
+    fn hex(&self, bytes: &[u8]) -> Check<String, R::Stop> {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let length = bytes
+            .len()
+            .checked_mul(2)
+            .ok_or(ReplayStop::Resource(self.resources.size_overflow()))?;
+        if !self.resources.retain(length) {
+            return Err(ReplayStop::Resource(self.resources.denied()));
+        }
+        let mut text = String::new();
+        text.try_reserve_exact(length)
+            .map_err(|_| ReplayStop::Resource(self.resources.allocation()))?;
+        for byte in bytes {
+            // One examined input byte and two emitted ASCII bytes. No
+            // intermediate shared StateKey or duplicate byte copy is needed.
+            self.charge(3)?;
+            text.push(char::from(DIGITS[usize::from(*byte >> 4)]));
+            text.push(char::from(DIGITS[usize::from(*byte & 15)]));
+        }
+        Ok(text)
     }
 
     #[implements("FR-237-AC-16")]
@@ -1473,19 +1487,11 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         let KeyOutput::Text(actual) = rendered else {
                             unreachable!()
                         };
-                        let actual = StateKey::from_canonical_bytes(actual.into_bytes());
-                        self.charge(
-                            actual
-                                .as_bytes()
-                                .len()
-                                .saturating_add(recorded.as_bytes().len())
-                                .saturating_mul(2),
-                        )?;
                         return self.member(
                             Some(index),
                             "/post_state",
-                            recorded.hex(),
-                            actual.hex(),
+                            self.hex(recorded.as_bytes())?,
+                            self.hex(actual.as_bytes())?,
                         );
                     }
                 }

@@ -6,7 +6,6 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     ModelKeyEncoder, ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem, TimedSystem,
 };
-use fsl_eval::simulation::StateKey;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
@@ -273,6 +272,9 @@ impl ReplayResources for Scope<'_, '_> {
     fn allocation(&self) -> Self::Stop {
         TaskReplayResourceRefusal::Allocation
     }
+    fn size_overflow(&self) -> Self::Stop {
+        TaskReplayResourceRefusal::SizeOverflow
+    }
 
     fn prepare_key<'s, 'a>(
         &self,
@@ -294,7 +296,7 @@ impl ReplayResources for Scope<'_, '_> {
         &self,
         encoder: &mut ModelKeyEncoder<'_, '_>,
         state: &ModelSimState,
-    ) -> Result<StateKey, ReplayStop<Self::Stop>> {
+    ) -> Result<Vec<u8>, ReplayStop<Self::Stop>> {
         self.poll().map_err(ReplayStop::Resource)?;
         let mut budget = self.budget();
         let bytes = fsl_eval::simulation::model::ModelKeyEncoder::encode(
@@ -304,8 +306,7 @@ impl ReplayResources for Scope<'_, '_> {
             self.cancel(),
         );
         drop(budget);
-        let bytes = bytes.map_err(|error| self.native_key_stop(error))?;
-        Ok(StateKey::from_canonical_bytes(bytes))
+        bytes.map_err(|error| self.native_key_stop(error))
     }
 
     fn identity(&self, value: &ModelTransition) -> Result<String, Self::Stop> {
