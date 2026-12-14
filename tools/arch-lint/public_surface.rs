@@ -644,6 +644,7 @@ impl BindingNamespaces {
     const TYPE_AND_VALUE: Self = Self(3);
     const ALL: Self = Self(7);
 
+    #[implements("FR-060-AC-11")]
     fn for_kind(kind: &str) -> Self {
         match kind {
             "module" | "enum" | "union" | "trait" | "type" => Self::TYPE,
@@ -654,6 +655,7 @@ impl BindingNamespaces {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn accepts(self, namespace: UseNamespace) -> bool {
         let mask = match namespace {
             UseNamespace::Any => Self::ALL,
@@ -2069,6 +2071,7 @@ fn derives_serde_codec(attributes: &[Attribute]) -> bool {
 }
 
 impl ExportCollector<'_> {
+    #[implements("FR-060-AC-11")]
     fn set_namespaces(&mut self, path: &[String], kind: &str, namespaces: BindingNamespaces) {
         let key = ApiKey {
             package: self.package.to_owned(),
@@ -2256,6 +2259,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         syn::visit::visit_item_fn(self, item);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
         if is_public(&item.vis) {
             let type_path = self.item_path(&item.ident.to_string());
@@ -2303,6 +2307,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         syn::visit::visit_item_struct(self, item);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
         if is_public(&item.vis) {
             let type_path = self.item_path(&item.ident.to_string());
@@ -2369,6 +2374,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         syn::visit::visit_item_union(self, item);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
         if is_public(&item.vis) {
             let trait_path = self.item_path(&item.ident.to_string());
@@ -2682,6 +2688,7 @@ fn type_path(ty: &syn::Type) -> Option<Vec<String>> {
     )
 }
 
+#[implements("FR-060-AC-11")]
 fn file_uses(
     workspace_root: &Path,
     path: &Path,
@@ -2997,6 +3004,7 @@ impl UseVisitor<'_> {
         self.local_types.pop();
     }
 
+    #[implements("FR-060-AC-11")]
     fn add_member_reference(&mut self, base: &syn::Expr, member: &str) {
         if let Some(mut owner) = self.binding(base) {
             owner.path.push(member.to_owned());
@@ -3007,6 +3015,7 @@ impl UseVisitor<'_> {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn record_path(&mut self, path: &syn::Path, namespace: UseNamespace) {
         if let Some(reference) = self.resolve_path(path) {
             if let Some(trait_items) = self.trait_items_by_owner.get(&reference) {
@@ -3056,6 +3065,7 @@ impl<'ast> Visit<'ast> for MacroUseVisitor<'_, '_> {
 }
 
 impl<'ast> Visit<'ast> for UseVisitor<'_> {
+    #[implements("FR-060-AC-11")]
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         use syn::parse::Parser;
         let parser = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
@@ -3069,11 +3079,13 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         syn::visit::visit_path(self, &mac.path);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_path(&mut self, path: &'ast syn::Path) {
         self.record_path(path, UseNamespace::Type);
         syn::visit::visit_path(self, path);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_expr_path(&mut self, expression: &'ast syn::ExprPath) {
         for attribute in &expression.attrs {
             self.visit_attribute(attribute);
@@ -3090,6 +3102,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         syn::visit::visit_item_struct(self, item);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
         if let Some((_, trait_path, _)) = &item.trait_ {
             if let Some(reference) = self.resolve_path(trait_path) {
@@ -3211,6 +3224,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         syn::visit::visit_expr_method_call(self, method);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_expr_struct(&mut self, structure: &'ast syn::ExprStruct) {
         if let Some(mut owner) = self.resolve_path(&structure.path) {
             for field in &structure.fields {
@@ -3300,6 +3314,7 @@ struct ResolvedUse {
 }
 
 impl ResolvedUse {
+    #[implements("FR-060-AC-11")]
     fn extend(&mut self, other: Self) {
         self.targets.extend(other.targets);
         self.used.extend(other.used);
@@ -3316,6 +3331,7 @@ struct WorkspaceResolver<'a> {
 }
 
 impl<'a> WorkspaceResolver<'a> {
+    #[implements("FR-060-AC-11")]
     fn new(
         packages: &'a [Package],
         exports: &'a [Reexport],
@@ -3350,10 +3366,12 @@ impl<'a> WorkspaceResolver<'a> {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn resolve(&self, package: &str, path: &[String], namespace: UseNamespace) -> ResolvedUse {
         self.resolve_path(package, path, namespace, &mut BTreeSet::new())
     }
 
+    #[implements("FR-060-AC-11")]
     fn resolve_path(
         &self,
         package: &str,
@@ -3402,6 +3420,7 @@ impl<'a> WorkspaceResolver<'a> {
         resolution
     }
 
+    #[implements("FR-060-AC-11")]
     fn member(
         &self,
         package: &str,
@@ -3431,6 +3450,7 @@ impl<'a> WorkspaceResolver<'a> {
         result
     }
 
+    #[implements("FR-060-AC-11")]
     fn member_inner(
         &self,
         package: &str,
@@ -3514,6 +3534,7 @@ impl<'a> WorkspaceResolver<'a> {
         glob
     }
 
+    #[implements("FR-060-AC-11")]
     fn source(
         &self,
         export: &Reexport,
@@ -3547,6 +3568,7 @@ impl<'a> WorkspaceResolver<'a> {
     }
 }
 
+#[implements("FR-060-AC-11")]
 fn mark_reference(
     index: &ItemIndex,
     items: &BTreeMap<ApiKey, ApiItem>,
