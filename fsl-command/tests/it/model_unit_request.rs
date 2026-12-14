@@ -1372,3 +1372,77 @@ fn reaches_checks_and_evaluates_over_a_model_unit_relationship() {
         "b does not reach a"
     );
 }
+
+const INSTANCES: &str = "language \"ix:native\" edition \"1-draft\";
+domain \"example/instances\";
+abstract object Shape { }
+object Circle extends Shape { }
+population shapes: Shape;
+";
+
+const INSTANCES_PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";
+profile P = \"filament.model.complete/v1\";
+model M = \"example/instances\";
+invariant Holds using P on M::Shape at current { true }
+";
+
+/// A snapshot of the `instances` model whose one shape object has the type
+/// `shape_type`.
+fn instances_snapshot(shape_type: &str) -> Value {
+    json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:instances:current"},
+        "observation": "current",
+        "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "example/instances"},
+        "populations": [
+            {"population": "ix://example/instances/shapes", "complete": true,
+             "objects": [{"key": "s1", "type": shape_type, "fields": {}}]},
+        ],
+    })
+}
+
+/// Runs the `Holds` clause over shape `s1` of `snapshot` through `fsl run`:
+/// the exit code and the result document.
+fn run_instances(snapshot: &Value) -> (u8, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    std::fs::write(dir.join("instances.fsl"), INSTANCES).unwrap();
+    std::fs::write(dir.join("program.fsl"), INSTANCES_PROGRAM).unwrap();
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(
+        dir.join("data/current.json"),
+        serde_json::to_vec(snapshot).unwrap(),
+    )
+    .unwrap();
+    let request = json!({"format": "native-run/1", "request": {
+        "models": [{"format": "native-model-unit/1", "source": source("instances.fsl")}],
+        "clause": {
+            "selection": {"clause": {"name": "Holds", "observation": "current",
+                "self": {"population": "ix://example/instances/shapes", "key": "s1"},
+                "anchor": {"kind": "handler", "name": "validate"}}},
+            "observations": {"current": "data/current.json"}},
+        "program": {"source": source("program.fsl")}}});
+    let path = dir.join("run.json");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    match command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    )) {
+        Ok(result) => (result.exit_code, result.value.as_value().clone()),
+        Err(error) => (error.category().exit_code(), error.value().unwrap()),
+    }
+}
+
+#[test]
+#[trace("FR-710-AC-13", "FR-569-AC-9")]
+fn run_refuses_snapshot_instance_of_abstract_object() {
+    let (exit, value) = run_instances(&instances_snapshot("ix://example/instances/Shape"));
+    assert_eq!(exit, 20, "{value}");
+    let text = value.to_string();
+    assert!(text.contains("invalid_runtime_input"), "{value}");
+    assert!(text.contains("abstract-instance"), "{value}");
+
+    let (exit, value) = run_instances(&instances_snapshot("ix://example/instances/Circle"));
+    assert_eq!(exit, 0, "a concrete subtype instance admits: {value}");
+}

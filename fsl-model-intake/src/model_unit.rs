@@ -210,7 +210,7 @@ pub fn compile_model_unit(
 /// Compile a model unit while retaining the complete-V1 diagnostic causes
 /// needed by command outcome projection.
 #[ix_trace_rs::string_edge]
-#[implements("FR-710-AC-4")]
+#[implements("FR-710-AC-4", "FR-710-AC-13")]
 pub fn compile_model_unit_with_causes(
     parsed: &FormsSource,
     limits: ModelNormalizationLimits,
@@ -293,13 +293,15 @@ pub fn compile_model_unit_with_causes(
     let mut index = cursor;
     while index < tokens.len() {
         let declaration_start = index;
-        if tokens[index].text == "abstract" {
+        let is_abstract = tokens[index].text == "abstract";
+        if is_abstract {
             index += 1;
         }
         validate_declaration_inheritance_syntax(&tokens, index, parsed)?;
         match tokens.get(index).map(|token| token.text.as_str()) {
             Some("object") => {
-                let Some((object, next)) = read_object(&tokens, index, &identity, parsed) else {
+                let Some((mut object, next)) = read_object(&tokens, index, &identity, parsed)
+                else {
                     return Err(vec![diagnostic(
                         parsed,
                         CompleteCode::InvalidSyntax,
@@ -308,6 +310,9 @@ pub fn compile_model_unit_with_causes(
                         "invalid object declaration",
                     )]);
                 };
+                if is_abstract {
+                    object.wire["abstract"] = json!(true);
+                }
                 let unique_object = object_names.insert(object.name.clone());
                 let unique_declaration = declaration_names.insert(object.name.clone());
                 if !unique_object || !unique_declaration {
