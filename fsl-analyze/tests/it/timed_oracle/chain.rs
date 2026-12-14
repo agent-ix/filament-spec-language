@@ -175,6 +175,12 @@ fn qsl4565_chosen_delay_chains_refuse_declared_laws_without_removing_the_value_r
             matches!(answer.verdict, Verdict::Proved(Some(ref value)) if *value == expected),
             "{answer:?}"
         );
+        let false_world = declared_delay_world(law, ">= 3 ms");
+        let false_answer = routes::exact(&false_world, "Late");
+        assert!(
+            matches!(false_answer.verdict, Verdict::Refuted(Some(ref value)) if *value == expected),
+            "the Given value route retains its actual refutation: {false_answer:?}"
+        );
     }
     let free = declared_delay_world("", ">= 2 ms");
     let value = verdict_edited(
