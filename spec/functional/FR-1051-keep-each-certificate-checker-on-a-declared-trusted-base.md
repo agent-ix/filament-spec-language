@@ -985,7 +985,9 @@ sites (AC-23).
 | P-11 | Producer call into checker | `hybrid_replay/**` | Residual native trace admission used by the replay arm (`execute.rs`), result wire code (`result/wire.rs`) and plugin-result reader (settling code); and the existing root `polynomial_class_gap` alias retained for the original external checker-class oracles. Producer model reading, class derivation, box arithmetic and flowpipe probing use the registered producer kernel. The exact-plan proof entry and its private derivation are checker code | QSL-4068 (2026-12-02) |
 | O-10 | Producer object | `step_safety.rs`, `planner/transfer.rs` | Only the five exact retained earlier-settlement premise paths below; these do not supply replay for the claim currently settled. Their record-construction authority remains a known finding. No type-wide exemption is granted | QSL-4519 (2026-12-14) |
 
-The O-10 known findings are exactly:
+#### Retained earlier-settlement premise findings (O-10)
+
+The known findings are exactly:
 
 | Settlement entry | Retained type | Exact path |
 | --- | --- | --- |
