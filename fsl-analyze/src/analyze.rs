@@ -2821,6 +2821,7 @@ impl AnalyzeOutcome {
     /// or whose counterexample has no wire spelling.
     #[implements("FR-621-AC-42")]
     #[implements("FR-237-AC-16")]
+    #[implements("FR-621-AC-11")]
     pub fn document(&mut self) -> Result<OutcomeDocument, OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
         let conformance = std::mem::take(&mut self.protocol_conformance);
@@ -2907,6 +2908,7 @@ pub fn analyze_document_routed(
 
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
+#[implements("FR-621-AC-11")]
 fn analyze_document_routed_with_conformance<'a>(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],

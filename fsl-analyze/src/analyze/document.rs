@@ -6322,6 +6322,7 @@ fn replay_was_published(
 #[implements("FR-622-AC-5")]
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
+#[implements("FR-621-AC-11")]
 fn write_run(
     mut outcome: SettledParts,
     settled: BTreeMap<RequestIndex, SettledItem>,

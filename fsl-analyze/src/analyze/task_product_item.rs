@@ -703,6 +703,7 @@ fn readmission_result<T>(
 }
 
 /// Construct the same report for an entered replay and a pre-entry search stop.
+#[implements("FR-237-AC-16")]
 fn readmitted_report(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     subject: &fsl_replay::CheckedSubject<'_>,
