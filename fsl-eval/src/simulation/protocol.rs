@@ -4439,7 +4439,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
     }
 
     fn transition_key(&self, transition: &ProtocolTransition) -> Result<Vec<u8>, EncodingRefusal> {
-        key::canonical_bytes(transition, identity_limits())
+        key::canonical_bytes(transition, self.identity_limits())
     }
 
     fn terminal_class(
@@ -4580,7 +4580,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// written without the event writer: the members through the model's
     /// canonical writer, the memory member through [`MemoryModel::key_bytes`].
     fn key_bytes(&self, state: &ProtocolState<M>) -> Result<Vec<u8>, EncodingRefusal> {
-        let identity = identity_limits();
+        let identity = self.identity_limits();
         let limits = filament_canonical::Limits::new(identity.input_bytes);
         let canonical = self.model.canonical();
         let memory = self.memory.key_bytes(&state.memory, canonical, limits);
