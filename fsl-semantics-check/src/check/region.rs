@@ -381,9 +381,10 @@ impl DeclarationRegions {
     /// (FR-113, FR-326, FR-381) carries its own span directly, since a protocol has no
     /// expression tree for a `Location` path to walk. A `/` operand type
     /// mismatch uses its retained operator token, except for carried quantities
-    /// whose refusal names the whole expression (FR-497); other refusals use
-    /// the expression their `location` names.
-    #[implements("FR-495-AC-6", "FR-495-AC-9", "FR-497-AC-2")]
+    /// whose refusal names the whole expression (FR-497). A verification-plan
+    /// refusal is located at the token its cause names (FR-753-AC-2); other
+    /// refusals use the expression their `location` names.
+    #[implements("FR-495-AC-6", "FR-495-AC-9", "FR-497-AC-2", "FR-753-AC-2")]
     pub fn refusal_region(&self, refusal: &SemanticCheckRefusal) -> Option<SourceRegion> {
         match refusal.cause.as_ref() {
             CheckCause::OperandTypeMismatch {
@@ -451,6 +452,19 @@ impl DeclarationRegions {
                 .and_then(|span| region(&self.source, self.embedding.as_deref(), span))
                 .or_else(|| self.region(&refusal.location)),
             CheckCause::PlanUnboundedParameter { .. } => None,
+            // A name no declaration answers is located where its location
+            // resolves; a `verify` step's or a `synthesis` site's location
+            // names no region, so it falls back to the name token itself.
+            CheckCause::MissingQualifiedName(name) => self
+                .region(&refusal.location)
+                .or_else(|| self.cause_span_region(&refusal.location, name.span)),
+            // FR-753: a verification-plan refusal is located at the token
+            // its cause names (a repeated step at the repeat).
+            CheckCause::DuplicateVerificationStep { second: span, .. }
+            | CheckCause::VerificationPlanBoundZero { span }
+            | CheckCause::VerificationPlanInapplicableMethod { span, .. } => {
+                self.cause_span_region(&refusal.location, *span)
+            }
             CheckCause::RefinementNotEmitted { span, .. } => {
                 region(&self.source, self.embedding.as_deref(), *span)
             }
@@ -530,6 +544,27 @@ impl DeclarationRegions {
             }
             _ => self.region(&refusal.location),
         }
+    }
+
+    /// A cause's own `span`, under the unit that owns the declaration
+    /// `location` names: a declared name's or a `synthesis` site's owner,
+    /// else the primary unit.
+    fn cause_span_region(&self, location: &Location, span: Span) -> Option<SourceRegion> {
+        let source = match &location.origin {
+            Origin::TypeDeclaration { name } => self
+                .source_owners
+                .get(name)
+                .or_else(|| {
+                    super::lowering::synthesis_site_declaration(name)
+                        .and_then(|declared| self.source_owners.get(declared))
+                })
+                .unwrap_or(&self.source),
+            _ => &self.source,
+        };
+        let embedding = (source == &self.source)
+            .then_some(self.embedding.as_deref())
+            .flatten();
+        region(source, embedding, span)
     }
 }
 
