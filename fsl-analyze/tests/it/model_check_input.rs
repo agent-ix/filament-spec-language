@@ -420,18 +420,14 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     }
 }
 
-/// A derived time unit is a timed definition the direct dense reader does not
-/// reconstruct, so it publishes no partial table; a clock guard over a direct
-/// unit is read, as the package route's timed guards are.
-#[trace("FR-940-AC-6")]
+/// Derived non-affine time units and direct-unit clock guards retain the
+/// admitted dense-time model on both input routes.
+#[trace("FR-940-AC-6", "FR-230-AC-5")]
 #[test]
-fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
-    for (body, direct) in [
-        (crate::timed_world::DENSE.to_owned(), false),
-        (
-            format!("{DIRECT_DENSE}pre Guard using v on M::Call::send {{ self.x >= 1 ms }}\n"),
-            true,
-        ),
+fn package_direct_dense_reader_admits_derived_units_and_reads_timed_guards() {
+    for body in [
+        crate::timed_world::DENSE.to_owned(),
+        format!("{DIRECT_DENSE}pre Guard using v on M::Call::send {{ self.x >= 1 ms }}\n"),
     ] {
         let world = crate::timed_world::world(
             &crate::timed_world::document(&["x"], &[("send", &[])]),
@@ -470,17 +466,9 @@ fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
         let bare = bare(&handoff);
         let read =
             PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default());
-        if direct {
-            assert!(read.is_ok(), "the direct guard is read: {:?}", read.err());
-        } else {
-            assert!(matches!(
-                read,
-                Err(fsl_eval::simulation::model::PendingPackageForm::Form {
-                    form: fsl_package::UnreadModelForm::TimedModel,
-                    ..
-                })
-            ));
-        }
+        let input = read.expect("the admitted derived unit and direct guard are read");
+        assert_eq!(input.input().timed_models.len(), 1);
+        assert_eq!(input.input().time_sources.len(), 1);
         assert!(
             PackageModelInput::of_timed_trace(
                 &bare,
@@ -489,6 +477,68 @@ fn package_direct_dense_reader_refuses_derived_units_and_reads_timed_guards() {
             )
             .is_ok(),
             "supplied timed traces preserve their wider admitted model boundary"
+        );
+    }
+}
+
+/// Clock fields are represented by timed places, while terminal self uses
+/// the authenticated object declaration rather than a data-only projection.
+#[trace("FR-940-AC-75")]
+#[test]
+fn a_clockful_terminal_package_reaches_model_admission() {
+    use fsl_eval::simulation::model::{TerminalClass, TimedSystem};
+
+    let world = crate::timed_world::world(
+        &crate::timed_world::document(&["x"], &[]),
+        "",
+        &format!("{DIRECT_DENSE}terminal Done using v on M when {{ true }};\n"),
+    );
+    let request = world.request();
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("the original source operation emits its checked package");
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        request.packages,
+        V2ReadLimits::fixture(),
+    )
+    .expect("strictly admit emitted bytes");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("authentic identities");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        &mut V2ReadLimits::fixture().native_join_budget(),
+    )
+    .expect("authentic equality");
+    let handoff = Handoff {
+        admitted,
+        identities,
+        equality,
+    };
+    let bare = bare(&handoff);
+    let input = PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
+        .expect("clockful terminal input admits");
+    let mut package_request = request;
+    package_request.input = input.input();
+    let package = ModelSystem::new(package_request).expect("package model system");
+    let source = world.system();
+    for (system, model) in [(&source, "M"), (&package, "test/timed")] {
+        let timed = TimedSystem::new(system, model).expect("clockful timed subject");
+        assert_eq!(timed.places().len(), 1);
+        let initial = system.try_initial().expect("initial domain");
+        assert_eq!(initial.len(), 1);
+        assert_eq!(
+            system
+                .terminal_class(&initial[0], false)
+                .expect("terminal classification"),
+            TerminalClass::Intended
         );
     }
 }
