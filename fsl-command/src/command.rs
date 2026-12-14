@@ -3789,7 +3789,7 @@ fn inspect_handoff_category(
     }
 }
 
-#[implements("FR-665-AC-5")]
+#[implements("FR-665-AC-5", "FR-665-AC-7")]
 fn inspect_handoff_position(
     directory: &Path,
     error: &crate::checked_handoff::Error,
@@ -3828,6 +3828,9 @@ fn inspect_handoff_position(
             (Some("selection.json".to_owned()), None)
         }
         Error::SelectionMismatch(_) => (Some("selection.json".to_owned()), None),
+        Error::SourceDiffers | Error::SourceIdentityDiffers => {
+            (Some("checked-package.json".to_owned()), None)
+        }
         _ => (None, None),
     }
 }

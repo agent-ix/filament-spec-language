@@ -154,6 +154,11 @@ pub enum ErrorCode {
     Read,
     /// A handoff directory's `selection.json` is not a sidecar of this format.
     Sidecar,
+    /// The listed sources compile to a package other than the admitted one.
+    SourceDiffers,
+    /// The admitted package locates its nodes in other sources than the
+    /// ones the sidecar names.
+    SourceIdentityDiffers,
 }
 
 /// Why no directory was written.
@@ -259,6 +264,14 @@ pub enum Error {
     /// The handoff directory's `selection.json` does not parse.
     #[error("{0}")]
     Sidecar(#[from] SelectionReadError),
+    /// The listed sources compile to a package that differs from the admitted
+    /// one in more than its `source_map` regions (FR-665-AC-7).
+    #[error("the listed sources compile to a package other than checked-package.json")]
+    SourceDiffers,
+    /// The admitted package's `source_map` names other sources than the ones
+    /// the sidecar lists (FR-665-AC-7).
+    #[error("checked-package.json locates its nodes in sources other than the listed ones")]
+    SourceIdentityDiffers,
 }
 
 impl Error {
@@ -291,6 +304,8 @@ impl Error {
             Self::NativeJoinExhausted(_) => ErrorCode::NativeJoinExhausted,
             Self::Read { .. } => ErrorCode::Read,
             Self::Sidecar(_) => ErrorCode::Sidecar,
+            Self::SourceDiffers => ErrorCode::SourceDiffers,
+            Self::SourceIdentityDiffers => ErrorCode::SourceIdentityDiffers,
         }
     }
 
@@ -311,6 +326,8 @@ impl Error {
             ErrorCode::NativeJoinExhausted => "handoff-native-join-exhausted",
             ErrorCode::Read => "handoff-read",
             ErrorCode::Sidecar => "handoff-sidecar",
+            ErrorCode::SourceDiffers => "handoff-source-differs",
+            ErrorCode::SourceIdentityDiffers => "handoff-source-identity-differs",
         }
     }
 }
@@ -646,7 +663,7 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
 /// value retains the admitted package and the checked in-process package for
 /// callers that need them.
 #[ix_trace_rs::implements("NFR-141-AC-10")]
-#[implements("FR-665-AC-2", "FR-665-AC-6")]
+#[implements("FR-665-AC-2", "FR-665-AC-6", "FR-665-AC-7")]
 pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let parser = fsl_cst::ParserContext::new();
     let _ = std::fs::read_dir(directory).map_err(|source| Error::Read {
@@ -665,7 +682,42 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
+    check_sources(&bytes, compiled.emitted.package().bytes())?;
     Ok(admitted)
+}
+
+/// Compare the admitted package with the one the listed sources compile to:
+/// the sources its `source_map` names first, then everything but the regions.
+#[implements("FR-665-AC-7")]
+fn check_sources(admitted: &[u8], compiled: &[u8]) -> Result<(), Error> {
+    let document = |bytes: &[u8]| {
+        serde_json::from_slice::<serde_json::Value>(bytes).map_err(|_| Error::SourceDiffers)
+    };
+    let (mut admitted, mut compiled) = (document(admitted)?, document(compiled)?);
+    if mapped_sources(&admitted) != mapped_sources(&compiled) {
+        return Err(Error::SourceIdentityDiffers);
+    }
+    for package in [&mut admitted, &mut compiled] {
+        if let Some(members) = package.as_object_mut() {
+            members.remove("source_map");
+        }
+    }
+    if admitted == compiled {
+        Ok(())
+    } else {
+        Err(Error::SourceDiffers)
+    }
+}
+
+/// The distinct sources the package's `source_map` regions lie in.
+fn mapped_sources(package: &serde_json::Value) -> std::collections::BTreeSet<String> {
+    package["source_map"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|entry| entry["regions"].as_array().into_iter().flatten())
+        .map(|region| region["source"].to_string())
+        .collect()
 }
 
 /// The strict read of bytes this process did not necessarily write, bound to
