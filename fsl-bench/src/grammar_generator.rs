@@ -345,7 +345,6 @@ mod tests {
     /// a located typed refusal or a stated limit.
     #[trace("TC-903")]
     #[test]
-    #[ignore = "QSL-4601: S3 refusals in `verify` and `synthesis` declarations (MissingQualifiedName, DuplicateVerificationStep) carry no region"]
     fn generated_units_meet_the_oracle() {
         let parser = fsl_cst::ParserContext::new();
         let mut state = 0x2545_f491_4f6c_dd1d_u64;
