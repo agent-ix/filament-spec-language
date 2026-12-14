@@ -14,6 +14,194 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
+fn ratio(n: i64, d: i64) -> filament_exact::Rational {
+    filament_exact::Rational::new(
+        filament_exact::Integer::from(n),
+        filament_exact::Integer::from(d),
+    )
+    .unwrap()
+}
+
+fn weighted_nested(valid_half: bool) -> World {
+    let package = "test/weighted-nested-zero";
+    let (a, a_weight, d, d_weight, b, c, predicate, claims) = if valid_half {
+        (1, 0, 2, 1, 0, 1, "s.phase = 0", "probabilistic Low using inf on M over (s: M::Node) under every scheduler on origin { long_run_fraction holds(s.phase = 0) weighted by cost >= rational(1,2) }\nprobabilistic High using inf on M over (s: M::Node) under every scheduler on origin { long_run_fraction holds(s.phase = 0) weighted by cost <= rational(1,2) }\n")
+    } else {
+        (1, 1, 1, 0, 0, 1, "s.phase = 1", "probabilistic False using inf on M over (s: M::Node) under every scheduler on origin { long_run_fraction holds(s.phase = 1) weighted by cost >= rational(1,2) }\nprobabilistic Mirror using inf on M over (s: M::Node) under every scheduler on origin { long_run_fraction holds(s.phase = 0) weighted by cost <= rational(1,2) }\n")
+    };
+    World::new(&Model {
+        package, object: "Node", population: "nodes", key: "s",
+        integers: vec![("Phase", 0, 2)], fields: vec![("phase", format!("ix://{package}/Phase"))],
+        operations: ["edge_a", "edge_d", "edge_b", "edge_c"].into_iter().map(|name| Operation { name, parameters: vec![], modifies: vec!["phase"], deletes: false }).collect(),
+        body: format!("pre A using v on M::Node::edge_a {{ self.phase = 0 }}\npost AA using v on M::Node::edge_a {{ self.phase = {a} }}\n\
+          pre D using v on M::Node::edge_d {{ self.phase = 0 }}\npost DD using v on M::Node::edge_d {{ self.phase = {d} }}\n\
+          pre B using v on M::Node::edge_b {{ self.phase = 1 }}\npost BB using v on M::Node::edge_b {{ self.phase = {b} }}\n\
+          pre C using v on M::Node::edge_c {{ self.phase = 2 }}\npost CC using v on M::Node::edge_c {{ self.phase = {c} }}\n\
+          reward cost on Node::edge_a = {a_weight};\nreward cost on Node::edge_d = {d_weight};\nreward cost on Node::edge_b = 0;\nreward cost on Node::edge_c = 1;\n\
+          probabilistic Control using inf on M over (s: M::Node) under every scheduler on origin {{ long_run_fraction holds(true) weighted by cost >= rational(3,4) }}\n\
+          probabilistic Predicate using inf on M over (s: M::Node) under every scheduler on origin {{ long_run_fraction holds({predicate}) weighted by cost <= rational(7,8) }}\n{claims}"),
+        initial: serde_json::json!({"phase":{"integer":"0"}}),
+    })
+}
+
+#[trace("FR-199-AC-6", "FR-201-AC-92")]
+#[test]
+fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
+    use fsl_eval::simulation::model::ModelSystem;
+    use fsl_eval::simulation::TransitionSystem;
+    let world = weighted_nested(false);
+    let mut value: serde_json::Value = serde_json::from_slice(&produce(&world, "Control")).unwrap();
+    for component in value["components"].as_array_mut().unwrap() {
+        component
+            .as_object_mut()
+            .unwrap()
+            .remove("zero_weight_bias");
+    }
+    let mut document = fsl_replay::read_weighted_long_run_probability_certificate(
+        &serde_json::to_vec(&value).unwrap(),
+        limits(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let state0 = system.try_initial().unwrap().remove(0);
+    let actions0 = system.actions(&state0).unwrap().unwrap();
+    let a = actions0
+        .iter()
+        .find(|action| action.identity.operation.contains("edge_a"))
+        .unwrap();
+    let state1 = a.draws[0].successors[0].1.clone();
+    let actions1 = system.actions(&state1).unwrap().unwrap();
+    let b = actions1
+        .iter()
+        .find(|action| action.identity.operation.contains("edge_b"))
+        .unwrap();
+    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("False"))
+        .unwrap()
+        .unwrap()
+        .reference;
+    let key = |state| {
+        fsl_replay::model_state_product_key(
+            Some(&binding),
+            &system.state_key(state, Default::default()).unwrap().0,
+        )
+        .unwrap()
+    };
+    let (key0, key1) = (key(&state0), key(&state1));
+    for (name, optimization, sign, predicate) in [
+        (
+            "False",
+            fsl_replay::LongRunOptimization::Minimum,
+            1,
+            key1.clone(),
+        ),
+        (
+            "Mirror",
+            fsl_replay::LongRunOptimization::Maximum,
+            -1,
+            key0.clone(),
+        ),
+    ] {
+        document.certificate.identity = claim_identity(world.claim(name)).unwrap();
+        document.certificate.optimization = optimization;
+        document.certificate.predicate_states = vec![predicate];
+        for row in &mut document.certificate.values {
+            row.value = ratio(1, 2);
+        }
+        let component = &mut document.certificate.components[0];
+        component.value = ratio(1, 2);
+        component.gain = ratio(1, 2);
+        for row in &mut component.bias {
+            row.value = if row.state == key0 {
+                ratio(0, 1)
+            } else {
+                ratio(sign, 2)
+            };
+        }
+        for row in component.policy.as_mut().unwrap() {
+            let action = if row.state == key0 {
+                &a.identity
+            } else {
+                &b.identity
+            };
+            row.choice = fsl_replay::LongRunPolicyChoice::Deterministic(
+                fsl_replay::ProductAction::Identity(
+                    fsl_replay::Schedule::of(&system, action).unwrap(),
+                ),
+            );
+        }
+        let bytes = fsl_replay::write_weighted_long_run_probability_certificate(
+            &document,
+            limits(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            fsl_replay::read_weighted_long_run_probability_certificate(
+                &bytes,
+                limits(),
+                &Cancel::new()
+            )
+            .unwrap(),
+            document
+        );
+        let checked = world.checker().check_document_as(
+            world.package.checked().probabilistic_model().claims(),
+            &document.certificate.identity,
+            &bytes,
+            CertificateRole::Claim,
+            limits(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(checked, Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection { rule: ProbabilityCertificateRule::InequalityFails, at: ProbabilityCertificateLocus::ProductState(ref key) })) if *key == key1),
+            "{name}: true zero weight must reject at state1: {checked:?}"
+        );
+    }
+}
+
+#[trace("FR-199-AC-6", "FR-201-AC-33", "FR-201-AC-92")]
+#[test]
+fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
+    let world = weighted_nested(true);
+    for name in ["Low", "High"] {
+        let bytes = produce(&world, name);
+        let document = fsl_replay::read_weighted_long_run_probability_certificate(
+            &bytes,
+            limits(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(document.certificate.components[0].value, ratio(1, 2));
+        let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let zero = encoded["components"][0]["zero_weight_bias"]
+            .as_array()
+            .expect("nested zero component has its independent potential");
+        assert_eq!(zero.len(), 1);
+        assert_eq!(zero[0].as_array().unwrap().len(), 2);
+        assert!(matches!(
+            world.checker().check_document_as(
+                world.package.checked().probabilistic_model().claims(),
+                &document.certificate.identity,
+                &bytes,
+                CertificateRole::Claim,
+                limits(),
+                &Cancel::new()
+            ),
+            Ok(ExactProbabilityCertificateCheck::Accepted(_))
+        ));
+        assert_eq!(
+            fsl_replay::write_weighted_long_run_probability_certificate(
+                &document,
+                limits(),
+                &Cancel::new()
+            )
+            .unwrap(),
+            bytes
+        );
+    }
+}
+
 fn timed_result(
     world: &crate::timed_world::World,
     name: &str,

@@ -1553,7 +1553,23 @@ another same-dimension UnitId SHALL NOT substitute for that identity.
   Zero-weight transient states alone SHALL NOT trigger this outcome.
 - The document SHALL retain exactly `identity`, `objective`, `kind`,
   `values` and `components`, with kind `"long-run"` and unchanged
-  `{value,gain,bias}` component and `{state,value}` bias-row shapes. Values
+  `{value,gain,bias}` component and `{state,value}` bias-row shapes. For a
+  weighted every-scheduler MEC with positive internal weight, every primary
+  inequality keeps the actual action weight, including zero. Its selected
+  policy must attain the primary equations on recurrent states; transient
+  routing actions need not be tight. The component carries `zero_weight_bias`
+  exactly when it contains zero-action end components: one independently
+  normalized signed bias-row vector per maximal end component of its
+  zero-weight staying actions, ordered by first complete key. These vectors
+  have exact independently rebuilt membership. At the parent value rho each
+  satisfies the unweighted minimum/maximum inequalities for every zero
+  staying action, and equality for the selected policy's zero-weight
+  recurrent actions. Missing, extra or duplicated vectors reject. This
+  member is absent for workloads, unweighted objectives and all-zero MECs,
+  whose existing unweighted component pair suffices; it never changes a true
+  weight to one in a positive-weight MEC. The producer emits independent
+  potentials when needed, without changing the exact numerical objective.
+  Values
   and component values SHALL be exact rationals in [0,1]. Transported
   `gain_C` SHALL equal `rho_C`, FR-199's weighted-ratio result, not the
   numerator payoff `pi_C(R*[P])` or the centered reward's zero mean.
@@ -1885,6 +1901,7 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-89 | The clock-reading expected-elapsed observation-aware profile admits only digital `lower` documents. A structurally valid `exact` or `upper` document for that clock-reading item returns unsupported, never an accepted value. Existing complete non-clock expected-elapsed profiles retain their admission and checking rules. | Test |
 | FR-201-AC-90 | When the source-backed checker returns an original-subject admission failure, `fsl-probability-check` reports `refused` for native `Refused`, and `stopped` for native `Incomplete` or `Fault`, preserving the original diagnostic in `reason`. It emits no accepted evidence, invented numeric limit or certificate locus for that failure. | Test |
 | FR-201-AC-91 | An exact DTMC expected-reward document covering both finite and independently established positive-infinite roots retains FSpec FR-412-AC-45's acceptance and all-row value checks. A no-workload every-scheduler subject is admitted by producer and checker only after each independently checks at most one actual distribution per original state; a genuinely nondeterministic original state retains `Unsupported` for this profile. Its finite-valued non-target rows still need positive properness ranks with a positive-probability edge to a smaller finite rank, including zero-valued rows; changing such a rank to zero rejects `RankBroken` at that row. Missing or extra ranking rows reject `Malformed` at `ranking`; wrong infinity markers retain `InequalityFails`. An original Requested/Deadline stop in the actual finite-region `Progress` phase yields no acceptance, preserving the same meter and cancellation cause. | Test |
+| FR-201-AC-92 | A false weighted lower 1/2 on s0 not-P with weight-1 and weight-0 actions to s1 P, and weight-0 s1 to s0, with gain 1/2 and biases (0,1/2), rejects InequalityFails at s1; its mirrored upper rejects there too. A valid MEC where A P offers zero-weight A to B and weight-1 A to C, B not-P returns to A at weight zero, and C not-P goes to B at weight one, proves both directions at 1/2 with primary biases (0,0,-1/2) and a separate zero-cycle potential (0,-1/2), up to canonical normalization. Producer, writer, fresh reader and independent checker agree. Missing/duplicated auxiliary membership, an incorrect auxiliary potential, cancellation and resource stops yield typed nonacceptance; all-zero and all-positive controls retain their existing results. | Test |
 
 ## Dependencies
 

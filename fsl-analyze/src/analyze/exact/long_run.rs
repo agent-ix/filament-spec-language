@@ -655,6 +655,7 @@ fn every_scheduler(
                     policy: Some(solution.deterministic.clone()),
                     component_policy: Some(solution.component_policy.clone()),
                     gain_bias: solution.gain_bias.clone(),
+                    zero_weight_bias: Vec::new(),
                 };
                 (
                     solution.values,
@@ -1295,6 +1296,35 @@ enum ComponentPolicy<'a> {
     Randomized(&'a [Option<crate::exact_probabilistic::SchedulerChoice>]),
 }
 
+#[implements("FR-199-AC-6", "FR-201-AC-33")]
+fn bias_rows(
+    product: &ProbProduct, binding: Option<&ObjectReference>,
+    evidence: &crate::exact_probabilistic::GainBias, budget: &mut CandidateBudget<'_>,
+) -> Result<Vec<ExactProbabilityValue>, ProbabilityDocumentError> {
+    budget.reserve(evidence.bias.len().saturating_mul(std::mem::size_of::<ExactProbabilityValue>()))?;
+    let mut rows = Vec::with_capacity(evidence.bias.len());
+    for (state, value) in &evidence.bias {
+        let state = product.states.get(state.index()).ok_or(ProbabilityDocumentError::Malformed)?;
+        budget.reserve(rational_bytes(value))?;
+        rows.push(ExactProbabilityValue { state: budget.key(binding, &state.model)?, value: value.clone() });
+    }
+    sort(&mut rows, |row| &row.state, &mut budget.meter, budget.cancel)?;
+    let offset = rows.first().ok_or(ProbabilityDocumentError::Malformed)?.value.clone();
+    for row in &mut rows {
+        row.value = match filament_exact::evaluate_rational_arithmetic(
+            filament_exact::RationalArithmetic::Subtract(&row.value, &offset), None, &mut budget.meter,
+        ) {
+            filament_exact::Outcome::Completed(value) => value,
+            filament_exact::Outcome::Incomplete(incomplete) => return Err(match budget.cancel.tripped() {
+                Some(cause) => ProbabilityDocumentError::Cancelled(cause),
+                None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
+            }),
+            _ => return Err(ProbabilityDocumentError::Malformed),
+        };
+    }
+    Ok(rows)
+}
+
 fn components(
     product: &ProbProduct,
     binding: Option<&ObjectReference>,
@@ -1322,51 +1352,7 @@ fn components(
         if component.states.len() != evidence.bias.len() {
             return Err(ProbabilityDocumentError::Malformed);
         }
-        budget.reserve(
-            evidence
-                .bias
-                .len()
-                .saturating_mul(std::mem::size_of::<ExactProbabilityValue>()),
-        )?;
-        let mut bias = Vec::with_capacity(evidence.bias.len());
-        for (state, value) in &evidence.bias {
-            let state = product
-                .states
-                .get(state.index())
-                .ok_or(ProbabilityDocumentError::Malformed)?;
-            budget.reserve(rational_bytes(value))?;
-            bias.push(ExactProbabilityValue {
-                state: budget.key(binding, &state.model)?,
-                value: value.clone(),
-            });
-        }
-        sort(
-            &mut bias,
-            |row| &row.state,
-            &mut budget.meter,
-            budget.cancel,
-        )?;
-        let offset = bias
-            .first()
-            .ok_or(ProbabilityDocumentError::Malformed)?
-            .value
-            .clone();
-        for row in &mut bias {
-            row.value = match filament_exact::evaluate_rational_arithmetic(
-                filament_exact::RationalArithmetic::Subtract(&row.value, &offset),
-                None,
-                &mut budget.meter,
-            ) {
-                filament_exact::Outcome::Completed(value) => value,
-                filament_exact::Outcome::Incomplete(incomplete) => {
-                    return Err(match budget.cancel.tripped() {
-                        Some(cause) => ProbabilityDocumentError::Cancelled(cause),
-                        None => ProbabilityDocumentError::Accounting(Box::new(incomplete)),
-                    });
-                }
-                _ => return Err(ProbabilityDocumentError::Malformed),
-            };
-        }
+        let bias = bias_rows(product, binding, evidence, budget)?;
         let policy = match policy {
             None => None,
             Some((system, ComponentPolicy::Deterministic(selected))) => {
@@ -1485,6 +1471,17 @@ fn components(
             gain: evidence.gain.clone(),
             bias,
             policy,
+            zero_weight_bias: {
+                let mut rows = Vec::new();
+                for zero in &solution.zero_weight_bias {
+                    if zero.bias.iter().all(|(state, _)| component.states.contains(state)) {
+                        if zero.gain != component.rho { return Err(ProbabilityDocumentError::Malformed); }
+                        rows.push(bias_rows(product, binding, zero, budget)?);
+                    }
+                }
+                sort(&mut rows, |rows| &rows[0].state, &mut budget.meter, budget.cancel)?;
+                rows
+            },
         });
     }
     sort(

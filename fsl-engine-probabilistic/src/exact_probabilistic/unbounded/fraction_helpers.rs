@@ -4,15 +4,15 @@ use super::*;
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-199-AC-6")]
-pub(super) fn zero_weight_end_component(
-    graph: &Graph<'_>,
+pub(super) fn zero_weight_graph<'a>(
+    graph: &Graph<'a>,
     component: &[usize],
     internal: &[Vec<usize>],
     weight: FractionWeight<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut Meter,
-) -> Result<bool, UnboundedError> {
+) -> Result<Graph<'a>, UnboundedError> {
     let inline = graph
         .product
         .states
@@ -50,16 +50,93 @@ pub(super) fn zero_weight_end_component(
             }
         }
     }
-    let zero_graph = Graph {
+    Ok(Graph {
         product: graph.product,
         choices,
-    };
-    Ok(!maximal_end_components_from_with_work(
-        &zero_graph,
-        component.iter().copied().collect(),
-        &mut || charge_refinement_work(meter, cancel),
-    )?
-    .is_empty())
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-199-AC-6")]
+pub(super) fn zero_biases(
+    graph: &Graph<'_>,
+    component: &[usize],
+    predicate: &[bool],
+    weight: FractionWeight<'_>,
+    objective: UnboundedObjective,
+    rho: &Rational,
+    control: SolveControl<'_>,
+    meter: &mut Meter,
+    shared: Option<&Budget>,
+) -> Result<Vec<GainBias>, UnboundedError> {
+    let members = component
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    let internal = component
+        .iter()
+        .map(|state| {
+            graph.choices[*state]
+                .iter()
+                .enumerate()
+                .filter(|(_, action)| {
+                    action
+                        .edges
+                        .iter()
+                        .all(|edge| members.contains(&edge.to.index()))
+                })
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let mut positive = false;
+    for (local, state) in component.iter().enumerate() {
+        for action in &internal[local] {
+            for edge in &graph.choices[*state][*action].edges {
+                charge_refinement_work(meter, control.cancel)?;
+                positive |= !weight.at(edge)?.is_zero();
+            }
+        }
+    }
+    if !positive {
+        return Ok(Vec::new());
+    }
+    let zero = zero_weight_graph(
+        graph,
+        component,
+        &internal,
+        weight,
+        control.limits,
+        control.cancel,
+        meter,
+    )?;
+    let parts = maximal_end_components_from_with_work(&zero, members, &mut || {
+        charge_refinement_work(meter, control.cancel)
+    })?;
+    let mut result = Vec::new();
+    for part in parts {
+        let (_, _, bias, _) = optimize_mec_fraction_with_budget(
+            &zero,
+            &part,
+            predicate,
+            FractionObjective {
+                weight: FractionWeight::Positions,
+                objective,
+            },
+            control,
+            meter,
+            shared,
+        )?;
+        result.push(GainBias {
+            gain: rho.clone(),
+            bias: part
+                .into_iter()
+                .zip(bias)
+                .map(|(state, value)| (ProbStateId(state), value))
+                .collect(),
+        });
+    }
+    Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]
