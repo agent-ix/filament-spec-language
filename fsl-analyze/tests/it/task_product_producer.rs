@@ -94,7 +94,7 @@ fn the_symbolic_pass_charges_each_state_before_storing_it() {
         ),
         "{stop:?}"
     );
-    assert_eq!(budget.consumed(Setting::ZoneCheckMaxSymbolicStates), 1);
+    assert_eq!(budget.consumed(Setting::ZoneCheckMaxSymbolicStates), Some(1));
 }
 
 /// FR-239 "Task-product symbolic pass": each distinct discrete task location
@@ -926,7 +926,7 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
                     && limit.configured_bound() == bound
                     && limit.actual() == u128::from(bound) + 1
         ));
-        assert_eq!(budget.consumed(Setting::ZoneCheckMaxCheckWork), bound);
+        assert_eq!(budget.consumed(Setting::ZoneCheckMaxCheckWork), Some(bound));
     }
     for cause in [
         filament_exact::CancelCause::Requested,

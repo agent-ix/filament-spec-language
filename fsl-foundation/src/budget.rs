@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One allowance of the FR-255 limits, shared by every clone.
 //!
-//! A `Budget` holds a bound and a consumed total for every [`crate::setting::Setting`], and
+//! A `Budget` holds a bound and a consumed total for every [`crate::setting::Setting`]
+//! except `i2.work_units` and `i2.native_join_storage`, which the caller's
+//! `NativeJoinBudget` owns, and
 //! the cumulative `accounting.work_units` allowance of a
 //! [`filament_exact::WorkScope`]. A caller charges before the step it pays
 //! for; a charge the bound cannot cover returns a [`BudgetStop`] and changes
@@ -46,6 +48,10 @@ pub enum BudgetStop {
     Accounting(Incomplete),
     /// The caller's handle was cancelled, or its deadline passed.
     Cancelled(CancelCause),
+    /// The budget holds no row for the setting: `i2.work_units` and
+    /// `i2.native_join_storage` belong to `NativeJoinBudget`. Production never
+    /// reaches this; every caller maps it to its internal-fault path.
+    NotHeld(crate::setting::Setting),
 }
 
 impl From<LimitExceeded> for BudgetStop {
@@ -76,12 +82,101 @@ pub struct Budget {
 #[derive(Debug)]
 #[cfg(target_has_atomic = "64")]
 struct Counters {
-    bounds: [u64; Setting::COUNT],
-    consumed: [AtomicU64; Setting::COUNT],
+    bounds: [u64; ROWS],
+    consumed: [AtomicU64; ROWS],
+}
+
+/// How many settings a `Budget` holds a row for: every setting but the two
+/// that `NativeJoinBudget` owns.
+#[cfg(target_has_atomic = "64")]
+const ROWS: usize = Setting::COUNT - 2;
+
+/// The `Budget` row of `setting`, or `None` for `i2.work_units` and
+/// `i2.native_join_storage`. The caller's `NativeJoinBudget` owns the I2
+/// native-join work and storage allowance, configured from those two
+/// settings; a `Budget` holds no row for them.
+#[cfg(target_has_atomic = "64")]
+const fn row(setting: Setting) -> Option<usize> {
+    let index = setting.index();
+    let work = Setting::I2WorkUnits.index();
+    let storage = Setting::I2NativeJoinStorage.index();
+    if index == work || index == storage {
+        return None;
+    }
+    Some(index - (index > work) as usize - (index > storage) as usize)
+}
+
+/// The [`HeldSetting`](crate::budget::HeldSetting) of a fixed setting,
+/// evaluated at compile time: a setting a `Budget` holds no row for
+/// (`i2.work_units`, `i2.native_join_storage`) fails the build.
+#[macro_export]
+macro_rules! held_setting {
+    ($setting:expr) => {
+        const {
+            match $crate::budget::HeldSetting::new($setting) {
+                Some(held) => held,
+                None => panic!("the setting has no Budget row"),
+            }
+        }
+    };
+}
+
+/// A setting a [`Budget`] holds a row for: every setting but `i2.work_units`
+/// and `i2.native_join_storage`. A caller whose setting is fixed names it
+/// with [`held_setting!`](crate::held_setting), which checks it at compile
+/// time.
+///
+/// ```
+/// use fsl_foundation::budget::HeldSetting;
+/// use fsl_foundation::Setting;
+/// let retained = fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes);
+/// assert_eq!(retained.setting(), Setting::AnalysisRetainedBytes);
+/// assert!(HeldSetting::new(Setting::I2WorkUnits).is_none());
+/// ```
+///
+/// ```compile_fail
+/// use fsl_foundation::Setting;
+/// let _ = fsl_foundation::held_setting!(Setting::I2WorkUnits);
+/// ```
+#[cfg(target_has_atomic = "64")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeldSetting {
+    setting: Setting,
+    row: usize,
+}
+
+#[cfg(target_has_atomic = "64")]
+impl HeldSetting {
+    /// `setting` when a `Budget` holds a row for it, else `None`.
+    #[must_use]
+    pub const fn new(setting: Setting) -> Option<Self> {
+        match row(setting) {
+            Some(row) => Some(Self { setting, row }),
+            None => None,
+        }
+    }
+
+    /// The setting.
+    #[must_use]
+    pub const fn setting(self) -> Setting {
+        self.setting
+    }
 }
 
 #[cfg(target_has_atomic = "64")]
 impl Budget {
+    /// The bound in force for a setting this budget holds.
+    #[must_use]
+    pub fn held_bound(&self, held: HeldSetting) -> u64 {
+        self.counters.bounds[held.row]
+    }
+
+    /// What has been charged to a setting this budget holds, as
+    /// [`Self::consumed`].
+    #[must_use]
+    pub fn held_consumed(&self, held: HeldSetting) -> u64 {
+        self.counters.consumed[held.row].load(Ordering::Relaxed)
+    }
     /// A budget with nothing consumed. Each setting takes the value `limits`
     /// reports for it, else its published default; `accounting` bounds the
     /// kernel meters and their cumulative work; `cancel` is polled at every
@@ -92,12 +187,16 @@ impl Budget {
         accounting: ScalarLimits,
         cancel: &Cancel,
     ) -> Self {
-        let mut bounds = [0; Setting::COUNT];
-        for setting in Setting::ALL {
-            bounds[setting.index()] = setting.default_bound().unwrap_or(0);
+        let mut bounds = [0; ROWS];
+        for &setting in Setting::ALL {
+            if let Some(row) = row(setting) {
+                bounds[row] = setting.default_bound().unwrap_or(0);
+            }
         }
         for (setting, bound) in limits.bounds() {
-            bounds[setting.index()] = bound;
+            if let Some(row) = row(setting) {
+                bounds[row] = bound;
+            }
         }
         Self {
             work: WorkScope::new(accounting),
@@ -109,17 +208,20 @@ impl Budget {
         }
     }
 
-    /// The bound in force for `setting`.
+    /// The bound in force for `setting`, or `None` when this budget holds no
+    /// row for it (`i2.work_units` and `i2.native_join_storage`, which
+    /// `NativeJoinBudget` owns).
     #[must_use]
-    pub fn bound(&self, setting: Setting) -> u64 {
-        self.counters.bounds[setting.index()]
+    pub fn bound(&self, setting: Setting) -> Option<u64> {
+        row(setting).map(|row| self.counters.bounds[row])
     }
 
     /// What has been charged to `setting`: the total of a cumulative row, or
-    /// the largest size admitted under a size row.
+    /// the largest size admitted under a size row. `None` when this budget
+    /// holds no row for it, as for [`Self::bound`].
     #[must_use]
-    pub fn consumed(&self, setting: Setting) -> u64 {
-        self.counters.consumed[setting.index()].load(Ordering::Relaxed)
+    pub fn consumed(&self, setting: Setting) -> Option<u64> {
+        row(setting).map(|row| self.counters.consumed[row].load(Ordering::Relaxed))
     }
 
     /// Add `amount` (a count, work units or bytes) to `setting`'s total,
@@ -127,15 +229,16 @@ impl Budget {
     ///
     /// # Errors
     ///
-    /// [`BudgetStop::Cancelled`] for a cancelled handle, and
+    /// [`BudgetStop::Cancelled`] for a cancelled handle,
+    /// [`BudgetStop::NotHeld`] for a setting this budget holds no row for, and
     /// [`BudgetStop::Limit`] naming the setting, its bound and the total the
     /// charge would have reached when that total exceeds the bound. A refused
     /// charge adds nothing.
     #[implements("FR-255-AC-28")]
     pub fn charge(&self, setting: Setting, amount: u64) -> Result<(), BudgetStop> {
         self.poll()?;
-        let bound = self.bound(setting);
-        self.counters.consumed[setting.index()]
+        let (row, bound) = self.held(setting)?;
+        self.counters.consumed[row]
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 used.checked_add(amount).filter(|total| *total <= bound)
             })
@@ -154,11 +257,11 @@ impl Budget {
     /// As [`Self::charge`], with the refused size as the count reached.
     pub fn admit_size(&self, setting: Setting, size: u64) -> Result<(), BudgetStop> {
         self.poll()?;
-        let bound = self.bound(setting);
+        let (row, bound) = self.held(setting)?;
         if size > bound {
             return Err(LimitExceeded::new(setting, bound, u128::from(size)).into());
         }
-        self.counters.consumed[setting.index()].fetch_max(size, Ordering::Relaxed);
+        self.counters.consumed[row].fetch_max(size, Ordering::Relaxed);
         Ok(())
     }
 
@@ -170,15 +273,23 @@ impl Budget {
     ///
     /// # Errors
     ///
+    /// [`BudgetStop::NotHeld`] for a setting this budget holds no row for, and
     /// [`BudgetStop::Limit`] when `size` exceeds the setting's bound.
     #[implements("FR-191-AC-8")]
     pub fn admit_completed_size(&self, setting: Setting, size: u64) -> Result<(), BudgetStop> {
-        let bound = self.bound(setting);
+        let (row, bound) = self.held(setting)?;
         if size > bound {
             return Err(LimitExceeded::new(setting, bound, u128::from(size)).into());
         }
-        self.counters.consumed[setting.index()].fetch_max(size, Ordering::Relaxed);
+        self.counters.consumed[row].fetch_max(size, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// The row and bound of a setting this budget holds.
+    fn held(&self, setting: Setting) -> Result<(usize, u64), BudgetStop> {
+        row(setting)
+            .map(|row| (row, self.counters.bounds[row]))
+            .ok_or(BudgetStop::NotHeld(setting))
     }
 
     /// The shared `accounting.work_units` allowance, for a caller that takes a
@@ -264,15 +375,15 @@ mod tests {
         }
         assert_eq!(step(&checker), Err(reached(candidates, 3, 4)));
         assert_eq!(steps, 3);
-        assert_eq!(producer.consumed(candidates), 3);
+        assert_eq!(producer.consumed(candidates), Some(3));
     }
 
     #[trace("FR-255-AC-6")]
     #[test]
     fn an_unset_row_takes_its_default_and_a_required_row_admits_nothing() {
         let budget = budget(vec![(Setting::S3Nodes, 4)]);
-        assert_eq!(budget.bound(Setting::S3Nodes), 4);
-        assert_eq!(budget.bound(Setting::ExpansionMaxCandidates), 200_000);
+        assert_eq!(budget.bound(Setting::S3Nodes), Some(4));
+        assert_eq!(budget.bound(Setting::ExpansionMaxCandidates), Some(200_000));
         let required = Setting::MonitorMaxActivations;
         assert_eq!(budget.charge(required, 1), Err(reached(required, 0, 1)));
     }
@@ -285,7 +396,7 @@ mod tests {
         for size in [7, 10, 3] {
             budget.admit_size(bytes, size).expect("each item fits");
         }
-        assert_eq!(budget.consumed(bytes), 10);
+        assert_eq!(budget.consumed(bytes), Some(10));
         assert_eq!(budget.admit_size(bytes, 11), Err(reached(bytes, 10, 11)));
     }
 
@@ -301,12 +412,12 @@ mod tests {
             .admit_completed_size(setting, 7)
             .expect("completed work remains in the ordered prefix");
 
-        assert_eq!(budget.consumed(setting), 7);
+        assert_eq!(budget.consumed(setting), Some(7));
         assert_eq!(
             budget.admit_completed_size(setting, 11),
             Err(reached(setting, 10, 11))
         );
-        assert_eq!(budget.consumed(setting), 7);
+        assert_eq!(budget.consumed(setting), Some(7));
     }
 
     #[trace("FR-255-AC-23")]
@@ -332,6 +443,37 @@ mod tests {
             budget.charge(Setting::S3Nodes, 1),
             Err(BudgetStop::Cancelled(CancelCause::Deadline))
         );
-        assert_eq!(budget.consumed(Setting::S3Nodes), 0);
+        assert_eq!(budget.consumed(Setting::S3Nodes), Some(0));
+    }
+
+    #[test]
+    fn the_native_join_settings_have_no_budget_row() {
+        let cancel = Cancel::new();
+        let budget = Budget::from_settings(
+            &Caller(vec![
+                (Setting::I2WorkUnits, 9),
+                (Setting::I2NativeJoinStorage, 9),
+            ]),
+            accounting(5),
+            &cancel,
+        );
+        let counting = cancel.count_charges();
+        for setting in [Setting::I2WorkUnits, Setting::I2NativeJoinStorage] {
+            assert_eq!(budget.bound(setting), None);
+            assert_eq!(budget.consumed(setting), None);
+            for refused in [
+                budget.charge(setting, 1),
+                budget.admit_size(setting, 1),
+                budget.admit_completed_size(setting, 1),
+            ] {
+                assert_eq!(refused, Err(BudgetStop::NotHeld(setting)));
+            }
+        }
+        // `charge` and `admit_size` poll once each; `admit_completed_size` never polls.
+        assert_eq!(cancel.charges(), 4);
+        drop(counting);
+        assert_eq!(budget.bound(Setting::I2ReadStorageBytes), Some(16_777_216));
+        let held = budget.consumed(Setting::S3Nodes);
+        assert_eq!(held, Some(0));
     }
 }

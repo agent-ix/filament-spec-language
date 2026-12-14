@@ -898,7 +898,7 @@ impl Plan<'_> {
         match stop {
             BudgetStop::Cancelled(cause) => Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause))),
             BudgetStop::Limit(_) => Ok(self.limit_stop(limit)),
-            BudgetStop::Accounting(_) => Err(StatisticalRefusal::Internal(InternalFault::new(
+            BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => Err(StatisticalRefusal::Internal(InternalFault::new(
                 "statistical",
                 "engine-budget-accounting-is-valid",
             ))),

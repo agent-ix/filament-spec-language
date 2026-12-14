@@ -210,7 +210,7 @@ pub(crate) fn protocol_charge_replay(
             value: limit.configured_bound(),
         })),
         Err(BudgetStop::Cancelled(_)) => Err(ReplayStop::Cancelled),
-        Err(BudgetStop::Accounting(_)) => Err(ReplayStop::Fault),
+        Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => Err(ReplayStop::Fault),
     }
 }
 

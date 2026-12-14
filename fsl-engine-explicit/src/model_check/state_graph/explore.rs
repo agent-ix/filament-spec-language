@@ -519,7 +519,9 @@ impl Exploration<'_, '_, '_> {
             record.set_limit(
                 ModelCheckLimit::AnalysisRetainedBytes.as_str(),
                 self.retained
-                    .bound(fsl_foundation::Setting::AnalysisRetainedBytes),
+                    .held_bound(fsl_foundation::held_setting!(
+                        fsl_foundation::Setting::AnalysisRetainedBytes
+                    )),
             )?;
             if let Some(options) = self.fingerprint {
                 record.set_fingerprint(
@@ -985,7 +987,7 @@ impl Exploration<'_, '_, '_> {
                 cause: IncompleteCause::Cancelled { source },
                 limit: None,
             }),
-            Err(BudgetStop::Accounting(_)) => Some(Halt {
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => Some(Halt {
                 cause: IncompleteCause::ResourceExhausted,
                 limit: None,
             }),

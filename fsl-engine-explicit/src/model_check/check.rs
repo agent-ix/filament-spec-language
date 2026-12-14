@@ -4621,7 +4621,7 @@ where
             Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
                 Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
             }
-            Err(AtomReadingCacheStop::Budget(BudgetStop::Accounting(_))) => {
+            Err(AtomReadingCacheStop::Budget(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_))) => {
                 Err(fault("a-byte-charge-is-no-kernel-charge").into())
             }
             Err(AtomReadingCacheStop::MissingSlot) => {
@@ -5939,7 +5939,7 @@ where
             Err(BudgetStop::Cancelled(source)) => {
                 Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
             }
-            Err(BudgetStop::Accounting(_)) => {
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
                 Err(fault("a-byte-charge-is-no-kernel-charge").into())
             }
         }
