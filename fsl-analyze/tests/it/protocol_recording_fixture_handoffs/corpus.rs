@@ -131,9 +131,22 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
                     .find(|row| row.obligation.kind == "closure")
                     .expect("execution closure");
                 assert_eq!(closure.verdict, RecordingVerdict::Satisfied);
-                let oracle = json!({"window": {"witness": [1],
-                    "verdict": if clock == "1" { "satisfied" } else { "violated" }},
-                    "closure": "satisfied"});
+                let instance = json!({"authority":"test/workflow","kind":"workflow-instance",
+                    "identity":super::EXECUTION_INSTANCE});
+                let mut window = json!({
+                    "obligation":{"kind":"window","node":"P::Main::W1","instance":instance},
+                    "verdict":"satisfied","basis":"observed","witness":[1]
+                });
+                if clock == "2" {
+                    window["verdict"] = json!("violated");
+                    window["cause"] = json!("unexpected");
+                }
+                let oracle = json!({"disposition":"value","value":{"items":[{
+                    "request_index":0, "claim_name":"P",
+                    "recording":{"authority":"test","identity":"recording"},
+                    "obligations":[window],
+                    "instance_recovery":[{"instance":instance,"outcome":"untriggered"}]
+                }]}});
                 export_recording_input(
                     route,
                     ws,
