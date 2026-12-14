@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One allowance of the FR-255 limits, shared by every clone.
 //!
-//! A [`Budget`] holds a bound and a consumed total for every [`Setting`], and
+//! A `Budget` holds a bound and a consumed total for every [`crate::setting::Setting`], and
 //! the cumulative `accounting.work_units` allowance of a
 //! [`filament_exact::WorkScope`]. A caller charges before the step it pays
 //! for; a charge the bound cannot cover returns a [`BudgetStop`] and changes
 //! nothing, so the step is never taken.
 //!
-//! Gated on 64-bit atomics, as [`crate::tally`] is: its totals are `u64`
-//! counters that clones share.
+//! The shared counter owner requires 64-bit atomics. Plain diagnostic data
+//! and request-owned output admission are also available without them.
 
 use crate::diagnostic::LimitExceeded;
+#[cfg(target_has_atomic = "64")]
 use crate::setting::{Setting, SettingLimits};
+#[cfg(target_has_atomic = "64")]
 use alloc::sync::Arc;
+#[cfg(target_has_atomic = "64")]
 use core::sync::atomic::{AtomicU64, Ordering};
-use filament_exact::{Cancel, CancelCause, Incomplete, Meter, ScalarLimits, WorkScope};
+#[cfg(target_has_atomic = "64")]
+use filament_exact::{Cancel, Meter, ScalarLimits, WorkScope};
+use filament_exact::{CancelCause, Incomplete};
+#[cfg(target_has_atomic = "64")]
 use ix_trace_rs::implements;
 
 mod diagnostic;
@@ -22,14 +28,16 @@ mod output;
 pub use diagnostic::{
     admit_effective_copy_work, admit_exact_type_copy, admit_integer_logical_storage,
     admit_value_funding_request, admit_value_funding_request_using, diagnostic_configured_limit,
-    DiagnosticBudget, DiagnosticCause, DiagnosticContextUnavailable, DiagnosticGrant,
-    DiagnosticItemContext, DiagnosticMeasurement, DiagnosticMeter, DiagnosticPreparationBudget,
-    DiagnosticProjectionError, DiagnosticReadContext, DiagnosticStop, DiagnosticUsage,
-    DiagnosticWarningStream, DiagnosticWireError, RequestDiagnostics, VerdictCancellation,
+    DiagnosticCause, DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticItemContext,
+    DiagnosticMeasurement, DiagnosticPreparationBudget, DiagnosticProjectionError,
+    DiagnosticReadContext, DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream,
+    DiagnosticWireError, RequestDiagnostics, VerdictCancellation,
 };
+#[cfg(target_has_atomic = "64")]
+pub use diagnostic::{DiagnosticBudget, DiagnosticMeter};
 pub use output::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 
-/// Why a [`Budget`] refused a charge.
+/// Why a `Budget` refused a charge.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BudgetStop {
     /// A setting's bound cannot cover the charge.
@@ -58,6 +66,7 @@ impl From<Incomplete> for BudgetStop {
 /// draw on one allowance. A row with no published default and no caller value
 /// has bound 0 and admits nothing.
 #[derive(Clone, Debug)]
+#[cfg(target_has_atomic = "64")]
 pub struct Budget {
     work: WorkScope,
     cancel: Cancel,
@@ -65,11 +74,13 @@ pub struct Budget {
 }
 
 #[derive(Debug)]
+#[cfg(target_has_atomic = "64")]
 struct Counters {
     bounds: [u64; Setting::COUNT],
     consumed: [AtomicU64; Setting::COUNT],
 }
 
+#[cfg(target_has_atomic = "64")]
 impl Budget {
     /// A budget with nothing consumed. Each setting takes the value `limits`
     /// reports for it, else its published default; `accounting` bounds the
@@ -192,7 +203,7 @@ impl Budget {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_has_atomic = "64"))]
 mod tests {
     use super::{Budget, BudgetStop};
     use crate::diagnostic::LimitExceeded;

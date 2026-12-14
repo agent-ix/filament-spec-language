@@ -2,6 +2,7 @@
 //! Native controlled products at the shared transport boundary. These local
 //! family owners exercise the public SDK hook; they do not claim VM/H coverage.
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use filament_exact::{ScalarLimits, ValueFundingError};
