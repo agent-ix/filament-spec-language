@@ -242,7 +242,7 @@ fn checked_transfer_settlement_rejects_a_producer_built_parameter() {
     }
 }
 
-#[trace("FR-1051-AC-41", "FR-1051-AC-44")]
+#[trace("FR-1051-AC-41", "FR-1051-AC-42", "FR-1051-AC-44")]
 #[test]
 fn settlement_inputs_reject_replay_decisions_through_errors_aliases_and_traits() {
     let fixture = Fixture::new();
@@ -268,6 +268,7 @@ fn settlement_inputs_reject_replay_decisions_through_errors_aliases_and_traits()
     }
     for carried in [
         "pub struct NativeError { pub callback: fn() } pub fn settle_transfer(value: Result<(), NativeError>) {}",
+        "pub enum ReplayRefusal { ConsumingUse { callback: fn() } } pub fn settle_transfer(value: Result<(), ReplayRefusal>) {}",
         "pub struct HarmlessName { pub callback: Box<dyn Fn()> } pub fn settle_transfer(value: HarmlessName) {}",
     ] {
         fixture.write("fsl-replay/src/planner/transfer.rs", carried);
