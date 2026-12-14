@@ -1189,6 +1189,7 @@ fn ordinary_failure(cause: &'static str, pointer: String, original: usize) -> Re
 /// A `recommend` observation's closed shape and its checked `recommend`
 /// control, refused at ordinary admission. The typed reader cannot tell an
 /// empty `keys` or `clocks` object from an absent one.
+#[implements("FSpec-FR-737-AC-16")]
 pub(super) fn admit_recommend(
     protocol: &super::CheckedProtocol<'_>,
     observation: &Observation,
@@ -1674,6 +1675,7 @@ struct Generation<'p> {
     live_threads: usize,
 }
 
+#[implements("FSpec-FR-737-AC-15")]
 fn physical_kind(observation: ObservationKind, step: StepKind) -> bool {
     matches!(
         (observation, step),
@@ -1741,7 +1743,9 @@ fn original_definition<'a, M: MemoryModel>(
     "FR-895-AC-56",
     "FR-895-AC-5",
     "FR-990-AC-7",
-    "FR-990-AC-8"
+    "FR-990-AC-8",
+    "FSpec-FR-737-AC-15",
+    "FSpec-FR-737-AC-17"
 )]
 fn inspect_origin<'p, M: MemoryModel>(
     system: &'p ProtocolSystem<'_, M>,
@@ -2517,6 +2521,7 @@ fn inspect_origin<'p, M: MemoryModel>(
     })
 }
 
+#[implements("FSpec-FR-737-AC-15", "FSpec-FR-737-AC-16")]
 fn record_matches<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,
@@ -2622,7 +2627,7 @@ fn native_control_node<M: MemoryModel>(
         ))
 }
 
-#[implements("FR-895-AC-63")]
+#[implements("FR-895-AC-63", "FSpec-FR-737-AC-16")]
 fn node_matches<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     prefix: &ProducerNativeProtocolPrefixView<'_, M>,

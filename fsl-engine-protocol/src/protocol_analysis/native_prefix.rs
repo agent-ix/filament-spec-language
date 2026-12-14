@@ -321,6 +321,7 @@ impl<'p, M: MemoryModel> ProducerNativeProtocolPrefixView<'p, M> {
     /// Compare the matched step's canonical FR-822 recommendation, in its
     /// written wire spelling, with a supplied record. `None` when the step
     /// recommends nothing.
+    #[implements("FSpec-FR-737-AC-16")]
     pub fn recommendation_matches(
         &self,
         step: usize,
