@@ -57,12 +57,32 @@ fn admitted_bounded_family_keeps_held_two_and_its_element_data() {
 
         let handoff = timed_forms::admitted(&world);
         let bare = bare(&handoff);
+        let timed_rows = fsl_package::TimedModelNodes::from_admitted(bare.package())
+            .expect("the strictly admitted timed rows");
+        let binder_facts = timed_rows
+            .iter()
+            .flat_map(|root| &root.guards)
+            .flat_map(|guard| &guard.parts)
+            .flat_map(|part| &part.binders)
+            .filter_map(|id| {
+                bare.package()
+                    .resolved_graph()
+                    .nodes
+                    .iter()
+                    .find(|node| node.node_id == *id)
+                    .map(|node| &node.body)
+            })
+            .collect::<Vec<_>>();
         let owner = PackageModelInput::of(
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
         )
-        .expect("strict package preserves bounded held-slot inputs");
+        .unwrap_or_else(|error| {
+            panic!(
+                "strict package preserves bounded held-slot inputs: {error:?}; admitted binders: {binder_facts:?}"
+            )
+        });
         let mut request = world.request();
         request.input = owner.input();
         let package_system = ModelSystem::new(request).expect("the same admitted model");
