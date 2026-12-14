@@ -30,7 +30,7 @@ fn mixed_live_clocks(timed: &TimedSystem<'_, '_>) -> TimedState {
 
 #[trace("FR-940-AC-6", "FR-230-AC-77")]
 #[test]
-#[ignore = "QSL-4631"]
+#[ignore = "QSL-4631: grouped timed guard-family carrier qualification awaits its IR/FSL intake"]
 fn admitted_unbounded_family_preserves_disjunctive_body_at_each_live_slot() {
     let mut document: Value =
         serde_json::from_slice(&crate::timed_world::timers_document(2, &[("send", &[])]))
