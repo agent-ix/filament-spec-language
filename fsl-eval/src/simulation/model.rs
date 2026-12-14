@@ -31,6 +31,8 @@ pub use contract_state::{
 };
 mod contracts;
 mod diagnostic_frames;
+mod finite_replay;
+pub use finite_replay::FiniteReplayAdmissionError;
 mod domain;
 #[cfg(test)]
 mod environment_owner_tests;
@@ -2752,7 +2754,8 @@ impl<'a> ModelSystem<'a> {
         request: ModelSimulationRequest<'a>,
     ) -> Result<Self, AdmissionFailure> {
         let selections = request.input.model_inputs();
-        let system = Self::over_scoped(request, selections, None, None, None, InitialSet::Domain)?;
+        let system =
+            Self::over_without_replay(request, selections, None, None, None, InitialSet::Domain)?;
         system.check_rewards_with_cancel(None)?;
         Ok(system)
     }
@@ -2826,7 +2829,7 @@ impl<'a> ModelSystem<'a> {
         scope: filament_exact::WorkScope,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
-        let system = Self::over_scoped(
+        let system = Self::over_without_replay(
             request,
             selections,
             Some(cancel),
@@ -2906,7 +2909,8 @@ impl<'a> ModelSystem<'a> {
         request: ModelSimulationRequest<'a>,
     ) -> Result<(), AdmissionFailure> {
         let selections = request.input.model_inputs();
-        Self::over_scoped(request, selections, None, None, None, InitialSet::Snapshots).map(|_| ())
+        Self::over_without_replay(request, selections, None, None, None, InitialSet::Snapshots)
+            .map(|_| ())
     }
 
     /// The model system's selected populations in ascending declaration-key
@@ -3151,7 +3155,7 @@ impl<'a> ModelSystem<'a> {
         cancel: Option<&filament_exact::Cancel>,
         other_models: Option<&StateModel>,
     ) -> Result<Self, AdmissionFailure> {
-        let system = Self::over_scoped(
+        let system = Self::over_without_replay(
             request,
             selections,
             cancel,
@@ -3161,6 +3165,29 @@ impl<'a> ModelSystem<'a> {
         )?;
         system.check_rewards_with_cancel(cancel)?;
         Ok(system)
+    }
+
+    fn over_without_replay(
+        request: ModelSimulationRequest<'a>,
+        selections: fsl_semantics::model::observation::ModelSelections<'_>,
+        cancel: Option<&filament_exact::Cancel>,
+        other_models: Option<&StateModel>,
+        probability_work: Option<filament_exact::WorkScope>,
+        initial_set: InitialSet,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::over_scoped(
+            request,
+            selections,
+            cancel,
+            other_models,
+            probability_work,
+            initial_set,
+            None,
+        )
+        .map_err(|failure| match failure {
+            FiniteReplayAdmissionError::Admission(original) => original,
+            FiniteReplayAdmissionError::Setup(_) => fault("no-replay-charge-without-item"),
+        })
     }
 
     #[implements("FR-125-AC-9", "FR-120-AC-37", "FR-120-AC-38", "FR-940-AC-61")]
@@ -3175,7 +3202,19 @@ impl<'a> ModelSystem<'a> {
         other_models: Option<&StateModel>,
         probability_work: Option<filament_exact::WorkScope>,
         initial_set: InitialSet,
-    ) -> Result<Self, AdmissionFailure> {
+        replay: Option<&plan_ledger::PlanLedger>,
+    ) -> Result<Self, FiniteReplayAdmissionError> {
+        let mut meter = replay.map(plan_ledger::PlanLedger::meter);
+        let budget = meter.as_deref_mut().map(finite_replay::SetupBudget::new);
+        if let Some(budget) = &budget {
+            finite_replay::admit_copy(budget, &request.universes, &request.initial)?;
+        }
+        let visit = || -> Result<(), crate::automaton::PolicyStateError> {
+            match &budget {
+                Some(budget) => budget.work(1),
+                None => Ok(()),
+            }
+        };
         let mut worker_request = request.clone();
         let (worker_selections, worker_other_populations) =
             worker_selection_inputs(selections, other_models);
@@ -3210,75 +3249,29 @@ impl<'a> ModelSystem<'a> {
                         )?,
                     )
                 }
-                _ => AdmittedModel::Source(fsl_package_read::bare::state_model_with_population_domains(
-                    selections,
-                    types,
-                    normalized_models,
-                )?),
+                _ => AdmittedModel::Source(
+                    fsl_package_read::bare::state_model_with_population_domains(
+                        selections,
+                        types,
+                        normalized_models,
+                    )?,
+                ),
             },
         };
         let populations = model.populations();
         let other_populations = worker_other_populations.as_deref().unwrap_or_default();
 
-        let mut universes = BTreeMap::new();
-        for universe in request.universes {
-            if !populations
-                .iter()
-                .any(|population| population.key == universe.population)
-            {
-                if other_populations
-                    .iter()
-                    .any(|population| population.key == universe.population)
-                {
-                    continue;
-                }
-                return Err(refused(
-                    Code::InvalidRuntimeInput,
-                    "wrong-role-mapping",
-                    &[("population", universe.population.node.clone())],
-                ));
-            }
-            let mut seen = BTreeSet::new();
-            for key in &universe.keys {
-                // A key is an object identity (FR-035): the empty key names
-                // no object, so it is refused here, not where a key context
-                // binds it.
-                if filament_exact::ObjectId::new(key.as_str()).is_err() {
-                    return Err(refused(
-                        Code::InvalidRuntimeInput,
-                        "invalid-value",
-                        &[
-                            ("population", universe.population.node.clone()),
-                            ("key", key.clone()),
-                        ],
-                    ));
-                }
-                if !seen.insert(key) {
-                    return Err(refused(
-                        Code::InvalidRuntimeInput,
-                        "conflicting-identity",
-                        &[
-                            ("population", universe.population.node.clone()),
-                            ("key", key.clone()),
-                        ],
-                    ));
-                }
-            }
-            if universes
-                .insert(universe.population.clone(), universe.keys)
-                .is_some()
-            {
-                return Err(refused(
-                    Code::InvalidRuntimeInput,
-                    "conflicting-identity",
-                    &[("population", universe.population.node)],
-                ));
-            }
-        }
+        let universes = finite_replay::admit_universes(
+            request.universes,
+            &populations,
+            other_populations,
+            visit,
+        )?;
 
         let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
         let mut initial = Vec::new();
         for document in &request.initial {
+            visit()?;
             let (state, anchor, environment) = match other_models {
                 Some(all_models) => model.admit_initial_scoped_with_origins(
                     all_models,
@@ -3293,22 +3286,29 @@ impl<'a> ModelSystem<'a> {
                 ),
             }?;
             for population in universes.keys() {
+                visit()?;
                 if !state.populations.contains_key(population) {
                     return Err(AdmissionFailure::Incomplete(Box::new(record(
                         Code::IncompletePopulation,
                         "incomplete-scope",
                         &[("population", population.node.clone())],
-                    ))));
+                    )))
+                    .into());
                 }
             }
             for (population, objects) in &state.populations {
+                visit()?;
                 let Some(keys) = universes.get(population) else {
                     continue;
                 };
-                if let Some(key) = objects
-                    .keys()
-                    .find(|key| !keys.iter().any(|held| held.as_str() == key.as_ref()))
-                {
+                'objects: for key in objects.keys() {
+                    visit()?;
+                    for held in keys {
+                        visit()?;
+                        if held.as_str() == key.as_ref() {
+                            continue 'objects;
+                        }
+                    }
                     return Err(refused(
                         Code::InvalidRuntimeInput,
                         "invalid-value",
@@ -3316,7 +3316,8 @@ impl<'a> ModelSystem<'a> {
                             ("population", population.node.clone()),
                             ("object", key.to_string()),
                         ],
-                    ));
+                    )
+                    .into());
                 }
             }
             initial.push(ModelSimState::anchored_admitted(state, anchor, environment));
@@ -3345,7 +3346,7 @@ impl<'a> ModelSystem<'a> {
                         .flatten()
                     {
                         let Some(type_key) = model.type_key(object.object_type().clone()) else {
-                            return Err(fault("admitted-universe-object-type"));
+                            return Err(fault("admitted-universe-object-type").into());
                         };
                         let key = (population.key.clone(), object.object().as_str().to_owned());
                         if supplied_types
@@ -3356,7 +3357,8 @@ impl<'a> ModelSystem<'a> {
                                 Code::InvalidRuntimeInput,
                                 "conflicting-identity",
                                 &[("object", object.object().as_str().to_owned())],
-                            ));
+                            )
+                            .into());
                         }
                     }
                 }
@@ -3386,7 +3388,7 @@ impl<'a> ModelSystem<'a> {
                 // A claim over the split key refuses it before it reads a
                 // literal, so a literal that cannot bind does not preempt it.
                 Err(_) if !split_identities.is_empty() => ReferenceBindings::default(),
-                Err(failure) => return Err(failure),
+                Err(failure) => return Err(failure.into()),
             }
         } else {
             ReferenceBindings::default()
@@ -3599,12 +3601,13 @@ impl<'a> ModelSystem<'a> {
             diagnostic_budget: None,
             probability_work,
             probability_admission: std::sync::Mutex::new(None),
-            shared_meter: std::sync::Arc::new(std::sync::Mutex::new(filament_exact::Meter::new(
-                request.limits.meter,
-            ))),
-            shared_accounting: std::sync::atomic::AtomicBool::new(false),
+            shared_meter: replay.map_or_else(
+                || std::sync::Arc::new(std::sync::Mutex::new(Meter::new(request.limits.meter))),
+                |ledger| std::sync::Arc::clone(&ledger.meter),
+            ),
+            shared_accounting: std::sync::atomic::AtomicBool::new(replay.is_some()),
             shared_limits: std::sync::Mutex::new(request.limits.meter),
-            request_cancel: std::sync::Mutex::new(None),
+            request_cancel: std::sync::Mutex::new(replay.and(cancel.cloned())),
             footprints: footprints::FootprintCache::default(),
             declaring: std::sync::Mutex::default(),
             applied: application::AppliedMemo::default(),

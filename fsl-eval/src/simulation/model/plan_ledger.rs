@@ -8,12 +8,31 @@ use std::sync::{Arc, Mutex};
 
 /// Accounting only. No subject, model, state or operation travels with the charges.
 pub struct PlanLedger {
-    meter: Arc<Mutex<Meter>>,
+    pub(super) meter: Arc<Mutex<Meter>>,
+    pub(super) replay_work: Option<filament_exact::WorkScope>,
     limits: ScalarLimits,
     diagnostic: Option<DiagnosticAccounting>,
 }
 
 impl PlanLedger {
+    /// Keep one item meter across all finite replay admissions and executions.
+    /// Protocol expressions taking a separate scalar view draw work from the
+    /// same item and observe the same cancellation.
+    pub fn for_finite_replay(item: &fsl_foundation::budget::Budget) -> Self {
+        let meter = item.meter();
+        Self {
+            limits: *meter.limits(),
+            meter: Arc::new(Mutex::new(meter)),
+            replay_work: Some(item.work_scope().clone()),
+            diagnostic: None,
+        }
+    }
+
+    /// Borrow the item meter without resetting its admitted prefix.
+    pub fn meter(&self) -> std::sync::MutexGuard<'_, Meter> {
+        self.meter.lock().expect("evaluation meter lock")
+    }
+
     /// The bounds of the original request.
     pub fn limits(&self) -> ScalarLimits {
         self.limits
@@ -26,6 +45,7 @@ impl ModelSystem<'_> {
     pub fn plan_ledger(&self) -> PlanLedger {
         PlanLedger {
             meter: Arc::clone(&self.shared_meter),
+            replay_work: None,
             limits: self.meter_limits(),
             diagnostic: self
                 .diagnostic_budget
