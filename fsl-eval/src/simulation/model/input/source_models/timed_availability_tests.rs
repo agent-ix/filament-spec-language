@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Genuine source preparation retains the original optional fault and timed siblings.
+
+use super::*;
+use filament_contract_model::{
+    NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+};
+use filament_exact::{Cancel, CancelCause};
+use fsl_package_read::input_preparation::{
+    InputPreparation, InputPreparationFailure, InputPreparationStop,
+};
+use fsl_package_read::source_model_read::SourceModelFault;
+use ix_trace_rs::trace;
+
+fn fixture(
+    missing_effect: bool,
+    check: impl FnOnce(&BarePackage<'_>, &fsl_semantics::model::intake::ModelPackageInput),
+) {
+    let (checked, packages) = super::super::tests::owner_fixture(
+        "profile t = \"filament.temporal.complete/v1\";",
+        "dimension Time; unit ms : Time = rational(1,1);\n\
+         object ConfigVersion { n: Int[0,9]; operation step() modifies self.n; }\n\
+         time ConfigVersion dense unit ms;\ntime M dense unit ms;\n\
+         taskset Tasks { task command periodic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }\n\
+         release Tasks.command on ConfigVersion::step;\n\
+         schedulable TaskClaim on Tasks under fixed_priority;\n",
+    );
+    let emission = fsl_package::emit(
+        &checked,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 24)),
+    )
+    .unwrap();
+    let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    let original =
+        fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits).unwrap();
+    let mut budget = limits.native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, &original, &mut budget)
+        .unwrap()
+        .to_bytes(&original)
+        .unwrap();
+    let equality = fsl_package::equality_witness(&emission, &original, &mut budget)
+        .unwrap()
+        .to_bytes(&original)
+        .unwrap();
+    let mut wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
+    if missing_effect {
+        assert!(wire
+            .as_object_mut()
+            .unwrap()
+            .remove("operation_effects")
+            .is_some());
+    }
+    let admitted =
+        fsl_package::admit_checked_package(&serde_json::to_vec(&wire).unwrap(), &packages, limits)
+            .unwrap();
+    let identities =
+        fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut budget).unwrap();
+    let equality = fsl_package::ReadEqualityRows::read(&equality, &admitted).unwrap();
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    check(&bare, &packages);
+}
+
+fn prepare<'p>(
+    bare: &'p BarePackage<'p>,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    budget: &mut NativeJoinBudget,
+    cancel: &Cancel,
+    retain: bool,
+) -> Result<super::super::PackageModelInput<'p>, PendingPackageForm> {
+    super::super::PackageModelInput::of_trace_input_for_refinements(
+        super::super::TraceInputRequest {
+            package: bare,
+            packages,
+            normalization: Default::default(),
+            cancel,
+            timed_trace: false,
+            source_objects: true,
+            retain_unavailable_sources: retain,
+            native_budget: Some(budget),
+            refinements: None,
+            selected_tasks: None,
+        },
+    )
+}
+
+fn locus() -> NativeJoinLocus {
+    NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "timed-model-input",
+    }
+}
+
+#[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
+#[test]
+fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
+    fixture(true, |bare, packages| {
+        let cancel = Cancel::new();
+        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let owner = prepare(bare, packages, &mut budget, &cancel, true).unwrap();
+        assert_eq!(owner.timed_model_nodes().len(), 2);
+        assert_eq!(owner.timed_models.len(), 1);
+        assert_ne!(
+            owner.timed_model_nodes()[0].model,
+            owner.timed_model_nodes()[1].model
+        );
+        let claim = bare.package().schedulability_claims().next().unwrap();
+        let mut preparation = InputPreparation::new(Some(&mut budget), &cancel, locus());
+        let original = owner
+            .unavailable_sources
+            .task_refusal(
+                claim.declaration(),
+                claim.occurrence().ordinal,
+                &mut preparation,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            original.1,
+            SourceModelFault::MissingOperationEffect { .. }
+        ));
+        let repeated = owner
+            .unavailable_sources
+            .task_refusal(
+                claim.declaration(),
+                claim.occurrence().ordinal,
+                &mut preparation,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(std::ptr::eq(original.1, repeated.1));
+        assert!(std::ptr::eq(original.0.as_ptr(), repeated.0.as_ptr()));
+        assert!(owner.task_sets.claims().is_empty());
+        assert!(matches!(
+            bare.direct_dense_tables(
+                &owner.model,
+                &owner.operations,
+                owner.timed_model_nodes(),
+                &owner.timed_keys,
+                &mut preparation
+            ),
+            Err(fsl_package_read::BareTimedModelFailure::Unread(_))
+        ));
+        assert!(matches!(
+            prepare(bare, packages, &mut budget, &cancel, false),
+            Err(PendingPackageForm::SourceModel(
+                SourceModelFault::MissingOperationEffect { .. }
+            ))
+        ));
+    });
+}
+
+#[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
+#[test]
+fn complete_timed_source_still_projects_every_original_root() {
+    fixture(false, |bare, packages| {
+        let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let owner = prepare(bare, packages, &mut budget, &Cancel::new(), false).unwrap();
+        assert_eq!(owner.timed_model_nodes().len(), 2);
+        assert_eq!(owner.timed_models.len(), 2);
+        assert_eq!(owner.task_sets.claims().len(), 1);
+    });
+}
+
+#[trace("FR-940-AC-67", "FR-940-AC-77")]
+#[test]
+fn retained_timed_projection_preserves_original_work_storage_and_cancellation() {
+    fixture(true, |bare, packages| {
+        let cancel = Cancel::new();
+        let mut setup = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let owner = prepare(bare, packages, &mut setup, &cancel, true).unwrap();
+        let project = |budget: &mut NativeJoinBudget, cancel: &Cancel| {
+            let mut preparation = InputPreparation::new(Some(budget), cancel, locus());
+            preparation.work(7).unwrap();
+            preparation.storage(3, 0).unwrap();
+            owner
+                .unavailable_sources
+                .direct_dense_tables(
+                    &owner.model,
+                    &owner.operations,
+                    &owner.timed_keys,
+                    &mut preparation,
+                )
+                .map_err(dense_failure)
+        };
+        let mut full = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        assert_eq!(project(&mut full, &cancel).unwrap().0.len(), 1);
+        let paid = full.consumed();
+        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
+            for below in [false, true] {
+                let mut original = match kind {
+                    NativeJoinChargeKind::Work => {
+                        NativeJoinBudget::new(paid.work - u64::from(below), u64::MAX)
+                    }
+                    NativeJoinChargeKind::Storage => {
+                        NativeJoinBudget::new(u64::MAX, paid.storage - u64::from(below))
+                    }
+                };
+                let result = project(&mut original, &cancel);
+                if !below {
+                    assert_eq!(result.unwrap().0.len(), 1);
+                    assert_eq!(original.consumed(), paid);
+                } else {
+                    let stop = result.unwrap_err().preparation_stop().unwrap();
+                    assert!(matches!(
+                        stop,
+                        InputPreparationStop::Native(
+                            filament_contract_model::CheckedTraversalBudgetError::Exhausted { .. }
+                        )
+                    ));
+                    assert!(original.first_unpaid().is_some());
+                }
+            }
+        }
+        let cancelled = Cancel::new();
+        cancelled.cancel(CancelCause::Deadline);
+        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let failure = owner
+            .unavailable_sources
+            .direct_dense_tables(
+                &owner.model,
+                &owner.operations,
+                &owner.timed_keys,
+                &mut InputPreparation::new(Some(&mut original), &cancelled, locus()),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            dense_failure(failure).preparation_stop(),
+            Some(InputPreparationStop::Native(
+                filament_contract_model::CheckedTraversalBudgetError::Cancelled {
+                    cause: CancelCause::Deadline,
+                    ..
+                }
+            ))
+        ));
+    });
+}

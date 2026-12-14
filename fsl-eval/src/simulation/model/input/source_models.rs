@@ -40,3 +40,5 @@ pub(super) fn dense_failure(
 
 #[cfg(test)]
 mod task_lookup_tests;
+#[cfg(test)]
+mod timed_availability_tests;

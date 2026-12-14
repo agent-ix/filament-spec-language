@@ -11,7 +11,7 @@ fn fixture(check: impl FnOnce(&BarePackage<'_>)) {
     let path = "proposals/checked-package-v2/fixtures/positive-timed-clause-nodes.json";
     let (_, bytes) = filament_specification::published_files("proposals/")
         .into_iter()
-        .find(|(name, _)| name == path)
+        .find(|(name, _)| *name == path)
         .unwrap();
     let envelope = serde_json::from_slice(&bytes).unwrap();
     let admitted = crate::read::test_support::admitted_fixture(
