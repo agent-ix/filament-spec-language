@@ -345,19 +345,12 @@ impl World {
 
 impl Invariant {
     /// The EN-1 item `analyze` runs for this clause under `limits`
-    /// (FR-281): the run, its closure checker's request, and `replay` for a
-    /// counterexample.
+    /// (FR-281): the run and its closure checker's request. These fixtures
+    /// exercise holding or cancelled outcomes, so replay is not demanded.
     pub(crate) fn model_item<'w>(
         &'w self,
         world: &'w World,
         limits: ModelCheckLimits,
-        replay: impl FnOnce(
-                &fsl_replay::TemporalCounterexample,
-                &Cancel,
-                &mut fsl_foundation::budget::OutputAdmission,
-            )
-                -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>
-            + 'w,
     ) -> fsl_analyze::analyze::ModelItem<'w> {
         fsl_analyze::analyze::ModelItem {
             request: ModelCheckRequest {
@@ -380,9 +373,15 @@ impl Invariant {
                 reductions: Default::default(),
             },
             stutter_closure: false,
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             certificate: self.request(world, UNLIMITED),
             engines: Default::default(),
-            replay: Box::new(replay),
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
         }
     }
 
@@ -2616,12 +2615,17 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     .expect("one reduced product certificate");
     let settled_forged = settle_hyper_check_with_source(
         outcome,
-        &limits,
-        &[],
-        Some(&request),
+        fsl_replay::HyperSettlementRequest {
+            replay: {
+                let mut replay = world.replay_request(&cancel);
+                replay.subject = request.subject.clone();
+                replay.meter = request.meter;
+                replay
+            },
+            limits: limits.clone(),
+            requested: &[],
+        },
         &mut output_owner,
-        &cancel,
-        |_, _output_owner| panic!("a holding outcome has no counterexample to replay"),
     )
     .expect("settled core check");
     let record = settled_forged.record();
@@ -2650,12 +2654,17 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     };
     let settled_tight = settle_hyper_check_with_source(
         outcome,
-        &tight,
-        &[],
-        Some(&request),
+        fsl_replay::HyperSettlementRequest {
+            replay: {
+                let mut replay = world.replay_request(&cancel);
+                replay.subject = request.subject.clone();
+                replay.meter = request.meter;
+                replay
+            },
+            limits: tight.clone(),
+            requested: &[],
+        },
         &mut output_owner,
-        &cancel,
-        |_, _output_owner| panic!("a holding outcome has no counterexample to replay"),
     )
     .expect("settled core check");
     let record = settled_tight.record();

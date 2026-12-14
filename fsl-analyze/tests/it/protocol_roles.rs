@@ -3002,8 +3002,8 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         ModelCheckItem::DeadlockFreedom,
         None,
         None,
-        None,
         Some(4),
+        None,
     )
     .expect("original checked protocol owner");
     let (_, claim) = protocol_anchor(&world.package, "R");

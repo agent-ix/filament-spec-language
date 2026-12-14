@@ -249,9 +249,7 @@ fn three_items_give_three_records_the_first_unsupported_naming_its_kind() {
                 derived_deadlock(broken.model_item()),
                 model_item(
                     index(2),
-                    invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
-                        panic!("a proved item replays nothing")
-                    }),
+                    invariant.model_item(&world, ModelCheckLimits::default()),
                 )
                 .expect("a clause run"),
             ],
@@ -440,11 +438,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
             .expect("the declared analysis output allowance admits this request")
         })
     };
-    let accepted = run(
-        invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
-            panic!("a proved item replays nothing")
-        }),
-    );
+    let accepted = run(invariant.model_item(&world, ModelCheckLimits::default()));
     assert!(matches!(
         value(&accepted),
         TerminalValue::Proved {
@@ -453,9 +447,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
         }
     ));
 
-    let mut foreign = invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
-        panic!("a proved item replays nothing")
-    });
+    let mut foreign = invariant.model_item(&world, ModelCheckLimits::default());
     foreign.certificate =
         invariant.request_with(&world, fsl_replay::CheckItem::DeadlockFreedom, UNLIMITED);
     let rejected = run(foreign);
@@ -485,9 +477,7 @@ fn a_proof_with_no_core_checker_settles_proved_uncertified_naming_its_engine() {
     let world = world(CONTRACT, &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let run = |reduced: bool| {
-        let mut item = invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
-            panic!("a proved item replays nothing")
-        });
+        let mut item = invariant.model_item(&world, ModelCheckLimits::default());
         item.request.reductions.partial_order = reduced;
         only({
             let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -594,11 +584,7 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &en1(),
-            vec![model_item(
-                index(0),
-                invariant.model_item(&world, limits, |_, _, _| panic!("nothing to replay")),
-            )
-            .expect("a clause run")],
+            vec![model_item(index(0), invariant.model_item(&world, limits)).expect("a clause run")],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -626,9 +612,7 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
             &en1(),
             vec![model_item(
                 index(0),
-                invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
-                    panic!("a cancelled item runs nothing")
-                }),
+                invariant.model_item(&world, ModelCheckLimits::default()),
             )
             .expect("a clause run")],
             &cancel,
