@@ -1702,32 +1702,7 @@ impl<'p> PackageModelInput<'p> {
                     &timed_keys,
                     &mut preparation,
                 )
-                .map_err(|failure| match failure {
-                    fsl_package_read::BareTimedModelFailure::SourceInput(original) => original.into(),
-                    fsl_package_read::BareTimedModelFailure::Stopped(original) => {
-                        PendingPackageForm::Preparation(original.into())
-                    }
-                    fsl_package_read::BareTimedModelFailure::Selection(failure) => {
-                        PendingPackageForm::World(*failure)
-                    }
-                    fsl_package_read::BareTimedModelFailure::Operation(failure) => {
-                        PendingPackageForm::Probabilistic(failure)
-                    }
-                    fsl_package_read::BareTimedModelFailure::Unread(node) => {
-                        PendingPackageForm::Form {
-                            form: UnreadModelForm::TimedModel,
-                            node,
-                        }
-                    }
-                    fsl_package_read::BareTimedModelFailure::MultiplePreconditions {
-                        node,
-                        count,
-                    } => PendingPackageForm::MultipleTimedPreconditions { node, count },
-                    fsl_package_read::BareTimedModelFailure::MultiplePostconditions {
-                        node,
-                        count,
-                    } => PendingPackageForm::MultipleTimedPostconditions { node, count },
-                })
+                .map_err(source_models::dense_failure)
                 .map(|(tables, sources)| {
                     (
                         tables.into_iter().map(|(model, _facts)| model).collect(),

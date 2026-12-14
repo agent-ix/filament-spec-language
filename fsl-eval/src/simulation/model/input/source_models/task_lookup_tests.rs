@@ -6,7 +6,7 @@ use filament_contract_model::{
     CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
     NativeJoinLocusSource,
 };
-use filament_exact::CancelCause;
+use filament_exact::{Cancel, CancelCause};
 use fsl_package_read::input_preparation::InputPreparationStop;
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package_read::source_model_read::SourceModelFault;
