@@ -86,8 +86,32 @@ impl TaskProductTraceReplayRefusal {
             Self::Resources(Resource::Identity(error)) => {
                 super::super::zone_certificate::source_key_code(error)
             }
+            Self::Admission(error) => match error {
+                fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+                | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
+                    Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant)
+                }
+                fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
+                    Code::RuntimeInvariant
+                }
+            },
+            Self::StateKey(fsl_eval::simulation::model::TaskProductStateKeyRefusal::Source(
+                error,
+            ))
+            | Self::Lowering(fsl_eval::simulation::model::TaskAutomatonRefusal::Key(error)) => {
+                match error {
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
+                        Code::ResourceExhausted
+                    }
+                    fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => {
+                        Code::StageLimitExceeded
+                    }
+                    fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => {
+                        Code::UnknownRequiredFeature
+                    }
+                }
+            }
             Self::Claim
-            | Self::Admission(_)
             | Self::Timed(_)
             | Self::Plan(_)
             | Self::Lowering(_)
