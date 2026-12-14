@@ -44,6 +44,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::SourceCount(_)
             | ReplayRefusal::PackageSources(_)
             | ReplayRefusal::PackageRead(_)
+            | ReplayRefusal::PackageWireRead(_)
             | ReplayRefusal::CatalogPackage(_)
             | ReplayRefusal::CatalogUnavailable(_)
             | ReplayRefusal::HostAllocationFailed(_)

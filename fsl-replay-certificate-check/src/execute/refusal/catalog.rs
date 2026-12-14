@@ -17,6 +17,27 @@ use super::{PackageReadRefusal, ReplayRefusal};
 use crate::outcome::hint::MissingSelection;
 use crate::request::ReplayRequestRefusal;
 
+/// Project the package reader's existing input, storage and malformed categories.
+/// Plain package reads admit no reservation callback; an admission denial or a
+/// different canonical stage limit here has no request owner to reinterpret.
+fn package_wire_read_catalog(error: &filament_canonical::ReadError) -> (Code, Option<&'static str>) {
+    use filament_canonical::{LimitKind, ReadError};
+    match error {
+        ReadError::Limit(limit) if limit.kind == LimitKind::InputBytes => {
+            (Code::StageLimitExceeded, Some("input-bytes-exceeded"))
+        }
+        ReadError::Allocation { .. } | ReadError::ReservationDenied { .. } => {
+            (Code::ResourceExhausted, None)
+        }
+        ReadError::Malformed { .. }
+        | ReadError::NumberOutOfRange { .. }
+        | ReadError::DuplicateName { .. } => (Code::InvalidPackage, None),
+        ReadError::Limit(_) | ReadError::AdmissionDenied { .. } => {
+            (Code::RuntimeInvariant, Some("established-invariant-broken"))
+        }
+    }
+}
+
 fn native_clause_catalog(
     original: &fsl_eval::simulation::model::PendingClauseForm,
 ) -> filament_semantic_value::catalog::CatalogCode {
@@ -191,6 +212,9 @@ impl super::ReplayAllocation for ReplayRefusal {
                 ),
             )
             | Self::ReplayMaterializationHostAllocationFailed { requested } => Some(*requested),
+            Self::PackageWireRead(filament_canonical::ReadError::Allocation { requested }) => {
+                Some(*requested)
+            }
             Self::WitnessCodec(error) => error.native_allocation_requested(),
             Self::ValueMaterialization(filament_exact::ValueFundingError::Allocation {
                 requested,
@@ -274,6 +298,7 @@ impl ReplayRefusal {
             Self::PackageSources(_) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Allocation) => Code::ResourceExhausted,
+            Self::PackageWireRead(error) => package_wire_read_catalog(error).0,
             Self::CatalogPackage(refusal) => refusal.code,
             Self::CatalogUnavailable(_) => Code::RuntimeInvariant,
             Self::HostAllocationFailed(_) => Code::RuntimeInvariant,
@@ -437,6 +462,7 @@ impl ReplayRefusal {
             Self::DependencySelections(_) => Some("invalid-value"),
             Self::PackageSources(_) => Some("invalid-value"),
             Self::PackageRead(_) | Self::HostAllocationFailed(_) => None,
+            Self::PackageWireRead(error) => package_wire_read_catalog(error).1,
             Self::CatalogUnavailable(_) => Some("operation-catalog-unavailable"),
             Self::CatalogPackage(refusal) => refusal.reader_cause(),
             Self::DependencySources { .. } => Some("invalid-value"),
@@ -576,6 +602,10 @@ impl ReplayRefusal {
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
             Self::NativeClause(_) => None,
+            Self::PackageWireRead(
+                filament_canonical::ReadError::NumberOutOfRange { pointer, .. }
+                | filament_canonical::ReadError::DuplicateName { pointer, .. },
+            ) => Some(Cow::Owned(pointer.clone())),
             Self::InitialMapping(_) => None,
             Self::NativeExpansion(_) => None,
             Self::Provision(_) => None,

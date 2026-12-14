@@ -242,7 +242,7 @@ impl<'a> TraceReplayData<'a> {
                 };
                 (
                     ReplayPackage::read(emission.package().bytes(), self.limits.input_bytes)
-                        .map_err(|_| fault("source-replay-package-read"))?,
+                        .map_err(ReplayRefusal::PackageWireRead)?,
                     dependencies,
                     bytes,
                     None,
@@ -257,7 +257,7 @@ impl<'a> TraceReplayData<'a> {
                 }
                 (
                     ReplayPackage::read(bytes, self.limits.input_bytes)
-                        .map_err(|_| fault("package-replay-package-read"))?,
+                        .map_err(ReplayRefusal::PackageWireRead)?,
                     Vec::new(),
                     Vec::new(),
                     Some(supply),

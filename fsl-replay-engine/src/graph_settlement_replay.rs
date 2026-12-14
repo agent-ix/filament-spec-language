@@ -131,7 +131,7 @@ impl GraphReplayData<'_> {
         let envelope = self.envelope;
         let wire = ReplayRequestWire {
             package: ReplayPackage::read(bytes, self.limits.input_bytes)
-                .map_err(|_| fault("graph-package-read"))?,
+                .map_err(ReplayRefusal::PackageWireRead)?,
             obligation_identity: envelope.claim_triple().clone(),
             profile_selections: envelope.profile_selections().to_vec(),
             declared_domains: envelope.declared_domains().to_vec(),

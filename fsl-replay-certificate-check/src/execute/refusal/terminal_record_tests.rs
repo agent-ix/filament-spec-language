@@ -53,3 +53,49 @@ fn an_observed_temporal_input_keeps_its_invalid_value_text() {
         "invalid_runtime_input/invalid-value at /replay/observed_counterexample/prefix: an observed counterexample must contain at least one document"
     );
 }
+
+#[trace("FR-1051-AC-43", "FR-121-AC-16", "FR-286-AC-43")]
+#[test]
+fn package_wire_read_preserves_native_limits_loci_and_allocation() {
+    use crate::execute::refusal::ReplayAllocation;
+    let native = filament_canonical::read(b"{}", 0).unwrap_err();
+    let limited = ReplayRefusal::PackageWireRead(native);
+    assert_eq!(limited.code(), Code::StageLimitExceeded);
+    assert_eq!(limited.cause(), Some("input-bytes-exceeded"));
+    assert!(matches!(limited, ReplayRefusal::PackageWireRead(
+        filament_canonical::ReadError::Limit(limit)
+    ) if limit.kind == filament_canonical::LimitKind::InputBytes
+        && limit.bound == 0 && limit.required == 2));
+    assert!(matches!(
+        TerminalValue::from(&limited),
+        TerminalValue::Inconclusive(_)
+    ));
+
+    let allocated = ReplayRefusal::PackageWireRead(filament_canonical::ReadError::Allocation {
+        requested: 123_457,
+    });
+    assert_eq!(allocated.code(), Code::ResourceExhausted);
+    assert_eq!(allocated.native_allocation_requested(), Some(123_457));
+    assert!(matches!(
+        TerminalValue::from(&allocated),
+        TerminalValue::Inconclusive(_)
+    ));
+
+    for bytes in [
+        b"{\"member\":1e400}".as_slice(),
+        b"{\"member\":0,\"member\":1}",
+    ] {
+        let native = filament_canonical::read(bytes, 1_000).unwrap_err();
+        let refused = ReplayRefusal::PackageWireRead(native);
+        assert_eq!(refused.code(), Code::InvalidPackage);
+        assert_eq!(refused.pointer().as_deref(), Some("/member"));
+        assert!(
+            matches!(&refused, ReplayRefusal::PackageWireRead(
+            filament_canonical::ReadError::NumberOutOfRange { offset, pointer, lexeme }
+        ) if *offset == 10 && pointer == "/member" && lexeme == "1e400")
+                || matches!(&refused, ReplayRefusal::PackageWireRead(
+                filament_canonical::ReadError::DuplicateName { offset, pointer }
+            ) if *offset == 12 && pointer == "/member")
+        );
+    }
+}

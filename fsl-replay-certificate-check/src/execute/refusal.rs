@@ -168,6 +168,9 @@ pub enum ReplayRefusal {
     /// not allocate (`resource_exhausted`).
     #[error("the package bytes cannot be read: {0}")]
     PackageRead(PackageReadRefusal),
+    /// The original canonical reader failure while retaining package transport.
+    #[error("the package transport cannot be read: {0}")]
+    PackageWireRead(#[source] filament_canonical::ReadError),
     /// The catalog-bound package reader refused the package, a lock
     /// selection or a dependency cycle among them, and its typed cause and
     /// pointer must survive replay's package route.
@@ -684,6 +687,19 @@ impl From<&ReplayRefusal> for InconclusiveCause {
     #[implements("FR-255-AC-1")]
     fn from(refusal: &ReplayRefusal) -> Self {
         match refusal {
+            ReplayRefusal::PackageWireRead(filament_canonical::ReadError::Limit(native))
+                if native.kind == filament_canonical::LimitKind::InputBytes =>
+            {
+                Self::ReplayRefusedAtBound {
+                    code: refusal.code(),
+                    cause: "input-bytes-exceeded",
+                    setting: "replay.input_bytes",
+                    exceeded: fsl_replay_base::bounds::BoundExceeded {
+                        bound: native.bound,
+                        actual: u128::from(native.required),
+                    },
+                }
+            }
             ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(exceeded)) => {
                 Self::ReplayRefusedAtBound {
                     code: refusal.code(),

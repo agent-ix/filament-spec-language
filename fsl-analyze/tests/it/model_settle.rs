@@ -72,6 +72,7 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
             "observation-conflict",
             "identity-denial",
             "observation-denial",
+            "package-reader-denial",
         ] {
             let mut request = case.request();
             request.subject.limits = original.subject.limits;
@@ -100,6 +101,7 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
                 ..source
             };
             match variant {
+                "package-reader-denial" => data.limits.input_bytes = 0,
                 "identity-conflict" => {
                     data.stage_limits
                         .insert(Setting::IdentityInputBytes.name().to_owned(), 1_000_019);
@@ -136,6 +138,15 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
                     if packaged {
                         assert!(matches!(error, ReplayRefusal::ModelTrace(ref native) if matches!(native.as_ref(), ModelTraceRefusal::Encoding(_))), "byte-only replay reaches its native state-key bound, not a source compiler: {error:?}");
                     }
+                }
+                "package-reader-denial" => {
+                    let error = result.expect_err("the original replay reader ceiling stops retention");
+                    assert_eq!(error.code(), Code::StageLimitExceeded);
+                    assert_eq!(error.cause(), Some("input-bytes-exceeded"));
+                    assert!(matches!(error, ReplayRefusal::PackageWireRead(
+                        filament_canonical::ReadError::Limit(native)
+                    ) if native.kind == filament_canonical::LimitKind::InputBytes
+                        && native.bound == 0 && native.required > 0), "package={packaged}");
                 }
                 _ => assert!(matches!(result, Err(ReplayRefusal::Admission(_))), "the original observation denial remains native, package={packaged}: {result:?}"),
             }

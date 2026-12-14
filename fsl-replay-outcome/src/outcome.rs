@@ -7117,6 +7117,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::SourceCount(_)
         | ReplayRefusal::PackageSources(_)
         | ReplayRefusal::PackageRead(_)
+        | ReplayRefusal::PackageWireRead(_)
         | ReplayRefusal::CatalogPackage(_)
         | ReplayRefusal::DependencySources { .. }
         | ReplayRefusal::DependencySelections(_)

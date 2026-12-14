@@ -634,6 +634,7 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
             "genuine",
             "competing-observation",
             "original-observation-denial",
+            "package-reader-denial",
         ] {
             let mut subject = fsl_eval::model_subject::ModelSubject {
                 simulation: native.simulation.clone(),
@@ -676,6 +677,9 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
                     8_000_013,
                 );
             }
+            if case == "package-reader-denial" {
+                data.limits.input_bytes = 0;
+            }
             let result = data.check(
                 &selected,
                 Some(instance),
@@ -688,6 +692,15 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
             match case {
                 "genuine" => assert!(matches!(result.unwrap_or_else(|error| panic!("package={packaged}: {error:?}")).settlement, GraphReplaySettlement::Reproduced), "package={packaged}"),
                 "competing-observation" => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::AdmissionMismatch))), "package={packaged}: {result:?}"),
+                "package-reader-denial" => {
+                    let error = result.expect_err("the original graph replay reader ceiling stops retention");
+                    assert_eq!(error.code(), fsl_foundation::Code::StageLimitExceeded);
+                    assert_eq!(error.cause(), Some("input-bytes-exceeded"));
+                    assert!(matches!(error, fsl_replay::ReplayRefusal::PackageWireRead(
+                        filament_canonical::ReadError::Limit(native)
+                    ) if native.kind == filament_canonical::LimitKind::InputBytes
+                        && native.bound == 0 && native.required > 0), "package={packaged}");
+                }
                 _ => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Admission(_))), "the original observation denial precedes witness comparison, package={packaged}: {result:?}"),
             }
         }
