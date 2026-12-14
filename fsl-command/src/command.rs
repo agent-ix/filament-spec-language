@@ -4722,7 +4722,7 @@ fn require_native_header(source: &Source) -> Result<()> {
         }
     }
     if let Some(declared) = fsl_cst::declared_edition(source.text()) {
-        if declared.edition != fsl_cst::EDITION {
+        if !fsl_cst::EDITIONS.iter().any(|edition| *edition == declared.edition) {
             return Err(RunCause::Native(fsl_foundation::diagnostic::error(
                 source,
                 Code::UnknownEdition,
@@ -4733,7 +4733,7 @@ fn require_native_header(source: &Source) -> Result<()> {
                     "{} declares edition {:?}; this command reads {:?}",
                     source.path(),
                     declared.edition,
-                    fsl_cst::EDITION
+                    fsl_cst::EDITIONS.join(", ")
                 ),
             )));
         }
