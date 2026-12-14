@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use filament_exact::Rational;
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel};
+use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridClock, HybridHorizon};
 
 use super::{
     ExactInterval, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace,
@@ -89,6 +89,67 @@ pub struct ProofCoverage {
     pub jumps: u64,
     /// The dimensions established complete.
     pub exhaustive: BTreeSet<BoundDimension>,
+}
+
+impl ProofCoverage {
+    /// Independently require coverage of every state the claim can read.
+    fn covers_horizon(&self, clock: HybridClock, horizon: &HybridHorizon) -> bool {
+        if self.horizon < super::trace::zero() {
+            return false;
+        }
+        match (clock, horizon) {
+            (HybridClock::ModelTime, HybridHorizon::Seconds(required)) => {
+                self.horizon >= *required && self.exhaustive.contains(&BoundDimension::Time)
+            }
+            (HybridClock::ModelSteps, HybridHorizon::Positions(required)) => {
+                self.jumps >= *required
+                    && (*required == 0 || self.exhaustive.contains(&BoundDimension::Jumps))
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::{BoundDimension, HybridClock, HybridHorizon, ProofCoverage};
+    use filament_exact::{Integer, Rational};
+    use ix_trace_rs::trace;
+    use std::collections::BTreeSet;
+
+    #[test]
+    #[trace("FR-751-AC-10")]
+    fn coverage_contract_requires_the_clock_dimension_and_exact_extent() {
+        let exact = |n: i64| Rational::from_integer(Integer::from(n));
+        let mut coverage = ProofCoverage {
+            horizon: exact(2),
+            jumps: 2,
+            exhaustive: BTreeSet::from([BoundDimension::Time, BoundDimension::Jumps]),
+        };
+        for n in [1, 2, 3] {
+            assert_eq!(
+                coverage.covers_horizon(HybridClock::ModelTime, &HybridHorizon::Seconds(exact(n))),
+                n <= 2
+            );
+            assert_eq!(
+                coverage.covers_horizon(
+                    HybridClock::ModelSteps,
+                    &HybridHorizon::Positions(u64::try_from(n).unwrap()),
+                ),
+                n <= 2
+            );
+        }
+        assert!(!coverage.covers_horizon(HybridClock::ModelTime, &HybridHorizon::Positions(1)));
+        assert!(
+            !coverage.covers_horizon(HybridClock::ModelSteps, &HybridHorizon::Seconds(exact(1)))
+        );
+        coverage.exhaustive.clear();
+        assert!(!coverage.covers_horizon(HybridClock::ModelTime, &HybridHorizon::Seconds(exact(0))));
+        assert!(!coverage.covers_horizon(HybridClock::ModelSteps, &HybridHorizon::Positions(1)));
+        assert!(coverage.covers_horizon(HybridClock::ModelSteps, &HybridHorizon::Positions(0)));
+        coverage.horizon = exact(-1);
+        assert!(!coverage.covers_horizon(HybridClock::ModelSteps, &HybridHorizon::Positions(0)));
+    }
 }
 
 /// A rule's failure: a rejection, or a fault of the checked model.

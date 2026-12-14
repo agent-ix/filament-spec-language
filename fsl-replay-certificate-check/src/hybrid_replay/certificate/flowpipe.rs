@@ -163,6 +163,52 @@ fn contains(time: &(Rational, Rational), need: &Interval) -> bool {
     matches!((&need.lower, &need.upper), (Some(l), Some(u)) if time.0 <= *l && time.1 >= *u)
 }
 
+/// Prove that every endpoint lies on a fixed invariant face with strictly
+/// outward flow. Bounds depending on moving coordinates cannot prove this.
+fn forced_flow_end(
+    machine: &mut Machine<'_, '_>,
+    mode: &ModeX,
+    endpoint: &Bx,
+    region: &Bx,
+) -> Result<bool, Stop> {
+    if machine.tri(&mode.invariant, endpoint)? != Tri::True {
+        return Ok(false);
+    }
+    let mut bounds = Vec::new();
+    conjuncts(&mode.invariant, &mut bounds);
+    for conjunct in bounds {
+        let Some((i, bound, op)) = bound_form(conjunct) else {
+            continue;
+        };
+        if bound.any_node(|node| matches!(node, Exp::Conditional(..) | Exp::Recursive(_)))
+            || (0..endpoint.len()).any(|j| {
+                bound.reads_variable(j)
+                    && !matches!(&mode.rates[j], Exp::Number(rate) if rate.is_zero())
+            })
+        {
+            continue;
+        }
+        if !machine.defined(bound, endpoint)?.is_yes()
+            || !machine.defined(&mode.rates[i], region)?.is_yes()
+            || !machine.strictly_decided(&mode.rates[i], region, false)?
+        {
+            continue;
+        }
+        let limit = machine.num(bound, endpoint)?;
+        let rate = machine.num(&mode.rates[i], region)?;
+        let upper = matches!(op, CompareOp::Le | CompareOp::Eq)
+            && matches!((&endpoint[i].lower, &limit.upper), (Some(face), Some(limit)) if face >= limit)
+            && rate.lower.as_ref().is_some_and(|r| r > &zero());
+        let lower = matches!(op, CompareOp::Ge | CompareOp::Eq)
+            && matches!((&endpoint[i].upper, &limit.lower), (Some(face), Some(limit)) if face <= limit)
+            && rate.upper.as_ref().is_some_and(|r| r < &zero());
+        if upper || lower {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The narrowed jump time `N` of the transition `t` of dwell `dwell`
 /// (FSpec FR-652 "Following transitions").
 pub(super) fn narrowed_over(
@@ -460,7 +506,7 @@ pub(super) fn check(
     }
 
     // 7: claim
-    claim_rule(machine, mx, claim, &lay, &ends)
+    claim_rule(machine, mx, claim, coverage, &lay, &ends)
 }
 
 #[implements("FSpec-FR-652-AC-5", "FSpec-FR-819-AC-1")]
@@ -468,6 +514,7 @@ fn claim_rule(
     machine: &mut Machine<'_, '_>,
     mx: &ModelX,
     claim: &CheckedHybridClaim,
+    coverage: &ProofCoverage,
     lay: &Layout,
     ends: &[Ending],
 ) -> Result<(), Fail> {
@@ -478,6 +525,9 @@ fn claim_rule(
     };
     if !matches!(claim.activation, HybridActivation::Origin) {
         return reject(Rule::Claim, root);
+    }
+    if !coverage.covers_horizon(claim.clock, horizon) {
+        return reject(Rule::Coverage, step_pointer(0));
     }
     let eval = ClaimEval::build(machine, claim, n).at(root)?;
     // The initial states: the hull of the initial entries' hulls.
@@ -538,9 +588,10 @@ fn claim_rule(
             if let Some(endpoint) = endpoint {
                 let transition = &mode.transitions[0];
                 let target = &mx.modes[transition.target];
-                machine
-                    .definitely_enabled(transition, &endpoint, &target.invariant)
-                    .at(&at)?
+                forced_flow_end(machine, mode, &endpoint, &step.ap).at(&at)?
+                    && machine
+                        .definitely_enabled(transition, &endpoint, &target.invariant)
+                        .at(&at)?
             } else {
                 false
             }
@@ -548,11 +599,9 @@ fn claim_rule(
             false
         };
         // FR-193 reads finite maximal behaviours by repeating their last
-        // state. A reaching or closing dwell whose sole transition is
-        // definitely enabled for every endpoint state is not maximal; its
-        // whole reset image has also been shown to satisfy the next-mode
-        // invariant above. The matching child must start at this exact
-        // endpoint before its reading can own the shared instant.
+        // state. Only a boundary that forces flow to stop, together with an
+        // enabled sole successor, rules out a source reading at this instant.
+        // A checked child must also start at the exact shared endpoint.
         mandatory_jump[k] = has_mandatory_successor;
         may_end[k] = !inside || (ending && !has_mandatory_successor);
     }

@@ -1019,9 +1019,9 @@ fn the_claim_is_read_per_instant_not_per_box() {
     );
 }
 
-/// FR-652-AC-14: only a whole-box enabled jump child owns the shared endpoint.
+/// Only a whole-box forced jump child owns the shared endpoint.
 #[test]
-#[trace("FSpec-TC-1605", "FSpec-FR-652-AC-14")]
+#[trace("FSpec-TC-1605", "FSpec-FR-652-AC-14", "FR-751-AC-9")]
 fn a_post_jump_reading_owns_the_endpoint_only_when_the_transition_is_mandatory() {
     let mandatory = check(
         "hybrid Jump using p { \
@@ -1050,6 +1050,22 @@ fn a_post_jump_reading_owns_the_endpoint_only_when_the_transition_is_mandatory()
         Verdict::Accepted
     );
 
+    let optional = check(
+        "hybrid Jump using p { \
+           initial { mode A when { x = 0 and flag = 0 }; } \
+           mode A invariant { x >= 0 and x <= 100 and flag = 0 } flow { x' = 1; flag' = 0; } \
+           transition to B when { x = 1 } reset { x = x and flag = 1 }; \
+           mode B invariant { x >= 0 and flag = 1 } flow { x' = 0; flag' = 0; } \
+         }\n\
+         temporal AtEnd using p over (h: Jump) clock \"model-time\" on origin { \
+           eventually [0, 1] holds(h.flag = 1) }\n",
+    );
+    assert_eq!(
+        bounded(&optional, "AtEnd", &mandatory_jump, cover("1", 1, TIME)),
+        rejected(R::Claim, "/certificate/steps/0"),
+        "room to keep flowing retains the source reading at the shared instant"
+    );
+
     let partial = check(
         "hybrid Partial using p { \
            initial { mode A when { x >= 0 and x <= 1 and flag = 0 }; } \
@@ -1070,7 +1086,7 @@ fn a_post_jump_reading_owns_the_endpoint_only_when_the_transition_is_mandatory()
     )]);
     assert_eq!(
         bounded(&partial, "AtEnd", &partial_flow, cover("1", 0, &[]),),
-        rejected(R::Claim, "/certificate/steps/0")
+        rejected(R::Coverage, "/certificate/steps/0")
     );
 }
 
