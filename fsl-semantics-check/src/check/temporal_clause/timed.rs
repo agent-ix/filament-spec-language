@@ -152,9 +152,16 @@ impl ModelTimeSource {
     /// does not name the model.
     pub(crate) fn times(&self, model: &AdmittedModel) -> bool {
         (model.alias() == Some(self.model.as_str()) || model.alias() == Some(""))
-            && model
-                .object_type_model_node_keys()
-                .contains(&self.model_node)
+            && self.covers_clocks_of(model)
+    }
+
+    /// Multiple aliases of one selected package share its clocks. Membership
+    /// uses the authenticated object node, while `times` retains the alias
+    /// written on the one timed root.
+    pub(crate) fn covers_clocks_of(&self, model: &AdmittedModel) -> bool {
+        model
+            .object_type_model_node_keys()
+            .contains(&self.model_node)
     }
 }
 

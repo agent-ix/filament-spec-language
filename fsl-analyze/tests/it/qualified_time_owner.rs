@@ -40,7 +40,7 @@ fn object(name: &str, clocks: &[&str], operation: &str, modifies: &str) -> Value
     .unwrap()
 }
 
-fn pair() -> Value {
+pub(super) fn pair() -> Value {
     pair_with(&["x"], &[])
 }
 
@@ -159,7 +159,13 @@ fn refusal(model: &Value, body: &str, code: Code, tag: &str, locus: &str) {
         "{error:?}"
     );
     let span = cause.span();
-    assert_eq!(&unit[span.start..span.end], locus);
+    // The reference is in the body, after any same-spelled declaration.
+    let start = unit.len() - body.len() + body.rfind(locus).unwrap();
+    assert_eq!(
+        (span.start, span.end),
+        (start, start + locus.len()),
+        "{unit}"
+    );
 }
 
 #[trace("TC-3205", "FR-230-AC-38", "FR-230-AC-73")]
@@ -317,7 +323,7 @@ fn tick_anchor_must_belong_to_the_selected_owner() {
 #[trace("TC-1334", "FR-230-AC-76", "FSpec-FR-415-AC-31")]
 #[test]
 fn time_is_unique_per_selection_and_qualified_sources_need_an_alias() {
-    let model = pair_with(&[], &[]);
+    let model = pair();
     for (declaration, alias) in [("", "M"), ("model Other = \"test/timed\";", "Other")] {
         let second = format!("time {alias}::Node dense unit ms;");
         refusal(
@@ -328,6 +334,7 @@ fn time_is_unique_per_selection_and_qualified_sources_need_an_alias() {
             &second,
         );
     }
+    let model = pair_with(&[], &[]);
     let source = format!(
         "object SourceObject {{ population sources; }}\n{}",
         DENSE.replace("M::Pair", "SourceObject")
@@ -339,5 +346,86 @@ fn time_is_unique_per_selection_and_qualified_sources_need_an_alias() {
         Code::MissingDeclaration,
         "missing-name",
         "SourceObject",
+    );
+}
+
+#[trace("TC-1334", "FR-230-AC-65", "FR-230-AC-76")]
+#[test]
+fn single_unit_source_keeps_the_population_context_of_a_bare_time_member() {
+    let model = pair_with(&[], &[]);
+    let time = DENSE.replace("M::Pair", "O");
+    let objects =
+        "object O { population firsts; } object P { ready: Boolean; population seconds; }";
+    let urgent = "urgent Now when { true };";
+    refusal(
+        &model,
+        &format!("{objects}\n{time}{urgent}"),
+        Code::AmbiguousDeclaration,
+        "ambiguous-name",
+        urgent,
+    );
+    let objects = objects.replace("population firsts;", "");
+    let body = format!("{objects}\n{time}urgent Now when {{ self.ready }};");
+    timed_world::try_refusals(&serde_json::to_vec(&model).unwrap(), "", &body).unwrap();
+}
+
+#[trace("TC-3205", "FR-230-AC-73", "FR-230-AC-76")]
+#[test]
+fn one_dense_root_covers_aliases_of_only_its_authenticated_selection() {
+    let document = serde_json::to_vec(&pair()).unwrap();
+    let other = "model Other = \"test/timed\";\n";
+    for (before, after) in [(other, ""), ("", other)] {
+        let world = timed_world::world(&document, before, &format!("{after}{DENSE}"));
+        let [root] = world.package.checked().timed_models() else {
+            panic!("one timed root")
+        };
+        assert_eq!(root.model(), "M");
+        assert_eq!(
+            root.model_node(),
+            &object_type_node_key(&key("Pair")).unwrap()
+        );
+        assert_eq!(root.clocks().len(), 1);
+    }
+    let foreign = timed_world::renamed_package(&document, "test/foreign");
+    let Err(errors) = timed_world::refining(&foreign, &document, DENSE) else {
+        panic!("foreign clock must remain untimed")
+    };
+    let [(code, tag, _)] = errors.as_slice() else {
+        panic!("{errors:?}")
+    };
+    assert_eq!(
+        (code.as_str(), tag.as_str()),
+        ("invalid_timed_model", "clock-without-dense-time")
+    );
+}
+
+#[trace("TC-1334", "FR-230-AC-75")]
+#[test]
+fn self_clock_evidence_is_limited_to_each_timed_owner() {
+    let document = serde_json::to_vec(&pair()).unwrap();
+    let invariant = "time invariant Bound when { true } { self.x <= 3 ms }";
+    let body = format!("{DENSE}time A::Pair dense unit ms;\n{invariant}");
+    let other = timed_world::renamed_package(
+        &serde_json::to_vec(&pair_with(&["z"], &["x"])).unwrap(),
+        "test/other",
+    );
+    let world = timed_world::refining(&other, &document, &body).unwrap();
+    let models = world.package.checked().timed_models();
+    let root = |alias| models.iter().find(|model| model.model() == alias).unwrap();
+    assert_eq!(root("M").invariants()[0].name(), "Bound");
+    assert!(root("A").invariants().is_empty());
+    assert_eq!(root("A").clocks().len(), 2);
+
+    let both = timed_world::renamed_package(&document, "test/other");
+    let Err(errors) = timed_world::refining(&both, &document, &body) else {
+        panic!("two roots declare x")
+    };
+    let [(code, tag, text)] = errors.as_slice() else {
+        panic!("{errors:?}")
+    };
+    assert_eq!(text, invariant);
+    assert_eq!(
+        (code.as_str(), tag.as_str()),
+        ("ambiguous_declaration", "ambiguous-name")
     );
 }

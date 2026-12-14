@@ -3824,18 +3824,16 @@ fn read_clause(
     Ok(read)
 }
 
-/// The state object of `model` and its population, which a time invariant
-/// or `urgent when` predicate reads as `self`.
-#[implements("FR-230-AC-75")]
-fn state_object(
+/// The type of `self` for ownership evidence, before requiring its population.
+fn state_context(
     model: &AdmittedModel,
     inputs: &Inputs<'_>,
     span: Span,
-) -> Result<(EffectiveId, Option<PopulationDomain>), TemporalCause> {
+) -> Result<EffectiveId, TemporalCause> {
     // A source-object spelling names only the root. A selected model
     // binds self to the root's declaration, keeping all other populations
     // available to named reads and operation contexts.
-    let objects: Vec<EffectiveId> = if model.source_identity().is_some() {
+    let objects: Vec<EffectiveId> = if model.source_package().is_some() {
         model.population_objects().into_iter().collect()
     } else {
         let source = inputs
@@ -3858,6 +3856,18 @@ fn state_object(
             span,
         });
     };
+    Ok(context.clone())
+}
+
+/// The state object of `model` and its population, which a time invariant
+/// or `urgent when` predicate reads as `self`.
+#[implements("FR-230-AC-75")]
+fn state_object(
+    model: &AdmittedModel,
+    inputs: &Inputs<'_>,
+    span: Span,
+) -> Result<(EffectiveId, Option<PopulationDomain>), TemporalCause> {
+    let context = state_context(model, inputs, span)?;
     let population = population_of(inputs.models, context.clone(), inputs.types).map_err(|_| {
         TemporalCause::TimedStateObject {
             ambiguous: true,
@@ -3870,7 +3880,7 @@ fn state_object(
             span,
         });
     }
-    Ok((context.clone(), population))
+    Ok((context, population))
 }
 
 /// A predicate over the state object that reads no clock.
@@ -4323,22 +4333,22 @@ fn timed_declaration_owner(
                     let owners = timed_models
                         .iter()
                         .filter(|(_, model)| {
-                            let clock_path = clock_fields(model).iter().any(|clock| {
-                                clock
-                                    .path
-                                    .iter()
-                                    .filter_map(|step| match step {
-                                        ClockPlaceStep::Field(name) => Some(name.as_str()),
-                                        ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_) => None,
-                                    })
-                                    .eq(names.iter().copied())
-                            });
-                            clock_path
-                                || state_object(model, inputs, declaration_span)
-                                    .ok()
-                                    .is_some_and(|(context, _)| {
-                                        model_declares_field_path(inputs.types, &context, &names)
-                                    })
+                            let Ok(context) = state_context(model, inputs, declaration_span) else {
+                                return false;
+                            };
+                            model_declares_field_path(inputs.types, &context, &names)
+                                || clock_fields(model).iter().any(|clock| {
+                                    model.conforms(context.clone(), clock.owner.clone())
+                                        && clock
+                                            .path
+                                            .iter()
+                                            .filter_map(|step| match step {
+                                                ClockPlaceStep::Field(name) => Some(name.as_str()),
+                                                ClockPlaceStep::Slot(_)
+                                                | ClockPlaceStep::Union(_) => None,
+                                            })
+                                            .eq(names.iter().copied())
+                                })
                         })
                         .map(|(candidate, _)| (*candidate).to_owned())
                         .collect::<Vec<_>>();
@@ -4378,7 +4388,7 @@ fn timed_declaration_owner(
             Ok(owner.clone())
         }
         _ => Err(TemporalCause::AmbiguousTimedDeclaration {
-            span: evidence_span,
+            span: declaration_span,
         }),
     }
 }
@@ -4501,7 +4511,7 @@ fn prepare_models(
         inputs
             .time_sources
             .iter()
-            .find(|source| source.times(model))
+            .find(|source| source.covers_clocks_of(model))
     };
     let clocks_of = |model| {
         let fields = clock_fields(model);

@@ -364,8 +364,12 @@ fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
                 panic!("the original conflict is retained: {error:?}");
             };
             assert_eq!(conflict.key, "c");
-            assert_ne!(conflict.first_type, conflict.second_type);
-            assert!(conflict.first_type.contains("Call") && conflict.second_type.contains("Call"));
+            let mut types = [conflict.first_type.as_str(), conflict.second_type.as_str()];
+            types.sort_unstable();
+            assert_eq!(
+                types,
+                ["ix://test/timed/Call", "ix://test/timed/DerivedCall"]
+            );
         }
     }
 }
