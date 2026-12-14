@@ -1336,7 +1336,8 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::ZoneSourceKey { .. }
         | crate::analyze::AnalyzeRefusal::GraphValueRetention { .. }
         | crate::analyze::AnalyzeRefusal::ZoneValueRetention { .. }
-        | crate::analyze::AnalyzeRefusal::CertificationRetention { .. } => return None,
+        | crate::analyze::AnalyzeRefusal::CertificationRetention { .. }
+        | crate::analyze::AnalyzeRefusal::NativeProtocolDiagnostic => return None,
         crate::analyze::AnalyzeRefusal::EffectDecision(refusal) => refusal.cause().as_str(),
         crate::analyze::AnalyzeRefusal::Document(failure) => match failure {
             fsl_semantics::model::observation::AdmissionFailure::Refused(record)

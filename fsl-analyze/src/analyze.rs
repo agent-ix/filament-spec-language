@@ -2770,6 +2770,16 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
+            Self::NativeProtocolDiagnostic => {
+                OutcomeDocument::new(operation, None, Category::InternalFailure).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
+                        None,
+                        fsl_foundation::Code::RuntimeInvariant.as_str(),
+                        None,
+                        self.to_string(),
+                    )],
+                )
+            }
             Self::Emission(cause) => {
                 let code = cause.code();
                 OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
