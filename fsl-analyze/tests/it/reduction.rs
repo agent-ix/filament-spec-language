@@ -1653,19 +1653,28 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
     let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
     settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &world.subject(),
-            &[],
-            &ModelCheckItem::DeadlockFreedom,
-            None,
-            fsl_replay::SmtEncodingLimits::default(),
-        )
-        .expect("the certificate request names the subject's package and clause"),
+        fsl_replay::ModelSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
+                &world.subject(),
+                &[],
+                &ModelCheckItem::DeadlockFreedom,
+                None,
+                fsl_replay::SmtEncodingLimits::default(),
+            )
+            .expect("the certificate request names the subject's package and clause"),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_, _| panic!("a reduced outcome settles without a replay"),
     )
     .expect("the fixture native construction succeeds")
 }

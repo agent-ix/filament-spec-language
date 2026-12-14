@@ -864,7 +864,7 @@ fn settle_model_check_product(
         output_owner,
         |proof, output_owner| {
             let prepared = prepare_model_certificate(certificate, clocks, cancel)?;
-            let certificate = &prepared;
+            let certificate = prepared.as_ref().unwrap_or(certificate);
             match proof {
                 ProofCertificate::Closure(closure) => row_of_check(
                     check_closure(certificate, closure, limits, cancel),
@@ -898,45 +898,99 @@ fn prepare_model_certificate<'r, 'p: 'r>(
     request: &'r CertificateRequest<'p>,
     clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
     cancel: &Cancel,
-) -> Result<CertificateRequest<'r>, ModelCheckSettlementError> {
-    fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
-        &request.subject,
+) -> Result<Option<CertificateRequest<'r>>, ModelCheckSettlementError> {
+    let package_provision = match (
+        &request.package_provision,
+        request.subject.package,
         request.item,
-        request.temporal_clock_selections,
-        clocks,
-    )
-    .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))?;
-    let package_provision = match (request.subject.package, request.item) {
+    ) {
         (
+            Ok(None),
             fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
                 package,
                 ..
             },
             fsl_replay_base::model_check::item::CheckItem::Clause { .. },
-        ) => fsl_package::provide_package(
-            package,
-            request.temporal_clock_selections,
-            request.subject.limits.emit,
-            cancel,
-        )
-        .map(Some),
-        _ => Ok(None),
+        ) => Some(
+            fsl_package::provide_package(
+                package,
+                request.temporal_clock_selections,
+                request.subject.limits.emit,
+                cancel,
+            )
+            .map(Some),
+        ),
+        _ => None,
     };
-    Ok(CertificateRequest {
-        subject: request.subject.clone(),
-        item: request.item,
-        temporal_clock_selections: request.temporal_clock_selections,
-        smt_encoding: request.smt_encoding,
-        package_provision,
-    })
+    let provision = package_provision
+        .as_ref()
+        .unwrap_or(&request.package_provision);
+    if !provision_refused(provision) {
+        fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
+            &request.subject,
+            request.item,
+            request.temporal_clock_selections,
+            clocks,
+        )
+        .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))?;
+    }
+    Ok(
+        package_provision.map(|package_provision| CertificateRequest {
+            subject: request.subject.clone(),
+            item: request.item,
+            temporal_clock_selections: request.temporal_clock_selections,
+            smt_encoding: request.smt_encoding,
+            package_provision,
+        }),
+    )
+}
+
+/// A native acquisition denial remains the checker's original refusal.
+pub(crate) fn provision_refused(
+    provision: &Result<Option<fsl_package_base::PackageProvision>, fsl_package::ImportViewRefusal>,
+) -> bool {
+    matches!(
+        provision,
+        Err(_)
+            | Ok(Some(fsl_package_base::PackageProvision {
+                emission: fsl_package_base::AnalysisEmission::Refused(_),
+                ..
+            }))
+    )
 }
 
 fn prepare_protocol_certificate<'r, 'p: 'r>(
     request: &'r ProtocolCertificateRequest<'p>,
     clocks: Option<&fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection>,
     cancel: &Cancel,
-) -> Result<ProtocolCertificateRequest<'r>, ModelCheckSettlementError> {
-    if let Some(clocks) = clocks {
+) -> Result<Option<ProtocolCertificateRequest<'r>>, ModelCheckSettlementError> {
+    let package_provision = match (
+        &request.package_provision,
+        request.subject.model.package,
+        request.item.as_ref(),
+    ) {
+        (
+            Ok(None),
+            fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
+                package,
+                ..
+            },
+            fsl_replay_base::model_check::item::CheckItem::Clause { .. },
+        ) => Some(
+            fsl_package::provide_package(
+                package,
+                request.temporal_clock_selections,
+                request.subject.model.limits.emit,
+                cancel,
+            )
+            .map(Some),
+        ),
+        _ => None,
+    };
+    let provision = package_provision
+        .as_ref()
+        .unwrap_or(&request.package_provision);
+    if let Some(clocks) = clocks.filter(|_| !provision_refused(provision)) {
         fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
             &request.subject.model,
             request.item.as_ref(),
@@ -945,31 +999,17 @@ fn prepare_protocol_certificate<'r, 'p: 'r>(
         )
         .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))?;
     }
-    let package_provision = match (request.subject.model.package, request.item.as_ref()) {
-        (
-            fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
-                package,
-                ..
-            },
-            fsl_replay_base::model_check::item::CheckItem::Clause { .. },
-        ) => fsl_package::provide_package(
-            package,
-            request.temporal_clock_selections,
-            request.subject.model.limits.emit,
-            cancel,
-        )
-        .map(Some),
-        _ => Ok(None),
-    };
-    Ok(ProtocolCertificateRequest {
-        subject: request.subject.clone(),
-        item: request.item.clone(),
-        temporal_clock_selections: request.temporal_clock_selections,
-        package_provision,
-        max_store_buffer: request.max_store_buffer,
-        max_messages: request.max_messages,
-        max_live_instances: request.max_live_instances,
-    })
+    Ok(
+        package_provision.map(|package_provision| ProtocolCertificateRequest {
+            subject: request.subject.clone(),
+            item: request.item.clone(),
+            temporal_clock_selections: request.temporal_clock_selections,
+            package_provision,
+            max_store_buffer: request.max_store_buffer,
+            max_messages: request.max_messages,
+            max_live_instances: request.max_live_instances,
+        }),
+    )
 }
 
 #[implements("FR-1030-AC-13")]
@@ -1226,7 +1266,7 @@ pub fn settle_model_check_over_stutter_closure(
             )
             .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))?;
             let prepared = prepare_model_certificate(certificate, &request.clocks, cancel)?;
-            let certificate = &prepared;
+            let certificate = prepared.as_ref().unwrap_or(certificate);
             match proof {
                 ProofCertificate::Closure(closure) => row_of_check(
                     check_closure(certificate, closure, limits, cancel),
@@ -1459,7 +1499,7 @@ fn settle_protocol_check_product(
         output_owner,
         |proof, output_owner| {
             let prepared = prepare_protocol_certificate(certificate, clocks, cancel)?;
-            let certificate = &prepared;
+            let certificate = prepared.as_ref().unwrap_or(certificate);
             match proof {
                 ProofCertificate::Closure(closure) => row_of_check(
                     check_protocol_closure(certificate, closure, limits, cancel),

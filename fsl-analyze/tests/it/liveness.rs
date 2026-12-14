@@ -169,11 +169,20 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
     let settled = fsl_replay::settle_model_check_over_stutter_closure(
         fixture.decide(is_three).expect("the clause is decided"),
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a holding outcome has no counterexample to replay"),
     )
     .expect("the fixture native construction succeeds");
     assert!(

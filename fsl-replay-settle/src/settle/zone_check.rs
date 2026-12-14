@@ -380,10 +380,12 @@ fn provision<'a>(
     clocks: &[fsl_package_base::TemporalClockSelection],
     cancel: &Cancel,
 ) -> Result<ZoneCertificateRequest<'a>, fsl_package::ImportViewRefusal> {
-    if let fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
-        package,
-        ..
-    } = request.subject.package
+    if let (
+        Ok(None),
+        fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
+            package, ..
+        },
+    ) = (&request.package_provision, request.subject.package)
     {
         request.package_provision =
             fsl_package::provide_package(package, clocks, request.subject.limits.emit, cancel)
@@ -511,21 +513,25 @@ pub fn settle_zone_check<'a>(
             ..
         } => {
             let proof = checked_form(stored)?;
+            let certificate = provision(certificate, clocks.rows(), cancel)
+                .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)));
+            let certificate = match certificate {
+                Ok(certificate) => certificate,
+                Err(refusal) => return certified(Err(refusal), stored.non_zeno, output_owner),
+            };
             let item = match &certificate.item {
                 fsl_replay_certificate_check::certificate::zone_certificate::CertifiedItem::Clause { claim } =>
                     Some(fsl_replay_base::model_check::item::CheckItem::Clause { claim }),
                 _ => None,
             };
-            if let Some(item) = item {
+            if let Some(item) = item.filter(|_| {
+                !crate::model_check::settle::provision_refused(&certificate.package_provision)
+            }) {
                 fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
                     &certificate.subject, item, clocks.rows(), &clocks,
                 ).map_err(|error| ZoneSettleRefusal::ReplayMaterialization(Box::new(error)))?;
             }
-            let verdict = provision(certificate, clocks.rows(), cancel)
-                .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))
-                .and_then(|certificate| {
-                    check_zone_certificate(certificate, &obligation, &proof, limits, cancel)
-                });
+            let verdict = check_zone_certificate(certificate, &obligation, &proof, limits, cancel);
             certified(verdict, stored.non_zeno, output_owner)?
         }
         // FR-160 (FSpec FR-430): a symmetry-reduced proof, which no core
