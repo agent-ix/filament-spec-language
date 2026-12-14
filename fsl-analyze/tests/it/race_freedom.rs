@@ -1970,6 +1970,9 @@ fn protocol_run<'c>(
 ) -> ProtocolItem<'c> {
     let race = matches!(item, ModelCheckItem::RaceFreedom);
     ProtocolItem {
+        clocks: fsl_replay::SettlementClockSelection::Configured(
+            case.temporal_clock_selections().to_vec(),
+        ),
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -1996,13 +1999,7 @@ fn protocol_run<'c>(
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(move |payload, _owner| {
-            if race {
-                case.replay_race(selection, payload.clone())
-            } else {
-                case.replay(selection, payload.clone())
-            }
-        }),
+        replay: Ok(case.replay_data(race)),
     }
 }
 

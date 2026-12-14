@@ -490,7 +490,13 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         )
         .expect("the certificate request names the subject's package and clause"),
         engines: Default::default(),
-        replay: Box::new(|_, _, _| panic!("a budget-stopped run has no counterexample")),
+        clocks: fsl_replay::SettlementClockSelection::Configured(temporal_clock_selections.clone()),
+        replay: Err(fsl_replay::ReplayRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "test",
+                "stopped-replay-not-demanded",
+            ),
+        )),
     };
     let mut item = item;
     assert!(item.engines.set(Setting::AnalysisRetainedBytes, 16 * 1024));
@@ -1885,11 +1891,22 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
     );
     let record = settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                temporal_clock_selections.clone(),
+            ),
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

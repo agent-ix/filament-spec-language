@@ -245,22 +245,35 @@ impl World {
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
         let selections = crate::fill::tcb_01_event_position_selection(&self.package);
+        let node = &self.package.checked().temporal_clauses()[0];
+        let occurrence = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
+        let replay = crate::model_settle_support::source_trace_data(
+            &self.package,
+            crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE_P, &self.extra.body)
+                .as_bytes(),
+            node.identity().clone(),
+            occurrence,
+            &[],
+        );
         settle_protocol_check(
             outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::protocol_certificate_request(
-                self.subject(),
-                &selections,
-                item,
-                None,
-                None,
-                max_live_instances,
-                None,
-            )
-            .expect("the protocol item names its package"),
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &fsl_analyze::model_check::protocol_certificate_request(
+                    self.subject(),
+                    &selections,
+                    item,
+                    None,
+                    None,
+                    max_live_instances,
+                    None,
+                )
+                .expect("the protocol item names its package"),
+                clocks: fsl_replay::SettlementClockSelection::Configured(selections.clone()),
+                replay: Ok(replay),
+                cancel: &Cancel::new(),
+            },
             output_owner,
-            &Cancel::new(),
-            |payload, _owner| self.replay(payload.clone(), max_live_instances),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -302,60 +315,34 @@ impl World {
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
         let subject = self.subject();
-        let trace_roles = subject.roles.clone();
-        let trace_memory = subject.memory.clone();
+        let (node, occurrence) = protocol_anchor(&self.package, "R");
+        let unit = crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &self.extra.body);
+        let replay = crate::model_settle_support::source_trace_data(
+            &self.package,
+            unit.as_bytes(),
+            node,
+            occurrence,
+            &[],
+        );
         settle_protocol_check(
             outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::protocol_certificate_request(
-                subject,
-                &[],
-                ModelCheckItem::DeadlockFreedom,
-                None,
-                None,
-                None,
-                None,
-            )
-            .expect("the protocol item names its package"),
-            output_owner,
-            &Cancel::new(),
-            |payload, _owner| {
-                let (node, occurrence) = protocol_anchor(&self.package, "R");
-                let unit =
-                    crate::fill::unit_text_with(crate::fill::PROTOCOL_PROFILE, &self.extra.body)
-                        .into_bytes();
-                crate::model_intake_support::replay_protocol_trace(
-                    request(
-                        &self.package,
-                        &[],
-                        &document(),
-                        self.documents.snapshots.iter(),
-                        &unit,
-                    ),
-                    &ProtocolTraceSubject {
-                        model: ModelTraceSubject {
-                            timed: None,
-                            initial: self.initial.clone(),
-                            universes: universe(&self.extra.keys),
-                            expansion: ExpansionLimits {
-                                max_candidates: 1_000_000,
-                            },
-                            stutter_closure: false,
-                        },
-                        protocol: "R".to_owned(),
-                        over: instance("c"),
-                        roles: trace_roles.clone(),
-                        capacities: Vec::new(),
-                        memory: trace_memory.clone(),
-                        max_store_buffer: None,
-                        max_messages: None,
-                        max_live_instances: None,
-                    },
-                    &envelope_at(payload.clone(), node, occurrence),
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &fsl_analyze::model_check::protocol_certificate_request(
+                    subject,
+                    &[],
+                    ModelCheckItem::DeadlockFreedom,
                     None,
-                    ReplayLimits::default(),
+                    None,
+                    None,
+                    None,
                 )
+                .expect("the protocol item names its package"),
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                replay: Ok(replay),
+                cancel: &Cancel::new(),
             },
+            output_owner,
         )
         .expect("the fixture native construction succeeds")
     }
@@ -2068,6 +2055,9 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
         let temporal_clock_selections =
             crate::fill::tcb_01_event_position_selection(&world.package);
         let item = ProtocolItem {
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                temporal_clock_selections.clone(),
+            ),
             request: ProtocolCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
@@ -2094,7 +2084,12 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
             )
             .expect("the protocol item names its package"),
             engines: Default::default(),
-            replay: Box::new(|_, _owner| panic!("the run reports no counterexample")),
+            replay: Err(ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "stopped-replay-not-demanded",
+                ),
+            )),
         };
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,

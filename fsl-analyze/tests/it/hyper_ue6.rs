@@ -16,9 +16,8 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::{
-    ModelTraceObservation,
     ExistentialOutcome, HyperCounterexampleKind, HyperLocus, HyperOutcome, ModelCheckLimits,
-    ProductClosureRequest, StateGraphMethod, UndefinedLocus,
+    ModelTraceObservation, ProductClosureRequest, StateGraphMethod, UndefinedLocus,
 };
 use ix_trace_rs::trace;
 
@@ -251,16 +250,18 @@ fn hyper(
             output_bytes: 16_777_216,
         },
     );
-    let settled = fsl_replay::settle_hyper_check_with_source(
-        outcome,
-        &ModelCheckLimits::default(),
-        &[],
-        Some(&certificate),
-        &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _owner| world.replay(counterexample),
-    )
-    .expect("settled");
+    let cancel = Cancel::new();
+    let mut replay_request = world.replay_request(&cancel);
+    replay_request.subject = certificate.subject.clone();
+    replay_request.meter = certificate.meter;
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled =
+        fsl_replay::settle_hyper_check_with_source(outcome, &settlement_request, &mut output_owner)
+            .expect("settled");
     let label = format!("{:?}", settled.record().label);
     let outcome = settled.into_source().expect("source is retained");
     Ok((outcome, label))
@@ -534,16 +535,18 @@ fn settled(world: &World) -> (HyperOutcome, String) {
             output_bytes: 16_777_216,
         },
     );
-    let settled = fsl_replay::settle_hyper_check_with_source(
-        outcome,
-        &ModelCheckLimits::default(),
-        &[],
-        Some(&certificate),
-        &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _owner| world.replay(counterexample),
-    )
-    .expect("settled");
+    let cancel = Cancel::new();
+    let mut replay_request = world.replay_request(&cancel);
+    replay_request.subject = certificate.subject.clone();
+    replay_request.meter = certificate.meter;
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled =
+        fsl_replay::settle_hyper_check_with_source(outcome, &settlement_request, &mut output_owner)
+            .expect("settled");
     let label = format!("{:?}", settled.record().label);
     let outcome = settled.into_source().expect("source is retained");
     (outcome, label)
@@ -748,16 +751,16 @@ fn settled_two(world: &World) -> (HyperOutcome, String) {
             output_bytes: 16_777_216,
         },
     );
-    let settled = fsl_replay::settle_hyper_check_with_source(
-        outcome,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _owner| world.replay(counterexample),
-    )
-    .expect("settled");
+    let cancel = Cancel::new();
+    let replay_request = world.replay_request(&cancel);
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled =
+        fsl_replay::settle_hyper_check_with_source(outcome, &settlement_request, &mut output_owner)
+            .expect("settled");
     let label = format!("{:?}", settled.record().label);
     let outcome = settled.into_source().expect("source is retained");
     (outcome, label)
@@ -1508,7 +1511,11 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
         (&guard, 1, 1),
         "the producer's reading"
     );
-    match world.replay(&counterexample).expect("replays").into_observation() {
+    match world
+        .replay(&counterexample)
+        .expect("replays")
+        .into_observation()
+    {
         ModelTraceObservation::Reproduced {
             value: ModelTraceValue::HyperUndefined(read),
             trace_position,
@@ -1551,7 +1558,9 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
         wrong(undefined, &initial_key);
         assert!(
             !matches!(
-                world.replay(&altered).map(fsl_replay::ModelTraceSettlement::into_observation),
+                world
+                    .replay(&altered)
+                    .map(fsl_replay::ModelTraceSettlement::into_observation),
                 Ok(ModelTraceObservation::Reproduced { .. })
             ),
             "{:?}",
