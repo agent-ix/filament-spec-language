@@ -311,35 +311,29 @@ fn release_acquire_members(items: Value) -> Value {
 
 fn message_passing_body(flag_store: &str, flag_load: &str) -> String {
     use crate::litmus::{attempt, contracts, protocol};
-    use crate::weak_memory::{claim_never, litmus_run};
     use crate::weak_memory_support::{load_ordered, steps};
 
-    let run = litmus_run(
+    let writer = steps(
+        "Writes",
         &[
-            (
-                "writer",
-                steps(
-                    "Writes",
-                    &[
-                        attempt("Data", "w", "Cell::set", "relaxed", "IsX, StoreOne"),
-                        attempt("Flag", "w", "Cell::set", flag_store, "IsY, StoreOne"),
-                    ],
-                ),
-            ),
-            (
-                "reader",
-                steps(
-                    "Reads",
-                    &[
-                        load_ordered("Flag", "y", 1, flag_load),
-                        load_ordered("Data", "x", 2, "relaxed"),
-                    ],
-                ),
-            ),
+            attempt("Data", "w", "Cell::set", "relaxed", "IsX, StoreOne"),
+            attempt("Flag", "w", "Cell::set", flag_store, "IsY, StoreOne"),
         ],
-        "",
     );
-    contracts() + &protocol("SB", &run) + &claim_never("k.r1 = 1 and k.r2 = 0")
+    let reader = steps(
+        "Reads",
+        &[
+            load_ordered("Flag", "y", 1, flag_load),
+            load_ordered("Data", "x", 2, "relaxed"),
+        ],
+    );
+    let run = format!(
+        "sequence Main {{ parallel Both {{ branch writer {writer} branch reader {reader} }} \
+         join all [writer, reader]; }}"
+    );
+    let claim = "temporal NeverWeak using t0 over (k: M::Core) clock \"model-steps\" \
+                 on origin { always holds(not (k.r1 = 1 and k.r2 = 0)) }\n";
+    contracts() + &protocol("SB", &run) + claim
 }
 
 fn unsynchronised_writes_body() -> String {
