@@ -158,7 +158,9 @@ fn stop(error: PendingPackageForm) -> CheckedTraversalBudgetError {
 fn task_availability_borrows_long_prefix_hits_and_late_misses_at_original_boundaries() {
     fixture(|bare, _, unavailable| {
         let (hit, ordinal) = selected_claim(bare);
-        let fallback = &bare.supply().unwrap().identities.source_objects()[0].structural_node;
+        // Use the late admitted claim itself with an absent occurrence, so
+        // the declaration fallback still traverses the long-prefix key.
+        let fallback = hit;
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let (expected_identity, expected_fault) =
             lookup(unavailable, hit, ordinal, &mut original, &Cancel::new())

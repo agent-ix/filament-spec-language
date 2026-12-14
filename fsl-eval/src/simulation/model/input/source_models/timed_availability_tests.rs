@@ -18,9 +18,9 @@ fn fixture(
 ) {
     let (checked, packages) = super::super::tests::owner_fixture(
         "profile t = \"filament.temporal.complete/v1\";",
-        "dimension Time; unit ms : Time = rational(1,1);\n\
+        "dimension Time; unit ms : Time = rational(1,1); unit s : Time = rational(1000,1);\n\
          object O { n: Int[0,9]; operation step() modifies self.n; }\n\
-         time O dense unit ms;\ntime M dense unit ms;\n\
+         time O dense unit ms;\ntime M dense unit s;\n\
          taskset Tasks { task command periodic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }\n\
          release Tasks.command on O::step;\n\
          schedulable TaskClaim on Tasks under fixed_priority;\n",
@@ -120,7 +120,7 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
             fsl_package_read::TimedModelNodes::from_admitted(bare.package()).unwrap()
         );
         assert_eq!(owner.timed_models.len(), 1);
-        assert_eq!(owner.timed_models[0].model(), "M");
+        assert_eq!(owner.timed_models[0].model(), "example/config-version");
         assert_ne!(
             owner.unavailable_sources.timed_model_nodes()[0].model,
             owner.unavailable_sources.timed_model_nodes()[1].model
@@ -304,7 +304,12 @@ fn retained_timed_projection_preserves_original_work_storage_and_cancellation() 
                             NativeJoinChargeKind::Storage => paid.storage - 1,
                         }
                     );
-                    assert!(original.first_unpaid().is_some());
+                    assert_eq!(original.first_unpaid(), Some(denied));
+                    let prefix = match kind {
+                        NativeJoinChargeKind::Work => stopped.work,
+                        NativeJoinChargeKind::Storage => stopped.storage,
+                    };
+                    assert!(u128::from(prefix) + denied.amount > u128::from(bound));
                 }
             }
         }
