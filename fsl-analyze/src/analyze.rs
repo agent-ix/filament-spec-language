@@ -3709,6 +3709,10 @@ pub(crate) enum Refusal {
     /// the item settles the unavailable-graph disposition carrying that
     /// original refusal.
     UnavailableEmission(Box<fsl_package_base::EmitRefusal>),
+    /// A replay read the package past `replay.input_bytes`: the item settles the
+    /// same `stage_limit_exceeded` disposition as an emit limit, naming the
+    /// setting and the bytes reached.
+    ReplayInputBytes(fsl_replay::BoundExceeded),
 }
 
 impl Refusal {
@@ -6783,6 +6787,17 @@ fn settle(
                         document::unavailable_graph_terminal(
                             index,
                             &GraphUnavailable::EmitRefused(refusal),
+                        )
+                    }),
+                    None,
+                ),
+                Refusal::ReplayInputBytes(exceeded) => record(
+                    terminal_by(|| {
+                        TerminalRecord::disposition_unavailable_graph(
+                            index,
+                            fsl_foundation::Code::StageLimitExceeded,
+                            CatalogCode::new("stage_limit_exceeded", "input-bytes-exceeded"),
+                            serde_json::Map::from_iter([("reason".to_owned(), serde_json::json!(exceeded.to_string()))]),
                         )
                     }),
                     None,

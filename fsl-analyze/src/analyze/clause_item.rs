@@ -755,7 +755,8 @@ pub(crate) fn selected_model_subject_occurrence(
 }
 
 /// The emission refusal a replay met, if any.
-pub(super) type UnavailableEmission = std::cell::RefCell<Option<Box<fsl_package_base::EmitRefusal>>>;
+pub(super) type UnavailableEmission =
+    std::cell::RefCell<Option<Box<fsl_package_base::EmitRefusal>>>;
 
 /// The replay's fault for an emission the emitter refused. A refusal that
 /// is an emit limit (`stage_limit_exceeded`) or a missing temporal

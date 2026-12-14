@@ -497,11 +497,19 @@ fn single(
                     {
                         return Err(super::AnalyzeRefusal::ReplayMaterialization(original))
                     }
-                    Ok(false) | Err(_) => {
+                    Ok(false) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(original) => {
                         if let Some(refusal) = unavailable.take() {
-                            return Ok(EngineReport::Refused(Refusal::UnavailableEmission(refusal)));
+                            return Ok(EngineReport::Refused(Refusal::UnavailableEmission(
+                                refusal,
+                            )));
                         }
-                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
+                        return Ok(EngineReport::Refused(match *original {
+                            fsl_replay::ReplayRefusal::Request(
+                                fsl_replay::ReplayRequestRefusal::BoundExceeded(exceeded),
+                            ) => Refusal::ReplayInputBytes(exceeded),
+                            _ => Refusal::Failed(BROKEN),
+                        }));
                     }
                 }
             }

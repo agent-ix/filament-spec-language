@@ -444,6 +444,10 @@ fn analyze_emit_output_bytes_limit_is_incomplete_not_internal_failure() {
         (&counter_path, Setting::EmitUseLocationWorkUnits, 1),
         (&hyper_impossible, Setting::EmitUseLocationWorkUnits, 1),
         (&hyper_reaches_three, Setting::EmitUseLocationWorkUnits, 1),
+        (&hyper_impossible, Setting::ReplayInputBytes, 0),
+        (&hyper_impossible, Setting::ReplayInputBytes, 1),
+        (&hyper_reaches_three, Setting::ReplayInputBytes, 0),
+        (&hyper_reaches_three, Setting::ReplayInputBytes, 1),
     ];
     for (path, setting, bound) in rows {
         let outcome = analyze_with_limit(path, setting, bound);

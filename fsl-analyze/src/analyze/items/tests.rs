@@ -157,6 +157,7 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::FailedWithDetail(code, _)
         | Refusal::Failed(code) => Some(code.to_string()),
         Refusal::UnavailableEmission(refusal) => Some(refusal.code().to_string()),
+        Refusal::ReplayInputBytes(_) => Some("stage_limit_exceeded".to_owned()),
         Refusal::RequiresBound
         | Refusal::ProtocolRequiresBound(_)
         | Refusal::OperationContractRequiresBound { .. }
