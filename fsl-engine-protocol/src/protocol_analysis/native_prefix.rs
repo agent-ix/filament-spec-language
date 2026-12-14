@@ -27,6 +27,7 @@ struct ProducerPosition<M: MemoryModel> {
 enum ProducerProtocolStepMismatch {
     Transition,
     SendRecord,
+    RecoverySummary,
     PostState,
 }
 
@@ -73,6 +74,9 @@ fn matching_producer_protocol_successor<M: MemoryModel, E, W>(
         };
         if !same_record {
             continue;
+        }
+        if transition.finished_recovery_summary() != step.recovery_summary() {
+            return Ok(Err(ProducerProtocolStepMismatch::RecoverySummary));
         }
         named_record = true;
         let key = state_key(&next)?;
@@ -1120,6 +1124,9 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
                         }
                         ProducerProtocolStepMismatch::SendRecord => {
                             NativeProtocolPrefixMember::SendRecord
+                        }
+                        ProducerProtocolStepMismatch::RecoverySummary => {
+                            NativeProtocolPrefixMember::RecoverySummary
                         }
                         ProducerProtocolStepMismatch::PostState => {
                             NativeProtocolPrefixMember::PostState

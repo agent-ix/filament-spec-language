@@ -667,6 +667,15 @@ fn compensation_graphs_preserve_attempt_facts_and_all_instance_summaries() {
                 for (identity, value) in &entries {
                     if identity["type"] == "protocol-instance" {
                         if let Some(summary) = value["recovery_summary"].as_str() {
+                            for (step, _) in &state.steps {
+                                if step.kind() == StepKind::Finish {
+                                    assert_eq!(step.finished_recovery_summary(), Some(summary));
+                                    let transition =
+                                        fsl_replay::shared_wire::protocol_transition_wire(step)
+                                            .expect("a finish has a transition identity");
+                                    assert!(transition.get("recovery_summary").is_none());
+                                }
+                            }
                             summaries.insert(summary.to_owned());
                         }
                     }

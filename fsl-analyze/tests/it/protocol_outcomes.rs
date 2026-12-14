@@ -168,8 +168,10 @@ fn a_partially_recovered_saga_is_reported() {
         assert!(explored.reached.iter().any(|state| {
             state.steps.iter().any(|(step, _)| {
                 step.kind() == StepKind::Finish
-                    && json_of(&system.transition_key(step).unwrap()).get("recovery_summary")
-                        == Some(&Json::String("partially-recovered".to_owned()))
+                    && step.finished_recovery_summary() == Some("partially-recovered")
+                    && json_of(&system.transition_key(step).unwrap())
+                        .get("recovery_summary")
+                        .is_none()
             })
         }));
     });

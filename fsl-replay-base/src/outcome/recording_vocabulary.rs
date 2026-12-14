@@ -27,6 +27,21 @@ pub enum ConformanceRecoveryOutcome {
     Unrecovered,
 }
 
+impl ConformanceRecoveryOutcome {
+    /// Resolve the native lifecycle spelling shared by recordings and finish wrappers.
+    #[ix_trace_rs::string_edge]
+    pub fn from_summary(outcome: &str) -> Option<Self> {
+        match outcome {
+            "untriggered" => Some(Self::Untriggered),
+            "pending" => Some(Self::Pending),
+            "recovered" => Some(Self::Recovered),
+            "partially-recovered" => Some(Self::PartiallyRecovered),
+            "unrecovered" => Some(Self::Unrecovered),
+            _ => None,
+        }
+    }
+}
+
 /// One original workflow instance's final authoritative native summary.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, filament_canonical::FixedShape)]
 #[serde(deny_unknown_fields)]

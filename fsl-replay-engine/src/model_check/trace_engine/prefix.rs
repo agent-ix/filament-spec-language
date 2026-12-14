@@ -173,6 +173,9 @@ fn protocol_result(
     recorded: &ProtocolTransition,
     replayed: &ProtocolTransition,
 ) -> Option<ModelTraceRefusal> {
+    if recorded.finished_recovery_summary() != replayed.finished_recovery_summary() {
+        return Some(ModelTraceRefusal::RecoverySummary { step });
+    }
     match (recorded.send_record(), replayed.send_record()) {
         (Some(recorded), Some(replayed)) if recorded != replayed => {
             return Some(ModelTraceRefusal::SendRecord {

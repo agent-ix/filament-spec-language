@@ -1006,6 +1006,7 @@ impl RecordingRefusal {
             | P::Mismatch {
                 member:
                     fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixMember::SendRecord
+                    | fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixMember::RecoverySummary
                     | fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixMember::PostState,
                 ..
             } => (

@@ -86,6 +86,9 @@ fn raw_step(
         "transition": fsl_replay::shared_wire::protocol_transition_wire(&transition).expect("original transition writer"),
         "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
     });
+    if let Some(summary) = transition.finished_recovery_summary() {
+        raw["recovery_summary"] = serde_json::json!(summary);
+    }
     if let Some(send) = transition.send_record() {
         raw["send_record"] =
             fsl_replay::shared_wire::protocol_send_record_wire(send).expect("original send writer");
@@ -685,6 +688,9 @@ fn raw_path_to_business_effect(system: &ProtocolSystem<'_, Sc>) -> (Vec<Json>, u
                         "transition": fsl_replay::shared_wire::protocol_transition_wire(transition).expect("original transition wire"),
                         "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
                     });
+                    if let Some(summary) = transition.finished_recovery_summary() {
+                        raw["recovery_summary"] = serde_json::json!(summary);
+                    }
                     if let Some(send) = transition.send_record() {
                         raw["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(send).expect("original send wire");
                     }

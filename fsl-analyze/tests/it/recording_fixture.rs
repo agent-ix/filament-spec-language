@@ -407,6 +407,9 @@ pub(crate) fn native_prefix_step(
         "transition": fsl_replay::shared_wire::protocol_transition_wire(transition)?,
         "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
     });
+    if let Some(summary) = transition.finished_recovery_summary() {
+        step["recovery_summary"] = json!(summary);
+    }
     if let Some(send) = transition.send_record() {
         step["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(send)?;
     }

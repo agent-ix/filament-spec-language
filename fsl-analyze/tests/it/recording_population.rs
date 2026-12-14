@@ -253,6 +253,9 @@ fn raw_step(
             .expect("the original native transition writer"),
         "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
     });
+    if let Some(summary) = transition.finished_recovery_summary() {
+        raw["recovery_summary"] = json!(summary);
+    }
     if let Some(send) = transition.send_record() {
         raw["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(send)
             .expect("the original native send-record writer");

@@ -336,6 +336,7 @@ struct WireRun<'r> {
 enum ProtocolStepMismatch {
     Transition,
     SendRecord,
+    RecoverySummary,
     PostState,
 }
 
@@ -381,6 +382,9 @@ fn matching_protocol_successor<M: MemoryModel, E, W>(
         };
         if !same_record {
             continue;
+        }
+        if transition.finished_recovery_summary() != step.recovery_summary() {
+            return Ok(Err(ProtocolStepMismatch::RecoverySummary));
         }
         named_record = true;
         let key = state_key(&next)?;
@@ -456,6 +460,7 @@ impl WireRun<'_> {
                 Err(mismatch) => {
                     let member = match mismatch {
                         ProtocolStepMismatch::PostState => "post_state",
+                        ProtocolStepMismatch::RecoverySummary => "recovery_summary",
                         ProtocolStepMismatch::Transition | ProtocolStepMismatch::SendRecord => {
                             "transition"
                         }
@@ -1630,6 +1635,9 @@ pub fn with_native_protocol_prefix<M: MemoryModel + 'static, R>(
                     member: match member {
                         ProtocolStepMismatch::Transition => NativeProtocolPrefixMember::Transition,
                         ProtocolStepMismatch::SendRecord => NativeProtocolPrefixMember::SendRecord,
+                        ProtocolStepMismatch::RecoverySummary => {
+                            NativeProtocolPrefixMember::RecoverySummary
+                        }
                         ProtocolStepMismatch::PostState => NativeProtocolPrefixMember::PostState,
                     },
                 });
@@ -1847,12 +1855,16 @@ pub fn read_native_protocol_step_owned<M: MemoryModel>(
     scope
         .work(12usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
     let send_record = map.remove("send_record");
+    scope
+        .work(17usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
+    let recovery_summary = map.remove("recovery_summary");
     scope.poll()?;
     Ok(
         fsl_replay_base::outcome::counterexample::ProtocolStepMembers {
             pointer,
             transition,
             send_record,
+            recovery_summary,
             post_state,
         }
         .into(),

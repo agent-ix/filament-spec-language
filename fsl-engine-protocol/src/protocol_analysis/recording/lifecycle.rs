@@ -197,7 +197,7 @@ pub(super) struct PreparedLifecycle {
     pub initial_state: usize,
     pub steps: Vec<ProtocolWireStep>,
     initial_pointer: String,
-    send_record_pointers: Vec<String>,
+    step_fact_pointers: Vec<String>,
     post_state_pointers: Vec<String>,
     /// Full original indices; no prefix slicing rewrites this correspondence.
     pub by_observation: Vec<Option<usize>>,
@@ -216,6 +216,7 @@ impl PartialEq for PreparedLifecycle {
                 a.pointer() == b.pointer()
                     && a.transition() == b.transition()
                     && a.send_record() == b.send_record()
+                    && a.recovery_summary() == b.recovery_summary()
                     && a.post_state() == b.post_state()
             })
     }
@@ -1596,16 +1597,21 @@ fn prepare_with(
             RecordingRefusal::fault("recording-lifecycle-prefix", "admitted prefix array")
         })?;
     let initial_pointer = metadata_text("/lifecycle/initial_state", charge)?;
-    let mut send_record_pointers = Vec::new();
+    let mut step_fact_pointers = Vec::new();
     let mut post_state_pointers = Vec::new();
-    metadata_reserve(&mut send_record_pointers, prefix_len, charge)?;
+    metadata_reserve(&mut step_fact_pointers, prefix_len, charge)?;
     metadata_reserve(&mut post_state_pointers, prefix_len, charge)?;
     let mut steps = Vec::new();
     metadata_reserve(&mut steps, prefix_len, charge)?;
     for (index, value) in std::mem::take(prefix).into_iter().enumerate() {
         charge(ChargeKind::Work, 1)?;
         let pointer = metadata_index("/lifecycle/prefix", index, charge)?;
-        send_record_pointers.push(metadata_member(&pointer, "send_record", charge)?);
+        let member = if value.get("recovery_summary").is_some() {
+            "recovery_summary"
+        } else {
+            "send_record"
+        };
+        step_fact_pointers.push(metadata_member(&pointer, member, charge)?);
         post_state_pointers.push(metadata_member(&pointer, "post_state", charge)?);
         steps.push(step_reader(value, pointer)?);
     }
@@ -1678,7 +1684,7 @@ fn prepare_with(
         initial_state,
         steps,
         initial_pointer,
-        send_record_pointers,
+        step_fact_pointers,
         post_state_pointers,
         by_observation,
         binding_positions,
@@ -1873,18 +1879,6 @@ fn recovery_outcome(status: Status) -> Option<&'static str> {
         Status::Recovered => Some("successful"),
         Status::Unrecovered => Some("failed"),
         Status::TimedOut => Some("timed-out"),
-        _ => None,
-    }
-}
-
-fn summary(outcome: &str) -> Option<ConformanceRecoveryOutcome> {
-    use fsl_replay_base::outcome::recording_vocabulary::ConformanceRecoveryOutcome as R;
-    match outcome {
-        "untriggered" => Some(R::Untriggered),
-        "pending" => Some(R::Pending),
-        "recovered" => Some(R::Recovered),
-        "partially-recovered" => Some(R::PartiallyRecovered),
-        "unrecovered" => Some(R::Unrecovered),
         _ => None,
     }
 }
@@ -2656,7 +2650,7 @@ fn inspect_origin<'p, M: MemoryModel>(
         }
         outcome
     };
-    let Some(outcome) = summary(outcome) else {
+    let Some(outcome) = ConformanceRecoveryOutcome::from_summary(outcome) else {
         return Err(NativeProtocolPrefixRefusal::Fault("native summary label"));
     };
     let mut summaries = Vec::new();
@@ -3308,7 +3302,7 @@ fn inspect_on_each<M: MemoryModel>(
         let Some(outcome) = transition.finished_recovery_summary() else {
             return Ok(incomplete());
         };
-        let Some(outcome) = summary(outcome) else {
+        let Some(outcome) = ConformanceRecoveryOutcome::from_summary(outcome) else {
             return Err(NativeProtocolPrefixRefusal::Fault(
                 "native on-each recovery summary",
             ));
@@ -3617,7 +3611,9 @@ fn classify_prefix(
         }
         NativeProtocolPrefixRefusal::Mismatch { step, member } => {
             let pointers = match member {
-                NativeProtocolPrefixMember::SendRecord => Some(&mut prepared.send_record_pointers),
+                NativeProtocolPrefixMember::SendRecord | NativeProtocolPrefixMember::RecoverySummary => {
+                    Some(&mut prepared.step_fact_pointers)
+                }
                 NativeProtocolPrefixMember::PostState => Some(&mut prepared.post_state_pointers),
                 NativeProtocolPrefixMember::Transition => None,
             };
