@@ -49,7 +49,7 @@ pub fn project_settlement_scope(
     initial: &BTreeSet<(String, String)>,
     universes: &BTreeMap<DeclarationKey, Vec<String>>,
     packages: &BTreeSet<String>,
-    proof_bounds: &[ProofBound],
+    proof_bounds: &[&ProofBound],
     owner: &mut OutputAdmission,
 ) -> Result<Value, Error> {
     project_scope(
@@ -63,7 +63,7 @@ pub fn project_settlement_scope(
 
 enum BoundRows<'a> {
     Stored(&'a BTreeSet<super::BoundKey>),
-    Supplied(&'a [ProofBound]),
+    Supplied(&'a [&'a ProofBound]),
 }
 
 fn project_scope(
@@ -501,7 +501,7 @@ mod tests {
                     &identity.initial,
                     &identity.universes,
                     &identity.packages,
-                    &supplied,
+                    &supplied.iter().collect::<Vec<_>>(),
                     &mut output
                 )
                 .unwrap()

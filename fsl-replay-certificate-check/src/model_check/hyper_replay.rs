@@ -110,8 +110,43 @@ pub enum MatchWitnessCheck {
 pub(crate) type HyperAtoms<'a> = &'a dyn HyperLetters;
 
 pub(crate) mod matcher;
+mod smt_product;
 pub mod subject;
 pub use subject::HyperReplayRequest;
+
+/// Bind an SMT candidate to the independently reconstructed hyper selection.
+/// A mismatch is data for refusal, never a replay or settlement verdict.
+///
+/// # Errors
+/// Preserves native preflight, allocation, owner and cancellation refusals.
+pub fn check_smt_product_binding(
+    request: &HyperReplayRequest<'_, '_>,
+    candidate: &fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Option<fsl_replay_base::model_check::hyper_smt_outcome::ProductMember>, ReplayRefusal> {
+    use fsl_replay_base::model_check::hyper_smt_outcome::ProductMember;
+    subject::with_subjects(&request.subject, |clause, systems| {
+        smt_product::admit_instance(request, clause, systems)?;
+        if clause.occurrence() != Some(candidate.clause()) {
+            return Ok(Some(ProductMember::Clause));
+        }
+        if candidate.subjects().len() != request.subject.subjects.len() {
+            return Ok(Some(ProductMember::Subjects));
+        }
+        for (candidate, selected) in candidate.subjects().iter().zip(&request.subject.subjects) {
+            let supplied = candidate
+                .to_settlement_scope(owner)
+                .map_err(ReplayRefusal::ValueMaterialization)?;
+            if supplied != smt_product::checked_scope(selected, owner)? {
+                return Ok(Some(ProductMember::Subjects));
+            }
+        }
+        if candidate.instance() != request.instance {
+            return Ok(Some(ProductMember::Instance));
+        }
+        Ok(None)
+    })
+}
 
 /// What replaying a hyper counterexample reads beside the traces: the
 /// recompiled clause, each trace variable's admitted system, the instance the

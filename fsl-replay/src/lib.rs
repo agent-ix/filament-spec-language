@@ -1258,10 +1258,11 @@ pub use model_check::hyper_replay::{
 pub use model_check::hyper_settle::{
     settle_hyper_check, settle_hyper_check_with_source, settle_hyper_form, settle_hyper_smt,
     settle_model_relation_check, settle_package_hyper_check, HyperRecord, HyperSettleRefusal,
-    HyperSettlementRequest, LimitOrigin, ProductMember, SettledHyperCheck, UsedLimit,
+    HyperSettlementRequest, LimitOrigin, SettledHyperCheck, UsedLimit,
 };
 pub use model_check::hyper_smt_outcome::{
-    HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult, SmtMethod,
+    HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult, ProductMember,
+    SmtMethod,
 };
 pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
 pub use spine::compile::{CompileRequest, CompileUnit};

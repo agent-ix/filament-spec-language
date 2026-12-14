@@ -76,6 +76,8 @@ fn try_settle_under(
     let cancel = Cancel::new();
     let mut replay = world.replay_request(&cancel);
     replay.max_witness_set = limits.max_witness_set;
+    replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
+    replay.identity = limits.identity;
     let mut output_owner = fixture_output_admission();
     settle_hyper_check(
         outcome,
