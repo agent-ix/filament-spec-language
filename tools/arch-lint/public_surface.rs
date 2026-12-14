@@ -3482,22 +3482,6 @@ impl<'a> WorkspaceResolver<'a> {
     }
 
     #[implements("FR-060-AC-11")]
-    fn resolve_suffix(
-        &self,
-        owner: &ApiKey,
-        path: &[String],
-        namespace: UseNamespace,
-    ) -> ResolvedUse {
-        self.consume(
-            BTreeSet::from([owner.clone()]),
-            path,
-            namespace,
-            ResolutionMode::Public,
-            &mut BTreeSet::new(),
-        )
-    }
-
-    #[implements("FR-060-AC-11")]
     fn public_binding(&self, package: &str, path: &[String]) -> ResolvedUse {
         let Some((name, parent)) = path.split_last() else {
             return ResolvedUse::default();
@@ -3794,59 +3778,24 @@ fn mark_reference(
             mode,
         );
         used.extend(owner.used);
-        let mut paths = BTreeSet::new();
-        for target in owner.targets {
-            let prefix: Vec<_> = if target.path.is_empty() {
-                Vec::new()
-            } else {
-                target.path.split("::").map(str::to_owned).collect()
-            };
-            for ((package, path), _) in index {
-                let path: Vec<_> = path.split("::").map(str::to_owned).collect();
-                if package == &target.package
-                    && path.starts_with(&prefix)
-                    && path.len() > prefix.len()
-                {
-                    let suffix = &path[prefix.len()..];
-                    let visible = resolver.resolve_suffix(&target, suffix, usage.namespace);
-                    if !visible.targets.is_empty() {
-                        used.extend(visible.used);
-                        let mut public = reference.path.clone();
-                        public.extend(suffix.iter().cloned());
-                        paths.insert(public);
-                    }
-                }
+        let mut prefixes = BTreeSet::from([(reference.package.clone(), reference.path.join("::"))]);
+        prefixes.extend(
+            owner
+                .targets
+                .into_iter()
+                .map(|owner| (owner.package, owner.path)),
+        );
+        for ((package, path), keys) in index {
+            if prefixes.iter().any(|(owner, prefix)| {
+                package == owner
+                    && (prefix.is_empty()
+                        || path == prefix
+                        || path
+                            .strip_prefix(prefix)
+                            .is_some_and(|suffix| suffix.starts_with("::")))
+            }) {
+                used.extend(keys.iter().cloned());
             }
-        }
-        let prefix = reference.path.join("::");
-        for ((package, path), _) in index {
-            if package == &reference.package
-                && (prefix.is_empty()
-                    || path == &prefix
-                    || path
-                        .strip_prefix(&prefix)
-                        .is_some_and(|suffix| suffix.starts_with("::")))
-            {
-                paths.insert(path.split("::").map(str::to_owned).collect());
-            }
-        }
-        for path in paths {
-            let reference = Reference {
-                package: reference.package.clone(),
-                path,
-                glob: false,
-            };
-            mark_reference(
-                index,
-                items,
-                resolver,
-                &WorkspaceUse {
-                    reference,
-                    namespace: usage.namespace,
-                    inferred: usage.inferred,
-                },
-                used,
-            );
         }
         return;
     }
