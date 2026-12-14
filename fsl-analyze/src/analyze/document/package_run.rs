@@ -534,9 +534,15 @@ fn settle_package_run_inner(
     cancel: &Cancel,
     operation: fsl_replay::Operation,
 ) -> Result<SettledRun, PackageRunError> {
-    with_package_settlement(run, call, negotiate, cancel, operation, |admitted| {
-        admitted.execute().map(|(_, result)| result)
-    })?
+    with_package_settlement(
+        run,
+        call,
+        negotiate,
+        cancel,
+        operation,
+        None,
+        |admitted, _| admitted.execute().map(|(_, result)| result),
+    )?
 }
 
 /// Visit a package analyze operation after admission and negotiation, before execution.
@@ -560,7 +566,104 @@ pub fn with_admitted_package_analyze<R>(
         negotiate,
         cancel,
         fsl_replay::Operation::Analyze,
-        visit,
+        None,
+        |admitted, _| visit(admitted),
+    )
+}
+
+/// A protocol monitor stream's admitted package run (FR-644 "Protocol
+/// obligations"): the model input the run's own input owner built, under the
+/// run's subject, invocation authority and one cumulative native budget, and
+/// the run's one recording-mode `global-conformance` item, which settles over
+/// the stream's recording once the stream finishes.
+pub struct AdmittedProtocolMonitor<'v> {
+    input: Option<&'v fsl_eval::simulation::model::ModelCheckInput<'v>>,
+    recording: &'v std::cell::OnceCell<Vec<u8>>,
+    admitted: super::AdmittedAnalyze<'v, PackageRunError>,
+}
+
+impl<'v> AdmittedProtocolMonitor<'v> {
+    /// The run's model input; `None` when its item settled by name, so the
+    /// run built no input.
+    pub fn input(&self) -> Option<&'v fsl_eval::simulation::model::ModelCheckInput<'v>> {
+        self.input
+    }
+
+    /// Settle the run's item over the stream's `recording` bytes, exactly as
+    /// a `native-analyze/1` package request settles that item over a supplied
+    /// recording document.
+    ///
+    /// # Errors
+    /// The run's own settlement refusal.
+    #[implements("FR-644-AC-28", "FR-644-AC-30", "FR-895-AC-64")]
+    pub fn settle(self, recording: Vec<u8>) -> Result<SettledRun, PackageRunError> {
+        self.recording
+            .set(recording)
+            .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+        self.admitted.execute().map(|(_, settled)| settled)
+    }
+}
+
+/// The strict read-back of `package`'s own analysis emission under
+/// `selections`, the bytes a provider's package request carries: a protocol
+/// monitor stream's package run reads only these (FR-644 "Protocol
+/// obligations"). `None` when the emission or its read-back is refused.
+#[implements("FR-644-AC-35")]
+pub fn admitted_analysis_read<'p>(
+    package: &'p fsl_package::CheckedPackage,
+    selections: &[fsl_package_base::TemporalClockSelection],
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: &AnalyzeLimits,
+) -> Option<fsl_package::AdmittedPackageRead<'p>> {
+    let identity =
+        fsl_semantics::library::LibraryName::new(package.checked().package_name()).ok()?;
+    let fsl_package_base::AnalysisEmission::Complete(emission) =
+        crate::provider::emit_selected_for_analysis(package, selections, limits.subject.emit)
+    else {
+        return None;
+    };
+    fsl_package::read_evaluation_emission(
+        package,
+        &emission,
+        identity,
+        packages,
+        limits.read,
+        limits.subject.emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .ok()
+}
+
+/// Visit the package run a protocol monitor stream runs over (FR-644
+/// "Protocol obligations"). `run` selects exactly one recording-mode
+/// `global-conformance` item; the run is admitted and negotiated as an
+/// analyze run, and its item reads the recording the visitor settles it
+/// with rather than a supplied document.
+///
+/// # Errors
+/// Returns the original package, budget, subject or negotiation refusal.
+#[implements("FR-644-AC-28", "FR-644-AC-35")]
+pub fn with_admitted_package_protocol_monitor<R>(
+    run: PackageRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+    visit: impl FnOnce(AdmittedProtocolMonitor<'_>) -> R,
+) -> Result<R, PackageRunError> {
+    let recording = std::cell::OnceCell::new();
+    with_package_settlement(
+        run,
+        None,
+        negotiate,
+        cancel,
+        fsl_replay::Operation::Analyze,
+        Some(&recording),
+        |admitted, input| {
+            visit(AdmittedProtocolMonitor {
+                input,
+                recording: &recording,
+                admitted,
+            })
+        },
     )
 }
 
@@ -581,7 +684,8 @@ pub fn with_admitted_package_prove<R>(
         negotiate,
         cancel,
         fsl_replay::Operation::Prove,
-        visit,
+        None,
+        |admitted, _| visit(admitted),
     )
 }
 
@@ -599,7 +703,11 @@ fn with_package_settlement<R>(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
     operation: fsl_replay::Operation,
-    visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
+    streamed: Option<&std::cell::OnceCell<Vec<u8>>>,
+    visit: impl for<'v> FnOnce(
+        super::AdmittedAnalyze<'v, PackageRunError>,
+        Option<&'v fsl_eval::simulation::model::ModelCheckInput<'v>>,
+    ) -> R,
 ) -> Result<R, PackageRunError> {
     let PackageRun {
         package,
@@ -1373,6 +1481,7 @@ fn with_package_settlement<R>(
                 declared_mismatches: &declared_mismatches,
                 invocation: invocation.as_ref(),
                 source_observation: source_observation.as_ref(),
+                streamed,
             };
             for item in &negotiated {
                 let route = routes.remove(&item.item.request_index);
@@ -1543,23 +1652,26 @@ fn with_package_settlement<R>(
             Some(cancel),
         )?)
     });
-    Ok(visit(super::AdmittedAnalyze::new(
-        super::AnalyzeSelection {
-            registry: &registry,
-            emission: None,
-            selected,
-            requests,
-            claim_names,
-            routes: admitted_routes,
-            required,
-            reference_budget: Some((reference_budget, reference_identity)),
-            cancel: Some(cancel.clone()),
-            source_owner: None,
-            admitted_owner: Some(package),
-            certification,
-        },
-        execute,
-    )))
+    Ok(visit(
+        super::AdmittedAnalyze::new(
+            super::AnalyzeSelection {
+                registry: &registry,
+                emission: None,
+                selected,
+                requests,
+                claim_names,
+                routes: admitted_routes,
+                required,
+                reference_budget: Some((reference_budget, reference_identity)),
+                cancel: Some(cancel.clone()),
+                source_owner: None,
+                admitted_owner: Some(package),
+                certification,
+            },
+            execute,
+        ),
+        model_input.as_ref(),
+    ))
 }
 
 /// The model package owning a temporal clause: its `over` object type's
@@ -4425,6 +4537,9 @@ struct WorkInputs<'w, 'a> {
     declared_mismatches: &'w BTreeMap<RequestIndex, Option<fsl_replay::planner::InterfaceMismatch>>,
     invocation: Option<&'w filament_semantic_value::value_path::InvocationDocumentRef>,
     source_observation: Option<&'w fsl_semantics::model::observation::DocumentRef>,
+    /// The recording a protocol monitor stream settles its one recording item
+    /// over, in place of a supplied document (FR-644 "Protocol obligations").
+    streamed: Option<&'w std::cell::OnceCell<Vec<u8>>>,
 }
 
 impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
@@ -4582,11 +4697,13 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             },
                             _ => None,
                         };
-                        let recording = self
-                            .binding
-                            .snapshots
-                            .get(recording_identity)
-                            .map(Vec::as_slice);
+                        // A protocol monitor stream's item reads the stream's
+                        // own recording; a request's item, its supplied document.
+                        let recording = match self.streamed {
+                            Some(streamed) => streamed.get(),
+                            None => self.binding.snapshots.get(recording_identity),
+                        }
+                        .map(Vec::as_slice);
                         crate::protocol_analysis::conformance::package_global_recording_item(
                             item.request_index,
                             crate::protocol_analysis::conformance::PackageRecordingRequest {

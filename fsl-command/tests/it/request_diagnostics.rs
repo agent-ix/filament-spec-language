@@ -1272,3 +1272,38 @@ fn later_checks_give_way_to_the_no_run_member_refusal() {
         );
     }
 }
+
+/// FR-644-AC-26 (SR-002 FND-004): `trace` stays required unless `protocol` is
+/// selected, on both entries, and a protocol request requires neither
+/// `clauses` nor `trace`; the refusal is the request shape's, before any file.
+#[test]
+#[trace("FR-644-AC-26", "TC-3170", "FR-1047-AC-3")]
+fn a_monitor_request_requires_a_trace_unless_it_selects_a_protocol() {
+    let clauses = json!({"format": "native-monitor/1", "request": {"clauses": [{"name": "C"}]}});
+    assert_refusal(
+        Entry::Monitor,
+        &clauses,
+        "invalid request: missing required members /request/models, /request/program, /request/trace",
+        &json!({"missing": ["/request/models", "/request/program", "/request/trace"]}),
+    );
+    assert_refusal(
+        Entry::Run,
+        &clauses,
+        "invalid request: missing required members /request/models, /request/program, /request/trace, /request/records",
+        &json!({"missing": ["/request/models", "/request/program", "/request/trace", "/request/records"]}),
+    );
+    let protocol =
+        json!({"format": "native-monitor/1", "request": {"protocol": {"name": "Flow"}}});
+    assert_refusal(
+        Entry::Monitor,
+        &protocol,
+        "invalid request: missing required members /request/models, /request/program, /request/protocol/recording",
+        &json!({"missing": ["/request/models", "/request/program", "/request/protocol/recording"]}),
+    );
+    assert_refusal(
+        Entry::Run,
+        &protocol,
+        "invalid request: missing required members /request/models, /request/program, /request/protocol/recording, /request/records",
+        &json!({"missing": ["/request/models", "/request/program", "/request/protocol/recording", "/request/records"]}),
+    );
+}
