@@ -23,7 +23,9 @@ use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
 use super::ag1::{self, ComponentDischarge, RunRecord};
-use super::declaration::{DerivedSlot, EnvSupplies, PlannerDeclaration, SlotBacking, SlotRole};
+use super::declaration::{
+    strength_implies, DerivedSlot, EnvSupplies, PlannerDeclaration, SlotBacking, SlotRole,
+};
 use super::key::{
     extent_class_spelling, ClaimKind, ExtentClass, FairnessKey, KeyWireError, TemporalItemKind,
 };
@@ -239,12 +241,12 @@ impl Parts {
         })
     }
 
-    /// FSpec FR-380 "Fairness implication" with FSpec FR-176 "Fairness"'s
-    /// restriction: the same operation, then the kind and granularity rule.
-    #[implements("FSpec-FR-176-AC-12")]
+    /// FSpec FR-380 "Fairness implication": the same operation, then the
+    /// kind and granularity rule.
+    #[implements("FSpec-FR-362-AC-9")]
     fn implies(&self, needed: &Self) -> bool {
         self.operation == needed.operation
-            && ag1::implies(
+            && strength_implies(
                 (self.kind, self.granularity),
                 (needed.kind, needed.granularity),
             )
@@ -1514,5 +1516,33 @@ impl FixedPointResultRecord {
             result["counterexamples"] = counterexamples.clone();
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod fairness_strength_tests {
+    use super::Parts;
+    use crate::planner::tests::constraint;
+    use crate::planner::FairnessKey;
+    use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-362-AC-9")]
+    fn composition_supplies_require_strong_each_to_discharge_whole() {
+        use FairnessGranularity::{Each, Whole};
+        use FairnessKind::{Strong, Weak};
+        let parts = |kind, granularity| {
+            Parts::of(&FairnessKey::of(&constraint(kind, granularity)).expect("fairness key"))
+                .expect("fairness parts")
+        };
+        let weak_whole = parts(Weak, Whole);
+        assert!(!parts(Weak, Each).implies(&weak_whole));
+        assert!(parts(Strong, Each).implies(&weak_whole));
+        assert!(parts(Strong, Each).implies(&parts(Strong, Whole)));
+        assert!(parts(Weak, Whole).implies(&weak_whole));
+        let mut foreign = weak_whole;
+        foreign.operation = serde_json::json!({"operation": "other"});
+        assert!(!parts(Strong, Each).implies(&foreign));
     }
 }

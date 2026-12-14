@@ -261,6 +261,7 @@ fn an_environment_record_makes_the_result_conditional_on_it() {
 #[trace("FSpec-TC-2123", "FSpec-FR-176-AC-12")]
 #[test]
 fn weak_each_never_implies_weak_whole_under_ag1() {
+    use super::super::declaration::strength_implies as implies;
     use FairnessGranularity::{Each, Whole};
     use FairnessKind::{Strong, Weak};
     assert!(!implies((Weak, Each), (Weak, Whole)));

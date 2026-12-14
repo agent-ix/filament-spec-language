@@ -23,7 +23,7 @@ use fsl_semantics::check::{CheckedComposition, ClauseConstraint, ClauseRef, Slot
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
-use super::ag1;
+use super::declaration::strength_implies;
 use super::key::KeyWireError;
 
 /// Why a declared interface does not meet a premise (FSpec FR-492 "Interface
@@ -423,7 +423,7 @@ fn first_mismatch<'a, P: Provision>(
                     continue;
                 }
                 provision.work(1, Some(need.premise))?;
-                if ag1::implies(
+                if strength_implies(
                     (candidate.kind, candidate.granularity),
                     (needed.constraint.kind(), needed.constraint.granularity()),
                 ) {
@@ -448,6 +448,7 @@ mod mismatch_budget_tests {
     use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
     use super::super::tests::{constraint, node_in};
     use super::*;
+    use ix_trace_rs::trace;
 
     fn ledger(work: u64, storage: u64) -> NativeJoinBudget {
         let mut budget = NativeJoinBudget::new(work, storage);
@@ -640,7 +641,8 @@ mod mismatch_budget_tests {
 
     /// Trace: FR-1044-AC-14, FSpec-FR-176-AC-12, FSpec-FR-492-AC-27
     #[test]
-    fn mismatch_strength_matrix_matches_the_ag1_fairness_law() {
+    #[trace("FSpec-FR-362-AC-9")]
+    fn mismatch_strength_matrix_matches_the_existing_fairness_law() {
         let peer = peer("Sends");
         let context = node_in("producer", "Counter");
         let operation = Identifier::new("inc").unwrap();
@@ -656,8 +658,7 @@ mod mismatch_budget_tests {
             (FairnessKind::Strong, FairnessGranularity::Each),
         ];
         // Rows are supplies, columns needs. This frozen oracle is not computed
-        // by the decision core: FSpec FR-176 "Fairness" keeps FR-380's law
-        // except that a `weak` `each` supply never meets a `weak` `whole` need.
+        // by strength_implies or by the new decision core.
         let implies = [
             [true, false, false, false],
             [false, true, false, false],

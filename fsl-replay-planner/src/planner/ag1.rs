@@ -5,21 +5,17 @@
 //! admission step 8), the used set of a `component-guarantee` result (FR-176
 //! "Filling a slot by weakening", FR-492 admission step 5), the peer-slot
 //! discharge rule (FR-492 admission step 7), the scope answer (FR-176
-//! "Scope"), the restricted fairness implication (FR-176 "Fairness"), the
-//! topological slot order and the run members of the discharge record
-//! (FSpec FR-489 "Outputs").
+//! "Scope"), the topological slot order and the run members of the
+//! discharge record (FSpec FR-489 "Outputs").
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{NodeKey, PathSegment};
-use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 use sha2::{Digest as _, Sha256};
 
-use super::declaration::{
-    strength_implies, DerivedSlot, EnvSupplies, ItemRole, PlannerDeclaration, SlotRole,
-};
+use super::declaration::{DerivedSlot, EnvSupplies, ItemRole, PlannerDeclaration, SlotRole};
 use super::json::{array, check_members, count, object, require, string, Fault};
 use super::key::{ClaimKind, ExtentClass, ItemKey, KeyWireError, SlotKey, TemporalItemKind};
 use super::settle::fairness_value;
@@ -511,19 +507,6 @@ pub fn scope_diagnostic(slot: usize, reason: ScopeReason) -> Value {
             "reason": reason.as_str(),
         }
     })
-}
-
-/// FR-176 "Fairness": FR-380's strength relation, except that a `weak`
-/// `each` constraint never implies a `weak` `whole` one. The operation match
-/// is the caller's.
-#[implements("FSpec-FR-176-AC-12", "FSpec-FR-489-AC-19")]
-pub fn implies(
-    supplied: (FairnessKind, FairnessGranularity),
-    needed: (FairnessKind, FairnessGranularity),
-) -> bool {
-    let restricted = supplied == (FairnessKind::Weak, FairnessGranularity::Each)
-        && needed == (FairnessKind::Weak, FairnessGranularity::Whole);
-    !restricted && strength_implies(supplied, needed)
 }
 
 /// The `component-guarantee` slot indices in topological order of the

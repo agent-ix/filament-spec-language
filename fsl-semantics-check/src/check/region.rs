@@ -21,6 +21,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use fsl_semantics_model::model::domain_package::ParsedOperationClause;
 use fsl_forms::{DeclarationSpans, ExpressionSpans};
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion, SourceRegionRef};
 use fsl_foundation::source_map::SourceMap;
@@ -215,11 +216,55 @@ fn region_ref<'a>(
     SourceRegionRef::new(source, start, end)
 }
 
+#[implements("FR-105-AC-21")]
+fn clause_text_span(text: &str, span: Span) -> Option<Span> {
+    let start = span.start.checked_sub(fsl_forms::CLAUSE_TEXT_OFFSET)?;
+    let end = span.end.checked_sub(fsl_forms::CLAUSE_TEXT_OFFSET)?;
+    (start <= end && end <= text.len()).then_some(Span { start, end })
+}
+
+#[implements("FR-105-AC-21")]
+fn imported_region<'a>(
+    clauses: impl Iterator<Item = &'a ParsedOperationClause>,
+    location: &Location,
+    span_at: impl Fn(&ExpressionSpans, &Location) -> Option<Span>,
+) -> Option<SourceRegion> {
+    let Origin::ModelOperationClause {
+        operation,
+        kind,
+        position,
+    } = &location.origin
+    else {
+        return None;
+    };
+    let clause = clauses.into_iter().find(|clause| {
+        clause.operation.node == *operation && clause.kind == *kind && clause.position == *position
+    })?;
+    let span = clause_text_span(
+        ParsedOperationClause::source_text(clause),
+        span_at(ParsedOperationClause::source_spans(clause)?, location)?,
+    )?;
+    let source_declaration = ParsedOperationClause::source_declaration(clause);
+    let Ok(source) = RawSourceRef::new(&source_declaration.package, &source_declaration.node) else {
+        return None;
+    };
+    region(&source, None, span)
+}
+
 impl PackageDeclarations {
-    /// FR-096: the region of this unit that `location` names, or `None`
-    /// for a position in a tree not read from it.
-    #[implements("FR-096-AC-1")]
+    /// The authored region `location` names, in this unit or the selected
+    /// model's original clause text, or `None` without genuine parser spans.
+    #[implements("FR-096-AC-1", "FR-105-AC-21")]
     pub fn region(&self, location: &Location) -> Option<SourceRegion> {
+        if matches!(location.origin, Origin::ModelOperationClause { .. }) {
+            return imported_region(
+                self.operation_clauses
+                    .iter()
+                    .map(|declaration| &declaration.clause),
+                location,
+                |spans, location| at(None, spans, location),
+            );
+        }
         resolve(
             |spans, location| at(None, spans, location),
             Document {
@@ -282,6 +327,7 @@ pub struct DeclarationRegions {
     spans: Vec<Option<DeclarationSpans>>,
     /// Each state clause's form spans, by its index in source order.
     clause_spans: Vec<DeclarationSpans>,
+    operation_clauses: Vec<ParsedOperationClause>,
     /// Each `terminal` declaration's predicate spans, by its index in source
     /// order; `None` for `terminal any`.
     terminal_spans: Vec<Option<ExpressionSpans>>,
@@ -305,6 +351,15 @@ impl DeclarationRegions {
         region(&self.source, self.embedding.as_deref(), span)
     }
 
+    #[implements("FR-105-AC-21")]
+    fn location_span(&self, location: &Location, span: Span) -> Option<SourceRegion> {
+        if matches!(location.origin, Origin::ModelOperationClause { .. }) {
+            imported_region(self.operation_clauses.iter(), location, |_, _| Some(span))
+        } else {
+            self.at_span(span)
+        }
+    }
+
     /// FR-096: the region `location` names, by the same rule as
     /// [`PackageDeclarations::region`] over the declarations taken.
     #[implements("FR-096-AC-1")]
@@ -323,12 +378,15 @@ impl DeclarationRegions {
         self.region_with(location, |spans, location| at(binder, spans, location))
     }
 
-    #[implements("FR-096-AC-1", "FR-495-AC-6", "FR-495-AC-9")]
+    #[implements("FR-096-AC-1", "FR-495-AC-6", "FR-495-AC-9", "FR-105-AC-21")]
     fn region_with(
         &self,
         location: &Location,
         span_at: impl Fn(&ExpressionSpans, &Location) -> Option<Span>,
     ) -> Option<SourceRegion> {
+        if matches!(location.origin, Origin::ModelOperationClause { .. }) {
+            return imported_region(self.operation_clauses.iter(), location, span_at);
+        }
         resolve(
             span_at,
             Document {
@@ -363,6 +421,7 @@ impl DeclarationRegions {
     /// The regions of the declarations a check refusal relates, in source
     /// order (FSpec FR-272's `related`): both workloads of a repeated
     /// workload name (FR-185); none for every other refusal.
+    #[implements("FR-105-AC-21")]
     pub fn related_regions(&self, refusal: &SemanticCheckRefusal) -> Vec<SourceRegion> {
         let related = match refusal.cause.as_ref() {
             CheckCause::Probabilistic(cause) => cause.related().to_vec(),
@@ -371,7 +430,7 @@ impl DeclarationRegions {
         };
         related
             .iter()
-            .filter_map(|span| region(&self.source, self.embedding.as_deref(), *span))
+            .filter_map(|span| self.location_span(&refusal.location, *span))
             .collect()
     }
 
@@ -385,7 +444,9 @@ impl DeclarationRegions {
     /// refusal is located at the token its cause names (FR-753-AC-2); other
     /// refusals use the expression their `location` names.
     #[implements("FR-495-AC-6", "FR-495-AC-9", "FR-497-AC-2", "FR-753-AC-2")]
+    #[implements("FR-105-AC-21")]
     pub fn refusal_region(&self, refusal: &SemanticCheckRefusal) -> Option<SourceRegion> {
+        let at_span = |span| self.location_span(&refusal.location, span);
         match refusal.cause.as_ref() {
             CheckCause::OperandTypeMismatch {
                 operator: fsl_forms::BinaryOperator::Divide,
@@ -404,52 +465,37 @@ impl DeclarationRegions {
             }
             CheckCause::LayerEquality {
                 span: Some(span), ..
-            } => region(&self.source, self.embedding.as_deref(), *span),
-            CheckCause::ReferenceLiteralTypeMismatch { name, .. } => {
-                region(&self.source, self.embedding.as_deref(), name.span)
-            }
-            CheckCause::ReservedSlotName(cause) if cause.span.is_some() => {
-                region(&self.source, self.embedding.as_deref(), cause.span?)
-            }
+            } => at_span(*span),
+            CheckCause::ReferenceLiteralTypeMismatch { name, .. } => at_span(name.span),
+            CheckCause::ReservedSlotName(cause) if cause.span.is_some() => at_span(cause.span?),
             CheckCause::ReservedSlotName(cause) if cause.binder.is_some() => {
                 let (node, ordinal) = cause.binder.as_ref()?;
                 self.binder_region(node, *ordinal)
                     .or_else(|| self.region(&refusal.location))
             }
-            CheckCause::EmptyReferenceLiteralKey { span } => {
-                region(&self.source, self.embedding.as_deref(), *span)
+            CheckCause::EmptyReferenceLiteralKey { span } => at_span(*span),
+            CheckCause::ResourceExhausted(_)
+                if matches!(refusal.location.origin, Origin::ModelOperationClause { .. }) =>
+            {
+                self.region(&refusal.location)
             }
             CheckCause::ResourceExhausted(limit) if limit.region.is_some() => limit.region.clone(),
-            CheckCause::ProtocolAnchor(cause) => {
-                region(&self.source, self.embedding.as_deref(), cause.span())
-            }
-            CheckCause::Temporal(cause) => {
-                region(&self.source, self.embedding.as_deref(), cause.span())
-            }
-            CheckCause::Hyper(cause) if cause.span().is_some() => {
-                region(&self.source, self.embedding.as_deref(), cause.span()?)
-            }
-            CheckCause::StateGraph(cause) => {
-                region(&self.source, self.embedding.as_deref(), cause.span()?)
-            }
-            CheckCause::Hybrid(cause) => {
-                region(&self.source, self.embedding.as_deref(), cause.span())
-            }
-            CheckCause::ProtocolObligation(cause) => {
-                region(&self.source, self.embedding.as_deref(), cause.span())
-            }
+            CheckCause::ProtocolAnchor(cause) => at_span(cause.span()),
+            CheckCause::Temporal(cause) => at_span(cause.span()),
+            CheckCause::Hyper(cause) if cause.span().is_some() => at_span(cause.span()?),
+            CheckCause::StateGraph(cause) => at_span(cause.span()?),
+            CheckCause::Hybrid(cause) => at_span(cause.span()),
+            CheckCause::ProtocolObligation(cause) => at_span(cause.span()),
             CheckCause::Probabilistic(cause) => match cause.span() {
-                Some(span) => region(&self.source, self.embedding.as_deref(), span),
+                Some(span) => at_span(span),
                 None => self.region(&refusal.location),
             },
             CheckCause::TerminalWithoutObjectType { span, .. }
             | CheckCause::TimedNotChecked { span, .. }
             | CheckCause::SynthesisUnboundedDomain { span, .. }
-            | CheckCause::PlanUnsupported { span, .. } => {
-                region(&self.source, self.embedding.as_deref(), *span)
-            }
+            | CheckCause::PlanUnsupported { span, .. } => at_span(*span),
             CheckCause::PlanUnknownField { span, .. } => span
-                .and_then(|span| region(&self.source, self.embedding.as_deref(), span))
+                .and_then(at_span)
                 .or_else(|| self.region(&refusal.location)),
             CheckCause::PlanUnboundedParameter { .. } => None,
             // A name no declaration answers is located where its location
@@ -466,27 +512,26 @@ impl DeclarationRegions {
             | CheckCause::VerificationPlanInapplicableMethod { span, .. } => {
                 self.site_span_region(&refusal.location, *span)
             }
-            CheckCause::RefinementNotEmitted { span, .. } => {
-                region(&self.source, self.embedding.as_deref(), *span)
-            }
-            CheckCause::Extension(cause) => {
-                region(&self.source, self.embedding.as_deref(), cause.span())
-            }
+            CheckCause::RefinementNotEmitted { span, .. } => at_span(*span),
+            CheckCause::Extension(cause) => at_span(cause.span()),
             CheckCause::Abstraction(cause) => match &**cause {
                 super::abstraction::AbstractionRefusal::UnresolvedName { span, .. } => {
-                    region(&self.source, self.embedding.as_deref(), *span)
+                    at_span(*span)
                 }
                 super::abstraction::AbstractionRefusal::InvalidRustSpelling {
                     span: Some(span),
                     ..
-                } => region(&self.source, self.embedding.as_deref(), *span),
+                } => at_span(*span),
                 super::abstraction::AbstractionRefusal::Guarantee(guarantee) => {
                     match guarantee.span() {
-                        Some(span) => region(&self.source, self.embedding.as_deref(), span),
+                        Some(span) => at_span(span),
                         None => self.region(&refusal.location),
                     }
                 }
                 super::abstraction::AbstractionRefusal::Induction(induction) => {
+                    if matches!(refusal.location.origin, Origin::ModelOperationClause { .. }) {
+                        return at_span(induction.span());
+                    }
                     let source = match &refusal.location.origin {
                         Origin::TypeDeclaration { name } => {
                             self.source_owners.get(name).unwrap_or(&self.source)
@@ -497,7 +542,7 @@ impl DeclarationRegions {
                 }
                 super::abstraction::AbstractionRefusal::Composition(composition) => {
                     match composition.span() {
-                        Some(span) => region(&self.source, self.embedding.as_deref(), span),
+                        Some(span) => at_span(span),
                         None => self.region(&refusal.location),
                     }
                 }
@@ -513,26 +558,20 @@ impl DeclarationRegions {
             {
                 None
             }
-            CheckCause::Refinement(cause) => {
-                region(&self.source, self.embedding.as_deref(), cause.span)
-            }
+            CheckCause::Refinement(cause) => at_span(cause.span),
             CheckCause::Terminal(cause) => {
                 let spans = self.terminal_spans.get(cause.declaration)?.as_ref()?;
                 let span = spans.span_at(&refusal.location)?;
-                region(&self.source, self.embedding.as_deref(), span)
+                at_span(span)
             }
             CheckCause::MissingSegment {
                 offset,
                 span: Some(span),
                 ..
-            } => region(
-                &self.source,
-                self.embedding.as_deref(),
-                Span {
-                    start: span.start.checked_add(*offset)?,
-                    end: span.end,
-                },
-            ),
+            } => at_span(Span {
+                start: span.start.checked_add(*offset)?,
+                end: span.end,
+            }),
             CheckCause::MissingSegment {
                 offset, span: None, ..
             } => {
@@ -573,6 +612,7 @@ impl DeclarationRegions {
 impl PackageDeclarations {
     /// The spans [`Self::region`] reads, and nothing else of the
     /// declarations.
+    #[implements("FR-105-AC-21")]
     pub fn regions(&self) -> DeclarationRegions {
         DeclarationRegions {
             source: self.source.clone(),
@@ -588,6 +628,11 @@ impl PackageDeclarations {
                 .state_clauses
                 .iter()
                 .map(|clause| clause.spans.clone())
+                .collect(),
+            operation_clauses: self
+                .operation_clauses
+                .iter()
+                .map(|declaration| declaration.clause.clone())
                 .collect(),
             terminal_spans: self
                 .terminals
@@ -802,26 +847,49 @@ impl SourceCheckedGraph {
         self.region_ref_with(self.checked.occurrences().resolve(node, origin)?, span_at)
     }
 
-    /// FR-096: the region of the checked unit that `location` names, by the
-    /// same rule as [`PackageDeclarations::region`], so a consumer holding
+    /// The authored region that `location` names, by the same rule as
+    /// [`PackageDeclarations::region`], so a consumer holding
     /// only the checked package resolves an `Evaluation.location`.
-    #[implements("FR-096-AC-1")]
+    #[implements("FR-096-AC-1", "FR-105-AC-21")]
     pub fn region(&self, location: &Location) -> Option<SourceRegion> {
         self.region_ref(location)
             .map(SourceRegionRef::to_owned_region)
     }
 
-    #[implements("FR-096-AC-1")]
+    #[implements("FR-096-AC-1", "FR-105-AC-21")]
     pub(super) fn region_ref(&self, location: &Location) -> Option<SourceRegionRef<'_>> {
         self.region_ref_with(location, |spans, location| at(None, spans, location))
     }
 
-    #[implements("FR-107-AC-23", "FR-096-AC-1")]
+    #[implements("FR-107-AC-23", "FR-096-AC-1", "FR-105-AC-21")]
     fn region_ref_with(
         &self,
         location: &Location,
-        span_at: impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
+        mut span_at: impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
     ) -> Option<SourceRegionRef<'_>> {
+        if let Origin::ModelOperationClause {
+            operation,
+            kind,
+            position,
+        } = &location.origin
+        {
+            let facts = self.operation_clause_facts.iter().find_map(
+                |((key, requires, ordinal), facts)| {
+                    (key.node == *operation
+                        && *requires
+                            == (*kind
+                                == filament_semantic_value::location::OperationClauseKind::Requires)
+                        && *ordinal == *position)
+                        .then_some(facts)
+                },
+            )?;
+            let span = span_at(facts.spans.as_ref()?, location)?;
+            let span = clause_text_span(&facts.text, span)?;
+            let (Ok(start), Ok(end)) = (u64::try_from(span.start), u64::try_from(span.end)) else {
+                return None;
+            };
+            return SourceRegionRef::new(facts.source.as_ref()?, start, end);
+        }
         resolve(
             span_at,
             Document {

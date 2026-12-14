@@ -2380,7 +2380,7 @@ fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
 }
 
 /// The published checked-package-v2 schema admits raw writer output.
-fn assert_published_checked_package_schema(bytes: &[u8]) {
+pub(super) fn assert_published_checked_package_schema(bytes: &[u8]) {
     let package_schema: serde_json::Value = serde_json::from_slice(
         filament_specification::published_file("proposals/checked-package-v2/schema.json")
             .expect("the published checked-package-v2 schema exists"),

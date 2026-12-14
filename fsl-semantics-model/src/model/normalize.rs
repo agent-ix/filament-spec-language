@@ -1902,6 +1902,7 @@ fn owned_member(owner: &DeclarationKey, member: MemberPath) -> OwnedMemberPath {
 /// node's FCD origin when the package kept one (FR-154: every declaration
 /// refusal keeps the node identity and its origin). A package built without
 /// the reader has no origin, so artifact and span are then `None`.
+#[implements("FR-056-AC-33")]
 pub(crate) fn malformed_at(
     package: &DomainPackage,
     key: &DeclarationKey,
@@ -1918,10 +1919,11 @@ pub(crate) fn malformed_at(
 
 /// `key`'s retained FCD source artifact and position; both `None` for a node
 /// the package holds no origin for.
+#[implements("FR-056-AC-33")]
 fn origin_of(
     package: &DomainPackage,
     key: &DeclarationKey,
-) -> (Option<String>, Option<fsl_foundation::source::LocatedSpan>) {
+) -> (Option<String>, Option<fsl_foundation::source::SourceCoordinates>) {
     package.original(key).map_or((None, None), |original| {
         crate::model::intake::origin_locus(&original.origin)
     })
