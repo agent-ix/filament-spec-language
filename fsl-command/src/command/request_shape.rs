@@ -323,17 +323,23 @@ pub(super) fn require_source_call(
     let request: Members<'_> = serde_json::from_str(envelope.request.get())?;
     let competing = SELECTORS
         .into_iter()
-        .chain(["package", "items", "clause", "export", "export_evidence"])
+        .chain(["items", "clause", "export", "export_evidence"])
         .any(|name| request.contains_key(name));
-    let source = request
+    let extracted = request
         .get("program")
         .and_then(|program| object(program))
-        .is_some_and(|program| {
-            program.contains_key("source") && !program.contains_key("extraction")
-        });
-    if competing || !source || !request.contains_key("call") {
+        .is_some_and(|program| program.contains_key("extraction"));
+    if competing || extracted {
         return super::require_interpreter(Some(backend));
     }
+    // Member presence alone admits nulls and bypasses the run reader's
+    // ordered missing-selector errors. Decode before registering providers.
+    let (selection, _) =
+        super::read_run_selection(bytes, &super::RequestOverrides::default(), backend)?;
+    if selection.package.is_some() || selection.call.is_none() {
+        return super::require_interpreter(Some(backend));
+    }
+    super::required_program(&selection)?;
     Ok(())
 }
 

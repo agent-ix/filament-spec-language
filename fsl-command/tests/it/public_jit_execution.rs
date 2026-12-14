@@ -110,7 +110,7 @@ fn refusal(error: &RunError, exit: u8, code: &str, cause: &str) -> Value {
     document
 }
 
-#[trace("FR-296-AC-7", "FR-100-AC-27", "FR-295-AC-4", "FR-561-AC-1")]
+#[trace("FR-296-AC-7", "FR-100-AC-27", "FR-295-AC-4")]
 #[test]
 fn linked_jit_executes_add_and_preserves_the_semantic_document() {
     let directory = tempfile::tempdir().unwrap();
@@ -144,14 +144,20 @@ fn public_jit_prepare_limits() {
             (work, 0, "work-budget-exceeded"),
             (bytes, 1, "input-bytes-exceeded"),
         ] {
+            let single = BTreeMap::from([(setting, bound)]);
+            let mut interpreter = RunRequest::new(&path, &Fr290);
+            interpreter.overrides.limits = Some(&single);
+            let failure = command::run(&interpreter).unwrap_err();
+            assert_eq!(failure.category().exit_code(), 20);
+            assert!(matches!(
+                failure.cause,
+                command::RunCause::OverrideUnapplied { member, .. } if member == setting.name()
+            ));
+
             let mut bounds = BTreeMap::from([(work, 1 << 24), (bytes, 1 << 26)]);
             bounds.insert(setting, bound);
             let mut request = RunRequest::new(&path, &Fr290);
             request.overrides.limits = Some(&bounds);
-            assert_eq!(
-                command::run(&request).unwrap_err().category().exit_code(),
-                20
-            );
             arithmetic();
             let failure = linked(request, Choice::Jit).unwrap_err();
             let doc = refusal(&failure, 22, "stage_limit_exceeded", cause);
@@ -394,7 +400,7 @@ fn snapshot_program(directory: &Path) {
     std::fs::write(path, unit).unwrap();
 }
 
-#[trace("FR-650-AC-4", "TC-1703", "FR-296-AC-7", "FR-295-AC-4")]
+#[trace("FR-650-AC-4", "TC-1703", "FR-295-AC-4")]
 #[test]
 fn jit_snapshot_selection() {
     let directory = tempfile::tempdir().unwrap();
@@ -668,7 +674,7 @@ function narrow using v(n: Integer): Int[0, 3] pure { n }
     check(&parsed, options).unwrap().into_value()
 }
 
-#[trace("FR-295-AC-1", "FR-295-AC-4", "FR-096-AC-8")]
+#[trace("FR-295-AC-4")]
 #[test]
 fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
     use filament_eval::FamilyOutcome;
@@ -744,5 +750,73 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
             .unwrap()
         };
         assert_eq!(bytes(actual), bytes(expected));
+    }
+}
+
+fn assert_jit_request_error(path: &Path) -> Value {
+    let baseline = command::run(&RunRequest::new(path, &Fr290)).unwrap_err();
+    assert_eq!(baseline.category().exit_code(), 20, "{baseline:?}");
+    let expected = baseline.value().unwrap();
+    let supplies = SuppliedBackends {
+        jit: Some(&fsl_jit::Jit),
+        aot: None,
+    };
+    let mut request = with_duplicate_provider(path);
+    let preflight = command::preflight_execution(Choice::Jit, path, request.limits)
+        .err()
+        .expect("a malformed call must refuse before provider startup");
+    request.execution = Some(RunExecution::supplied(Choice::Jit, &supplies));
+    let supplied = command::run(&request).unwrap_err();
+    for error in [preflight, supplied] {
+        assert_eq!(error.category().exit_code(), 20, "{error:?}");
+        assert_eq!(error.value().unwrap(), expected);
+    }
+    expected
+}
+
+#[trace("FR-1047-AC-10", "FR-1047-AC-13", "FR-1047-AC-14", "FR-296-AC-8")]
+#[test]
+fn jit_missing_selector_preserves_source_and_package_error_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut program = json!({"format":"native-run/1", "request":{
+        "models":[], "program":{"source":source("p.fsl")}
+    }});
+    let mut package = json!({"format":"native-run/1", "request":{
+        "models":[], "package":{"file":"p.json"}
+    }});
+    for job in [&program, &package] {
+        let error = assert_jit_request_error(&write(directory.path(), job));
+        assert_eq!(error["stage"], "request");
+        assert_eq!(
+            error["message"],
+            "a 1-draft program runs through the spine; the request selects no call"
+        );
+        assert_eq!(
+            error["details"],
+            json!({"missing":[["/request/call","/request/clause","/request/items"]]})
+        );
+    }
+    program["request"]["program"]["source"]["formal_revision"] = json!(0);
+    package["request"]["libraries"] =
+        json!([{"identity":"example/lib0","source":source("lib.fsl")}]);
+    for (job, first) in [(program, "formal_revision"), (package, "libraries")] {
+        let error = assert_jit_request_error(&write(directory.path(), &job));
+        assert!(error.to_string().contains(first), "{error}");
+        assert!(error["details"].get("missing").is_none());
+    }
+}
+
+#[trace("FR-296-AC-8")]
+#[test]
+fn jit_rejects_wrong_kind_call_and_program_before_provider_registration() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = add(directory.path(), false);
+    let valid: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for member in ["call", "program"] {
+        for wrong in [Value::Null, json!(false), json!([]), json!("wrong")] {
+            let mut job = valid.clone();
+            job["request"][member] = wrong;
+            assert_jit_request_error(&write(directory.path(), &job));
+        }
     }
 }

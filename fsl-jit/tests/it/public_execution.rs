@@ -173,11 +173,15 @@ fn compare(
     (got, reference.consumed(LimitKind::WorkUnits))
 }
 
-#[trace("TC-1385", "FR-295-AC-1", "FR-295-AC-2")]
+#[trace("FR-295-AC-2")]
 #[test]
 fn public_jit_evaluation_parity() {
-    let package = package_of(include_str!("evaluation.native"));
-    let prepared = prepare(&package, &["twice", "third"]);
+    let package = package_of(concat!(
+        "type Digit = Int[0, 9];\n",
+        include_str!("evaluation.native"),
+        "\nfunction seven using v(): Digit pure { 7 }\n",
+    ));
+    let prepared = prepare(&package, &["seven", "twice", "third"]);
     assert!(
         prepared.unsupported().is_empty(),
         "{:?}",
@@ -185,6 +189,20 @@ fn public_jit_evaluation_parity() {
     );
     let evaluate =
         |function, args: &[Value], work| compare(&package, &prepared, function, args, work);
+    let (_, seven_spend) = evaluate("seven", &[], u64::MAX);
+    assert!((1..=5).contains(&seven_spend));
+    for work in 0..=5 {
+        let (seven, _) = evaluate("seven", &[], work);
+        if work < seven_spend {
+            assert!(matches!(seven.outcome,
+                FamilyOutcome::Evaluated(Outcome::Incomplete(ref point))
+                    if point.limit_kind == LimitKind::WorkUnits));
+        } else {
+            assert!(matches!(seven.outcome,
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(n)))
+                    if n == Integer::from(7_i64)));
+        }
+    }
     let (twice, spent) = evaluate("twice", &[int(0)], u64::MAX);
     assert!(
         matches!(twice.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(n))) if n == Integer::from(1_i64))

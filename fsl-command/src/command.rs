@@ -5848,16 +5848,13 @@ fn intake_with_fixed_bytes(
     })
 }
 
-#[implements("FR-296-AC-10")]
-fn prepare_run_bytes_with_sources(
-    directory: &Path,
+/// Read the typed selection before provider setup or dependent file intake.
+/// A lone missing run group is deferred here by FR-1047 shape admission.
+fn read_run_selection(
     bytes: &[u8],
-    dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
-    admitted_sources: &mut crate::Sources,
-    cache: Option<&package_run::AdmissionCache>,
     backend: fsl_replay::ExecutionBackendChoice,
-) -> Result<PreparedRun> {
+) -> Result<(wire::Request, fsl_eval::execution::PrepareLimits)> {
     if let Some(member) =
         relationships::duplicate_selection_member(bytes).map_err(RunCause::Json)?
     {
@@ -5888,31 +5885,29 @@ fn prepare_run_bytes_with_sources(
     // FR-1045: reject malformed correlation selection before any selected
     // program, package, model or snapshot file is opened.
     relationships::validate_request(request.call.as_ref())?;
-    // FR-100-AC-25: a package selected with no run member refuses before the
-    // package or its models are opened.
-    if request.package.is_some() && selects_no_run_member(&request) {
-        // Package-owned selections still take precedence when restated by the
-        // request (FR-1039), including libraries and integer_division.
-        package_run::validate_request(&request)?;
+    if selects_no_run_member(&request) {
+        // Preserve the package's own selection conflicts and the source's
+        // law, file-count and identity errors ahead of the missing group.
+        if request.package.is_some() {
+            package_run::validate_request(&request)?;
+        } else {
+            let source = read_source_selection(&request)?;
+            check_file_count(run_file_counts(&request))?;
+            source.program.source.identity.bind("program.source")?;
+        }
         return Err(request_shape::no_run_member());
     }
-    // FR-100, FR-1039: a selected checked package runs from its own records,
-    // refusing every member that would restate them before any file is read.
-    if let Some(package) = &request.package {
-        let prepared = package_run::prepare(
-            directory,
-            &request,
-            package,
-            dependent_bytes,
-            overrides,
-            cache,
-        );
-        if let Ok(prepared) = &prepared {
-            *admitted_sources = prepared.sources();
-        }
-        return prepared.map(|prepared| PreparedRun::Package(Box::new(prepared)));
-    }
-    let program = required_program(&request)?;
+    Ok((request, prepare))
+}
+
+struct SourceSelection<'a> {
+    program: &'a wire::Program,
+    integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    library_integer_division: Vec<(String, fsl_replay::AdmittedIntegerDivision)>,
+}
+
+fn read_source_selection(request: &wire::Request) -> Result<SourceSelection<'_>> {
+    let program = required_program(request)?;
     let integer_division =
         read_integer_division(request.integer_division.as_ref(), "integer_division")?;
     let library_integer_division = request
@@ -5931,6 +5926,75 @@ fn prepare_run_bytes_with_sources(
         .flatten()
         .collect::<Vec<_>>();
     validate_extension_entries(&request.extensions)?;
+    Ok(SourceSelection {
+        program,
+        integer_division,
+        library_integer_division,
+    })
+}
+
+fn run_file_counts(request: &wire::Request) -> FileCounts {
+    FileCounts {
+        // A library source is a program source a `1-draft` program
+        // imports, and counts toward the same file limits (FR-100,
+        // mirroring FR-027).
+        programs: request.libraries.len().saturating_add(1),
+        models: request.models.len(),
+        observations: request.clause.as_ref().map_or(0, |clause| {
+            clause
+                .observations
+                .values()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        }) + usize::from(
+            request
+                .call
+                .as_ref()
+                .is_some_and(|call| call.snapshot.is_some()),
+        ) + usize::from(
+            request
+                .model_based_test
+                .as_ref()
+                .and_then(|member| member.get("initial"))
+                .and_then(serde_json::Value::as_str)
+                .is_some(),
+        ),
+        extensions: request.extensions.len(),
+    }
+}
+
+#[implements("FR-296-AC-10")]
+fn prepare_run_bytes_with_sources(
+    directory: &Path,
+    bytes: &[u8],
+    dependent_bytes: usize,
+    overrides: &RequestOverrides<'_>,
+    admitted_sources: &mut crate::Sources,
+    cache: Option<&package_run::AdmissionCache>,
+    backend: fsl_replay::ExecutionBackendChoice,
+) -> Result<PreparedRun> {
+    let (request, prepare) = read_run_selection(bytes, overrides, backend)?;
+    // FR-100, FR-1039: a selected checked package runs from its own records,
+    // refusing every member that would restate them before any file is read.
+    if let Some(package) = &request.package {
+        let prepared = package_run::prepare(
+            directory,
+            &request,
+            package,
+            dependent_bytes,
+            overrides,
+            cache,
+        );
+        if let Ok(prepared) = &prepared {
+            *admitted_sources = prepared.sources();
+        }
+        return prepared.map(|prepared| PreparedRun::Package(Box::new(prepared)));
+    }
+    let SourceSelection {
+        program,
+        integer_division,
+        library_integer_division,
+    } = read_source_selection(&request)?;
     // FR-931: a malformed `tl_lowering` member refuses before any source
     // file is read.
     if let Some(member) = &request.tl_lowering {
@@ -6004,43 +6068,7 @@ fn prepare_run_bytes_with_sources(
             reason: "a verification plan is run by the plan coordinator route".to_owned(),
         });
     }
-    let mut intake = intake_with_bytes(
-        directory,
-        FileCounts {
-            // A library source is a program source a `1-draft` program
-            // imports, and counts toward the same file limits (FR-100,
-            // mirroring FR-027).
-            programs: request.libraries.len().saturating_add(1),
-            models: request.models.len(),
-            observations: request.clause.as_ref().map_or(0, |clause| {
-                clause
-                    .observations
-                    .values()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len()
-            }) + usize::from(
-                request
-                    .call
-                    .as_ref()
-                    .is_some_and(|call| call.snapshot.is_some()),
-            ) + usize::from(
-                request
-                    .model_based_test
-                    .as_ref()
-                    .and_then(|member| member.get("initial"))
-                    .and_then(serde_json::Value::as_str)
-                    .is_some(),
-            ),
-            extensions: request.extensions.len(),
-        },
-        dependent_bytes,
-    )?;
-    // FR-100-AC-25: a program selected with no run member refuses before any
-    // file is read. The `program.source` identity check comes first (FR-1047).
-    if selects_no_run_member(&request) {
-        program.source.identity.bind("program.source")?;
-        return Err(request_shape::no_run_member());
-    }
+    let mut intake = intake_with_bytes(directory, run_file_counts(&request), dependent_bytes)?;
     let prepared = (|| {
         reject_current_parameters_before_sources(&mut intake, request.clause.as_ref())?;
         // The program source is read exactly once; its declared edition decides

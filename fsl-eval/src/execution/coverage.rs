@@ -60,6 +60,21 @@ pub fn first_outside_body(
     body: CheckedNode<'_>,
     coverage: &BackendCoverage,
 ) -> Result<Option<OutsideCoverage>, InternalFault> {
+    first_outside_body_with_calls(graph, parameters, body, coverage, |_, _| {})
+}
+
+/// Visit the calls preceding the first local coverage failure in clause-node
+/// order. A backend must resolve these targets before reporting that failure.
+///
+/// # Errors
+/// Returns an internal fault if a checked operation has lost its semantic key.
+pub fn first_outside_body_with_calls<'a>(
+    graph: &CheckedGraph,
+    parameters: &[(String, ValueType)],
+    body: CheckedNode<'a>,
+    coverage: &BackendCoverage,
+    mut visit_call: impl FnMut(usize, CheckedNode<'a>),
+) -> Result<Option<OutsideCoverage>, InternalFault> {
     for (_, value_type) in parameters {
         if !coverage.lists_type(graph, value_type) {
             return Ok(Some(OutsideCoverage {
@@ -75,6 +90,9 @@ pub fn first_outside_body(
                 construct,
                 location: node.location().clone(),
             }));
+        }
+        if let NodeKind::Call { function, .. } = node.kind() {
+            visit_call(*function, node);
         }
         pending.extend(node.children_iter().rev());
     }

@@ -234,19 +234,6 @@ impl Jit {
                         continue;
                     };
                     let body = clause.body().root();
-                    match fsl_eval::execution::coverage::first_outside_body(
-                        graph.checked(),
-                        &[],
-                        body,
-                        coverage(),
-                    ) {
-                        Ok(Some(outside)) => {
-                            unsupported.push((selection.clone(), untranslatable(outside)));
-                            continue;
-                        }
-                        Err(fault) => return Err(PrepareFailure::Fault(fault)),
-                        Ok(None) => {}
-                    }
                     let index = function_count.saturating_add(clause_index);
                     clause_index = clause_index.saturating_add(1);
                     let parameters = clause

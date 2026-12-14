@@ -12,4 +12,5 @@ mod parity;
 mod public_execution;
 mod recursion;
 mod result_type;
+mod unsupported_calls;
 mod wide_integer_argument;
