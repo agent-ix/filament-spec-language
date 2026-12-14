@@ -771,6 +771,7 @@ pub fn is_source_identity_uri(value: &str) -> bool {
 
 /// FR-154's `invalid_model_binding`/`malformed-declaration` refusal: the one
 /// constructor every intake malformed-declaration refusal goes through.
+#[implements("FR-056-AC-33")]
 fn malformed_declaration(
     node: String,
     artifact: Option<String>,
@@ -797,6 +798,7 @@ fn malformed_at(value: &Value, at: &str, reason: impl std::fmt::Display) -> Mode
 /// A malformed-declaration refusal that names `node`, the declaration owning
 /// `value`, rather than `value`'s own identity (a process step's member
 /// refuses against the process).
+#[implements("FR-056-AC-33")]
 pub(super) fn malformed_on(
     node: &str,
     value: &Value,
@@ -816,6 +818,7 @@ pub(super) fn malformed_on(
 
 /// [`malformed_at`] for a refusal whose member is not the node's own
 /// location (for example `constructs[].meaning`).
+#[implements("FR-056-AC-33")]
 pub(super) fn malformed_member(
     value: &Value,
     at: &str,
@@ -856,6 +859,7 @@ pub(super) fn unsupported_member(
 /// declaration of the operation's own domain package. `node`/`artifact`/
 /// `span` are the operation's own (`PendingFrame`'s own fields, read once
 /// at intake).
+#[implements("FR-103-AC-1", "FR-103-AC-2")]
 fn missing_frame_declaration(
     node: String,
     artifact: Option<String>,
@@ -880,6 +884,7 @@ fn missing_frame_declaration(
 /// member (an object type for `modifies`, a field for `creates`/`deletes`,
 /// and so on). See [`missing_frame_declaration`] for `node`/`artifact`/
 /// `span`.
+#[implements("FR-103-AC-1", "FR-103-AC-2")]
 fn malformed_frame_entry(
     node: String,
     artifact: Option<String>,

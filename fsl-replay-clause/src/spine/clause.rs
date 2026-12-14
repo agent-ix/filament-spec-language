@@ -3744,6 +3744,7 @@ pub(crate) fn check_frame<'a>(
 
 /// FR-702: after the frame holds, evaluate each kept requires clause and
 /// then each kept ensures clause for this operation in list order.
+#[implements("FR-702-AC-1", "FR-702-AC-2", "FR-103-AC-13")]
 fn evaluate_operation_contracts(
     run: &CompiledRun<'_>,
     operation_frame: &filament_checked::model::operation::CheckedOperationFrame,

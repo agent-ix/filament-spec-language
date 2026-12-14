@@ -3630,6 +3630,7 @@ impl SourceCheckedGraph {
 
     /// The source artifact identity of the kept operation clause, when
     /// supplied.
+    #[implements("FR-103-AC-13")]
     pub fn operation_clause_artifact(&self, clause: &CheckedOperationClause) -> Option<&str> {
         self.operation_clause_facts
             .get(&operation_clause::operation_clause_key(clause))?
@@ -3638,6 +3639,7 @@ impl SourceCheckedGraph {
     }
 
     /// The kept operation clause's authored coordinates, when supplied.
+    #[implements("FR-103-AC-13")]
     pub fn operation_clause_span(
         &self,
         clause: &CheckedOperationClause,

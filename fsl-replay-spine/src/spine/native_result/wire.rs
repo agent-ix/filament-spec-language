@@ -838,6 +838,7 @@ pub struct OperationContract {
 }
 
 impl From<&crate::spine::run_vocabulary::OperationContractViolation> for OperationContract {
+    #[implements("FR-702-AC-1", "FR-702-AC-2")]
     fn from(value: &crate::spine::run_vocabulary::OperationContractViolation) -> Self {
         Self {
             operation: DeclarationKeyWire::from(&value.operation),
