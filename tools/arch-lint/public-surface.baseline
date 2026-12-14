@@ -3106,8 +3106,6 @@ baseline	fsl-engine-explicit	field	model_check::check::ProtocolCheckRequest::wor
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalCheckOutcome::non_zeno
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalCheckOutcome::outcome
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalLimits::max_automaton_states
-baseline	fsl-engine-explicit	field	model_check::digital::DigitalLimits::max_states
-baseline	fsl-engine-explicit	field	model_check::digital::DigitalLimits::max_transitions
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalRequest::clause
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalRequest::facts
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalRequest::letters
@@ -4181,12 +4179,7 @@ baseline	fsl-engine-protocol	enum	protocol_analysis::recording_input::Compensati
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ClaimReport::evaluation
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ClaimReport::refuted
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ClaimReport::steps
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::accounting
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::derived_target
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::emit
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::expansion
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::normalization
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::observation
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::replay
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayMaterialization::limits
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayMaterialization::model_subject_occurrence
