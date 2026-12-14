@@ -263,6 +263,17 @@ fn a_request_document_is_admitted_or_refused_with_a_closed_cause() {
         refused(document(|value| value["filter"] = "odd".into())),
         ViewDocumentError::NonDefaultSelector { member: "/filter" }
     );
+    for (member, value) in [
+        ("/traversal", serde_json::json!(3)),
+        ("/filter", serde_json::json!({})),
+        ("/projection", serde_json::json!(["x"])),
+    ] {
+        let name = member.trim_start_matches('/').to_owned();
+        assert_eq!(
+            refused(document(|document| document[name.as_str()] = value)),
+            ViewDocumentError::NonDefaultSelector { member }
+        );
+    }
     assert!(matches!(
         refused(document(|value| value["renderer"]["profile"] = "v9".into())),
         ViewDocumentError::Malformed { pointer, .. } if pointer == "/renderer/profile"
@@ -549,4 +560,49 @@ fn explore_chain(
         || false,
     )
     .expect("a chain has canonical identities")
+}
+
+fn dot_trace(bound: u64) -> String {
+    let states: &'static [DocumentRef] =
+        Box::leak(vec![snapshot(1), snapshot(2), snapshot(3)].into());
+    let result = query_view(
+        Plain::Trace {
+            shape: fsl_eval::temporal::TemporalTrace::Lasso {
+                prefix: 1,
+                loop_len: 2,
+            },
+            states,
+            deciding: None,
+        },
+        &options(bound, RenderForm::Dot),
+        &RenderSources::from_sources(Vec::new()),
+        InspectLimits::default(),
+        fsl_replay::RenderLimits::default(),
+        &Cancel::new(),
+    )
+    .map(fsl_foundation::diagnostic::Staged::into_value)
+    .expect("the dot query succeeds");
+    result.rendered.as_str().to_owned()
+}
+
+/// A bounded trace in `dot` form draws the lasso back edge only when the
+/// whole trace is kept; a truncated one invents no relationship.
+#[trace("FSpec-FR-304-AC-3", "FR-1068-AC-2")]
+#[test]
+fn a_bounded_dot_trace_never_draws_an_edge_the_lasso_lacks() {
+    let at = dot_trace(3);
+    assert!(at.contains("n2 -> n1;"), "{at}");
+    assert!(!at.contains("truncated"), "{at}");
+    let inside = dot_trace(2);
+    assert!(!inside.contains("n1 -> n1"), "{inside}");
+    assert!(
+        inside.contains("n0 -> n1;") && inside.contains("truncated"),
+        "{inside}"
+    );
+    let below = dot_trace(1);
+    assert!(!below.contains("-> n1"), "{below}");
+    assert!(
+        below.contains("n0 [") && below.contains("truncated"),
+        "{below}"
+    );
 }

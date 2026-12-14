@@ -36,11 +36,11 @@ use crate::{
 };
 
 /// The wire identity of the format a `view-request/1` document asks for.
-pub const REQUEST_FORMAT: &str = "view-request/1";
+pub(crate) const REQUEST_FORMAT: &str = "view-request/1";
 /// The wire identity of a query's result document.
-pub const RESULT_FORMAT: &str = "view-result/1";
+pub(crate) const RESULT_FORMAT: &str = "view-result/1";
 /// The one renderer profile views serialize under.
-pub const RENDERER_PROFILE: &str = "filament.inspect-view/v1";
+pub(crate) const RENDERER_PROFILE: &str = "filament.inspect-view/v1";
 
 /// One entry the bound left out of a view: the frontier.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -479,9 +479,12 @@ struct Wire {
     package: Value,
     view: String,
     subject: Value,
-    traversal: Option<String>,
-    filter: Option<String>,
-    projection: Option<String>,
+    #[serde(default)]
+    traversal: Value,
+    #[serde(default)]
+    filter: Value,
+    #[serde(default)]
+    projection: Value,
     bound: Value,
     renderer: Renderer,
 }
@@ -585,7 +588,7 @@ impl ViewDocument {
             ("/filter", &wire.filter),
             ("/projection", &wire.projection),
         ] {
-            if selector.is_some() {
+            if !selector.is_null() {
                 return Err(ViewDocumentError::NonDefaultSelector { member });
             }
         }
