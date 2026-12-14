@@ -323,6 +323,7 @@ struct SingleControl<'a, 'capture> {
 /// of the instance that decides it.
 #[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12", "FR-621-AC-25")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-255-AC-1")]
 fn single(
     package: &fsl_package::CheckedPackage,
     (clause, evaluator_clause): (
@@ -479,6 +480,7 @@ fn single(
             let closed = clause.profile()
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension;
             if let (Some(document), false) = (wire.as_ref(), closed) {
+                let unavailable = super::clause_item::UnavailableEmission::default();
                 let replay = ReplayEnvelope {
                     package,
                     provision,
@@ -489,6 +491,7 @@ fn single(
                     clause,
                     document,
                     cancel,
+                    unavailable: &unavailable,
                 };
                 match replay.run(accounting, output_owner) {
                     Ok(true) => {}
@@ -497,8 +500,19 @@ fn single(
                     {
                         return Err(super::AnalyzeRefusal::ReplayMaterialization(original))
                     }
-                    Ok(false) | Err(_) => {
-                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
+                    Ok(false) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(original) => {
+                        if let Some(refusal) = unavailable.take() {
+                            return Ok(EngineReport::Refused(Refusal::UnavailableEmission(
+                                refusal,
+                            )));
+                        }
+                        return Ok(EngineReport::Refused(match *original {
+                            fsl_replay::ReplayRefusal::Request(
+                                fsl_replay::ReplayRequestRefusal::BoundExceeded(exceeded),
+                            ) => Refusal::ReplayInputBytes(exceeded),
+                            _ => Refusal::Failed(BROKEN),
+                        }));
                     }
                 }
             }
@@ -1021,6 +1035,7 @@ struct ReplayEnvelope<'r, 'a> {
     clause: &'r filament_checked::model::hyper::CheckedHyperClause,
     document: &'r serde_json::Value,
     cancel: &'r Cancel,
+    unavailable: &'r super::clause_item::UnavailableEmission,
 }
 
 #[implements("FR-621-AC-37")]
@@ -1060,13 +1075,16 @@ impl ReplayEnvelope<'_, '_> {
             .ok_or_else(|| fault("hyper-occurrence"))?;
         let node = occurrence.node().clone();
         let selections = super::clause_item::clock_selections(self.package, self.provision);
-        let package_provision = crate::provider::package_provision_for_analysis(
-            self.package,
-            &selections,
-            self.cancel,
-            self.limits.subject.emit,
+        let package_provision = super::clause_item::complete_provision(
+            crate::provider::package_provision_for_analysis(
+                self.package,
+                &selections,
+                self.cancel,
+                self.limits.subject.emit,
+            ),
+            self.unavailable,
         )
-        .map_err(|_| fault("package-emission"))?;
+        .map_err(Box::new)?;
         let fsl_package_base::AnalysisEmission::Complete(emission) = &package_provision.emission
         else {
             return Err(fault("package-emission"));
