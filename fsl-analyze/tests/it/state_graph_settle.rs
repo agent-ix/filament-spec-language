@@ -485,6 +485,98 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         .all(|record| record.method == EXPLICIT_STATE));
 }
 
+#[test]
+#[trace("FR-1051-AC-42", "FR-1051-AC-43", "FR-169-AC-4")]
+fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let cancel = Cancel::new();
+    let mut limits = no_samples();
+    limits.limits.max_states = 17;
+    limits.limits.max_transitions = 29;
+    limits.max_automaton_states = 31;
+    for route in ["genuine", "foreign-row", "conflicting-limits"] {
+        let native = world.subject(AB, UNLIMITED);
+        let checked =
+            fsl_replay::checked_subject(&native.simulation, native.proof_bounds.clone()).unwrap();
+        let run = check_state_graph(
+            world.request(AB, vec![world.item("ReachesTwo")], limits),
+            &mut owner,
+            &cancel,
+        )
+        .expect("the original nondefault native run completes");
+        assert_eq!(run.items[0].len(), 2);
+        let mut data = Vec::new();
+        for instance in &run.items[0] {
+            let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
+                panic!("the ordinary native run produces genuine witnesses");
+            };
+            let evidence = GraphEvidence::Witness {
+                paths: paths
+                    .iter()
+                    .map(|path| (WitnessPath::Path(path.path.clone()), path.source.clone()))
+                    .collect(),
+                over: vec![ModelInstance {
+                    population: native.simulation.universes[0].population.clone(),
+                    key: instance.over.as_ref().unwrap().object().as_str().to_owned(),
+                }],
+            };
+            data.push(world.replay_data(
+                world.claim("ReachesTwo"),
+                &evidence,
+                AB,
+                fsl_replay::ReplayLimits::default(),
+                &mut owner,
+            ));
+        }
+        match route {
+            "foreign-row" => data.swap(0, 1),
+            "conflicting-limits" => {
+                data[0]
+                    .as_mut()
+                    .unwrap()
+                    .stage_limits
+                    .insert("model_check.max_states".into(), 19);
+            }
+            _ => {}
+        }
+        let settled = fsl_analyze::model_check::settle_state_graph_run(
+            run,
+            fsl_analyze::model_check::GraphRunSettlementRequest {
+                method: method(limits),
+                subject: checked,
+                claims: vec![world.claim("ReachesTwo")],
+                clocks: Vec::new(),
+                replay: vec![data],
+            },
+            &mut owner,
+            &cancel,
+            None,
+        )
+        .expect("native denials settle without a competing authority");
+        for (index, record) in settled.records[0].iter().enumerate() {
+            assert_eq!(record.limits, limits.used());
+            let genuine = route == "genuine" || (route == "conflicting-limits" && index == 1);
+            if genuine {
+                assert!(
+                    matches!(record.value.native_value(), TerminalValue::Proved { .. }),
+                    "{route}/{index}: {:?}",
+                    record.value
+                );
+            } else {
+                assert!(
+                    matches!(record.value.native_value(), TerminalValue::Inconclusive(_)),
+                    "{route}/{index}: {:?}",
+                    record.value
+                );
+                assert_eq!(record.basis, SettlementBasis::Unsettled);
+                assert!(record.undefined.is_none());
+            }
+        }
+    }
+}
+
 /// FR-621-AC-25(k): the request's state constraint is carried into its proof
 /// records, and the selector chooses q's constrained record over p's.
 #[trace("TC-3219", "FR-621-AC-25")]
