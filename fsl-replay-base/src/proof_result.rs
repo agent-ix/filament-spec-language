@@ -2402,6 +2402,14 @@ impl<A> TerminalStorage<A> {
         Self::with_backend(request_index, backend, TerminalValue::Refuted)
     }
 
+    /// FSpec FR-176 "Failed component check": a `refuted` record for a
+    /// native composition whose premise item settled `refuted` with a real
+    /// counterexample. The evidence is that premise item's replayed
+    /// counterexample, which the caller writes beside this record.
+    pub fn refuted_by_component(request_index: RequestIndex, backend: BackendId) -> Self {
+        Self::with_backend(request_index, backend, TerminalValue::Refuted)
+    }
+
     /// ADR-036 PA-20 (FSL FR-573): the record of a settled protocol
     /// analysis. The engine establishes its native counterexample before
     /// returning `refuted`; acting-instance projection decisions are typed

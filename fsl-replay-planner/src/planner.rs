@@ -61,8 +61,8 @@ mod transfer_tests;
 
 pub use accounting::AccountingContext;
 pub use ag1::{
-    canonical_digest, content_digest, ComponentDischarge, DocumentDigest, EnvironmentDigest,
-    RetainedDocuments, RunBinding, RunRecord, ScopeReason,
+    canonical_digest, content_digest, scope_of, ComponentDischarge, DocumentDigest, EnvironmentDigest,
+    RetainedDocuments, RunBinding, RunRecord, ScopeAnswer, ScopeReason,
 };
 pub use admitted_declaration::AdmittedDeclarationRefusal;
 pub use compose::{DischargeEntry, DischargeRecord, DischargeSource, Relation};

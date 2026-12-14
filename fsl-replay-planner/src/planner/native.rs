@@ -38,6 +38,11 @@ pub struct NativePremise {
     /// counterexample the run replayed: the real-counterexample test reads
     /// it (FSpec FR-176 "Failed component check").
     pub counterexamples: Option<Value>,
+    /// The `subject` member of the premise item as the run wrote it, with
+    /// the snapshot and universe selections the declaration's slot key leaves
+    /// empty: the discharge record names the premise by this key and its
+    /// documents by the references it holds.
+    pub subject: Option<String>,
 }
 
 impl NativePremise {
@@ -68,7 +73,9 @@ impl NativePremise {
 
 /// Settle `declaration`, an acyclic `assume-guarantee` composition, from the
 /// records of its premise items, keyed by slot index. `run` binds the
-/// analyze request's digest and the subject documents' digests.
+/// analyze request's digest and the subject documents' digests. The
+/// premise records are handed back, by slot index, beside the result: the
+/// run still writes each as its own item.
 ///
 /// # Errors
 ///
@@ -76,13 +83,44 @@ impl NativePremise {
 /// for a declaration that is not a composition.
 #[implements("FR-1044-AC-2", "FR-1044-AC-19", "FSpec-FR-489-AC-15")]
 pub fn settle_native(
-    declaration: PlannerDeclaration,
+    mut declaration: PlannerDeclaration,
     mut premises: BTreeMap<usize, NativePremise>,
     run: RunBinding,
     policy: CertificationPolicy,
-) -> Result<PlannerResult, SettleRefusal> {
+) -> Result<(PlannerResult, BTreeMap<usize, TerminalRecord>), SettleRefusal> {
     if declaration.role != ItemRole::Composition {
         return Err(SettleRefusal::UnsupportedRule);
+    }
+    // Each subject the run wrote replaces the declaration's spelling of it,
+    // wherever a slot names it: a slot key, or a `rely` slot's premise
+    // subject.
+    let mut written = BTreeMap::new();
+    for (index, premise) in &mut premises {
+        let subject = premise.subject.take();
+        if let (Some(subject), Some(SlotKey::Item(key))) = (
+            subject,
+            declaration.slots.get(*index).map(|slot| &slot.key),
+        ) {
+            if let Some(temporal) = key.temporal.as_ref() {
+                written.insert(temporal.subject.clone(), subject);
+            }
+        }
+    }
+    for slot in &mut declaration.slots {
+        if let SlotKey::Item(key) = &mut slot.key {
+            if let Some(temporal) = key.temporal.as_mut() {
+                if let Some(subject) = written.get(&temporal.subject) {
+                    temporal.subject.clone_from(subject);
+                }
+            }
+        }
+        if let Some(subject) = slot
+            .premise_subject
+            .as_ref()
+            .and_then(|own| written.get(own))
+        {
+            slot.premise_subject = Some(subject.clone());
+        }
     }
     let slots = declaration
         .slots
@@ -121,5 +159,15 @@ pub fn settle_native(
         run,
         declaration,
     };
-    settle_declared_under(&request.declaration, &request, Budget::default(), policy)
+    let result = settle_declared_under(&request.declaration, &request, Budget::default(), policy)?;
+    let records = request
+        .slots
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, slot)| match slot.fill {
+            SlotFill::Result(premise) => Some((index, premise.record)),
+            _ => None,
+        })
+        .collect();
+    Ok((result, records))
 }

@@ -376,6 +376,32 @@ pub fn clause_profile(node: &NodeKey) -> Option<String> {
 /// AG-1, with its reason (FR-176 "Scope").
 #[implements("FSpec-FR-176-AC-9", "FSpec-FR-492-AC-27")]
 pub(super) fn scope_answer(declaration: &PlannerDeclaration) -> Option<(usize, ScopeReason)> {
+    scope_of(declaration, &|_, _| true).map(|answer| (answer.slot, answer.reason))
+}
+
+/// What puts a composition outside rule AG-1 (FR-176 "Scope").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ScopeAnswer {
+    /// The first slot, in slot order, that decides.
+    pub slot: usize,
+    /// Why.
+    pub reason: ScopeReason,
+    /// The `component-guarantee` slot of the guarantee that is out of scope,
+    /// or of the edge's assuming end.
+    pub guarantee: usize,
+    /// The edge's peer `component-guarantee` slot; `None` for `item-kind`.
+    pub peer: Option<usize>,
+}
+
+/// [`scope_answer`] with the slot keys' subject comparison narrowed by
+/// `same_contracts`, which says whether the two guarantee items' subjects
+/// hold the same effective operation contracts, a fact of the component
+/// packages that no slot key carries (FR-176 "Shared subject").
+#[implements("FSpec-FR-176-AC-9", "FSpec-FR-176-AC-10", "FR-1044-AC-17")]
+pub fn scope_of(
+    declaration: &PlannerDeclaration,
+    same_contracts: &dyn Fn(&ItemKey, &ItemKey) -> bool,
+) -> Option<ScopeAnswer> {
     for (index, derived) in declaration.slots.iter().enumerate() {
         if let Some(key) = component_key(derived) {
             let formula = key.kind == ClaimKind::TemporalSatisfaction
@@ -385,7 +411,12 @@ pub(super) fn scope_answer(declaration: &PlannerDeclaration) -> Option<(usize, S
                     .is_some_and(|temporal| temporal.item_kind == TemporalItemKind::Formula);
             let profile = clause_profile(key.claim.node());
             if !formula || profile.is_some_and(|profile| profile != INFINITE_TRACE) {
-                return Some((index, ScopeReason::ItemKind));
+                return Some(ScopeAnswer {
+                    slot: index,
+                    reason: ScopeReason::ItemKind,
+                    guarantee: index,
+                    peer: None,
+                });
             }
             continue;
         }
@@ -399,11 +430,17 @@ pub(super) fn scope_answer(declaration: &PlannerDeclaration) -> Option<(usize, S
             let Some(own) = declaration.slots.get(guarantee).and_then(component_key) else {
                 continue;
             };
-            if !shared_subject(own, peer_key) {
-                return Some((index, ScopeReason::Subject));
+            let edge = |reason| ScopeAnswer {
+                slot: index,
+                reason,
+                guarantee,
+                peer: Some(peer),
+            };
+            if !shared_subject(own, peer_key) || !same_contracts(own, peer_key) {
+                return Some(edge(ScopeReason::Subject));
             }
             if peer_key.extent == ExtentClass::Bounded && own.extent != ExtentClass::Bounded {
-                return Some((index, ScopeReason::Extent));
+                return Some(edge(ScopeReason::Extent));
             }
         }
     }

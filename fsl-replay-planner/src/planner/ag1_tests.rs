@@ -348,6 +348,7 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
                     record,
                     certificate: None,
                     counterexamples: None,
+                    subject: None,
                 },
             )
         })
@@ -365,7 +366,8 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
         run.clone(),
         CertificationPolicy::default(),
     )
-    .expect("settles");
+    .expect("settles")
+    .0;
     // The rely on `Safe` has no peer slot and the run has no pool or
     // environment record: the first such slot leaves the item unproved.
     assert_eq!(result.value, PlannerValue::Inconclusive);
@@ -393,7 +395,8 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
         run,
         CertificationPolicy::default(),
     )
-    .expect("settles");
+    .expect("settles")
+    .0;
     assert_eq!(result.value, PlannerValue::Inconclusive);
     assert!(matches!(
         result.cause.as_deref(),
@@ -602,6 +605,7 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
                     ),
                     certificate: None,
                     counterexamples,
+                    subject: None,
                 },
             ),
             (
@@ -615,6 +619,7 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
                     ),
                     certificate: Some(json!({"format": "certificate"})),
                     counterexamples: None,
+                    subject: None,
                 },
             ),
         ]
@@ -632,7 +637,8 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
         run.clone(),
         CertificationPolicy::default(),
     )
-    .expect("settles");
+    .expect("settles")
+    .0;
     assert_eq!(result.value, PlannerValue::Refuted);
     assert_eq!(result.counterexamples, Some(real));
     let wire = result.to_wire().expect("wire");
@@ -645,6 +651,7 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
         json!(canonical_digest(&json!({"format": "certificate"})).expect("digest"))
     );
     let unreplayed = settle_native(declaration, premises(None), run, CertificationPolicy::default())
-        .expect("settles");
+        .expect("settles")
+        .0;
     assert_eq!(unreplayed.value, PlannerValue::Inconclusive);
 }
