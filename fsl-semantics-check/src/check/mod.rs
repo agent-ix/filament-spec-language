@@ -19,9 +19,9 @@
 //! checker's stage output, produced by [`PackageDeclarations::check`].
 //! `CheckedPackage` (the S4 in-process link step's output, `SourceCheckedGraph`
 //! plus the checked dependency closure) is a *different*, canonical type,
-//! defined in the layer-4 crate `fsl-package`, not here -- `check` defines
+//! defined in the layer-4 crate `fsl-package-base`, not here -- `check` defines
 //! no `CheckedPackage` type, method or field, and this crate cannot import
-//! `fsl-package`, which depends on it (FR-087-AC-9/TC-256): the
+//! the package crates, which depend on it (FR-087-AC-9/TC-256): the
 //! `CheckedPackage::call`/`CheckedPackage::evaluate` references in this
 //! module's own doc comments name the layer-5 `CheckedPackageEvaluation`
 //! methods on `fsl_package::CheckedPackage`, which reach this module's state

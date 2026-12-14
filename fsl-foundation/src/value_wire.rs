@@ -15,8 +15,8 @@
 //!
 //! One encoder and one reader serve a value of any depth. A form that holds
 //! another value or type is written from an explicit heap stack through
-//! `filament-canonical`'s event [`Writer`], each form with a fixed shape through
-//! its [`FixedShape`] serde encoding. The document is read by
+//! `filament-canonical`'s event `Writer`, each form with a fixed shape through
+//! its `FixedShape` serde encoding. The document is read by
 //! `filament_canonical::read` into an arena and decoded on an explicit heap
 //! stack, its fixed-shape forms through their serde derives.
 

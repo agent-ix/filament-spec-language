@@ -71,7 +71,7 @@ pub struct CrossCheck {
     pub verdict: CrossCheckVerdict,
 }
 
-/// A cross-check [`TerminalRecord::with_cross_check`] refused, with the
+/// A cross-check `TerminalRecord::with_cross_check` refused, with the
 /// record it was offered beside, unchanged.
 #[derive(Debug, thiserror::Error)]
 #[error("{refusal}")]

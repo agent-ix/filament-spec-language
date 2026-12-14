@@ -118,7 +118,7 @@ impl fsl_foundation::SettingLimits for EmitLimits {
 ///
 /// A caller cannot supply a forged name or bytes: both fields are private,
 /// and this type's own (`pub(super)`) constructor is crate-local --
-/// naming this struct's private fields directly from outside `fsl-package`
+/// naming this struct's private fields directly from outside `fsl-package-base`
 /// (ADR-013 O-02) does not compile:
 /// ```compile_fail,E0451
 /// use fsl_package::EmittedPackage;

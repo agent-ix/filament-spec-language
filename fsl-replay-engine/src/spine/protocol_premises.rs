@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-036 PA-3, PA-6: the premises of a protocol analysis, read from a
 //! checked package. This sits in `spine`, the checked route, because it
-//! takes a `CheckedPackageV2`; a `fsl-replay` stage entry outside `spine`
-//! may not name that type (ADR-032 CK-3, `cargo xtask checked-input`).
+//! takes a `CheckedPackageV2`; a replay stage entry outside `spine`
+//! may not name that type (ADR-032 CK-3, `arch-lint checked-input`).
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSemanticNodeV2};
 use fsl_package::protocol_view::protocol_view;

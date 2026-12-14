@@ -83,7 +83,7 @@ pub enum ModelTraceSettlement {
     },
 }
 
-/// The result of [`replay_model_trace`](crate::model_check::replay::replay_model_trace):
+/// The result of `replay_model_trace`:
 /// the settlement, the strong-fairness hints of a reproduced liveness lasso
 /// (FR-133).
 #[derive(Debug)]
@@ -127,7 +127,7 @@ pub struct ProtocolTraceRun {
     pub positions: usize,
 }
 
-/// How [`crate::evaluate_protocol_trace`] ended.
+/// How `evaluate_protocol_trace` ended.
 #[derive(Debug)]
 pub enum ProtocolTraceEnd {
     /// The behaviour was re-executed and the clause evaluated.

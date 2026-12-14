@@ -6,7 +6,8 @@
 //! template labels.
 //!
 //! The lowering is data. It depends on no difference-bound-matrix code, so the
-//! engine's DBM (`fsl-analyze`) and the checker's DBM (`fsl-replay`) each
+//! engine's DBM (`fsl-engine-kernel`) and the checker's DBM
+//! (`fsl-replay-certificate-check`) each
 //! interpret the same [`TaskEdge`] and [`LocationInfo`] values with their own
 //! zone operations. [`TaskEdge::fire`] and [`LocationInfo::admits_delay`] are
 //! the point semantics of that data over one exact valuation; they are the

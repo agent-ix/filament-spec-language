@@ -330,7 +330,7 @@ pub fn check_graph(
     Ok(crate::result::ReplayResult::ModelGraph(result))
 }
 
-/// FR-850, FR-940: [`replay_model_graph`] over the package route. The replay
+/// FR-850, FR-940: `replay_model_graph` over the package route. The replay
 /// reads the request's package bytes and the handoff `supply`, never a source
 /// provision: the strict reader admits the bytes against the request's domain
 /// packages, the model system is built from the package route's model-check
@@ -342,7 +342,7 @@ pub fn check_graph(
 ///
 /// # Errors
 ///
-/// [`ReplayRefusal`] as [`replay_model_graph`] refuses, and a fault when the
+/// [`ReplayRefusal`] as `replay_model_graph` refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
 #[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 #[implements("FR-1051-AC-4")]

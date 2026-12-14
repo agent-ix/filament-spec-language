@@ -8,7 +8,7 @@
 //! Each fixed-priority iteration stops at its fixpoint or as soon as its
 //! response time passes its bound, so it needs no iteration cap. The result
 //! is a pure function of the subject and the limits; the checker in
-//! `fsl-replay` recomputes its evidence with its own code (ADR-026 CF-6).
+//! `fsl-replay-certificate-check` recomputes its evidence with its own code (ADR-026 CF-6).
 
 mod amc;
 mod arith;

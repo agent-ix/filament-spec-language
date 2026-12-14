@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `cargo xtask seam-probe` / `cargo xtask test-suites
-//! <lane> [<cargo test args>]` and `cargo xtask refinement versioning
-//! <corpus>` / `cargo xtask refinement layering <corpus>`: refinement gates.
-//! `cargo xtask pin-check` checks Agent-IX git dependency pins;
-//! `cargo xtask merge-gate-recipe --workspace <path> [--preflight]
-//! <changed-path>...` prints test commands for that workspace.
+//! `cargo xtask <command>`: the workspace's developer gates and release tools.
+//!
+//! - `ci`, `conformance`, `examples-check`, `test-suites <lane>`: CI lanes and
+//!   the conformance and example corpora;
+//! - `seam-probe`, `facade-tests`, `consumer-facades`, `typed-identifiers`,
+//!   `pin-check`: workspace structure and dependency checks;
+//! - `refinement versioning <corpus>`, `refinement layering <corpus>`: the
+//!   refinement gates;
+//! - `qualify`, `parity`, `backend-agreement`: product qualification and
+//!   backend agreement;
+//! - `proofs`: runs the workspace's Kani harnesses;
+//! - `merge-gate-recipe --workspace <path> <changed-path>...`: prints the test
+//!   commands for a set of changed paths;
+//! - `clean-clone-check`, `release-check`, `tag-release`: release gates.
+//!
+//! Run it with no command for the usage text.
 #![forbid(unsafe_code)]
 
 use std::ffi::OsString;

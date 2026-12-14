@@ -77,7 +77,7 @@ pub struct OperationFacts {
 
 /// The facts [`admit_observations`] needs about the selected state clause
 /// (FR-104's own `check::CheckedStateClause`, read by the caller before
-/// this call: `fsl-replay/src/spine/clause.rs` builds this from
+/// this call: `fsl-replay-clause/src/spine/clause.rs` builds this from
 /// `SourceCheckedGraph::state_clause`).
 pub struct ClauseFacts {
     /// The clause's own minted node identity (FR-107's own lookup key).

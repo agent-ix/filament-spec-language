@@ -10,7 +10,7 @@
 //! crossed into points and open stretches, and each segment names the steps
 //! each hidden candidate enables there (FR-232: a convex part of the guard
 //! holds and the target satisfies its time invariants). This is the
-//! checker's own reading: the product in `fsl-analyze` splits its cells by
+//! checker's own reading: the product in `fsl-engine-zone` splits its cells by
 //! the same guards with its own code.
 
 use filament_checked::model::task::ClockOp;
