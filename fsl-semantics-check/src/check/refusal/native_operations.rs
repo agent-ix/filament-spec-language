@@ -316,6 +316,7 @@ ProtocolAnchorCause::RoleMax{role role_left role_right (leaf),minimum minimum_le
 ProtocolAnchorCause::MissingRolePopulation{role role_left role_right (leaf),population population_left population_right (leaf),span span_left span_right (leaf),},
 ProtocolAnchorCause::RolePopulationType{role role_left role_right (leaf),population population_left population_right (leaf),span span_left span_right (leaf),},
 ProtocolAnchorCause::MissingRelationship{relationship relationship_left relationship_right (leaf),name name_left name_right (leaf),span span_left span_right (leaf),},
+ProtocolAnchorCause::AmbiguousRelationshipExport{relationship relationship_left relationship_right (leaf),name name_left name_right (leaf),candidates candidates_left candidates_right (leaf),span span_left span_right (leaf),},
 ProtocolAnchorCause::RelationshipExport{relationship relationship_left relationship_right (leaf),name name_left name_right (leaf),required required_left required_right (leaf),actual actual_left actual_right (leaf),export export_left export_right (leaf),span span_left span_right (leaf),},
 ProtocolAnchorCause::MissingChannelConnection{channel channel_left channel_right (leaf),name name_left name_right (leaf),span span_left span_right (leaf),},
 ProtocolAnchorCause::ChannelConnectionExport{channel channel_left channel_right (leaf),name name_left name_right (leaf),required required_left required_right (leaf),actual actual_left actual_right (leaf),export export_left export_right (leaf),span span_left span_right (leaf),},

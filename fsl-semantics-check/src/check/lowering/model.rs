@@ -40,7 +40,6 @@ use crate::model::domain_package::{
 };
 use crate::model::key::{model_declaration_key, record_form, record_node_key};
 use crate::model::normalize::EffectiveView;
-use fsl_semantics_model::model::state::ModelDeclarationTable;
 use crate::model::variant_declaration::VariantTypeDeclaration;
 use crate::value::nominal_payload::{
     DimensionEquivalencePayload, DimensionPayload, NominalPayload, UnitPayload,
@@ -52,6 +51,7 @@ use filament_semantic_value::quantity::QuantityUnit;
 use filament_semantic_value::unit::{NominalDeclaration, NominalUnitForm};
 use fsl_forms::{DeclaredClauseKind, NameForm};
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
+use fsl_semantics_model::model::state::ModelDeclarationTable;
 use ix_trace_rs::implements;
 
 /// One clock place of an object type of the package (FR-230 "Places",
@@ -1539,22 +1539,30 @@ impl AdmittedModel {
         .flatten()
     }
 
-    /// The export whose artifact id is `artifact`: the record keyed
-    /// `ix://<package>/<artifact>`, or a relationship's canonical slot
-    /// `ix://<package>/relationship/<artifact>`, named by `M::<artifact>`.
+    /// The distinct exports named `name`, in canonical declaration-key order.
+    /// Inline relationships use their declared source-end role; root exports,
+    /// including systems connections, use their artifact identifier.
     #[ix_trace_rs::string_edge]
-    pub(crate) fn export(&self, artifact: &str) -> Option<&DomainPackageRecord> {
-        self.declarations.records.iter().find_map(|(key, record)| {
-            let name = crate::model::intake::type_identity_segment(&key.package, &key.node)
-                .or_else(|| match record {
-                    DomainPackageRecord::Relationship(_) => key
-                        .node
-                        .strip_prefix(&format!("ix://{}/relationship/", key.package))
-                        .filter(|name| !name.is_empty() && !name.contains('/')),
-                    _ => None,
-                });
-            (name == Some(artifact)).then_some(record)
-        })
+    pub(crate) fn export_candidates(&self, name: &str) -> Vec<&DomainPackageRecord> {
+        // The declaration map already deduplicates and orders canonical keys.
+        self.declarations
+            .records
+            .values()
+            .filter(|record| {
+                let written = match record {
+                    DomainPackageRecord::Relationship(relationship)
+                        if relationship.declared_at.is_some() =>
+                    {
+                        relationship.source.role.as_deref()
+                    }
+                    _ => {
+                        let key = record.key();
+                        crate::model::intake::type_identity_segment(&key.package, &key.node)
+                    }
+                };
+                written == Some(name)
+            })
+            .collect()
     }
 
     /// The declaration key of the type `id`, when this package declares it.

@@ -138,7 +138,9 @@ pub(crate) fn content(
                 .and_then(|(alias, member)| {
                     scope
                         .declared_model(models, &protocol.name.name, alias)?
-                        .export(member)
+                        .export_candidates(member)
+                        .into_iter()
+                        .next()
                 })
                 .is_some();
             refusals.push((

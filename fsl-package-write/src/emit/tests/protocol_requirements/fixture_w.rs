@@ -59,7 +59,8 @@ pub(in crate::emit::tests) fn document() -> Vec<u8> {
                 "shipments",
                 "order",
             );
-            relationship["identity"] = json!("ix://acme/orders/relationship/OrderShipment");
+            relationship["identity"] =
+                json!("ix://acme/orders/relationship/OrderView-shipments-Shipment");
             relationship["sourceEnd"]["type"] = json!("ix://acme/orders/OrderView");
             relationship["targetEnd"]["type"] = json!("ix://acme/orders/Shipment");
             ty["relationships"] = json!([relationship]);
@@ -112,7 +113,7 @@ on each (opened: M::OrderStarted) {
   role Orders on M::OrderView;
   role Payments on M::Payment;
   role Fulfillment on M::Shipment;
-  relationship ShipmentOwner = M::OrderShipment;
+  relationship ShipmentOwner = M::shipments;
   channel Charges from Orders to Payments carries M::ChargeRequest
     ordering fifo by (message: M::ChargeRequest) { message.order }
     delivery at-least-once capacity 4 overflow reject;
@@ -332,7 +333,7 @@ fn tc134_read_retains_static_refund_provenance() {
     assert_eq!(relationships.len(), 1);
     assert_eq!(
         relationships[0]["owner"]["node"],
-        "ix://acme/orders/relationship/OrderShipment"
+        "ix://acme/orders/relationship/OrderView-shipments-Shipment"
     );
     let clause = node_of(&lowered.wire, "protocol", "protocol_clause");
     assert_eq!(
@@ -974,19 +975,20 @@ fn origin_w_rebinds_the_capture_without_a_trigger() {
 fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
     let mut domain: Value = serde_json::from_slice(&document()).unwrap();
     let mut second = domain["types"][0]["relationships"][0].clone();
-    second["identity"] = json!("ix://acme/orders/relationship/ReturnedShipment");
+    second["identity"] = json!("ix://acme/orders/relationship/OrderView-returns-Shipment");
+    second["sourceEnd"]["role"] = json!("returns");
     domain["types"][0]["relationships"]
         .as_array_mut()
         .unwrap()
         .push(second);
     let document = crate::emit::tests::wire_bytes(&domain).unwrap();
-    let declaration = "relationship ShipmentOwner = M::OrderShipment;";
+    let declaration = "relationship ShipmentOwner = M::shipments;";
     let first = lower_with(
         document.clone(),
         PROFILES_W,
         &W.replace(
             declaration,
-            &format!("{declaration}\nrelationship Returns = M::ReturnedShipment;"),
+            &format!("{declaration}\nrelationship Returns = M::returns;"),
         ),
     );
     let second = lower_with(
@@ -994,10 +996,10 @@ fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
         PROFILES_W,
         &W.replace(
             declaration,
-            &format!("relationship Returns = M::ReturnedShipment;\n{declaration}"),
+            &format!("relationship Returns = M::returns;\n{declaration}"),
         ),
     );
-    let repeated = lower_with(document, PROFILES_W, &W.replace(declaration, &format!("{declaration}\nrelationship Returns = M::ReturnedShipment;\nrelationship SameShipment = M::OrderShipment;")));
+    let repeated = lower_with(document, PROFILES_W, &W.replace(declaration, &format!("{declaration}\nrelationship Returns = M::returns;\nrelationship SameShipment = M::shipments;")));
     for lowered in [&first, &second, &repeated] {
         assert!(lowered.verified, "{}", lowered.text);
         assert_eq!(activation_rows(lowered).len(), 1);
@@ -1093,7 +1095,7 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
                 model M = \"acme/orders\";\n\
                 protocol OrderFlow using p over (view: M::OrderView) on origin {\n\
                 role Orders on M::OrderView;\n\
-                relationship ShipmentOwner = M::OrderShipment;\n\
+                relationship ShipmentOwner = M::shipments;\n\
                 run sequence Main {}\n\
                 finish Closed as (closed: Boolean) {true};\n}\n";
     let graph = assemble_with_models(unit.as_bytes(), &packages)
@@ -1111,7 +1113,7 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
     assert_eq!(protocol.relationships().len(), 1);
     assert_eq!(
         protocol.relationships()[0].key().node,
-        "ix://acme/orders/relationship/OrderShipment"
+        "ix://acme/orders/relationship/OrderView-shipments-Shipment"
     );
     let ends: Vec<_> = protocol.relationships()[0]
         .ends()
@@ -1134,6 +1136,11 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
     );
     for (target, code, cause) in [
         (
+            "order",
+            fsl_foundation::Code::MissingDeclaration,
+            "missing-name",
+        ),
+        (
             "Missing",
             fsl_foundation::Code::MissingDeclaration,
             "missing-name",
@@ -1144,7 +1151,7 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
             "wrong-export",
         ),
     ] {
-        let text = unit.replace("M::OrderShipment", &format!("M::{target}"));
+        let text = unit.replace("M::shipments", &format!("M::{target}"));
         let refusals = assemble_with_models(text.as_bytes(), &packages)
             .expect("source assembles")
             .check(
@@ -1312,8 +1319,7 @@ fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() 
         compensation_count, 2,
         "the fixture writes two refund windows"
     );
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
@@ -1471,8 +1477,7 @@ fn tc134_compensation_rows_are_one_per_declaration_occurrence() {
 fn tc134_strict_reader_admits_compensation_rows() {
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
@@ -1534,8 +1539,7 @@ fn tc134_explicit_temporal_declaration_refuses_each_unfit_clock_selection() {
     use crate::emit::EmitRefusal as R;
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emit = |s: &[crate::emit::TemporalClockSelection]| {
         super::super::temporal_clause::emit_selected(&package, s, crate::EmitLimits::fixture())
     };
@@ -1714,8 +1718,7 @@ fn tc134_template_without_a_written_node_writes_no_row() {
 fn tc134_v1_contract_version_is_refused_with_clock_selections_present() {
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
@@ -1910,8 +1913,7 @@ fn w_wire_bytes_do_not_follow_unrelated_protocols() {
 fn a_missing_template_clock_names_the_compensate_template() {
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let first = package
         .checked()
         .protocols()

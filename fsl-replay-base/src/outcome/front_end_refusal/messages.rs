@@ -445,7 +445,9 @@ pub(super) fn checked_diagnostic(
 /// disjoint cause kinds, so a stage leaves the message untouched for the rest.
 fn check_message_one(first: &SemanticCheckRefusal) -> String {
     let cause = match first.type_invariant_cause() {
-        Some(missing @ (CheckCause::MissingName(_) | CheckCause::MissingQualifiedName(_))) => missing,
+        Some(missing @ (CheckCause::MissingName(_) | CheckCause::MissingQualifiedName(_))) => {
+            missing
+        }
         _ => first.cause.as_ref(),
     };
     let message = check_message_head(first);
@@ -942,6 +944,7 @@ fn check_message_protocol_anchor(message: String, cause: &CheckCause) -> String 
         | ProtocolAnchorCause::MissingRolePopulation { .. }
         | ProtocolAnchorCause::RolePopulationType { .. }
         | ProtocolAnchorCause::MissingRelationship { .. }
+        | ProtocolAnchorCause::AmbiguousRelationshipExport { .. }
         | ProtocolAnchorCause::RelationshipExport { .. }
         | ProtocolAnchorCause::MissingRelated { .. }
         | ProtocolAnchorCause::RelatedConnection { .. }
@@ -1047,6 +1050,15 @@ fn check_message_protocol_obligation(message: String, cause: &ProtocolAnchorCaus
         }
         ProtocolAnchorCause::RelationshipExport { name, actual, .. } => {
             format!("{message}: `{name}` names a {actual}, not a relationship")
+        }
+        ProtocolAnchorCause::AmbiguousRelationshipExport {
+            name, candidates, ..
+        } => {
+            let keys: Vec<_> = candidates.iter().map(|key| key.node.as_str()).collect();
+            format!(
+                "{message}: `{name}` names multiple model exports: {}",
+                keys.join(", ")
+            )
         }
         ProtocolAnchorCause::MissingRelated { node, name, .. } => format!(
             "{message}: `{node}` is related by `{name}`, which is no relationship of the \
