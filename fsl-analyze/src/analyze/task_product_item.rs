@@ -31,7 +31,6 @@
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_checked::model::task::ScheduleClaim;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
@@ -266,7 +265,7 @@ pub struct TaskProductReport {
 
 /// Build EN-6's task-product item when `claim` names a release-backed
 /// schedulability claim. `None` means the checked task set has no releases.
-#[implements("FR-940-AC-61", "FR-286-AC-31")]
+#[implements("FR-940-AC-61", "FR-286-AC-31", "FR-940-AC-67")]
 #[implements("FR-237-AC-16")]
 pub(super) fn item<'a>(
     analysis: &'a super::RunInput<'a>,
@@ -275,6 +274,7 @@ pub(super) fn item<'a>(
     options: &super::ItemOptions,
     claim: &'a OccurrenceKey,
     index: RequestIndex,
+    cancel: &filament_exact::Cancel,
 ) -> Option<AnalyzeItem<'a>> {
     prepared_item(
         super::request::simulation(&analysis.model, binding, &limits),
@@ -282,45 +282,63 @@ pub(super) fn item<'a>(
         options,
         claim,
         index,
+        cancel,
     )
 }
 
 /// Run the task product over the selected input's original model owners.
-#[implements("FR-940-AC-76")]
+#[implements("FR-940-AC-76", "FR-940-AC-67")]
 pub(super) fn prepared_item<'a>(
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
     limits: super::AnalyzeLimits,
     options: &super::ItemOptions,
     claim: &OccurrenceKey,
     index: RequestIndex,
+    cancel: &filament_exact::Cancel,
 ) -> Option<AnalyzeItem<'a>> {
-    let task_sets = simulation.input.task_sets_for(claim)?;
-    let checked_claim = task_sets.claims().iter().find(|checked| {
-        matches!(checked.claim(), ScheduleClaim::Schedulable(_))
-            && fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim)
-    })?;
-    let task_set = task_sets.task_set_of(checked_claim)?;
-    let releases: Vec<_> = task_sets
-        .releases()
-        .iter()
-        .filter(|release| release.task_set() == task_set.name())
-        .collect();
-    let first_release = releases.first()?;
-    let model = first_release.operation().model();
-    let package = &first_release.operation().key().package;
-    if releases.iter().any(|release| {
-        release.operation().model() != model || &release.operation().key().package != package
-    }) {
-        return None;
-    }
-    prepared_item_selected(
-        simulation,
-        limits,
-        options,
-        claim,
-        index,
-        (task_sets, checked_claim, task_set, *first_release),
-    )
+    let selected = {
+        let (shared, _) = simulation.input.reference_budget()?;
+        let mut budget = match shared.lock() {
+            Ok(budget) => budget,
+            Err(_) => {
+                return Some(AnalyzeItem::new_with_output_admission(
+                    index,
+                    Capability::Schedulability,
+                    Some(DeclarationFamily::RealTime),
+                    Mode::Bounded,
+                    crate::zone_check::manifest::BACKEND_ID,
+                    move |_, _, _, _, _| EngineReport::Refused(Refusal::Failed(BROKEN)),
+                ))
+            }
+        };
+        let mut context = fsl_package::input_preparation::InputPreparation::new(
+            Some(&mut *budget),
+            cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "task-product-selection",
+            },
+        );
+        match simulation
+            .input
+            .prepare_task_occurrence(claim, &mut context)
+        {
+            Ok(selected) => selected?,
+            Err(original) => {
+                return Some(AnalyzeItem::new_with_output_admission(
+                    index,
+                    Capability::Schedulability,
+                    Some(DeclarationFamily::RealTime),
+                    Mode::Bounded,
+                    crate::zone_check::manifest::BACKEND_ID,
+                    move |_, _, _, _, _| {
+                        EngineReport::Refused(super::items::preparation_refusal(&original))
+                    },
+                ))
+            }
+        }
+    };
+    prepared_item_selected(simulation, limits, options, claim, index, selected)
 }
 
 /// Borrow only the original premises already selected by the shared frontend.

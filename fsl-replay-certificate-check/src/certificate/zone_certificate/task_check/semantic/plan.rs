@@ -24,13 +24,21 @@ pub(in super::super) fn select<'a>(
     if !matches!(timed.source().source(), TimeSourceKind::Dense) {
         return Err(TaskProductPlanRefusal::RequiresDenseTime.into());
     }
-    let occurrence = fsl_semantics::source::schedule_claim_occurrence(authored)
+    let authored_node = authored
+        .node()
         .ok_or(TaskProductPlanRefusal::MissingClaim)?;
     let declarations = timed
         .system()
         .input()
-        .task_sets_for_funded(&occurrence, &mut |units| funding::spend(funding, units))?
+        .task_sets_for_identity_funded(
+            authored_node,
+            authored.occurrence(),
+            "claim",
+            &mut |units| funding::spend(funding, units),
+            &mut |node| funding::key(funding, node),
+        )?
         .ok_or(TaskProductPlanRefusal::MissingClaim)?;
+    let mut claim = None;
     for candidate in declarations.claims() {
         funding::spend(
             funding,
@@ -42,17 +50,22 @@ pub(in super::super) fn select<'a>(
                 .saturating_add(authored.task_set().len())
                 .saturating_add(1),
         )?;
+        if candidate.name() != authored.name()
+            || candidate.task_set() != authored.task_set()
+            || candidate.occurrence() != authored.occurrence()
+        {
+            continue;
+        }
+        if let Some(candidate_node) = candidate.node() {
+            funding::key(funding, candidate_node)?;
+            funding::key(funding, authored_node)?;
+            if candidate_node == authored_node {
+                claim = Some(candidate);
+                break;
+            }
+        }
     }
-    let claim = declarations
-        .claims()
-        .iter()
-        .find(|candidate| {
-            candidate.name() == authored.name()
-                && candidate.task_set() == authored.task_set()
-                && candidate.occurrence() == authored.occurrence()
-                && candidate.node() == authored.node()
-        })
-        .ok_or(TaskProductPlanRefusal::MissingClaim)?;
+    let claim = claim.ok_or(TaskProductPlanRefusal::MissingClaim)?;
     for candidate in declarations.task_sets() {
         funding::spend(
             funding,

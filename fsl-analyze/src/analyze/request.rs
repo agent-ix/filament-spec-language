@@ -848,8 +848,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let items = requested
         .iter()
         .map(|item| match component_runs.get(&item.item.request_index) {
-            Some(component) => work(component, binding, provision, item, engines, limits, None),
-            None => work(&own_run, binding, provision, item, engines, limits, shared),
+            Some(component) => work(
+                component, binding, provision, item, engines, limits, None, cancel,
+            ),
+            None => work(
+                &own_run, binding, provision, item, engines, limits, shared, cancel,
+            ),
         })
         .collect::<Vec<_>>();
     let requirements = items
@@ -1387,6 +1391,7 @@ pub(super) fn protocol_analysis_item<'a>(
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[implements("FR-940-AC-67")]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -1395,6 +1400,7 @@ fn work<'a>(
     engines: &super::Engines,
     limits: &super::AnalyzeLimits,
     shared: Option<crate::provider::Shared<'a>>,
+    cancel: &filament_exact::Cancel,
 ) -> super::AnalyzeItem<'a> {
     let (package, input) = (analysis.package, &analysis.model);
     use super::AnalyzeItem;
@@ -1937,6 +1943,7 @@ fn work<'a>(
                     &item.options,
                     &item.claim,
                     item.request_index,
+                    cancel,
                 )
                 .unwrap_or_else(absent)
             } else {
@@ -2415,6 +2422,7 @@ mod tests {
                     &engines,
                     &limits,
                     None,
+                    &filament_exact::Cancel::new(),
                 );
                 if backend == crate::contract_check::manifest::BACKEND_ID {
                     assert_eq!(

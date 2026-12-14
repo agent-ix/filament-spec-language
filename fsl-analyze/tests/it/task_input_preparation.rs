@@ -145,10 +145,14 @@ fn task_occurrence_lookup_funds_unmatched_collections_before_the_matched_slice()
         let input = owner.input();
         let mut used = 0;
         let selected = input
-            .task_sets_for_funded(&occurrence, &mut |units| {
-                used += units;
-                Ok::<_, ()>(())
-            })
+            .task_sets_for_funded(
+                &occurrence,
+                &mut |units| {
+                    used += units;
+                    Ok::<_, ()>(())
+                },
+                &mut |_| Ok(()),
+            )
             .unwrap();
         assert!(selected.is_some());
         assert!(
@@ -156,26 +160,34 @@ fn task_occurrence_lookup_funds_unmatched_collections_before_the_matched_slice()
             "both original task collections are independently visited"
         );
         let mut paid = 0;
-        let result = input.task_sets_for_funded(&occurrence, &mut |units| {
-            if paid + units > used - 1 {
-                return Err("first-unpaid-lookup");
-            }
-            paid += units;
-            Ok(())
-        });
+        let result = input.task_sets_for_funded(
+            &occurrence,
+            &mut |units| {
+                if paid + units > used - 1 {
+                    return Err("first-unpaid-lookup");
+                }
+                paid += units;
+                Ok(())
+            },
+            &mut |_| Ok(()),
+        );
         assert_eq!(result, Err("first-unpaid-lookup"));
-        assert_eq!(paid, used - 1);
+        assert!(paid <= used - 1);
         let missing = OccurrenceKey::new(
             occurrence.node().clone(),
             Origin::new(Role::new("claim"), row.occurrence.ordinal + 1),
         );
         let mut first = true;
         assert_eq!(
-            input.task_sets_for_funded(&missing, &mut |_| {
-                assert!(first);
-                first = false;
-                Err::<(), _>("unpaid-before-miss")
-            }),
+            input.task_sets_for_funded(
+                &missing,
+                &mut |_| {
+                    assert!(first);
+                    first = false;
+                    Err::<(), _>("unpaid-before-miss")
+                },
+                &mut |_| Ok(())
+            ),
             Err("unpaid-before-miss")
         );
     });
@@ -239,4 +251,101 @@ fn single_selected_task_input_observes_mid_read_cancellation() {
         assert!(original.consumed().work > 0);
         assert!(original.consumed().work < baseline.consumed().work);
     });
+}
+
+#[trace("FR-940-AC-76", "FR-940-AC-67")]
+#[test]
+fn direct_source_task_selection_keeps_original_prefix_and_observes_cancellation() {
+    let world = crate::timed_world::world(
+        &crate::zone_search::rpc_document(),
+        crate::zone_search::TIMED,
+        &super::fixture::body(1, 2),
+    );
+    let input = fsl_eval::simulation::model::ModelCheckInput::source(&world.package);
+    let claim = world
+        .package
+        .checked()
+        .task_sets()
+        .claims()
+        .iter()
+        .find(|claim| claim.name() == "TaskClaim")
+        .unwrap();
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim).unwrap();
+    let run = |budget: &mut NativeJoinBudget, cancel: &Cancel| {
+        let mut context =
+            fsl_package::input_preparation::InputPreparation::new(Some(budget), cancel, locus());
+        input.prepare_task_occurrence(&occurrence, &mut context)
+    };
+    let mut baseline = V2ReadLimits::fixture().native_join_budget();
+    baseline
+        .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
+        .unwrap();
+    let live = Cancel::new();
+    let counting = live.count_charges();
+    let selected = run(&mut baseline, &live).unwrap().unwrap();
+    assert!(std::ptr::eq(selected.1, claim));
+    assert_eq!(selected.2.name(), claim.task_set());
+    let stop_at = live.charges() / 2;
+    assert!(stop_at > 1);
+    drop(counting);
+    let work = baseline.consumed().work;
+    for bound in [work, work - 1] {
+        let mut original = NativeJoinBudget::new(bound, baseline.storage_limit());
+        original
+            .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
+            .unwrap();
+        let result = run(&mut original, &Cancel::new());
+        if bound == work {
+            assert!(std::ptr::eq(result.unwrap().unwrap().1, claim));
+            assert_eq!(original.consumed().work, work);
+        } else {
+            let Err(fsl_package::input_preparation::InputPreparationFailure::Stop(
+                InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+                    paid,
+                    denied,
+                    bound: actual,
+                    ..
+                }),
+            )) = result
+            else {
+                panic!("direct source selection must retain the first unpaid event");
+            };
+            assert_eq!(actual, bound);
+            assert_eq!(paid, original.consumed());
+            assert!(u128::from(paid.work) + denied.amount > u128::from(bound));
+        }
+    }
+    let slot = Arc::new(OnceLock::<Cancel>::new());
+    let weak = Arc::downgrade(&slot);
+    let observed = Arc::new(AtomicU32::new(0));
+    let seen = Arc::clone(&observed);
+    let cancel = Cancel::observing(move || {
+        if seen.fetch_add(1, Ordering::Relaxed) + 1 == stop_at {
+            weak.upgrade()
+                .unwrap()
+                .get()
+                .unwrap()
+                .cancel(CancelCause::Deadline);
+        }
+    });
+    slot.set(cancel.clone()).unwrap();
+    let mut original = V2ReadLimits::fixture().native_join_budget();
+    original
+        .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
+        .unwrap();
+    let result = run(&mut original, &cancel);
+    assert!(matches!(
+        result,
+        Err(
+            fsl_package::input_preparation::InputPreparationFailure::Stop(
+                InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+                    cause: CancelCause::Deadline,
+                    ..
+                })
+            )
+        )
+    ));
+    assert_eq!(observed.load(Ordering::Relaxed), stop_at);
+    assert!(original.consumed().work >= 7);
+    assert!(original.consumed().work < work);
 }

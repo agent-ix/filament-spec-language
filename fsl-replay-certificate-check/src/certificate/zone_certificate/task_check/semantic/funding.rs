@@ -459,3 +459,30 @@ pub(in super::super) fn sort<T: Copy>(
     }
     Ok(())
 }
+
+/// Admit the original canonical key comparison recipe against this checker owner.
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
+pub(in super::super) fn key(funding: &dyn Funding, key: &filament_exact::NodeKey) -> Checked<()> {
+    struct Original<'a>(&'a dyn Funding);
+    impl filament_exact::Reservation for Original<'_> {
+        #[implements("FR-940-AC-67", "FR-940-AC-76")]
+        fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+            self.0
+                .retain(bytes)
+                .then_some(())
+                .ok_or(filament_exact::ReservationDenied)
+        }
+    }
+    impl filament_exact::IntegerDecimalBudget for Original<'_> {
+        #[implements("FR-940-AC-67", "FR-940-AC-76")]
+        fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+            let units = usize::try_from(units).map_err(|_| filament_exact::ReservationDenied)?;
+            spend(self.0, units).map_err(|_| filament_exact::ReservationDenied)
+        }
+    }
+    fsl_package_base::wire_id::admit_node_key_comparisons_with(key, 1, &mut Original(funding))
+        .map_err(|original| match original {
+            fsl_package_base::wire_id::WireGraphPreparationError::Denied => Stop::Work,
+            _ => Stop::Allocation,
+        })
+}

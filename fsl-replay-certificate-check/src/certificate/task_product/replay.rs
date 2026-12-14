@@ -181,18 +181,49 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         });
     }
     let simulation = crate::certificate::subject::subject_simulation(subject);
+    let admit_key = |node: &filament_exact::NodeKey| {
+        let result = fsl_package_base::wire_id::admit_node_key_comparisons_with(
+            node,
+            1,
+            &mut scope.budget(),
+        );
+        result.map_err(|original| {
+            Refused::Resources(match original {
+                fsl_package_base::wire_id::WireGraphPreparationError::Denied => scope.denied(),
+                fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow => {
+                    scope.stop(crate::TaskReplayResourceRefusal::SizeOverflow)
+                }
+                _ => scope.stop(crate::TaskReplayResourceRefusal::Allocation),
+            })
+        })
+    };
     let tasks = simulation
         .input
-        .task_sets_for_funded(claim, &mut |units| {
-            for _ in 0..units {
-                scope.work(1).map_err(Refused::Resources)?;
-            }
-            Ok::<_, TaskProductTraceReplayRefusal>(())
-        })?
+        .task_sets_for_funded(
+            claim,
+            &mut |units| {
+                for _ in 0..units {
+                    scope.work(1).map_err(Refused::Resources)?;
+                }
+                Ok::<_, TaskProductTraceReplayRefusal>(())
+            },
+            &mut |node| admit_key(node),
+        )?
         .ok_or(TaskProductTraceReplayRefusal::Claim)?;
     let mut checked_claim = None;
     for selected in tasks.claims() {
         scope.work(1).map_err(Refused::Resources)?;
+        scope
+            .work(
+                u64::try_from(claim.origin().role().as_str().len().saturating_add(6)).map_err(
+                    |_| Refused::Resources(crate::TaskReplayResourceRefusal::SizeOverflow),
+                )?,
+            )
+            .map_err(Refused::Resources)?;
+        if let Some(node) = selected.node() {
+            admit_key(node)?;
+        }
+        admit_key(claim.node())?;
         if selected.occurrence() == claim.origin().ordinal()
             && claim.origin().role().as_str() == "claim"
             && selected.node() == Some(claim.node())
