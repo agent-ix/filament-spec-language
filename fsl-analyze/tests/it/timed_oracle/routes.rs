@@ -100,6 +100,25 @@ pub(super) fn exact_chain_tampered_under(
     })
 }
 
+/// [`exact`] under `limits`.
+pub(super) fn exact_under(world: &World, claim: &str, limits: ExactProbLimits) -> Answer {
+    exact_item(world, claim, limits, exact_probabilistic_item)
+}
+
+/// [`exact`] with the analysis record its answer was read from, for a test
+/// that reads the settled evidence.
+pub(super) fn exact_with_record(
+    world: &World,
+    claim: &str,
+) -> (Answer, fsl_analyze::analyze::AnalyzeRecord) {
+    exact_item_record(
+        world,
+        claim,
+        ExactProbLimits::default(),
+        exact_probabilistic_item,
+    )
+}
+
 /// [`exact`] with the solved certificate altered between the producer and the
 /// checker.
 pub(super) fn exact_certificate_tampered(
@@ -123,6 +142,16 @@ fn exact_item<'a>(
     limits: ExactProbLimits,
     make: impl FnOnce(RequestIndex, ProductRequest<'a>) -> fsl_analyze::analyze::AnalyzeItem<'a>,
 ) -> Answer {
+    exact_item_record(world, claim, limits, make).0
+}
+
+/// [`exact_item`] with the analysis record the answer was read from.
+fn exact_item_record<'a>(
+    world: &'a World,
+    claim: &str,
+    limits: ExactProbLimits,
+    make: impl FnOnce(RequestIndex, ProductRequest<'a>) -> fsl_analyze::analyze::AnalyzeItem<'a>,
+) -> (Answer, fsl_analyze::analyze::AnalyzeRecord) {
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let request = ProductRequest {
         subject: ModelSubject {
@@ -191,10 +220,13 @@ fn exact_item<'a>(
             ),
         },
     };
-    Answer {
-        route: "en-5",
-        verdict,
-    }
+    (
+        Answer {
+            route: "en-5",
+            verdict,
+        },
+        record,
+    )
 }
 
 /// EN-4, the sampled route, under the Okamoto method.

@@ -231,6 +231,235 @@ fn qsl4565_given_expected_elapsed_value_settlement_preserves_its_law() {
     }
 }
 
+/// A Given-delay subject whose one `step` is rebuilt from its parts, so a test
+/// changes the guard, the effect or the time invariant, or races a second
+/// Given operation (`other`, which only sets `retried`).
+struct GivenVariant<'a> {
+    guard: &'a str,
+    effect: &'a str,
+    writes: &'a [&'a str],
+    invariant: bool,
+    other: bool,
+    law: &'a str,
+    bound: &'a str,
+}
+
+impl<'a> GivenVariant<'a> {
+    fn new(law: &'a str, bound: &'a str) -> Self {
+        Self {
+            guard: "self.phase = 0",
+            effect: "self.phase = 1 and self.late = true",
+            writes: &["phase", "late"],
+            invariant: true,
+            other: false,
+            law,
+            bound,
+        }
+    }
+
+    fn world(&self) -> World {
+        let mut operations = vec![("step", self.writes)];
+        let mut other = String::new();
+        if self.other {
+            operations.push(("other", &["retried"][..]));
+            other = "pre Other using v on M::Call::other { self.phase = 0 }\n\
+                     post Poked using v on M::Call::other { self.retried = true }\n\
+                     delay M::Call::other ~ discrete { 1 ms: 1 };\n"
+                .to_owned();
+        }
+        let invariant = if self.invariant {
+            "time invariant Wait when { self.phase = 0 } { self.x <= 3 ms }\n"
+        } else {
+            ""
+        };
+        crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &operations),
+            models::PROFILES,
+            &format!(
+                "{}pre Step using v on M::Call::step {{ {} }}\n\
+                 post Done using v on M::Call::step {{ {} }}\n\
+                 {invariant}{other}{}\n{}",
+                crate::timed_world::DENSE,
+                self.guard,
+                self.effect,
+                self.law,
+                claim(self.bound)
+            ),
+        )
+    }
+}
+
+fn given_value_is_proved(world: &World, expected: &Rational) {
+    let (answer, record) = routes::exact_with_record(world, "Late");
+    assert!(
+        matches!(answer.verdict, Verdict::Proved(Some(ref value)) if value == expected),
+        "{answer:?}"
+    );
+    let terminal = record.terminal().expect("a terminal record");
+    assert_eq!(
+        terminal.value().certification(),
+        Some(fsl_replay::Certification::Certified)
+    );
+    assert!(terminal.exact_certificate().is_some(), "{terminal:?}");
+    let document = terminal
+        .exact_certificate_document()
+        .expect("the accepted document is retained");
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
+    let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
+    let replayed = world.checker().check_document_as(
+        world.package.checked().probabilistic_model().claims(),
+        &identity,
+        document,
+        fsl_replay::CertificateRole::Claim,
+        limits(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            replayed,
+            Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
+        ),
+        "{replayed:?}"
+    );
+}
+
+fn assert_not_yet(answer: &routes::Answer) {
+    assert!(
+        matches!(answer.verdict, Verdict::Declined(ref cause) if cause == "unsupported:not-yet-implemented"),
+        "{answer:?}"
+    );
+}
+
+/// The Given settlement is certified, retains its exact certificate and
+/// document, and the retained bytes are accepted by a fresh checker replay.
+#[trace("FR-922-AC-16")]
+#[test]
+fn qsl4600_given_expected_elapsed_settlement_is_certified_and_replays() {
+    for (law, bound, expected) in [
+        (
+            "delay M::Call::step ~ discrete { 2 ms: 1 };",
+            ">= 2 ms",
+            ratio(2, 1),
+        ),
+        (
+            "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
+            ">= 2.5 ms",
+            ratio(5, 2),
+        ),
+    ] {
+        given_value_is_proved(&declared_delay_world(law, bound), &expected);
+    }
+}
+
+/// An atom (5 ms) the invariant excludes is conditioned away and the rest
+/// renormalize: 1 ms and 3 ms at one half each give 2 ms, where the raw
+/// weights would give 1.
+#[trace("FR-922-AC-16")]
+#[test]
+fn qsl4600_given_law_atom_outside_the_window_renormalizes() {
+    let variant = GivenVariant::new(
+        "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 1, 5 ms: 2 };",
+        ">= 2 ms",
+    );
+    given_value_is_proved(&variant.world(), &ratio(2, 1));
+}
+
+/// A reset sends both atoms to one post key at different costs; both costs
+/// stay in the one distribution, and one altered value is rejected.
+#[trace("FR-922-AC-16")]
+#[test]
+fn qsl4600_given_atoms_with_one_post_key_keep_their_costs() {
+    let mut variant = GivenVariant::new(
+        "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
+        ">= 2.5 ms",
+    );
+    variant.effect = "self.phase = 1 and self.late = true and self.x = 0 ms";
+    variant.writes = &["phase", "late", "x"];
+    let world = variant.world();
+    given_value_is_proved(&world, &ratio(5, 2));
+    let answer = routes::exact_certificate_tampered(&world, "Late", |certificate| {
+        certificate
+            .values
+            .iter_mut()
+            .find(|entry| entry.value == ratio(5, 2))
+            .expect("the initial state carries the expected elapsed time")
+            .value = ratio(3, 1);
+    });
+    let Verdict::Broken(rejection) = &answer.verdict else {
+        panic!("{answer:?}");
+    };
+    assert!(
+        rejection.contains("CertificateRejected") && rejection.contains("InequalityFails"),
+        "{answer:?}"
+    );
+}
+
+/// No atom fires at the initial clock (the guard opens at 2 ms, the one atom
+/// is 1 ms), so the continuation after a unit delay is not rebuilt: the
+/// finite document and a value-free one both settle as typed not-yet, and
+/// neither is accepted as infinite.
+#[trace("FR-922-AC-16")]
+#[test]
+fn qsl4600_given_state_with_no_firing_atom_is_unsupported() {
+    let mut variant =
+        GivenVariant::new("delay M::Call::step ~ discrete { 1 ms: 1 };", ">= 2 ms");
+    variant.guard = "self.phase = 0 and self.x >= 2 ms";
+    let world = variant.world();
+    assert_not_yet(&routes::exact(&world, "Late"));
+    let value_free = routes::exact_certificate_tampered(&world, "Late", |certificate| {
+        certificate.values.clear();
+    });
+    assert_not_yet(&value_free);
+}
+
+/// Two Given operations racing at one state are not rebuilt.
+#[trace("FR-922-AC-16")]
+#[test]
+fn qsl4600_given_state_with_several_racers_is_unsupported() {
+    let mut variant = GivenVariant::new("delay M::Call::step ~ discrete { 2 ms: 1 };", ">= 2 ms");
+    variant.other = true;
+    assert_not_yet(&routes::exact(&variant.world(), "Late"));
+}
+
+/// A quiescent Given state (no time invariant) is not rebuilt.
+#[trace("FR-922-AC-16")]
+#[test]
+fn qsl4600_given_quiescent_state_is_unsupported() {
+    let mut variant = GivenVariant::new("delay M::Call::step ~ discrete { 2 ms: 1 };", ">= 2 ms");
+    variant.invariant = false;
+    assert_not_yet(&routes::exact(&variant.world(), "Late"));
+}
+
+/// Tight storage and edge ceilings over a multi-atom Given law stop with a
+/// typed limit and never settle as failed or broken.
+#[trace("FR-922-AC-16")]
+#[test]
+fn qsl4600_given_race_stops_typed_under_tight_limits() {
+    let world = declared_delay_world(
+        "delay M::Call::step ~ discrete { 1 ms: 1, 2 ms: 1, 3 ms: 2 };",
+        ">= 2 ms",
+    );
+    let mut stopped = 0;
+    for storage_bytes in [64_u64, 256, 1024, 4096, 16_384] {
+        let mut limits = ExactProbLimits::default();
+        limits.document.storage_bytes = storage_bytes;
+        let answer = routes::exact_under(&world, "Late", limits);
+        match &answer.verdict {
+            Verdict::Proved(_) => {}
+            Verdict::Declined(cause) if cause.starts_with("incomplete:") => stopped += 1,
+            other => panic!("storage {storage_bytes}: {other:?}"),
+        }
+    }
+    let mut limits = ExactProbLimits::default();
+    limits.model.limits.max_transitions = 1;
+    let answer = routes::exact_under(&world, "Late", limits);
+    assert!(
+        matches!(answer.verdict, Verdict::Declined(ref cause) if cause.starts_with("incomplete:")),
+        "{answer:?}"
+    );
+    assert!(stopped > 0, "no storage ceiling stopped the race");
+}
+
 /// The Given law's least expected elapsed time is 2 ms, so a bound of 3 ms
 /// does not hold and settles with no proof and no refuting chain.
 #[trace("FR-922-AC-16")]
