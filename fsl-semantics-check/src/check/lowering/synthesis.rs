@@ -167,9 +167,11 @@ pub(crate) fn synthesis_site_declaration(site: &str) -> Option<&str> {
 /// `objective` site is `site`; `None` for any other origin name.
 #[ix_trace_rs::string_edge]
 pub(crate) fn synthesis_owner_declaration(site: &str) -> Option<&str> {
-    let root = site
-        .strip_suffix(" satisfies")
-        .or_else(|| site.strip_suffix(" objective"))
-        .unwrap_or(site);
-    synthesis_site_declaration(root)
+    // The root key first: a synthesis may itself be named `satisfies` or
+    // `objective`, and then its root key ends in that word too.
+    synthesis_site_declaration(site).or_else(|| {
+        site.strip_suffix(" satisfies")
+            .or_else(|| site.strip_suffix(" objective"))
+            .and_then(synthesis_site_declaration)
+    })
 }

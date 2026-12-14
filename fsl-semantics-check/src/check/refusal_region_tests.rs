@@ -411,6 +411,7 @@ fn an_unsupported_hybrid_plan_goal_is_located_in_the_synthesis_s_own_unit() {
 /// primary one: (case, owner unit, other unit, expected needle and
 /// occurrence, the cause expected).
 #[allow(clippy::type_complexity)]
+#[trace("FR-096-AC-1")]
 #[test]
 fn sibling_span_refusals_are_located_in_the_declaring_unit() {
     let value = format!("{LANGUAGE}\nprofile v = \"filament.value.complete/v1\";\n");
@@ -448,4 +449,32 @@ fn sibling_span_refusals_are_located_in_the_declaring_unit() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// QSL-4609: a synthesis named `objective` or `satisfies` keeps its own root
+/// key; the suffix is read only when the root key does not parse.
+#[test]
+fn a_synthesis_named_like_a_site_suffix_keeps_its_root_key() {
+    use crate::check::lowering::synthesis_owner_declaration;
+    assert_eq!(
+        synthesis_owner_declaration("synthesis 0 objective"),
+        Some("objective")
+    );
+    assert_eq!(
+        synthesis_owner_declaration("synthesis 0 satisfies"),
+        Some("satisfies")
+    );
+    assert_eq!(
+        synthesis_owner_declaration("synthesis 0 Reach objective"),
+        Some("Reach")
+    );
+    assert_eq!(
+        synthesis_owner_declaration("synthesis 0 Reach satisfies"),
+        Some("Reach")
+    );
+    assert_eq!(
+        synthesis_owner_declaration("synthesis 0 objective objective"),
+        Some("objective")
+    );
+    assert_eq!(synthesis_owner_declaration("verify Reach"), None);
 }
