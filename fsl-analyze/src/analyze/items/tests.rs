@@ -175,6 +175,7 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::GraphStopRetention { .. }
         | Refusal::NativeGraphConstruction { .. }
         | Refusal::NativeGraphAllocation { .. }
+        | Refusal::NativeReplayAllocation(_)
         | Refusal::UnboundProtocolCapacities(_)
         | Refusal::TaskReplay(_)
         | Refusal::TaskCounterexampleWire(_)

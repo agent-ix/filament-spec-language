@@ -2433,6 +2433,16 @@ pub(crate) fn model_settlement_refusal(
         fsl_replay::ModelCheckSettlementError::OutputAdmission { rejection, failure } => {
             Err(AnalyzeRefusal::CertificateRetention { rejection, failure })
         }
+        fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) => match *original {
+            fsl_replay::ReplayRefusal::Admission(
+                fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
+            ) if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED => {
+                Ok(Refusal::NativeReplayAllocation(record))
+            }
+            original => Err(AnalyzeRefusal::ModelSettlement(
+                fsl_replay::ModelCheckSettlementError::ReplayMaterialization(Box::new(original)),
+            )),
+        },
         refusal => Err(AnalyzeRefusal::ModelSettlement(refusal)),
     }
 }

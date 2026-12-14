@@ -2080,6 +2080,8 @@ pub enum AnalyzeRefusal {
     /// Replay byte materialization stopped with its original native denial.
     #[error(transparent)]
     ReplayMaterialization(Box<fsl_replay::ReplayRefusal>),
+    /// The original item-local replay acquisition allocation record.
+    NativeReplayAllocation(Box<fsl_semantics::model::observation::AdmissionRecord>),
     /// Replacement native model metadata could not be admitted before consuming its original box.
     #[error("native model metadata retention refused: {failure:?}")]
     ModelMetadataRetention {
@@ -6724,9 +6726,10 @@ fn settle(
                     output_admission,
                 )?,
                 Refusal::NativeGraphAllocation {
-                    original: _original,
+                    original: _,
                     record: allocation,
-                } => {
+                }
+                | Refusal::NativeReplayAllocation(allocation) => {
                     let refusal = document::effect_decision::allocation_refusal(&allocation);
                     settle(
                         index,
