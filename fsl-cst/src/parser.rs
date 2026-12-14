@@ -3328,10 +3328,16 @@ mod tests {
             )
             .expect("the unit parses");
         let applied = parsed.parser_work();
-        let per_run_budget = (significant as u128 + 1) * SyntaxLimits::default().work_units as u128;
-        assert_eq!(applied.budget, 2 * per_run_budget, "prelude and main parse");
-        assert!(applied.steps > steps as u128, "the prelude adds its steps");
-        assert!(applied.steps <= applied.budget);
+        // The unit has 25 significant tokens, so each engine run is held to
+        // (25 + 1) * 288 = 7488 steps and the two runs (selection prelude,
+        // main parse) to 14976.
+        assert_eq!(significant, 25);
+        assert_eq!(applied.budget, 2 * 26 * 288);
+        // The main run took `steps` (counted by a direct engine run above, 487);
+        // the prelude read the 4-token header and its profile in 23 more.
+        assert_eq!(steps, 487);
+        assert_eq!(applied.steps, 487 + 23);
+        assert!(applied.steps < applied.budget);
     }
 
     #[ix_trace_rs::trace("NFR-141-AC-8")]

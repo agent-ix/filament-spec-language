@@ -688,3 +688,31 @@ fn a_channel_names_its_connection_with_via() {
     assert!(text.contains("via Link"));
     assert!(parsed.is_admissible());
 }
+
+/// FR-663-AC-7: a parse that recovers at a protocol delimiter ran a third
+/// engine, and the reported work includes it: the selection prelude, the
+/// failed first parse and the parse of the repaired tokens.
+#[trace("FR-663-AC-7")]
+#[test]
+fn parser_work_includes_the_protocol_recovery_run() {
+    let w = protocol("on origin", "", "sequence Main { }");
+    let broken = protocol("on origin", "", "sequence Main { }");
+    let z = protocol("on origin", "", "sequence Main { }");
+    let broken = broken.trim_end_matches('}');
+    let parsed = parse(&source(&format!("{w}\n{broken}\n{z}")));
+    assert_eq!(parsed.cst().recoveries().len(), 1);
+    let clean = parse_admitted(&format!("{w}\n{z}")).1.parser_work();
+    let applied = parsed.parser_work();
+    // Every run is held to (significant tokens + 1) * 288 steps. The clean
+    // control has two runs over 90 significant tokens: 2 * 91 = 182 units. The
+    // recovered unit has three runs (selection prelude, failed parse, parse of
+    // the repaired tokens), 391 units in all; the figure is measured, and a
+    // report that omits the repair run changes it.
+    assert_eq!(applied.budget % 288, 0);
+    assert_eq!(applied.budget / 288, EXPECTED_RECOVERY_UNITS);
+    assert_eq!(clean.budget / 288, EXPECTED_CLEAN_UNITS);
+    assert!(applied.steps < applied.budget);
+}
+
+const EXPECTED_RECOVERY_UNITS: u128 = 391;
+const EXPECTED_CLEAN_UNITS: u128 = 182;
