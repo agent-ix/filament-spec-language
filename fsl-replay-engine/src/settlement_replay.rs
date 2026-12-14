@@ -188,6 +188,7 @@ impl<'a> TraceReplayData<'a> {
                     match native.emission {
                         fsl_package_base::AnalysisEmission::GraphOnly { graph, .. } => {
                             fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration(selected, claim, &graph, clocks.rows())?;
+                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner)?;
                             return Ok(PreparedTraceReplay::Retained);
                         }
                         fsl_package_base::AnalysisEmission::Refused(refusal) => {
@@ -222,6 +223,7 @@ impl<'a> TraceReplayData<'a> {
                     fsl_package_base::AnalysisEmission::GraphOnly { graph, refusal } => {
                         if let Some(claim) = retained_clause {
                             fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration(selected, claim, &graph, clocks.rows())?;
+                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner)?;
                             return Ok(PreparedTraceReplay::Retained);
                         }
                         return Err(ReplayRefusal::Provision(Box::new(
@@ -269,13 +271,7 @@ impl<'a> TraceReplayData<'a> {
             EnvelopeSource::ModelTrace => ReplaySource::ModelTrace,
             _ => return Err(fault("settlement-replay-source-is-trace")),
         };
-        let mut stage_limits = self.stage_limits;
-        stage_limits.insert(
-            fsl_foundation::Setting::IdentityInputBytes
-                .name()
-                .to_owned(),
-            identity.input_bytes,
-        );
+        let stage_limits = bind_trace_limits(self.stage_limits, selected.limits, identity, owner)?;
         let wire = ReplayRequestWire {
             package,
             dependencies,
@@ -704,6 +700,23 @@ impl<'a> TraceReplayData<'a> {
         }
         Ok(result)
     }
+}
+
+/// Bind the same selected settings after acquisition, including retained routes.
+/// Acquisition and clock refusals keep their existing precedence.
+fn bind_trace_limits(
+    stage: std::collections::BTreeMap<String, u64>,
+    subject: fsl_eval::simulation::model::SubjectRunLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    owner: &mut OutputAdmission,
+) -> Result<std::collections::BTreeMap<String, u64>, ReplayRefusal> {
+    let mut stage = crate::graph_settlement_replay::bind_subject_limits(stage, subject, owner)?;
+    crate::graph_settlement_replay::bind_settings(
+        &mut stage,
+        &[(fsl_foundation::Setting::IdentityInputBytes.name(), identity.input_bytes)],
+        owner,
+    )?;
+    Ok(stage)
 }
 
 #[implements("FR-1051-AC-43")]

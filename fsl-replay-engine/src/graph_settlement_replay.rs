@@ -201,7 +201,7 @@ fn bind_model_limits(
 /// Model admission consumes these numeric subject fields on both routes.
 /// Reader, certificate and compiler-only settings retain their own domains.
 #[implements("FR-1051-AC-43")]
-fn bind_subject_limits(
+pub(crate) fn bind_subject_limits(
     mut stage_limits: std::collections::BTreeMap<String, u64>,
     subject: fsl_eval::simulation::model::SubjectRunLimits,
     owner: &mut OutputAdmission,
@@ -242,7 +242,7 @@ fn bind_subject_limits(
 /// Repeated owned settings agree exactly; absent values are funded and
 /// derived from their original typed owner before constructing the wire.
 #[implements("FR-1051-AC-43")]
-fn bind_settings(
+pub(crate) fn bind_settings(
     stage_limits: &mut std::collections::BTreeMap<String, u64>,
     settings: &[(&'static str, u64)],
     owner: &mut OutputAdmission,

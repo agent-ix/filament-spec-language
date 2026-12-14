@@ -880,7 +880,8 @@ fn replay_model_trace_from_package_with_target<
         };
         if let Some(entry) = invariant_row {
             let system = ModelSystem::new_with_cancel(admission, cancel)
-                .map_err(ReplayRefusal::Admission)?;
+                .map_err(ReplayRefusal::Admission)?
+                .with_identity_limits(limits.spine.assembly.identity);
             system.cancel_plan_with(cancel);
             poll_cancel(cancel)?;
             // FR-128, FR-951: an `invariant` state clause is read from the
@@ -906,7 +907,8 @@ fn replay_model_trace_from_package_with_target<
         } else {
             ModelSystem::new_with_cancel(admission, cancel)
         }
-        .map_err(ReplayRefusal::Admission)?;
+        .map_err(ReplayRefusal::Admission)?
+        .with_identity_limits(limits.spine.assembly.identity);
         system.cancel_plan_with(cancel);
         poll_cancel(cancel)?;
         if for_deadlock || for_race || matches!(payload.kind, CounterexampleKind::TimeLock) {
@@ -1119,7 +1121,8 @@ pub fn check_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
                 ))?;
                 if let Some(clause) = resolve_invariant(envelope, package.0)? {
                     let system = ModelSystem::new_with_cancel(simulation(subject), cancel)
-                        .map_err(ReplayRefusal::Admission)?;
+                        .map_err(ReplayRefusal::Admission)?
+                        .with_identity_limits(compilation.1.spine.assembly.identity);
                     system.cancel_plan_with(cancel);
                     poll_cancel(cancel)?;
                     let settlement = invariant(&system, payload, clause.name());
@@ -1142,7 +1145,8 @@ pub fn check_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
                 } else {
                     ModelSystem::new_with_cancel(simulation(subject), cancel)
                 }
-                .map_err(ReplayRefusal::Admission)?;
+                .map_err(ReplayRefusal::Admission)?
+                .with_identity_limits(compilation.1.spine.assembly.identity);
                 system.cancel_plan_with(cancel);
                 poll_cancel(cancel)?;
                 let evaluator_clause = clause.map(|clause| clause);
@@ -1653,7 +1657,9 @@ pub fn check_protocol_trace<
                 )?
             };
             let simulation = simulation(&subject.model);
-            let model = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+            let model = ModelSystem::new_with_cancel(simulation.clone(), cancel)
+                .map_err(ReplayRefusal::Admission)?
+                .with_identity_limits(compilation.1.spine.assembly.identity);
             model.cancel_plan_with(cancel);
             admit_protocol_capacities(&model, &simulation, subject)?;
             let protocol_subject = ProtocolSubject {
@@ -1955,7 +1961,8 @@ fn replay_protocol_trace_from_package_with_target<
         },
     };
     let model = ModelSystem::new_with_cancel(simulation.clone(), cancel)
-        .map_err(ReplayRefusal::Admission)?;
+        .map_err(ReplayRefusal::Admission)?
+        .with_identity_limits(limits.spine.assembly.identity);
     model.cancel_plan_with(cancel);
     let protocol_subject = ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
