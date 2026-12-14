@@ -3262,7 +3262,7 @@ fn file_uses(
         field_bindings: Vec::new(),
         local_types: Vec::new(),
         local_struct_fields: BTreeMap::new(),
-        local_type_names: BTreeSet::new(),
+        type_scopes: Vec::new(),
         references: imports
             .references
             .into_iter()
@@ -3354,6 +3354,68 @@ impl<'ast> Visit<'ast> for ImportCollector<'_> {
     }
 }
 
+/// What one module or block binds as a type name; a name maps to whether it
+/// is the std item. A module scope ends the lexical lookup.
+struct TypeScope {
+    module: bool,
+    names: BTreeMap<String, bool>,
+}
+
+impl TypeScope {
+    fn from_items<'i>(module: bool, items: impl IntoIterator<Item = &'i syn::Item>) -> Self {
+        let mut names = BTreeMap::new();
+        for item in items {
+            match item {
+                syn::Item::Struct(item) => {
+                    names.insert(item.ident.to_string(), false);
+                }
+                syn::Item::Enum(item) => {
+                    names.insert(item.ident.to_string(), false);
+                }
+                syn::Item::Union(item) => {
+                    names.insert(item.ident.to_string(), false);
+                }
+                syn::Item::Type(item) => {
+                    names.insert(item.ident.to_string(), false);
+                }
+                syn::Item::Use(item) => Self::bind_use(&item.tree, None, &mut names),
+                _ => {}
+            }
+        }
+        Self { module, names }
+    }
+
+    /// Records the name each `use` leaf binds and whether its path starts at
+    /// `std`/`core`/`alloc`.
+    fn bind_use(tree: &UseTree, first: Option<&str>, names: &mut BTreeMap<String, bool>) {
+        match tree {
+            UseTree::Path(path) => {
+                let ident = path.ident.to_string();
+                let next = first.unwrap_or(ident.as_str());
+                Self::bind_use(&path.tree, Some(next), names);
+            }
+            UseTree::Name(name) => {
+                names.insert(
+                    name.ident.to_string(),
+                    first.is_some_and(|first| matches!(first, "std" | "core" | "alloc")),
+                );
+            }
+            UseTree::Rename(rename) => {
+                names.insert(
+                    rename.rename.to_string(),
+                    first.is_some_and(|first| matches!(first, "std" | "core" | "alloc")),
+                );
+            }
+            UseTree::Glob(_) => {}
+            UseTree::Group(group) => {
+                for tree in &group.items {
+                    Self::bind_use(tree, first, names);
+                }
+            }
+        }
+    }
+}
+
 struct UseVisitor<'a> {
     dependencies: &'a BTreeMap<String, String>,
     local_aliases: &'a BTreeMap<String, Reference>,
@@ -3367,8 +3429,8 @@ struct UseVisitor<'a> {
     field_bindings: Vec<BTreeMap<String, Option<BTreeMap<String, Reference>>>>,
     local_types: Vec<BTreeMap<String, Option<String>>>,
     local_struct_fields: BTreeMap<String, BTreeMap<String, Reference>>,
-    /// Every type the file declares itself, which can shadow `Option`/`Result`.
-    local_type_names: BTreeSet<String>,
+    /// The type names each module or block scope binds, innermost last.
+    type_scopes: Vec<TypeScope>,
     references: BTreeSet<WorkspaceUse>,
 }
 
@@ -3422,15 +3484,23 @@ impl UseVisitor<'_> {
     }
 
     /// Whether an `Option`/`Result` path is the std one: spelled through
-    /// `std`/`core`/`alloc`, or unqualified with no local type or import of
-    /// that name in scope.
+    /// `std`/`core`/`alloc`, or unqualified with nothing binding that name in
+    /// the use site's own module or enclosing blocks (the prelude wrapper).
     #[implements("FR-060-AC-11")]
     fn is_std_path(&self, path: &syn::TypePath) -> bool {
         let segments = &path.path.segments;
         match segments.first().map(|segment| segment.ident.to_string()) {
             Some(first) if segments.len() > 1 => matches!(first.as_str(), "std" | "core" | "alloc"),
             Some(name) => {
-                !self.local_type_names.contains(&name) && !self.local_aliases.contains_key(&name)
+                for scope in self.type_scopes.iter().rev() {
+                    if let Some(std) = scope.names.get(&name) {
+                        return *std;
+                    }
+                    if scope.module {
+                        break;
+                    }
+                }
+                true
             }
             None => false,
         }
@@ -4092,24 +4162,8 @@ impl<'ast> Visit<'ast> for LocalStructCollector<'_, '_> {
             .generic_types
             .push(generic_type_names(&item.generics));
         self.uses.record_local_struct(item);
-        self.uses.local_type_names.insert(item.ident.to_string());
         self.uses.generic_types.pop();
         syn::visit::visit_item_struct(self, item);
-    }
-
-    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
-        self.uses.local_type_names.insert(item.ident.to_string());
-        syn::visit::visit_item_enum(self, item);
-    }
-
-    fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
-        self.uses.local_type_names.insert(item.ident.to_string());
-        syn::visit::visit_item_union(self, item);
-    }
-
-    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
-        self.uses.local_type_names.insert(item.ident.to_string());
-        syn::visit::visit_item_type(self, item);
     }
 }
 
@@ -4266,9 +4320,24 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
     }
 
     #[implements("FR-060-AC-11")]
+    fn visit_file(&mut self, file: &'ast syn::File) {
+        self.type_scopes
+            .push(TypeScope::from_items(true, &file.items));
+        syn::visit::visit_file(self, file);
+        self.type_scopes.pop();
+    }
+
+    #[implements("FR-060-AC-11")]
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         let inherited = std::mem::take(&mut self.generic_types);
+        let items = item.content.as_ref().map(|(_, items)| items);
+        if let Some(items) = items {
+            self.type_scopes.push(TypeScope::from_items(true, items));
+        }
         syn::visit::visit_item_mod(self, item);
+        if items.is_some() {
+            self.type_scopes.pop();
+        }
         self.generic_types = inherited;
     }
 
@@ -4330,7 +4399,15 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
         self.with_scope();
+        self.type_scopes.push(TypeScope::from_items(
+            false,
+            block.stmts.iter().filter_map(|statement| match statement {
+                syn::Stmt::Item(item) => Some(item),
+                _ => None,
+            }),
+        ));
         syn::visit::visit_block(self, block);
+        self.type_scopes.pop();
         self.leave_scope();
     }
 
@@ -5593,7 +5670,7 @@ mod tests {
                     field_bindings: Vec::new(),
                     local_types: Vec::new(),
                     local_struct_fields: BTreeMap::new(),
-                    local_type_names: std::collections::BTreeSet::new(),
+                    type_scopes: Vec::new(),
                     references: std::collections::BTreeSet::new(),
                 };
                 uses.with_scope();
@@ -5909,7 +5986,7 @@ mod tests {
     #[trace("FR-060-AC-11")]
     fn workspace_inferred_receivers_follow_declared_shapes_per_fixture() {
         // (name, provider, consumer, [(method, unused)])
-        let rows: [(&str, &str, &str, &[(&str, bool)]); 9] = [
+        let rows: [(&str, &str, &str, &[(&str, bool)]); 11] = [
             (
                 "direct provider method named unwrap",
                 "pub struct Wrapper; pub struct Actual;\nimpl Wrapper { pub fn unwrap(&self) -> Actual { Actual } pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
@@ -5957,6 +6034,18 @@ mod tests {
                 "pub struct Decoy; impl Decoy { pub fn count_ones(&self) -> u16 { 2 } }\n",
                 "pub struct Result<T>(pub T); impl<T> Result<T> { pub fn unwrap(self) -> u8 { 1 } } pub fn bits(x: std::result::Result<provider::Decoy, ()>) -> u16 { x.unwrap().count_ones() }\n",
                 &[("Decoy::count_ones", false)],
+            ),
+            (
+                "a Result in an unrelated module does not shadow the prelude",
+                "pub struct Decoy; impl Decoy { pub fn count_ones(&self) -> u16 { 2 } }\n",
+                "pub mod unrelated { pub struct Result<T>(pub T); } pub fn bits(x: Result<provider::Decoy, ()>) -> u16 { x.unwrap().count_ones() }\n",
+                &[("Decoy::count_ones", false)],
+            ),
+            (
+                "a crate-local import renamed to Result shadows the prelude",
+                "pub struct Decoy; impl Decoy { pub fn count_ones(&self) -> u16 { 2 } }\n",
+                "mod local { pub struct Reply<T>(pub T); impl<T> Reply<T> { pub fn unwrap(self) -> u8 { 1 } } } use crate::local::Reply as Result; pub fn bits(x: Result<provider::Decoy>) -> u32 { x.unwrap().count_ones() }\n",
+                &[("Decoy::count_ones", true)],
             ),
             (
                 "map_err then ? on Result<Actual, E>",
