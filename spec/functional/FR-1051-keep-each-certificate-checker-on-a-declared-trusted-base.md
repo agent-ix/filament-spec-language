@@ -377,6 +377,7 @@ interface data definition:
 - `fsl_replay_base::target::ModelSubjectTarget`
 - `fsl_replay_base::model_check::subject_identity::SubjectIdentity`
 - `fsl_replay_base::model_check::hyper_smt_outcome::ProductMember`
+- `fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity`
 - `fsl_replay_base::target::ReplayTarget`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::HybridCertificate`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::Body`
@@ -627,6 +628,10 @@ universe concatenation, including funding of those inputs, belong to the
 checker before it invokes the component writer. Identity constructors,
 `SubjectIdentity::of`, `bound_key` and `universe` are not admitted by these
 entries. `ProductMember` is B-12 data only.
+`HyperProductIdentity` is also B-12 data only (origin QSL-4555); its exact
+C-3 getters `clause`, `subjects` and `instance` return only the held member
+references. Its constructors, `of`, `check_subjects`, `check_instance` and
+encoding operations remain outside this admission.
 The exact C-1 functions
 `fsl_replay_base::shared_wire::transition::protocol_transition_wire_with_budget`,
 `fsl_replay_base::shared_wire::transition::protocol_send_record_wire_with_budget`
