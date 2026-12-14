@@ -18,15 +18,15 @@ use super::tests::{
     settled, slot, weak_each, PACKAGE,
 };
 use super::*;
+use filament_exact::NodeKey;
+use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
+use fsl_foundation::RequestIndex;
 use fsl_replay_base::outcome::label::ItemLabel;
-use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome, ProofBasis,
     TerminalValue,
 };
-use filament_exact::NodeKey;
-use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
-use fsl_foundation::RequestIndex;
+use fsl_replay_settle::TerminalRecord;
 
 const PRODUCER: &str = "producer@1";
 const CONSUMER: &str = "consumer@1";

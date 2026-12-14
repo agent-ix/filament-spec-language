@@ -122,16 +122,7 @@ use fsl_replay_base::result::terminal_data::{IdleTailUndecided, IncompleteCause}
 use fsl_replay_certificate_check::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_certification, read_plugin_inconclusive_cause,
 };
-
-/// Who produced an entry. FR-331's Certification table fixes `trusted` for a
-/// backend loaded as a plugin (FR-305), so the reader needs to know.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EntryOrigin {
-    /// A first-party backend.
-    FirstParty,
-    /// A backend loaded as a plugin.
-    Plugin,
-}
+pub use fsl_route::ProviderParty;
 
 /// The limit a `limit-reached` cause names (FSpec FR-461), kept as written.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -515,7 +506,7 @@ fn parse_certification(text: &str) -> Option<Certification> {
 pub fn read_result_entry(
     entry: &Value,
     item_index: usize,
-    origin: EntryOrigin,
+    origin: ProviderParty,
 ) -> Result<ResultEntry, ResultEntryRefusal> {
     read_entry(entry, origin).map_err(|defect| defect.into_refusal(item_index))
 }
@@ -537,7 +528,7 @@ pub fn read_analyze_record(
     record: &Value,
     request_index: u64,
     kind: &str,
-    origin: EntryOrigin,
+    origin: ProviderParty,
     counterexample: bool,
 ) -> Result<ResultEntry, ResultEntryRefusal> {
     let index = usize::try_from(request_index).map_err(|_| ResultEntryRefusal {
@@ -668,7 +659,7 @@ pub fn read_analyze_record(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
-fn read_entry(entry: &Value, origin: EntryOrigin) -> Result<ResultEntry, Defect> {
+fn read_entry(entry: &Value, origin: ProviderParty) -> Result<ResultEntry, Defect> {
     // Step 1.
     let Value::Object(members) = entry else {
         return Err(Defect::wrong_kind(String::new()));
@@ -814,8 +805,8 @@ fn check_defined(members: &Map<String, Value>, shape: &Shape) -> Result<(), Defe
 /// basis: `None` when it leaves the choice between `certified` and
 /// `uncertified` to a check the entry does not show.
 #[ix_trace_rs::string_edge]
-fn expected_certification(origin: EntryOrigin, basis: Option<&Value>) -> Option<Certification> {
-    if origin == EntryOrigin::Plugin {
+fn expected_certification(origin: ProviderParty, basis: Option<&Value>) -> Option<Certification> {
+    if origin == ProviderParty::ThirdParty {
         return Some(Certification::Trusted);
     }
     let basis = basis?.as_object()?;
@@ -846,12 +837,12 @@ fn expected_certification(origin: EntryOrigin, basis: Option<&Value>) -> Option<
 #[ix_trace_rs::string_edge]
 fn read_certification(
     members: &Map<String, Value>,
-    origin: EntryOrigin,
+    origin: ProviderParty,
 ) -> Result<Certification, Defect> {
     const POINTER: &str = "/certification";
     let value = member(members, "certification")?;
-    if origin == EntryOrigin::Plugin {
-        read_plugin_certification(Some(value), fsl_route::ProviderParty::ThirdParty)?;
+    if origin == ProviderParty::ThirdParty {
+        read_plugin_certification(Some(value), ProviderParty::ThirdParty)?;
         return Ok(Certification::Trusted);
     }
     let text = value
@@ -908,8 +899,8 @@ enum CauseValue {
 }
 
 #[ix_trace_rs::string_edge]
-fn read_basis(value: &Value, origin: EntryOrigin) -> Result<ProofBasis, Defect> {
-    if origin == EntryOrigin::FirstParty {
+fn read_basis(value: &Value, origin: ProviderParty) -> Result<ProofBasis, Defect> {
+    if origin == ProviderParty::FirstParty {
         if let Some(kind) = value.get("type").and_then(Value::as_str) {
             match kind {
                 "bounded-proof" => {
@@ -1660,7 +1651,7 @@ fn read_diagnostic(value: &Value, pointer: &str) -> Result<Diagnostic, Defect> {
 #[ix_trace_rs::string_edge]
 fn assemble(
     result: ResultValue,
-    origin: EntryOrigin,
+    origin: ProviderParty,
     certification: Option<Certification>,
     main: Main,
     rest: Rest,
@@ -1690,10 +1681,10 @@ fn assemble(
     let mut limit_reached = None;
     let record = match (result, main) {
         (ResultValue::Proved, Main::Basis(basis)) => match origin {
-            EntryOrigin::Plugin => {
+            ProviderParty::ThirdParty => {
                 TerminalRecord::from_plugin_proof(index, backend.clone(), basis)?
             }
-            EntryOrigin::FirstParty => settled_record(
+            ProviderParty::FirstParty => settled_record(
                 index,
                 backend.clone(),
                 TerminalValue::Proved {
@@ -1706,10 +1697,12 @@ fn assemble(
         (ResultValue::Tested, _) => TerminalRecord::tested(index, backend.clone()),
         (ResultValue::Refuted, _) => refuted_record(index, backend.clone(), None),
         (ResultValue::Inconclusive, Main::Cause(CauseValue::Inconclusive(cause))) => match origin {
-            EntryOrigin::Plugin => {
+            ProviderParty::ThirdParty => {
                 TerminalRecord::from_plugin_inconclusive(index, backend.clone(), cause)?
             }
-            EntryOrigin::FirstParty => TerminalRecord::inconclusive(index, backend.clone(), cause),
+            ProviderParty::FirstParty => {
+                TerminalRecord::inconclusive(index, backend.clone(), cause)
+            }
         },
         (
             ResultValue::Incomplete,
@@ -1808,7 +1801,7 @@ mod byte_certification_tests {
                     "certification": "certified"
                 }),
                 3,
-                EntryOrigin::FirstParty,
+                ProviderParty::FirstParty,
             )
             .expect("the strict first-party reader accepts this proof");
             assert_eq!(entry.certification, Some(Certification::Certified));
@@ -1886,7 +1879,7 @@ mod original_plugin_cause_tests {
         let original_basis = std::ptr::from_ref(basis.as_ref());
         let defect = assemble(
             ResultValue::Inconclusive,
-            EntryOrigin::Plugin,
+            ProviderParty::ThirdParty,
             None,
             Main::Cause(CauseValue::Inconclusive(
                 InconclusiveCause::ProofNotCertified {

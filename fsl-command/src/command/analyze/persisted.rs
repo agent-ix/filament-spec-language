@@ -11,7 +11,7 @@ use filament_canonical::{Encode, Limits, Writer};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
-use fsl_replay::planner::{read_analyze_record, EntryOrigin, ResultEntryRefusal};
+use fsl_replay::planner::{read_analyze_record, ResultEntryRefusal};
 use fsl_replay::{Certification, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue};
 use fsl_route::ProviderOrigin;
 use serde::{Deserialize, Serialize};
@@ -1340,10 +1340,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 &read.record,
                 read.request_index,
                 kind,
-                match party {
-                    fsl_route::ProviderParty::FirstParty => EntryOrigin::FirstParty,
-                    fsl_route::ProviderParty::ThirdParty => EntryOrigin::Plugin,
-                },
+                party,
                 read.counterexample.is_some(),
             )?;
             if let Some(reached) = &entry.limit_reached {

@@ -9,7 +9,7 @@ use fsl_analyze::model_check::digital::{
 };
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_foundation::Span;
-use fsl_replay::planner::{read_result_entry, EntryCause, EntryOrigin};
+use fsl_replay::planner::{read_result_entry, EntryCause, ProviderParty};
 use fsl_replay::{NotDigitisable, NotDigitisableRule};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -447,7 +447,7 @@ fn the_not_digitisable_member_round_trips_through_the_strict_reader() {
         json!({"result": "declined", "kind": "temporal-satisfaction", "backend": "en-1",
             "request_index": 1, "cause": {"type": "invalid-input"}, "diagnostic": diagnostic})
     };
-    for origin in [EntryOrigin::FirstParty, EntryOrigin::Plugin] {
+    for origin in [ProviderParty::FirstParty, ProviderParty::ThirdParty] {
         let read = read_result_entry(&entry(&diagnostic), 0, origin).expect("a declined entry");
         assert_eq!(read.not_digitisable, Some(expected));
         assert_eq!(read.diagnostic.as_ref(), Some(&diagnostic));
@@ -477,7 +477,7 @@ fn the_not_digitisable_member_round_trips_through_the_strict_reader() {
         (backwards, EntryCause::InvalidValue),
         (other_cause, EntryCause::UnknownMember),
     ] {
-        let refusal = read_result_entry(&entry(&written), 0, EntryOrigin::FirstParty)
+        let refusal = read_result_entry(&entry(&written), 0, ProviderParty::FirstParty)
             .expect_err("a departure is refused");
         assert_eq!(refusal.pointer, member, "{written}");
         assert_eq!(refusal.cause, cause, "{written}");

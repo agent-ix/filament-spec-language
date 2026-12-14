@@ -60,13 +60,13 @@ mod transfer_tests;
 pub use accounting::AccountingContext;
 pub use admitted_declaration::AdmittedDeclarationRefusal;
 pub use compose::{DischargeEntry, DischargeRecord, DischargeSource, Relation};
-pub use declaration::{
-    ClauseFacts, ClauseForm, DerivedSlot, EnvSupplies, EnvironmentMember,
-    ItemRole, PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
-};
 pub(crate) use declaration::strength_implies;
+pub use declaration::{
+    ClauseFacts, ClauseForm, DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole,
+    PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
+};
 pub use entry::{
-    read_analyze_record, read_result_entry, EntryCause, EntryOrigin, LimitFacts, ResultEntry,
+    read_analyze_record, read_result_entry, EntryCause, LimitFacts, ProviderParty, ResultEntry,
     ResultEntryRefusal, TaskSearchEdge, TaskSearchEvidence, TaskSearchFrontier, TaskSearchNode,
 };
 pub use from_admitted::{
@@ -101,6 +101,7 @@ pub use settle::{
 pub use step_for_step::StepForStep;
 pub(crate) use step_for_step::{StepArm, StepRow};
 pub use transfer::{
-    admit_transfer_subjects, read_supplied_transfer_premise, settle_transfer, AdmittedTransferSubjects,
-    SettledTransfer, SuppliedTransferPremise, TransferPremise, TransferSettlementRefusal,
+    admit_transfer_subjects, read_supplied_transfer_premise, settle_transfer,
+    AdmittedTransferSubjects, SettledTransfer, SuppliedTransferPremise, TransferPremise,
+    TransferSettlementRefusal,
 };

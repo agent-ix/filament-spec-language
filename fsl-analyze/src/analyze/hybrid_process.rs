@@ -15,7 +15,7 @@ use filament_semantic_value::fairness::FairnessKind;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_base::wire_id::WireGraph;
-use fsl_replay::planner::{read_result_entry, EntryOrigin};
+use fsl_replay::planner::{read_result_entry, ProviderParty};
 use fsl_replay::{
     read_plugin_certification, HybridAnswer, HybridEntryRefusal, HybridProcessDependency,
     HybridProcessItem, HybridProcessPackageContext, HybridProcessRequest, HybridProcessStage,
@@ -79,7 +79,7 @@ pub(super) struct ProcessCall<'a> {
     pub(super) deadline_ms: u64,
     /// The registered party of the provider: it decides which certification
     /// label a `proved` entry may state (FR-290-AC-22).
-    pub(super) party: fsl_route::ProviderParty,
+    pub(super) party: ProviderParty,
 }
 
 /// The item's answer, or the report that settles it without one.
@@ -133,7 +133,7 @@ pub(super) fn answer(
                 detail,
             )))
         }
-        Err(HybridEntryRefusal::NotRead(_)) => Err(unread_entry(entry)),
+        Err(HybridEntryRefusal::NotRead(_)) => Err(unread_entry(entry, call.party)),
     }
 }
 
@@ -259,14 +259,14 @@ fn item_entry<'a>(
 /// solver result cannot hold. No other result is a hybrid provider's answer:
 /// a `proved`, `tested`, `measured`, `declined` or `refuted` entry that
 /// `read_entry` did not read is refused, never settled as the entry says.
-fn unread_entry(entry: &Value) -> EngineReport {
+fn unread_entry(entry: &Value, party: ProviderParty) -> EngineReport {
     match entry.get("result").and_then(Value::as_str) {
         Some("failed") => match entry.get("cause").and_then(failure_of) {
             Some(failure) => tool_failed(failure),
             None => report(TerminalValue::Failed),
         },
         Some("unsupported" | "inconclusive" | "incomplete") => {
-            match read_result_entry(entry, 0, EntryOrigin::Plugin) {
+            match read_result_entry(entry, 0, party) {
                 Ok(read)
                     if matches!(
                         read.record.value(),

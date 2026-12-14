@@ -18,8 +18,8 @@ use serde_json::{json, Map, Value};
 
 use super::declaration::SlotRole;
 use super::json::{array, canonical_text, check_members, count, object, require, string, Fault};
-use fsl_replay_base::proof_result::child;
 use fsl_package_base::ObligationIdentity;
+use fsl_replay_base::proof_result::child;
 use ix_trace_rs::implements;
 
 /// The FSpec FR-331 spelling used by planner item and result documents.

@@ -909,7 +909,7 @@ mod persisted_analyze {
                     let unsupported = json!({"result":"failed", "settled_by":"result", "backend":BACKEND,
                         "cause":{"kind":"tool-failure","defect":"crash"}});
                     assert!(matches!(fsl_replay::planner::read_analyze_record(&unsupported, 0, "value-validity",
-                        fsl_replay::planner::EntryOrigin::FirstParty, false),
+                        fsl_replay::planner::ProviderParty::FirstParty, false),
                         Err(fsl_replay::planner::ResultEntryRefusal { cause: fsl_replay::planner::EntryCause::UnsupportedFeature { .. }, .. })),
                         "the analyze adapter must not coarsen an unsupported terminal family");
 
