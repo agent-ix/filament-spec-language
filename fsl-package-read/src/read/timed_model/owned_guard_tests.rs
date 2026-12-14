@@ -347,6 +347,7 @@ fn guard_families_deep_local_reader_and_family_owned_traits_use_heap_walks() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let node = id(1);
+            let retained_package = node.package.clone();
             let mut raw = CheckedTerm::aggregate(vec![CheckedTerm::binding(
                 "predicate",
                 CheckedTerm::reference(node.clone()),
@@ -408,6 +409,14 @@ fn guard_families_deep_local_reader_and_family_owned_traits_use_heap_walks() {
             drop(cloned);
             drop(parsed);
             crate::term_scan::deep::dismantle(raw);
+            assert_eq!(retained_package.as_ref(), "p");
+            assert_eq!(
+                std::sync::Arc::strong_count(&retained_package),
+                2,
+                "native owners and explicit raw cleanup retain no extra strong owner"
+            );
+            drop(node);
+            assert_eq!(std::sync::Arc::strong_count(&retained_package), 1);
         })
         .unwrap()
         .join()

@@ -678,7 +678,6 @@ mod family_tests {
     #[test]
     #[trace("FSpec-FR-322-AC-570")]
     fn guard_families_mixed_outer_parts_have_one_prefix_and_ordered_atomic_suffix() {
-        use filament_exact::NodeTag;
         use fsl_package_read::internal::test_support::reader_fixtures::admitted_guard_family_witness;
         let admitted = admitted_guard_family_witness().unwrap();
         let id = |name: &str| CheckedNodeId {
