@@ -76,6 +76,8 @@ pub struct PremiseResult {
     /// FR-331 carries them in no result member, so a result read from bytes
     /// has none; an in-process producer sets them.
     pub(crate) model_claim_assumptions: BTreeSet<String>,
+    /// The used set `U(G)` of a `component-guarantee` result (FSpec FR-176).
+    pub(crate) assumptions_used: Vec<u64>,
     /// The entry's FR-272 diagnostic, kept as written.
     pub(crate) diagnostic: Option<Value>,
     /// The limit an `incomplete` entry's `limit-reached` cause names.
@@ -100,6 +102,7 @@ impl PremiseResult {
             record,
             certification,
             model_claim_assumptions: BTreeSet::new(),
+            assumptions_used: Vec::new(),
             diagnostic: None,
             limit_reached: None,
             wire: None,
@@ -115,6 +118,7 @@ impl PremiseResult {
             item,
             certification: entry.certification,
             model_claim_assumptions: BTreeSet::new(),
+            assumptions_used: Vec::new(),
             diagnostic: entry.diagnostic,
             limit_reached: entry.limit_reached,
             record: entry.record,
@@ -261,6 +265,8 @@ pub struct SettlementRequest {
     pub(crate) max_work: Option<u64>,
     /// The caller's fallback work budget used during request admission.
     pub(crate) admission_budget: u64,
+    /// The run digest and `documents` entries (FSpec FR-492 step 8).
+    pub(crate) run: super::ag1::RunBinding,
 }
 
 impl SettlementRequest {
@@ -1007,7 +1013,7 @@ fn admit_header(composition: bool, top: &Map<String, Value>, package: &str) -> R
     } else {
         &["limits"]
     };
-    check_members(top, "", &["format", "item", "package", "slots"], optional)?;
+    check_members(top, "", super::ag1::required_members(composition), optional)?;
     check_shapes(top)?;
     if string(require(top, "format", "")?, "/format")? != FORMAT {
         return Err(Fault::invalid("/format".to_owned()));
@@ -1122,7 +1128,9 @@ fn admit_parsed(
                 }
             }
             read_assumptions(entry, &pointer, false)?;
-            guarantees.push(PremiseResult::from_entry(item, entry_value, wire));
+            let mut premise = PremiseResult::from_entry(item, entry_value, wire);
+            premise.assumptions_used = super::ag1::read_used(entry, &pointer, None)?;
+            guarantees.push(premise);
         }
     }
 
@@ -1147,6 +1155,9 @@ fn admit_parsed(
 
     // Step 7: each discharge entry.
     let discharges = admit_discharges(declaration, top, &request_slots, &guarantees)?;
+    super::ag1::admit_peer_discharges(declaration, top)?;
+    // Step 8: the composition's `documents`.
+    let run = super::ag1::admit_documents(declaration, top, context)?;
     let (fixed_point, fixed_point_comparisons, fixed_point_exhausted) = admit_fixed_point(
         declaration,
         &guarantees,
@@ -1173,6 +1184,7 @@ fn admit_parsed(
         discharges,
         max_work,
         admission_budget: budget.max_work,
+        run,
         declaration: owned_declaration,
     })
 }
@@ -1257,7 +1269,7 @@ fn check_premise_result_shape(value: &Value, pointer: &str) -> Result<(), Fault>
         members,
         pointer,
         &["request", "result"],
-        &["assumptions", "counterexamples"],
+        &["assumptions", "assumptions_used", "counterexamples"],
     )?;
     object(
         require(members, "request", pointer)?,
@@ -1911,6 +1923,7 @@ fn read_slot_result(
                 read_assumptions(result, &pointer, derived.role == SlotRole::ModelClaim)?;
             let mut premise = PremiseResult::from_entry(item, entry, wire);
             premise.model_claim_assumptions = assumptions;
+            premise.assumptions_used = super::ag1::read_used(result, &pointer, Some(derived))?;
             SlotFill::Result(Box::new(premise))
         }
     };
@@ -2378,7 +2391,7 @@ mod original_context_tests {
             .collect::<Vec<_>>();
         json!({"format":FORMAT,"package":declaration.package,
             "item":{"role":"composition","node":super::super::tests::node_key_json(&declaration.node)},
-            "slots":slots,"guarantees":pool})
+            "slots":slots,"guarantees":pool,"documents":super::super::ag1::tests::documents_for(declaration)})
     }
 
     #[trace("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
@@ -2894,6 +2907,7 @@ mod held_slot_tests {
             "item": {"role": "composition",
                 "node": super::super::tests::node_key_json(&declaration.node)},
             "slots": slots,
+            "documents": [],
         })
     }
 

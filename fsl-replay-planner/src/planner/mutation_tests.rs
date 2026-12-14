@@ -169,12 +169,6 @@ const ALLOWED_GENERALIZATIONS: &[AllowedGeneralization] = &[
         change: "duplicate-row",
         reason: "A repeated identical fairness constraint does not strengthen the premise; FR-489 checks each against the same supplied constraint.",
     },
-    AllowedGeneralization {
-        fixture: "composition",
-        pointer: "/guarantees/*/request/temporal/fairness/0/granularity",
-        change: "enum:whole",
-        reason: "FR-380 explicitly permits a supplied Each constraint to imply the Whole form.",
-    },
 ];
 
 fn pointer_matches(pattern: &str, pointer: &str) -> bool {

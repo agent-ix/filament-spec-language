@@ -344,6 +344,7 @@ fn request(
         "package": package.checked().package_name(),
         "item": {"role": declaration.role().as_str(), "node": node_wire(declaration.node())},
         "slots": slot_values,
+        "documents": [],
     });
     if include_proved_pool {
         let guarantees: Vec<Value> = [2_usize, 0]

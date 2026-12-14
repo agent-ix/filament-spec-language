@@ -71,6 +71,12 @@ fn sends() -> ItemKey {
     guarantee_key(PRODUCER, "Sends", &[weak_each()])
 }
 
+/// The producer's own component guarantee: not the clause the consumer's
+/// premises name, so those premises are discharged from the pool.
+fn emits() -> ItemKey {
+    guarantee_key(PRODUCER, "Emits", &[weak_each()])
+}
+
 fn done() -> ItemKey {
     guarantee_key(CONSUMER, "Done", &[])
 }
@@ -141,7 +147,7 @@ pub(super) fn declaration() -> PlannerDeclaration {
     composition_shell(vec![
         slot(
             SlotRole::ComponentGuarantee,
-            SlotKey::Item(sends()),
+            SlotKey::Item(emits()),
             SlotBacking::Item,
             0,
         ),
@@ -219,6 +225,7 @@ pub(super) fn request(declaration: &PlannerDeclaration, pool: &[ItemKey]) -> Val
         "package": PACKAGE,
         "item": {"role": "composition", "node": node_key_json(&declaration.node)},
         "slots": slots,
+        "documents": [],
         "guarantees": guarantees,
     })
 }
@@ -311,6 +318,7 @@ pub(super) fn selected_cycle_request(
         "package": &declaration.package,
         "item": {"role": "composition", "node": node_key_json(&declaration.node)},
         "slots": slots,
+        "documents": [],
         "guarantees": guarantees,
     })
 }

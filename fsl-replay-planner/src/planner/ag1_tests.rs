@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FSpec TC-2125 over the hand-built `Producer`/`Consumer` composition and
+//! FSpec TC-2123's AG-1 rules that the planner decides: the `documents`
+//! member, `assumptions_used`, the peer-slot discharge, the discharge
+//! record's run members, `conditional_on`, the certification cap, the scope
+//! answer and the restricted fairness implication.
+
+use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+use super::super::composition_tests::{
+    declaration, positive_pool, request, COMPONENT_CONSUMER, COMPONENT_PRODUCER, ENVIRONMENT,
+    LIVENESS,
+};
+use super::super::declaration::SlotRole;
+use super::super::key::SlotKey;
+use super::super::settle::PlannerValue;
+use super::super::tests::{invalid, refusal, settled};
+use super::*;
+use fsl_replay_base::proof_result::Certification;
+
+const START: &str = "sha256:606aa978b9566b0a288eb293632dc485ac8e6838adc1eba402078fe762df7215";
+
+/// The `documents` member a request over `declaration` needs: one entry per
+/// reference its component subjects name, each with a digest of the
+/// reference's own bytes, in canonical order.
+pub(in crate::planner) fn documents_for(declaration: &PlannerDeclaration) -> Value {
+    let mut entries: Vec<(Vec<u8>, Value)> = Vec::new();
+    for derived in &declaration.slots {
+        let Some(temporal) = component_key(derived).and_then(|key| key.temporal.as_ref()) else {
+            continue;
+        };
+        for reference in subject_references(&temporal.subject) {
+            let bytes = canonical_bytes(&reference).expect("canonical");
+            if !entries.iter().any(|(held, _)| *held == bytes) {
+                let digest = content_digest(&bytes);
+                entries.push((bytes, json!({"reference": reference, "digest": digest})));
+            }
+        }
+    }
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    Value::Array(entries.into_iter().map(|(_, entry)| entry).collect())
+}
+
+fn start_subject() -> String {
+    super::super::json::canonical_text(&json!({
+        "initial_states": [{"authority": "test", "identity": "start"}],
+        "proof_bounds": [], "universes": [{"authority": "test", "identity": "start"}]}))
+}
+
+/// The positive pool over the shared subject `start`.
+fn start_pool() -> Vec<super::super::key::ItemKey> {
+    let mut pool = positive_pool();
+    for key in &mut pool {
+        if let Some(temporal) = &mut key.temporal {
+            temporal.subject = start_subject();
+        }
+    }
+    pool
+}
+
+/// The positive request over the shared subject `start` with the consumer
+/// slot's key assuming the producer.
+fn assumed() -> (PlannerDeclaration, Value) {
+    let mut declaration = with_start(declaration());
+    let peer = declaration.slots[LIVENESS]
+        .peer_occurrence
+        .clone()
+        .expect("peer");
+    if let SlotKey::Item(key) = &mut declaration.slots[COMPONENT_PRODUCER].key {
+        key.claim = peer;
+    }
+    if let SlotKey::Item(key) = &mut declaration.slots[COMPONENT_CONSUMER].key {
+        key.assumptions = vec![0];
+    }
+    let mut request = request(&declaration, &start_pool());
+    request["documents"] = documents_for(&declaration);
+    (declaration, request)
+}
+
+/// `declaration` with the component subjects naming the snapshot `start`.
+fn with_start(mut declaration: PlannerDeclaration) -> PlannerDeclaration {
+    let text = start_subject();
+    for derived in &mut declaration.slots {
+        if let SlotKey::Item(key) = &mut derived.key {
+            if let Some(temporal) = &mut key.temporal {
+                temporal.subject = text.clone();
+            }
+        }
+        if derived.premise_subject.is_some() {
+            derived.premise_subject = Some(text.clone());
+        }
+    }
+    declaration
+}
+
+#[trace("FSpec-TC-2125", "FSpec-FR-176-AC-10")]
+#[test]
+fn a_content_digest_is_sha256_with_64_lowercase_hex_digits() {
+    let digest = content_digest(b"abc");
+    assert_eq!(
+        digest,
+        "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert!(is_content_digest(&digest));
+    assert!(!is_content_digest(
+        &digest.to_uppercase().replacen("SHA256", "sha256", 1)
+    ));
+    assert!(!is_content_digest(&digest[..digest.len() - 1]));
+}
+
+#[trace("FSpec-TC-2125", "FSpec-FR-492-AC-23")]
+#[test]
+fn a_component_result_fills_its_slot_by_weakening_and_records_the_used_set() {
+    let (declaration, mut request) = assumed();
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Proved);
+    let wire = result.to_wire().expect("wire");
+    assert_eq!(
+        wire["slots"][COMPONENT_CONSUMER]["assumptions_used"],
+        json!([])
+    );
+    let entry = &wire["discharge"]["discharges"][COMPONENT_CONSUMER];
+    assert_eq!(entry["assumptions"], json!([0]));
+    assert_eq!(entry["assumptions_used"], json!([]));
+
+    request["slots"][COMPONENT_CONSUMER]["result"]["assumptions_used"] = json!([0]);
+    let wire = settled(&declaration, &request).to_wire().expect("wire");
+    assert_eq!(wire["value"], "proved");
+    assert_eq!(
+        wire["slots"][COMPONENT_CONSUMER]["assumptions_used"],
+        json!([0])
+    );
+
+    let pointer = format!("/slots/{COMPONENT_CONSUMER}/result/assumptions_used");
+    for used in [json!([2]), json!([0, 0]), json!([1, 0])] {
+        let mut offered = request.clone();
+        offered["slots"][COMPONENT_CONSUMER]["result"]["assumptions_used"] = used;
+        assert_eq!(refusal(&declaration, &offered), invalid(&pointer));
+    }
+    let mut producer = request.clone();
+    producer["slots"][COMPONENT_PRODUCER]["result"]["assumptions_used"] = json!([0]);
+    let pointer = format!("/slots/{COMPONENT_PRODUCER}/result/assumptions_used");
+    assert_eq!(refusal(&declaration, &producer), invalid(&pointer));
+}
+
+#[trace("FSpec-TC-2125", "FSpec-FR-492-AC-24")]
+#[test]
+fn the_documents_member_is_required_ordered_digested_and_complete() {
+    let declaration = with_start(declaration());
+    let mut request = request(&declaration, &start_pool());
+    let start = json!({"reference": {"authority": "test", "identity": "start"}, "digest": START});
+    request["documents"] = json!([start]);
+    assert_eq!(settled(&declaration, &request).value, PlannerValue::Proved);
+
+    let mut missing = request.clone();
+    missing.as_object_mut().expect("object").remove("documents");
+    assert_eq!(
+        refusal(&declaration, &missing),
+        (
+            "invalid_runtime_input",
+            "missing-member",
+            "/documents".to_owned()
+        )
+    );
+
+    for digest in [
+        START.to_uppercase().replacen("SHA256", "sha256", 1),
+        START[..70].to_owned(),
+    ] {
+        let mut bad = request.clone();
+        bad["documents"][0]["digest"] = json!(digest);
+        assert_eq!(refusal(&declaration, &bad), invalid("/documents/0"));
+    }
+    let other = json!({"reference": {"authority": "test", "identity": "other"}, "digest": START});
+    let mut swapped = request.clone();
+    swapped["documents"] = json!([start, other]);
+    assert_eq!(refusal(&declaration, &swapped), invalid("/documents/1"));
+    let mut dropped = request.clone();
+    dropped["documents"] = json!([other]);
+    assert_eq!(refusal(&declaration, &dropped), invalid("/documents"));
+}
+
+#[trace("FSpec-TC-2125", "FSpec-FR-492-AC-26")]
+#[test]
+fn a_proved_record_carries_the_run_members_and_stays_uncertified() {
+    let (declaration, request) = assumed();
+    let result = settled(&declaration, &request);
+    assert_eq!(result.certification, Some(Certification::Uncertified));
+    let wire = result.to_wire().expect("wire");
+    let record = &wire["discharge"];
+    assert_eq!(record["rule"], "assume-guarantee");
+    let bytes = serde_json::to_vec(&request).expect("bytes");
+    let canonical = canonical_digest(&serde_json::from_slice::<Value>(&bytes).expect("json"));
+    assert_eq!(record["run"]["digest"], json!(canonical.expect("digest")));
+    assert_eq!(record["order"], json!([0, 1]));
+    assert_eq!(record["fairness"].as_array().map(Vec::len), Some(1));
+    let component = &record["discharges"][COMPONENT_PRODUCER];
+    for member in [
+        "assumptions",
+        "assumptions_used",
+        "premise",
+        "documents",
+        "certificate",
+    ] {
+        assert!(component.get(member).is_some(), "{member}");
+    }
+    assert_eq!(
+        component["premise"]["request_index"],
+        json!(COMPONENT_PRODUCER)
+    );
+    assert_eq!(component["certificate"], Value::Null);
+    // The liveness premise names the producer's own slot.
+    assert_eq!(
+        record["discharges"][LIVENESS]["by"]["slot"],
+        json!(COMPONENT_PRODUCER)
+    );
+}
+
+#[trace("FSpec-TC-2125", "FSpec-FR-492-AC-26")]
+#[test]
+fn a_discharge_naming_a_pool_entry_other_than_the_peer_slot_result_is_refused() {
+    let (declaration, mut request) = assumed();
+    request["discharges"] = json!([{"slot": LIVENESS, "guarantee": 0}]);
+    assert_eq!(refusal(&declaration, &request), invalid("/discharges/0"));
+    let own = request["slots"][COMPONENT_PRODUCER]["result"].clone();
+    request["guarantees"][0] = own;
+    let result = settled(&declaration, &request).to_wire().expect("wire");
+    assert_eq!(
+        result["discharge"]["discharges"][LIVENESS]["by"],
+        json!({"slot": COMPONENT_PRODUCER, "guarantee": 0})
+    );
+}
+
+#[trace("FSpec-TC-2125", "FSpec-FR-492-AC-28")]
+#[test]
+fn an_environment_record_makes_the_result_conditional_on_it() {
+    let (declaration, request) = assumed();
+    let wire = settled(&declaration, &request).to_wire().expect("wire");
+    let environment = &wire["discharge"]["environment"];
+    assert_eq!(environment[0]["name"], "E");
+    assert!(environment[0]["digest"]
+        .as_str()
+        .is_some_and(is_content_digest));
+    assert_eq!(wire["conditional_on"], *environment);
+
+    let mut unfilled = request.clone();
+    unfilled["slots"][ENVIRONMENT]
+        .as_object_mut()
+        .expect("slot")
+        .remove("record");
+    let mut without = declaration.clone();
+    without.slots[ENVIRONMENT].backing = super::super::declaration::SlotBacking::PlannerLocal;
+    without.environment.clear();
+    let wire = settled(&without, &unfilled).to_wire().expect("wire");
+    assert!(wire.get("conditional_on").is_none());
+    assert_eq!(wire["discharge"]["environment"], json!([]));
+}
+
+#[trace("FSpec-TC-2123", "FSpec-FR-176-AC-12")]
+#[test]
+fn weak_each_never_implies_weak_whole_under_ag1() {
+    use FairnessGranularity::{Each, Whole};
+    use FairnessKind::{Strong, Weak};
+    assert!(!implies((Weak, Each), (Weak, Whole)));
+    assert!(implies((Weak, Whole), (Weak, Whole)));
+    assert!(implies((Strong, Each), (Weak, Each)));
+    assert!(implies((Weak, Each), (Weak, Each)));
+}
+
+#[trace("FSpec-TC-2123", "FSpec-FR-176-AC-9")]
+#[trace("FSpec-TC-2125", "FSpec-FR-492-AC-27")]
+#[test]
+fn an_edge_between_two_subjects_settles_the_scope_answer_before_any_slot() {
+    let mut declaration = declaration();
+    let peer = declaration.slots[LIVENESS]
+        .peer_occurrence
+        .clone()
+        .expect("peer");
+    if let SlotKey::Item(key) = &mut declaration.slots[COMPONENT_PRODUCER].key {
+        key.claim = peer;
+    }
+    if let SlotKey::Item(key) = &mut declaration.slots[COMPONENT_CONSUMER].key {
+        key.assumptions = vec![0];
+    }
+    assert_eq!(
+        declaration.slots[COMPONENT_CONSUMER].role,
+        SlotRole::ComponentGuarantee
+    );
+    let request = request(&declaration, &positive_pool());
+    let result = settled(&declaration, &request);
+    assert_eq!(result.value, PlannerValue::Unsupported);
+    assert!(result.slots.is_empty());
+    let wire = result.to_wire().expect("wire");
+    assert_eq!(wire["diagnostic"]["detail"]["form"], "assume-guarantee");
+    assert_eq!(wire["diagnostic"]["detail"]["reason"], "subject");
+    assert_eq!(wire["diagnostic"]["detail"]["slot"], json!(LIVENESS));
+    assert!(wire.get("discharge").is_none());
+}
+
+#[trace("FSpec-TC-2123", "FSpec-FR-176-AC-9")]
+#[test]
+fn a_clause_under_another_profile_is_outside_ag1() {
+    use filament_exact::PathSegment;
+    let node = NodeKey::new(
+        "p",
+        vec![
+            PathSegment::Text(TEMPORAL_CLAUSE.into()),
+            PathSegment::Text("filament.temporal.counted-window/v1".into()),
+        ],
+        0,
+    )
+    .expect("node");
+    assert_eq!(
+        clause_profile(&node).as_deref(),
+        Some("filament.temporal.counted-window/v1")
+    );
+    assert_ne!(clause_profile(&node).as_deref(), Some(INFINITE_TRACE));
+}

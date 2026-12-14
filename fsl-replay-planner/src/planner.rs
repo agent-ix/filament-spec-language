@@ -23,6 +23,7 @@
 //!   [`PlannerResult::discharge`].
 
 mod accounting;
+mod ag1;
 mod admitted_declaration;
 mod compose;
 mod composition_graph;
@@ -58,6 +59,10 @@ mod tests;
 mod transfer_tests;
 
 pub use accounting::AccountingContext;
+pub use ag1::{
+    canonical_digest, content_digest, ComponentDischarge, DocumentDigest, EnvironmentDigest,
+    RetainedDocuments, RunBinding, RunRecord, ScopeReason,
+};
 pub use admitted_declaration::AdmittedDeclarationRefusal;
 pub use compose::{DischargeEntry, DischargeRecord, DischargeSource, Relation};
 pub use declaration::{
