@@ -171,13 +171,11 @@ impl TimedClauses<'_, '_> {
             .project_state_clause(clause_node, clause)
             .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
         let predicate_owner = (clause.to_owned(), state_clause.owner_index());
-        let predicate_node = graph_nodes.get(expression).ok_or_else(bad)?;
-        let mut pending = predicate_node
-            .body
-            .reference_targets()
-            .into_iter()
-            .cloned()
-            .collect::<Vec<_>>();
+        if !graph_nodes.contains_key(expression) {
+            return Err(bad());
+        }
+        // A Boolean argument can be the whole data predicate of a clock guard.
+        let mut pending = vec![expression.clone()];
         let mut visited = BTreeSet::new();
         let mut predicate_binders = Vec::new();
         while let Some(reference) = pending.pop() {

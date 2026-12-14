@@ -6272,7 +6272,17 @@ fn clock_operation_document(
     receiver: &[&str],
     returns: Option<&str>,
 ) -> Vec<u8> {
-    let mut document: Json = serde_json::from_slice(&rpc_document(true)).expect("JSON");
+    with_work_operation(rpc_document(true), params, frame, receiver, returns)
+}
+
+fn with_work_operation(
+    document: Vec<u8>,
+    params: &[(&str, &str)],
+    frame: &[&str],
+    receiver: &[&str],
+    returns: Option<&str>,
+) -> Vec<u8> {
+    let mut document: Json = serde_json::from_slice(&document).expect("JSON");
     let fields = |names: &[&str]| {
         json!(names
             .iter()
@@ -6496,6 +6506,130 @@ fn a_data_argument_after_a_clock_parameter_keeps_its_index() {
         assert_eq!(b, r#"{"type":"boolean","value":true}"#);
         assert!(place.contains("clock_place"), "{place}");
         assert!(held.footprint(transition).is_ok(), "{transition:?}");
+    }
+}
+
+const BOOLEAN: &str = "ix://filament/native/Boolean";
+const TRUE_ARGUMENT: &str = r#"{"type":"boolean","value":true}"#;
+const FALSE_ARGUMENT: &str = r#"{"type":"boolean","value":false}"#;
+
+/// Collect the enabled instances at the guard boundary. Each must reset
+/// the single clock, and none may fire before the delay.
+fn timed_work_arguments(params: &[(&str, &str)], guard: &str, clock: &str) -> Vec<Vec<String>> {
+    let world = world_over(
+        clock_operation_document(params, &["x"], &[], None),
+        "",
+        &only(
+            &["work"],
+            &format!(
+                "pre Ready using v on M::Call::work {{ {guard} }}\n\
+                 post Work using v on M::Call::work {{ {clock} = 0 ms }}\n"
+            ),
+        ),
+    );
+    let held = system(&world);
+    let timed = TimedSystem::new(&held, "M").expect("a timed subject");
+    let initial = timed.initial().expect("initial state").remove(0);
+    assert!(timed.steps(&initial).expect("decided").is_empty());
+    let later = timed
+        .delay(&initial, &exact(1, 1))
+        .expect("decided")
+        .expect("delay");
+    assert_eq!(later.clocks().values(), [exact(1, 1)]);
+    let mut arguments = Vec::new();
+    for (step, next) in timed.steps(&later).expect("decided") {
+        assert!(step.operation().contains("Call/work\""));
+        assert_eq!(next.clocks().values(), [exact(0, 1)]);
+        arguments.push(step.transition().arguments().to_vec());
+    }
+    arguments.sort();
+    arguments
+}
+
+#[trace("FR-231-AC-5")]
+#[test]
+fn a_timed_guard_selects_the_enabled_boolean_argument() {
+    let arguments = timed_work_arguments(&[("flag", BOOLEAN)], "flag and self.x >= 1 ms", "self.x");
+    assert_eq!(arguments, vec![vec![TRUE_ARGUMENT]]);
+}
+
+#[trace("FR-231-AC-5")]
+#[test]
+fn a_timed_guard_preserves_both_instances_of_an_unused_parameter() {
+    let arguments = timed_work_arguments(&[("flag", BOOLEAN)], "self.x >= 1 ms", "self.x");
+    assert_eq!(arguments, vec![vec![FALSE_ARGUMENT], vec![TRUE_ARGUMENT]]);
+}
+
+#[trace("FR-231-AC-5", "FR-230-AC-13")]
+#[test]
+fn a_timed_guard_reads_the_second_data_argument_after_a_clock_parameter() {
+    let arguments = timed_work_arguments(
+        &[("c", CLOCK), ("a", BOOLEAN), ("b", BOOLEAN)],
+        "b and c >= 1 ms",
+        "c",
+    );
+    assert_eq!(arguments.len(), 2);
+    for (args, expected) in arguments.iter().zip([FALSE_ARGUMENT, TRUE_ARGUMENT]) {
+        let [a, b, place] = args.as_slice() else {
+            panic!("expected two data arguments and one clock place: {args:?}");
+        };
+        assert_eq!(a, expected);
+        assert_eq!(b, TRUE_ARGUMENT);
+        assert!(
+            place.contains("clock_place") && place.contains("Call/x"),
+            "{place}"
+        );
+    }
+}
+
+#[trace("FR-231-AC-5", "FR-230-AC-21")]
+#[test]
+fn a_timed_guard_binds_the_family_element_after_the_ordinary_argument() {
+    let timer =
+        |n: &str| json!({"record": {"type": ident("Timer"), "fields": {"n": {"integer": n}}}});
+    for upper in [Some(2), None] {
+        let document = with_work_operation(
+            ungranted(timer_sequence_document(upper), &["ts"]),
+            &[("flag", BOOLEAN)],
+            &[],
+            &[],
+            None,
+        );
+        let world = world_holding(
+            document,
+            "",
+            &only(
+                &["work"],
+                "pre Near using v on M::Call::work { exists(e in self.ts: flag and e.n = 2 and e.x >= 1 ms) }\n",
+            ),
+            json!({"t": timer("0"), "ts": {"sequence": [timer("1"), timer("2")]}}),
+        );
+        let held = system(&world);
+        let timed = TimedSystem::with_max_clocks(
+            &held,
+            "M",
+            std::num::NonZeroU64::new(16).expect("positive"),
+        )
+        .expect("a timed subject");
+        let initial = timed.initial().expect("initial state").remove(0);
+        assert!(timed.steps(&initial).expect("decided").is_empty());
+        let later = timed
+            .delay(&initial, &exact(1, 1))
+            .expect("decided")
+            .expect("delay");
+        let steps = timed.steps(&later).expect("decided");
+        let [(step, next)] = steps.as_slice() else {
+            panic!("only flag=true enables work for upper={upper:?}");
+        };
+        assert_eq!(step.transition().arguments(), [TRUE_ARGUMENT]);
+        let [part] = step.parts() else {
+            panic!("one matching element")
+        };
+        let [constraint] = part.as_slice() else {
+            panic!("one clock guard")
+        };
+        assert_eq!(timed.places()[constraint.place()].slots(), &[1]);
+        assert_eq!(next.clocks(), later.clocks());
     }
 }
 
