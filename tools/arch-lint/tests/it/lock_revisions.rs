@@ -13,24 +13,6 @@ const AGENT_IX_GIT: &str = "git+https://github.com/agent-ix/";
 /// fails the check, and an entry that no longer holds two revisions fails as
 /// stale: the list only shrinks.
 const KNOWN_SPLITS: &[(&str, &[&str])] = &[
-    // QSL-4637. FSL's `fsl-conformance` pins e8167ac7; filament-contract-ir ac524cd0
-    // (`filament-contract-model`) pins ed348066.
-    (
-        "filament-verification-contracts",
-        &[
-            "e8167ac733a57bc01c90592b8afa41ceed8ca210",
-            "ed348066f72daa4ab05582b7ee71fafa4c59fb77",
-        ],
-    ),
-    // QSL-4638. FSL's `fsl-eval` dev-dependency pins 4cd56e1c; `filament-semantic-value`
-    // 39fdb64c brings its own 39fdb64c.
-    (
-        "fsv-failing-allocator",
-        &[
-            "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3",
-            "4cd56e1cca7f5ecdf72bbb17e48737b458c3313f",
-        ],
-    ),
     // QSL-4639. FSL pins tag v0.1.2; quire-rs pins branch main; filament-core-data
     // pins tag v0.1.1.
     (
