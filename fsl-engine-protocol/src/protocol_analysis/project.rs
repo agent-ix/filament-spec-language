@@ -233,7 +233,6 @@ fn result(
 /// structure build, or cancellation while charging the run's work budget.
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
-#[implements("FR-573-AC-5")]
 pub fn project_accounted<O: ProjectionOperations>(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
@@ -390,7 +389,7 @@ pub fn project_accounted<O: ProjectionOperations>(
                                 key,
                                 AnalysisOutcome::Failed(RunLimit {
                                     limit: ModelCheckLimit::MaxTransitions,
-                                    value: request.budget.exploration.max_transitions,
+                                    value: request.budget.max_transitions,
                                 }),
                             ));
                         }
@@ -587,7 +586,6 @@ enum WitnessFailure {
 }
 
 #[implements("FR-570-AC-1")]
-#[implements("FR-573-AC-5")]
 fn witness<O: ProjectionOperations>(
     operations: &O,
     structure: &O::Structure,
@@ -677,7 +675,7 @@ fn witness<O: ProjectionOperations>(
             ats.push(at);
         }
         let mut edges: Vec<(LocalEventId, LocalEventId)> = operations
-            .induced_cover(structure, &ats, budget.exploration.max_transitions)
+            .induced_cover(structure, &ats, budget.max_transitions)
             .map_err(WitnessFailure::Limit)?
             .into_iter()
             .filter_map(|(from, to)| Some((ids[from]?, ids[to]?)))

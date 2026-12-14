@@ -110,12 +110,10 @@ pub(super) fn digital_clause_item<'a>(
                     model_facts,
                     letters: &letters,
                     limits: DigitalLimits {
-                        exploration: fsl_eval::simulation::ExplorationLimits {
-                            max_states: u64::try_from(form.limits.limits.max_states)
-                                .unwrap_or(u64::MAX),
-                            max_transitions: u64::try_from(form.limits.limits.max_transitions)
-                                .unwrap_or(u64::MAX),
-                        },
+                        max_states: u64::try_from(form.limits.limits.max_states)
+                            .unwrap_or(u64::MAX),
+                        max_transitions: u64::try_from(form.limits.limits.max_transitions)
+                            .unwrap_or(u64::MAX),
                         max_automaton_states: form.limits.max_automaton_states,
                     },
                 };

@@ -511,10 +511,8 @@ fn the_not_digitisable_member_round_trips_through_the_strict_reader() {
             ),
             letters: &letters,
             limits: DigitalLimits {
-                exploration: fsl_eval::simulation::ExplorationLimits {
-                    max_states: u64::MAX,
-                    max_transitions: u64::MAX,
-                },
+                max_states: u64::MAX,
+                max_transitions: u64::MAX,
                 max_automaton_states: u64::MAX,
             },
         },
@@ -708,10 +706,8 @@ fn a_capture_read_is_refused_by_the_digital_route() {
             ),
             letters: &letters,
             limits: DigitalLimits {
-                exploration: fsl_eval::simulation::ExplorationLimits {
-                    max_states: u64::MAX,
-                    max_transitions: u64::MAX,
-                },
+                max_states: u64::MAX,
+                max_transitions: u64::MAX,
                 max_automaton_states: u64::MAX,
             },
         },

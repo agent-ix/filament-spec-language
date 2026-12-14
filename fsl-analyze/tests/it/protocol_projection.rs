@@ -726,10 +726,8 @@ fn a_run_limit_fails_the_run_naming_the_limit() {
     let package = parallel_flow("unordered");
     let mut limited = request(&package, "Seller");
     limited.budget = RunBudget {
-        exploration: fsl_eval::simulation::ExplorationLimits {
-            max_states: 3,
-            max_transitions: 10_000,
-        },
+        max_states: 3,
+        max_transitions: 10_000,
     };
     match project(&package, limited).unwrap().outcome {
         AnalysisOutcome::Failed(limit) => {
@@ -739,10 +737,8 @@ fn a_run_limit_fails_the_run_naming_the_limit() {
     }
     let mut limited = request(&package, "Seller");
     limited.budget = RunBudget {
-        exploration: fsl_eval::simulation::ExplorationLimits {
-            max_states: 100,
-            max_transitions: 1,
-        },
+        max_states: 100,
+        max_transitions: 1,
     };
     assert!(matches!(
         project(&package, limited).unwrap().outcome,
@@ -1431,10 +1427,8 @@ fn comparing_nested_runs_is_charged_to_the_transition_limit() {
         .transition_count();
     let mut tight = request(&package, "Warehouse");
     tight.budget = RunBudget {
-        exploration: fsl_eval::simulation::ExplorationLimits {
-            max_states: 4096,
-            max_transitions: built,
-        },
+        max_states: 4096,
+        max_transitions: built,
     };
     match project(&package, tight).unwrap().outcome {
         AnalysisOutcome::Failed(limit) => {
@@ -1447,10 +1441,8 @@ fn comparing_nested_runs_is_charged_to_the_transition_limit() {
     }
     let mut enough = request(&package, "Warehouse");
     enough.budget = RunBudget {
-        exploration: fsl_eval::simulation::ExplorationLimits {
-            max_states: 4096,
-            max_transitions: built + 8,
-        },
+        max_states: 4096,
+        max_transitions: built + 8,
     };
     assert!(matches!(
         project(&package, enough).unwrap().outcome,

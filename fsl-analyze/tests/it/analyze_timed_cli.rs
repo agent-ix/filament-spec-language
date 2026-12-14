@@ -1031,10 +1031,8 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
         model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
         letters: &letters,
         limits: DigitalLimits {
-            exploration: fsl_eval::simulation::ExplorationLimits {
-                max_states: u64::MAX,
-                max_transitions: u64::MAX,
-            },
+            max_states: u64::MAX,
+            max_transitions: u64::MAX,
             max_automaton_states: u64::MAX,
         },
     };
@@ -1188,10 +1186,8 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
         model_facts: crate::fixture_ids::timed_facts(world.package.checker_record(), timed.model()),
         letters: &letters,
         limits: DigitalLimits {
-            exploration: fsl_eval::simulation::ExplorationLimits {
-                max_states: u64::MAX,
-                max_transitions: u64::MAX,
-            },
+            max_states: u64::MAX,
+            max_transitions: u64::MAX,
             max_automaton_states: u64::MAX,
         },
     };
@@ -1271,10 +1267,8 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
             ),
             letters: &letters,
             limits: DigitalLimits {
-                exploration: fsl_eval::simulation::ExplorationLimits {
-                    max_states: u64::MAX,
-                    max_transitions: u64::MAX,
-                },
+                max_states: u64::MAX,
+                max_transitions: u64::MAX,
                 max_automaton_states: u64::MAX,
             },
         };
@@ -1868,10 +1862,8 @@ fn digital_declines_fairness(world: &crate::timed_world::World) {
 }
 
 const UNLIMITED: DigitalLimits = DigitalLimits {
-    exploration: fsl_eval::simulation::ExplorationLimits {
-        max_states: u64::MAX,
-        max_transitions: u64::MAX,
-    },
+    max_states: u64::MAX,
+    max_transitions: u64::MAX,
     max_automaton_states: u64::MAX,
 };
 

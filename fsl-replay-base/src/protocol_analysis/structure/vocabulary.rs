@@ -5,7 +5,6 @@
 
 use filament_contract_model::CheckedNodeId;
 use fsl_package_read::protocol_view::PortRef;
-use ix_trace_rs::implements;
 
 use crate::proof_result::protocol_evidence::Action;
 use crate::protocol_analysis::artifact::vocabulary::{JoinPolicy, OutstandingPolicy};
@@ -14,8 +13,10 @@ use crate::protocol_analysis::artifact::vocabulary::{JoinPolicy, OutstandingPoli
 /// every key: a run one of them stops settles `failed`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunBudget {
-    /// The most events and covering edges the structure may hold.
-    pub exploration: fsl_eval::simulation::ExplorationLimits<u64>,
+    /// The most events (states) the structure may hold.
+    pub max_states: u64,
+    /// The most covering edges (transitions) the structure may hold.
+    pub max_transitions: u64,
 }
 
 impl RunBudget {
@@ -26,13 +27,10 @@ impl RunBudget {
 }
 
 impl Default for RunBudget {
-    #[implements("FR-255-AC-61")]
     fn default() -> Self {
         Self {
-            exploration: fsl_eval::simulation::ExplorationLimits {
-                max_states: Self::DEFAULT_MAX_STATES,
-                max_transitions: Self::DEFAULT_MAX_TRANSITIONS,
-            },
+            max_states: Self::DEFAULT_MAX_STATES,
+            max_transitions: Self::DEFAULT_MAX_TRANSITIONS,
         }
     }
 }

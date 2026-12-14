@@ -149,7 +149,8 @@ impl GlobalStructure {
     ///
     /// # Errors
     ///
-    /// [`RunLimit`] when events or covering edges exceed `budget.exploration`.
+    /// [`RunLimit`] when the events exceed `budget.max_states` or the
+    /// covering edges exceed `budget.max_transitions`.
     pub fn build(input: StructureInput, budget: RunBudget) -> Result<Self, RunLimit> {
         Self::build_inner(input, budget, None).map_err(|stop| match stop {
             StructureBuildStop::Limit(limit) => limit,
@@ -171,7 +172,6 @@ impl GlobalStructure {
         Self::build_inner(input, budget, Some(cancel))
     }
 
-    #[implements("FR-573-AC-5")]
     fn build_inner(
         input: StructureInput,
         budget: RunBudget,
@@ -184,10 +184,10 @@ impl GlobalStructure {
             receive_of,
         } = input;
         events.sort_by(|left, right| left.at.cmp(&right.at));
-        if events.len() as u64 > budget.exploration.max_states {
+        if events.len() as u64 > budget.max_states {
             return Err(StructureBuildStop::Limit(RunLimit {
                 limit: ModelCheckLimit::MaxStates,
-                value: budget.exploration.max_states,
+                value: budget.max_states,
             }));
         }
         let index: BTreeMap<PortRef, usize> = events
@@ -301,10 +301,10 @@ impl GlobalStructure {
                     }
                     covers[a].push(b);
                     transitions += 1;
-                    if transitions > budget.exploration.max_transitions {
+                    if transitions > budget.max_transitions {
                         return Err(StructureBuildStop::Limit(RunLimit {
                             limit: ModelCheckLimit::MaxTransitions,
-                            value: budget.exploration.max_transitions,
+                            value: budget.max_transitions,
                         }));
                     }
                 }

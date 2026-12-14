@@ -574,7 +574,8 @@ fn an_unstated_premise_or_the_horizon_is_inconclusive() {
     );
     let mut request = fixture.request(64);
     request.budget = RunBudget {
-        exploration: RunBudget::default().exploration.with_max_states(1),
+        max_states: 1,
+        ..RunBudget::default()
     };
     assert!(matches!(
         fixture.decide(request).outcome,
@@ -798,7 +799,7 @@ fn realizability_limits_and_assessed_root_do_not_change_the_key() {
     let baseline = fixture.run();
 
     let mut states = fixture.request(64);
-    states.budget.exploration.max_states = 1;
+    states.budget.max_states = 1;
     let stopped_states = fixture.decide(states);
     assert_eq!(stopped_states.key, baseline.key);
     assert!(matches!(
@@ -810,7 +811,7 @@ fn realizability_limits_and_assessed_root_do_not_change_the_key() {
     ));
 
     let mut transitions = fixture.request(64);
-    transitions.budget.exploration.max_transitions = 0;
+    transitions.budget.max_transitions = 0;
     let stopped_transitions = fixture.decide(transitions);
     assert_eq!(stopped_transitions.key, baseline.key);
     assert!(matches!(
@@ -1608,7 +1609,8 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         &[0],
     );
     let limited = RunBudget {
-        exploration: RunBudget::default().exploration.with_max_states(1),
+        max_states: 1,
+        ..RunBudget::default()
     };
     let (sound, hidden, lossy, open, each) = (&sound, &hidden, &lossy, &open, &each);
     let at = RequestIndex::new;
@@ -1649,7 +1651,8 @@ fn a_driver_run_settles_each_kind_under_each_label() {
     // decided on a cut count.
     let mut transitions = projection_request(sound, 64);
     transitions.budget = RunBudget {
-        exploration: RunBudget::default().exploration.with_max_transitions(1),
+        max_transitions: 1,
+        ..RunBudget::default()
     };
     items.push(projection_item(
         at(items.len()),

@@ -17,13 +17,13 @@ use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
 use crate::simulation::key::{StateKey, StateKeySet};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::{Setting, SettingLimits};
 
 /// A finite-branching transition system the engine explores.
@@ -298,119 +298,63 @@ type ExpansionResult<T, S, F> = Result<Expansion<T, S, F>, ExpansionStop>;
 
 /// Caller-raisable resource limits on one exploration run (ADR-014 B-5,
 /// FR-255). The search horizon is `explore_request`'s `max_depth`, never a
-/// member of this type. `Count` retains the count representation of a
-/// caller's boundary; native exploration uses `usize`, while wire-facing
-/// engine carriers use `u64` without narrowing their admitted bounds.
+/// member of this type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ExplorationLimits<Count = usize> {
+pub struct ExplorationLimits {
     /// Greatest number of distinct discovered states, by key equality.
     /// Setting `explore.states`.
-    pub max_states: Count,
+    pub max_states: usize,
     /// Greatest number of transitions explored, counting every edge the
     /// engine looks at, including ones that coalesce into an already-known
     /// state. Setting `explore.transitions`.
-    pub max_transitions: Count,
+    pub max_transitions: usize,
 }
 
 impl Default for ExplorationLimits {
     /// FR-255's published defaults: `max_states` 10,000,000 and
     /// `max_transitions` 100,000,000.
-    #[implements("FR-255-AC-3", "FR-255-AC-61")]
     fn default() -> Self {
         Self {
-            max_states: usize::try_from(Setting::ExploreStates.default_bound().unwrap_or(0))
-                .unwrap_or(usize::MAX),
-            max_transitions: usize::try_from(
-                Setting::ExploreTransitions.default_bound().unwrap_or(0),
-            )
-            .unwrap_or(usize::MAX),
+            max_states: 10_000_000,
+            max_transitions: 100_000_000,
         }
     }
 }
 
-impl<Count: Copy> ExplorationLimits<Count> {
+impl ExplorationLimits {
     /// These limits with `explore.states` set to `bound`.
     #[must_use]
-    #[implements("FR-255-AC-3")]
-    pub const fn with_max_states(mut self, bound: Count) -> Self {
+    pub const fn with_max_states(mut self, bound: usize) -> Self {
         self.max_states = bound;
         self
     }
 
     /// These limits with `explore.transitions` set to `bound`.
     #[must_use]
-    #[implements("FR-255-AC-3")]
-    pub const fn with_max_transitions(mut self, bound: Count) -> Self {
+    pub const fn with_max_transitions(mut self, bound: usize) -> Self {
         self.max_transitions = bound;
         self
     }
 }
 
 /// FR-255: the one mapping from each field to its setting.
-impl<Count> SettingLimits for ExplorationLimits<Count>
-where
-    Count: Copy + TryFrom<u64> + TryInto<u64>,
-{
-    #[implements("FR-255-AC-3", "FR-255-AC-61")]
+impl SettingLimits for ExplorationLimits {
     fn bounds(&self) -> Vec<(Setting, u64)> {
-        let widen = |bound: Count| bound.try_into().unwrap_or(u64::MAX);
+        let widen = |bound: usize| u64::try_from(bound).unwrap_or(u64::MAX);
         vec![
             (Setting::ExploreStates, widen(self.max_states)),
             (Setting::ExploreTransitions, widen(self.max_transitions)),
         ]
     }
 
-    #[implements("FR-255-AC-3", "FR-255-AC-26")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        let slot = match setting {
-            Setting::ExploreStates => &mut self.max_states,
-            Setting::ExploreTransitions => &mut self.max_transitions,
+        let bound = usize::try_from(bound).unwrap_or(usize::MAX);
+        match setting {
+            Setting::ExploreStates => self.max_states = bound,
+            Setting::ExploreTransitions => self.max_transitions = bound,
             _ => return false,
-        };
-        let Ok(bound) = Count::try_from(bound) else {
-            return false;
-        };
-        *slot = bound;
+        }
         true
-    }
-}
-
-#[cfg(test)]
-mod limit_view_tests {
-    use super::ExplorationLimits;
-    use fsl_foundation::{Setting, SettingLimits};
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-255-AC-3", "FR-255-AC-26", "FR-255-AC-61")]
-    fn shared_exploration_view_retains_native_and_wide_count_bounds() {
-        let native = ExplorationLimits::default();
-        let mut wide = ExplorationLimits {
-            max_states: u64::try_from(native.max_states).unwrap(),
-            max_transitions: u64::try_from(native.max_transitions).unwrap(),
-        };
-        assert_eq!(native.bounds(), wide.bounds());
-        assert!(wide.set_bound(Setting::ExploreStates, u64::MAX));
-        assert_eq!(wide.max_states, u64::MAX);
-        assert_eq!(
-            wide.max_transitions,
-            Setting::ExploreTransitions.default_bound().unwrap()
-        );
-        assert!(!wide.set_bound(Setting::ModelCheckMaxStates, 7));
-        assert_eq!(wide.max_states, u64::MAX);
-    }
-
-    #[test]
-    #[trace("FR-255-AC-26")]
-    fn unrepresentable_exploration_bound_is_refused_without_mutation() {
-        let mut limits = ExplorationLimits {
-            max_states: 3_u8,
-            max_transitions: 5_u8,
-        };
-        assert!(limits.set_bound(Setting::ExploreStates, u64::from(u8::MAX)));
-        assert!(!limits.set_bound(Setting::ExploreStates, u64::from(u8::MAX) + 1));
-        assert_eq!(limits.max_states, u8::MAX);
-        assert_eq!(limits.max_transitions, 5);
     }
 }
 
