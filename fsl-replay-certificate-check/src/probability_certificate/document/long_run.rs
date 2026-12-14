@@ -36,6 +36,7 @@ pub enum LongRunProbabilityPhase {
 
 const PROFILE: &str = "filament.probability-objective/dtmc-long-run/v1";
 const WEIGHTED_PROFILE: &str = "filament.probability-objective/dtmc-weighted-long-run/v1";
+mod ordinary_choice;
 mod zero_weight;
 
 /// Candidate evidence for one complete recurrent component.
@@ -573,21 +574,14 @@ fn parse_long_run_policy_choice(
     bytes: &str,
     cx: &mut Context<'_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
-    Ok(
-        match read_scheduler_choice(
-            bytes.as_bytes(),
-            cx.limits,
-            cx.cancel,
-            (&mut cx.meter, &mut cx.storage),
-        )? {
-            super::super::ProbabilisticSchedulerChoice::Deterministic(action) => {
-                LongRunPolicyChoice::Deterministic(action)
-            }
-            super::super::ProbabilisticSchedulerChoice::Randomized(distribution) => {
-                LongRunPolicyChoice::Randomized(distribution)
-            }
-        },
-    )
+    Ok(match ordinary_choice::read(bytes.as_bytes(), cx)? {
+        super::super::ProbabilisticSchedulerChoice::Deterministic(action) => {
+            LongRunPolicyChoice::Deterministic(action)
+        }
+        super::super::ProbabilisticSchedulerChoice::Randomized(distribution) => {
+            LongRunPolicyChoice::Randomized(distribution)
+        }
+    })
 }
 
 struct Events<'a> {
@@ -622,7 +616,7 @@ fn policy_choices(
                     super::super::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
                 }
             };
-            let bytes = write_scheduler_choice(&choice, limits, cancel)?;
+            let bytes = ordinary_choice::write(&choice, limits, cancel)?;
             rows.push(
                 filament_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
@@ -852,6 +846,7 @@ struct Subject {
 }
 
 struct Context<'a> {
+    ordinary_operations: Option<crate::OperationIdentities>,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
     meter: filament_exact::Meter,
@@ -870,6 +865,7 @@ struct Context<'a> {
 impl<'a> Context<'a> {
     fn new(limits: ProbabilityDocumentLimits, cancel: &'a Cancel) -> Self {
         Self {
+            ordinary_operations: None,
             limits,
             cancel,
             meter: limits.accounting_meter(cancel),
@@ -1789,7 +1785,7 @@ fn check_scheduled(
             checked(check)
         });
     }
-    if !workload && !policy_matches_scheduler(&document, scheduler) {
+    if !workload && !policy_matches_scheduler(&document, scheduler, system, cx)? {
         return Ok(checked(malformed_member("policy")));
     }
     if let Some(root) = &cx.witness_root {
@@ -2540,7 +2536,8 @@ fn check_mdp(
             if mec_of[state] != Some(mec) {
                 return Ok(malformed_member("policy"));
             }
-            let selected = match (&row.choice, schedules.get(keys[state])) {
+            let restored = ordinary_choice::restore(&row.choice, system, cx)?;
+            let selected = match (&restored, schedules.get(keys[state])) {
                 (
                     LongRunPolicyChoice::Deterministic(crate::ProductAction::TerminalStutter),
                     None,
@@ -2583,6 +2580,7 @@ fn check_mdp(
         if let Some(rejection) = zero_weight::check(
             zero_weight::Evidence {
                 component,
+                system,
                 graph,
                 parts: &zero_components[mec],
                 keys: &keys,
@@ -2874,28 +2872,36 @@ fn check_mdp(
 fn policy_matches_scheduler(
     document: &LongRunProbabilityDocument,
     scheduler: &[(ProbabilityProductKey, LongRunPolicyChoice)],
-) -> bool {
+    system: &ModelSystem<'_>,
+    cx: &mut Context<'_>,
+) -> Result<bool, ProbabilityDocumentError> {
     let rows = scheduler
         .iter()
         .map(|(key, action)| (key, action))
         .collect::<BTreeMap<_, _>>();
-    document.components.iter().all(|component| {
-        component.policy.as_ref().is_some_and(|policy| {
-            policy.len() == component.bias.len()
-                && policy.iter().zip(&component.bias).all(|(row, bias)| {
-                    row.state == bias.state
-                        && match rows.get(&row.state) {
-                            Some(choice) => *choice == &row.choice,
-                            None => matches!(
-                                &row.choice,
-                                LongRunPolicyChoice::Deterministic(
-                                    crate::ProductAction::TerminalStutter
-                                )
-                            ),
-                        }
-                })
-        })
-    })
+    for component in &document.components {
+        let Some(policy) = &component.policy else {
+            return Ok(false);
+        };
+        if policy.len() != component.bias.len() {
+            return Ok(false);
+        }
+        for (row, bias) in policy.iter().zip(&component.bias) {
+            let restored = ordinary_choice::restore(&row.choice, system, cx)?;
+            if row.state != bias.state
+                || match rows.get(&row.state) {
+                    Some(choice) => *choice != &restored,
+                    None => !matches!(
+                        restored,
+                        LongRunPolicyChoice::Deterministic(crate::ProductAction::TerminalStutter)
+                    ),
+                }
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Builds an exact probability-certificate malformed-member rejection.

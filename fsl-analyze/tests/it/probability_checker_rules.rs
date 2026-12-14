@@ -138,14 +138,20 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
             &Cancel::new(),
         )
         .unwrap();
+        let reread = fsl_replay::read_weighted_long_run_probability_certificate(
+            &bytes,
+            limits(),
+            &Cancel::new(),
+        )
+        .unwrap();
         assert_eq!(
-            fsl_replay::read_weighted_long_run_probability_certificate(
-                &bytes,
+            fsl_replay::write_weighted_long_run_probability_certificate(
+                &reread,
                 limits(),
                 &Cancel::new()
             )
             .unwrap(),
-            document
+            bytes
         );
         let checked = world.checker().check_document_as(
             world.package.checked().probabilistic_model().claims(),

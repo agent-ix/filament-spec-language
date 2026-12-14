@@ -189,6 +189,7 @@ pub(super) fn zero_pair(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-199-AC-6")]
 pub(super) fn enumerate_fraction_policies(
     graph: &Graph<'_>,
     component: &[usize],

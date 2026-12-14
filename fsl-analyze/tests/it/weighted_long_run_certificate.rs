@@ -215,15 +215,25 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         write_weighted_long_run_probability_certificate(&forged, limits(), &Cancel::new())
             .expect("the false proof remains structurally encodable");
     let result = check(&world, "Maximum", &encoded, &Cancel::new(), limits()).unwrap();
+    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Maximum"))
+        .unwrap()
+        .unwrap()
+        .reference;
+    let b_key = fsl_replay::model_state_product_key(
+        Some(&binding),
+        &system.state_key(&state_b, Default::default()).unwrap().0,
+    )
+    .unwrap();
+    let first = a_key.min(b_key);
     assert!(
         matches!(
             &result,
             ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
                 rule: ProbabilityCertificateRule::InequalityFails,
                 at: ProbabilityCertificateLocus::ProductState(key),
-            }) if *key == a_key
+            }) if *key == first
         ),
-        "false weighted maximum must fail at the zero-weight accepting product state: {result:?}"
+        "the zero optimum must reject the combined value at the least component key: {result:?}"
     );
 }
 

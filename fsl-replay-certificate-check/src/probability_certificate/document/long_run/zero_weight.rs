@@ -62,6 +62,7 @@ pub(super) fn components(
 }
 
 pub(super) struct Evidence<'a> {
+    pub(super) system: &'a ModelSystem<'a>,
     pub(super) component: &'a LongRunProbabilityComponent,
     pub(super) graph: &'a CheckerGraph,
     pub(super) parts: &'a [Vec<usize>],
@@ -166,7 +167,8 @@ pub(super) fn check(
         let Some(state) = witness.iter().find(|state| e.keys[**state] == &row.state) else {
             return Ok(Some(malformed_member("policy")));
         };
-        let Some(indices) = selected(&row.choice, e.schedules.get(&row.state)) else {
+        let restored = super::ordinary_choice::restore(&row.choice, e.system, cx)?;
+        let Some(indices) = selected(&restored, e.schedules.get(&row.state)) else {
             return Ok(Some(malformed_member("policy")));
         };
         for action in &indices {
