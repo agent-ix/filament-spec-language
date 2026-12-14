@@ -910,6 +910,148 @@ fn a_dangling_model_reference_refuses_missing_name_at_intake() {
     }
 }
 
+/// FSpec FR-154-AC-10, published adverse case
+/// `relationship-unresolved-end-type-beats-reversed-multiplicity`: through
+/// `compile`, a relationship target end that names an absent type and also
+/// reverses its multiplicity (lower 2, upper 1) refuses at `intake` with
+/// `missing_declaration`/`missing-name`, naming the relationship and the
+/// absent type: an unresolved end type reports before a reversed
+/// multiplicity.
+#[test]
+#[trace("TC-145", "FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-154-AC-10")]
+fn an_unresolved_end_type_beats_a_reversed_multiplicity_at_intake() {
+    let program = crate::support::spine_model::unit();
+    let mut document: Value =
+        serde_json::from_slice(crate::support::spine_model::DOCUMENT).unwrap();
+    let absent = "ix://acme/orders/Ghost";
+    let relationship = "ix://acme/orders/relationship/Rock-holds-Ghost";
+    let mut declaration = rock_relationship(relationship, absent);
+    declaration["targetEnd"]["multiplicity"] =
+        json!({"lower": 2, "upper": 1, "ordered": false, "unique": true});
+    document["types"][2]["relationships"] = json!([declaration]);
+
+    let directory = tempfile::tempdir().unwrap();
+    spine_model_request(
+        directory.path(),
+        program.as_bytes(),
+        &serde_json::to_vec(&document).unwrap(),
+    );
+    let output = compile(directory.path());
+    assert_eq!(output.status.code(), Some(20));
+    assert!(output.stdout.is_empty());
+    let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(failure["stage"], "intake", "{failure}");
+    assert_eq!(failure["code"], "missing_declaration", "{failure}");
+    assert_eq!(failure["cause"], "missing-name", "{failure}");
+    let message = failure["message"].as_str().unwrap();
+    for name in [relationship, absent] {
+        assert!(message.contains(name), "{name} in {failure}");
+    }
+}
+
+/// Apply one published `relationship_document_cases` patch operation to
+/// `document`. A path segment `@<Name>` selects the array element whose
+/// `identity` ends in `/<Name>`; `-` appends, creating the array when absent.
+fn apply_published_patch(document: &mut Value, operation: &Value) {
+    let op = operation["op"].as_str().unwrap();
+    let path = operation["path"].as_str().unwrap();
+    let segments: Vec<&str> = path.split('/').skip(1).collect();
+    let (last, parents) = segments.split_last().unwrap();
+    let mut target = document;
+    for segment in parents {
+        target = match segment.strip_prefix('@') {
+            Some(name) => target
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|item| {
+                    item["identity"]
+                        .as_str()
+                        .is_some_and(|identity| identity.ends_with(&format!("/{name}")))
+                })
+                .unwrap_or_else(|| panic!("{path}: @{name} selects an element")),
+            None if target.is_array() => &mut target[segment.parse::<usize>().unwrap()],
+            None => {
+                let object = target.as_object_mut().unwrap();
+                object.entry(*segment).or_insert(Value::Null)
+            }
+        };
+    }
+    match (op, *last) {
+        ("add", "-") => {
+            if target.is_null() {
+                *target = json!([]);
+            }
+            target
+                .as_array_mut()
+                .unwrap()
+                .push(operation["value"].clone());
+        }
+        ("remove", member) => {
+            target.as_object_mut().unwrap().remove(member);
+        }
+        ("add" | "replace", member) => {
+            target[member] = operation["value"].clone();
+        }
+        (other, _) => panic!("{path}: unsupported patch operation {other}"),
+    }
+}
+
+/// FSpec FR-154-AC-10 (TC-280): the published `adverse.json`
+/// `relationship_document_cases` that state an order between two refusals of
+/// one relationship declaration, and the single refusals they combine, read
+/// through the public intake route over the published `acme/orders` document,
+/// each refuse with its published code and cause: malformed declaration
+/// before unresolved end type, unresolved end type before reversed
+/// multiplicity, and duplicate identity before reversed multiplicity.
+#[test]
+#[trace("TC-145", "FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-154-AC-10")]
+fn published_relationship_refusal_order_cases_refuse_as_published() {
+    let published = |path: &str| -> Value {
+        serde_json::from_slice(
+            filament_specification::published_file(path)
+                .unwrap_or_else(|| panic!("{path} is published")),
+        )
+        .unwrap()
+    };
+    let base = published("proposals/checked-package-v2/domain-package-acme-orders.json");
+    let adverse = published("proposals/checked-package-v2/fixtures/adverse.json");
+    let cases = adverse["relationship_document_cases"].as_array().unwrap();
+    fsl_model_intake::package_input([base.to_string().as_bytes()])
+        .expect("the published acme/orders document is admitted");
+    let ordered = [
+        "relationship-target-role-empty",
+        "relationship-target-end-type-unresolved",
+        "relationship-end-multiplicity-reversed",
+        "relationship-identity-repeated-under-two-owners",
+        "relationship-malformed-role-beats-unresolved-end-type",
+        "relationship-unresolved-end-type-beats-reversed-multiplicity",
+        "relationship-duplicate-identity-beats-reversed-multiplicity",
+    ];
+    let mut mismatches = Vec::new();
+    for id in ordered {
+        let case = cases
+            .iter()
+            .find(|case| case["id"] == id)
+            .unwrap_or_else(|| panic!("{id} is a published relationship case"));
+        let mut document = base.clone();
+        for operation in case["patch"].as_array().unwrap() {
+            apply_published_patch(&mut document, operation);
+        }
+        let refusal =
+            fsl_model_intake::package_input([document.to_string().as_bytes()]).expect_err(id);
+        let actual = (refusal.code.as_str(), refusal.cause.as_str());
+        let expected = (
+            case["expected_code"].as_str().unwrap(),
+            case["expected_cause"].as_str().unwrap(),
+        );
+        if actual != expected {
+            mismatches.push(format!("{id}: expected {expected:?}, got {refusal:?}"));
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
 /// `test/geometry`'s source, a library `f` the importing program calls.
 const GEOMETRY: &str = "function f using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 
