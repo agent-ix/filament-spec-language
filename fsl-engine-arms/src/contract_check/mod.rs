@@ -391,19 +391,25 @@ fn request_package<'a>(request: &ContractRequest<'a>) -> Option<&'a CheckedPacka
     }
 }
 
-/// Authored selections are facts of the admitted owner, including their bound.
+/// Authored selections belong to the subject owner; refinement selections
+/// belong to their checked declaration and bridge separately admitted subjects.
 #[implements("FR-940-AC-28", "FR-940-AC-33")]
 fn authenticate_claim(request: &ContractRequest<'_>) -> Result<(), ContractRefusal> {
     let selected = if let Some(package) = request_package(request) {
-        let owner = request
-            .subject
-            .input
-            .source_package()
-            .ok_or(ContractRefusal::Admission)?;
-        if !std::ptr::eq(owner, package) {
-            return Err(ContractRefusal::Admission);
+        let refinement = package
+            .checker_record()
+            .refinement_emitting(request.claim.claim().node());
+        if refinement.is_none() {
+            let owner = request
+                .subject
+                .input
+                .source_package()
+                .ok_or(ContractRefusal::Admission)?;
+            if !std::ptr::eq(owner, package) {
+                return Err(ContractRefusal::Admission);
+            }
         }
-        select_contract(owner, request.claim.claim())
+        select_contract(package, request.claim.claim())
     } else if matches!(request.input, Some(ContractInput::Simulation(_))) {
         // Generated simulation rows retain their separately admitted refinement input.
         return Ok(());
