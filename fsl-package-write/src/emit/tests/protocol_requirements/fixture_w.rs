@@ -1083,7 +1083,7 @@ fn w_missing_required_temporal_refuses_before_a_package_exists() {
 
 /// The model profile isolates S3 relationship binding from protocol emission;
 /// the complete W test separately selects the finite-global protocol profile.
-#[trace("FR-056-AC-5", "FR-218-AC-14", "TC-1056")]
+#[trace("FR-056-AC-5", "FR-056-AC-76", "FR-218-AC-14", "TC-1056")]
 #[test]
 fn a_canonical_relationship_binds_through_real_model_intake() {
     let document = document();

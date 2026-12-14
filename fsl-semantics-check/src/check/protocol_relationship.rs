@@ -50,7 +50,7 @@ fn connection_direction(
     }
 }
 
-#[implements("FR-218-AC-14", "FR-218-AC-49")]
+#[implements("FR-218-AC-14", "FR-056-AC-76")]
 fn refusal(protocol: &ProtocolDeclarationForm, cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         // `region::DeclarationRegions::refusal_region` reads the cause's own
@@ -95,7 +95,7 @@ fn kind_label(record: &DomainPackageRecord) -> &'static str {
 }
 
 /// Resolve one target before applying the relationship kind and end checks.
-#[implements("FR-218-AC-14", "FR-218-AC-49")]
+#[implements("FR-218-AC-14", "FR-056-AC-76")]
 fn relationship_export<'a>(
     protocol: &ProtocolDeclarationForm,
     relationship: &RelationshipForm,
@@ -151,7 +151,7 @@ fn relationship_export<'a>(
 /// `models` as the protocol's own unit binds their aliases in `scope`
 /// (FR-480 "Selections and imports"), in source order, or the refusals with
 /// their spans.
-#[implements("FR-218-AC-14", "FR-218-AC-49")]
+#[implements("FR-218-AC-14", "FR-056-AC-76")]
 pub(crate) fn check(
     protocol: &ProtocolDeclarationForm,
     models: &[AdmittedModel],

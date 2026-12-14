@@ -988,7 +988,13 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
 /// A relationship's source name is its declared name, while the checked
 /// binding retains the canonical relationship-slot identity.
 #[test]
-#[trace("FR-056-AC-5", "FR-218-AC-14", "FR-710-AC-7", "FSpec-FR-154-AC-9")]
+#[trace(
+    "FR-056-AC-5",
+    "FR-056-AC-76",
+    "FR-218-AC-14",
+    "FR-710-AC-7",
+    "FSpec-FR-154-AC-9"
+)]
 fn canonical_relationship_export_resolves_by_declared_name_on_both_model_routes() {
     let model = r#"language "ix:native" edition "1-draft";
 domain "test/relationship-export";
@@ -1178,7 +1184,7 @@ function primary using v(): Boolean pure { true }
 }
 
 #[test]
-#[trace("FR-056-AC-5", "FR-218-AC-14", "FR-218-AC-49", "FR-710-AC-7")]
+#[trace("FR-056-AC-5", "FR-218-AC-14", "FR-056-AC-76", "FR-710-AC-7")]
 fn canonical_relationship_candidates_refuse_without_order_or_kind_precedence() {
     let cell = "object Cell { relationship owns: Item [0, 2] inverse ownedBy [0, 2]; }";
     let other = "object Other { relationship owns: Item [0, 2] inverse heldBy [0, 2]; }";
@@ -1283,7 +1289,7 @@ fn canonical_relationship_candidates_refuse_without_order_or_kind_precedence() {
     "FR-056-AC-5",
     "FR-218-AC-14",
     "FR-218-AC-24",
-    "FR-218-AC-49",
+    "FR-056-AC-76",
     "FR-710-AC-7"
 )]
 fn canonical_relationship_selection_uses_its_protocol_unit_and_declared_name() {
@@ -1503,7 +1509,7 @@ fn canonical_relationship_name_is_independent_of_roles_and_hyphenated_boundaries
 /// The public command follows the channel-send `related by` recipe in
 /// `fsl-analyze`'s `package_channel_send_related_premises_enforce_source_package_parity`.
 #[test]
-#[trace("FR-056-AC-5", "FR-218-AC-14", "FR-218-AC-49")]
+#[trace("FR-056-AC-5", "FR-218-AC-14", "FR-056-AC-76")]
 fn canonical_relationship_selection_reaches_analyze_channel_correlation() {
     let declarations =
         "object Cell { v: Int[0, 3]; relationship owns: Cell [0, 2] inverse ownedBy [0, 2]; }\n\

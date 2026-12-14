@@ -1190,7 +1190,7 @@ impl ProtocolAnchorCause {
 
     /// The refusal's own span (FR-096: read directly, not through a
     /// `Location`'s path).
-    #[implements("FR-218-AC-49")]
+    #[implements("FR-056-AC-76")]
     pub fn span(&self) -> Span {
         match self {
             Self::ObserveOnlyAction { span, .. }
@@ -1261,7 +1261,7 @@ impl ProtocolAnchorCause {
     }
 
     /// This cause's catalog code.
-    #[implements("FR-218-AC-49")]
+    #[implements("FR-056-AC-76")]
     pub fn code(&self) -> Code {
         match self {
             Self::ConnectionAdmission { code, .. } => *code,
@@ -1333,7 +1333,7 @@ impl ProtocolAnchorCause {
     /// This cause's catalog tag (FR-113: reuses the existing
     /// `missing-name`, `ambiguous-name` and `type-mismatch` tags; no
     /// protocol-specific catalog code exists).
-    #[implements("FR-218-AC-49")]
+    #[implements("FR-056-AC-76")]
     pub fn tag(&self) -> &'static str {
         match self {
             Self::ConnectionAdmission { cause, .. } => cause,
