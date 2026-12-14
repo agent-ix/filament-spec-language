@@ -80,7 +80,7 @@ think about is a compile error and never passes the check unexamined.
 | FR-214-AC-3 | Adding `step M::Fill::A -> stutter` beside `step M::Cell::inc -> Abs::Acc::add(self)` maps `A`'s steps by the node row (`Internal`) and leaves the `inc` operation row unused by `A`. Over ADR-027 §7.1, omitting the `Refund` template's `cend` row refuses naming the template; over `Chatter` (FR-212), omitting either of `ch`'s two channel rows (`duplicate` and `lose`, since its delivery is `unknown`) refuses naming `ch`. | Test (TC-659) |
 | FR-214-AC-4 | A row `-> any` gives `Either`. An abstract protocol whose internal list names `fork` as internal gives that abstract step internal, and its other abstract steps visible. | Test (TC-659) |
 | FR-214-AC-5 | The rows of FR-214-AC-1 check whether the `Fill` protocol is declared before or after the refinement in the unit's source; with `Fill` refused by its own checks, the unit reports `Fill`'s refusals and no coverage refusal (FR-136-AC-8). | Test (TC-659) |
-| FR-214-AC-6 | A protocol with a binder record whose field has no enumerable domain returns `unsupported` naming the unenumerable record. | Test |
+| FR-214-AC-6 | A protocol whose activation binder has no enumerable domain returns `unsupported` naming the unenumerable record. | Test |
 | FR-214-AC-7 | A concrete send or receive carrying a unit-declared record binds its effective fields in declaration order in the package class catalog. | Test |
 | FR-214-AC-8 | A protocol step selects its own class row by kind and declaration. Only attempt and cattempt may instead select their operation row when no exact row exists. Every applied operation updates its declared history, even with an exact row targeting `stutter` or `any`. | Test |
 

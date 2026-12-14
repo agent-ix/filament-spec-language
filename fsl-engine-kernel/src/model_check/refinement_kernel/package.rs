@@ -238,9 +238,32 @@ pub fn read_package_refinement<'a>(
             hidden,
         });
     }
+    let mut concrete_protocol = None;
+    let mut concrete_protocol_name = None;
     let mut steps = Vec::new();
     for (ordinal, row) in view.steps().iter().enumerate() {
-        let concrete = source_operation(view, package, input, row)?;
+        let concrete = match &row.source_node {
+            Some(node)
+                if matches!(
+                    view.package().node_kind(node),
+                    Some(filament_contract_model::CheckedNodeKind::Protocol(_))
+                ) =>
+            {
+                let (selected, name) = concrete_clause(package, node)
+                    .ok_or_else(|| unsupported("concrete protocol clause"))?;
+                if concrete_protocol
+                    .as_ref()
+                    .is_some_and(|owner| owner != &selected)
+                {
+                    return Err(unsupported("different concrete protocol clauses"));
+                }
+                concrete_protocol_name = Some(name);
+                concrete_protocol = Some(selected);
+                None
+            }
+            None if row.source_class.starts_with("memory ") => None,
+            _ => Some(source_operation(view, package, input, row)?),
+        };
         let step_region = view
             .step_region(ordinal)
             .ok_or_else(|| unsupported("authored step source"))?;
@@ -291,7 +314,8 @@ pub fn read_package_refinement<'a>(
                         projection: package.project_refinement_row(receiver, step_region, world)?,
                     },
                     arguments,
-                    binds_result: concrete.result.is_some() && abstract_operation.result.is_some(),
+                    binds_result: concrete.is_some_and(|op| op.result.is_some())
+                        && abstract_operation.result.is_some(),
                 }))
             }
             RefinementStepTarget::Stutter => Target::Stutter,
@@ -343,7 +367,7 @@ pub fn read_package_refinement<'a>(
             }
         };
         steps.push(Step {
-            class: CheckedStepClass::Operation(concrete.key.clone()),
+            class: concrete.map(|op| CheckedStepClass::Operation(op.key.clone())),
             target,
             source_class: &row.source_class,
             source_node: row.source_node.as_ref(),
@@ -393,9 +417,26 @@ pub fn read_package_refinement<'a>(
             }
         }
     };
+    let concrete_fairness = view
+        .assume()
+        .iter()
+        .map(|row| fairness(package, input, &row.operation, row.kind, row.granularity))
+        .collect::<Result<_, _>>()?;
+    let abstract_fairness = view
+        .ensure()
+        .iter()
+        .map(|row| {
+            let (owner, node) = selected(package, &row.operation)?;
+            fairness(owner, input, node, row.kind, row.granularity)
+        })
+        .collect::<Result<_, _>>()?;
     Ok(PackageRefinement {
         name: view.name(),
         concrete_model,
+        concrete_protocol,
+        concrete_protocol_name,
+        concrete_fairness,
+        abstract_fairness,
         abstract_model,
         populations,
         objects,
@@ -406,4 +447,69 @@ pub fn read_package_refinement<'a>(
         internal_classes: view.abstract_internal(),
         class_catalog: view.class_catalog(),
     })
+}
+
+fn fairness(
+    owner: &BarePackage<'_>,
+    input: &PackageModelInput<'_>,
+    node: &CheckedNodeId,
+    kind: filament_contract_model::RefinementFairnessKind,
+    granularity: filament_contract_model::RefinementGranularity,
+) -> Result<filament_semantic_value::fairness::FairnessConstraint, PackageRefinementRefusal> {
+    use filament_contract_model::{RefinementFairnessKind, RefinementGranularity};
+    use filament_semantic_value::fairness::{
+        FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
+    };
+    let unsupported = || PackageRefinementRefusal::Unsupported("fairness operation identity");
+    let (context, name) = owner.operation_anchor(node).ok_or_else(unsupported)?;
+    let declaring = input
+        .refinement_model()
+        .type_identity(&object_key(owner, context)?)
+        .ok_or_else(unsupported)?;
+    Ok(FairnessConstraint::new(
+        match kind {
+            RefinementFairnessKind::Weak => FairnessKind::Weak,
+            RefinementFairnessKind::Strong => FairnessKind::Strong,
+        },
+        FairnessOperation::new(declaring, name.to_string()),
+        match granularity {
+            RefinementGranularity::Whole => FairnessGranularity::Whole,
+            RefinementGranularity::Each => FairnessGranularity::Each,
+        },
+    ))
+}
+
+/// The closest enclosing checked protocol declaration owns the control,
+/// channel, role or template. Operations are resolved separately.
+#[implements("FR-940-AC-75")]
+fn concrete_clause(
+    package: &BarePackage<'_>,
+    member: &filament_contract_model::CheckedNodeId,
+) -> Option<(filament_exact::NodeKey, String)> {
+    use filament_contract_model::{CheckedNodeKind, ProtocolForm};
+    let graph = package.package();
+    let nodes = &graph.resolved_graph().nodes;
+    let path = &nodes
+        .iter()
+        .find(|n| &n.node_id == member)?
+        .declaration
+        .as_ref()?
+        .qualified_name;
+    let (length, owner) = nodes
+        .iter()
+        .filter_map(|node| {
+            if graph.node_kind(&node.node_id)
+                != Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolClause))
+            {
+                return None;
+            }
+            let prefix = &node.declaration.as_ref()?.qualified_name;
+            path.starts_with(prefix)
+                .then_some((prefix.len(), &node.node_id))
+        })
+        .max_by_key(|(length, _)| *length)?;
+    Some((
+        package.node_key(owner)?,
+        path.get(length.checked_sub(1)?)?.to_string(),
+    ))
 }

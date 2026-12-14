@@ -41,7 +41,7 @@ use super::map::{
 };
 use super::protocol_system::AbstractProtocolSystem;
 use fsl_replay_base::certificate::simulation::vocabulary::{
-    CandidateStep, ProtocolCandidate, ProtocolTrace, Taken,
+    CandidateStep, ConcreteTransition, ProtocolCandidate, ProtocolTrace, Taken,
 };
 use fsl_replay_base::model_check::counterexample::{
     MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -268,6 +268,7 @@ pub fn check_initial(
     passes(
         RefinementPosition {
             concrete: concrete_initial.clone(),
+            concrete_protocol: None,
             history,
             candidate_clock_blocks: (0..candidates.len()).collect(),
             abstract_states: candidates,
@@ -922,7 +923,13 @@ fn check_protocol_node_step(
             abstract_successors: count,
         };
     }
-    let Ok(Some(resolved)) = concrete_system.resolve_step(&pre.concrete, transition, step.post)
+    let Some(application) = transition.applied_application() else {
+        return StepResult {
+            verdict: fault("protocol-node-arguments-require-an-applied-operation"),
+            abstract_successors: count,
+        };
+    };
+    let Ok(Some(resolved)) = concrete_system.resolve_step(&pre.concrete, application, step.post)
     else {
         return StepResult {
             verdict: fault("a-protocol-node-row-resolves-its-concrete-step"),
@@ -1466,7 +1473,13 @@ pub(crate) fn protocol_class(
     system: &AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
 ) -> Option<String> {
-    let protocol = system.protocol_name();
+    protocol_class_named(system.protocol_name(), transition)
+}
+
+fn protocol_class_named(
+    protocol: &str,
+    transition: &fsl_eval::simulation::protocol::ProtocolTransition,
+) -> Option<String> {
     let member = transition
         .node()
         .and_then(|node| node.rsplit('/').next())
@@ -1585,7 +1598,10 @@ fn decide_step(
     // The step's receiver and arguments, found when a row or an update reads
     // them.
     let mut resolved = None;
-    if let Some(transition) = step.transition {
+    let applied = step
+        .transition
+        .and_then(ConcreteTransition::applied_application);
+    if let Some(transition) = applied {
         let Ok(updates) = has_update(refinement, transition) else {
             return fault("an-operation-has-an-identity-text");
         };
@@ -1629,7 +1645,7 @@ fn decide_step(
         concrete_system,
         &pre.history,
         (&pre.concrete, step.post),
-        step.transition.zip(resolved.as_ref()),
+        applied.zip(resolved.as_ref()),
     ) {
         Ok(advanced) => advanced,
         Err(failure) => {
@@ -1693,6 +1709,7 @@ fn decide_step(
         passes(
             RefinementPosition {
                 concrete: step.post.state().clone(),
+                concrete_protocol: None,
                 history: history.clone(),
                 candidate_clock_blocks: (0..states.len()).collect(),
                 abstract_states: states,
@@ -1972,14 +1989,42 @@ fn candidate_stutters(
         .collect()
 }
 
-/// The step row of the operation `transition` applies (FR-136).
+/// The selected protocol owns every non-operation row. Only an attempted
+/// application can fall through to its operation's row (FR-432).
+#[implements("FR-214-AC-8")]
 pub(crate) fn step_row<'r>(
     refinement: &'r dyn RefinementRead,
-    transition: &ModelTransition,
+    transition: &ConcreteTransition,
 ) -> Option<&'r dyn StepMapping> {
+    if let ConcreteTransition::Protocol(step) = transition {
+        use fsl_replay_base::refinement::read::vocabulary::RefinementMemberView;
+        let matches = |class: &str| {
+            let name = class.split_once(' ').map_or(class, |(_, tail)| tail);
+            let protocol = name.split("::").next()?;
+            Some(protocol_class_named(protocol, step)? == class)
+        };
+        let exact: Option<&dyn StepMapping> = match refinement.member_view() {
+            RefinementMemberView::Source(owner) => {
+                owner.facts().row_keys()?.steps.iter().find_map(|row| {
+                    let source = owner.refinement().steps().get(row.source)?;
+                    (!matches!(source.class(), CheckedStepClass::Operation(_))
+                        && matches(&row.source_class) == Some(true))
+                    .then_some(source as &dyn StepMapping)
+                })
+            }
+            RefinementMemberView::Package(owner) => owner
+                .steps
+                .iter()
+                .find(|row| row.class.is_none() && matches(row.source_class) == Some(true))
+                .map(|row| row as &dyn StepMapping),
+        };
+        if exact.is_some() || !matches!(step.kind(), StepKind::Attempt | StepKind::CAttempt) {
+            return exact;
+        }
+    }
+    let transition = transition.application()?;
     super::read::step_mappings(refinement).find(|row| {
-        // A protocol step row maps no operation transition.
-        let CheckedStepClass::Operation(operation) = row.class() else {
+        let Some(CheckedStepClass::Operation(operation)) = row.class() else {
             return false;
         };
         operation_identity_text(operation).is_ok_and(|text| text == transition.operation())
@@ -2061,7 +2106,10 @@ pub fn check_protocol_state_relations(
     concrete: &ModelSystem<'_>,
     protocol: &AbstractProtocolSystem<'_>,
     position: &RefinementPosition,
-    concrete_state: &ModelSimState,
+    (concrete_state, terminal): (
+        &ModelSimState,
+        Option<fsl_eval::simulation::model::TerminalClass>,
+    ),
     edges: &[fsl_replay_base::certificate::simulation::vocabulary::CertifiedEdge],
     position_index: u64,
 ) -> Result<ProtocolStateRelation, ProtocolRelationError> {
@@ -2235,9 +2283,12 @@ pub fn check_protocol_state_relations(
     let has_successor = edges.iter().any(|edge| edge.transition.is_some());
     let concrete_terminal = !has_successor;
     if concrete_terminal {
-        let class = concrete
-            .terminal_class(concrete_state, false)
-            .map_err(ProtocolRelationError::Expansion)?;
+        let class = match terminal {
+            Some(class) => class,
+            None => concrete
+                .terminal_class(concrete_state, false)
+                .map_err(ProtocolRelationError::Expansion)?,
+        };
         let concrete_intended = match class {
             TerminalClass::Intended => true,
             TerminalClass::Deadlocked => false,
@@ -2322,9 +2373,7 @@ fn evaluate_arguments(
     step: &ConcreteStep<'_>,
     (row, resolved): (&dyn StepMapping, &ResolvedStep),
 ) -> Result<(Option<Arguments>, Soft), StepVerdict> {
-    let CheckedStepClass::Operation(concrete_operation) = row.class() else {
-        return Err(fault("an-abstract-row-names-an-operation"));
-    };
+    let concrete_operation = &resolved.operation;
     let StepTarget::Abstract {
         operation,
         target_type,
@@ -2468,7 +2517,7 @@ pub fn abstract_step_arguments(
         return None;
     };
     let resolved = concrete_system
-        .resolve_step(&pre.concrete, transition, step.post)
+        .resolve_step(&pre.concrete, transition.applied_application()?, step.post)
         .ok()??;
     let (arguments, _) = evaluate_arguments(
         refinement,
@@ -2550,9 +2599,7 @@ fn evaluate_node_arguments(
     declared: &[filament_exact::ValueType],
 ) -> Result<NodeArgumentValues, StepVerdict> {
     let (concrete_system, abstract_system) = systems;
-    let CheckedStepClass::Operation(concrete_operation) = row.class() else {
-        return Err(fault("a-protocol-node-row-is-a-concrete-operation-row"));
-    };
+    let concrete_operation = &resolved.operation;
     let StepTarget::Node { arguments, .. } = super::read::step_target(row) else {
         return Err(fault("a-protocol-node-row-targets-a-node"));
     };

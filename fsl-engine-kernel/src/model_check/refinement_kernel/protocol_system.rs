@@ -190,7 +190,7 @@ impl<'a> AbstractProtocolSystem<'a> {
     }
 
     /// Initial states of the abstract protocol, settled one at a time.
-    pub(crate) fn initial(
+    pub fn initial(
         &self,
     ) -> Box<dyn Iterator<Item = Result<ProtocolCandidate, ProtocolRefusal>> + '_> {
         match &self.0.inner {
@@ -257,10 +257,21 @@ impl<'a> AbstractProtocolSystem<'a> {
     pub(crate) fn environment_fairness(
         &self,
     ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
+        self.fairness_set(&[])
+    }
+
+    /// Resolve the concrete operation assumptions and environment members.
+    ///
+    /// # Errors
+    /// Returns the selected system's refusal for an unresolved operation.
+    pub fn fairness_set(
+        &self,
+        constraints: &[filament_semantic_value::fairness::FairnessConstraint],
+    ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
         match &self.0.inner {
-            ProtocolSystemKind::Sc(system) => system.fairness_set(&[]),
-            ProtocolSystemKind::Tso(system) => system.fairness_set(&[]),
-            ProtocolSystemKind::Ra(system) => system.fairness_set(&[]),
+            ProtocolSystemKind::Sc(system) => system.fairness_set(constraints),
+            ProtocolSystemKind::Tso(system) => system.fairness_set(constraints),
+            ProtocolSystemKind::Ra(system) => system.fairness_set(constraints),
         }
     }
 
@@ -317,7 +328,7 @@ impl<'a> AbstractProtocolSystem<'a> {
 
     /// [`Self::successors_and_terminal`] with what a method bound (the
     /// memory bound, the live-instance bound) left of the state unexpanded.
-    pub(crate) fn successors_cut_and_terminal(
+    pub fn successors_cut_and_terminal(
         &self,
         state: &ProtocolCandidate,
     ) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionStop> {

@@ -74,7 +74,7 @@ pub(crate) fn concrete_protocol(
 ) -> Option<&filament_exact::NodeKey> {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => owner.concrete_protocol(),
-        RefinementMemberView::Package(_) => None,
+        RefinementMemberView::Package(owner) => owner.concrete_protocol.as_ref(),
     }
 }
 
@@ -149,7 +149,7 @@ pub fn concrete_operation_fairness(
                     RefinementFairness::Scheduler(_) => None,
                 }),
         ),
-        RefinementMemberView::Package(_) => Box::new(std::iter::empty()),
+        RefinementMemberView::Package(owner) => Box::new(owner.concrete_fairness.iter()),
     }
 }
 
@@ -168,7 +168,7 @@ pub fn abstract_operation_fairness(
                     RefinementFairness::Scheduler(_) => None,
                 }),
         ),
-        RefinementMemberView::Package(_) => Box::new(std::iter::empty()),
+        RefinementMemberView::Package(owner) => Box::new(owner.abstract_fairness.iter()),
     }
 }
 
