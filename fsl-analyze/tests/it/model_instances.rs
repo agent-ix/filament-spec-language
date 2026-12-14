@@ -2023,7 +2023,7 @@ fn the_populations_a_guard_names_join_the_clauses() {
 /// FR-125-AC-17: an absent `x` remains a guard when forwarded through a let
 /// alias and unchanged helper returns, while a helper that reads its argument
 /// as a field still produces `absent-key`.
-#[trace("TC-520", "FR-125-AC-17", "FSpec-TC-294", "FSpec-FR-361-AC-16")]
+#[trace("TC-520", "FR-125-AC-17", "FR-361-AC-16")]
 #[test]
 fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
     let world = world(
@@ -2036,13 +2036,9 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
     let bounded = universes(&[("animals", &["k", "t"]), ("dogs", &["d"])]);
     let package_for = |formula: &str| {
         let mut helpers = String::new();
-        if formula.contains("isDog") {
+        if formula.contains("same(") {
             helpers.push_str(
-                "function same using v(r: Reference<M::Dog>): Reference<M::Dog> pure { r }\n\
-                 function isDog using v(r: Reference<M::Dog>): Boolean pure {\n\
-                     present(lookup<M::Dog>(M::animals, same(r)) absent empty) or\n\
-                     present(lookup<M::Dog>(M::dogs, same(r)) absent empty)\n\
-                 }\n",
+                "function same using v(r: Reference<M::Dog>): Reference<M::Dog> pure { r }\n",
             );
         }
         if formula.contains("ageOK") {
@@ -2092,7 +2088,11 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
     };
 
     assert!(matches!(
-        check("always holds(let y = x in (isDog(y) implies ageOK(y)))"),
+        check(
+            "always holds(let y = x in \
+             ((present(lookup<M::Dog>(M::animals, same(y)) absent empty) or \
+             present(lookup<M::Dog>(M::dogs, same(y)) absent empty)) implies ageOK(y)))"
+        ),
         ModelCheckOutcome::Holds { .. }
     ));
     let unguarded = check("always holds(let y = x in ageOK(y))");

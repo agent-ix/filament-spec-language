@@ -286,6 +286,50 @@ fn prove_refusal_names_prove() {
     }
 }
 
+/// A function body that names a population refuses `missing_declaration`
+/// whether or not an invariant calls the function, located at the population's
+/// second segment.
+#[test]
+#[trace("FR-391-AC-8")]
+fn called_function_body_population_refuses_missing_name() {
+    let header = "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model P = \"example/plan-battery\";\n\
+         function f using v(): Boolean pure { forall(b in P::batteries: true) }\n";
+    let called = format!("{header}invariant A using v on P::Battery at current {{ f() }}\n");
+    for text in [header.to_owned(), called] {
+        let diagnostic = first_diagnostic(&text);
+        assert_eq!(diagnostic["code"], "missing_declaration", "{diagnostic}");
+        assert_eq!(diagnostic["cause"], "missing-name", "{diagnostic}");
+        let (start, end) = (
+            diagnostic["locus"]["start"].as_u64().expect("a start") as usize,
+            diagnostic["locus"]["end"].as_u64().expect("an end") as usize,
+        );
+        assert_eq!(&text[start..end], "batteries", "{diagnostic}");
+    }
+}
+
+/// The forms FR-391 does allow still check beside the refusal: a function
+/// reading a population through a `Population<T>[N]` parameter, a function
+/// reached from an invariant that reads a model field (it keeps the model
+/// family's field typing and gains no population), and an invariant that
+/// names the population in its own body.
+#[test]
+#[trace("FR-391-AC-8")]
+fn population_reads_in_a_parameter_and_in_an_invariant_body_still_check() {
+    let diagnostic = first_diagnostic(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model P = \"example/plan-battery\";\n\
+         function g using v(p: Population<P::Battery>[4]): Boolean pure { \
+         forall(b in allInstances<P::Battery>(p): true) }\n\
+         function h using v(b: Reference<P::Battery>): Boolean pure { b.soc = b.soc }\n\
+         invariant A using v on P::Battery at current { \
+         h(self) and forall(b in P::batteries: true) }\n",
+    );
+    assert_eq!(diagnostic, Value::Null, "{diagnostic}");
+}
+
 /// QSL-4593: one message per route, each built through the public command.
 /// Every message is prose that names the declared names and values, with no
 /// Rust `Debug` rendering of an internal type.
