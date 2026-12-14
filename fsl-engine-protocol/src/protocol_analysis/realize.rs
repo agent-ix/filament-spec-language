@@ -397,6 +397,7 @@ where
     /// Explore the arena to the bounds and evaluate every node (PA-17).
     #[implements("FR-276-AC-7")]
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-573-AC-5")]
     fn explore(
         &self,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -1250,6 +1251,7 @@ where
     /// every play wins with every committed action enabled.
     #[implements("FR-276-AC-7")]
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-573-AC-5")]
     fn walk(
         &self,
         strategies: &[RoleStrategy],

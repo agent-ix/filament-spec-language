@@ -233,6 +233,7 @@ fn result(
 /// structure build, or cancellation while charging the run's work budget.
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
+#[implements("FR-573-AC-5")]
 pub fn project_accounted<O: ProjectionOperations>(
     package: &CheckedPackageV2,
     request: ProjectionRequest,
@@ -585,6 +586,7 @@ enum WitnessFailure {
 }
 
 #[implements("FR-570-AC-1")]
+#[implements("FR-573-AC-5")]
 fn witness<O: ProjectionOperations>(
     operations: &O,
     structure: &O::Structure,

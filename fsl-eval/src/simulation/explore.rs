@@ -315,6 +315,7 @@ pub struct ExplorationLimits<Count = usize> {
 impl Default for ExplorationLimits {
     /// FR-255's published defaults: `max_states` 10,000,000 and
     /// `max_transitions` 100,000,000.
+    #[implements("FR-255-AC-3", "FR-255-AC-61")]
     fn default() -> Self {
         Self {
             max_states: usize::try_from(Setting::ExploreStates.default_bound().unwrap_or(0))
@@ -330,6 +331,7 @@ impl Default for ExplorationLimits {
 impl<Count: Copy> ExplorationLimits<Count> {
     /// These limits with `explore.states` set to `bound`.
     #[must_use]
+    #[implements("FR-255-AC-3")]
     pub const fn with_max_states(mut self, bound: Count) -> Self {
         self.max_states = bound;
         self
@@ -337,6 +339,7 @@ impl<Count: Copy> ExplorationLimits<Count> {
 
     /// These limits with `explore.transitions` set to `bound`.
     #[must_use]
+    #[implements("FR-255-AC-3")]
     pub const fn with_max_transitions(mut self, bound: Count) -> Self {
         self.max_transitions = bound;
         self
@@ -348,6 +351,7 @@ impl<Count> SettingLimits for ExplorationLimits<Count>
 where
     Count: Copy + TryFrom<u64> + TryInto<u64>,
 {
+    #[implements("FR-255-AC-3", "FR-255-AC-61")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let widen = |bound: Count| bound.try_into().unwrap_or(u64::MAX);
         vec![
@@ -356,6 +360,7 @@ where
         ]
     }
 
+    #[implements("FR-255-AC-3", "FR-255-AC-26")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         let slot = match setting {
             Setting::ExploreStates => &mut self.max_states,

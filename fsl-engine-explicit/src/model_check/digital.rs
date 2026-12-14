@@ -814,6 +814,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
 
     /// Store `vertex` unless an equal one is stored; the new vertex's index,
     /// or `None` with the edge recorded to the equal one.
+    #[implements("FR-255-AC-1", "FR-255-AC-28")]
     fn add_vertex(
         &mut self,
         product: &mut Product,
@@ -873,6 +874,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         Ok(Some(index))
     }
 
+    #[implements("FR-255-AC-1", "FR-255-AC-28")]
     fn add_edge(
         &mut self,
         product: &mut Product,
@@ -1761,6 +1763,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     }
 
     #[implements("FR-239-AC-5")]
+    #[implements("FR-255-AC-1")]
     fn search_divergence(&mut self, start: &TimedState) -> Result<bool, Halt> {
         let mut index: BTreeMap<Vec<u8>, usize> = BTreeMap::new();
         let mut states: Vec<TimedState> = Vec::new();

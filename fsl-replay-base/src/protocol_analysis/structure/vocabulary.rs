@@ -5,6 +5,7 @@
 
 use filament_contract_model::CheckedNodeId;
 use fsl_package_read::protocol_view::PortRef;
+use ix_trace_rs::implements;
 
 use crate::proof_result::protocol_evidence::Action;
 use crate::protocol_analysis::artifact::vocabulary::{JoinPolicy, OutstandingPolicy};
@@ -25,6 +26,7 @@ impl RunBudget {
 }
 
 impl Default for RunBudget {
+    #[implements("FR-255-AC-61")]
     fn default() -> Self {
         Self {
             exploration: fsl_eval::simulation::ExplorationLimits {

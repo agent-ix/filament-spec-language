@@ -171,6 +171,7 @@ impl GlobalStructure {
         Self::build_inner(input, budget, Some(cancel))
     }
 
+    #[implements("FR-573-AC-5")]
     fn build_inner(
         input: StructureInput,
         budget: RunBudget,
