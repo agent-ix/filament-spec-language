@@ -592,8 +592,8 @@ fn model_intake_boundary_refuses_double_optional_parameters_through_package_inpu
     parameter.remove("presence");
     let ambiguous =
         parse_document_with_causes(document.to_string().as_bytes(), IntakeLimits::default())
-            .expect_err("independent missing members retain both reader diagnostics");
-    assert_eq!(ambiguous.iter().count(), 2, "{ambiguous:?}");
+            .expect_err("an earlier missing name keeps its reader diagnostic");
+    assert_eq!(ambiguous.iter().count(), 1, "{ambiguous:?}");
     for refusal in ambiguous.iter() {
         assert!(
             matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration {member,..}
@@ -601,6 +601,10 @@ fn model_intake_boundary_refuses_double_optional_parameters_through_package_inpu
             "{refusal:?}"
         );
         assert!(refusal.detail.contains("SCHEMA_VIOLATION"), "{refusal:?}");
+        assert!(
+            refusal.detail.contains("required member name"),
+            "{refusal:?}"
+        );
         assert!(
             refusal.detail.contains("/ir/types/0/operations/0/params/1"),
             "{refusal:?}"
