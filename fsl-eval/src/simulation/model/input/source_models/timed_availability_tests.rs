@@ -98,6 +98,15 @@ fn locus() -> NativeJoinLocus {
     }
 }
 
+fn stopped(original: PendingPackageForm) -> InputPreparationStop {
+    let PendingPackageForm::Preparation(original) = original else {
+        panic!("original preparation failure")
+    };
+    original
+        .stop()
+        .expect("the original native stop is retained")
+}
+
 #[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
 #[test]
 fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
@@ -105,11 +114,11 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         let cancel = Cancel::new();
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let owner = prepare(bare, packages, &mut budget, &cancel, true).unwrap();
-        assert_eq!(owner.timed_model_nodes().len(), 2);
+        assert_eq!(owner.unavailable_sources.timed_model_nodes().len(), 2);
         assert_eq!(owner.timed_models.len(), 1);
         assert_ne!(
-            owner.timed_model_nodes()[0].model,
-            owner.timed_model_nodes()[1].model
+            owner.unavailable_sources.timed_model_nodes()[0].model,
+            owner.unavailable_sources.timed_model_nodes()[1].model
         );
         let claim = bare.package().schedulability_claims().next().unwrap();
         let mut preparation = InputPreparation::new(Some(&mut budget), &cancel, locus());
@@ -137,12 +146,19 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
             .unwrap();
         assert!(std::ptr::eq(original.1, repeated.1));
         assert!(std::ptr::eq(original.0.as_ptr(), repeated.0.as_ptr()));
-        assert!(owner.task_sets.claims().is_empty());
+        assert_eq!(
+            owner
+                .task_sets
+                .iter()
+                .map(|set| set.claims().len())
+                .sum::<usize>(),
+            0
+        );
         assert!(matches!(
             bare.direct_dense_tables(
                 &owner.model,
                 &owner.operations,
-                owner.timed_model_nodes(),
+                owner.unavailable_sources.timed_model_nodes(),
                 &owner.timed_keys,
                 &mut preparation
             ),
@@ -163,9 +179,16 @@ fn complete_timed_source_still_projects_every_original_root() {
     fixture(false, |bare, packages| {
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let owner = prepare(bare, packages, &mut budget, &Cancel::new(), false).unwrap();
-        assert_eq!(owner.timed_model_nodes().len(), 2);
+        assert_eq!(owner.unavailable_sources.timed_model_nodes().len(), 2);
         assert_eq!(owner.timed_models.len(), 2);
-        assert_eq!(owner.task_sets.claims().len(), 1);
+        assert_eq!(
+            owner
+                .task_sets
+                .iter()
+                .map(|set| set.claims().len())
+                .sum::<usize>(),
+            1
+        );
     });
 }
 
@@ -208,7 +231,7 @@ fn retained_timed_projection_preserves_original_work_storage_and_cancellation() 
                     assert_eq!(result.unwrap().0.len(), 1);
                     assert_eq!(original.consumed(), paid);
                 } else {
-                    let stop = result.unwrap_err().preparation_stop().unwrap();
+                    let stop = stopped(result.unwrap_err());
                     assert!(matches!(
                         stop,
                         InputPreparationStop::Native(
@@ -232,7 +255,7 @@ fn retained_timed_projection_preserves_original_work_storage_and_cancellation() 
             )
             .unwrap_err();
         assert!(matches!(
-            dense_failure(failure).preparation_stop(),
+            Some(stopped(dense_failure(failure))),
             Some(InputPreparationStop::Native(
                 filament_contract_model::CheckedTraversalBudgetError::Cancelled {
                     cause: CancelCause::Deadline,
