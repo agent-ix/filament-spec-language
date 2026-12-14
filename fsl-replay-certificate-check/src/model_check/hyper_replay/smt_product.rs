@@ -177,8 +177,13 @@ mod tests {
     #[test]
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
     fn canonical_bound_ordering_stops_at_the_original_owner_denial() {
-        let domain = fsl_foundation::bound::DomainKey::Node {
-            node: filament_exact::NodeKey::new("p", Vec::new(), 0).unwrap(),
+        let domain = filament_semantic_value::bound::DomainKey::Node {
+            node: filament_exact::NodeKey::new(
+                "p",
+                vec![filament_exact::PathSegment::Text("N".to_owned())],
+                0,
+            )
+            .unwrap(),
             path: Vec::new(),
         };
         let bounds = [1, 2, 3].map(|maximum| {
