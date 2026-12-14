@@ -366,7 +366,7 @@ fn a_fair_strong_clause_with_a_weak_scheduling_premise_fails_the_fairness_slot()
     sibling_settles_unchanged(&source);
 }
 
-#[trace("FR-529-AC-3", "FSpec-FR-380-AC-3")]
+#[trace("FR-529-AC-3", "FSpec-FR-362-AC-9")]
 #[test]
 fn a_weak_each_environment_does_not_supply_weak_whole_fairness() {
     let liveness = LIVENESS.replace("fair weak each", "fair weak whole");

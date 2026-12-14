@@ -615,7 +615,7 @@ mod mismatch_budget_tests {
 
     /// Trace: FR-1044-AC-14
     #[test]
-    #[trace("FSpec-FR-380-AC-3")]
+    #[trace("FSpec-FR-362-AC-9")]
     fn mismatch_strength_matrix_matches_the_existing_fairness_law() {
         let peer = peer("Sends");
         let context = node_in("producer", "Counter");

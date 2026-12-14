@@ -1259,7 +1259,7 @@ fn a_constraint_stronger_than_every_scheduling_premise_fails_the_fairness_slot()
 
 #[trace("TC-1329", "FR-529-AC-3")]
 #[test]
-#[trace("FSpec-FR-380-AC-3")]
+#[trace("FSpec-FR-362-AC-9")]
 fn fairness_implication_follows_the_kind_and_granularity_rule() {
     use FairnessGranularity::{Each, Whole};
     use FairnessKind::{Strong, Weak};

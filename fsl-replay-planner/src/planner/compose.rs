@@ -229,7 +229,7 @@ impl Parts {
 
     /// FSpec FR-380 "Fairness implication": the same operation, then the
     /// kind and granularity rule.
-    #[implements("FSpec-FR-380-AC-3")]
+    #[implements("FSpec-FR-362-AC-9")]
     fn implies(&self, needed: &Self) -> bool {
         self.operation == needed.operation
             && strength_implies(
@@ -1143,7 +1143,7 @@ mod fairness_strength_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FSpec-FR-380-AC-3")]
+    #[trace("FSpec-FR-362-AC-9")]
     fn composition_supplies_require_strong_each_to_discharge_whole() {
         use FairnessGranularity::{Each, Whole};
         use FairnessKind::{Strong, Weak};
