@@ -10,7 +10,8 @@ use crate::protocol_recording_fixture_handoffs::{
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::Cancel;
 use fsl_analyze::protocol_analysis::recording::{
-    recording_assessment_native, RecordingAssessment, RecordingRefusal,
+    recording_assessment_native, RecordingAssessment, RecordingCause, RecordingObligationId,
+    RecordingRefusal, RecordingVerdict,
 };
 use fsl_eval::simulation::model::ReferenceBudget;
 use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, StepKind};
@@ -286,8 +287,60 @@ fn encoded(key: &Value) -> Value {
     ))
 }
 
+type Row = (
+    RecordingObligationId,
+    RecordingVerdict,
+    Option<RecordingCause>,
+    Vec<usize>,
+);
+
+/// Every obligation row except those of `node`, without publication keys,
+/// whose anchors name the declaring protocol text.
+fn rows_except(assessed: &RecordingAssessment, node: &str) -> Vec<Row> {
+    assessed
+        .obligations
+        .iter()
+        .filter(|row| row.obligation.node.as_deref() != Some(node))
+        .map(|row| {
+            (
+                row.obligation.clone(),
+                row.verdict,
+                row.cause,
+                row.witness.clone(),
+            )
+        })
+        .collect()
+}
+
+/// The enabledness verdict and cause of the observation at `position`.
+fn enabledness(
+    assessed: &RecordingAssessment,
+    position: usize,
+) -> (RecordingVerdict, Option<RecordingCause>) {
+    let row = assessed
+        .obligations
+        .iter()
+        .find(|row| row.obligation.kind == "enabledness" && row.witness == [position])
+        .expect("one enabledness row per observation");
+    (row.verdict, row.cause)
+}
+
+/// The rows of a recording with no lifecycle prefix: the raw rows are kept
+/// whatever the lifecycle outcome.
+fn raw_rows(
+    route: &str,
+    system: &ProtocolSystem<'_, Sc>,
+    budget: &ReferenceBudget,
+    cancel: &Cancel,
+    observations: Vec<Value>,
+    local_order: Value,
+) -> Arc<RecordingAssessment> {
+    let recording = document(observations, local_order, 0, Vec::new(), json!([]));
+    admitted(route, system, budget, cancel, &recording)
+}
+
 #[test]
-#[trace("FSpec-FR-737-AC-15")]
+#[trace("FSpec-FR-737-AC-15", "FR-895-AC-64")]
 fn review_recording_with_advise_before_apply_settles_like_the_same_recording_without_the_step() {
     let without = std::cell::RefCell::new(None);
     with_review(&without_advice(), |route, system, budget, cancel| {
@@ -300,21 +353,134 @@ fn review_recording_with_advise_before_apply_settles_like_the_same_recording_wit
             json!([{"observation": 0, "transition": 0}]),
         );
         let assessed = admitted(route, system, budget, cancel, &recording);
-        without.replace(Some(settled_outcome(route, &assessed)));
+        without.replace(Some((
+            settled_outcome(route, &assessed),
+            assessed.global.clone(),
+            assessed.closure.clone(),
+            rows_except(&assessed, "Review::Main::Advise"),
+        )));
     });
     let without = without
         .into_inner()
         .expect("the recording without the step was assessed");
-    assert_eq!(without, ConformanceRecoveryOutcome::Untriggered);
+    assert_eq!(without.0, ConformanceRecoveryOutcome::Untriggered);
     with_review(REVIEW, |route, system, budget, cancel| {
         let native = native(system, true);
+        // [Advise, Apply]: Apply is observation 1 here and 0 without the step.
         let assessed = admitted(route, system, budget, cancel, &review_recording(&native));
+        assert_ne!(assessed.global.label, "refuted", "{route}");
         assert_eq!(
-            settled_outcome(route, &assessed),
-            without,
-            "{route}: lifecycle authority settles as without the step"
+            enabledness(&assessed, 0),
+            (RecordingVerdict::Satisfied, None),
+            "{route}: the extra Advise row is satisfied"
         );
-        assert_eq!(assessed.closure.state, "open", "{route}");
+        assert_eq!(
+            enabledness(&assessed, 1),
+            (RecordingVerdict::Satisfied, None),
+            "{route}: another role's recommendation is no enabledness predecessor"
+        );
+        let mut expected = without.clone();
+        for row in &mut expected.3 {
+            for witness in &mut row.3 {
+                *witness += 1;
+            }
+        }
+        assert_eq!(
+            (
+                settled_outcome(route, &assessed),
+                assessed.global.clone(),
+                assessed.closure.clone(),
+                rows_except(&assessed, "Review::Main::Advise"),
+            ),
+            expected,
+            "{route}: equal to the recording without the step on every other member"
+        );
+    });
+}
+
+#[test]
+#[trace("FR-895-AC-64")]
+fn recommend_step_of_the_same_role_stays_an_enabledness_predecessor() {
+    let source = REVIEW.replace("recommend Advise by Buyer", "recommend Advise by Seller");
+    with_review(&source, |route, system, budget, cancel| {
+        let advise = json!({"kind": "recommend", "node": "Review::Main::Advise",
+            "role": "Seller", "record": {}});
+        let assessed = raw_rows(
+            route,
+            system,
+            budget,
+            cancel,
+            vec![apply_observation(), advise],
+            json!({"Seller": [0, 1]}),
+        );
+        assert_eq!(
+            enabledness(&assessed, 0),
+            (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
+            "{route}: Apply before its own role's Advise"
+        );
+        assert_eq!(assessed.global.label, "refuted", "{route}");
+    });
+
+    // A required same-role event before Apply, omitted from the recording:
+    // undecided while the history is open, violated once it is closed.
+    let source = without_advice().replace(
+        "attempt Apply by Seller",
+        "event Ready by Seller as (ready: Boolean) { true };\nattempt Apply by Seller",
+    );
+    with_review(&source, |route, system, budget, cancel| {
+        for (state, expected) in [
+            ("open", (RecordingVerdict::Pending, None)),
+            (
+                "closed",
+                (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
+            ),
+        ] {
+            let mut recording = document(
+                vec![apply_observation()],
+                json!({"Seller": [0]}),
+                0,
+                Vec::new(),
+                json!([]),
+            );
+            recording["closure"]["state"] = json!(state);
+            if state == "closed" {
+                recording["closure"]["premises"] =
+                    json!([{"kind": "execution", "node": "Review::Closed"}]);
+            }
+            let assessed = admitted(route, system, budget, cancel, &recording);
+            assert_eq!(
+                enabledness(&assessed, 0),
+                expected,
+                "{route}: {state} history without Ready"
+            );
+        }
+    });
+}
+
+#[test]
+#[trace("FR-895-AC-64")]
+fn cross_role_step_that_is_not_a_recommendation_stays_an_enabledness_predecessor() {
+    let source = REVIEW.replace("observe role Buyer", "role Buyer").replace(
+        "recommend Advise by Buyer on M::Cell::add contracts [Room] as (advice: Boolean) { true };",
+        "event Told by Buyer as (told: Boolean) { true };",
+    );
+    with_review(&source, |route, system, budget, cancel| {
+        let told = json!({"kind": "event", "node": "Review::Main::Told", "role": "Buyer",
+            "record": true});
+        let assessed = raw_rows(
+            route,
+            system,
+            budget,
+            cancel,
+            vec![apply_observation(), told],
+            json!({"Seller": [0], "Buyer": [1]}),
+        );
+        assert_eq!(
+            enabledness(&assessed, 0),
+            (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
+            "{route}: an unordered cross-role event stays a predecessor"
+        );
+        assert_eq!(assessed.global.label, "refuted", "{route}");
     });
 }
 

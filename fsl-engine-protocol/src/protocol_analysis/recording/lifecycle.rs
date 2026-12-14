@@ -1186,6 +1186,29 @@ fn ordinary_failure(cause: &'static str, pointer: String, original: usize) -> Re
     RecordingRefusal::new(cause, String::new(), Some(original)).at_recording(pointer)
 }
 
+/// Whether `node` is a `recommend` step of another role than the step at
+/// `position`, with no correlation from that role to the step's role. Such a
+/// step changes no state and sends no message (FSpec FR-822), so no recording
+/// can order it against the step; it is no enabledness predecessor. Lifecycle
+/// matching still requires its occurrence.
+#[implements("FR-895-AC-64")]
+pub(super) fn unordered_recommendation(
+    protocol: &super::CheckedProtocol<'_>,
+    document: &super::RecordingDocument<'_>,
+    position: usize,
+    node: filament_checked::model::protocol::ProtocolNodeId,
+) -> bool {
+    let Some(recommending) = protocol.recommendations.get(&node) else {
+        return false;
+    };
+    let role = &document.observations[position].role;
+    recommending != role
+        && !document.correlations.iter().any(|pair| {
+            document.observations[pair.send].role == *recommending
+                && document.observations[pair.receive].role == *role
+        })
+}
+
 /// A `recommend` observation's closed shape and its checked `recommend`
 /// control, refused at ordinary admission. The typed reader cannot tell an
 /// empty `keys` or `clocks` object from an absent one.

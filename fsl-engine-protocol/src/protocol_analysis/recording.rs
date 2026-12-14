@@ -7268,6 +7268,14 @@ impl<'r> Fold for Predecessors<'r, '_, '_, '_> {
         };
         Ok(match control.kind().label() {
             "send" | "receive" | "event" | "attempt" | "effect" | "commit" => {
+                if lifecycle::unordered_recommendation(
+                    protocol,
+                    self.document,
+                    self.position,
+                    control.node(),
+                ) {
+                    return Ok(Entered::Done(()));
+                }
                 let name = qualified_name(protocol, control);
                 self.out.push(match occurrence {
                     None => Predecessor::Node(name),
