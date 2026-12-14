@@ -131,7 +131,7 @@ fn admitted_urgencies_preserve_the_source_delay_boundary() {
     }
 }
 
-#[trace("FR-940-AC-6", "FR-230-AC-21", "FR-230-AC-67")]
+#[trace("FR-940-AC-78")]
 #[test]
 fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
     let world = crate::timed_world::world_holding(

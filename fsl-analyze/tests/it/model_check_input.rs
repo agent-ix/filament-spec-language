@@ -269,6 +269,7 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
 }
 
 mod mutation;
+mod timed_bound_slots;
 mod timed_family_carrier;
 mod timed_forms;
 mod timed_invariants;
