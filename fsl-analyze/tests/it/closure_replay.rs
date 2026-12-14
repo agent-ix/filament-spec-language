@@ -32,7 +32,7 @@ const FORMULA: &str = "always eventually holds(c.value = 3)";
 const ZERO: &str = "always eventually holds(c.value = 0)";
 
 #[test]
-#[trace("FSpec-FR-362-AC-9", "FR-128-AC-2")]
+#[trace("FSpec-FR-362-AC-3", "FR-128-AC-2")]
 fn alternating_enabled_identities_are_weak_each_fair_but_not_weak_whole_fair() {
     // TC-291's phase is `value`, Toggle is `inc`, and Op(x) is `setTo(n)`.
     let mut domain: serde_json::Value =

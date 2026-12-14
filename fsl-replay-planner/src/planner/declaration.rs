@@ -328,7 +328,7 @@ impl EnvSupplies {
 /// one only a `weak` one, and the granularity is equal or the needed
 /// constraint is the `whole` form of a supplied `strong each` constraint. The
 /// operation match is the caller's.
-#[implements("FR-529-AC-3", "FR-1030-AC-13", "FSpec-FR-380-AC-3", "FSpec-FR-362-AC-9")]
+#[implements("FR-529-AC-3", "FR-1030-AC-13", "FSpec-FR-380-AC-3")]
 pub(crate) fn strength_implies(
     (supplied_kind, supplied_granularity): (FairnessKind, FairnessGranularity),
     (needed_kind, needed_granularity): (FairnessKind, FairnessGranularity),

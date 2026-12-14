@@ -4346,6 +4346,10 @@ fn weak_each_refinement_fairness_does_not_transfer_a_weak_whole_claim() {
     assert_eq!(result["cause"]["reason"], "fairness", "{value}");
     assert_eq!(result["cause"]["constraint"]["kind"], "weak", "{value}");
     assert_eq!(
+        result["cause"]["constraint"]["operation"]["name"], "inc",
+        "{value}"
+    );
+    assert_eq!(
         result["cause"]["constraint"]["granularity"], "whole",
         "{value}"
     );
