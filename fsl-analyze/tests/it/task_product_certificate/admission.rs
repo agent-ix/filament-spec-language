@@ -73,34 +73,114 @@ fn a_foreign_model_alias_cannot_hide_every_task_release() {
 #[trace("FR-249-AC-13", "FR-249-AC-18")]
 #[test]
 fn an_unrelated_model_mode_switch_is_outside_the_selected_product() {
-    let world = selected_world(false, false, true);
-    let certificate = certificate_for_selection(&world, false);
-    let checked = verdict(
-        &world,
-        "SFp",
-        &certificate,
-        CertificateCheckLimits::default(),
+    let no_switch = mode_product(None);
+    let built = build(&no_switch, "SFp");
+    assert_task_verdict(
+        verdict(&no_switch, "SFp", &built.certificate, correctness_limits()),
+        Ok(ZoneCertificateVerdict::Accepted),
+        format_args!("complete S product without a switch"),
     );
     assert!(
-        matches!(checked, Ok(ZoneCertificateVerdict::Rejected(_))),
-        "{checked:?}"
+        built.quotient.identities.iter().any(|identity| matches!(
+            identity, QuotientIdentity::Source(step) if step.operation().contains("Call/fire_b\"")
+        )),
+        "the switch operation is reached in the source quotient"
     );
+
+    let foreign = mode_product(Some("N"));
+    let mut certificate = built.certificate;
+    certificate.obligation =
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(&foreign, "SFp")).unwrap();
+    assert_task_verdict(
+        verdict(&foreign, "SFp", &certificate, correctness_limits()),
+        Ok(ZoneCertificateVerdict::Accepted),
+        format_args!("a foreign switch leaves the complete S product unchanged"),
+    );
+
+    let local = mode_product(Some("M"));
+    let switched = build(&local, "SFp");
+    assert_task_verdict(
+        verdict(&local, "SFp", &switched.certificate, correctness_limits()),
+        Ok(ZoneCertificateVerdict::Accepted),
+        format_args!("the paired local switch has its own accepted product"),
+    );
+    assert_ne!(
+        built
+            .quotient
+            .vertices
+            .iter()
+            .map(|v| &v.key)
+            .collect::<std::collections::BTreeSet<_>>(),
+        switched
+            .quotient
+            .vertices
+            .iter()
+            .map(|v| &v.key)
+            .collect::<std::collections::BTreeSet<_>>(),
+        "selecting the reachable local switch changes the quotient"
+    );
+}
+
+fn mode_product(binding: Option<&str>) -> World {
+    let doc = document(&[], &[("fire_a", &["phase"]), ("fire_b", &["phase"])]);
+    let foreign = crate::timed_world::renamed_package(&doc, "test/foreign");
+    let switch = binding
+        .map(|model| format!("mode S hi on {model}::Call::fire_b;\n"))
+        .unwrap_or_default();
+    crate::timed_world::world_built_with_packages(
+        &doc,
+        &[&foreign],
+        TIMED,
+        &format!(
+            "model N = \"test/foreign\";\n{DENSE}\
+         taskset S {{ task a periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo;\
+         task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 2 lo; }}\n\
+         schedulable SFp on S under fixed_priority;\n\
+         release S.a on M::Call::fire_a;\nrelease S.b on M::Call::fire_b;\n{switch}\
+         post A using v on M::Call::fire_a {{ self.phase = pre(self.phase) }}\n\
+         post B using v on M::Call::fire_b {{ self.phase = pre(self.phase) }}\n"
+        ),
+    )
 }
 
 #[trace("FR-249-AC-7", "FR-249-AC-13", "FR-249-AC-18")]
 #[test]
 fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() {
     for mode in [false, true] {
-        let world = selected_world(true, true, mode);
-        let certificate = certificate_for_selection(&world, false);
-        let checked = verdict(
-            &world,
-            "SFp",
-            &certificate,
-            CertificateCheckLimits::default(),
+        let switch = if mode {
+            "mode S hi on N::Call::fire_b;\n"
+        } else {
+            ""
+        };
+        let world = world(
+            &document(&[], &[("fire_b", &["phase"])]), TIMED, &format!(
+                "model N = \"test/timed\";\n{DENSE}\
+                 taskset S {{ task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
+                 schedulable SFp on S under fixed_priority;\n\
+                 release S.b on N::Call::fire_b;\n{switch}\
+                 post B using v on M::Call::fire_b {{ self.phase = pre(self.phase) }}\n"
+            ),
         );
-        assert!(matches!(checked, Ok(ZoneCertificateVerdict::Rejected(_))),
-            "same-identity aliases select a product, whose invalid certificate is then rejected: {checked:?}");
+        // The producer omits the N binding by spelling. Its source closure
+        // and S queue row are otherwise complete; the checker must find the
+        // one reachable aliased release before accepting NoRelease.
+        let certificate = no_release_certificate(&world, "SFp");
+        let releasing = certificate
+            .edges
+            .iter()
+            .find(|edge| {
+                edge.transition
+                    .as_ref()
+                    .is_some_and(|step| step.operation().contains("Call/fire_b\""))
+            })
+            .expect("the complete source closure reaches the sole release operation")
+            .from;
+        assert!(certificate.initials.contains(&releasing));
+        assert_task_rejection(
+            rejected(verdict(&world, "SFp", &certificate, correctness_limits())),
+            (CertificateRule::SuccessorMissing, node_at(releasing)),
+            format_args!("the sole aliased release prevents no-release closure: mode={mode}"),
+        );
     }
 }
 
