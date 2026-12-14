@@ -181,7 +181,7 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
          post First using v on M::Call::first {{ self.phase = 1 }}\n\
          post Later using v on M::Call::later {{ self.phase = 2 }}\n\
          taskset Pair {{ task a sporadic 10 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 1 lo; \
-         task b sporadic 10 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 2 lo jitter 1 ms; }}\n\
+         task b sporadic 10 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 2 jitter 1 ms lo; }}\n\
          release Pair.a on M::Call::first;\nrelease Pair.b on M::Call::later;\n\
          schedulable PairFp on Pair under fixed_priority;\n"
         ),
