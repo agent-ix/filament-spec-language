@@ -48,7 +48,7 @@ fn local_model_unit_paths_preserve_labels_and_valid_ir_origins() {
             SHOP.as_bytes(),
             fsl_cst::SyntaxLimits::default().source_bytes,
         )
-        .unwrap();
+        .unwrap_or_else(|_| panic!("source metadata is valid for {path:?}"));
         let parsed =
             fsl_forms::cst::parse_source(&parser, source.clone(), fsl_cst::SyntaxLimits::default())
                 .unwrap();
