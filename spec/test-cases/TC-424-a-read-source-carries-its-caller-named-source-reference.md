@@ -83,7 +83,8 @@ Tag the tests `#[trace("TC-424", "FR-001-AC-n")]` with the AC each backs.
 - Step 6: `blank-label` with `label` `authority`; `blank-label` with `label`
   `identity`, not `empty-path`; `invalid_source_identity`/`empty-path` with
   no field.
-- Step 7: the low-level edit and foreign-label request each refuse with `invalid_source_map`
+- Step 7: the low-level edit and the current authoring edit from the retained
+  foreign-label request each refuse with `invalid_source_map`
   and no region, with host causes `EditPredecessor` and `RequestRevision`
   respectively; neither is `invalid_source_identity`. The obsolete authoring
   answer and edit return `Stale`, retaining their full requested
