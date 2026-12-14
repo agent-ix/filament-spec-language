@@ -62,7 +62,7 @@ impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
             self.system.typing(),
         )?;
         scope.poll()?;
-        sink.finish_bytes_using(OutputPurpose::Final)
+        sink.finish_preordered_bytes_using(OutputPurpose::Final)
     }
 }
 

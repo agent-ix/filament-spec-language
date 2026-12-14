@@ -341,6 +341,25 @@ impl<'a> Scope<'a> {
         result
     }
 
+    fn canonical_preordered_using(
+        &self,
+        purpose: OutputPurpose,
+        encode: impl FnOnce(&mut Writer<'_, Output<'_, '_>>) -> Result<(), Error>,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        let mut output = Output { scope: self, bytes: Vec::new(), purpose };
+        let mut reservation = Provision(self);
+        let mut writer = Writer::in_order_with_reservation(
+            &mut output,
+            Limits::new(self.identity.input_bytes),
+            &mut reservation,
+        );
+        let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
+        // Ordering is a native writer choice; these remain ordinary key
+        // failures, with their original post-action cancellation precedence.
+        self.encoding_result(result, false)?;
+        Ok(output.bytes)
+    }
+
     fn decimal(
         &self,
         value: &Integer,
@@ -858,6 +877,12 @@ impl<'s, 'a> Bounded<'s, 'a> {
             .ok_or(ModelKeyError::Unsupported("identity root"))?;
         self.scope.canonical_using(purpose, false, |writer| {
             write_arena(self.scope, &self.nodes, root, writer)
+        })
+    }
+    fn finish_preordered_bytes_using(&self, purpose: OutputPurpose) -> Result<Vec<u8>, ModelKeyError> {
+        let root = self.root.ok_or(ModelKeyError::Unsupported("identity root"))?;
+        self.scope.canonical_preordered_using(purpose, |writer| {
+            write_arena_using(self.scope, &self.nodes, root, writer, true)
         })
     }
     #[implements("FR-226-AC-13")]
