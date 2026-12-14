@@ -2413,7 +2413,7 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-76")]
-fn preparation_refusal(
+pub(super) fn preparation_refusal(
     failure: &fsl_package::input_preparation::InputPreparationFailure,
 ) -> Refusal {
     use fsl_package::input_preparation::InputPreparationStop as Stop;
