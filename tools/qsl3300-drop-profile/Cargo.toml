@@ -9,7 +9,7 @@ description = "Allocation-profile test of retained requirement path conditions, 
 fsl-foundation = { path = "../../fsl-foundation" }
 filament-checked = { workspace = true }
 filament-exact = { workspace = true }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 
 # Used by the tests only. `test-support` is a test-build feature, so it is
 # never a normal edge (FR-087-AC-1, FR-400-AC-9).

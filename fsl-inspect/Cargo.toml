@@ -27,7 +27,7 @@ filament-contract-model = { workspace = true }
 # FR-400: the checked model selection (`DomainPackageRef`) the views render.
 filament-checked = { workspace = true }
 filament-semantic-value = { workspace = true }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 [dev-dependencies]
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
