@@ -395,28 +395,32 @@ mod diagnostic_messages_have_no_debug_text {
                 "induction CountUp of AtLeastZero { base IsZero; step Next; }\n",
                 "invalid_model_binding",
                 "malformed-declaration",
-                "invalid_model_binding (malformed-declaration): in an `abstraction` declaration: \
+                "invalid_model_binding (malformed-declaration): \
+                 in the `induction` declaration `CountUp`: \
                  the induction has no `order` member",
             ),
             (
                 "induction CountUp of AtLeastZero { base IsOne; step Next; order Rank; }\n",
                 "missing_declaration",
                 "missing-name",
-                "missing_declaration (missing-name): in an `abstraction` declaration: \
+                "missing_declaration (missing-name): \
+                 in the `induction` declaration `CountUp`: \
                  the base `IsOne` names no declaration",
             ),
             (
                 "induction CountUp of AtLeastZero { base IsZero; step Next; order IsZero; }\n",
                 "invalid_model_binding",
                 "malformed-declaration",
-                "invalid_model_binding (malformed-declaration): in an `abstraction` declaration: \
+                "invalid_model_binding (malformed-declaration): \
+                 in the `induction` declaration `CountUp`: \
                  the order `IsZero` is not well-founded",
             ),
             (
                 "induction CountUp of AtLeastZero { base IsZero; step IsZero; order Rank; }\n",
                 "invalid_model_binding",
                 "malformed-declaration",
-                "invalid_model_binding (malformed-declaration): in an `abstraction` declaration: \
+                "invalid_model_binding (malformed-declaration): \
+                 in the `induction` declaration `CountUp`: \
                  the step `IsZero` does not have the shape the induction needs",
             ),
         ] {
@@ -514,7 +518,8 @@ mod diagnostic_messages_have_no_debug_text {
         let message = diagnostic["message"].as_str().expect("a message");
         assert_eq!(
             message,
-            "missing_declaration (missing-name): in an `abstraction` declaration: \
+            "missing_declaration (missing-name): \
+             in the `induction` declaration `CountUp`: \
              the base `IsOne` names no declaration"
         );
         assert_no_debug_text(message, &[]);
