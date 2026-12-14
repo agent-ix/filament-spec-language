@@ -7820,7 +7820,7 @@ mod funded_projection_error_tests {
             .checked_add(*requested)
             .is_some_and(|next| next > limit));
         let original_failure = std::ptr::from_ref(failure);
-        let (code, cause) = fsl_replay::shared_wire::diagnostic::output_admission_catalog(failure);
+        let (code, cause) = fsl_replay::output_admission_catalog(failure);
         let diagnostic =
             fsl_replay::OutcomeDiagnostic::new(Some(cause), code.as_str(), None, error.to_string())
                 .with_output_admission_details(failure);
