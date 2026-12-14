@@ -17,7 +17,7 @@ fn source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/spine-compile.native")
 }
 
-fn write_handoff(directory: &Path) {
+pub(crate) fn write_handoff(directory: &Path) {
     write_handoff_of(directory, &std::fs::read(source()).expect("source fixture"));
 }
 
