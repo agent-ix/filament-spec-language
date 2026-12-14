@@ -107,9 +107,6 @@ fn system() -> String {
         // The peer interfaces of `SysMixed`, as premises whose keys name them.
         "compose SysPeers rule interface { component PA from A using M; \
          component PB from B using M; guarantee PA::Fenced; guarantee PA::Pings; }\n",
-        // No component guarantee: a composition with no premise to name.
-        "compose SysNone rule interface { component PA from A using M; \
-         component PB from B using M; }\n",
     )
 }
 
@@ -1255,25 +1252,6 @@ fn an_equal_wire_guarantee_under_another_context_does_not_confirm_a_proof() {
     equal["request_index"] = json!(5);
     equal["candidates"] = items[5]["request"]["candidates"].clone();
     assert_eq!(items[5]["request"], equal, "{document}");
-}
-
-/// FR-1044-AC-12 (zero-guarantee seam): a composition with no
-/// `component-guarantee` entry has no premise to name, so a provider's
-/// `proved` stands.
-#[trace("FR-1044-AC-12")]
-#[test]
-fn a_proof_with_no_component_guarantee_to_confirm_stands() {
-    let (run, _) = through_provider(
-        "compose-ac12-none",
-        BOUNDED,
-        json!([provided("SysNone")]),
-        ProviderVerdict::Proved,
-    );
-    let document = run.document();
-    let items = document["items"].as_array().expect("items");
-    assert_eq!(items.len(), 1, "no premise item: {document}");
-    assert_eq!(label(&items[0]), "proved", "{document}");
-    assert_eq!(items[0]["record"]["certification"], "trusted", "{document}");
 }
 
 /// The mismatch `SysAbsent` declares, built from the node `Sys`'s first

@@ -496,6 +496,31 @@ fn a_premise_that_does_not_fit_its_kind_refuses() {
     assert_eq!(member, "rely Producer::Sends on Producer::Counted");
 }
 
+/// FR-530-AC-19 (FSpec TC-2126 case 1): a composition with no `guarantee`
+/// member refuses `invalid_model_binding`/`malformed-declaration` at the
+/// declaration under every rule.
+#[trace("FR-530-AC-19", "FSpec-TC-2126", "FSpec-FR-491-AC-12")]
+#[test]
+fn a_composition_with_no_guarantee_refuses_under_every_rule() {
+    let world = World::new();
+    for rule in [
+        "assume-guarantee",
+        "protocol-refinement",
+        "refinement-transfer",
+        "interface",
+    ] {
+        let declaration = declare(rule, "");
+        let refusal = world.refused(&declaration);
+        assert_eq!(refusal.code(), fsl_foundation::Code::InvalidModelBinding, "{rule}");
+        assert_eq!(refusal.cause(), "malformed-declaration", "{rule}");
+        let CompositionRefusal::Malformed { reason, span, .. } = refusal else {
+            panic!("{rule}: a malformed declaration: {refusal:?}");
+        };
+        assert_eq!(reason, MalformedMember::NoGuarantee, "{rule}");
+        assert!(text(&unit(&declaration), span).starts_with("compose "), "{rule}");
+    }
+}
+
 /// FR-491-AC-4 (TC-985 case 4): a mutual `depends` pair is a cycle of the
 /// dependency graph: the declaration checks, lists the cycle's guarantees in
 /// edge order and derives no `fixed-point` slot (FSpec FR-489 "Cycles"; the
