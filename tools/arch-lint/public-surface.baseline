@@ -1307,6 +1307,9 @@ baseline	fsl-analyze	variant	provider::ProviderVerdict::Proved
 baseline	fsl-analyze	variant	provider::ProviderVerdict::Refuted
 baseline	fsl-analyze	variant	provider::ProviderVerdict::RefutedContract
 baseline	fsl-analyze	variant	provider::ProviderVerdict::RefutedUnusable
+# QSL-4486, coordinator ruling (QSL-4486 FND-006): consumed by filament-driver process transport_outcome mapping
+baseline	fsl-analyze	variant	provider::ProviderVerdict::TimedOut
+baseline	fsl-analyze	variant	provider::ProviderVerdict::ToolFailed
 baseline	fsl-analyze	variant	provider::ProviderVerdict::Unknown
 baseline	fsl-analyze	variant	provider::ScalarQueryEncodingRefusal::Encoding
 baseline	fsl-analyze	variant	provider::ScalarQueryEncodingRefusal::OutputAdmission
