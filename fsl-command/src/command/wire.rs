@@ -1315,11 +1315,13 @@ impl From<ExactLimitsSelectionWire> for fsl_analyze::analyze::document::ExactLim
 mod probabilistic_decode_tests {
     use super::*;
     use fsl_analyze::analyze::document::{ProbabilisticLimitField, ProbabilisticSelectionInput};
+    use ix_trace_rs::trace;
     use serde_json::json;
 
     /// Malformed nested members remain available for item-level settlement;
     /// `null` remains absent and omission leaves claim defaults to analysis.
     #[test]
+    #[trace("FR-741-AC-10")]
     fn malformed_probabilistic_values_are_typed_invalid_without_rejecting_request() {
         let request: AnalyzeRequest = serde_json::from_value(json!({
             "items": [

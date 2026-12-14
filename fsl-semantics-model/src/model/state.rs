@@ -1245,20 +1245,35 @@ impl StateModel {
             .collect()
     }
 
-    /// How many state-machine and process object types the selected domain
-    /// packages declare, the work performed by the checker assembly extension.
+    /// The native object declarations whose data this assembly must supply.
+    /// Lifecycle declarations are always assembled here; ordinary object
+    /// declarations are supplied only when the held environment lacks them.
+    #[implements("FR-940-AC-77")]
+    pub fn state_object_declarations(&self, view: &EffectiveView) -> BTreeSet<EffectiveId> {
+        let identities = view.type_identities();
+        view.domain_package()
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                DomainPackageRecord::StateMachine(machine) => identities.get(&machine.key),
+                DomainPackageRecord::Process(process) => identities.get(&process.key),
+                DomainPackageRecord::ObjectType(object) => identities
+                    .get(&object.key)
+                    .filter(|identity| self.types.attributes((*identity).clone()).is_none()),
+                _ => None,
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// How many native object declarations the retained-owner assembly reads.
+    #[implements("FR-940-AC-77")]
     pub fn state_object_declaration_count(&self) -> usize {
         self.views
             .iter()
             .filter(|view| !view.is_source())
-            .flat_map(|view| view.view.domain_package().records.iter())
-            .filter(|record| {
-                matches!(
-                    record,
-                    DomainPackageRecord::StateMachine(_) | DomainPackageRecord::Process(_)
-                )
-            })
-            .count()
+            .map(|view| self.state_object_declarations(&view.view).len())
+            .sum()
     }
 
     /// The checked object type denoted by one selected dense timed model.

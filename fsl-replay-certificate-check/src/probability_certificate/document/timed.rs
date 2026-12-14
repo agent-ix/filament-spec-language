@@ -35,6 +35,8 @@ mod run;
 pub(in crate::probability_certificate) use run::timed_prefix_without_operation;
 mod tail;
 mod window;
+mod workload_input;
+use workload_input::{admit_workload, workload_weight};
 #[cfg(feature = "test-support")]
 pub(crate) use admission::timed_certificate_route;
 pub(in crate::probability_certificate) use window::activation_members;
@@ -7373,38 +7375,6 @@ fn scheduler_objective(objective: ProbabilityObjective) -> ProbabilityObjective 
     }
 }
 
-/// The workload weight of `operation`. A weight of zero is refused here: the
-/// workload would never take the operation, so the product cannot be built
-/// from it (`admit_workload` refuses an enabled operation with no positive
-/// weight before a state is expanded, and this refuses it where a weight is
-/// read).
-fn workload_weight(
-    system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
-    operation: &str,
-) -> Result<Rational, ProbabilityDocumentError> {
-    let filament_checked::model::probabilistic::ProbScheduler::Workload(name) = &claim.scheduler()
-    else {
-        return Err(ProbabilityDocumentError::Unsupported);
-    };
-    let workload = system
-        .source_package()
-        .and_then(|package| package.checked().probabilistic_model().workload(name))
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
-    let weight = workload
-        .operations()
-        .iter()
-        .find(|(weighted, _)| {
-            system.operation_text(weighted.declaring().clone(), weighted.name()) == Some(operation)
-        })
-        .map(|(_, weight)| weight.clone())
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
-    if weight.is_zero() {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    Ok(weight)
-}
-
 /// The share of each of `tied`, in order: its operation's weight over the
 /// total of the distinct operations present, split uniformly over the
 /// identities of that operation (ADR-026 SD-3).
@@ -7534,36 +7504,6 @@ fn weighted_orderings(
             None => {
                 prefix.pop();
             }
-        }
-    }
-    Ok(())
-}
-
-/// Under a workload every operation enabled at a reached state must be
-/// positively weighted. The workload resolves a state by its weights, so an
-/// operation without one cannot be dropped from the product: the checker
-/// would see a time-lock or a single choice where the engine sees a race.
-fn admit_workload(
-    system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
-    actions: &[fsl_eval::simulation::model::Action],
-) -> Result<(), ProbabilityDocumentError> {
-    let filament_checked::model::probabilistic::ProbScheduler::Workload(name) = &claim.scheduler()
-    else {
-        return Ok(());
-    };
-    let workload = system
-        .source_package()
-        .and_then(|package| package.checked().probabilistic_model().workload(name))
-        .ok_or(ProbabilityDocumentError::Unsupported)?;
-    for action in actions {
-        let weighted = workload.operations().iter().any(|(weighted, weight)| {
-            !weight.is_zero()
-                && system.operation_text(weighted.declaring().clone(), weighted.name())
-                    == Some(action.identity.operation.as_str())
-        });
-        if !weighted {
-            return Err(ProbabilityDocumentError::Unsupported);
         }
     }
     Ok(())

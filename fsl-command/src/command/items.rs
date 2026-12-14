@@ -1003,7 +1003,7 @@ fn set_compilation(
     Ok(())
 }
 
-#[implements("FR-1039-AC-21")]
+#[implements("FR-1039-AC-21", "FR-940-AC-67")]
 fn value_invariant_items(
     result: std::result::Result<
         fsl_replay::spine::ValueInvariantsBatchOutcome,
@@ -1085,6 +1085,8 @@ fn value_invariant_items(
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Join(refusal)) => {
             Err(super::analyze::dependency_join_cause(refusal))
         }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => Err(super::analyze::preparation_cause(original)),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(super::analyze::package_input_refusal(fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original), package_id.map(|package| package.name.as_ref()).unwrap_or_default())),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
             super::settle::pending_form_cause(&refusal, "/items/selections"),
         ),
@@ -1760,5 +1762,82 @@ mod tests {
             message.contains("value-invariants-type-invariant-rows"),
             "{message}"
         );
+    }
+    #[test]
+    #[trace("FR-940-AC-67")]
+    fn value_invariant_items_preserve_the_original_input_preparation_catalog() {
+        use fsl_package::input_preparation::{InputPreparation, InputPreparationFailure};
+        for cancelled in [false, true] {
+            let mut original = filament_contract_model::NativeJoinBudget::new(3, 100);
+            let cancel = filament_exact::Cancel::new();
+            if cancelled {
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+            }
+            let stop = InputPreparation::new(
+                Some(&mut original),
+                &cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "value-invariant-input",
+                },
+            )
+            .work(4)
+            .unwrap_err();
+            let failure = InputPreparationFailure::Stop(stop);
+            let (expected_code, expected_cause) = failure.catalog();
+            let error = value_invariant_items(
+                Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(
+                    failure,
+                )),
+                None,
+                None,
+            )
+            .unwrap_err();
+            let RunCause::AnalyzePackage {
+                code,
+                cause,
+                message,
+                ..
+            } = error
+            else {
+                panic!("the original input preparation catalog must survive");
+            };
+            assert_eq!(code, expected_code);
+            assert_eq!(cause.as_deref(), expected_cause);
+            assert_eq!(
+                code,
+                if cancelled {
+                    fsl_foundation::Code::Cancelled
+                } else {
+                    fsl_foundation::Code::StageLimitExceeded
+                }
+            );
+            if !cancelled {
+                assert!(message.contains("bound: 3"), "{message}");
+            }
+        }
+    }
+    #[test]
+    #[trace("FR-940-AC-67")]
+    fn value_invariant_items_preserve_the_timed_reader_invariant_class() {
+        let original = fsl_package::TimedModelError::ClockPlaceReferenceHasWrongForm;
+        let error = value_invariant_items(
+            Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)),
+            None,
+            None,
+        )
+        .unwrap_err();
+        let RunCause::AnalyzePackage {
+            code,
+            cause,
+            message,
+            ..
+        } = error
+        else {
+            panic!("the original reader failure retains its typed settlement");
+        };
+        assert_eq!(code, fsl_foundation::Code::RuntimeInvariant);
+        assert_eq!(cause.as_deref(), Some("established-invariant-broken"));
+        assert!(message.contains(original.invariant()), "{message}");
     }
 }

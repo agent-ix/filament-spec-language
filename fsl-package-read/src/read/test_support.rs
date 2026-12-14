@@ -63,7 +63,10 @@ pub fn admitted_fixture(
     envelope: &Value,
 ) -> Result<std::sync::Arc<filament_contract_model::CheckedPackageV2>, FixtureSupportError> {
     let evidence = fixture_evidence(fixture, envelope)?;
-    let name = envelope.get("name").and_then(Value::as_str).unwrap_or("pkg");
+    let name = envelope
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("pkg");
     Ok(read_wire(envelope, name, &evidence)?.admitted)
 }
 
@@ -88,7 +91,10 @@ pub fn read_fixture_graph(
     if let Some(patch) = patch {
         apply_json_patch(&mut envelope, patch)?;
     }
-    let name = envelope.get("name").and_then(Value::as_str).unwrap_or("pkg");
+    let name = envelope
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("pkg");
     let evidence = fixture_evidence(fixture, &envelope)?;
     match read_wire(&envelope, name, &evidence) {
         Ok(read) => Ok((
@@ -172,10 +178,9 @@ fn supply_extension_definitions(
     for row in file.definitions {
         let selected = selections.is_some_and(|selections| {
             selections.iter().any(|selection| {
-            selection.get("authority").and_then(Value::as_str)
-                == Some(&row.reference.authority)
-                && selection.get("identity").and_then(Value::as_str)
-                    == Some(&row.reference.identity)
+                selection.get("authority").and_then(Value::as_str) == Some(&row.reference.authority)
+                    && selection.get("identity").and_then(Value::as_str)
+                        == Some(&row.reference.identity)
             })
         });
         if selected {
@@ -247,9 +252,7 @@ fn supply_selected_document(
     Ok(())
 }
 
-fn selected_document(
-    fixture: &str,
-) -> Result<Option<(String, Vec<u8>)>, FixtureSupportError> {
+fn selected_document(fixture: &str) -> Result<Option<(String, Vec<u8>)>, FixtureSupportError> {
     let Some(bytes) = published("proposals/checked-package-v2/selected-documents.json") else {
         return Ok(None);
     };
@@ -303,39 +306,48 @@ fn apply_json_patch(document: &mut Value, patch: &Value) -> Result<(), FixtureSu
             .get("path")
             .and_then(Value::as_str)
             .ok_or(FixtureSupportError::InvalidPatch)?;
-        let (parent, member) = path.rsplit_once('/').ok_or(FixtureSupportError::InvalidPatch)?;
+        let (parent, member) = path
+            .rsplit_once('/')
+            .ok_or(FixtureSupportError::InvalidPatch)?;
         let member = member.replace("~1", "/").replace("~0", "~");
-        let container = document.pointer_mut(parent).ok_or(FixtureSupportError::InvalidPatch)?;
+        let container = document
+            .pointer_mut(parent)
+            .ok_or(FixtureSupportError::InvalidPatch)?;
         let operation_name = operation
             .get("op")
             .and_then(Value::as_str)
             .ok_or(FixtureSupportError::InvalidPatch)?;
         let value = operation.get("value").cloned().unwrap_or(Value::Null);
-        match (
-            operation_name,
-            container,
-        ) {
+        match (operation_name, container) {
             ("add" | "replace", Value::Object(object)) => {
                 object.insert(member, value);
             }
             ("add", Value::Array(array)) if member == "-" => array.push(value),
             ("add", Value::Array(array)) => {
-                let index = member.parse::<usize>().map_err(|_| FixtureSupportError::InvalidPatch)?;
+                let index = member
+                    .parse::<usize>()
+                    .map_err(|_| FixtureSupportError::InvalidPatch)?;
                 if index > array.len() {
                     return Err(FixtureSupportError::InvalidPatch);
                 }
                 array.insert(index, value);
             }
             ("replace", Value::Array(array)) => {
-                let index = member.parse::<usize>().map_err(|_| FixtureSupportError::InvalidPatch)?;
-                let target = array.get_mut(index).ok_or(FixtureSupportError::InvalidPatch)?;
+                let index = member
+                    .parse::<usize>()
+                    .map_err(|_| FixtureSupportError::InvalidPatch)?;
+                let target = array
+                    .get_mut(index)
+                    .ok_or(FixtureSupportError::InvalidPatch)?;
                 *target = value;
             }
             ("remove", Value::Object(object)) => {
                 object.remove(&member);
             }
             ("remove", Value::Array(array)) => {
-                let index = member.parse::<usize>().map_err(|_| FixtureSupportError::InvalidPatch)?;
+                let index = member
+                    .parse::<usize>()
+                    .map_err(|_| FixtureSupportError::InvalidPatch)?;
                 if index >= array.len() {
                     return Err(FixtureSupportError::InvalidPatch);
                 }

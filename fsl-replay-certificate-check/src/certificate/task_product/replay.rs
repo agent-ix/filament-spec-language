@@ -7,7 +7,7 @@ use std::any::{Any, TypeId};
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
-use crate::certificate::subject::{CheckedSubject, SubjectPackage};
+use crate::certificate::subject::CheckedSubject;
 use crate::outcome::counterexample::Spelling;
 use crate::TaskProductTransition;
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
@@ -38,6 +38,9 @@ pub enum TaskProductTraceReplayRefusal {
     /// Original caller accounting, cancellation or identity admission stopped.
     #[error("task-product replay resources stopped: {0}")]
     Resources(crate::TaskReplayResourceRefusal),
+    /// Exact's original native key-comparison allocation or capacity refusal.
+    #[error("task-product replay identity comparison refused: {0:?}")]
+    IdentityCopy(filament_exact::IdentityCopyError<core::convert::Infallible>),
     /// The supplied typed counterexample uses the model transition alphabet.
     #[error("task-product replay received another trace alphabet at {pointer}")]
     TraceAlphabet {
@@ -77,7 +80,8 @@ impl TaskProductTraceReplayRefusal {
         match self {
             Self::Resources(Resource::Cancelled(_)) => Code::Cancelled,
             Self::Resources(Resource::Accounting(_)) => Code::StageLimitExceeded,
-            Self::Resources(Resource::Allocation | Resource::SizeOverflow) => {
+            Self::IdentityCopy(_)
+            | Self::Resources(Resource::Allocation | Resource::SizeOverflow) => {
                 Code::ResourceExhausted
             }
             Self::Resources(Resource::Fault(_) | Resource::CancellationHandle) => {
@@ -154,7 +158,7 @@ impl TaskProductTraceReplayRefusal {
 /// # Errors
 /// Retains native admission, resource, binding, step and continuation refusals.
 #[allow(private_bounds)]
-#[implements("FR-1051-AC-4", "FR-237-AC-11", "FR-237-AC-12")]
+#[implements("FR-1051-AC-4", "FR-237-AC-11", "FR-237-AC-12", "FR-940-AC-76")]
 #[implements("FR-237-AC-16", "FR-249-AC-18")]
 #[implements("FR-128-AC-11")]
 pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
@@ -180,32 +184,143 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
             pointer: format!("{}/transition/type", step.site.pointer()),
         });
     }
-    let SubjectPackage::Source { package, .. } = subject.package else {
-        return Err(Refused::Claim);
-    };
-    let tasks = package.checked().task_sets();
-    let checked_claim = tasks
-        .claims()
-        .iter()
-        .find(|selected| {
-            fsl_semantics::source::schedule_claim_occurrence(selected).as_ref() == Some(claim)
-                && matches!(
-                    selected.claim(),
-                    filament_checked::model::task::ScheduleClaim::Schedulable(_)
-                )
+    let simulation = crate::certificate::subject::subject_simulation(subject);
+    let compare_keys = |left: &filament_exact::NodeKey, right: &filament_exact::NodeKey| {
+        left.compare_with_funding(right, &mut |request| {
+            use filament_exact::ValueFundingRequest;
+            match request {
+                ValueFundingRequest::Work { units } => scope.work(units),
+                ValueFundingRequest::InitializePayload { initialized_bytes } => {
+                    scope.retain(initialized_bytes)
+                }
+                ValueFundingRequest::Reserve { .. } => scope.poll(),
+                ValueFundingRequest::InitializeInteger {
+                    previous_limbs32,
+                    initialized_limbs32,
+                } => {
+                    let after = previous_limbs32
+                        .checked_add(initialized_limbs32)
+                        .ok_or(crate::TaskReplayResourceRefusal::SizeOverflow)?;
+                    let bytes = after
+                        .div_ceil(2)
+                        .checked_sub(previous_limbs32.div_ceil(2))
+                        .and_then(|units| units.checked_mul(8))
+                        .ok_or(crate::TaskReplayResourceRefusal::SizeOverflow)?;
+                    scope.retain(bytes)
+                }
+            }
         })
-        .ok_or(Refused::Claim)?;
-    let task_set = tasks.task_set_of(checked_claim).ok_or(Refused::Claim)?;
-    let first = tasks
-        .releases()
-        .iter()
-        .find(|release| release.task_set() == task_set.name())
-        .ok_or(Refused::Claim)?;
-    let system = fsl_eval::simulation::model::ModelSystem::new(
-        crate::certificate::subject::subject_simulation(subject),
-    )?
-    .with_proof_bounds(&subject.proof_bounds)
-    .with_identity_limits(scope.identity());
+        .map(|order| order.is_eq())
+        .map_err(|original| {
+            Refused::Resources(match original {
+                filament_exact::ValueFundingError::Policy(original) => original,
+                filament_exact::ValueFundingError::Allocation { requested } => {
+                    return Refused::IdentityCopy(filament_exact::IdentityCopyError::Allocation {
+                        requested,
+                    })
+                }
+                filament_exact::ValueFundingError::Capacity { requested } => {
+                    return Refused::IdentityCopy(filament_exact::IdentityCopyError::Capacity {
+                        requested,
+                    })
+                }
+            })
+        })
+    };
+    let tasks = simulation
+        .input
+        .task_sets_for_funded(
+            claim,
+            &mut |units| {
+                for _ in 0..units {
+                    scope.work(1).map_err(Refused::Resources)?;
+                }
+                Ok::<_, TaskProductTraceReplayRefusal>(())
+            },
+            &mut |left, right| compare_keys(left, right),
+        )?
+        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
+    let mut checked_claim = None;
+    for selected in tasks.claims() {
+        scope.work(1).map_err(Refused::Resources)?;
+        scope
+            .work(
+                u64::try_from(claim.origin().role().as_str().len().saturating_add(6)).map_err(
+                    |_| Refused::Resources(crate::TaskReplayResourceRefusal::SizeOverflow),
+                )?,
+            )
+            .map_err(Refused::Resources)?;
+        let same_node = match selected.node() {
+            Some(node) => compare_keys(node, claim.node())?,
+            None => false,
+        };
+        if selected.occurrence() == claim.origin().ordinal()
+            && claim.origin().role().as_str() == "claim"
+            && same_node
+            && matches!(
+                selected.claim(),
+                filament_checked::model::task::ScheduleClaim::Schedulable(_)
+            )
+        {
+            checked_claim = Some(selected);
+            break;
+        }
+    }
+    let checked_claim = checked_claim.ok_or(Refused::Claim)?;
+    let mut task_set = None;
+    for selected in tasks.task_sets() {
+        scope.work(1).map_err(Refused::Resources)?;
+        for _ in 0..selected
+            .name()
+            .len()
+            .saturating_add(checked_claim.task_set().len())
+        {
+            scope.work(1).map_err(Refused::Resources)?;
+        }
+        if selected.name() == checked_claim.task_set() {
+            task_set = Some(selected);
+            break;
+        }
+    }
+    let task_set = task_set.ok_or(Refused::Claim)?;
+    let mut first = None;
+    for release in tasks.releases() {
+        scope.work(1).map_err(Refused::Resources)?;
+        for _ in 0..release
+            .task_set()
+            .len()
+            .saturating_add(task_set.name().len())
+        {
+            scope.work(1).map_err(Refused::Resources)?;
+        }
+        if release.task_set() != task_set.name() {
+            continue;
+        }
+        if let Some(held) = first {
+            let held: &filament_checked::model::task::CheckedRelease = held;
+            for _ in 0..release
+                .operation()
+                .model()
+                .len()
+                .saturating_add(held.operation().model().len())
+                .saturating_add(release.operation().key().package.len())
+                .saturating_add(held.operation().key().package.len())
+            {
+                scope.work(1).map_err(Refused::Resources)?;
+            }
+            if release.operation().model() != held.operation().model()
+                || release.operation().key().package != held.operation().key().package
+            {
+                return Err(Refused::Claim);
+            }
+        } else {
+            first = Some(release);
+        }
+    }
+    let first = first.ok_or(Refused::Claim)?;
+    let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone())?
+        .with_proof_bounds(&subject.proof_bounds)
+        .with_identity_limits(scope.identity());
     let timed = fsl_eval::simulation::model::TimedSystem::in_package_with_max_clocks(
         &system,
         first.operation().model(),

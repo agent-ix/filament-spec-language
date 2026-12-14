@@ -894,9 +894,25 @@ impl World {
                 let occurrence = claim
                     .occurrence()
                     .expect("a package claim has its occurrence");
-                let form = bare
-                    .probability_claim_form(occurrence)
-                    .expect("the claim's package form reads");
+                let form = {
+                    let caller_cancel = filament_exact::Cancel::new();
+                    let mut preparation =
+                        fsl_package::input_preparation::InputPreparation::new(
+                            Some(&mut budget),
+                            &caller_cancel,
+                            filament_contract_model::NativeJoinLocus {
+                                source: filament_contract_model::NativeJoinLocusSource::Package,
+                                form: "timed-model-input",
+                            },
+                        );
+                    bare.probability_claim_form(
+                        occurrence,
+                        owner.timed_model_nodes(),
+                        owner.timed_model_keys(),
+                        &mut preparation,
+                    )
+                }
+                .expect("the claim's package form reads");
                 fsl_semantics::check::package_claim(form).1
             })
             .collect();

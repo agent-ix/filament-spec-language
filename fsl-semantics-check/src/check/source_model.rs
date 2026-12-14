@@ -1037,20 +1037,89 @@ pub struct SourceRowObject {
 #[implements("FR-740-AC-6")]
 #[implements("FR-940-AC-39")]
 pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> DomainPackage {
+    match package_of_source_rows_with_funding(identity, objects, &mut OrdinarySourceRows) {
+        Ok(package) => package,
+        Err(never) => match never {},
+    }
+}
+
+/// Admission at the existing source-row constructor's actual copy boundaries.
+/// This capability owns no facts, verdict, allowance or backing ledger.
+pub trait SourceRowFunding {
+    /// The caller's original stop.
+    type Error;
+    fn step(&mut self) -> Result<(), Self::Error>;
+    fn text(&mut self, pieces: &[&str]) -> Result<(), Self::Error>;
+    fn key(&mut self, identity: &str, path: &[&str]) -> Result<(), Self::Error>;
+    fn value_type(&mut self, value: &ValueTypeRef) -> Result<(), Self::Error>;
+    fn effect(&mut self, value: &OperationEffect) -> Result<(), Self::Error>;
+    fn room<T>(&mut self, values: &mut Vec<T>) -> Result<(), Self::Error>;
+}
+
+struct OrdinarySourceRows;
+impl SourceRowFunding for OrdinarySourceRows {
+    type Error = core::convert::Infallible;
+    #[implements("FR-940-AC-77")]
+    fn step(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-940-AC-77")]
+    fn text(&mut self, _pieces: &[&str]) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-940-AC-77")]
+    fn key(&mut self, _identity: &str, _path: &[&str]) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-940-AC-77")]
+    fn value_type(&mut self, _value: &ValueTypeRef) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-940-AC-77")]
+    fn effect(&mut self, _value: &OperationEffect) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-940-AC-77")]
+    fn room<T>(&mut self, _values: &mut Vec<T>) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+/// The original package builder, borrowing admission before each actual row
+/// traversal, owned copy and output growth. Its ordinary entry has the same
+/// native allocator contract; a funded caller retains its original stop.
+#[implements("FR-740-AC-6", "FR-940-AC-39", "FR-940-AC-67", "FR-940-AC-77")]
+pub fn package_of_source_rows_with_funding<F: SourceRowFunding>(
+    identity: &str,
+    objects: &[SourceRowObject],
+    funding: &mut F,
+) -> Result<DomainPackage, F::Error> {
     let mut records = Vec::new();
     for object in objects {
+        funding.step()?;
+        funding.key(identity, &[&object.name])?;
         let owner = node_key(identity, &object.name);
+        let mut supertypes = Vec::new();
+        for supertype in &object.supertypes {
+            funding.step()?;
+            funding.key(identity, &[supertype])?;
+            funding.room(&mut supertypes)?;
+            supertypes.push(node_key(identity, supertype));
+        }
+        funding.key(&owner.package, &[&object.name])?;
+        funding.room(&mut records)?;
         records.push(DomainPackageRecord::ObjectType(ObjectTypeRecord {
             key: owner.clone(),
             interface_features: None,
             abstract_type: object.abstract_type,
-            supertypes: object
-                .supertypes
-                .iter()
-                .map(|supertype| node_key(identity, supertype))
-                .collect(),
+            supertypes,
         }));
         for (position, field) in object.fields.iter().enumerate() {
+            funding.step()?;
+            funding.key(identity, &[&object.name, &field.name])?;
+            funding.key(&owner.package, &[&object.name])?;
+            funding.value_type(&field.value_type)?;
+            funding.room(&mut records)?;
             records.push(DomainPackageRecord::FieldMember(FieldMemberRecord {
                 key: member_key(identity, &object.name, &field.name),
                 owner: owner.clone(),
@@ -1063,25 +1132,35 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
             }));
         }
         for operation in &object.operations {
+            funding.step()?;
+            funding.text(&[&object.name, "/", &operation.name])?;
             let site = format!("{}/{}", object.name, operation.name);
+            let mut parameters = Vec::new();
+            for parameter in &operation.parameters {
+                funding.step()?;
+                funding.key(identity, &[&site, &parameter.name])?;
+                funding.value_type(&parameter.value_type)?;
+                funding.room(&mut parameters)?;
+                parameters.push(OperationParameterRecord {
+                    key: member_key(identity, &site, &parameter.name),
+                    value_type: parameter.value_type.clone(),
+                    multiplicity: parameter.multiplicity,
+                    presence: if parameter.optional {
+                        Presence::Optional
+                    } else {
+                        Presence::Required
+                    },
+                });
+            }
+            funding.key(identity, &[&object.name, &operation.name])?;
+            funding.key(&owner.package, &[&object.name])?;
+            funding.effect(&operation.effect)?;
+            funding.room(&mut records)?;
             records.push(DomainPackageRecord::OperationMember(
                 OperationMemberRecord {
                     key: member_key(identity, &object.name, &operation.name),
                     owner: owner.clone(),
-                    parameters: operation
-                        .parameters
-                        .iter()
-                        .map(|parameter| OperationParameterRecord {
-                            key: member_key(identity, &site, &parameter.name),
-                            value_type: parameter.value_type.clone(),
-                            multiplicity: parameter.multiplicity,
-                            presence: if parameter.optional {
-                                Presence::Optional
-                            } else {
-                                Presence::Required
-                            },
-                        })
-                        .collect(),
+                    parameters,
                     result: None,
                     effect: operation.effect.clone(),
                     requires: Vec::new(),
@@ -1092,12 +1171,14 @@ pub fn package_of_source_rows(identity: &str, objects: &[SourceRowObject]) -> Do
             ));
         }
     }
-    DomainPackage::new(
+    funding.step()?;
+    funding.text(&[identity])?;
+    Ok(DomainPackage::new(
         DomainPackageRef {
             identity: identity.to_owned(),
         },
         records,
-    )
+    ))
 }
 
 /// The identity of the source package of the declaring unit at `position`

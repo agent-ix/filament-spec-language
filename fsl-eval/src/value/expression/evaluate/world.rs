@@ -15,6 +15,7 @@ use filament_exact::{EffectiveId, NodeKey};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use fsl_package_read::BareWorld;
+use ix_trace_rs::implements;
 
 /// The declarations one body evaluates against.
 #[derive(Clone, Copy)]
@@ -23,6 +24,7 @@ pub(crate) enum World<'a> {
     Checked {
         scope: &'a Scope,
         graph: &'a CheckedGraph,
+        types: Option<&'a TypeEnvironment>,
     },
     /// A package read from its bytes alone.
     Bytes(&'a BareWorld),
@@ -36,8 +38,12 @@ pub(crate) enum World<'a> {
 
 impl<'a> World<'a> {
     /// The record, tuple and object-type declarations.
+    #[implements("FR-940-AC-78")]
     pub(crate) fn types(self) -> &'a TypeEnvironment {
         match self {
+            Self::Checked {
+                types: Some(types), ..
+            } => types,
             Self::Checked { scope, .. } => scope.types(),
             Self::Bytes(world) => world.types(),
             Self::BytesWithTypes { types, .. } => types,
@@ -45,9 +51,12 @@ impl<'a> World<'a> {
     }
 
     /// The position of `field` among the fields of the record `declaration`.
+    #[implements("FR-940-AC-78")]
     pub(crate) fn record_slot(self, declaration: NodeKey, field: &RecordField) -> Option<usize> {
         match self {
-            Self::Checked { scope, .. } => scope.record_slot(&declaration, field),
+            Self::Checked {
+                scope, types: None, ..
+            } => scope.record_slot(&declaration, field),
             Self::Bytes(world) => {
                 let CompositeShape::Record(fields) = world.types().composite(declaration)?.shape()
                 else {
@@ -57,7 +66,10 @@ impl<'a> World<'a> {
                     .iter()
                     .position(|candidate| candidate.name() == field.name())
             }
-            Self::BytesWithTypes { types, .. } => {
+            Self::Checked {
+                types: Some(types), ..
+            }
+            | Self::BytesWithTypes { types, .. } => {
                 let CompositeShape::Record(fields) = types.composite(declaration)?.shape() else {
                     return None;
                 };

@@ -415,7 +415,7 @@ pub(crate) fn float_rounding_type_using(
     id: &CheckedNodeId,
     caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
 ) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
-    scalar::float_rounding_type(package, id, caller)
+    float_rounding_type_with_native(package, id, caller, None)
 }
 
 /// The exact Decimal type declared by an admitted decimal-range node.
@@ -440,7 +440,31 @@ pub(crate) fn decimal_range_type_using(
     id: &CheckedNodeId,
     caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
 ) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
-    scalar::decimal_range_type(package, id, caller)
+    decimal_range_type_with_native(package, id, caller, None)
+}
+
+#[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
+pub(crate) fn float_rounding_type_with_native(
+    package: &CheckedPackageV2,
+    id: &CheckedNodeId,
+    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
+    native: Option<
+        &dyn crate::reader_protocol_projection::preparation::native_type::NativeTypeProvision,
+    >,
+) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
+    scalar::float_rounding_type(package, id, caller, native)
+}
+
+#[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
+pub(crate) fn decimal_range_type_with_native(
+    package: &CheckedPackageV2,
+    id: &CheckedNodeId,
+    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
+    native: Option<
+        &dyn crate::reader_protocol_projection::preparation::native_type::NativeTypeProvision,
+    >,
+) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
+    scalar::decimal_range_type(package, id, caller, native)
 }
 
 mod scalar;

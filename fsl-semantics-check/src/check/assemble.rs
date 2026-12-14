@@ -4330,12 +4330,12 @@ pub(crate) fn dense_model_data_environment(
     .map(|admitted| admitted.types.with_units(existing.units().clone()))
 }
 
-/// `existing` extended with the state-machine and process object types of the
+/// `existing` extended with the selected native object data types of the
 /// already normalized `view`, declared as S3's assembly declares them (their
 /// own and inherited fields, owner-linked, no second normalization). Contract
-/// IR's selected type projection declares object types only, so a package
-/// world holds neither; every other declaration of `existing` is kept as it
-/// is, and a type `existing` already declares must agree with this one.
+/// IR's selected type projection can omit data when sidecar facts are absent.
+/// Every other declaration of `existing` is kept, and a declaration already
+/// present must agree with the native model.
 ///
 /// Admission runs under the caller's `limits` and `cancel`; this function
 /// grants no allowance of its own.
@@ -4343,13 +4343,14 @@ pub(crate) fn dense_model_data_environment(
 /// # Errors
 ///
 /// [`AssemblyRefusal`] naming the member when assembly cannot type a field of
-/// a state machine or process, or the extended declarations are not an
+/// a selected object, or the extended declarations are not an
 /// admitted environment.
-#[implements("FR-940-AC-66")]
+#[implements("FR-940-AC-66", "FR-940-AC-77")]
 pub(crate) fn state_object_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,
     existing: &TypeEnvironment,
+    selected_objects: &BTreeSet<filament_exact::EffectiveId>,
     units: &BTreeMap<String, filament_exact::UnitId>,
     limits: TypeEnvironmentLimits,
     cancel: &Cancel,
@@ -4380,21 +4381,10 @@ pub(crate) fn state_object_environment(
             },
         })
     };
-    let identities = view.type_identities();
-    let machines: BTreeSet<filament_exact::EffectiveId> = view
-        .domain_package()
-        .records
-        .iter()
-        .filter_map(|record| match record {
-            DomainPackageRecord::StateMachine(machine) => identities.get(&machine.key).cloned(),
-            DomainPackageRecord::Process(process) => identities.get(&process.key).cloned(),
-            _ => None,
-        })
-        .collect();
     if let Some(member) = declared
         .untyped_members
         .iter()
-        .find(|member| machines.contains(&member.owner))
+        .find(|member| selected_objects.contains(&member.owner))
     {
         return Err(unread(member.locus.clone()));
     }
@@ -4405,7 +4395,7 @@ pub(crate) fn state_object_environment(
     for declaration in declared
         .objects
         .into_iter()
-        .filter(|declaration| machines.contains(&declaration.key()))
+        .filter(|declaration| selected_objects.contains(&declaration.key()))
     {
         if objects.get(&declaration.key()).is_some_and(|held| {
             held.attributes() != declaration.attributes()
@@ -4415,15 +4405,29 @@ pub(crate) fn state_object_environment(
         }
         objects.insert(declaration.key(), declaration);
     }
-    let composites: Vec<_> = existing.composites().cloned().collect();
+    let mut composites: BTreeMap<_, _> = existing
+        .composites()
+        .map(|declaration| (declaration.key(), declaration.clone()))
+        .collect();
+    for declaration in declared.composites {
+        if let Some(held) = composites.get(&declaration.key()) {
+            if held.shape() != declaration.shape() {
+                if verified_union_matches_resolved(held.shape(), declaration.shape()) {
+                    continue;
+                }
+                return Err(unread(declaration.name().to_owned()));
+            }
+        }
+        composites.insert(declaration.key(), declaration);
+    }
     let spans = composites
-        .iter()
+        .values()
         .map(|declaration| declaration.name())
         .chain(objects.values().map(|declaration| declaration.name()))
         .map(|name| (name.to_owned(), span))
         .collect();
     admit_types(
-        composites,
+        composites.into_values().collect(),
         &objects.into_values().collect::<Vec<_>>(),
         &spans,
         limits,

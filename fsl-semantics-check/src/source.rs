@@ -40,14 +40,22 @@ pub use crate::check::{
 pub use crate::check::{named_populations, ClaimRef, SourceRefinement};
 pub use crate::check::{node_predicates, package_state_graph_claim, state_graph_requirements};
 pub use crate::check::{
-    package_alternative, package_constraint, package_guard, package_invariant, package_part,
-    package_predicate, package_reset, package_resets, written_of_pre_state, AlternativeEntry,
-    ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, GuardEntry, InvariantEntry, PartEntry,
-    PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
+    package_alternative, package_clock_element_binding, package_constraint, package_family_part,
+    package_guard, package_invariant, package_parameter_constraint, package_parameter_reset,
+    package_part, package_predicate, package_reset, package_resets, package_urgency_operation,
+    package_urgency_when, written_of_pre_state, AlternativeEntry, ClockConstraintDraft,
+    ClockFieldDraft, ConstraintEntry, GuardEntry, InvariantEntry, PartEntry, PredicateEntry,
+    ResetEntry, ResetsEntry, TimedModelDraft,
 };
 pub use crate::check::{
-    package_probabilistic_model, PackageClauseRefusal, PackageProbabilistic,
-    PackageProbabilisticRefusal,
+    package_declared_task_operation, package_probabilistic_model, package_probabilistic_operation,
+    PackageClauseRefusal, PackageProbabilistic, PackageProbabilisticRefusal,
+};
+pub use crate::check::{package_of_source_rows_with_funding, SourceRowFunding};
+pub use crate::check::{
+    package_schedule_claim, package_schedule_claim_with, package_task_mode_switch,
+    package_task_release, package_task_set, package_task_set_with, package_task_sets,
+    package_task_time_type_with, PackageTaskFunding, PackageTaskRefusal,
 };
 pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
 pub use crate::check::{AggregateComparison, AssemblyRefusal, PackageStateGraphForm};

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact probability claims and predicates read from admitted package nodes.
 
+use crate::bare_timed::probability::TimedReadContext;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::probabilistic::{
     Bound, CheckedTemporalFormula, ModelSubjectRef, ProbScheduler,
@@ -9,8 +10,8 @@ use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::UnaryTemporal;
 use filament_contract_model::{
-    BoundDirection, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedSelectionRole,
-    ClaimForm, ExpressionForm, ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm,
+    BoundDirection, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, ClaimForm,
+    ExpressionForm, ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm,
     ProbabilisticEvent, ProbabilisticExact, ProbabilisticMeasure, ProbabilisticReachTarget,
     ProbabilisticScheduler,
 };
@@ -34,7 +35,31 @@ use crate::reader_protocol_projection::{BareWalker, UnsupportedView};
 use crate::{BarePackage, BareStatePredicate, TimedModelNodes};
 use ix_trace_rs::{implements, string_edge};
 
+mod clock;
 mod projection;
+
+/// A carried form refusal or its original preparation failure.
+#[derive(Debug, thiserror::Error)]
+pub enum ProbabilityReadFailure {
+    /// The admitted form keeps its existing selection or pending boundary.
+    #[error("probability form refused: {0:?}")]
+    Form(BareClauseRefusal),
+    /// The original native allowance, cancellation or canonical codec stopped.
+    #[error(transparent)]
+    Preparation(#[from] crate::input_preparation::InputPreparationFailure),
+}
+impl From<BareClauseRefusal> for ProbabilityReadFailure {
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    fn from(original: BareClauseRefusal) -> Self {
+        Self::Form(original)
+    }
+}
+impl From<BareSelectionFailure> for ProbabilityReadFailure {
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    fn from(original: BareSelectionFailure) -> Self {
+        Self::Form(original.into())
+    }
+}
 
 struct ProjectedProbabilityForm {
     body: PackageProbabilityClaimBody,
@@ -44,7 +69,60 @@ struct ProjectedProbabilityForm {
     activation: Option<fsl_semantics::check::PackageEachActivation>,
 }
 
+#[implements("FR-940-AC-39")]
+fn legacy_probability_selection(refusal: ProbabilityReadFailure) -> BareSelectionFailure {
+    match refusal {
+        ProbabilityReadFailure::Form(BareClauseRefusal::Selection(original)) => original,
+        _ => unreachable!("the ordinary projection has no native preparation context"),
+    }
+}
+
 impl BarePackage<'_> {
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    fn probability_key(
+        &self,
+        node: &CheckedNodeId,
+        context: Option<&TimedReadContext<'_, '_>>,
+    ) -> Result<Option<NodeKey>, ProbabilityReadFailure> {
+        match context {
+            Some(context) => context.key(node).map(Some),
+            None => Ok(self.node_key(node)),
+        }
+    }
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    fn probability_node(
+        &self,
+        node: &NodeKey,
+        context: Option<&TimedReadContext<'_, '_>>,
+    ) -> Result<Option<&filament_contract_model::CheckedSemanticNodeV2>, ProbabilityReadFailure>
+    {
+        match context {
+            Some(context) => context.node(self, node),
+            None => self.node_by_key(node).map_err(Into::into),
+        }
+    }
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    fn probability_equal(
+        &self,
+        left: &CheckedNodeId,
+        right: &CheckedNodeId,
+        context: Option<&TimedReadContext<'_, '_>>,
+    ) -> Result<bool, ProbabilityReadFailure> {
+        match context {
+            Some(context) => context.equal(left, right),
+            None => Ok(left == right),
+        }
+    }
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    fn probability_work(
+        &self,
+        context: Option<&TimedReadContext<'_, '_>>,
+    ) -> Result<(), ProbabilityReadFailure> {
+        match context {
+            Some(context) => context.work(1),
+            None => Ok(()),
+        }
+    }
     /// Project closed step F/G syntax and package predicate handles, without
     /// running a monitor or reconstructing a source expression body.
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
@@ -53,50 +131,40 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         root: &CheckedNodeId,
         row: &filament_contract_model::ClaimNameRow,
-    ) -> Result<(CheckedTemporalFormula, u64), BareClauseRefusal> {
+        context: &TimedReadContext<'_, '_>,
+    ) -> Result<(CheckedTemporalFormula, u64), ProbabilityReadFailure> {
         use crate::checked_views::{formula_graph_with_predicates, FormulaOperation};
         use filament_semantic_value::bound::TemporalUpper;
-        let pending = |fact| BareClauseRefusal::Pending {
-            fact,
-            node: root.clone(),
+        let pending = |fact| {
+            ProbabilityReadFailure::Form(BareClauseRefusal::Pending {
+                fact,
+                node: root.clone(),
+            })
         };
         // The probabilistic read names a structural key; the formula view
         // walks the document-held IDs of the admitted graph.
-        let root_key = self
-            .node_key(root)
-            .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
-        let root_node = self
-            .node_by_key(&root_key)?
+        let root_key = context.key(root)?;
+        let root_node = context
+            .node(self, &root_key)?
             .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
         let (uses, leaves) = formula_graph_with_predicates(self.package(), &root_node.node_id)
             .map_err(|_| pending("probabilistic-bounded-formula"))?;
         let [leaf] = leaves.as_slice() else {
             return Err(pending("probabilistic-bounded-formula"));
         };
-        let predicate = self
-            .node_key(leaf)
-            .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
-        if self.reads_a_clock_predicate(claim, std::slice::from_ref(&predicate))? {
-            return Err(pending("probabilistic-clock-predicate"));
-        }
-        let declaration_index = self.probability_declaration_index(claim)?;
+        let predicate = context.key(leaf)?;
+        let declaration_index = self.probability_declaration_index_in(claim, Some(context))?;
         let projected =
-            self.project_probability_predicate_at(claim, &predicate, declaration_index)?;
+            self.probability_predicate(claim, &predicate, declaration_index, context)?;
         let mut nodes = Vec::with_capacity(uses.len());
         let mut conditions = BTreeMap::new();
         for (index, entry) in uses.iter().enumerate() {
+            context.work(1)?;
             let node = match entry.kind() {
                 Some(FormulaOperation::Holds)
                     if entry.operands.is_empty() && index + 1 == uses.len() =>
                 {
-                    conditions.insert(
-                        index,
-                        package_probabilistic_predicate(
-                            claim.clone(),
-                            predicate.clone(),
-                            projected.projection().frame_slots(),
-                        ),
-                    );
+                    conditions.insert(index, projected.clone());
                     PackageFormulaNode::Holds {
                         span: fsl_foundation::Span {
                             start: usize::try_from(row.declaration_region.start)
@@ -141,36 +209,25 @@ impl BarePackage<'_> {
     #[implements("FR-531-AC-74")]
     fn bounded_probability_profile(
         &self,
-        node: &CheckedNodeId,
-    ) -> Result<DefinitionRef, BareClauseRefusal> {
-        let pending = || BareClauseRefusal::Pending {
-            fact: "probabilistic-bounded-profile",
-            node: node.clone(),
+        read: &filament_contract_model::CheckedProbabilisticClaimNode,
+    ) -> Result<DefinitionRef, ProbabilityReadFailure> {
+        let pending = || {
+            ProbabilityReadFailure::Form(BareClauseRefusal::Pending {
+                fact: "probabilistic-bounded-profile",
+                node: read.node.clone(),
+            })
         };
-        let mut profiles = self
-            .package()
-            .lock()
-            .profile_selections
-            .iter()
-            .filter(|row| {
-                row.role == CheckedSelectionRole::TemporalProfile
-                    && row.definition.authority.as_ref() == "agent-ix"
-                    && row.definition.identity.as_ref()
-                        == TemporalProfile::EventPositionFalseExtension.identity()
-            });
-        let Some(profile) = profiles.next() else {
-            return Err(pending());
-        };
-        if profiles.next().is_some() {
+        let profile = read.temporal_profile.as_ref().ok_or_else(pending)?;
+        if profile.authority.as_ref() != "agent-ix"
+            || profile.identity.as_ref() != TemporalProfile::EventPositionFalseExtension.identity()
+        {
             return Err(pending());
         }
-        DefinitionRef::new(
-            profile.definition.authority.as_ref(),
-            profile.definition.identity.as_ref(),
-        )
-        .map_err(|_| pending())
+        DefinitionRef::new(profile.authority.as_ref(), profile.identity.as_ref())
+            .map_err(|_| pending())
     }
 
+    #[implements("FR-940-AC-39")]
     fn probability_claim_read(
         &self,
         claim: &OccurrenceKey,
@@ -182,28 +239,58 @@ impl BarePackage<'_> {
         ),
         BareSelectionFailure,
     > {
+        self.probability_claim_read_in(claim, None)
+            .map_err(legacy_probability_selection)
+    }
+
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    fn probability_claim_read_in(
+        &self,
+        claim: &OccurrenceKey,
+        context: Option<&TimedReadContext<'_, '_>>,
+    ) -> Result<
+        (
+            &filament_contract_model::CheckedSemanticNodeV2,
+            &filament_contract_model::CheckedProbabilisticClaimNode,
+            &filament_contract_model::ClaimNameRow,
+        ),
+        ProbabilityReadFailure,
+    > {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
-        let node = self.node_by_key(claim.node())?.ok_or_else(malformed)?;
-        let row = self
-            .package()
-            .claim_names()
-            .unwrap_or_default()
-            .iter()
-            .find(|row| {
-                row.declaration == node.node_id
-                    && row.occurrence.role == CheckedOccurrenceRole::Claim
-                    && row.occurrence.ordinal == claim.origin().ordinal()
-            })
+        let node = self
+            .probability_node(claim.node(), context)?
             .ok_or_else(malformed)?;
-        let read = self
-            .package()
-            .probabilistic_claims()
-            .iter()
-            .find(|read| self.node_key(&read.node).as_ref() == Some(claim.node()))
-            .ok_or_else(malformed)?;
-        Ok((node, read, row))
+        let mut selected = None;
+        for row in self.package().claim_names().unwrap_or_default() {
+            self.probability_work(context)?;
+            if row.occurrence.role == CheckedOccurrenceRole::Claim
+                && row.occurrence.ordinal == claim.origin().ordinal()
+                && self.probability_equal(&row.declaration, &node.node_id, context)?
+            {
+                selected = Some(row);
+                break;
+            }
+        }
+        let row = selected.ok_or_else(malformed)?;
+        let mut selected = None;
+        for read in self.package().probabilistic_claims() {
+            self.probability_work(context)?;
+            // The retained probability view carries structural IDs, while
+            // the semantic graph keeps its original document-held IDs.
+            let Some(key) = self.probability_key(&read.node, context)? else {
+                continue;
+            };
+            let Some(held) = self.probability_node(&key, context)? else {
+                continue;
+            };
+            if self.probability_equal(&held.node_id, &node.node_id, context)? {
+                selected = Some(read);
+                break;
+            }
+        }
+        Ok((node, selected.ok_or_else(malformed)?, row))
     }
 
     /// Read an admitted exact probability claim with origin activation and
@@ -214,21 +301,41 @@ impl BarePackage<'_> {
     ///
     /// A selection fault for inconsistent admitted facts, or a pending fact
     /// for a probability form outside this package projection.
-    #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-531-AC-80")]
+    #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-531-AC-80", "FR-940-AC-67")]
     pub fn probability_claim_form(
         &self,
         claim: &OccurrenceKey,
-    ) -> Result<PackageProbabilityClaimForm, BareClauseRefusal> {
+        timed: &[TimedModelNodes],
+        keys: &fsl_package_base::wire_id::WireGraph,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
+    ) -> Result<PackageProbabilityClaimForm, ProbabilityReadFailure> {
+        let context = TimedReadContext {
+            roots: timed,
+            keys,
+            preparation: std::cell::RefCell::new(preparation),
+        };
+        self.read_probability_claim_form(claim, &context)
+    }
+
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    fn read_probability_claim_form(
+        &self,
+        claim: &OccurrenceKey,
+        context: &TimedReadContext<'_, '_>,
+    ) -> Result<PackageProbabilityClaimForm, ProbabilityReadFailure> {
+        context.work(1)?;
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
-        let (node, read, row) = self.probability_claim_read(claim)?;
-        if let Some(projected) = self.additional_probability_form(claim, read, row)? {
-            return self.complete_probability_form(claim, read, row, projected);
+        let (node, read, row) = self.probability_claim_read_in(claim, Some(context))?;
+        if let Some(projected) = self.additional_probability_form(claim, read, row, context)? {
+            return self.complete_probability_form(claim, read, row, projected, context);
         }
-        let pending = |fact| BareClauseRefusal::Pending {
-            fact,
-            node: node.node_id.clone(),
+        let pending = |fact| {
+            ProbabilityReadFailure::Form(BareClauseRefusal::Pending {
+                fact,
+                node: node.node_id.clone(),
+            })
         };
         let mut bounded_formula = None;
         let (predicate, bound, mean_time, elapsed_quantile) = match &read.form {
@@ -236,7 +343,8 @@ impl BarePackage<'_> {
                 event: ProbabilisticEvent::Formula(root),
                 bound,
             } => {
-                bounded_formula = Some(self.bounded_probability_formula(claim, root, row)?);
+                bounded_formula =
+                    Some(self.bounded_probability_formula(claim, root, row, context)?);
                 (root, bound, false, None)
             }
             ProbabilisticClaimForm::Reach {
@@ -268,15 +376,15 @@ impl BarePackage<'_> {
                 return Err(pending("missing-claim-profile"));
             }
         };
-        let predicate = self.node_key(predicate).ok_or_else(malformed)?;
+        let predicate = context.key(predicate)?;
         // No package route reads a `clock_predicate` yet (FSpec TC-353
         // PF-34), so a claim holding one stays typed pending, whatever else
         // it states.
         let mut predicates = vec![predicate.clone()];
         if let Some((_, from, _)) = &elapsed_quantile {
-            predicates.push(self.node_key(from).ok_or_else(malformed)?);
+            predicates.push(context.key(from)?);
         }
-        if self.reads_a_clock_predicate(claim, &predicates)? {
+        if self.reads_a_clock_predicate(claim, &predicates, context)? {
             return Err(pending("probabilistic-clock-predicate"));
         }
         // `on each` is read only for the eventuality form the exact consumers settle.
@@ -295,7 +403,7 @@ impl BarePackage<'_> {
         // FR-407 refuses its use under a bounded profile before admission.
         // No unrelated package profile selection supplies this fact.
         let profile = if bounded_formula.is_some() {
-            self.bounded_probability_profile(&node.node_id)?
+            self.bounded_probability_profile(read)?
         } else {
             let definition =
                 fsl_semantics::check::temporal_profile_definition(TemporalProfile::InfiniteTrace);
@@ -303,7 +411,7 @@ impl BarePackage<'_> {
                 .map_err(|_| malformed())?
         };
         let (rational, time_unit) = if mean_time {
-            self.elapsed_bound(&read.subject, bound)
+            self.elapsed_bound(&read.subject, bound, context)?
                 .map(|(rational, unit)| (rational, Some(unit)))
                 .ok_or_else(|| pending("probabilistic-exact-eventual-form"))?
         } else {
@@ -326,7 +434,7 @@ impl BarePackage<'_> {
             BoundDirection::AtLeast => Bound::AtLeast(rational),
             BoundDirection::AtMost => Bound::AtMost(rational),
         };
-        let declaration_index = self.probability_declaration_index(claim)?;
+        let declaration_index = self.probability_declaration_index_in(claim, Some(context))?;
         let form = if let Some((formula, horizon)) = bounded_formula {
             PackageProbabilityClaimBody::Formula {
                 formula,
@@ -334,8 +442,12 @@ impl BarePackage<'_> {
                 bound,
             }
         } else {
-            let projected =
-                self.project_probability_predicate_at(claim, &predicate, declaration_index)?;
+            let projected = self.project_probability_predicate_at_in(
+                claim,
+                &predicate,
+                declaration_index,
+                Some(context),
+            )?;
             if let Some((level, from, within)) = elapsed_quantile {
                 let q = Rational::new(
                     level.numerator.parse().map_err(|_| malformed())?,
@@ -349,13 +461,18 @@ impl BarePackage<'_> {
                             direction: BoundDirection::AtMost,
                             value: within.clone(),
                         },
-                    )
+                        context,
+                    )?
                     .filter(|(_, unit)| time_unit.as_ref() == Some(unit))
                     .map(|(value, _)| value)
                     .ok_or_else(|| pending("probabilistic-exact-eventual-form"))?;
-                let from = self.node_key(from).ok_or_else(malformed)?;
-                let projected_from =
-                    self.project_probability_predicate_at(claim, &from, declaration_index)?;
+                let from = context.key(from)?;
+                let projected_from = self.project_probability_predicate_at_in(
+                    claim,
+                    &from,
+                    declaration_index,
+                    Some(context),
+                )?;
                 PackageProbabilityClaimBody::ElapsedQuantile {
                     q,
                     from,
@@ -385,7 +502,7 @@ impl BarePackage<'_> {
                 }
             }
         };
-        let activation = self.package_each_activation(claim, read, declaration_index)?;
+        let activation = self.package_each_activation(claim, read, declaration_index, context)?;
         self.complete_probability_form(
             claim,
             read,
@@ -397,6 +514,7 @@ impl BarePackage<'_> {
                 declaration_index,
                 activation,
             },
+            context,
         )
     }
 
@@ -407,7 +525,9 @@ impl BarePackage<'_> {
         read: &filament_contract_model::CheckedProbabilisticClaimNode,
         row: &filament_contract_model::ClaimNameRow,
         projected: ProjectedProbabilityForm,
-    ) -> Result<PackageProbabilityClaimForm, BareClauseRefusal> {
+        context: &TimedReadContext<'_, '_>,
+    ) -> Result<PackageProbabilityClaimForm, ProbabilityReadFailure> {
+        context.work(1)?;
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
@@ -420,9 +540,9 @@ impl BarePackage<'_> {
         } = projected;
         let (scheduler, fairness, fairness_declaring) = match &read.scheduler {
             ProbabilisticScheduler::Workload(workload) => {
-                let workload = self.node_key(workload).ok_or_else(malformed)?;
-                let workload = self
-                    .node_by_key(&workload)?
+                let workload = context.key(workload)?;
+                let workload = context
+                    .node(self, &workload)?
                     .and_then(|node| group_member(&node.body, "name"))
                     .and_then(text)
                     .ok_or_else(malformed)?
@@ -471,7 +591,7 @@ impl BarePackage<'_> {
                 (ProbScheduler::Every, constraints, declaring)
             }
         };
-        let subject = self.node_key(&read.subject).ok_or_else(malformed)?;
+        let subject = context.key(&read.subject)?;
         let subject = self
             .model_selections()
             .into_iter()
@@ -481,8 +601,8 @@ impl BarePackage<'_> {
             .over
             .as_ref()
             .map(|over| {
-                let key = self.node_key(over).ok_or_else(malformed)?;
-                let parameter = self.node_by_key(&key)?.ok_or_else(malformed)?;
+                let key = context.key(over)?;
+                let parameter = context.node(self, &key)?.ok_or_else(malformed)?;
                 let name = group_member(&parameter.body, "name")
                     .and_then(text)
                     .ok_or_else(malformed)?
@@ -496,7 +616,7 @@ impl BarePackage<'_> {
                         _ => None,
                     })
                     .ok_or_else(malformed)?;
-                Ok::<_, BareSelectionFailure>((name, object))
+                Ok::<_, ProbabilityReadFailure>((name, object))
             })
             .transpose()?;
         let confidence = read
@@ -536,7 +656,7 @@ impl BarePackage<'_> {
             over_node: read
                 .over
                 .as_ref()
-                .map(|over| self.node_key(over).ok_or_else(malformed))
+                .map(|over| context.key(over))
                 .transpose()?,
             time_unit,
             activation,
@@ -548,14 +668,15 @@ impl BarePackage<'_> {
 
     /// Whether one of `predicates` of `claim` is a `clock_predicate`
     /// expression (FSpec FR-322 "Clock-reading predicate expression").
-    #[implements("FR-254-AC-16")]
+    #[implements("FR-254-AC-16", "FR-940-AC-67")]
     fn reads_a_clock_predicate(
         &self,
         claim: &OccurrenceKey,
         predicates: &[NodeKey],
-    ) -> Result<bool, BareSelectionFailure> {
+        context: &TimedReadContext<'_, '_>,
+    ) -> Result<bool, ProbabilityReadFailure> {
         for predicate in predicates {
-            let node = self.node_by_key(predicate)?.ok_or_else(|| {
+            let node = context.node(self, predicate)?.ok_or_else(|| {
                 BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(
                     claim.node().clone(),
                 ))
@@ -577,83 +698,135 @@ impl BarePackage<'_> {
         &self,
         subject: &CheckedNodeId,
         bound: &ProbabilisticBound,
-    ) -> Option<(Rational, NodeKey)> {
+        context: &TimedReadContext<'_, '_>,
+    ) -> Result<Option<(Rational, NodeKey)>, ProbabilityReadFailure> {
         let ProbabilisticExact::Quantity { unit, magnitude } = &bound.value else {
-            return None;
+            return Ok(None);
         };
-        let roots = TimedModelNodes::from_admitted(self.package()).ok()?;
-        let mut matching_roots = roots
-            .iter()
-            .filter(|root| root.model.package == subject.package);
-        let root = matching_roots.next()?;
-        if matching_roots.next().is_some() {
-            return None;
+        let mut selected = None;
+        for root in context.roots {
+            context.work(1)?;
+            if context.equal(&root.model, subject)? {
+                if selected.replace(root).is_some() {
+                    return Ok(None);
+                }
+            }
         }
-        let time_unit = self.node_key(&root.source.unit)?;
-        let unit_name = |id: &CheckedNodeId| {
-            let key = self.node_key(id)?;
-            let node = self.node_by_key(&key).ok()??;
-            node.declaration
-                .as_ref()?
-                .qualified_name
-                .last()
-                .map(|name| name.to_string())
+        let Some(root) = selected else {
+            return Ok(None);
         };
-        let quantity_unit = unit_name(unit)?;
-        let model_unit = unit_name(&root.source.unit)?;
-        let quantity_scale = self.time_unit_scale(&quantity_unit)?;
-        let model_scale = self.time_unit_scale(&model_unit)?;
-        let magnitude = Rational::new(
-            magnitude.numerator.parse::<Integer>().ok()?,
-            magnitude.denominator.parse::<Integer>().ok()?,
-        )
-        .ok()?;
-        Some((magnitude.mul(&quantity_scale.div(&model_scale)?), time_unit))
+        let time_unit = context.key(&root.source.unit)?;
+        let unit_name = |id: &CheckedNodeId| -> Result<Option<String>, ProbabilityReadFailure> {
+            let key = context.key(id)?;
+            let Some(node) = context.node(self, &key)? else {
+                return Ok(None);
+            };
+            let Some(name) = node
+                .declaration
+                .as_ref()
+                .and_then(|declaration| declaration.qualified_name.last())
+            else {
+                return Ok(None);
+            };
+            context.work(name.len() as u128 + 1)?;
+            context.storage::<String>()?;
+            Ok(Some(name.to_string()))
+        };
+        let Some(quantity_unit) = unit_name(unit)? else {
+            return Ok(None);
+        };
+        let Some(model_unit) = unit_name(&root.source.unit)? else {
+            return Ok(None);
+        };
+        context.work(quantity_unit.len() as u128 + model_unit.len() as u128 + 1)?;
+        let Some(quantity_scale) = self.time_unit_scale(&quantity_unit) else {
+            return Ok(None);
+        };
+        let Some(model_scale) = self.time_unit_scale(&model_unit) else {
+            return Ok(None);
+        };
+        context
+            .work(magnitude.numerator.len() as u128 + magnitude.denominator.len() as u128 + 1)?;
+        let Some(magnitude) = magnitude
+            .numerator
+            .parse::<Integer>()
+            .ok()
+            .zip(magnitude.denominator.parse::<Integer>().ok())
+            .and_then(|(n, d)| Rational::new(n, d).ok())
+        else {
+            return Ok(None);
+        };
+        let Some(scale) = quantity_scale.div(&model_scale) else {
+            return Ok(None);
+        };
+        Ok(Some((magnitude.mul(&scale), time_unit)))
     }
 
-    #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-39")]
     fn probability_declaration_index(
         &self,
         claim: &OccurrenceKey,
     ) -> Result<usize, BareSelectionFailure> {
+        self.probability_declaration_index_in(claim, None)
+            .map_err(legacy_probability_selection)
+    }
+
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
+    fn probability_declaration_index_in(
+        &self,
+        claim: &OccurrenceKey,
+        context: Option<&TimedReadContext<'_, '_>>,
+    ) -> Result<usize, ProbabilityReadFailure> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
-        let node = self.node_by_key(claim.node())?.ok_or_else(malformed)?;
-        let own = self
-            .package()
-            .source_map()
-            .iter()
-            .find(|entry| {
-                entry.node_id == node.node_id
-                    && entry.role == CheckedOccurrenceRole::Claim
-                    && entry.ordinal == claim.origin().ordinal()
-            })
-            .and_then(|entry| entry.regions.first())
+        let node = self
+            .probability_node(claim.node(), context)?
             .ok_or_else(malformed)?;
-        Ok(self
-            .package()
-            .source_map()
-            .iter()
-            .filter(|entry| {
-                matches!(
-                    entry.role,
-                    CheckedOccurrenceRole::Claim | CheckedOccurrenceRole::Declaration
-                ) && self.package().resolved_graph().nodes.iter().any(|node| {
-                    node.node_id == entry.node_id
-                        && matches!(
-                            self.package().node_kind(&node.node_id),
-                            Some(
-                                CheckedNodeKind::Probabilistic(_)
-                                    | CheckedNodeKind::Claim(ClaimForm::ProbabilisticClaim)
-                            )
+        let mut own = None;
+        for entry in self.package().source_map() {
+            self.probability_work(context)?;
+            if entry.role == CheckedOccurrenceRole::Claim
+                && entry.ordinal == claim.origin().ordinal()
+                && self.probability_equal(&entry.node_id, &node.node_id, context)?
+            {
+                own = entry.regions.first();
+                break;
+            }
+        }
+        let own = own.ok_or_else(malformed)?;
+        let mut index = 0;
+        for entry in self.package().source_map() {
+            self.probability_work(context)?;
+            if !matches!(
+                entry.role,
+                CheckedOccurrenceRole::Claim | CheckedOccurrenceRole::Declaration
+            ) {
+                continue;
+            }
+            let mut matched = false;
+            for node in &self.package().resolved_graph().nodes {
+                if self.probability_equal(&node.node_id, &entry.node_id, context)? {
+                    matched = matches!(
+                        self.package().node_kind(&node.node_id),
+                        Some(
+                            CheckedNodeKind::Probabilistic(_)
+                                | CheckedNodeKind::Claim(ClaimForm::ProbabilisticClaim)
                         )
-                }) && entry
-                    .regions
-                    .first()
-                    .is_some_and(|region| region.source == own.source && region.start < own.start)
-            })
-            .count())
+                    );
+                    break;
+                }
+            }
+            if let Some(region) = entry.regions.first() {
+                if let Some(context) = context {
+                    context.work(1)?;
+                }
+                if matched && region.source == own.source && region.start < own.start {
+                    index += 1;
+                }
+            }
+        }
+        Ok(index)
     }
 
     /// Project the target predicate of a supported exact package claim from
@@ -705,15 +878,16 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         read: &filament_contract_model::CheckedProbabilisticClaimNode,
         declaration_index: usize,
-    ) -> Result<Option<fsl_semantics::check::PackageEachActivation>, BareSelectionFailure> {
+        context: &TimedReadContext<'_, '_>,
+    ) -> Result<Option<fsl_semantics::check::PackageEachActivation>, ProbabilityReadFailure> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
         let ProbabilisticActivation::Each { trigger, guard } = &read.activation else {
             return Ok(None);
         };
-        let trigger = self.node_key(trigger).ok_or_else(malformed)?;
-        let parameter = self.node_by_key(&trigger)?.ok_or_else(malformed)?;
+        let trigger = context.key(trigger)?;
+        let parameter = context.node(self, &trigger)?.ok_or_else(malformed)?;
         let binder = group_member(&parameter.body, "name")
             .and_then(text)
             .ok_or_else(malformed)?
@@ -724,9 +898,9 @@ impl BarePackage<'_> {
             .and_then(|projection| projection.as_ref().ok())
             .map(|projection| projection.value_type().clone())
             .ok_or_else(malformed)?;
-        let guard = self.node_key(guard).ok_or_else(malformed)?;
+        let guard = context.key(guard)?;
         let slots = self
-            .project_probability_predicate_at(claim, &guard, declaration_index)?
+            .project_probability_predicate_at_in(claim, &guard, declaration_index, Some(context))?
             .projection()
             .frame_slots();
         Ok(Some(fsl_semantics::check::PackageEachActivation {
@@ -744,10 +918,22 @@ impl BarePackage<'_> {
         predicate: &NodeKey,
         declaration_index: usize,
     ) -> Result<BareStatePredicate, BareSelectionFailure> {
+        self.project_probability_predicate_at_in(claim, predicate, declaration_index, None)
+            .map_err(legacy_probability_selection)
+    }
+
+    #[implements("FR-940-AC-39", "FR-940-AC-58", "FR-940-AC-67")]
+    fn project_probability_predicate_at_in(
+        &self,
+        claim: &OccurrenceKey,
+        predicate: &NodeKey,
+        declaration_index: usize,
+        context: Option<&TimedReadContext<'_, '_>>,
+    ) -> Result<BareStatePredicate, ProbabilityReadFailure> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
-        let (_, read, _) = self.probability_claim_read(claim)?;
+        let (_, read, _) = self.probability_claim_read_in(claim, context)?;
         let mut keys = Vec::new();
         let mut names = Vec::new();
         let binders = read.over.iter().chain(match &read.activation {
@@ -755,8 +941,11 @@ impl BarePackage<'_> {
             ProbabilisticActivation::Origin => None,
         });
         for over in binders {
-            let key = self.node_key(over).ok_or_else(malformed)?;
-            let parameter = self.node_by_key(&key)?.ok_or_else(malformed)?;
+            self.probability_work(context)?;
+            let key = self.probability_key(over, context)?.ok_or_else(malformed)?;
+            let parameter = self
+                .probability_node(&key, context)?
+                .ok_or_else(malformed)?;
             names.push(
                 group_member(&parameter.body, "name")
                     .and_then(text)
@@ -766,29 +955,50 @@ impl BarePackage<'_> {
             keys.push(key);
         }
         let (_, identities) = self.witness()?;
-        let walker = BareWalker::new(
-            self.package(),
-            identities,
-            self.equality_decisions(),
-            self.exact_type_projections(),
-            self.dependency_views(),
-        )
-        .map_err(SlotSelectionFailure::Fault)?
-        .with_populations(self);
-        let projection = walker
-            .project_term(
-                predicate,
-                &keys,
-                filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
-                    name: format!("probabilistic {declaration_index} expression 0"),
-                },
+        let lookup = context.map(|context| {
+            crate::reader_protocol_projection::LookupPreparation::new(&context.preparation)
+        });
+        let walker = match context {
+            Some(context) => BareWalker::new_with_retained_graph(
+                self.package(),
+                identities,
+                self.equality_decisions(),
+                self.exact_type_projections(),
+                self.dependency_views(),
+                context.keys,
+                lookup
+                    .as_ref()
+                    .expect("the native context retains its lookup loan"),
             )
-            .map_err(walk_failure)?;
+            .map_err(ProbabilityReadFailure::Preparation)?,
+            None => BareWalker::new(
+                self.package(),
+                identities,
+                self.equality_decisions(),
+                self.exact_type_projections(),
+                self.dependency_views(),
+            )
+            .map_err(|error| BareSelectionFailure::from(SlotSelectionFailure::Fault(error)))?,
+        }
+        .with_populations_prepared(self)
+        .map_err(ProbabilityReadFailure::Preparation)?;
+        let projection = walker.project_term(
+            predicate,
+            &keys,
+            filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
+                name: format!("probabilistic {declaration_index} expression 0"),
+            },
+        );
+        if let Some(original) = lookup.as_ref().and_then(|lookup| lookup.take_failure()) {
+            return Err(ProbabilityReadFailure::Preparation(original));
+        }
+        let projection = projection.map_err(walk_failure)?;
         let world = self.world()?;
         if projection.has_unrepresented_types(world.types()) {
             return Err(BareSelectionFailure::Unsupported(Box::new(
                 UnsupportedView::missing_type(self.package().name(), predicate.clone()),
-            )));
+            ))
+            .into());
         }
         let parameters = names
             .into_iter()

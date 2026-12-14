@@ -14,7 +14,7 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::{
     CheckedClockAlternative, CheckedClockConstraint, CheckedClockGuard, CheckedClockGuardPart,
     CheckedClockReset, CheckedClockResets, CheckedTimeInvariant, CheckedTimedPredicate,
-    ClockElementBinding, ClockId, ClockPlaceStep, ClockSlotRef,
+    CheckedUrgency, ClockElementBinding, ClockId, ClockPlaceStep, ClockSlotRef,
 };
 use filament_exact::{EffectiveId, NodeKey, Rational, ValueType};
 use fsl_foundation::Span;
@@ -22,8 +22,49 @@ use ix_trace_rs::implements;
 
 use crate::check::source_facts::{
     GuardFacts, InvariantFacts, PartFacts, PredicateFacts, ResetFacts, ResetsFacts, TimedSite,
+    UrgencyFacts,
 };
 use crate::value::member::AcceptedPoint;
+
+/// An admitted urgency predicate and its original captured source span.
+#[implements("FR-940-AC-6", "FR-230-AC-53")]
+pub fn package_urgency_when(
+    name: String,
+    context: EffectiveId,
+    alternatives: Vec<AlternativeEntry>,
+    span: Span,
+) -> (CheckedUrgency, UrgencyFacts) {
+    let (alternatives, facts) = alternatives
+        .into_iter()
+        .map(|entry| (entry.alternative, entry.facts))
+        .unzip();
+    (
+        CheckedUrgency::When {
+            name,
+            context,
+            alternatives,
+        },
+        UrgencyFacts::new(span, facts),
+    )
+}
+
+/// An admitted operation urgency and its original captured source span.
+#[implements("FR-940-AC-6", "FR-230-AC-53")]
+pub fn package_urgency_operation(
+    name: String,
+    operation: filament_checked::key::DeclarationKey,
+    operation_name: String,
+    span: Span,
+) -> (CheckedUrgency, UrgencyFacts) {
+    (
+        CheckedUrgency::Operation {
+            name,
+            operation,
+            operation_name,
+        },
+        UrgencyFacts::new(span, Vec::new()),
+    )
+}
 
 /// A constraint read from an admitted package and the node it came from.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -97,6 +138,16 @@ pub struct InvariantEntry {
     pub facts: InvariantFacts,
 }
 
+/// A live element binding authenticated by an admitted clause's slot terms.
+#[implements("FR-940-AC-6", "FR-230-AC-56")]
+pub fn package_clock_element_binding(
+    name: String,
+    path: Vec<String>,
+    slot: ClockSlotRef,
+) -> ClockElementBinding {
+    construct::clock_element_binding(name, path, slot)
+}
+
 /// A clock constraint whose origin is an admitted package node.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-940-AC-39")]
@@ -116,6 +167,27 @@ pub fn package_constraint(
         ),
         site: TimedSite::PackageOrigin(origin),
     }
+}
+
+/// A constraint on the operation's declared Clock parameter. The provider
+/// resolves its clock from that parameter at instantiation, not a place row.
+#[implements("FR-230-AC-13", "FR-230-AC-54", "FR-940-AC-6")]
+pub fn package_parameter_constraint(
+    parameter: usize,
+    op: ClockOp,
+    bound: Rational,
+    origin: NodeKey,
+) -> ConstraintEntry {
+    package_constraint(
+        ClockId::from_index(0),
+        Vec::new(),
+        Vec::new(),
+        None,
+        op,
+        bound,
+        origin,
+        Some(parameter),
+    )
 }
 
 /// A timed predicate backed by an admitted package expression.
@@ -178,6 +250,28 @@ pub fn package_part(
     })
 }
 
+/// One atomic quantified family, retaining its original body and facts.
+#[implements("FR-230-AC-70", "FR-940-AC-6")]
+pub fn package_family_part(path: Vec<String>, each: bool, child: PartEntry) -> PartEntry {
+    PartEntry {
+        part: construct::checked_clock_guard_part(
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            false,
+            Vec::new(),
+            vec![construct::checked_clock_family(
+                path,
+                each,
+                vec![child.part],
+            )],
+        ),
+        facts: PartFacts::new(None, Vec::new(), vec![vec![child.facts]]),
+    }
+}
+
 /// One operation guard read from an admitted package; `None` for a guard
 /// with no part.
 #[implements("FR-940-AC-39")]
@@ -222,6 +316,19 @@ pub fn package_reset(
         reset: construct::checked_clock_reset(clock, value, None, parameter, slots),
         facts: ResetFacts::new(TimedSite::PackageOrigin(origin), None),
     }
+}
+
+/// A reset of the operation's declared Clock parameter, whose physical place
+/// comes from the original operation-frame range at instantiation.
+#[implements("FR-230-AC-13", "FR-230-AC-54", "FR-940-AC-6")]
+pub fn package_parameter_reset(parameter: usize, value: Rational, origin: NodeKey) -> ResetEntry {
+    package_reset(
+        ClockId::from_index(0),
+        value,
+        origin,
+        Some(parameter),
+        Vec::new(),
+    )
 }
 
 /// One postcondition reset table read from an admitted package; `None` when
