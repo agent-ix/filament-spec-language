@@ -1274,6 +1274,7 @@ struct ActiveSources<'a> {
     open: BTreeSet<PathBuf>,
 }
 
+#[implements("FR-060-AC-11", "FR-356-AC-10")]
 fn active_source_files(root: &Path, target: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut sources = ActiveSources {
         root,
@@ -1297,6 +1298,7 @@ impl Walk for ActiveSources<'_> {
     type Frame = Option<PathBuf>;
     type Stop = String;
 
+    #[implements("FR-060-AC-11", "FR-356-AC-10")]
     fn enter(
         &mut self,
         node: ActiveSourceNode,
@@ -1404,6 +1406,7 @@ impl Walk for ActiveSources<'_> {
         ControlFlow::Continue(None)
     }
 
+    #[implements("FR-060-AC-11", "FR-356-AC-10")]
     fn exit(&mut self, file: Self::Frame) -> ControlFlow<String> {
         if let Some(file) = file {
             self.open.remove(&file);
@@ -2452,6 +2455,7 @@ impl ExportCollector<'_> {
             .collect()
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_module(&mut self, module: &ItemMod) {
         if crate::walk::has_cfg_test(&module.attrs) {
             return;
@@ -3729,6 +3733,7 @@ impl<'a> WorkspaceResolver<'a> {
         })
     }
 
+    #[implements("FR-060-AC-11", "FR-356-AC-10")]
     fn evaluate(&self, node: LookupNode) -> ResolvedUse {
         let mut lookup = LookupWalk {
             resolver: self,
@@ -3739,6 +3744,7 @@ impl<'a> WorkspaceResolver<'a> {
         lookup.pop().value
     }
 
+    #[implements("FR-060-AC-11")]
     fn direct_binding(&self, query: &MemberQuery) -> ResolvedUse {
         let (package, module, name, namespace, mode) = query;
         let mut path = module.clone();
@@ -3856,6 +3862,7 @@ struct LookupWalk<'r, 'a> {
 }
 
 impl LookupWalk<'_, '_> {
+    #[implements("FR-060-AC-11")]
     fn push(&mut self, value: ResolvedUse) {
         self.results.push(LookupResult {
             value,
@@ -3863,6 +3870,7 @@ impl LookupWalk<'_, '_> {
         });
     }
 
+    #[implements("FR-060-AC-11")]
     fn pop(&mut self) -> LookupResult {
         // Every evaluation produces one result before its continuation runs.
         self.results
@@ -3870,6 +3878,7 @@ impl LookupWalk<'_, '_> {
             .expect("resolver evaluation produces one result")
     }
 
+    #[implements("FR-060-AC-11")]
     fn take(&mut self, count: usize) -> LookupResult {
         let start = self
             .results
@@ -3884,6 +3893,7 @@ impl LookupWalk<'_, '_> {
         result
     }
 
+    #[implements("FR-060-AC-11")]
     fn finish_explicit(
         &mut self,
         export: &Reexport,
@@ -3904,6 +3914,7 @@ impl LookupWalk<'_, '_> {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn alias(query: &MemberQuery) -> ApiKey {
         let mut path = query.1.clone();
         path.push(query.2.clone());
@@ -3920,6 +3931,7 @@ impl Walk for LookupWalk<'_, '_> {
     type Frame = ();
     type Stop = std::convert::Infallible;
 
+    #[implements("FR-060-AC-11", "FR-356-AC-10")]
     fn enter(
         &mut self,
         node: LookupNode,
