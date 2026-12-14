@@ -19854,7 +19854,6 @@ baseline	fsl-semantics-model	method	model::refusal::IntakeLimit::as_str
 baseline	fsl-semantics-model	method	model::refusal::IntakeLimit::setting
 baseline	fsl-semantics-model	method	model::refusal::MemberPath::child
 baseline	fsl-semantics-model	method	model::refusal::MemberPath::index
-baseline	fsl-semantics-model	method	model::refusal::MemberPath::new
 baseline	fsl-semantics-model	method	model::refusal::MemberPath::operation_contract
 baseline	fsl-semantics-model	method	model::refusal::MemberPath::root
 baseline	fsl-semantics-model	method	model::refusal::MemberPath::segments
@@ -20190,7 +20189,6 @@ baseline	fsl-semantics-model	variant	model::refusal::IntakeLimit::SequenceMaximu
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Constructs
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Dimension
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Field
-baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Operation
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Package
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::PopulationDefinition
 baseline	fsl-semantics-model	variant	model::refusal::MemberRoot::Relationship
