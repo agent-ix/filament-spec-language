@@ -91,10 +91,6 @@ impl StepForStep {
     pub(crate) fn row(row: StepRow) -> Self {
         Self(StepForStepKind::Row(row))
     }
-    #[implements("FSpec-FR-820-AC-2")]
-    pub(crate) const fn unexplained() -> Self {
-        Self(StepForStepKind::Unexplained)
-    }
     /// Whether the refinement is step-for-step.
     #[implements("FSpec-FR-820-AC-2")]
     pub const fn holds(&self) -> bool {
@@ -117,7 +113,7 @@ impl From<StepForStepKind> for Wire {
 
 /// A written step-for-step fact whose members contradict each other.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub(crate) enum ContradictoryFact {
+enum ContradictoryFact {
     /// A fact that holds gives a reason it does not.
     #[error("a holding fact carries no reason")]
     HoldingWithReason,
@@ -147,7 +143,7 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
 
-    use super::{StepArm, StepForStep, StepRow};
+    use super::{StepArm, StepForStep, StepForStepKind, StepRow};
 
     fn read(value: serde_json::Value) -> Result<StepForStep, serde_json::Error> {
         serde_json::from_value(value)
@@ -172,7 +168,10 @@ mod tests {
                 StepForStep::row(row),
                 json!({"holds": false, "row": {"operation": "Impl::Counter::beginA", "arm": "stutter"}}),
             ),
-            (StepForStep::unexplained(), json!({"holds": false})),
+            (
+                StepForStep(StepForStepKind::Unexplained),
+                json!({"holds": false}),
+            ),
             (
                 StepForStep::row(StepRow {
                     operation: None,

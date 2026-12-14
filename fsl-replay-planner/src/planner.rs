@@ -98,7 +98,6 @@ pub use settle::{
     settle, Budget, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,
     SettleRefusal, SlotOutcome, SlotValue,
 };
-pub(crate) use step_for_step::ContradictoryFact;
 pub use step_for_step::StepForStep;
 pub(crate) use step_for_step::{StepArm, StepRow};
 pub use transfer::{

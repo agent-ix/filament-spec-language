@@ -1383,11 +1383,13 @@ fn authority_markers_are_not_stored_callbacks() {
     for marker in [
         "std::marker::PhantomData<fn(A) -> A>",
         "core::marker::PhantomData<fn(A) -> A>",
+        "PhantomData<fn(A) -> A>",
         "Marker<fn(A) -> A>",
         "markers::PhantomData<fn(A) -> A>",
     ] {
         fixture.checker(&format!(
-            "use std::marker::PhantomData as Marker;
+            "use std::marker::PhantomData;
+             use std::marker::PhantomData as Marker;
              use core::marker as markers;
              pub struct Record<A> {{ marker: {marker} }}
              pub fn check(record: Record<u32>) {{}}"
@@ -1397,9 +1399,18 @@ fn authority_markers_are_not_stored_callbacks() {
     }
     for (declaration, field) in [
         ("", "fn(u32) -> u32"),
-        ("pub struct PhantomData<T> { value: T }", "PhantomData<fn(u32) -> u32>"),
-        ("mod fake { pub struct PhantomData<T> { value: T } } use fake::PhantomData;", "PhantomData<fn(u32) -> u32>"),
-        ("mod std { pub mod marker { pub struct PhantomData<T> { value: T } } }", "std::marker::PhantomData<fn(u32) -> u32>"),
+        (
+            "pub struct PhantomData<T> { value: T }",
+            "PhantomData<fn(u32) -> u32>",
+        ),
+        (
+            "mod fake { pub struct PhantomData<T> { value: T } } use fake::PhantomData;",
+            "PhantomData<fn(u32) -> u32>",
+        ),
+        (
+            "mod std { pub mod marker { pub struct PhantomData<T> { value: T } } }",
+            "std::marker::PhantomData<fn(u32) -> u32>",
+        ),
     ] {
         fixture.checker(&format!(
             "{declaration}
@@ -1407,8 +1418,14 @@ fn authority_markers_are_not_stored_callbacks() {
              pub fn check(record: Record) {{}}"
         ));
         let outcome = fixture.run(&policy);
-        assert!(outcome.findings.iter().any(|finding| finding.contains("fn pointer")),
-            "{field}: {}", outcome.report());
+        assert!(
+            outcome
+                .findings
+                .iter()
+                .any(|finding| finding.contains("fn pointer")),
+            "{field}: {}",
+            outcome.report()
+        );
     }
 }
 

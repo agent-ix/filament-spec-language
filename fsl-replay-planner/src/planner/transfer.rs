@@ -556,13 +556,13 @@ fn transfer_decision(
     if request.liveness && !request.stutter_closure {
         return Ok(not_preserving(TransferReason::StutterClosure));
     }
-    for (slot, (_, value)) in request.premises.iter().enumerate() {
+    for (slot, (_, value)) in [0_u64, 1].into_iter().zip(&request.premises) {
         if let TransferPremiseValue::Other(result) = value {
             return Ok((
                 PlannerValue::Inconclusive,
                 Some(PlannerCause::Inconclusive(
                     InconclusiveCause::PremiseUnproved {
-                        premise: u64::try_from(slot).map_err(|_| super::KeyWireError)?,
+                        premise: slot,
                         result: PremiseOutcome::Label(*result),
                     },
                 )),
@@ -583,6 +583,7 @@ fn transfer_decision(
     Ok((PlannerValue::Proved, None, Some(certification)))
 }
 
+#[implements("FSpec-FR-820-AC-1")]
 fn not_preserving(
     reason: TransferReason,
 ) -> (PlannerValue, Option<PlannerCause>, Option<Certification>) {

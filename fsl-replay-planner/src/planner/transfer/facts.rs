@@ -109,6 +109,7 @@ fn step_for_step(source: SourceRefinement<'_>, dense: bool) -> StepForStep {
     }
 }
 
+#[implements("FR-1030-AC-13")]
 fn fairness_implies(source: SourceRefinement<'_>, needed: &FairnessConstraint) -> bool {
     source
         .facts()

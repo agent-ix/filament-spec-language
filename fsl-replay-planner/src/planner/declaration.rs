@@ -9,6 +9,7 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity,
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_foundation::source::provenance::SourceRegion;
+use ix_trace_rs::implements;
 
 use super::key::{OperationRef, SlotKey};
 use super::mismatch::InterfaceMismatch;
@@ -308,6 +309,7 @@ impl EnvSupplies {
     /// implies a `weak` or `strong` one and a `weak` one only a `weak` one,
     /// and the granularity is equal or the needed constraint is the `whole`
     /// form of a supplied `each` constraint.
+    #[implements("FR-529-AC-3")]
     pub(crate) fn implies(&self, operation: &OperationRef, needed: &FairnessConstraint) -> bool {
         let Self::Fairness(premise) = self else {
             return false;
@@ -326,6 +328,7 @@ impl EnvSupplies {
 /// one only a `weak` one, and the granularity is equal or the needed
 /// constraint is the `whole` form of a supplied `each` constraint. The
 /// operation match is the caller's.
+#[implements("FR-529-AC-3", "FR-1030-AC-13")]
 pub(crate) fn strength_implies(
     (supplied_kind, supplied_granularity): (FairnessKind, FairnessGranularity),
     (needed_kind, needed_granularity): (FairnessKind, FairnessGranularity),
