@@ -1063,9 +1063,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-356-AC-5")]
-    #[test]
-    fn ordinary_index_memo_matches_scanner_across_shared_positive_and_empty_roots() {
+    fn assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots() {
         use CheckedNodePathSegment::{Dependency, Index, Node, Operand};
         let empty = Arc::new(id("empty", Vec::new()));
         let positive = Arc::new(id(
@@ -1104,7 +1102,47 @@ mod tests {
         assert!(memo.contains(&std::ptr::from_ref(&roots[1])));
     }
 
-    #[trace("FR-226-AC-16")]
+    #[trace("FSpec-FR-322-AC-280")]
+    #[test]
+    fn ordinary_index_memo_admits_forward_reference_with_original_resolved_key() {
+        assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots();
+        use CheckedNodePathSegment::{Index, Node};
+        let shared = Arc::new(id("shared", Vec::new()));
+        let ids = [
+            id("root", vec![Index(1), Node(shared.clone())]),
+            id("later", vec![Node(shared)]),
+        ];
+        let shared = NodeKey::new(
+            "paid-native-graph",
+            vec![PathSegment::Text("shared".into())],
+            0,
+        )
+        .unwrap();
+        let later = NodeKey::new(
+            "paid-native-graph",
+            vec![
+                PathSegment::Text("later".into()),
+                PathSegment::Node(shared.clone()),
+            ],
+            0,
+        )
+        .unwrap();
+        let root = NodeKey::new(
+            "paid-native-graph",
+            vec![
+                PathSegment::Text("root".into()),
+                PathSegment::Node(later.clone()),
+                PathSegment::Node(shared),
+            ],
+            0,
+        )
+        .unwrap();
+        let graph = WireGraph::new(ids.iter()).expect("ordinary forward index admits");
+        assert_eq!(graph.keys(), &[root.clone(), later]);
+        assert_eq!(graph.key(&ids[0]).unwrap(), root);
+    }
+
+    #[trace("FSpec-FR-322-AC-279", "FSpec-FR-322-AC-280")]
     #[test]
     fn ordinary_index_memo_preserves_first_cycle_range_and_index_free_validation() {
         use CheckedNodePathSegment::{Dependency, Index, Node, Operand};

@@ -311,7 +311,7 @@ mod tests {
         );
     }
 
-    #[trace("FSpec-FR-322-AC-120", "FR-093-CON-2")]
+    #[trace("FSpec-FR-322-AC-120")]
     #[test]
     fn lookup_matches_ordered_oracle_for_nested_aliases_and_duplicate_results() {
         let ids = StructuralIds::default();
