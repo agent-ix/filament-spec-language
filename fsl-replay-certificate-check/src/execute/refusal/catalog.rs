@@ -27,9 +27,6 @@ fn refinement_package_catalog(
     use fsl_package_read::bare_slot::BareSelectionFailure as Selection;
     use fsl_package_read::protocol_selection::SlotSelectionFailure as Slot;
     match refusal {
-        Input::Task(fsl_package_read::TaskInputRefusal::Native(_)) => {
-            (Code::StageLimitExceeded, None)
-        }
         Input::Task(fsl_package_read::TaskInputRefusal::Cancelled(cause)) => (
             Code::Cancelled,
             Some(match cause {
@@ -43,7 +40,8 @@ fn refinement_package_catalog(
             | fsl_package_read::TaskInputRefusal::Missing(_)
             | fsl_package_read::TaskInputRefusal::ModelIdentity,
         ) => (Code::InvalidRuntimeInput, Some("invalid-value")),
-        Input::World(Selection::NativeJoin(failure))
+        Input::Task(fsl_package_read::TaskInputRefusal::Native(failure))
+        | Input::World(Selection::NativeJoin(failure))
         | Input::Reward(Selection::NativeJoin(failure)) => failure.limit().map_or(
             (Code::RuntimeInvariant, Some("established-invariant-broken")),
             |limit| {

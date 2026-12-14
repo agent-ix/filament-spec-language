@@ -1056,11 +1056,13 @@ impl<'p> PackageModelInput<'p> {
     /// `probabilistic` nodes carry, rebuilt as S3 records them against the
     /// selected domain packages (FSL FR-740), and its rewards are the ones
     /// its `reward` nodes carry, evaluated through their clause functions. It
-    /// carries no claim of the model. A dense time source with a source-owned
+    /// Source-object fields, populations and operation effects come from their
+    /// authenticated carried rows. Task premises and probability claims are
+    /// projected from their admitted owning declarations. A time source with a source-owned
     /// base Time dimension, a non-affine unit whose source-owned conversion
-    /// chain resolves to that dimension, and direct clock fields outside
-    /// collection slots is read into delay tables; other timed forms refuse
-    /// the input.
+    /// chain resolves to that dimension is read with its clock-place table,
+    /// tick operation, admitted guards, resets, invariants and urgencies.
+    /// Unsupported predicate or collection-selector forms retain a typed refusal.
     ///
     /// # Errors
     ///
@@ -1448,12 +1450,7 @@ impl<'p> PackageModelInput<'p> {
             cancel,
         ) {
             Ok(task_sets) => task_sets,
-            Err(fsl_package_read::TaskInputRefusal::Native(error)) => {
-                let failure = fsl_package_base::NativeJoinFailure::Rows(error);
-                let failure = match native_budget.as_deref() {
-                    Some(budget) => failure.with_budget(budget),
-                    None => failure,
-                };
+            Err(fsl_package_read::TaskInputRefusal::Native(failure)) => {
                 return Err(PendingPackageForm::World(
                     fsl_package_read::BareSelectionFailure::NativeJoin(failure),
                 ));
@@ -1502,15 +1499,14 @@ impl<'p> PackageModelInput<'p> {
         })
     }
 
-    /// FSL FR-740 "Source objects": the probabilistic model of `package` when
-    /// its random parameters and workloads sit on source object types, which
-    /// [`Self::of`] refuses. The source packages are rebuilt from the
+    /// FSL FR-740 "Source objects": the probabilistic declarations of `package`
+    /// when its random parameters and workloads sit on source object types.
+    /// The source packages are projected from the
     /// package's source-object rows ([`BarePackage::source_model`]), one per
     /// declaring unit, and the `probabilistic` nodes join to them as S3's
-    /// records do. The rebuilt packages hold the types, supertypes,
-    /// operations and parameters of those objects, and no field, population
-    /// or effect frame: they serve this join only, so no model-check input
-    /// is built from them.
+    /// records do, retaining the carried fields, populations and effect frames.
+    /// The ordinary model-check input uses this same declaration reader through
+    /// [`Self::of`]; this entry returns only its probabilistic declarations.
     ///
     /// # Errors
     ///

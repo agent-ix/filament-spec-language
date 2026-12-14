@@ -202,6 +202,22 @@ fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
         original.consumed().work > before.work,
         "task preparation advances the original cumulative meter"
     );
+    let mut exhausted = filament_contract_model::NativeJoinBudget::new(1, 1_000_000);
+    let refusal = bare.task_product_input(
+        owner.refinement_model(),
+        input.operations,
+        Some(&mut exhausted),
+        &filament_exact::Cancel::new(),
+    );
+    let Err(fsl_package::TaskInputRefusal::Native(failure)) = refusal else {
+        panic!("task preparation must stop at the original one-unit allowance");
+    };
+    let limit = failure
+        .limit()
+        .expect("the original denial carries its stage bound");
+    assert_eq!(limit.configured_bound(), 1);
+    assert_eq!(limit.actual(), 2);
+    assert_eq!(exhausted.consumed().work, 1);
 }
 
 #[trace("FR-940-AC-76")]

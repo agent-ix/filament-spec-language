@@ -19,10 +19,10 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    settle_hyper_form, CertificateCheckLimits, CertificateRequest,
-    DeclineCode, ModelTraceRefusal, ModelTraceReplayResult, ProofRefusalCause,
-    RefinementTraceSettlement, ReplayRefusal, SubjectRefusal, TemporalCounterexample,
-    TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode, ModelTraceRefusal,
+    ModelTraceReplayResult, ProofRefusalCause, RefinementTraceSettlement, ReplayRefusal,
+    SubjectRefusal, TemporalCounterexample, TerminalValue, UnavailabilityCause,
+    ZoneCertificateRequest,
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
@@ -2308,13 +2308,14 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
 
 /// Classify the original dependency-input refusal after its native owner has
 /// attached the diagnostic from the same cumulative ledger that refused it.
-#[implements("FR-630-AC-13")]
+#[implements("FR-630-AC-13", "FR-940-AC-76")]
 fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Refusal {
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_replay::ProtocolSystemsRefusal;
     match refusal {
         ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
-            PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure))
+            PendingPackageForm::Task(fsl_package::TaskInputRefusal::Native(failure))
+            | PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(failure))
             | PendingPackageForm::Reward(fsl_package::BareSelectionFailure::NativeJoin(failure)) => {
                 match failure.limit() {
                     Some(limit) => {
@@ -2339,6 +2340,15 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
                 }
                 admission(failure)
             }
+            PendingPackageForm::Task(fsl_package::TaskInputRefusal::Cancelled(source)) => {
+                Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
+            }
+            PendingPackageForm::Task(
+                fsl_package::TaskInputRefusal::Task(_)
+                | fsl_package::TaskInputRefusal::Operation(_)
+                | fsl_package::TaskInputRefusal::Missing(_)
+                | fsl_package::TaskInputRefusal::ModelIdentity,
+            ) => Refusal::Failed(INVALID_VALUE),
             PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
                 match failure.clone().into_view("") {
                     Ok(view) => {

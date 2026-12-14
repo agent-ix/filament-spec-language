@@ -33,7 +33,7 @@ pub enum TaskInputRefusal {
     ModelIdentity,
     /// The caller's original cumulative native allowance was exhausted.
     #[error("the task input exhausted its original native allowance: {0:?}")]
-    Native(fsl_package_base::NativeRowError),
+    Native(fsl_package_base::NativeJoinFailure),
     /// The caller's cancellation stopped input preparation.
     #[error("task input preparation was cancelled: {0:?}")]
     Cancelled(filament_exact::CancelCause),
@@ -59,7 +59,12 @@ fn charge(
             },
         )
         .map_err(|denied| {
-            TaskInputRefusal::Native(fsl_package_base::NativeRowError::exhausted(denied, budget))
+            TaskInputRefusal::Native(
+                fsl_package_base::NativeJoinFailure::Rows(
+                    fsl_package_base::NativeRowError::exhausted(denied, budget),
+                )
+                .with_budget(budget),
+            )
         })
 }
 

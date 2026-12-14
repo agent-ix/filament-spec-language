@@ -697,7 +697,7 @@ fn package_input_refusal(
     let message = refusal.to_string();
     match refusal {
         PendingPackageForm::Task(fsl_package::TaskInputRefusal::Native(failure)) => {
-            native_join_cause(fsl_package_base::NativeJoinFailure::Rows(failure))
+            native_join_cause(failure)
         }
         PendingPackageForm::Task(fsl_package::TaskInputRefusal::Cancelled(cause)) => {
             RunCause::AnalyzePackage {
