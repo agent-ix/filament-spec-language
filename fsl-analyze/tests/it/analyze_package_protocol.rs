@@ -4226,7 +4226,7 @@ fn prove_reads_native_diagnostics_in_the_canonical_record_on_both_routes() {
             Some(DiagnosticStop::Budget(BudgetStop::Limit(limit)))
                 if limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes
                     && limit.configured_bound() == 0
-        ));
+        ), "{route}: unexpected zero-grant diagnostic stop: {cause:#?}");
 
         let bytes = result
             .outcome
