@@ -260,14 +260,14 @@ fn prepare_bounds(
         (
             PrepareLimits {
                 compile_work_units: 0,
-                code_bytes: u64::MAX,
+                ..PrepareLimits::default()
             },
             fsl_foundation::Setting::PrepareCompileWorkUnits,
         ),
         (
             PrepareLimits {
-                compile_work_units: u64::MAX,
                 code_bytes: 0,
+                ..PrepareLimits::default()
             },
             fsl_foundation::Setting::PrepareCodeBytes,
         ),
@@ -339,7 +339,7 @@ invariant Code using v on M::Widget at current { self.code = 7 }
     )
     .expect("model fixture checks");
     let package = compiled.checked.package();
-    for clause in ["Always", "Code"] {
+    for (clause, reads_object) in [("Always", false), ("Code", true)] {
         let cancel = Cancel::new();
         let result = execute(
             package,
@@ -361,7 +361,7 @@ invariant Code using v on M::Widget at current { self.code = 7 }
         );
         match result {
             Err(CallFailure::Unsupported(entry))
-                if clause == "Code" && choice == ExecutionBackendChoice::Jit =>
+                if reads_object && choice == ExecutionBackendChoice::Jit =>
             {
                 assert_eq!(entry.backend, choice);
                 let UnsupportedCause::Untranslatable {
