@@ -4079,6 +4079,112 @@ fn snapshot_field_path(population: usize, object: usize, field: &str) -> String 
     )
 }
 
+/// A subsetting field of an admitted object that names an object its
+/// subsetted field does not.
+struct SubsetViolation {
+    subsetting: String,
+    subsetted: String,
+}
+
+/// The visible slot name of the declared field `key` owned by `owner`.
+fn declared_field_name<'a>(key: &'a DeclarationKey, owner: &DeclarationKey) -> Option<&'a str> {
+    key.node
+        .strip_prefix(owner.node.as_str())
+        .and_then(|rest| rest.strip_prefix('/'))
+}
+
+/// FR-106-AC-91: the first `subsets` the model declares for `object_key`
+/// that the object's admitted `attributes` break, in declaration order.
+#[implements("FR-106-AC-91")]
+fn first_subset_violation(
+    view: &ModelView,
+    object_key: &DeclarationKey,
+    declared: filament_semantic_value::declaration::AttributeSet<'_>,
+    attributes: &[(&str, FieldValue)],
+    ancestor_steps: u64,
+) -> Result<Option<SubsetViolation>, AdmissionFailure> {
+    let records = &view.view.domain_package().records;
+    for record in records {
+        let crate::model::domain_package::DomainPackageRecord::FieldMember(field) = record else {
+            continue;
+        };
+        if field.subsets.is_empty() {
+            continue;
+        }
+        match view.view.model_index().conforms(
+            object_key,
+            &field.owner,
+            ancestor_steps,
+            fsl_foundation::Setting::ModelAncestorSteps,
+        ) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(refusal) => {
+                return Err(match refusal.cause.denial() {
+                    Some(denial) => {
+                        super::caller_budget_refusal(&denial, refusal.cause.catalog_code().cause())
+                    }
+                    None => fault("conformance-walk-refused"),
+                });
+            }
+        }
+        let Some(subsetting) = slot_name(view, declared, &field.key, &field.owner) else {
+            continue;
+        };
+        let held = |name: &str| attributes.iter().find(|(held, _)| *held == name);
+        let mut values = Vec::new();
+        if let Some((_, FieldValue::Present(value))) = held(&subsetting) {
+            values = super::population_document::map_references(value, |reference| {
+                Ok(reference.object().as_str().to_owned())
+            })?;
+        }
+        for target in &field.subsets {
+            let Some(target_owner) = records.iter().find_map(|record| match record {
+                crate::model::domain_package::DomainPackageRecord::FieldMember(other)
+                    if other.key == *target =>
+                {
+                    Some(&other.owner)
+                }
+                _ => None,
+            }) else {
+                continue;
+            };
+            let Some(subsetted) = slot_name(view, declared, target, target_owner) else {
+                continue;
+            };
+            let mut allowed = Vec::new();
+            if let Some((_, FieldValue::Present(value))) = held(&subsetted) {
+                allowed = super::population_document::map_references(value, |reference| {
+                    Ok(reference.object().as_str().to_owned())
+                })?;
+            }
+            if values.iter().any(|value| !allowed.contains(value)) {
+                return Ok(Some(SubsetViolation {
+                    subsetting,
+                    subsetted,
+                }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The name of the slot that stands for the declared field `key` of `owner`
+/// among an object's `declared` attributes.
+fn slot_name(
+    view: &ModelView,
+    declared: filament_semantic_value::declaration::AttributeSet<'_>,
+    key: &DeclarationKey,
+    owner: &DeclarationKey,
+) -> Option<String> {
+    let owner_id = view.view.type_identities().get(owner)?;
+    let original = FieldRef::new(owner_id.clone(), declared_field_name(key, owner)?);
+    declared
+        .iter()
+        .find(|attribute| attribute.stands_for(&original))
+        .map(|attribute| attribute.field().name().to_owned())
+}
+
 #[implements("FR-125-AC-13")]
 fn object_field_values_match(
     types: &TypeEnvironment,
@@ -4249,6 +4355,7 @@ fn population_qualified_identity_refusal(
 
 #[implements("FR-663-AC-5")]
 #[implements("FR-106-AC-3")]
+#[implements("FR-106-AC-91")]
 pub(super) fn admit_population_values<'t>(
     views: &[ModelView],
     types: &'t TypeEnvironment,
@@ -4588,6 +4695,35 @@ pub(super) fn admit_population_values<'t>(
                         .map(|breach| (attribute.identity(), breach)),
                 );
                 attributes.push((name, field_value));
+            }
+
+            if let Some(violation) = first_subset_violation(
+                population_view,
+                &object_key,
+                declared,
+                &attributes,
+                ancestor_steps,
+            )? {
+                return Err(refuse(
+                    admission_record(Code::InvalidRuntimeInput, "subsetting-violation")
+                        .with("object", object.key.clone())
+                        .with("population", entry.population.clone())
+                        .with("field", violation.subsetting.clone())
+                        .with("subsetted", violation.subsetted)
+                        .with(
+                            "path",
+                            snapshot_field_path(
+                                population_index,
+                                object_index,
+                                &violation.subsetting,
+                            ),
+                        )
+                        .at(snapshot_field_steps(
+                            population_index,
+                            object_index,
+                            &violation.subsetting,
+                        )),
+                ));
             }
 
             if let Some((owner_population_index, owner_object_index)) = duplicate_owner {

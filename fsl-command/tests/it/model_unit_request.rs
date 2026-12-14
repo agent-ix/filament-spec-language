@@ -691,7 +691,7 @@ fn program(identity: &str) -> String {
     )
 }
 
-fn source(file: &str) -> Value {
+pub(crate) fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:{file}"),
         "document": "ModelUnit", "formal_revision": 1})
 }
