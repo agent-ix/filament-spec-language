@@ -2,6 +2,7 @@
 //! The authored grouped witness reaches the real byte reader unchanged.
 
 use super::*;
+use fsl_semantics::check::StateModelAssembly;
 
 const FIXTURE: &str = "fixtures/positive-guard-families.json";
 
