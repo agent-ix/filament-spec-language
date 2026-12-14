@@ -2,6 +2,7 @@
 #[cfg(test)]
 mod tests {
     use super::{receiver_slots, ClauseBinder};
+    use fsl_semantics::check::StateModelAssembly;
     use ix_trace_rs::trace;
 
     #[test]

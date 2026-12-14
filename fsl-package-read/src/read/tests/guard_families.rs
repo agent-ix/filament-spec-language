@@ -372,12 +372,16 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
     let Read::Verified { admitted, .. } = outcome else {
         panic!("legacy fixture admits: {outcome:?}")
     };
-    let root = &admitted.resolved_graph().nodes[52];
-    assert_eq!(root.semantic_form.as_ref(), "timed_model");
+    let missing = crate::BareSelectionFailure::Identity(crate::IdentityWitnessRefusal::Missing);
+    assert_eq!(
+        crate::BarePackage::new(&admitted).state_clause_declarations(),
+        Err(missing.clone()),
+        "the legacy bare package intentionally supplies no identity witness"
+    );
     assert_eq!(
         dense_failure(&admitted, &state, None),
-        crate::BareTimedModelFailure::Unread(root.node_id.clone()),
-        "the incoming core route refuses this root's absent dense state model"
+        crate::BareTimedModelFailure::Selection(Box::new(missing)),
+        "without families, incoming core preserves the unchanged state-clause witness refusal"
     );
 }
 
