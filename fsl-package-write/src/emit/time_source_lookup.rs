@@ -2,6 +2,7 @@
 //! Time-source preparation using the producer's shared structural keys.
 
 use super::*;
+use ix_trace_rs::implements;
 
 pub(super) type TimedClockPlaces = HashMap<
     NodeKey,
@@ -144,7 +145,7 @@ mod tests {
                 lookup.clock_place_nodes.get(&requested),
                 old_places.get(&original)
             );
-            assert!(lookup.clock_place_nodes.get(&absent).is_none());
+            assert!(!lookup.clock_place_nodes.contains_key(&absent));
             let result =
                 projected_clock_places([&requested, &requested], &lookup.clock_place_nodes);
             if last_is_place {
