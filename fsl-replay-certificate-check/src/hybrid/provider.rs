@@ -443,7 +443,7 @@ pub fn check_exact_hybrid_plan_certificate(
     certificate: &HybridPlanCertificate,
 ) -> Result<(), crate::HybridCertificateRefusal> {
     use crate::hybrid_replay::{
-        box_advance, box_tube, HybridReplayMeter, ModelReader as HybridModelReader, Tri,
+        box_advance, box_tube, HybridReplayMeter, ModelReader as HybridModelReader, ReadStop, Tri,
     };
 
     if schedule.dwells.len() != schedule.target_modes.len()
@@ -492,29 +492,20 @@ pub fn check_exact_hybrid_plan_certificate(
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
         let tube = box_tube(&state, dwell, &rates);
-        if !reader
-            .flow_defined(mode, &tube)
-            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
-            || reader
-                .invariant(mode, &tube)
-                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
-                != (Tri::True, true)
-            || !reader
-                .picard_holds(mode, &state, &tube, dwell)
-                .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
-        {
-            return Err(certificate_refusal(&format!(
-                "/certificate/transitions/{step}"
-            )));
-        }
-        // Picard inclusion encloses the flow but does not make its derivative
-        // constant. Exact advancement needs the same singleton rates everywhere
-        // in the validated tube, rather than their values at the starting point.
-        if reader
-            .rates(mode, &tube)
-            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?
-            != rates
-        {
+        let valid_tube = (|| -> Result<bool, ReadStop> {
+            if !reader.flow_defined(mode, &tube)?
+                || reader.invariant(mode, &tube)? != (Tri::True, true)
+                || !reader.picard_holds(mode, &state, &tube, dwell)?
+            {
+                return Ok(false);
+            }
+            // Picard inclusion encloses the flow but does not make its derivative
+            // constant. Exact advancement needs the same singleton rates over
+            // the whole tube, rather than their values at the starting point.
+            Ok(reader.rates(mode, &tube)? == rates)
+        })()
+        .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+        if !valid_tube {
             return Err(certificate_refusal(&format!(
                 "/certificate/transitions/{step}"
             )));
