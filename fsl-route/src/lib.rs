@@ -370,7 +370,7 @@ pub struct ManifestMembers<'a> {
 /// For a probabilistic backend an absent or empty set, or a label that is
 /// not byte-equal to `statistical` or `exact`, refuses
 /// `unknown-evidence-kind` (FR-075-AC-11); a repeated label is one member.
-#[implements("FR-075-AC-24")]
+#[implements("FR-075-AC-24", "FR-288-AC-7")]
 pub fn descriptor_from_manifest<'a>(
     backend: Candidate,
     origin: ProviderOrigin,
@@ -513,7 +513,7 @@ pub enum DynamicsMember<'a> {
 ///
 /// A [`RegistrationRefusal`] for every defect [`descriptor_from_manifest`]
 /// refuses, and `InvalidMaxCases` for an absent, non-count or zero default.
-#[implements("FR-075-AC-24")]
+#[implements("FR-075-AC-24", "FR-288-AC-7")]
 pub fn descriptor_from_manifest_with_max_cases<'a>(
     backend: Candidate,
     origin: ProviderOrigin,
@@ -545,7 +545,7 @@ pub fn descriptor_from_manifest_with_max_cases<'a>(
 /// Convert a provider manifest including its optional temporal dynamics.
 /// Checks the existing descriptor fields first, then dynamics, preserving
 /// FR-075's refusal precedence and an absent member exactly.
-#[implements("FR-075-AC-24")]
+#[implements("FR-075-AC-24", "FR-288-AC-7")]
 pub fn descriptor_from_manifest_with_dynamics<'a>(
     backend: Candidate,
     origin: ProviderOrigin,
@@ -666,6 +666,7 @@ impl BackendDescriptor {
     /// `probabilistic-satisfaction` pair is advertised, else
     /// `unknown-evidence-kind` (FR-075-AC-11); it is ignored for any other
     /// backend (FR-075-AC-12). Judged after `domains`.
+    #[implements("FR-288-AC-7")]
     pub fn new(
         backend: Candidate,
         origin: ProviderOrigin,
@@ -1042,6 +1043,7 @@ impl BackendDescriptor {
 
     /// Who wrote this provider: an FSL first-party provider, or a plugin
     /// (FR-288). The host states it at registration.
+    #[implements("FR-288-AC-7")]
     pub fn party(&self) -> ProviderParty {
         self.party
     }

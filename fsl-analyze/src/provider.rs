@@ -2731,7 +2731,7 @@ type Group<'g, 'w> = (
 /// route to, after routing and negotiation (FR-635), and return each item's
 /// answer. Nothing is sent once `cancel` has fired: `run` settles every
 /// item of a cancelled handle `incomplete`.
-#[implements("FR-1065-AC-9")]
+#[implements("FR-1065-AC-9", "FR-968-AC-5")]
 pub(crate) fn settle_items(
     engines: &Engines,
     items: &[AnalyzeItem<'_>],
@@ -2876,13 +2876,7 @@ pub(crate) fn settle_items(
                     {
                         defect(ToolFailure::UnroutedItem)
                     }
-                    Some(answer)
-                        if answer.kind != kind
-                            || !request
-                                .descriptor
-                                .advertises()
-                                .any(|(advertised, _)| advertised == answer.kind) =>
-                    {
+                    Some(answer) if answer.kind != kind => {
                         defect(ToolFailure::UnadvertisedKind)
                     }
                     Some(answer) => Ok(answer),
@@ -3239,6 +3233,7 @@ fn settle_plugin_input(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-968-AC-6")]
 fn finish_supported(
     verdict: ProviderVerdict,
     cancel: &Cancel,
@@ -3305,6 +3300,7 @@ fn finish_supported(
 
 /// The provider's verdict as the arm's report: a counterexample is replayed
 /// before it is anything but a candidate.
+#[implements("FR-968-AC-6")]
 fn report(
     target: &ValueTarget<'_>,
     verdict: ProviderVerdict,
@@ -3379,6 +3375,7 @@ fn process_failure(cause: ToolFailure) -> EngineReport {
 /// The certification of a provider's proof no core checker re-checked (FSpec
 /// FR-331, FR-354; FR-1052): a first-party provider is `uncertified` and a
 /// third-party plugin `trusted`, whatever its transport.
+#[implements("FR-1052-AC-18")]
 fn certification(party: ProviderParty) -> Certification {
     match party {
         ProviderParty::FirstParty => Certification::Uncertified,
@@ -3405,7 +3402,7 @@ fn replay_parity_record(index: RequestIndex, backend: BackendId) -> TerminalReco
 
 /// Settle the arm's report as the item's FR-331 terminal record, with the
 /// counterexample a `refuted` item keeps.
-#[implements("FR-1065-AC-6", "FR-1065-AC-8")]
+#[implements("FR-1065-AC-6", "FR-1065-AC-8", "FR-968-AC-6")]
 pub(crate) fn settle_record(
     report: ProviderReport,
     index: RequestIndex,
