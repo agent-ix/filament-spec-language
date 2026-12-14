@@ -285,3 +285,40 @@ fn prove_refusal_names_prove() {
         assert!(!message.contains("analyze"), "{message}");
     }
 }
+
+/// A function body that names a population refuses `missing_declaration`
+/// whether or not an invariant calls the function.
+#[test]
+#[trace("FR-391-AC-8")]
+fn called_function_body_population_refuses_missing_name() {
+    let header = "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model P = \"example/plan-battery\";\n\
+         function f using v(): Boolean pure { forall(b in P::batteries: true) }\n";
+    let called = format!("{header}invariant A using v on P::Battery at current {{ f() }}\n");
+    for text in [header.to_owned(), called] {
+        let diagnostic = first_diagnostic(&text);
+        assert_eq!(diagnostic["code"], "missing_declaration", "{diagnostic}");
+        assert_eq!(diagnostic["cause"], "missing-name", "{diagnostic}");
+    }
+}
+
+/// The forms FR-391 does allow still check beside a population-free call: a
+/// function reading a population through a `Population<T>[N]` parameter, and
+/// an invariant that names the population in its own body while calling a
+/// function.
+#[test]
+#[trace("FR-391-AC-8")]
+fn population_reads_in_a_parameter_and_in_an_invariant_body_still_check() {
+    let diagnostic = first_diagnostic(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model P = \"example/plan-battery\";\n\
+         function g using v(p: Population<P::Battery>[4]): Boolean pure { \
+         forall(b in allInstances<P::Battery>(p): true) }\n\
+         function f using v(): Boolean pure { true }\n\
+         invariant A using v on P::Battery at current { \
+         f() and forall(b in P::batteries: true) }\n",
+    );
+    assert_eq!(diagnostic, Value::Null, "{diagnostic}");
+}

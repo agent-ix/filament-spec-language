@@ -67,6 +67,7 @@ impl Functions {
 /// The refusals of union sealing; else the refusals up to the first function
 /// that reaches a limit, is cancelled or faults; else every refused function,
 /// followed by what the refinements refuse without their protocol clauses.
+#[implements("FR-391-AC-8")]
 pub(in crate::check) fn check(
     inputs: FunctionInputs,
     remaining: &Remaining,
@@ -174,17 +175,17 @@ pub(in crate::check) fn check(
                 .get(&index)
                 .copied()
                 .unwrap_or(run.mode),
-            model_scope: model_function_bodies
-                .get(index)
-                .copied()
-                .unwrap_or(false)
-                .then(|| {
-                    check::NamedScope::of(
-                        models,
-                        scope,
-                        unit.function_sources.get(&index).and_then(Option::as_ref),
-                    )
-                }),
+            // FR-391-AC-8: only a model clause's own body is a population
+            // position; a declared function reached from one names a
+            // population through a `Population<T>[N]` parameter, so no
+            // named scope is ambient in it.
+            model_scope: environment.model_clauses.contains_key(&index).then(|| {
+                check::NamedScope::of(
+                    models,
+                    scope,
+                    unit.function_sources.get(&index).and_then(Option::as_ref),
+                )
+            }),
             // A model operation in the body selects the model family's
             // typing for that body, whether the function's declared
             // profile is value-complete or model-complete.
