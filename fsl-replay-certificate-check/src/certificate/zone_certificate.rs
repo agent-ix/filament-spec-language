@@ -415,8 +415,14 @@ mod obligation_identity {
 /// use fsl_route::deadlock::ItemObligation;
 /// use fsl_replay_certificate_check::certificate::zone_certificate::{read_stored_certificate, StoredZoneCertificate};
 /// use ix_trace_rs::trace;
-/// #[derive(Clone, Eq, PartialEq)]
 /// struct Scope { callback: fn() }
+/// impl Clone for Scope {
+///     fn clone(&self) -> Self { (self.callback)(); Self { callback: self.callback } }
+/// }
+/// impl PartialEq for Scope {
+///     fn eq(&self, _: &Self) -> bool { (self.callback)(); true }
+/// }
+/// impl Eq for Scope {}
 /// #[trace("FR-1051-AC-42")]
 /// fn read(stored: &StoredZoneCertificate<ItemObligation<Scope>>) {
 ///     let _ = read_stored_certificate(stored);
@@ -429,8 +435,14 @@ mod obligation_identity {
 /// use fsl_replay_certificate_check::certificate::zone_certificate::{check_zone_certificate, ZoneCertificate, ZoneCertificateRequest};
 /// use fsl_replay_base::limits::certificate_check_limits::CertificateCheckLimits;
 /// use ix_trace_rs::trace;
-/// #[derive(Clone, Eq, PartialEq)]
 /// struct Scope { callback: fn() }
+/// impl Clone for Scope {
+///     fn clone(&self) -> Self { (self.callback)(); Self { callback: self.callback } }
+/// }
+/// impl PartialEq for Scope {
+///     fn eq(&self, _: &Self) -> bool { (self.callback)(); true }
+/// }
+/// impl Eq for Scope {}
 /// #[trace("FR-1051-AC-42")]
 /// fn check(request: ZoneCertificateRequest<'_>, item: &ItemObligation<Scope>, certificate: &ZoneCertificate<ItemObligation<Scope>>, cancel: &Cancel) {
 ///     let _ = check_zone_certificate(request, item, certificate, CertificateCheckLimits::default(), cancel);

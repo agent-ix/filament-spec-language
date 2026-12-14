@@ -460,8 +460,14 @@ fn settle_certificate<'a>(
 /// use fsl_route::deadlock::ItemObligation;
 /// use fsl_replay_settle::settle::zone_check::ZoneSettlementRequest;
 /// use ix_trace_rs::trace;
-/// #[derive(Clone, Eq, PartialEq)]
 /// struct Scope { callback: fn() }
+/// impl Clone for Scope {
+///     fn clone(&self) -> Self { (self.callback)(); Self { callback: self.callback } }
+/// }
+/// impl PartialEq for Scope {
+///     fn eq(&self, _: &Self) -> bool { (self.callback)(); true }
+/// }
+/// impl Eq for Scope {}
 /// #[trace("FR-1051-AC-42")]
 /// fn custom_scope(request: &mut ZoneSettlementRequest<'_>, scope: ItemObligation<Scope>) {
 ///     request.obligation = scope;
@@ -472,8 +478,14 @@ fn settle_certificate<'a>(
 /// use fsl_route::deadlock::ItemObligation;
 /// use fsl_replay_settle::settle::zone_check::TimedRefinementSettlementRequest;
 /// use ix_trace_rs::trace;
-/// #[derive(Clone, Eq, PartialEq)]
 /// struct Scope { callback: fn() }
+/// impl Clone for Scope {
+///     fn clone(&self) -> Self { (self.callback)(); Self { callback: self.callback } }
+/// }
+/// impl PartialEq for Scope {
+///     fn eq(&self, _: &Self) -> bool { (self.callback)(); true }
+/// }
+/// impl Eq for Scope {}
 /// #[trace("FR-1051-AC-42")]
 /// fn custom_scope(request: &mut TimedRefinementSettlementRequest<'_, '_, '_>, scope: ItemObligation<Scope>) {
 ///     request.obligation = scope;
