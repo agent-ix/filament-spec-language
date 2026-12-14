@@ -503,6 +503,7 @@ a blanket rule.
 
 | FR-314-AC-22 | The checker input contains the certificate and data needed to rebuild the expected query, and contains no solver search state or result other than the certificate. | Inspection (TC-893) |
 | FR-314-AC-23 | Over FR-315-AC-1's `Counter` fixture (universe `{c}`, `value: Int[0, 3]`, initial value `0`, and `inc` with precondition `self.value < 3` and postcondition `self.value = pre(self.value) + 1`) under event-position false-extension, the TP-2 `on origin` claim `always[0,3] holds(c.value <= 3)` with an accepted `BoundedComplete{depth: 3}` certificate settles `proved`, `Certified`; its FR-621 outcome document has `certificate.checker` exactly `smt-proof` and `certificate.accepted` `true`. | Test |
+| FR-314-AC-24 | The checker accepts an `la_generic` command only when every coefficient in its `:args` is nonzero; a zero coefficient makes the command invalid. A proof of the four commands `(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))`, `(step t2 (cl (<= (abs 1) 1)) :rule la_generic :args (0))`, `(step t3 (cl (not (>= (abs 1) 2)) (not (<= (abs 1) 1))) :rule la_generic :args (1 1))` and `(step t4 (cl) :rule resolution :premises (t1 t3 t2))`, with no `assume`, is rejected `ProofStepInvalid` at command 0, and the item settles `inconclusive`, `CertificateRejected`. An `la_generic` command with positive coefficients that satisfies the rule is still accepted. | Test (TC-893) |
 ## Dependencies
 
 - ADR-018 V-2, V-3, PC-1, PC-6, LA-2, LA-3, DS-2.

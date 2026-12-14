@@ -3441,6 +3441,26 @@ mod tests {
         assert_eq!(verdict(tautology), Err("invalid 3".to_owned()));
     }
 
+    /// `la_generic` needs nonzero coefficients: a zero one drops its literal
+    /// from the sum yet keeps it strict, which would refute any query with
+    /// no assumption.
+    #[trace("TC-893", "FR-314-AC-24")]
+    #[test]
+    fn la_generic_refuses_a_zero_coefficient() {
+        let proof = "(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))\
+             (step t2 (cl (<= (abs 1) 1)) :rule la_generic :args (0))\
+             (step t3 (cl (not (>= (abs 1) 2)) (not (<= (abs 1) 1))) \
+             :rule la_generic :args (1 1))\
+             (step t4 (cl) :rule resolution :premises (t1 t3 t2))";
+        assert_eq!(verdict(proof), Err("invalid 0".to_owned()));
+        let valid = "(assume a0 (> x 0))(assume a1 (< x 1))\
+             (step t0 (cl (not (> x 0)) (not (< x 1))) :rule la_generic :args (1 1))\
+             (step t1 (cl) :rule resolution :premises (t0 a0 a1))";
+        assert_eq!(verdict(valid), Ok(ProofOutcome::Refutes));
+        let zero = valid.replace(":args (1 1)", ":args (1 0)");
+        assert_eq!(verdict(&zero), Err("invalid 2".to_owned()));
+    }
+
     /// `resolution` checks its conclusion exactly: named pivots are
     /// matched as given, unnamed ones are searched for, and a clause other
     /// than the one the chain derives is invalid.
