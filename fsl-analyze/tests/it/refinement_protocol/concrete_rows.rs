@@ -125,8 +125,8 @@ fn protocol_memory_class_row_resolves_without_node() {
     let source = protocol_refinement()
         .replace("run sequence Main { }", "run sequence Main {
             parallel Pair memory tso {
-                branch left attempt Start by w on Impl::Counter::tick ordering relaxed contracts [TickReady, TickOne] as (started: Boolean) { true };
-                branch right attempt Peek by w on Impl::Counter::tick ordering relaxed contracts [TickReady, TickOne] as (seen: Boolean) { true };
+                branch left attempt Start by w on Impl::Counter::tick ordering relaxed contracts [TickOne] as (started: Boolean) { true };
+                branch right attempt Peek by w on Impl::Counter::tick ordering relaxed contracts [TickOne] as (seen: Boolean) { true };
             } join all [left, right];
         }")
         .replace("step Impl::Counter::peek -> stutter;", "step Impl::Counter::peek -> stutter;
