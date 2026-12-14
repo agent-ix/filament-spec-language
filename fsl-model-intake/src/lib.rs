@@ -622,6 +622,7 @@ fn fcd_member_path(pointer: &str) -> fsl_semantics::model::normalize::MemberPath
     fsl_semantics::model::normalize::MemberPath::from_document_location(&path)
 }
 
+#[implements("FR-056-AC-33", "FR-105-AC-21")]
 fn located_span(
     diagnostic: &agent_ix_semantic_ir::diag::Located,
 ) -> (Option<String>, Option<fsl_foundation::source::LocatedSpan>) {
@@ -632,28 +633,8 @@ fn located_span(
         .get("sourceIdentity")
         .and_then(agent_ix_semantic_ir::json::Json::as_str)
         .map(str::to_owned);
-    let span = match (
-        source
-            .get("startLine")
-            .and_then(agent_ix_semantic_ir::json::Json::as_i64),
-        source
-            .get("startColumn")
-            .and_then(agent_ix_semantic_ir::json::Json::as_i64),
-    ) {
-        (Some(line), Some(column)) if line >= 0 && column >= 0 => {
-            let position = fsl_foundation::source::Position {
-                byte: 0,
-                line: line as usize,
-                column: column as usize,
-            };
-            Some(fsl_foundation::source::LocatedSpan {
-                start: position,
-                end: position,
-            })
-        }
-        _ => None,
-    };
-    (artifact, span)
+    // A source locus supplies line/column metadata, not original-artifact bytes.
+    (artifact, None)
 }
 
 #[implements(
