@@ -668,14 +668,20 @@ fn a_closed_undefined_replay_below_the_identity_bound_refuses_with_the_typed_lim
                 else {
                     panic!("bound {bound}: expected the typed identity limit, got {refusal:?}");
                 };
-                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(
+                    exceeded.setting(),
+                    fsl_foundation::Setting::IdentityInputBytes
+                );
                 assert_eq!(exceeded.configured_bound(), bound);
                 assert!(exceeded.actual() > u128::from(bound));
                 refused += 1;
             }
             Ok(settlement) => {
                 assert!(
-                    matches!(settlement, ModelTraceSettlement::Reproduced { .. }),
+                    matches!(
+                        settlement.observation(),
+                        ModelTraceObservation::Reproduced { .. }
+                    ),
                     "{settlement:?}"
                 );
                 break;

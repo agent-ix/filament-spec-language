@@ -16,9 +16,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::{
     analyze_items, AlterEvidence, AnalyzeLimits, DeadlineSupply, Engines, PackageStateGraphSubject,
 };
-use fsl_analyze::model_check::{
-    check_and_settle_state_graph, check_state_graph, StateGraphItem, StateGraphRequest,
-};
+use fsl_analyze::model_check::{check_state_graph, StateGraphItem, StateGraphRequest};
 use fsl_engine_kernel::instance_records::combine_instance_records;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSimState;
@@ -714,34 +712,50 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
         seed: None,
         retained: None,
     };
-    let baseline = run(request(), &mut graph_output_owner);
-    assert_eq!(baseline.items[0].len(), 2, "two actual native instances");
-    let calls = std::cell::Cell::new(0);
-    let error = check_and_settle_state_graph(
-        request(),
+    let original = run(request(), &mut graph_output_owner);
+    assert_eq!(original.items[0].len(), 2, "two actual native instances");
+    let native = request();
+    let checked = fsl_replay::checked_subject(
+        &native.subject.simulation,
+        native.subject.proof_bounds.clone(),
+    )
+    .expect("the original checked source");
+    let error = fsl_analyze::model_check::settle_state_graph_run(
+        original,
+        fsl_analyze::model_check::GraphRunSettlementRequest {
+            method: method(no_samples()),
+            subject: checked,
+            claims: vec![world.claim("ReachesTwo")],
+            clocks: native.temporal_clock_selections,
+            replay: vec![vec![
+                Err(crate::model_settle_support::allocation_refusal(7333)),
+                Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "later-instance-must-not-settle",
+                    ),
+                )),
+            ]],
+        },
         &mut graph_output_owner,
         &Cancel::new(),
-        |instance, _replay_owner| {
-            assert!(instance.over.is_some(), "a real population instance");
-            calls.set(calls.get() + 1);
-            Err(crate::model_settle_support::allocation_refusal(7333))
-        },
+        None,
     )
     .unwrap_err();
-    assert_eq!(
-        calls.get(),
-        1,
-        "no settlement or replay of the second instance after allocation failure"
-    );
-    let fsl_analyze::model_check::StateGraphPipelineRefusal::Engine(
-        fsl_analyze::model_check::ModelCheckRefusal::Admission(failure),
-    ) = error
+    let fsl_analyze::model_check::StateGraphPipelineRefusal::ReplayAllocation { original, record } =
+        error
     else {
         panic!("preserved resource admission")
     };
-    let fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) = *failure else {
-        panic!("allocation incomplete")
-    };
+    assert_eq!(
+        original
+            .over
+            .as_ref()
+            .expect("first native instance")
+            .object()
+            .as_str(),
+        "a"
+    );
     assert_eq!(
         record.catalog,
         fsl_foundation::diagnostic::ALLOCATION_FAILED
@@ -1107,54 +1121,9 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         no_samples(),
     );
     por_request.reductions.partial_order = true;
-    let mut replayed_paths = Vec::new();
-    let por_result = check_and_settle_state_graph(
-        por_request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |instance, replay_owner| {
-            let StateGraphOutcome::HoldsReduced {
-                witnesses: Some(paths),
-                ..
-            } = &instance.outcome
-            else {
-                panic!("the engine emits a reduced POR witness")
-            };
-            for witness in paths {
-                let replay = por.replay_witness(
-                    por.claim("ReachesTwo"),
-                    Some(binding.clone()),
-                    witness.path.clone(),
-                    witness.source.clone(),
-                    &["a", "b", "c"],
-                    replay_owner,
-                );
-                assert!(matches!(
-                    &(replay.settlement),
-                    GraphReplaySettlement::Reproduced
-                ));
-                assert_eq!(
-                    replay.evaluated_predicates,
-                    [(
-                        filament_checked::model::state_graph::PredicateRole::Target,
-                        true
-                    )]
-                );
-                replayed_paths.push(witness.path.clone());
-            }
-            Ok(GraphReplayResult {
-                settlement: GraphReplaySettlement::Reproduced,
-                evaluated_predicates: vec![(
-                    filament_checked::model::state_graph::PredicateRole::Target,
-                    true,
-                )],
-                closure_nodes: None,
-                first_target: None,
-                unique_path: false,
-            })
-        },
-    )
-    .expect("POR engine, replay, and settlement complete");
+    let por_result = por
+        .settle_requested_graph(por_request, &mut graph_output_owner, &Cancel::new())
+        .expect("POR engine, replay, and settlement complete");
     let por_instance = &por_result.run.items[0][0];
     let StateGraphOutcome::HoldsReduced {
         reductions,
@@ -1164,10 +1133,27 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         panic!("the engine emits the expected POR result with witnesses")
     };
     assert_eq!(paths.len(), 1);
-    assert_eq!(
-        replayed_paths,
-        paths.iter().map(|w| w.path.clone()).collect::<Vec<_>>()
-    );
+    for witness in paths {
+        let replay = por.replay_witness(
+            por.claim("ReachesTwo"),
+            Some(binding.clone()),
+            witness.path.clone(),
+            witness.source.clone(),
+            &["a", "b", "c"],
+            &mut graph_output_owner,
+        );
+        assert!(matches!(
+            replay.settlement,
+            GraphReplaySettlement::Reproduced
+        ));
+        assert_eq!(
+            replay.evaluated_predicates,
+            [(
+                filament_checked::model::state_graph::PredicateRole::Target,
+                true,
+            )]
+        );
+    }
     assert_eq!(
         reductions,
         &[AppliedReduction::PartialOrder {
@@ -3123,26 +3109,48 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
                 artifact_bytes: bound,
                 ..fsl_package::V2ReadLimits::bounded(0)
             });
+        let checked =
+            fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                .expect("the original owner with its configured reader ceiling");
         transact(&mut instance, |native| {
+            let StateGraphOutcome::Witnessed { paths, .. } = &native.outcome else {
+                panic!("the native possible claim has its genuine witness");
+            };
+            let evidence = GraphEvidence::Witness {
+                paths: paths
+                    .iter()
+                    .map(|path| (WitnessPath::Path(path.path.clone()), path.source.clone()))
+                    .collect(),
+                over: native
+                    .over
+                    .as_ref()
+                    .map(|reference| ModelInstance {
+                        population: subject.simulation.universes[0].population.clone(),
+                        key: reference.object().as_str().to_owned(),
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            let replay = world.replay_data(
+                world.claim("ReachesTwo"),
+                &evidence,
+                AB,
+                fsl_replay::ReplayLimits::default(),
+                &mut graph_output_owner,
+            );
             settle_state_graph(
                 native,
-                StateGraphSettlementContext::new(
-                    &method(no_samples()),
-                    &subject,
-                    world.claim("ReachesTwo"),
-                    &crate::fill::tcb_01_event_position_selection(&world.package),
-                ),
-                &mut graph_output_owner,
-                &Cancel::new(),
-                |_, _replay_owner| {
-                    Ok(GraphReplayResult {
-                        settlement: GraphReplaySettlement::Reproduced,
-                        evaluated_predicates: Vec::new(),
-                        closure_nodes: None,
-                        first_target: None,
-                        unique_path: false,
-                    })
+                fsl_replay::GraphSettlementRequest {
+                    context: StateGraphSettlementContext::new(
+                        &method(no_samples()),
+                        &checked,
+                        world.claim("ReachesTwo"),
+                        &crate::fill::tcb_01_event_position_selection(&world.package),
+                    ),
+                    replay,
+                    cancel: &Cancel::new(),
                 },
+                &mut graph_output_owner,
             )
         })
         .expect("the fixture native construction succeeds")

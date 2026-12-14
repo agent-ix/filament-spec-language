@@ -122,11 +122,38 @@ pub fn settle_state_graph_run(
                     record
                 }
                 Err((original, refusal)) => {
+                    // Acquisition may already carry the native admission
+                    // record. Move it intact rather than rebuilding its code,
+                    // fields or pointer from a byte count.
+                    let refusal = match refusal {
+                        fsl_replay::ModelCheckSettlementError::ReplayMaterialization(refusal) => {
+                            match *refusal {
+                                fsl_replay::ReplayRefusal::Admission(
+                                    fsl_semantics::model::observation::AdmissionFailure::Incomplete(
+                                        record,
+                                    ),
+                                ) if record.catalog
+                                    == fsl_foundation::diagnostic::ALLOCATION_FAILED =>
+                                {
+                                    return Err(StateGraphPipelineRefusal::ReplayAllocation {
+                                        original,
+                                        record,
+                                    });
+                                }
+                                refusal => {
+                                    fsl_replay::ModelCheckSettlementError::ReplayMaterialization(
+                                        Box::new(refusal),
+                                    )
+                                }
+                            }
+                        }
+                        refusal => refusal,
+                    };
                     return Err(StateGraphPipelineRefusal::Settlement {
                         original,
                         refusal,
                         allocation: None,
-                    })
+                    });
                 }
             };
             if let Some(accounting) = accounting.as_deref_mut() {
