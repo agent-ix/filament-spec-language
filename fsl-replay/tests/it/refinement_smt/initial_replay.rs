@@ -88,15 +88,28 @@ fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
     with_request(&world, |request| {
         let selected = smt_request(request);
         let cancel = Cancel::new();
+        let checked = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
+            &selected, payload.initial_state, &payload, &cancel,
+        );
+        assert!(
+            matches!(
+                &checked,
+                Ok(fsl_replay::RefinementTraceSettlement::Reproduced { .. })
+            ),
+            "{checked:?}"
+        );
         let mut owner = output_owner();
         owner.admit_work(3).unwrap();
         owner.admit_output_materialization(17).unwrap();
         let original_limit = owner.output_limit();
         let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
-        assert!(matches!(
-            settled.safety().value.native_value(),
-            TerminalValue::Refuted
-        ));
+        assert!(
+            matches!(
+                settled.safety().value.native_value(),
+                TerminalValue::Refuted
+            ),
+            "{settled:?}"
+        );
         assert_eq!(
             settled.safety().basis,
             SettlementBasis::DecisiveCounterexample
@@ -199,10 +212,13 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
             Some(candidate(&payload)),
             output_owner(),
         );
-        assert!(matches!(
-            settled.safety().value.native_value(),
-            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
-        ));
+        assert!(
+            matches!(
+                settled.safety().value.native_value(),
+                TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+            ),
+            "{settled:?}"
+        );
         let selected = smt_request(request);
         cancel.cancel(filament_exact::CancelCause::Requested);
         let settled = settle(
@@ -211,12 +227,15 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
             Some(candidate(&payload)),
             output_owner(),
         );
-        assert!(matches!(
-            settled.safety().value.incomplete_cause(),
-            Some(IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested
-            })
-        ));
+        assert!(
+            matches!(
+                settled.safety().value.incomplete_cause(),
+                Some(IncompleteCause::Cancelled {
+                    source: filament_exact::CancelCause::Requested
+                })
+            ),
+            "{settled:?}"
+        );
     });
 }
 
@@ -235,15 +254,18 @@ fn an_initial_query_retains_its_native_scalar_ceiling() {
             Some(candidate(&payload)),
             output_owner(),
         );
-        assert!(matches!(
-            settled.safety().value.incomplete_cause(),
-            Some(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits
-                },
-                value: 0,
-                required: None,
-            })
-        ));
+        assert!(
+            matches!(
+                settled.safety().value.incomplete_cause(),
+                Some(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: filament_exact::LimitKind::WorkUnits
+                    },
+                    value: 0,
+                    required: None,
+                })
+            ),
+            "{settled:?}"
+        );
     });
 }
