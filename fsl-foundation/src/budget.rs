@@ -50,7 +50,10 @@ pub enum BudgetStop {
     Cancelled(CancelCause),
     /// The budget holds no row for the setting: `i2.work_units` and
     /// `i2.native_join_storage` belong to `NativeJoinBudget`. Production never
-    /// reaches this; every caller maps it to its internal-fault path.
+    /// reaches this: every production charge names a fixed setting the budget
+    /// holds. The plan search and plan certificate meters map it to their
+    /// `limit_reached` arm with their other stops; every other caller maps it
+    /// to its internal-fault path.
     NotHeld(crate::setting::Setting),
 }
 
