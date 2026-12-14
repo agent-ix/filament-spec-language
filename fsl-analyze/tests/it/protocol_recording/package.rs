@@ -826,7 +826,7 @@ fn admitted_package_duplicate_effect_keeps_its_distinct_raw_fact() {
 }
 
 #[test]
-#[trace("FR-990-AC-12", "FR-990-AC-15", "FR-895-AC-47")]
+#[trace("FR-990-AC-12", "FR-990-AC-14", "FR-990-AC-15", "FR-895-AC-47")]
 fn admitted_package_distinct_templates_keep_equal_public_rows_separate() {
     let first =
         crate::protocol_compensation::refund("Main::Paid", "dec", 1, "false", "never", "true");
