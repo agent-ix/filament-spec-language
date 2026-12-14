@@ -629,7 +629,12 @@ struct ApiItem {
 struct ReexportCandidate {
     item: ApiItem,
     reportable: bool,
+    sources: ReexportRoute,
 }
+
+type ReexportSource = (String, Vec<String>);
+type ReexportRoute = BTreeSet<ReexportSource>;
+type ReexportRoutes = BTreeMap<(String, String, ApiKey), BTreeSet<ReexportRoute>>;
 
 #[derive(Clone, Debug)]
 struct Reexport {
@@ -776,7 +781,9 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         }
         // An integration target is a separate crate and can import its own
         // package's library as well as normal and development dependencies.
-        aliases.insert(consumer.library_name.clone(), consumer.name.clone());
+        if consumer.lib_root.is_some() {
+            aliases.insert(consumer.library_name.clone(), consumer.name.clone());
+        }
         for source in source_files(&workspace_root, &consumer.root.join("tests"), true)? {
             let source_uses = file_uses(
                 &workspace_root,
@@ -1681,28 +1688,52 @@ fn resolve_reexports(
     items: &mut BTreeMap<ApiKey, ApiItem>,
     caller_aliases: &mut ItemIndex,
 ) {
-    // A non-cyclic path crosses each declaration at most once. Bound the
-    // expansion so recursive module re-exports cannot grow paths forever.
-    for _ in 0..=reexports.len() {
-        let before = (
-            items.len(),
-            items
-                .values()
-                .filter(|item| item.alias_of.is_some())
-                .count(),
-            caller_aliases.values().map(Vec::len).sum::<usize>(),
-        );
-        resolve_reexports_pass(packages, &reexports, items, caller_aliases);
-        let after = (
-            items.len(),
-            items
-                .values()
-                .filter(|item| item.alias_of.is_some())
-                .count(),
-            caller_aliases.values().map(Vec::len).sum::<usize>(),
-        );
-        if before == after {
-            break;
+    let mut bindings: BTreeSet<_> = items
+        .values()
+        .map(|item| (item.key.package.clone(), item.path.clone()))
+        .collect();
+    for reexport in reexports.iter().filter(|reexport| !reexport.glob) {
+        let mut path = reexport.module.clone();
+        if let Some(name) = reexport.alias.as_ref().or_else(|| reexport.source.last()) {
+            path.push(name.clone());
+            bindings.insert((reexport.package.clone(), path));
+        }
+    }
+    let mut routes = ReexportRoutes::new();
+    let mut resolved = BTreeSet::new();
+    while resolve_reexports_pass(
+        packages,
+        &reexports,
+        items,
+        caller_aliases,
+        &bindings,
+        &mut routes,
+        &mut resolved,
+    ) {}
+
+    // An unresolved glob declares no item of its own. Named declarations are
+    // inventoried only after all their possible workspace targets are known.
+    for (index, reexport) in reexports.iter().enumerate() {
+        if resolved.contains(&index) || reexport.glob {
+            continue;
+        }
+        let Some(package) = packages
+            .iter()
+            .find(|package| package.name == reexport.package)
+        else {
+            continue;
+        };
+        if reexport
+            .source
+            .first()
+            .is_some_and(|name| package.dependencies.contains_key(name))
+        {
+            continue;
+        }
+        let mut exported = reexport.module.clone();
+        if let Some(name) = reexport.alias.as_ref().or_else(|| reexport.source.last()) {
+            exported.push(name.clone());
+            insert_reexport(items, reexport, exported, None);
         }
     }
 }
@@ -1713,159 +1744,134 @@ fn resolve_reexports_pass(
     reexports: &[Reexport],
     items: &mut BTreeMap<ApiKey, ApiItem>,
     caller_aliases: &mut ItemIndex,
-) {
+    bindings: &BTreeSet<(String, Vec<String>)>,
+    routes: &mut ReexportRoutes,
+    resolved: &mut BTreeSet<usize>,
+) -> bool {
     let packages_by_name: BTreeMap<_, _> = packages
         .iter()
         .map(|package| (package.name.as_str(), package))
         .collect();
-    let mut cross_crate = Vec::new();
-    for reexport in reexports {
+    let mut changed = false;
+    for (index, reexport) in reexports.iter().enumerate() {
         let Some(package) = packages_by_name.get(reexport.package.as_str()) else {
             continue;
         };
-        if reexport
+        let dependency = reexport
             .source
             .first()
-            .is_some_and(|dependency| package.dependencies.contains_key(dependency))
-        {
-            cross_crate.push(reexport);
-            continue;
-        }
-        let target = normalize_use_path(&reexport.module, &reexport.source);
-        let candidates =
-            reexport_candidates(items, caller_aliases, &package.name, &target, reexport.glob);
-        if !candidates.is_empty() {
-            for candidate in candidates {
-                let mut exported = reexport.module.clone();
-                if reexport.glob {
-                    exported.extend(candidate.item.path[target.len()..].iter().cloned());
-                } else {
-                    exported.push(
-                        reexport
-                            .alias
-                            .clone()
-                            .or_else(|| target.last().cloned())
-                            .unwrap_or_default(),
-                    );
-                    exported.extend(candidate.item.path[target.len()..].iter().cloned());
-                }
-                if candidate.reportable {
-                    insert_reexport(items, &reexport, exported, Some(candidate.item.key));
-                } else {
-                    insert_caller_alias(
-                        caller_aliases,
-                        &reexport.package,
-                        exported,
-                        candidate.item.key,
-                    );
-                }
-            }
-            continue;
-        }
-
-        if !reexport.module.is_empty() {
-            let mut relative_target = reexport.module.clone();
-            relative_target.extend(reexport.source.iter().cloned());
-            let fallback_candidates = reexport_candidates(
+            .and_then(|name| package.dependencies.get(name));
+        let (target_package, mut target) = match dependency {
+            Some(package) => (package.as_str(), reexport.source[1..].to_vec()),
+            None => (
+                package.name.as_str(),
+                normalize_use_path(&reexport.module, &reexport.source),
+            ),
+        };
+        let mut candidates = reexport_candidates(
+            items,
+            caller_aliases,
+            routes,
+            target_package,
+            &target,
+            reexport.glob,
+        );
+        let mut relative = false;
+        if candidates.is_empty() && dependency.is_none() && !reexport.module.is_empty() {
+            target = reexport.module.clone();
+            target.extend(reexport.source.iter().cloned());
+            candidates = reexport_candidates(
                 items,
                 caller_aliases,
-                &package.name,
-                &relative_target,
+                routes,
+                target_package,
+                &target,
                 reexport.glob,
             );
-            if !fallback_candidates.is_empty() {
-                for candidate in fallback_candidates {
-                    let mut exported = reexport.module.clone();
-                    if reexport.glob {
-                        exported
-                            .extend(candidate.item.path[relative_target.len()..].iter().cloned());
-                    } else {
-                        exported.push(
-                            reexport
-                                .alias
-                                .clone()
-                                .or_else(|| relative_target.last().cloned())
-                                .unwrap_or_default(),
-                        );
-                        exported
-                            .extend(candidate.item.path[relative_target.len()..].iter().cloned());
-                    }
-                    insert_caller_alias(
-                        caller_aliases,
-                        &reexport.package,
-                        exported,
-                        candidate.item.key,
-                    );
-                }
+            relative = true;
+        }
+        if !candidates.is_empty() {
+            resolved.insert(index);
+        }
+        let source = (target_package.to_owned(), target.clone());
+        for candidate in candidates {
+            if candidate.sources.contains(&source) {
                 continue;
             }
-        }
-
-        let mut exported = reexport.module.clone();
-        if let Some(alias) = &reexport.alias {
-            exported.push(alias.clone());
-        } else if let Some(name) = target.last() {
-            exported.push(name.clone());
-        } else if reexport.glob {
-            exported.push("*".to_owned());
-        }
-        insert_reexport(items, &reexport, exported, None);
-    }
-
-    for reexport in cross_crate {
-        let Some(package) = packages_by_name.get(reexport.package.as_str()) else {
-            continue;
-        };
-        let Some(dependency) = reexport.source.first() else {
-            continue;
-        };
-        let Some(target_package) = package.dependencies.get(dependency) else {
-            continue;
-        };
-        let target = &reexport.source[1..];
-        let candidates =
-            reexport_candidates(items, caller_aliases, target_package, target, reexport.glob);
-        if candidates.is_empty() {
-            continue;
-        }
-        for candidate in candidates {
             let mut exported = reexport.module.clone();
             if reexport.glob {
+                let Some(name) = candidate.item.path.get(target.len()) else {
+                    continue;
+                };
+                let mut binding = exported.clone();
+                binding.push(name.clone());
+                if bindings.contains(&(reexport.package.clone(), binding)) {
+                    continue;
+                }
                 exported.extend(candidate.item.path[target.len()..].iter().cloned());
             } else {
-                exported.push(
-                    reexport
-                        .alias
-                        .clone()
-                        .or_else(|| target.last().cloned())
-                        .unwrap_or_default(),
-                );
+                let Some(name) = reexport.alias.as_ref().or_else(|| target.last()) else {
+                    continue;
+                };
+                exported.push(name.clone());
                 exported.extend(candidate.item.path[target.len()..].iter().cloned());
             }
-            insert_caller_alias(
-                caller_aliases,
+            let mut sources = candidate.sources;
+            sources.insert(source.clone());
+            if !insert_reexport_route(
+                routes,
                 &reexport.package,
-                exported,
-                candidate.item.key,
-            );
+                &exported,
+                &candidate.item.key,
+                sources,
+            ) {
+                continue;
+            }
+            changed = true;
+            if dependency.is_none() && !relative && candidate.reportable {
+                insert_reexport(items, reexport, exported, Some(candidate.item.key));
+            } else {
+                insert_caller_alias(
+                    caller_aliases,
+                    &reexport.package,
+                    exported,
+                    candidate.item.key,
+                );
+            }
         }
     }
+    changed
+}
+
+fn insert_reexport_route(
+    routes: &mut ReexportRoutes,
+    package: &str,
+    path: &[String],
+    target: &ApiKey,
+    sources: ReexportRoute,
+) -> bool {
+    let alternatives = routes
+        .entry((package.to_owned(), path.join("::"), target.clone()))
+        .or_default();
+    if alternatives.iter().any(|route| route.is_subset(&sources)) {
+        return false;
+    }
+    alternatives.retain(|route| !sources.is_subset(route));
+    alternatives.insert(sources)
 }
 
 #[implements("FR-060-AC-11")]
 fn reexport_candidates(
     items: &BTreeMap<ApiKey, ApiItem>,
     caller_aliases: &ItemIndex,
+    routes: &ReexportRoutes,
     package: &str,
     target: &[String],
     glob: bool,
 ) -> Vec<ReexportCandidate> {
-    let matches_path = |path: &[String]| {
-        path.starts_with(target)
-            && (!glob || path.len() > target.len())
-            && (glob || path.len() >= target.len())
-    };
-    let mut candidates = BTreeMap::<(ApiKey, Vec<String>), ReexportCandidate>::new();
+    let matches_path =
+        |path: &[String]| path.starts_with(target) && (!glob || path.len() > target.len());
+    let mut candidates = BTreeMap::<(ApiKey, Vec<String>, ReexportRoute), ReexportCandidate>::new();
     let package_start = ApiKey {
         package: package.to_owned(),
         kind: String::new(),
@@ -1878,25 +1884,19 @@ fn reexport_candidates(
     {
         if item.key.kind == "reexport" {
             if let Some(target) = item.alias_of.as_ref().and_then(|key| items.get(key)) {
-                let mut resolved = target.clone();
-                resolved.path = item.path.clone();
-                candidates.insert(
-                    (resolved.key.clone(), resolved.path.clone()),
-                    ReexportCandidate {
-                        item: resolved,
-                        reportable: false,
-                    },
-                );
+                add_reexport_candidates(&mut candidates, routes, package, &item.path, target);
             }
-            continue;
+        } else {
+            let sources = ReexportRoute::new();
+            candidates.insert(
+                (item.key.clone(), item.path.clone(), sources.clone()),
+                ReexportCandidate {
+                    item: item.clone(),
+                    reportable: true,
+                    sources,
+                },
+            );
         }
-        candidates.insert(
-            (item.key.clone(), item.path.clone()),
-            ReexportCandidate {
-                item: item.clone(),
-                reportable: true,
-            },
-        );
     }
     for ((_, alias_path), targets) in caller_aliases
         .range((package.to_owned(), String::new())..)
@@ -1907,19 +1907,36 @@ fn reexport_candidates(
             continue;
         }
         for target in targets {
-            let Some(mut item) = items.get(target).cloned() else {
-                continue;
-            };
-            item.path = path.clone();
-            candidates
-                .entry((item.key.clone(), path.clone()))
-                .or_insert(ReexportCandidate {
-                    item,
-                    reportable: false,
-                });
+            if let Some(item) = items.get(target) {
+                add_reexport_candidates(&mut candidates, routes, package, &path, item);
+            }
         }
     }
     candidates.into_values().collect()
+}
+
+fn add_reexport_candidates(
+    candidates: &mut BTreeMap<(ApiKey, Vec<String>, ReexportRoute), ReexportCandidate>,
+    routes: &ReexportRoutes,
+    package: &str,
+    path: &[String],
+    target: &ApiItem,
+) {
+    let Some(alternatives) = routes.get(&(package.to_owned(), path.join("::"), target.key.clone()))
+    else {
+        return;
+    };
+    for sources in alternatives {
+        let mut item = target.clone();
+        item.path = path.to_vec();
+        candidates
+            .entry((item.key.clone(), item.path.clone(), sources.clone()))
+            .or_insert(ReexportCandidate {
+                item,
+                reportable: false,
+                sources: sources.clone(),
+            });
+    }
 }
 
 #[implements("FR-060-AC-11")]
@@ -1944,19 +1961,12 @@ fn insert_reexport(
         kind: "reexport".to_owned(),
         path: path.join("::"),
     };
-    items
-        .entry(key.clone())
-        .and_modify(|item| {
-            if item.alias_of.is_none() {
-                item.alias_of = alias_of.clone();
-            }
-        })
-        .or_insert(ApiItem {
-            key,
-            path,
-            test_support: reexport.test_support,
-            alias_of,
-        });
+    items.entry(key.clone()).or_insert(ApiItem {
+        key,
+        path,
+        test_support: reexport.test_support,
+        alias_of,
+    });
 }
 
 fn normalize_use_path(module: &[String], source: &[String]) -> Vec<String> {
@@ -3364,6 +3374,124 @@ mod tests {
                 scan.unused.contains_key(&key),
                 unused,
                 "tests preserve only test-support items: {key}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_glob_reexports_respect_local_type_shadowing() {
+        let root = workspace_use_fixture(
+            "fn consume() { let _ = provider::Record { value: 1 }; }",
+            "",
+        );
+        fs::write(root.path().join("provider/src/lib.rs"),
+            "mod defs { pub struct Record { pub value: usize } }\npub mod facade { pub struct Record { pub value: usize } pub use crate::defs::*; }\npub use facade::Record;\n"
+        ).expect("provider source");
+        let scan = scan_public_surface(root.path()).expect("source scan");
+        for (kind, suffix) in [("struct", "Record"), ("field", "Record::value")] {
+            let shadowed = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: format!("defs::{suffix}"),
+            };
+            let visible = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: format!("facade::{suffix}"),
+            };
+            assert!(
+                scan.unused.contains_key(&shadowed),
+                "shadowed item stays unused: {shadowed}"
+            );
+            assert!(
+                !scan.unused.contains_key(&visible),
+                "literal uses visible item: {visible}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_recursive_module_aliases_stop_at_the_source_cycle() {
+        let root = workspace_use_fixture(
+            "fn consume(_: provider::m::left::X, _: provider::Ordinary) {}",
+            "",
+        );
+        fs::write(root.path().join("provider/src/lib.rs"),
+            "pub mod m { pub struct X; pub use crate::m as left; pub use crate::m as right; }\nmod leaf { pub struct Ordinary; }\nmod facade { pub use crate::leaf::Ordinary; }\npub use facade::Ordinary;\npub use leaf::Ordinary as Extra1; pub use leaf::Ordinary as Extra2; pub use leaf::Ordinary as Extra3;\n"
+        ).expect("provider source");
+        let scan = scan_public_surface(root.path()).expect("bounded source scan");
+        let aliases: Vec<_> = scan
+            .aliases
+            .keys()
+            .filter(|key| key.package == "provider" && key.path.starts_with("m::"))
+            .collect();
+        assert_eq!(
+            aliases.len(),
+            4,
+            "each module alias contributes its module and X, without re-entering m"
+        );
+        for path in ["m::X", "leaf::Ordinary"] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "struct".into(),
+                path: path.into(),
+            };
+            assert!(
+                !scan.unused.contains_key(&key),
+                "recursive alias and ordinary chain both resolve: {key}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_glob_inventory_does_not_depend_on_declaration_order() {
+        let mut inventories = Vec::new();
+        for source in [
+            "pub use facade::*; mod facade { pub use crate::defs::Record; } mod defs { pub struct Record; }",
+            "mod facade { pub use crate::defs::Record; } pub use facade::*; mod defs { pub struct Record; }",
+        ] {
+            let root = workspace_use_fixture("fn consume(_: provider::Record) {}", "");
+            fs::write(root.path().join("provider/src/lib.rs"), source).expect("provider source");
+            let scan = scan_public_surface(root.path()).expect("source scan");
+            assert!(!scan.items.iter().any(|key| key.kind == "reexport" && key.path == "facade"), "an unresolved glob creates no placeholder item");
+            let record = ApiKey { package: "provider".into(), kind: "struct".into(), path: "defs::Record".into() };
+            assert!(!scan.unused.contains_key(&record), "root glob reaches its definition");
+            inventories.push((scan.items, scan.unused, scan.aliases));
+        }
+        assert_eq!(
+            inventories[0], inventories[1],
+            "declaration order does not change inventory or uses"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_binary_integration_keeps_a_dependency_named_like_its_package() {
+        let root =
+            workspace_use_fixture("", "fn consume(_: client::Support, _: client::Ungated) {}");
+        fs::write(root.path().join("consumer/Cargo.toml"),
+            "[package]\nname = \"client\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dev-dependencies]\nclient = { package = \"provider\", path = \"../provider\", features = [\"test-support\"] }\n"
+        ).expect("binary manifest");
+        fs::remove_file(root.path().join("consumer/src/lib.rs")).expect("remove fixture library");
+        fs::write(root.path().join("consumer/src/main.rs"), "fn main() {}\n")
+            .expect("binary source");
+        let scan = scan_public_surface(root.path()).expect("source scan");
+        for (path, unused) in [
+            ("definitions::Support", false),
+            ("definitions::Ungated", true),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "struct".into(),
+                path: path.into(),
+            };
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "binary dependency retains test-only policy: {key}"
             );
         }
     }
