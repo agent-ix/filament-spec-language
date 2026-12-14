@@ -25,9 +25,9 @@ use std::sync::OnceLock;
 use filament_exact::Identifier;
 use filament_semantic_value::catalog::Category;
 use fsl_replay::spine::{
-    run_clause_batch, ClauseDisposition, ClauseRunBatchOutcome, ClauseRunBatchRefusal,
-    ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage, DependencyInput,
-    OperationName, SpineLimits,
+    run_clause_batch, ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRequest,
+    ClauseRunSelection, ClauseRunSource, ClauseRunStage, DependencyInput, OperationName,
+    SpineLimits,
 };
 use fsl_replay::ClauseRunReport;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -56,7 +56,7 @@ invariant ChargePositive using v on Shop::Charge at current { self.amount >= 0 }
 invariant RefundApproved using v on Shop::Refund at current { deref(self.approvedBy).badge >= 0 }\n\
 invariant StaffBadge using v on Shop::Staff at current { self.badge <= 1000000 }\n\
 pre ChargeFits using v on Shop::Order::charge { amount <= self.total }\n\
-post ChargeAdds using v on Shop::Order::charge { self.charged >= pre(self.charged) }\n";
+post ChargeAdds using v on Shop::Order::charge { pre(self.charged) <= self.charged and self.charged - pre(self.charged) = amount }\n";
 
 /// The unit's invariants with the population and type each one's self object
 /// lives in.
@@ -532,6 +532,9 @@ pub fn case(data: &[u8]) -> Case {
 /// cannot hold one.
 enum Duplicate {
     /// After the `nth` `"fields":{`, a first spelling of `field`.
+    /// A record value an earlier mutation wrote adds its own `"fields":{`,
+    /// which shifts the count; the duplicate then lands in another object,
+    /// still a duplicate key.
     Field { nth: usize, field: String },
     /// A header member spelled twice.
     Header(&'static str),
@@ -707,8 +710,10 @@ fn mutate(document: &mut Value, mutation: Mutation, duplicates: &mut Vec<Duplica
         MutationClass::NativeValue => replace_field(document, at, native(with)),
         MutationClass::DuplicateJsonKey => duplicate_key(document, at, with, duplicates),
         MutationClass::NestedCollection => {
-            let slots = object_slots(document).len();
-            let order = usize::from(at) % slots.max(1);
+            let orders = document["populations"][0]["objects"]
+                .as_array()
+                .map_or(1, Vec::len);
+            let order = usize::from(at) % orders.max(1);
             let name = ORDER_COLLECTIONS[usize::from(with) % 2];
             if let Some(fields) = document["populations"][0]["objects"]
                 .get_mut(order)
@@ -1040,15 +1045,17 @@ pub fn run(data: &[u8]) -> Result<Vec<ClauseRunReport>, SnapshotRunError> {
 /// What the oracle accepts for one report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Verdict {
-    /// Admission refused the input with a typed record, or another typed
-    /// refusal of the input, with its exit code.
+    /// Admission refused the input with a typed record, or a later stage
+    /// ended in another non-internal, non-truth category (refusal,
+    /// unsupported, incomplete and the rest), with its exit code.
     Refused {
         /// The report's stage.
         stage: ClauseRunStage,
         /// The report's exit code.
         exit: u8,
     },
-    /// The snapshot was admitted and evaluated, with its exit code.
+    /// The snapshot was admitted and the clause produced a truth value:
+    /// category `Success` (exit 0) or `Violation` (exit 10).
     Evaluated {
         /// The report's exit code.
         exit: u8,
@@ -1064,13 +1071,15 @@ pub struct OracleViolation(pub String);
 /// arose, as in [`crate::grammar_generator::oracle`] (FR-275: an internal
 /// fault is never a refusal of the input). A compile or select report is a
 /// violation too: the unit and the selection names are fixed and checked,
-/// so only a snapshot can be at fault. Everything else is a typed refusal
-/// of the input or an evaluated result.
+/// so only a snapshot can be at fault. A `Success` or `Violation` category
+/// is an evaluated truth value; every other category is a typed refusal of
+/// the input.
 #[implements("FR-106-AC-3")]
 pub fn oracle(report: &ClauseRunReport) -> Result<Verdict, OracleViolation> {
     let disposition = &report.disposition;
     let exit = disposition.exit_code();
-    if disposition.category() == Category::InternalFailure {
+    let category = disposition.category();
+    if category == Category::InternalFailure {
         return Err(OracleViolation(format!(
             "an internal fault (exit {exit}) reported for a snapshot: {disposition:?}"
         )));
@@ -1079,18 +1088,11 @@ pub fn oracle(report: &ClauseRunReport) -> Result<Verdict, OracleViolation> {
         ClauseRunStage::Compile | ClauseRunStage::Select => Err(OracleViolation(format!(
             "the fixed unit refused before admission: {disposition:?}"
         ))),
-        ClauseRunStage::Evaluate if !admission_refusal(disposition) => {
+        _ if matches!(category, Category::Success | Category::Violation) => {
             Ok(Verdict::Evaluated { exit })
         }
         stage => Ok(Verdict::Refused { stage, exit }),
     }
-}
-
-fn admission_refusal(disposition: &ClauseDisposition) -> bool {
-    matches!(
-        disposition,
-        ClauseDisposition::Admit(_) | ClauseDisposition::SnapshotAdmission { .. }
-    )
 }
 
 #[cfg(test)]
@@ -1119,15 +1121,30 @@ mod tests {
         }
     }
 
-    #[trace("TC-465", "FR-106-AC-3")]
+    #[trace("TC-465")]
     #[test]
     fn a_valid_snapshot_is_admitted() {
-        for data in [&[][..], &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12][..]] {
-            let reports = run(data).expect("the fixed unit compiles");
-            for report in &reports {
+        // The empty input: every value 0, status `Open`, amount 0, post
+        // status `Paid` (inside `charge`'s frame). Every clause holds.
+        let reports = run(&[]).expect("the fixed unit compiles");
+        assert_eq!(reports.len(), 8, "five invariants, pre, post and frame");
+        for report in &reports {
+            assert_eq!(
+                oracle(report).expect("the oracle accepts a valid snapshot"),
+                Verdict::Evaluated { exit: 0 },
+                "{:?}",
+                report.disposition
+            );
+        }
+        // Other unmutated inputs evaluate every clause to a truth value.
+        for data in [
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12][..],
+            &[4, 200, 3, 17, 99, 255, 1, 2, 64, 128, 7, 33, 5, 9][..],
+        ] {
+            for report in &run(data).expect("the fixed unit compiles") {
                 let verdict = oracle(report).expect("the oracle accepts a valid snapshot");
                 assert!(
-                    matches!(verdict, Verdict::Evaluated { .. }),
+                    matches!(verdict, Verdict::Evaluated { exit: 0 | 10 }),
                     "a valid snapshot is admitted and evaluated: {:?}",
                     report.disposition
                 );
@@ -1166,7 +1183,7 @@ mod tests {
         assert_eq!(record.catalog.code(), "invalid_runtime_input");
     }
 
-    #[trace("TC-465", "FR-106-AC-3")]
+    #[trace("TC-465")]
     #[test]
     fn generated_inputs_meet_the_oracle() {
         let mut refused = 0;
@@ -1194,7 +1211,7 @@ mod tests {
         assert!(evaluated > 0, "some generated inputs are evaluated");
     }
 
-    #[trace("TC-465", "FR-106-AC-3")]
+    #[trace("TC-465")]
     #[test]
     fn distinct_bytes_reach_distinct_mutation_classes() {
         let reached: BTreeSet<MutationClass> = (0..=u8::MAX)
@@ -1216,35 +1233,141 @@ mod tests {
         assert_ne!(small.snapshots, large.snapshots);
     }
 
+    /// The `code/cause` of the first refused report: an admission record's
+    /// catalog code and cause, or the category and exit of another refusal.
+    fn first_refusal(reports: &[fsl_replay::ClauseRunReport]) -> Option<String> {
+        reports.iter().find_map(|report| match &report.disposition {
+            ClauseDisposition::SnapshotAdmission {
+                failure: AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
+                ..
+            }
+            | ClauseDisposition::Admit(
+                AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
+            ) => Some(format!(
+                "{}/{}",
+                record.catalog.code(),
+                record.catalog.cause()
+            )),
+            other => match oracle(report) {
+                Ok(Verdict::Refused { exit, .. }) => {
+                    Some(format!("{}/{exit}", other.category_label()))
+                }
+                _ => None,
+            },
+        })
+    }
+
     /// The seed corpus holds a valid case and one case per mutation class,
-    /// every one accepted by the oracle; a mutated seed is refused.
-    #[trace("TC-465", "FR-106-AC-3")]
+    /// every one accepted by the oracle, and each mutated seed is refused
+    /// with the code and cause its name states.
+    #[trace("TC-465")]
     #[test]
     fn the_seed_corpus_reaches_every_class() {
+        const EXPECTED: [(&str, Option<&str>); 18] = [
+            ("00-valid", None),
+            (
+                "01-missing-field",
+                Some("invalid_runtime_input/missing-member"),
+            ),
+            (
+                "02-extra-field",
+                Some("invalid_runtime_input/unknown-member"),
+            ),
+            (
+                "03-wrong-kind",
+                Some("invalid_runtime_input/wrong-value-kind"),
+            ),
+            (
+                "04-out-of-range",
+                Some("invalid_runtime_input/invalid-value"),
+            ),
+            (
+                "05-duplicate-key",
+                Some("invalid_runtime_input/invalid-value"),
+            ),
+            (
+                "06-text-value",
+                Some("invalid_runtime_input/wrong-value-kind"),
+            ),
+            (
+                "07-rational-value",
+                Some("invalid_runtime_input/wrong-value-kind"),
+            ),
+            (
+                "08-decimal-value",
+                Some("invalid_runtime_input/wrong-value-kind"),
+            ),
+            (
+                "09-nested-collection",
+                Some("invalid_runtime_input/wrong-value-kind"),
+            ),
+            (
+                "10-duplicate-object",
+                Some("duplicate_object/duplicate-identity"),
+            ),
+            (
+                "11-changed-key",
+                Some("invalid_runtime_input/wrong-role-mapping"),
+            ),
+            (
+                "12-population-identity",
+                Some("invalid_runtime_input/wrong-role-mapping"),
+            ),
+            ("13-header", Some("unknown_wire/unsupported-wire")),
+            (
+                "14-dangling-reference",
+                Some("dangling_reference/absent-target-in-complete-population"),
+            ),
+            (
+                "15-unknown-variant",
+                Some("invalid_runtime_input/invalid-value"),
+            ),
+            (
+                "16-not-an-object",
+                Some("invalid_runtime_input/wrong-value-kind"),
+            ),
+            (
+                "17-three-mutations",
+                Some("duplicate_object/duplicate-identity"),
+            ),
+        ];
         let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../fuzz/corpus/snapshot_json");
+        let mut names: Vec<String> = std::fs::read_dir(directory)
+            .expect("the seed corpus exists")
+            .map(|entry| {
+                entry
+                    .expect("a corpus entry")
+                    .file_name()
+                    .into_string()
+                    .unwrap()
+            })
+            .collect();
+        names.sort();
+        let listed: Vec<&str> = EXPECTED.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, listed, "the table lists every seed");
         let mut reached = BTreeSet::new();
-        let mut seeds = 0;
-        for entry in std::fs::read_dir(directory).expect("the seed corpus exists") {
-            let bytes = std::fs::read(entry.expect("a corpus entry").path()).expect("a seed");
+        let mut mismatches = Vec::new();
+        for (name, expected) in EXPECTED {
+            let bytes = std::fs::read(format!("{directory}/{name}")).expect("a seed");
             assert!(
                 !bytes.contains(&0),
                 "a seed is NUL-free text for the binary check"
             );
             let planned = mutations(&bytes);
+            assert_eq!(planned.is_empty(), expected.is_none(), "{name}");
             reached.extend(planned.iter().map(|mutation| mutation.class));
             let reports = run(&bytes).expect("the fixed unit compiles");
-            let mut refused = false;
             for report in &reports {
-                match oracle(report) {
-                    Ok(Verdict::Refused { .. }) => refused = true,
-                    Ok(Verdict::Evaluated { .. }) => {}
-                    Err(violation) => panic!("{bytes:?}: {violation:?}"),
+                if let Err(violation) = oracle(report) {
+                    panic!("{name} {bytes:?}: {violation:?}");
                 }
             }
-            assert_eq!(refused, !planned.is_empty(), "{bytes:?}");
-            seeds += 1;
+            let actual = first_refusal(&reports);
+            if actual.as_deref() != expected {
+                mismatches.push(format!("{name}: expected {expected:?}, got {actual:?}"));
+            }
         }
-        assert!(seeds > CLASSES.len());
+        assert!(mismatches.is_empty(), "{mismatches:#?}");
         assert_eq!(reached.len(), CLASSES.len(), "every class has a seed");
     }
 }
