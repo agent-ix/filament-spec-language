@@ -250,11 +250,12 @@ fn windows_portable(segment: &str) -> bool {
                 )
             })
         });
-    let escapes = segment.match_indices('%').all(|(at, _)| {
-        segment
-            .get(at + 1..at + 3)
-            .is_some_and(|hex| hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')))
-    });
+    let escapes = segment == "%"
+        || segment.match_indices('%').all(|(at, _)| {
+            segment
+                .get(at + 1..at + 3)
+                .is_some_and(|hex| hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')))
+        });
     !segment.is_empty()
         && !segment
             .chars()

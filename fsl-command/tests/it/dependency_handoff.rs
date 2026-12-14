@@ -105,7 +105,7 @@ fn a_library_file_name_does_not_depend_on_its_source_identity() {
     let identities: [fn(&str) -> String; 3] = [
         |file| format!("test:dependency:{file}"),
         |file| format!("unrelated-{file}"),
-        |_| "a:b:c".to_owned(),
+        |file| format!("a:b:c:{file}"),
     ];
     for identity in identities {
         let directory = tempfile::tempdir().unwrap();
