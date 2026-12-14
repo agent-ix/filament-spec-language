@@ -170,9 +170,9 @@ pub(in crate::analyze) fn finish_native_protocol_record(
     original: NativeProtocolRecord,
 ) -> Result<AnalyzeRecord, super::super::AnalyzeRefusal> {
     let projected = try_project_native_protocol_record(original)
-        .map_err(|_| super::super::AnalyzeRefusal::NativeProtocolDiagnostic)?;
+        .map_err(|_| super::super::AnalyzeRefusal::NativeProtocolDiagnostic("projection"))?;
     let (record, outcome, _, _) = try_record_native_protocol_record(projected)
-        .map_err(|_| super::super::AnalyzeRefusal::NativeProtocolDiagnostic)?;
+        .map_err(|_| super::super::AnalyzeRefusal::NativeProtocolDiagnostic("recording"))?;
     let mut record = match record.try_map_terminal(|terminal| {
         Ok::<_, (TerminalRecord, core::convert::Infallible)>(Box::new(terminal))
     }) {

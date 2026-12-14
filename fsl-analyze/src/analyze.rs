@@ -2269,8 +2269,8 @@ pub enum AnalyzeRefusal {
     #[error("the analyze document could not be admitted: {0}")]
     Document(AdmissionFailure),
     /// The native protocol diagnostic stream could not pass its canonical codecs.
-    #[error("native protocol diagnostic finalization failed")]
-    NativeProtocolDiagnostic,
+    #[error("native protocol diagnostic {0} failed its canonical codec")]
+    NativeProtocolDiagnostic(&'static str),
     /// FR-120 did not admit the subject binding.
     #[error("the analyze subject binding did not admit: {0:?}")]
     Binding(AdmissionFailure),
@@ -2770,7 +2770,7 @@ impl AnalyzeRefusal {
                         self.to_string(),
                     )])
             }
-            Self::NativeProtocolDiagnostic => {
+            Self::NativeProtocolDiagnostic(_) => {
                 OutcomeDocument::new(operation, None, Category::InternalFailure).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
                         None,
