@@ -712,7 +712,6 @@ baseline	fsl-analyze	method	analyze::request::SourceProvision::get
 baseline	fsl-analyze	method	analyze::request::SourceProvision::insert
 baseline	fsl-analyze	method	analyze::request::SourceProvision::temporal_selections
 baseline	fsl-analyze	method	analyze::simulation_item::SimulationSelection::misplaced_member
-baseline	fsl-analyze	method	analyze::state_graph_item::PackageStateGraphSubject::altering_evidence
 baseline	fsl-analyze	method	analyze::state_graph_item::PackageStateGraphSubject::claim
 baseline	fsl-analyze	method	analyze::state_graph_item::PackageStateGraphSubject::configured
 baseline	fsl-analyze	method	analyze::state_graph_item::PackageStateGraphSubject::item
@@ -2735,12 +2734,6 @@ baseline	fsl-definitional-reference	method	weighted::ReferenceWeightedModel::sta
 baseline	fsl-definitional-reference	reexport	ReferenceAction
 baseline	fsl-definitional-reference	reexport	ReferenceAction::reward
 baseline	fsl-definitional-reference	reexport	ReferenceAction::successors
-baseline	fsl-definitional-reference	reexport	ReferenceClockState::apply_zero_resets
-baseline	fsl-definitional-reference	reexport	ReferenceClockState::can_enable_eventually
-baseline	fsl-definitional-reference	reexport	ReferenceClockState::delay
-baseline	fsl-definitional-reference	reexport	ReferenceClockState::fire
-baseline	fsl-definitional-reference	reexport	ReferenceClockState::satisfies_guard
-baseline	fsl-definitional-reference	reexport	ReferenceClockState::satisfies_invariant
 baseline	fsl-definitional-reference	reexport	ReferenceClockState::values
 baseline	fsl-definitional-reference	reexport	ReferenceFiniteState
 baseline	fsl-definitional-reference	reexport	ReferenceFiniteState::enumerate
@@ -3037,7 +3030,6 @@ baseline	fsl-engine-explicit	field	model_check::state_graph::StateGraphRun::seed
 baseline	fsl-engine-explicit	function	model_check::digitisable::digitisation_decline
 baseline	fsl-engine-explicit	function	model_check::manifest::descriptor
 baseline	fsl-engine-explicit	method	model_check::ample::Por::ample
-baseline	fsl-engine-explicit	method	model_check::ample::Por::candidate_seeded_by
 baseline	fsl-engine-explicit	method	model_check::ample::Por::new
 baseline	fsl-engine-explicit	method	model_check::check::ModelCheckRequest::certificate_request
 baseline	fsl-engine-explicit	method	model_check::check::ModelCheckRequest::certificate_request_over
@@ -4833,7 +4825,6 @@ baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolPr
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::name
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::over
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::over_key
-baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::over_type
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageProtocolProgram::root
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageRole::maximum
 baseline	fsl-eval	field	simulation::protocol::package_program::PackageRole::model
@@ -5302,7 +5293,6 @@ baseline	fsl-eval	method	simulation::model::ModelFinding::refused_evaluation
 baseline	fsl-eval	method	simulation::model::ModelFinding::undefined_protocol_expression
 baseline	fsl-eval	method	simulation::model::ModelSystem::begin_plan_replay
 baseline	fsl-eval	method	simulation::model::ModelSystem::boundary_partitions
-baseline	fsl-eval	method	simulation::model::ModelSystem::cancel_plan_with
 baseline	fsl-eval	method	simulation::model::ModelSystem::canonical_encode_count
 baseline	fsl-eval	method	simulation::model::ModelSystem::charge_concretisation_work
 baseline	fsl-eval	method	simulation::model::ModelSystem::clone_rational_with_budget
@@ -5315,7 +5305,6 @@ baseline	fsl-eval	method	simulation::model::ModelSystem::excluded_keys
 baseline	fsl-eval	method	simulation::model::ModelSystem::findings_equal
 baseline	fsl-eval	method	simulation::model::ModelSystem::finite_native_result_values
 baseline	fsl-eval	method	simulation::model::ModelSystem::for_diagnostics
-baseline	fsl-eval	method	simulation::model::ModelSystem::fresh_meter
 baseline	fsl-eval	method	simulation::model::ModelSystem::has_initial_state
 baseline	fsl-eval	method	simulation::model::ModelSystem::has_native_result_domain
 baseline	fsl-eval	method	simulation::model::ModelSystem::hyper_bindable
@@ -5334,7 +5323,6 @@ baseline	fsl-eval	method	simulation::model::ModelSystem::pending_transition_key_
 baseline	fsl-eval	method	simulation::model::ModelSystem::plan_cancel_handle
 baseline	fsl-eval	method	simulation::model::ModelSystem::recording_reference_with_budget
 baseline	fsl-eval	method	simulation::model::ModelSystem::recording_root_reference_with_budget
-baseline	fsl-eval	method	simulation::model::ModelSystem::reference_normalized_models
 baseline	fsl-eval	method	simulation::model::ModelSystem::rooted_domains
 baseline	fsl-eval	method	simulation::model::ModelSystem::scheduled_transition_key_bytes_with_budget
 baseline	fsl-eval	method	simulation::model::ModelSystem::set_probability_admission
@@ -5343,9 +5331,7 @@ baseline	fsl-eval	method	simulation::model::ModelSystem::take_diagnostic_stop
 baseline	fsl-eval	method	simulation::model::ModelSystem::traces_equal
 baseline	fsl-eval	method	simulation::model::ModelSystem::transition_identities
 baseline	fsl-eval	method	simulation::model::ModelSystem::visit_timed_plan_candidates
-baseline	fsl-eval	method	simulation::model::ModelSystem::with_identity_limits
 baseline	fsl-eval	method	simulation::model::ModelSystem::with_probability_admission
-baseline	fsl-eval	method	simulation::model::ModelSystem::with_proof_bounds
 baseline	fsl-eval	method	simulation::model::ModelSystem::write_value_with_budget
 baseline	fsl-eval	method	simulation::model::WalkMemo::successors
 baseline	fsl-eval	method	simulation::model::cells::ModelSimState::cell
@@ -5368,7 +5354,6 @@ baseline	fsl-eval	method	simulation::model::footprints::ModelSystem::capture_rea
 baseline	fsl-eval	method	simulation::model::footprints::ModelSystem::footprint
 baseline	fsl-eval	method	simulation::model::footprints::ModelSystem::guard_reads
 baseline	fsl-eval	method	simulation::model::footprints::ModelSystem::holds_reads
-baseline	fsl-eval	method	simulation::model::footprints::ModelSystem::state_graph_reads
 baseline	fsl-eval	method	simulation::model::footprints::ModelSystem::successors_enforced
 baseline	fsl-eval	method	simulation::model::footprints::ModelSystem::successors_within
 baseline	fsl-eval	method	simulation::model::frames::judge::ModelSystem::operation_declaring_type
@@ -5381,22 +5366,16 @@ baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::protocol_act
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::terminal_at
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::timed_model
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::with_work_observer
-baseline	fsl-eval	method	simulation::model::input::PackageModelInput::hyper_clause
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::hyper_clause_with_source
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::invariant_domain_kinds
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::refinement_world_owner
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::state_clause_at
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::temporal_clause
-baseline	fsl-eval	method	simulation::model::input::PackageModelInput::temporal_clause_with_source
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::temporal_run_clause
-baseline	fsl-eval	method	simulation::model::input::PackageModelInput::temporal_run_clause_with_source
-baseline	fsl-eval	method	simulation::model::input::PackageModelInput::with_reference_budget
 baseline	fsl-eval	method	simulation::model::input::PendingClauseForm::pending_fact
 baseline	fsl-eval	method	simulation::model::input::TerminalWhen::context
 baseline	fsl-eval	method	simulation::model::letters::ClauseLetters::observations
-baseline	fsl-eval	method	simulation::model::letters::ModelSystem::clause_letters
 baseline	fsl-eval	method	simulation::model::letters::ModelSystem::clause_letters_with_meter
-baseline	fsl-eval	method	simulation::model::letters::ModelSystem::package_clause_letters
 baseline	fsl-eval	method	simulation::model::letters::ModelSystem::package_clause_letters_for_use
 baseline	fsl-eval	method	simulation::model::letters::ModelSystem::prepare_clause_letters_with_meter
 baseline	fsl-eval	method	simulation::model::letters::PreparedClauseLetters::reader
@@ -5406,7 +5385,6 @@ baseline	fsl-eval	method	simulation::model::operation_coverage::ModelOperationCo
 baseline	fsl-eval	method	simulation::model::packed::PackedLayout::pack
 baseline	fsl-eval	method	simulation::model::packed::PackedLayout::unpack
 baseline	fsl-eval	method	simulation::model::plan_ledger::ModelSystem::plan_ledger
-baseline	fsl-eval	method	simulation::model::plan_ledger::ModelSystem::with_plan_ledger
 baseline	fsl-eval	method	simulation::model::probabilistic::ModelSystem::actions
 baseline	fsl-eval	method	simulation::model::probabilistic::ModelSystem::actions_with_budget_and_findings
 baseline	fsl-eval	method	simulation::model::probabilistic::ModelSystem::clone_scheduled_identity_with_budget
@@ -5416,10 +5394,7 @@ baseline	fsl-eval	method	simulation::model::probabilistic::ModelSystem::weighted
 baseline	fsl-eval	method	simulation::model::probabilistic::ModelSystem::zero_rewards
 baseline	fsl-eval	method	simulation::model::reference_bindings::ReferenceBindings::get
 baseline	fsl-eval	method	simulation::model::refine::ModelSystem::composite_shape
-baseline	fsl-eval	method	simulation::model::refine::ModelSystem::model
 baseline	fsl-eval	method	simulation::model::refine::ModelSystem::observation_environment
-baseline	fsl-eval	method	simulation::model::refine::ModelSystem::observe
-baseline	fsl-eval	method	simulation::model::refine::ModelSystem::with_initial_states
 baseline	fsl-eval	method	simulation::model::refine::StateObservation::environment
 baseline	fsl-eval	method	simulation::model::relation_input::ModelRelationDescriptor::name
 baseline	fsl-eval	method	simulation::model::relation_input::ModelRelationDescriptor::parameters
@@ -5429,7 +5404,6 @@ baseline	fsl-eval	method	simulation::model::restore::ProbabilisticRestoreBudgetA
 baseline	fsl-eval	method	simulation::model::sim_state::ModelSimState::provenance
 baseline	fsl-eval	method	simulation::model::sim_state::ModelSimState::required_anchor
 baseline	fsl-eval	method	simulation::model::state_predicate::ModelSystem::state_predicates
-baseline	fsl-eval	method	simulation::model::symbolic::ModelSystem::symbolic
 baseline	fsl-eval	method	simulation::model::symbolic::SymbolicOperation::is
 baseline	fsl-eval	method	simulation::model::symbolic::SymbolicOperation::label
 baseline	fsl-eval	method	simulation::model::symbolic::SymbolicOperation::transition
@@ -5472,7 +5446,6 @@ baseline	fsl-eval	method	simulation::model::task_product::TaskProductState::crit
 baseline	fsl-eval	method	simulation::model::task_product::TaskProductState::deadline_missed
 baseline	fsl-eval	method	simulation::model::task_product::TaskProductState::running
 baseline	fsl-eval	method	simulation::model::task_product::TaskProductSystem::replay_trace
-baseline	fsl-eval	method	simulation::model::task_product::TaskProductSystem::replay_trace_observed
 baseline	fsl-eval	method	simulation::model::terminal::ModelSystem::terminal_locus
 baseline	fsl-eval	method	simulation::model::terminal::TerminalModel::identity
 baseline	fsl-eval	method	simulation::model::terminal::TerminalModel::label
@@ -5521,7 +5494,6 @@ baseline	fsl-eval	method	simulation::model::timed::TimedSystem::place
 baseline	fsl-eval	method	simulation::model::timed::TimedSystem::place_presences_with_budget
 baseline	fsl-eval	method	simulation::model::timed::TimedSystem::refused_stop
 baseline	fsl-eval	method	simulation::model::timed::TimedSystem::steps_for_candidate
-baseline	fsl-eval	method	simulation::model::timed::TimedSystem::steps_over_candidates
 baseline	fsl-eval	method	simulation::model::timed::TimedSystem::steps_reading_undefined_as_disabled
 baseline	fsl-eval	method	simulation::model::timed::TimedSystem::steps_with_budget_and_findings
 baseline	fsl-eval	method	simulation::model::timed::TimedSystem::task_releases
@@ -5561,7 +5533,6 @@ baseline	fsl-eval	method	simulation::protocol::ProtocolState::over
 baseline	fsl-eval	method	simulation::protocol::ProtocolState::retained_bytes
 baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::binders
 baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::capture_bytes
-baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::constructed_initial_count
 baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::fairness_set
 baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::has_channels
 baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::has_non_atomic_access_at
@@ -5572,8 +5543,6 @@ baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::threads
 baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::transition_binder_names
 baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::weak_accesses
 baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::with_channel_message_bound
-baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::with_identity_limits
-baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::with_max_live_instances
 baseline	fsl-eval	method	simulation::protocol::Unsupported::construct
 baseline	fsl-eval	method	simulation::protocol::access::WeakAccessFailure::shape_text
 baseline	fsl-eval	method	simulation::protocol::access::WeakAccessShape::failures_text
@@ -5585,8 +5554,6 @@ baseline	fsl-eval	method	simulation::protocol::access::WeakAccesses::node_reads
 baseline	fsl-eval	method	simulation::protocol::access::WeakAccesses::non_atomic
 baseline	fsl-eval	method	simulation::protocol::access::WeakAccesses::shared
 baseline	fsl-eval	method	simulation::protocol::access::WeakAttempt::instance
-baseline	fsl-eval	method	simulation::protocol::capacity::Capacities::unbound
-baseline	fsl-eval	method	simulation::protocol::capacity::Capacities::value
 baseline	fsl-eval	method	simulation::protocol::capacity::CapacityRefusal::cause
 baseline	fsl-eval	method	simulation::protocol::capacity::CapacityRefusal::code
 baseline	fsl-eval	method	simulation::protocol::cycle::CycleReads::unread
@@ -5969,7 +5936,6 @@ baseline	fsl-eval	method	temporal::stream::ClauseStream::has_open
 baseline	fsl-eval	method	temporal::stream::ClauseStream::held
 baseline	fsl-eval	method	temporal::stream::ClauseStream::is_empty
 baseline	fsl-eval	method	temporal::stream::ClauseStream::outcome
-baseline	fsl-eval	method	temporal::stream::ClauseStream::restore_stop
 baseline	fsl-eval	method	temporal::stream::ClauseStream::to_state
 baseline	fsl-eval	method	temporal::tape::LetterTape::entries
 baseline	fsl-eval	method	temporal::tape::LetterTape::entry
@@ -5994,7 +5960,6 @@ baseline	fsl-eval	method	temporal::timed::TimedTrace::is_lasso
 baseline	fsl-eval	method	temporal::timed::TimedTrace::locked_at
 baseline	fsl-eval	method	temporal::timed::TimedTrace::stamps
 baseline	fsl-eval	method	temporal::timed::TimedTrace::through
-baseline	fsl-eval	method	temporal::window::AggregateAtom::evaluate
 baseline	fsl-eval	method	temporal::window::AggregateAtom::kind
 baseline	fsl-eval	method	temporal::window::AggregateAtom::new
 baseline	fsl-eval	method	temporal::window::AggregateSample::is_taken_by
@@ -6768,10 +6733,8 @@ baseline	fsl-eval-kernel	method	automaton::numbering::Numbering::is_empty
 baseline	fsl-eval-kernel	method	automaton::numbering::Numbering::key
 baseline	fsl-eval-kernel	method	automaton::numbering::Numbering::len
 baseline	fsl-eval-kernel	method	automaton::numbering::Numbering::new
-baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::atom
 baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::horizon
 baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::new
-baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::start
 baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::state
 baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::step
 baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::terminal
@@ -6928,7 +6891,6 @@ baseline	fsl-export	method	ExportRequestLimits::effective
 baseline	fsl-export	method	Record::disposition_name
 baseline	fsl-export	method	Record::obligation
 baseline	fsl-export	method	Record::supports_any_target
-baseline	fsl-export	method	Target::family
 baseline	fsl-export	method	Target::profile
 baseline	fsl-export	method	evidence::derivation::Assembled::records
 baseline	fsl-export	method	evidence::derivation::Assembled::replay
@@ -7353,7 +7315,6 @@ baseline	fsl-forms	method	spans::ExpressionSpans::cut_removing
 baseline	fsl-forms	method	spans::ExpressionSpans::fits
 baseline	fsl-forms	method	spans::ExpressionSpans::joined
 baseline	fsl-forms	method	spans::ExpressionSpans::locate
-baseline	fsl-forms	method	spans::ExpressionSpans::push_child
 baseline	fsl-forms	method	spans::ExpressionSpans::subtree
 baseline	fsl-forms	method	syntax::ExprNode::binders
 baseline	fsl-forms	method	syntax::ExprNode::children
@@ -7511,7 +7472,6 @@ baseline	fsl-forms	reexport	ExpressionSpans::cut_removing
 baseline	fsl-forms	reexport	ExpressionSpans::fits
 baseline	fsl-forms	reexport	ExpressionSpans::joined
 baseline	fsl-forms	reexport	ExpressionSpans::locate
-baseline	fsl-forms	reexport	ExpressionSpans::push_child
 baseline	fsl-forms	reexport	ExpressionSpans::subtree
 baseline	fsl-forms	reexport	ExtensionForm::span
 baseline	fsl-forms	reexport	FairnessRowForm::constraint
@@ -7975,9 +7935,7 @@ baseline	fsl-foundation	method	budget::diagnostic::DiagnosticMeter::observe_canc
 baseline	fsl-foundation	method	budget::diagnostic::DiagnosticMeter::usage
 baseline	fsl-foundation	method	budget::diagnostic::wire::DiagnosticCause::catalog_detail_is_text
 baseline	fsl-foundation	method	budget::diagnostic::wire::DiagnosticCause::catalog_pair
-baseline	fsl-foundation	method	budget::diagnostic::wire::DiagnosticCause::is_fixed_storage
 baseline	fsl-foundation	method	budget::diagnostic::wire::DiagnosticCause::measured_bytes
-baseline	fsl-foundation	method	budget::diagnostic::wire::DiagnosticCause::native_stop
 baseline	fsl-foundation	method	budget::diagnostic::wire_stream::DiagnosticWarningStream::serialize_with_transition
 baseline	fsl-foundation	method	budget::output::OutputAdmission::output_limit
 baseline	fsl-foundation	method	budget::output::OutputAdmission::work_limit
@@ -8034,11 +7992,9 @@ baseline	fsl-foundation	method	runtime_subject::WorkflowKeyCode::as_str
 baseline	fsl-foundation	method	runtime_subject::WorkflowKeyCode::from_code
 baseline	fsl-foundation	method	runtime_subject::WorkflowKeyReadError::code
 baseline	fsl-foundation	method	runtime_subject::WorkflowKeyReadError::pointer
-baseline	fsl-foundation	method	runtime_value_path_wire::RuntimeValuePathWire::is_object_root_without_steps
 baseline	fsl-foundation	method	runtime_value_path_wire::RuntimeValuePathWire::object_root
 baseline	fsl-foundation	method	runtime_value_path_wire::RuntimeValuePathWire::read
 baseline	fsl-foundation	method	runtime_value_path_wire::RuntimeValuePathWire::retained_bytes
-baseline	fsl-foundation	method	runtime_value_path_wire::RuntimeValuePathWire::serialized_len
 baseline	fsl-foundation	method	runtime_value_path_wire::RuntimeValuePathWire::validate_semantic_incomplete
 baseline	fsl-foundation	method	setting::AccountingSetting::counter
 baseline	fsl-foundation	method	setting::Setting::count_kind
@@ -8112,7 +8068,6 @@ baseline	fsl-foundation	reexport	Setting::index
 baseline	fsl-foundation	reexport	Setting::is_positive_count
 baseline	fsl-foundation	reexport	SettingName::name
 baseline	fsl-foundation	reexport	Source::locate
-baseline	fsl-foundation	reexport	Source::reference
 baseline	fsl-foundation	reexport	Source::region_ref
 baseline	fsl-foundation	reexport	Source::render
 baseline	fsl-foundation	reexport	SourceIdentity::is_named
@@ -11062,7 +11017,6 @@ baseline	fsl-replay-base	method	model_check::identity::ClauseHyperIdentity::occu
 baseline	fsl-replay-base	method	model_check::identity::ClauseHyperIdentity::resolve
 baseline	fsl-replay-base	method	model_check::identity::ClauseHyperIdentity::resolve_in
 baseline	fsl-replay-base	method	model_check::identity::ClauseIdentity::captures
-baseline	fsl-replay-base	method	model_check::identity::ClauseIdentity::occurrence
 baseline	fsl-replay-base	method	model_check::identity::ClauseIdentity::over
 baseline	fsl-replay-base	method	model_check::identity::ClauseIdentity::resolve
 baseline	fsl-replay-base	method	model_check::identity::ClauseIdentity::resolve_in
@@ -11247,7 +11201,6 @@ baseline	fsl-replay-base	method	refinement::step::vocabulary::RefinementPosition
 baseline	fsl-replay-base	method	refinement::step::vocabulary::RefinementPosition::candidate_clock_blocks_for
 baseline	fsl-replay-base	method	refinement::step::vocabulary::RefinementPosition::candidate_clock_source_blocks_for
 baseline	fsl-replay-base	method	shared_wire::dbm::DbmBound::value
-baseline	fsl-replay-base	method	shared_wire::diagnostic::DiagnosticStreamReservation::finish
 baseline	fsl-replay-base	method	shared_wire::diagnostic::DiagnosticStreamReservation::is_for_recording_observation
 baseline	fsl-replay-base	method	shared_wire::diagnostic::DiagnosticWhere::from_occurrence
 baseline	fsl-replay-base	method	shared_wire::diagnostic::RecordedDiagnosticStream::native
@@ -11259,7 +11212,6 @@ baseline	fsl-replay-base	method	shared_wire::rational::RationalObject::read_unre
 baseline	fsl-replay-base	method	shared_wire::rational::RationalObject::value
 baseline	fsl-replay-base	method	shared_wire::state::StateLocus::into_key
 baseline	fsl-replay-base	method	shared_wire::state::StateLocus::key
-baseline	fsl-replay-base	method	shared_wire::state::StateLocus::key_text
 baseline	fsl-replay-base	method	shared_wire::transition::TransitionIdentity::into_model
 baseline	fsl-replay-base	method	shared_wire::transition::TransitionIdentity::read
 baseline	fsl-replay-base	method	shared_wire::transition::TransitionIdentity::read_within
@@ -11269,8 +11221,6 @@ baseline	fsl-replay-base	method	statistical::claim::StatisticalMethod::coverage
 baseline	fsl-replay-base	method	statistical::settle::vocabulary::NotStatisticalRequest::diagnostic
 baseline	fsl-replay-base	method	statistical::settle::vocabulary::StatisticalRecord::category
 baseline	fsl-replay-base	method	statistical::settle::vocabulary::StatisticalRecord::measured
-baseline	fsl-replay-base	method	statistical::verdict::StatisticalConfidence::alpha
-baseline	fsl-replay-base	method	statistical::verdict::StatisticalConfidence::beta
 baseline	fsl-replay-base	method	supplied_limits::SuppliedLimitsRefusal::code
 baseline	fsl-replay-base	method	target::ModelSubjectTarget::model_root
 baseline	fsl-replay-base	method	target::ReplayEntry::name
@@ -11290,7 +11240,6 @@ baseline	fsl-replay-base	method	target::TargetMember::name
 baseline	fsl-replay-base	method	target::TargetMember::pointer
 baseline	fsl-replay-base	method	witness::Witness::check
 baseline	fsl-replay-base	method	witness::Witness::check_text
-baseline	fsl-replay-base	method	witness::Witness::concrete_values
 baseline	fsl-replay-base	method	witness::Witness::decode
 baseline	fsl-replay-base	method	witness::Witness::harness_symbol
 baseline	fsl-replay-base	method	witness::Witness::transcript
@@ -11969,7 +11918,6 @@ baseline	fsl-replay-certificate-check	method	hybrid_replay::interval::Interval::
 baseline	fsl-replay-certificate-check	method	hybrid_replay::interval::Interval::point
 baseline	fsl-replay-certificate-check	method	hybrid_replay::interval::Interval::whole
 baseline	fsl-replay-certificate-check	method	model_check::finite_hyper_replay::ReproducedFiniteHyperRefutation::counterexample
-baseline	fsl-replay-certificate-check	method	model_check::graph_hyper::ExistentialCheckSubject::clause
 baseline	fsl-replay-certificate-check	method	model_check::replay::native_wire::NativeProtocolPrefixView::admit_json_ownership
 baseline	fsl-replay-certificate-check	method	model_check::replay::native_wire::NativeProtocolPrefixView::admit_owned_storage
 baseline	fsl-replay-certificate-check	method	model_check::replay::native_wire::NativeProtocolPrefixView::admit_work
@@ -12016,7 +11964,6 @@ baseline	fsl-replay-certificate-check	method	probability_certificate::subject::P
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_cyclic_mdp_observing
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_cyclic_mdp_with_identity
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_cyclic_reward_observing
-baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_document
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_exact_reachability
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_long_run_observing
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_long_run_with_identity
@@ -12702,7 +12649,6 @@ baseline	fsl-replay-engine	method	protocol_analysis::arena::Arena::classify
 baseline	fsl-replay-engine	method	protocol_analysis::arena::Seen::exceeds
 baseline	fsl-replay-engine	method	protocol_analysis::arena::Seen::extended
 baseline	fsl-replay-engine	method	protocol_analysis::arena::Seen::observations
-baseline	fsl-replay-engine	method	protocol_analysis::artifact::AssessedRoot::record
 baseline	fsl-replay-engine	method	protocol_analysis::counterexample::ProtocolAnalysisCounterexample::key
 baseline	fsl-replay-engine	method	protocol_analysis::counterexample::ProtocolAnalysisCounterexample::separating_witness
 baseline	fsl-replay-engine	method	protocol_analysis::counterexample::ProtocolAnalysisCounterexample::to_wire
@@ -12997,7 +12943,6 @@ baseline	fsl-replay-outcome	method	outcome::OutcomeItem::try_map_load_buffering_
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::undefined_evaluation
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::window_counts
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::wire_from_analyze_using
-baseline	fsl-replay-outcome	method	outcome::OutcomeItem::with_backend_graph_output
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::with_graph_certificate_document
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::with_graph_evidence
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::with_outcome_diagnostics
@@ -13005,7 +12950,6 @@ baseline	fsl-replay-outcome	method	outcome::OutcomeItem::with_protocol_conforman
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::with_recording_accounting
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::with_recording_accounting_owner
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::with_shared_recording_output
-baseline	fsl-replay-outcome	method	outcome::OutcomeItem::with_state_graph_instance
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::witness
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::written_result
 baseline	fsl-replay-outcome	method	outcome::RecordingDiagnosticStorage::finish_prefix
@@ -13177,7 +13121,6 @@ baseline	fsl-replay-planner	function	planner::mismatch::interface_mismatch_over
 baseline	fsl-replay-planner	function	planner::request::dependency_graphs
 baseline	fsl-replay-planner	function	planner::request::read_settlement_request_with_budget
 baseline	fsl-replay-planner	function	planner::settle::settle
-baseline	fsl-replay-planner	method	plan_certificate::reader::CheckedPlanReader::fault
 baseline	fsl-replay-planner	method	plan_certificate::reader::CheckedPlanReader::operation_name
 baseline	fsl-replay-planner	method	plan_certificate::types::PlanStep::delay
 baseline	fsl-replay-planner	method	plan_certificate::types::PlanStep::into_certificate_step
@@ -13202,14 +13145,8 @@ baseline	fsl-replay-planner	method	planner::declaration::PlannerDeclaration::pac
 baseline	fsl-replay-planner	method	planner::declaration::PlannerDeclaration::role
 baseline	fsl-replay-planner	method	planner::declaration::PlannerDeclaration::slots
 baseline	fsl-replay-planner	method	planner::declaration::SlotRole::as_str
-baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::assumptions
-baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::clauses
-baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::cycles
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::environment
-baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::interface_mismatch_with_budget
-baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::node
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::rule
-baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::slots
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::supplies
 baseline	fsl-replay-planner	method	planner::from_admitted::PackageComposition::take_form
 baseline	fsl-replay-planner	method	planner::json::Cause::as_str
@@ -13223,7 +13160,6 @@ baseline	fsl-replay-planner	method	planner::key::TemporalItemKind::as_str
 baseline	fsl-replay-planner	method	planner::mismatch::InterfaceMismatch::to_members
 baseline	fsl-replay-planner	method	planner::mismatch::InterfaceMismatch::to_wire
 baseline	fsl-replay-planner	method	planner::mismatch::MismatchReason::as_str
-baseline	fsl-replay-planner	method	planner::request::PlannerDeclaration::bind_original_requests
 baseline	fsl-replay-planner	method	planner::request::PlannerDeclaration::public_component_requests
 baseline	fsl-replay-planner	method	planner::request::PremiseResult::from_entry
 baseline	fsl-replay-planner	method	planner::request::PremiseResult::from_record
@@ -13248,9 +13184,6 @@ baseline	fsl-replay-planner	method	planner::settle::SlotValue::as_str
 baseline	fsl-replay-planner	method	planner::step_for_step::StepForStep::holds
 baseline	fsl-replay-planner	struct	planner::declaration::EnvironmentMember
 baseline	fsl-replay-planner	struct	planner::declaration::SchedulingPremise
-baseline	fsl-replay-planner	struct	planner::from_admitted::PackageCompositionClause
-baseline	fsl-replay-planner	struct	planner::from_admitted::PackageCompositionCycle
-baseline	fsl-replay-planner	struct	planner::from_admitted::PackageCompositionSlot
 baseline	fsl-replay-planner	struct	planner::mismatch::MismatchClauseFairness
 baseline	fsl-replay-planner	struct	planner::mismatch::MismatchFacts
 baseline	fsl-replay-planner	struct	planner::mismatch::MismatchNeed
@@ -15542,7 +15475,6 @@ baseline	fsl-semantics-library	method	library::bundle::CompleteBundle::capabilit
 baseline	fsl-semantics-library	method	library::bundle::CompleteBundle::facets
 baseline	fsl-semantics-library	method	library::bundle::CompleteBundle::validate_known_capabilities
 baseline	fsl-semantics-library	method	library::bundle::Definition::dependencies
-baseline	fsl-semantics-library	method	library::bundle::Definition::exact
 baseline	fsl-semantics-library	method	library::bundle::Definition::exact_bytes
 baseline	fsl-semantics-library	method	library::bundle::Definition::is_extension
 baseline	fsl-semantics-library	method	library::bundle::Definition::role
@@ -16033,9 +15965,7 @@ baseline	fsl-semantics-model	method	model::intake::unit::UnitIntakeCause::code
 baseline	fsl-semantics-model	method	model::intake::unit::UnitIntakeCause::denial
 baseline	fsl-semantics-model	method	model::key::EffectiveDeclarationPreimage::validate_derivation
 baseline	fsl-semantics-model	method	model::key::EffectiveDeclarationPreimage::validate_derivation_detail
-baseline	fsl-semantics-model	method	model::key::ModelNodeIdentity::project
 baseline	fsl-semantics-model	method	model::key::ModelNodeIdentity::try_to_node_key_prepared_with
-baseline	fsl-semantics-model	method	model::key::ModelNodeIdentity::try_to_node_key_with
 baseline	fsl-semantics-model	method	model::links::Links::expand
 baseline	fsl-semantics-model	method	model::normalize::EffectiveView::domain_package
 baseline	fsl-semantics-model	method	model::normalize::EffectiveView::effective_limits
@@ -16156,7 +16086,6 @@ baseline	fsl-semantics-model	method	model::observation::extents::RelationshipExt
 baseline	fsl-semantics-model	method	model::observation::extents::RelationshipExtents::state
 baseline	fsl-semantics-model	method	model::observation::extents::RelationshipExtents::targets
 baseline	fsl-semantics-model	method	model::observation::extents::ResolveBundle::new
-baseline	fsl-semantics-model	method	model::observation::extents::ResolveBundle::resolve
 baseline	fsl-semantics-model	method	model::observation::extents::super::AdmittedObservations::bundle
 baseline	fsl-semantics-model	method	model::population::AdmissionChargePoint::as_str
 baseline	fsl-semantics-model	method	model::population::AdmissionIncomplete::denial
@@ -16633,20 +16562,15 @@ baseline	fsl-semantics-value	method	value::definition::ModelRole::as_str
 baseline	fsl-semantics-value	method	value::definition::TemporalRole::as_str
 baseline	fsl-semantics-value	method	value::definition::Trigger::as_str
 baseline	fsl-semantics-value	method	value::definition::Trigger::from_code
-baseline	fsl-semantics-value	method	value::enumeration::AdmittedEnumDeclaration::admit_member
 baseline	fsl-semantics-value	method	value::enumeration::AdmittedEnumDeclaration::declaration
-baseline	fsl-semantics-value	method	value::enumeration::AdmittedEnumDeclaration::key
 baseline	fsl-semantics-value	method	value::enumeration::AdmittedEnumDeclaration::owner
 baseline	fsl-semantics-value	method	value::enumeration::AdmittedEnumDeclaration::preimage
 baseline	fsl-semantics-value	method	value::enumeration::AdmittedEnumDeclaration::qualified_declaration
 baseline	fsl-semantics-value	method	value::enumeration::EnumDeclarationPreimage::is_ordered
-baseline	fsl-semantics-value	method	value::enumeration::EnumDeclarationPreimage::key
 baseline	fsl-semantics-value	method	value::enumeration::EnumDeclarationPreimage::members
-baseline	fsl-semantics-value	method	value::enumeration::EnumDeclarationPreimage::owner
 baseline	fsl-semantics-value	method	value::enumeration::EnumDeclarationPreimage::qualified_declaration
 baseline	fsl-semantics-value	method	value::enumeration::EnumMemberPreimage::case
 baseline	fsl-semantics-value	method	value::enumeration::EnumMemberPreimage::declaration
-baseline	fsl-semantics-value	method	value::enumeration::EnumMemberPreimage::key
 baseline	fsl-semantics-value	method	value::environment_stage::EnvironmentStageCause::storage_catalog_code
 baseline	fsl-semantics-value	method	value::environment_stage::EnvironmentStageCause::storage_catalog_fields
 baseline	fsl-semantics-value	method	value::identity::ModelOwner::new
@@ -16687,12 +16611,10 @@ baseline	fsl-semantics-value	method	value::unit::DimensionEquivalencePreimage::d
 baseline	fsl-semantics-value	method	value::unit::DimensionEquivalencePreimage::new
 baseline	fsl-semantics-value	method	value::unit::DimensionEquivalencePreimage::root_scale
 baseline	fsl-semantics-value	method	value::unit::DimensionPreimage::is_base
-baseline	fsl-semantics-value	method	value::unit::DimensionPreimage::key
 baseline	fsl-semantics-value	method	value::unit::DimensionPreimage::owner
 baseline	fsl-semantics-value	method	value::unit::DimensionPreimage::qualified_declaration
 baseline	fsl-semantics-value	method	value::unit::DimensionPreimage::terms
 baseline	fsl-semantics-value	method	value::unit::UnitPreimage::dimension
-baseline	fsl-semantics-value	method	value::unit::UnitPreimage::key
 baseline	fsl-semantics-value	method	value::unit::UnitPreimage::offset
 baseline	fsl-semantics-value	method	value::unit::UnitPreimage::owner
 baseline	fsl-semantics-value	method	value::unit::UnitPreimage::qualified_declaration

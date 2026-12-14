@@ -3505,6 +3505,15 @@ impl UseVisitor<'_> {
             syn::Expr::Reference(reference) => self.binding(&reference.expr),
             syn::Expr::Paren(paren) => self.binding(&paren.expr),
             syn::Expr::Group(group) => self.binding(&group.expr),
+            syn::Expr::Try(attempt) => self.binding(&attempt.expr),
+            syn::Expr::MethodCall(call)
+                if matches!(
+                    call.method.to_string().as_str(),
+                    "map_err" | "ok_or" | "ok_or_else" | "unwrap" | "expect"
+                ) =>
+            {
+                self.binding(&call.receiver)
+            }
             syn::Expr::Call(call) => {
                 let syn::Expr::Path(path) = call.func.as_ref() else {
                     return None;
@@ -5230,6 +5239,33 @@ mod tests {
             assert!(
                 !scan.unused.contains_key(&key),
                 "the real concrete type {name} is referenced"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_receiver_survives_error_mapping_and_try() {
+        let root = workspace_use_fixture(
+            "pub fn call() -> Result<(), ()> { let held = provider::Held::open(); let held = held.map_err(|_| ())?; held.go(); Ok(()) }",
+            "",
+        );
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "pub struct Held; impl Held { pub fn open() -> Result<Self, ()> { Ok(Self) } pub fn go(&self) {} pub fn idle(&self) {} }",
+        )
+        .expect("held provider");
+        let scan = scan_public_surface(root.path()).expect("held scan");
+        for (name, unused) in [("Held::go", false), ("Held::idle", true)] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "method".into(),
+                path: name.into(),
+            };
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "receiver policy for {name}"
             );
         }
     }
