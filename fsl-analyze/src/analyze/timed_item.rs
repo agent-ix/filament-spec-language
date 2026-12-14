@@ -338,23 +338,7 @@ pub(super) fn with_stated(
 /// default.
 #[implements("FR-239-AC-7")]
 pub(super) fn zone_limits(bounds: &EngineBounds) -> ZoneCheckLimits {
-    let default = ZoneCheckLimits::default();
-    let bound = |setting, default| bounds.get(setting).unwrap_or(default);
-    ZoneCheckLimits {
-        max_symbolic_states: bound(
-            Setting::ZoneCheckMaxSymbolicStates,
-            default.max_symbolic_states,
-        ),
-        max_symbolic_transitions: bound(
-            Setting::ZoneCheckMaxSymbolicTransitions,
-            default.max_symbolic_transitions,
-        ),
-        max_automaton_states: bound(
-            Setting::ZoneCheckMaxAutomatonStates,
-            default.max_automaton_states,
-        ),
-        max_zone_bytes: bound(Setting::ZoneCheckMaxZoneBytes, default.max_zone_bytes),
-    }
+    ZoneCheckLimits::from_settings(bounds)
 }
 
 /// The certificate checker's limits under `bounds`: its work is

@@ -155,15 +155,6 @@ impl<'a> PolicyBudget<'a> {
     }
 }
 
-#[derive(Clone)]
-struct PolicyLimits<'a> {
-    objective: UnboundedObjective,
-    max_iterations: u64,
-    max_rational_bits: u64,
-    dense: Dense<'a>,
-    shared: Option<Budget>,
-}
-
 /// A finite exact value or positive infinity (FR-198).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExtRational {
@@ -1082,13 +1073,11 @@ fn expected_reward(
         target,
         &infinite,
         reward,
-        PolicyLimits {
-            objective,
-            max_iterations: limits.max_policy_iterations,
-            max_rational_bits: limits.max_rational_bits,
-            dense: Dense::new(limits, cancel),
-            shared: shared_budget.cloned(),
-        },
+        objective,
+        shared_budget.map_or_else(
+            || PolicyBudget::new(limits, cancel),
+            |budget| PolicyBudget::with_shared(limits, cancel, budget),
+        ),
         initial_policy,
     )?;
     Ok(UnboundedResult {
@@ -2311,7 +2300,8 @@ fn policy_iteration_reward(
     target: &[bool],
     infinite: &[bool],
     reward: &str,
-    limits: PolicyLimits<'_>,
+    objective: UnboundedObjective,
+    limits: PolicyBudget<'_>,
     mut policy: Vec<Option<usize>>,
 ) -> Result<RewardPolicySolution, UnboundedError> {
     let count = graph.product.states.len();
@@ -2357,7 +2347,7 @@ fn policy_iteration_reward(
                     }
                 }
                 let ordering = compare_ext_rational(&value, &best_value);
-                let better = match limits.objective {
+                let better = match objective {
                     UnboundedObjective::Min => ordering.is_lt(),
                     UnboundedObjective::Max => ordering.is_gt(),
                 };
