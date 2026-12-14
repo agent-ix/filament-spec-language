@@ -84,8 +84,8 @@ pub fn run_model_based_test(
 - The clause identity names a state clause or temporal clause of the checked
   package; a value clause of the checked package or of a package it imports
   directly, which runs over that package's own checked declarations; or the
-  `state`/`operation_anchor` node of an operation whose frame holds a
-  `modifies`, `creates` or `deletes` set, which is the operation's `frame`
+  `state` node with `semantic_form` `frame` of an operation whose frame holds
+  a `modifies`, `creates` or `deletes` set, which is the operation's `frame`
   clause (FSpec FR-485 "Forms"). A `frame` clause of an operation with no
   implementation binding settles `unsupported` before any case with FSpec
   FR-485 "Frame"'s diagnostic; a bound one is not selectable. The direct
@@ -98,6 +98,9 @@ pub fn run_model_based_test(
   identity are distinct. Contract counterexample evidence SHALL retain the
   selected clause's claim occurrence and that operation's original anchor
   on both routes.
+- A lower-level checked-system selection that accepts an operation anchor
+  SHALL resolve it to the operation's frame explicitly; that anchor path is
+  distinct from the direct request and plan's exact frame-node selection.
 - `ModelBasedTestRequest` holds the clause identity, the generator profile,
   `seed`, `max_cases`, `max_trace_length` (`Option<u64>`), `max_value_bits`
   (`Option<u64>`), the model subject (`Option<ModelSubject>`),
@@ -378,7 +381,6 @@ pub fn run_model_based_test(
 | FR-752-AC-20 | A precondition clause over two initial states, one whose case expansion exceeds `expansion.max_candidates` and one within it whose precondition evaluates undefined, settles `refuted`; with the undefined state absent the run settles `incomplete` naming `expansion.max_candidates`. | Test |
 | FR-752-AC-21 | AC-3's direct run, written as a result and strictly read by `read_model_based_test_result` under `max_input_bytes` and `max_working_bytes` bounds, returns the record form with label `native-model-based-test-result/1`, `result` `tested`, no `status`, `evidence`, `verdict`, `domain` or `counterexample` member and `cases.generated` at most 50, and writing the read value again gives the same canonical bytes. The reader returns the command-error form for AC-11's `max_cases` 0 refusal (`native-run-result/2`), refuses a `native-run-result/2` clause-run document, and refuses the label for `read_native_run_result` as an unsupported format naming `native-model-based-test-result/1`. It refuses a record member given as a JSON array (`cases` as `[...]` in declared order), an unknown member `x`, a removed always-written member (`cases`) and a removed nullable member (`provenance.max_value_bits`), each naming `model_based_test` and that member, and an input over `max_input_bytes` or a working size over `max_working_bytes`. | Test (TC-2102) |
 | FR-752-AC-22 | Over a no-initial model with 10000 supplied object keys, one `Int[0,1]` field per object, no operations and a holding invariant, the real model-based-test entry runs one case with `explore.states` 1 and returns `tested` without materializing the `2^10000` initial product. Its sampled trace replays and shrinks from the retained root; substituting another valid domain member without its draw context refuses replay. For the four-state AC-12 domain with a declared operation disabled at every root, initial budgets 0, 1 and 3 materialize exactly that many domain-wide roots and report the operation `undetermined` at `states`; budget 4 materializes four roots and reports it `unreachable`. A failing case whose global initial ordinal cannot be established within the initial budget settles `incomplete` naming `explore.states`, with no retained counterexample. With the complete four-state closure admitted, the same false generated-root invariant settles `refuted` with the correct canonical initial index and without an invented anchored finding; the native finding consumer still refuses that unanchored state. An undefined generated-root invariant retains `InvariantUndetermined` rather than `missing-required-artifact` or a false verdict. | Test (TC-3018) |
-
 | FR-752-AC-23 | Source and admitted-package inputs of `app` selecting dependency `lib`'s exact `Nonneg` node produce the same test record with `package` `app` and `clause.package` `lib`; a bare string `Nonneg` in `app` does not select that imported clause. A direct exact frame node and a plan step bound to that frame settle the same unsupported frame diagnostic without an implementation binding; the frame node is not replaced by its operation anchor. A failing contract case retains its exact claim occurrence and operation anchor on both routes. | Test |
 
 ## Dependencies

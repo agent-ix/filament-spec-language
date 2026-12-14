@@ -94,7 +94,10 @@ pub fn execute_plan(
 - Admission SHALL check every node, including a node a prerequisite would
   block, for an existing eligible claim occurrence and domain declaration,
   applicable closed method tuple (name, kind, extent and evidence kind), and
-  valid positive bound. An invalid member SHALL refuse before any negotiation
+  valid positive bound when one is supplied. An absent bound SHALL retain the
+  method's unbounded extent; a `model_based_test` step without a bound SHALL
+  settle `unsupported_projection`/`unbounded-extent`, with no case or
+  negotiation, as FSpec FR-192 specifies. An invalid member SHALL refuse before any negotiation
   or engine call, with `invalid_runtime_input`/`invalid-value` and that
   member's document pointer. The command SHALL prefix it with
   `/request/verification_plan/document`. A valid method lacking an available
@@ -110,8 +113,8 @@ pub fn execute_plan(
   settle it, exactly as `analyze` does, and never chooses an engine itself.
   A run request's existing `requirements.backend` selector and its options SHALL apply to that caller negotiation for every negotiated plan step.
 - The package route SHALL feed each resolved step to the existing package
-  analysis resolver and engine adapter with its original nonzero request
-  index, exact occurrence, bound, expected evidence, backend/options and
+  analysis resolver and engine adapter with its original zero-based request
+  index, including index 0, exact occurrence, bound or its absence, expected evidence, backend/options and
   effective certification. Each ready negotiated step SHALL negotiate once;
   tester and blocked steps SHALL never negotiate. A one-item adaptation SHALL
   NOT renumber a step or perform a second negotiation.
@@ -184,7 +187,6 @@ settles the same item outside a plan.
 | FR-753-AC-5 | `fsl_analyze::plan::execute_plan` over `Release` with engines holding no `temporal-satisfaction` engine returns `safe` `unsupported` with `unsupported_projection`/`unsupported-requested-capability`, `tested` `tested` from `fsl-eval`'s model-based test entry with `max_cases` 500, the given seed and `max_trace_length` 8 from `PlanInputs`, and `timely` `blocked` by `safe`; a recording `Negotiate` is asked for `safe` only, never for the blocked `timely` and never for `tested`, whose method is not negotiated; a plan document whose `package` is another identity refuses before any step, naming both identities, with `max_trace_length` `Some(8)` and with `None` alike, the identity mismatch being checked first. | Test (TC-3028) |
 | FR-753-AC-6 | Over `test/no-initial`'s `model_based_test` state-subject step, where class-P root `unbounded_cells: Population<UnboundedCell>` has an admitted `complete: false` row, `execute_plan` propagates FR-752's `ModelBasedTestRefusal {member:"subject",code:"requires_bound",cause:"requires-bound",details:{domains:[{key:DomainKey::Population{member_type:{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/UnboundedCell"],ordinal:0},ordinal:1},kind:Population(None)}]}}` into a `Declined` disposition whose result is `NotRun {refusal:{member:"subject",code:"requires_bound",cause:"requires-bound",details:{domains:[the same ordered root list]}}}`. The outcome document preserves those exact refusal fields and root key, has exit 20, and no case runs; the step is neither `unsupported` nor `failed`. | Test (TC-3018) |
 | FR-753-AC-7 | For a checked package with a state model declaring independent fields `x` and `y`, each `Int[0,1000]`, and an `attemptUpdate` operation that modifies both fields, use a complete two-object population with objects `root` and `child` and a holding invariant `Ready { true }`; compile `verify Release using v { check tested claim Ready method model_based_test domain Config::ConfigVersion bound 20; }` and run the plan with the initial snapshot and `max_trace_length` 8. The operation expansion has 2,004,002 candidate successors (two receivers × 1001 values for `x` × 1001 values for `y`). With no caller candidate setting, the step receives `AnalyzeLimits.expansion.max_candidates` 200000, `simulation.max_states` 10000000, `simulation.max_transitions` 100000000, `simulation.max_steps` 16777216 and `position_limit` 10000. Expansion stops before allocating a candidate whose charge would exceed 200000, returns no partial successor set, and settles `tested` `incomplete` with result cause `limit-reached{limit: max_candidates, value: 200000, setting: expansion.max_candidates}`; the plan's most severe category is `incomplete`, which FR-285 maps to exit 22. | Test (TC-3028) |
-
 | FR-753-AC-8 | A supplied plan of the correct package whose later node independently has a changed claim occurrence ordinal, missing domain node, inconsistent method tuple or zero bound refuses with `invalid_runtime_input`/`invalid-value` at that node's defective document member and makes zero negotiation/provider calls, also when the node would otherwise be blocked. A valid unsupported method retains its ordinary unsupported disposition and independent siblings run. | Test |
 | FR-753-AC-9 | In a three-node plan whose first node is a tester and second is a negotiated step, a recording negotiator observes the second node's original request index 1 and exact resolved occurrence, bounds, evidence and backend options exactly once; it observes neither the tester nor a third node blocked by an unsatisfied prerequisite. The step settles under the request's effective certification. Source and package dispositions agree. | Test |
 | FR-753-AC-10 | Two package steps that each complete alone under a measured finite native-join allowance share one ledger when executed together. A bound between the measured single-step spend and combined spend permits the first step and denies the second step's first unpaid charge, retaining the original counter, limit, consumed amount and typed refusal/incomplete locus; no second allowance is created. The same ledger also includes preflight and consumer-resolution charges. | Test |
