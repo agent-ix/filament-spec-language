@@ -2356,6 +2356,7 @@ fn derives_serde_codec(attributes: &[Attribute]) -> bool {
 }
 
 impl ExportCollector<'_> {
+    #[implements("FR-060-AC-11")]
     fn enter_generics(&mut self, generics: &syn::Generics) {
         self.generic_types.push(
             generics
@@ -3238,6 +3239,7 @@ struct UseVisitor<'a> {
 }
 
 impl UseVisitor<'_> {
+    #[implements("FR-060-AC-11")]
     fn projected_type(&self, owner: &Reference, member: &str) -> Option<Reference> {
         let owners = self
             .resolver
@@ -3256,6 +3258,7 @@ impl UseVisitor<'_> {
         })
     }
 
+    #[implements("FR-060-AC-11")]
     fn binding_value(&self, expression: &syn::Expr) -> PatternValue {
         let mut local = expression;
         loop {
@@ -3282,6 +3285,7 @@ impl UseVisitor<'_> {
         }
     }
 
+    #[implements("FR-060-AC-11", "FR-356-AC-10")]
     fn bind_destructure(
         &mut self,
         pattern: &syn::Pat,
@@ -3410,6 +3414,7 @@ impl UseVisitor<'_> {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn binding(&self, expression: &syn::Expr) -> Option<Reference> {
         match expression {
             syn::Expr::Path(path) if path.path.segments.len() == 1 => {
@@ -3543,6 +3548,7 @@ impl<'ast> Walk for PatternBindings<'_, '_> {
     type Frame = ();
     type Stop = std::convert::Infallible;
 
+    #[implements("FR-060-AC-11", "FR-356-AC-10")]
     fn enter(
         &mut self,
         node: Self::Node,
@@ -3797,6 +3803,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         syn::visit::visit_item_impl(self, item);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         self.with_scope();
         for input in &item.sig.inputs {
@@ -3817,6 +3824,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         self.leave_scope();
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
         self.with_scope();
         for input in &item.sig.inputs {
@@ -3843,6 +3851,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         self.leave_scope();
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_local(&mut self, local: &'ast syn::Local) {
         let field_bindings = local.init.as_ref().and_then(|init| {
             let syn::Expr::Struct(structure) = init.expr.as_ref() else {
@@ -3905,6 +3914,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         syn::visit::visit_local(self, local);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_fn_arg(&mut self, argument: &'ast syn::FnArg) {
         let attributes = match argument {
             syn::FnArg::Typed(argument) => &argument.attrs,
@@ -3915,6 +3925,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_expr_match(&mut self, expression: &'ast syn::ExprMatch) {
         self.visit_expr(&expression.expr);
         for arm in &expression.arms {
@@ -3929,6 +3940,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_expr_let(&mut self, expression: &'ast syn::ExprLet) {
         self.bind_destructure(
             &expression.pat,
@@ -3938,6 +3950,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         syn::visit::visit_expr_let(self, expression);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_expr_if(&mut self, expression: &'ast syn::ExprIf) {
         self.with_scope();
         self.visit_expr(&expression.cond);
@@ -3948,6 +3961,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_expr_while(&mut self, expression: &'ast syn::ExprWhile) {
         self.with_scope();
         self.visit_expr(&expression.cond);
