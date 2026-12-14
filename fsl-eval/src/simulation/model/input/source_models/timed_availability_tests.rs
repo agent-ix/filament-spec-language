@@ -115,7 +115,12 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let owner = prepare(bare, packages, &mut budget, &cancel, true).unwrap();
         assert_eq!(owner.unavailable_sources.timed_model_nodes().len(), 2);
+        assert_eq!(
+            owner.unavailable_sources.timed_model_nodes(),
+            fsl_package_read::TimedModelNodes::from_admitted(bare.package()).unwrap()
+        );
         assert_eq!(owner.timed_models.len(), 1);
+        assert_eq!(owner.timed_models[0].model(), "M");
         assert_ne!(
             owner.unavailable_sources.timed_model_nodes()[0].model,
             owner.unavailable_sources.timed_model_nodes()[1].model
@@ -213,8 +218,12 @@ fn retained_timed_projection_preserves_original_work_storage_and_cancellation() 
                 )
                 .map_err(dense_failure)
         };
+        let counting = cancel.count_charges();
         let mut full = NativeJoinBudget::new(u64::MAX, u64::MAX);
         assert_eq!(project(&mut full, &cancel).unwrap().0.len(), 1);
+        let stop_at = cancel.charges() as usize / 2;
+        assert!(stop_at > 2);
+        drop(counting);
         let paid = full.consumed();
         for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
             for below in [false, true] {
@@ -232,12 +241,26 @@ fn retained_timed_projection_preserves_original_work_storage_and_cancellation() 
                     assert_eq!(original.consumed(), paid);
                 } else {
                     let stop = stopped(result.unwrap_err());
-                    assert!(matches!(
-                        stop,
-                        InputPreparationStop::Native(
-                            filament_contract_model::CheckedTraversalBudgetError::Exhausted { .. }
-                        )
-                    ));
+                    let InputPreparationStop::Native(
+                        filament_contract_model::CheckedTraversalBudgetError::Exhausted {
+                            denied,
+                            paid: stopped,
+                            bound,
+                            ..
+                        },
+                    ) = stop
+                    else {
+                        panic!("first original native exhaustion")
+                    };
+                    assert_eq!(denied.kind, kind);
+                    assert_eq!(stopped, original.consumed());
+                    assert_eq!(
+                        bound,
+                        match kind {
+                            NativeJoinChargeKind::Work => paid.work - 1,
+                            NativeJoinChargeKind::Storage => paid.storage - 1,
+                        }
+                    );
                     assert!(original.first_unpaid().is_some());
                 }
             }
@@ -263,5 +286,39 @@ fn retained_timed_projection_preserves_original_work_storage_and_cancellation() 
                 }
             ))
         ));
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc, OnceLock,
+        };
+        let polls = Arc::new(AtomicUsize::new(0));
+        let retained = Arc::new(OnceLock::<Cancel>::new());
+        let weak = Arc::downgrade(&retained);
+        let seen = Arc::clone(&polls);
+        let observing = Cancel::observing(move || {
+            if seen.fetch_add(1, Ordering::SeqCst) + 1 == stop_at {
+                weak.upgrade()
+                    .unwrap()
+                    .get()
+                    .unwrap()
+                    .cancel(CancelCause::Deadline);
+            }
+        });
+        retained.set(observing.clone()).unwrap();
+        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let stop = stopped(project(&mut original, &observing).unwrap_err());
+        let InputPreparationStop::Native(
+            filament_contract_model::CheckedTraversalBudgetError::Cancelled {
+                cause: CancelCause::Deadline,
+                paid,
+                ..
+            },
+        ) = stop
+        else {
+            panic!("original mid-projection Deadline")
+        };
+        assert_eq!(paid, original.consumed());
+        assert!(paid.work >= 7 && paid.work < full.consumed().work);
+        assert_eq!(polls.load(Ordering::SeqCst), stop_at);
+        assert!(original.first_unpaid().is_none());
     });
 }
