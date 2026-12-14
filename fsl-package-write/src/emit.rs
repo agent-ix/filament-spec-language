@@ -95,8 +95,9 @@ use fsl_package_base::V2ReadLimits;
 use fsl_package_read::source_operation::{
     declared_source_operations, source_identity_segment, source_node_for_declaration,
 };
-use fsl_package_read::source_read::{AdmittedPackageRead, ClockPlaces, EvaluationWitnessSupplier};
+use fsl_package_read::source_read::{AdmittedPackageRead, EvaluationWitnessSupplier};
 use fsl_semantics::library::{ImportView, LibraryName};
+use time_source_lookup::{projected_clock_places, TimeSourceLookup, TimedClockPlaces};
 
 /// Link a source graph with the exact owner its emissions run under.
 /// Source checking without this preparation remains valid for evaluation.
@@ -186,7 +187,9 @@ pub fn link_with(
                     (
                         identity.clone(),
                         checked_data::via_selection(&import, resolved),
-                        dependency_emission(&import.package, identity).cloned().map(Arc::new),
+                        dependency_emission(&import.package, identity)
+                            .cloned()
+                            .map(Arc::new),
                     )
                 });
         let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
@@ -592,7 +595,6 @@ fn locate_output_limit(refusal: EmitRefusal, graph: &SourceCheckedGraph) -> Emit
 /// checked graph's temporal clauses and hyper clauses. Rows are keyed by the
 /// clause's [`NodeKey`], claim occurrence and optional quantified trace, so a
 /// reader finds a declaration's row without wire node identities (FR-522
-
 pub use fsl_package_base::internal::source::{ProtocolEmissionAggregate, ProtocolEmissionResult};
 
 /// Per-protocol results and the aggregate emission decision.
@@ -6368,15 +6370,17 @@ fn push_scalar_type(
 fn push_scalar_type_indexed(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
-    existing_node_ids: &mut BTreeSet<CheckedNodeId>,
+    existing_node_ids: &mut HashSet<NodeKey>,
+    keys: &mut StructuralKeys,
     id: &CheckedNodeId,
     form: &str,
     region: &CheckedSourceRegion,
-) {
-    if !existing_node_ids.insert(id.clone()) {
-        return;
+) -> Result<(), EmitRefusal> {
+    if !existing_node_ids.insert(admitted_key(keys, id)?) {
+        return Ok(());
     }
     push_scalar_type_unchecked(nodes, source_map, id, form, region);
+    Ok(())
 }
 
 fn push_scalar_type_unchecked(
@@ -7299,7 +7303,12 @@ impl<'g> TimedModelRef<'g> {
 /// Derived timed-node identities are recomputed from their written bodies, dependent
 /// timed references and source-map entries are updated, and the package
 /// identity is recomputed before the IR encoder writes the package.
-#[implements("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120", "FSpec-FR-415-AC-17")]
+#[implements(
+    "FR-093-CON-2",
+    "FSpec-FR-322-AC-21",
+    "FSpec-FR-322-AC-120",
+    "FSpec-FR-415-AC-17"
+)]
 pub fn emit_timed_models(
     base: &CheckedPackageV2,
     models: &[TimedModelNodes],
@@ -8148,15 +8157,14 @@ fn emit_package_nodes(
     )?;
     let mut timed_substitutions: Vec<(NodeKey, NodeKey)> = Vec::new();
     if !graph.time_sources().is_empty() {
-        let mut existing_node_ids: BTreeSet<CheckedNodeId> =
-            nodes.iter().map(|node| node.node_id.clone()).collect();
-        let mut clock_place_nodes = ClockPlaces::new();
-        for node in &nodes {
-            clock_place_nodes.insert(
-                node.node_id.clone(),
-                fsl_package_read::internal::read::project_clock_place(node),
-            );
-        }
+        let mut lookup = TimeSourceLookup::new(
+            ids,
+            &nodes,
+            timed_models_by_source
+                .values()
+                .flatten()
+                .flat_map(|timed| timed.place_nodes()),
+        )?;
         let text_type = match literal_type(&nodes, "text") {
             Some(id) => id,
             None => node_id(
@@ -8174,13 +8182,15 @@ fn emit_package_nodes(
             ids,
             graph,
             timed_models_by_source: &timed_models_by_source,
-            existing_node_ids: &mut existing_node_ids,
-            clock_place_nodes: &clock_place_nodes,
+            existing_node_ids: &mut lookup.existing_node_ids,
+            keys: &mut lookup.keys,
+            clock_place_nodes: &lookup.clock_place_nodes,
             text_type: &text_type,
             rational_type: &rational_type,
             nodes: &mut nodes,
             source_map: &mut source_map,
         })?;
+        drop(lookup);
         timed_substitutions.extend(emit_time_source_models(
             ids,
             graph,
@@ -8932,7 +8942,7 @@ struct TimedSourceContext<'a, 'g> {
     ids: &'a StructuralIds,
     graph: &'a SourceCheckedGraph,
     timed_models_by_source: &'a BTreeMap<(String, NodeKey), Vec<TimedModelRef<'g>>>,
-    clock_place_nodes: &'a ClockPlaces,
+    clock_place_nodes: &'a TimedClockPlaces,
     text_type: &'a CheckedNodeId,
     rational_type: &'a CheckedNodeId,
 }
@@ -8941,7 +8951,8 @@ struct TimedSourceContext<'a, 'g> {
 struct TimedGraphParts<'a> {
     nodes: &'a mut Vec<CheckedSemanticNodeV2>,
     source_map: &'a mut Vec<CheckedSourceMapEntry>,
-    existing_node_ids: &'a mut BTreeSet<CheckedNodeId>,
+    existing_node_ids: &'a mut HashSet<NodeKey>,
+    keys: &'a mut StructuralKeys,
 }
 
 /// FSpec FR-322 "Timed-model nodes": writes every time source's timed model,
@@ -8956,15 +8967,14 @@ fn emit_time_source_models(
     use_budget: &mut UseEmissionBudget,
 ) -> Result<Vec<(NodeKey, NodeKey)>, EmitRefusal> {
     let mut timed_substitutions = Vec::new();
-    let mut existing_node_ids: BTreeSet<CheckedNodeId> =
-        nodes.iter().map(|node| node.node_id.clone()).collect();
-    let mut clock_place_nodes = ClockPlaces::new();
-    for node in nodes.iter() {
-        clock_place_nodes.insert(
-            node.node_id.clone(),
-            fsl_package_read::internal::read::project_clock_place(node),
-        );
-    }
+    let mut lookup = TimeSourceLookup::new(
+        ids,
+        nodes,
+        timed_models_by_source
+            .values()
+            .flatten()
+            .flat_map(|timed| timed.place_nodes()),
+    )?;
     let text_type = match literal_type(nodes, "text") {
         Some(id) => id,
         None => node_id(
@@ -8984,7 +8994,7 @@ fn emit_time_source_models(
                 ids,
                 graph,
                 timed_models_by_source,
-                clock_place_nodes: &clock_place_nodes,
+                clock_place_nodes: &lookup.clock_place_nodes,
                 text_type: &text_type,
                 rational_type: &rational_type,
             },
@@ -8993,7 +9003,8 @@ fn emit_time_source_models(
             TimedGraphParts {
                 nodes: &mut *nodes,
                 source_map: &mut *source_map,
-                existing_node_ids: &mut existing_node_ids,
+                existing_node_ids: &mut lookup.existing_node_ids,
+                keys: &mut lookup.keys,
             },
         )?;
     }
@@ -9050,6 +9061,7 @@ fn write_time_source(
         nodes,
         source_map,
         existing_node_ids,
+        keys,
     } = parts;
     let source_timed_models = timed_models_by_source
         .get(&(source.model.clone(), source.model_node.clone()))
@@ -9099,19 +9111,21 @@ fn write_time_source(
         nodes,
         source_map,
         existing_node_ids,
+        keys,
         text_type,
         "text",
         &generated,
-    );
+    )?;
     if matches!(&source.source, TimeSourceKind::Tick { .. }) {
         push_scalar_type_indexed(
             nodes,
             source_map,
             existing_node_ids,
+            keys,
             rational_type,
             "rational",
             &generated,
-        );
+        )?;
     }
     // FSpec FR-322 "Timed-model nodes": the template `clock_place`
     // of each clock path, which S3 wrote so that a `presence_read`
@@ -9121,21 +9135,12 @@ fn write_time_source(
         fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
             .map_err(encoding)?,
     );
-    model.clock_places = source_timed_models
-        .iter()
-        .flat_map(|timed| timed.place_nodes().iter())
-        .map(|key| {
-            let id = node_id(ids, key);
-            let written = clock_place_nodes.get(&id).ok_or(
-                fsl_package_base::EmitRefusal::TimedModelWriterInvariant(
-                    "a clock place S3 wrote is emitted",
-                ),
-            )?;
-            written.clone().map_err(|error| {
-                fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
-            })
-        })
-        .collect::<Result<_, _>>()?;
+    model.clock_places = projected_clock_places(
+        source_timed_models
+            .iter()
+            .flat_map(|timed| timed.place_nodes()),
+        clock_place_nodes,
+    )?;
     // FSpec FR-322 "Timed-model nodes": one `urgency` node for each
     // `urgent` declaration, in declared order (FR-322 "Aggregate
     // order"), each located at its declaration so that its order key
@@ -9271,10 +9276,11 @@ fn write_time_source(
             nodes,
             source_map,
             existing_node_ids,
+            keys,
             &integer_type,
             "integer",
             &generated,
-        );
+        )?;
         model.literal_types.integer = Some(integer_type);
     }
     for nominal in &source.nominal_nodes {
@@ -9284,7 +9290,8 @@ fn write_time_source(
         fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
     })? {
         // A clock place is S3's node, emitted with the graph.
-        if existing_node_ids.contains(&node.node_id) {
+        let key = admitted_key(keys, &node.node_id)?;
+        if existing_node_ids.contains(&key) {
             continue;
         }
         if node.occurrences.is_empty() {
@@ -9310,7 +9317,7 @@ fn write_time_source(
                 temporal_intervals: None,
             });
         }
-        existing_node_ids.insert(node.node_id.clone());
+        existing_node_ids.insert(key);
         nodes.push(node);
     }
     Ok(())
@@ -13397,10 +13404,10 @@ pub(crate) mod equality_reader;
 /// IR's `requires-bound` at the pinned IR revision.
 #[cfg(test)]
 mod extent_agreement;
+pub(crate) use fsl_package_base::internal::{IdentityRowSelection, RetainedNodes};
 pub use fsl_package_base::{
     clock_configuration_invalid_field, clock_kind, is_model_binding_name, profile_clock_kind,
 };
-pub(crate) use fsl_package_base::internal::{IdentityRowSelection, RetainedNodes};
 pub(crate) use fsl_package_base::{
     Emission, EqualityFactWitness, EqualityFactWitnessRow, EqualityOperandTypeRole,
     EqualityProducerEmissionRow, EqualityUnitRole, SelectedModelEnumShapeCaseRow,
@@ -13617,11 +13624,12 @@ pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;
 pub use request::{
-    dependency_emission, emit, emitted_package_name, remembered_emission, Analysis, Dependency, EmitPurpose,
-    EmitRequest, Linked, Package, ProtocolResults, RegionResolver,
+    dependency_emission, emit, emitted_package_name, remembered_emission, Analysis, Dependency,
+    EmitPurpose, EmitRequest, Linked, Package, ProtocolResults, RegionResolver,
 };
 use request::{emit_placed, purpose};
 mod reference_sets;
+mod time_source_lookup;
 mod time_source_nodes;
 mod timed_order;
 
