@@ -134,7 +134,7 @@ fn long_acyclic_call_chain_keeps_its_native_calls() {
         .expect("the acyclic chain completes on the small native stack");
 }
 
-#[trace("FR-1056-AC-1", "FR-1056-AC-3", "FR-295-AC-3", "NFR-130-AC-4")]
+#[trace("FR-1056-AC-1", "FR-1056-AC-3", "FR-295-AC-3")]
 #[test]
 fn non_tail_recursive_sum_uses_heap_continuations() {
     std::thread::Builder::new()
