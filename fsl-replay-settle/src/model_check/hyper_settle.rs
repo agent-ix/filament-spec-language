@@ -310,6 +310,7 @@ pub struct HyperSettlementRequest<'p, 'r> {
 }
 
 impl HyperSettlementRequest<'_, '_> {
+    #[implements("FR-1051-AC-43")]
     fn validate(&self) -> Result<(), HyperSettleRefusal> {
         if self.replay.identity != self.limits.identity
             || self.replay.max_witness_set != self.limits.max_witness_set

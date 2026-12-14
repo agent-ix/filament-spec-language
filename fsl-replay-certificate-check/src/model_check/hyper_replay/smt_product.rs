@@ -2,6 +2,7 @@
 //! Checker-owned normalization of the selected hyper subject's identity rows.
 
 use std::collections::{BTreeMap, BTreeSet};
+use ix_trace_rs::implements;
 
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::budget::OutputAdmission;
@@ -12,6 +13,7 @@ use crate::execute::ReplayRefusal;
 
 /// SMT product identity admits universe keys even with no initial states
 /// (FR-315-AC-59); ordinary trace replay's nonempty-initial guard differs.
+#[implements("FR-315-AC-59", "FR-1051-AC-43")]
 pub(super) fn admit_instance(
     request: &super::HyperReplayRequest<'_, '_>,
     clause: &filament_checked::model::hyper::CheckedHyperClause,
@@ -78,6 +80,7 @@ fn text(value: &str, owner: &mut OutputAdmission) -> Result<String, ReplayRefusa
 
 /// Normalize only the original checked binding; the shared writer receives
 /// already canonical component rows and performs no semantic normalization.
+#[implements("FR-1051-AC-43")]
 pub(super) fn checked_scope(
     subject: &CheckedSubject<'_>,
     owner: &mut OutputAdmission,

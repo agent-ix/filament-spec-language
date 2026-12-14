@@ -2,6 +2,7 @@
 //! Graph evidence acquisition bound to the settlement's checked owner.
 
 use filament_exact::Cancel;
+use ix_trace_rs::implements;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::bounds::ReplayLimits;
@@ -38,6 +39,7 @@ impl GraphReplayData<'_> {
     ///
     /// # Errors
     /// Preserves native source provision, reader, allocation and replay errors.
+    #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
     pub fn check(
         self,
         selected: &CheckedSubject<'_>,
@@ -171,6 +173,7 @@ impl GraphReplayData<'_> {
 }
 
 /// Bind the settings this replay domain consumes without replacing stage owners.
+#[implements("FR-1051-AC-43")]
 fn bind_model_limits(
     mut stage_limits: std::collections::BTreeMap<String, u64>,
     model_limits: ModelCheckLimits,
@@ -197,6 +200,7 @@ fn bind_model_limits(
 
 /// Model admission consumes these numeric subject fields on both routes.
 /// Reader, certificate and compiler-only settings retain their own domains.
+#[implements("FR-1051-AC-43")]
 fn bind_subject_limits(
     mut stage_limits: std::collections::BTreeMap<String, u64>,
     subject: fsl_eval::simulation::model::SubjectRunLimits,
@@ -237,6 +241,7 @@ fn bind_subject_limits(
 
 /// Repeated owned settings agree exactly; absent values are funded and
 /// derived from their original typed owner before constructing the wire.
+#[implements("FR-1051-AC-43")]
 fn bind_settings(
     stage_limits: &mut std::collections::BTreeMap<String, u64>,
     settings: &[(&'static str, u64)],

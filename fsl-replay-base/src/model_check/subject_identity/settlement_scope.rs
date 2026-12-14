@@ -2,6 +2,7 @@
 //! Concrete metadata for the data-only settlement scope boundary.
 
 use core::mem::size_of;
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
@@ -28,6 +29,7 @@ impl SubjectIdentity {
     ///
     /// # Errors
     /// The original output owner's refusal or the requested allocation failure.
+    #[implements("FR-1051-AC-43")]
     pub fn to_settlement_scope(&self, owner: &mut OutputAdmission) -> Result<Value, Error> {
         project_scope(
             &self.initial,
@@ -45,6 +47,7 @@ impl SubjectIdentity {
 ///
 /// # Errors
 /// Preserves the supplied owner's denial and native allocation failure.
+#[implements("FR-1051-AC-43")]
 pub fn project_settlement_scope(
     initial: &BTreeSet<(String, String)>,
     universes: &BTreeMap<DeclarationKey, Vec<String>>,

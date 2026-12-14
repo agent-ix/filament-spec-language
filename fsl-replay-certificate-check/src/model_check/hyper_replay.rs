@@ -119,6 +119,7 @@ pub use subject::HyperReplayRequest;
 ///
 /// # Errors
 /// Preserves native preflight, allocation, owner and cancellation refusals.
+#[implements("FR-1051-AC-43")]
 pub fn check_smt_product_binding(
     request: &HyperReplayRequest<'_, '_>,
     candidate: &fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity,
