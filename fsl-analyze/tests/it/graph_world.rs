@@ -472,10 +472,27 @@ impl World {
         limits: ReplayLimits,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<fsl_replay::GraphReplayData<'static>, ReplayRefusal> {
+        self.replay_data_for_subject(
+            claim,
+            evidence,
+            &self.subject(keys, UNLIMITED),
+            limits,
+            owner,
+        )
+    }
+
+    fn replay_data_for_subject(
+        &self,
+        claim: &CheckedStateGraphClaim,
+        evidence: &GraphEvidence,
+        subject: &ModelSubject<'_>,
+        limits: ReplayLimits,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<fsl_replay::GraphReplayData<'static>, ReplayRefusal> {
         let occurrence = claim.occurrence().expect("the original checked claim");
         let document = crate::fixture_ids::evidence_document(
             &self.package,
-            self.subject(keys, UNLIMITED).simulation,
+            subject.simulation.clone(),
             claim,
             evidence,
         );
@@ -489,7 +506,7 @@ impl World {
             envelope: GraphEvidenceEnvelope::new(
                 crate::fixture_ids::obligation_identity(),
                 fsl_route::deadlock::ItemObligation {
-                    subject: fsl_replay::SubjectIdentity::of(&self.subject(keys, UNLIMITED)),
+                    subject: fsl_replay::SubjectIdentity::of(subject),
                     kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(
                         occurrence.clone(),
                     ),
@@ -498,7 +515,7 @@ impl World {
                 occurrence.clone(),
                 occurrence.node().clone(),
                 Vec::new(),
-                UNLIMITED,
+                subject.simulation.limits.meter,
                 Vec::new(),
                 BackendId::new("fsl-en-1"),
                 document,
@@ -515,6 +532,130 @@ impl World {
             limits,
             stage_limits: BTreeMap::new(),
         })
+    }
+
+    /// Run the native engine and pass only its raw evidence to independent
+    /// settlement, retaining the original subject, clocks and resource owner.
+    pub(crate) fn settle_requested_graph(
+        &self,
+        request: StateGraphRequest<'_>,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        fsl_analyze::model_check::SettledStateGraphRun,
+        fsl_analyze::model_check::StateGraphPipelineRefusal<fsl_replay::ModelCheckSettlementError>,
+    > {
+        let selected = fsl_replay::checked_subject(
+            &request.subject.simulation,
+            request.subject.proof_bounds.clone(),
+        )
+        .expect("the original source owner");
+        let simulation = request.subject.simulation.clone();
+        let proof_bounds = request.subject.proof_bounds.clone();
+        let claims = request
+            .items
+            .iter()
+            .map(|item| item.claim)
+            .collect::<Vec<_>>();
+        let clocks = request.temporal_clock_selections.clone();
+        let mut method = fsl_replay::StateGraphMethod {
+            limits: request.limits,
+            max_depth: request
+                .max_depth
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|_| {
+                    fsl_analyze::model_check::StateGraphPipelineRefusal::HorizonOutOfRange
+                })?,
+            seed: fsl_replay::DEFAULT_WITNESS_SEED,
+            state_constraint: request.reductions.constraint.is_some(),
+        };
+        let run = fsl_analyze::model_check::check_state_graph(request, owner, cancel)?;
+        method.seed = run.seed;
+        let mut replay = Vec::new();
+        for (claim, instances) in claims.iter().zip(&run.items) {
+            let mut rows = Vec::new();
+            for instance in instances {
+                let over = instance
+                    .over
+                    .as_ref()
+                    .map(|reference| ModelInstance {
+                        population: simulation.universes[0].population.clone(),
+                        key: reference.object().as_str().to_owned(),
+                    })
+                    .into_iter()
+                    .collect();
+                let evidence = match &instance.outcome {
+                    fsl_replay::StateGraphOutcome::Witnessed { paths, .. }
+                    | fsl_replay::StateGraphOutcome::WitnessedUnchecked { paths, .. }
+                    | fsl_replay::StateGraphOutcome::HoldsReduced {
+                        witnesses: Some(paths),
+                        ..
+                    } => Some(GraphEvidence::Witness {
+                        paths: paths
+                            .iter()
+                            .map(|path| (WitnessPath::Path(path.path.clone()), path.source.clone()))
+                            .collect(),
+                        over,
+                    }),
+                    fsl_replay::StateGraphOutcome::Trapped { stem } => Some(GraphEvidence::Trap {
+                        stem: stem.clone(),
+                        closure: fsl_replay::TrapClosure::StateGraph,
+                        over,
+                    }),
+                    fsl_replay::StateGraphOutcome::PathPair {
+                        stem,
+                        first,
+                        second,
+                    } => Some(GraphEvidence::PathPair {
+                        stem: stem.clone(),
+                        first: first.clone(),
+                        second: second.clone(),
+                        over,
+                    }),
+                    fsl_replay::StateGraphOutcome::Undefined { stem, undefined } => {
+                        Some(GraphEvidence::Undefined {
+                            stem: stem.clone(),
+                            undefined: undefined.clone(),
+                            over,
+                        })
+                    }
+                    _ => None,
+                };
+                rows.push(match evidence {
+                    Some(evidence) => self.replay_data_for_subject(
+                        claim,
+                        &evidence,
+                        &ModelSubject {
+                            simulation: simulation.clone(),
+                            proof_bounds: proof_bounds.clone(),
+                        },
+                        ReplayLimits::default(),
+                        owner,
+                    ),
+                    None => Err(ReplayRefusal::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "test",
+                            "no-graph-evidence",
+                        ),
+                    )),
+                });
+            }
+            replay.push(rows);
+        }
+        fsl_analyze::model_check::settle_state_graph_run(
+            run,
+            fsl_analyze::model_check::GraphRunSettlementRequest {
+                method,
+                subject: selected,
+                claims,
+                clocks,
+                replay,
+            },
+            owner,
+            cancel,
+            None,
+        )
     }
 
     /// Recompile and replay the evidence document `document` as written, so

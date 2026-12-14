@@ -19,8 +19,8 @@ use std::sync::Mutex;
 use filament_exact::{Cancel, CancelCause, ObjectReference};
 use fsl_analyze::model_check::{
     check_and_settle_state_graph, check_state_graph, inject_spill_failure_once, FingerprintBits,
-    FingerprintOptions, FingerprintSeed, GraphEdge, ModelCheckRefusal, StateGraphNodeIndex,
-    SettledStateGraphRun, StateGraphItem, StateGraphRequest, StateGraphRun,
+    FingerprintOptions, FingerprintSeed, GraphEdge, ModelCheckRefusal, SettledStateGraphRun,
+    StateGraphItem, StateGraphNodeIndex, StateGraphRequest, StateGraphRun,
 };
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
@@ -3906,13 +3906,9 @@ fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
         "function narrow using v(x: Integer): Int[0, 0] pure { x }\n",
     );
     let request = world.request(&["v"], vec![world.item("Never")], no_samples());
-    let settled = check_and_settle_state_graph(
-        request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |_, _replay_owner| panic!("a no-witness item has no evidence to replay"),
-    )
-    .expect("the completed state-graph run settles");
+    let settled = world
+        .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+        .expect("the completed state-graph run settles");
 
     crate::state_graph::assert_outcome_fields(
         &(settled.run.items[0][0].outcome),

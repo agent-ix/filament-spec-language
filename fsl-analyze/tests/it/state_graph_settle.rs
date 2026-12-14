@@ -5,10 +5,8 @@
 //! rejects or a limit stops never settles `proved`, whatever its evidence's
 //! replay gives.
 //!
-//! The replay of an outcome's evidence (FR-170) is supplied to the map by
-//! the caller. Unless a test says otherwise, these tests supply a reproduced
-//! result against the world's own package, so every certificate rejection
-//! below is the certificate's own.
+//! Replay receives raw evidence and the original checked request. The
+//! independent checker determines whether that evidence reproduces.
 
 use fsl_package::EmitLimits;
 use std::collections::BTreeMap;
@@ -257,8 +255,7 @@ fn method(limits: ModelCheckLimits) -> StateGraphMethod {
     }
 }
 
-/// How a test settles: the run's method, the cancellation
-/// handle, and the replay result the caller hands the map.
+/// The run's original method and cancellation handle.
 struct Settling {
     method: StateGraphMethod,
     cancel: Cancel,
@@ -472,21 +469,9 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         seed: None,
         retained: None,
     };
-    let settled = check_and_settle_state_graph(
-        request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |_, _replay_owner| {
-            Ok(GraphReplayResult {
-                settlement: GraphReplaySettlement::Reproduced,
-                evaluated_predicates: Vec::new(),
-                closure_nodes: None,
-                first_target: None,
-                unique_path: false,
-            })
-        },
-    )
-    .expect("the state-graph engine and settlement map both complete");
+    let settled = world
+        .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+        .expect("the state-graph engine and settlement map both complete");
 
     assert_eq!(settled.records.len(), 1);
     assert_eq!(settled.records[0].len(), AB.len());
@@ -521,28 +506,16 @@ fn the_state_graph_request_constraint_reaches_instance_record_selection() {
         if state_constraint {
             request.reductions.constraint = Some("AllStates".to_owned());
         }
-        check_and_settle_state_graph(
-            request,
-            &mut graph_output_owner,
-            &Cancel::new(),
-            |_, _replay_owner| {
-                Ok(GraphReplayResult {
-                    settlement: GraphReplaySettlement::Reproduced,
-                    evaluated_predicates: Vec::new(),
-                    closure_nodes: None,
-                    first_target: None,
-                    unique_path: false,
-                })
-            },
-        )
-        .expect("the requested state-graph run settles")
-        .records
-        .into_iter()
-        .next()
-        .expect("one clause")
-        .into_iter()
-        .next()
-        .expect("one bound record")
+        world
+            .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+            .expect("the requested state-graph run settles")
+            .records
+            .into_iter()
+            .next()
+            .expect("one clause")
+            .into_iter()
+            .next()
+            .expect("one bound record")
     };
     let p = settle(false);
     let q = settle(true);
@@ -1050,13 +1023,9 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
             classes: vec![vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]],
         });
 
-    let symmetric_result = check_and_settle_state_graph(
-        symmetric_request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |_, _replay_owner| panic!("a reduced symmetry proof has no evidence to replay"),
-    )
-    .expect("symmetry engine and settlement complete");
+    let symmetric_result = symmetric
+        .settle_requested_graph(symmetric_request, &mut graph_output_owner, &Cancel::new())
+        .expect("symmetry engine and settlement complete");
     let symmetric_instance = &symmetric_result.run.items[0][0];
     let StateGraphOutcome::HoldsReduced {
         reductions,
@@ -1105,13 +1074,9 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         vec![symmetric.item("AlwaysReachesTwo")],
         no_samples(),
     );
-    let exhaustive = check_and_settle_state_graph(
-        exhaustive_request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |_, _replay_owner| panic!("an exhaustive Holds proof carries no replay evidence"),
-    )
-    .expect("unreduced engine and certificate settlement complete");
+    let exhaustive = symmetric
+        .settle_requested_graph(exhaustive_request, &mut graph_output_owner, &Cancel::new())
+        .expect("unreduced engine and certificate settlement complete");
     assert!(matches!(
         exhaustive.run.items[0][0].outcome,
         StateGraphOutcome::Holds { .. }
@@ -1237,13 +1202,9 @@ fn the_pipeline_settles_non_preserving_reduction_before_expansion() {
     let mut request = world.request(&["j"], vec![world.item("InOneWay")], no_samples());
     request.reductions.partial_order = true;
 
-    let settled = check_and_settle_state_graph(
-        request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |_, _replay_owner| panic!("a refusal before exploration has no evidence to replay"),
-    )
-    .expect("the request is settled");
+    let settled = world
+        .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+        .expect("the request is settled");
     assert!(settled.run.graph.nodes.is_empty());
     assert!(matches!(
         settled.records[0][0].value.native_value(),
