@@ -24,6 +24,7 @@ use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
+use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     settle_state_graph, AppliedReduction, CertificateLocus, CertificateRule, Certification,
     ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal, DisagreementCause, Execution,
