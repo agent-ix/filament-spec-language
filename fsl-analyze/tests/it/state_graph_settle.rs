@@ -609,7 +609,10 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
     )
     .unwrap();
     let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
-    request.subject = native.clone();
+    request.subject = fsl_eval::model_subject::ModelSubject {
+        simulation: native.simulation.clone(),
+        proof_bounds: native.proof_bounds.clone(),
+    };
     let run = check_state_graph(request, &mut owner, &cancel).unwrap();
     let instance = &run.items[0][0];
     let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
@@ -631,7 +634,10 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
             "competing-observation",
             "original-observation-denial",
         ] {
-            let mut subject = native.clone();
+            let mut subject = fsl_eval::model_subject::ModelSubject {
+                simulation: native.simulation.clone(),
+                proof_bounds: native.proof_bounds.clone(),
+            };
             if packaged {
                 subject.simulation.input = input.input();
             }
