@@ -126,6 +126,7 @@ impl GraphReplayData<'_> {
         // Only these model settings belong to graph replay's wire domain. The
         // other stage entries retain their original reader/certificate owners.
         let stage_limits = bind_model_limits(self.stage_limits, model_limits, owner)?;
+        let stage_limits = bind_subject_limits(stage_limits, selected.limits, owner)?;
         let envelope = self.envelope;
         let wire = ReplayRequestWire {
             package: ReplayPackage::read(bytes, self.limits.input_bytes)
@@ -190,7 +191,58 @@ fn bind_model_limits(
         ),
         ("identity.input_bytes", model_limits.identity.input_bytes),
     ];
-    for (name, value) in model_settings {
+    bind_settings(&mut stage_limits, &model_settings, owner)?;
+    Ok(stage_limits)
+}
+
+/// Model admission consumes these numeric subject fields on both routes.
+/// Reader, certificate and compiler-only settings retain their own domains.
+fn bind_subject_limits(
+    mut stage_limits: std::collections::BTreeMap<String, u64>,
+    subject: fsl_eval::simulation::model::SubjectRunLimits,
+    owner: &mut OutputAdmission,
+) -> Result<std::collections::BTreeMap<String, u64>, ReplayRefusal> {
+    use fsl_foundation::Setting;
+    let n = subject.normalization;
+    let o = subject.observation;
+    let settings = [
+        (
+            Setting::ModelDeclarationRecords.name(),
+            n.declaration_records,
+        ),
+        (Setting::ModelDerivationFacts.name(), n.derivation_facts),
+        (
+            Setting::ModelEffectiveDeclarations.name(),
+            n.effective_declarations,
+        ),
+        (
+            Setting::ModelDispatchCandidates.name(),
+            n.dispatch_candidates,
+        ),
+        (Setting::ModelWorkUnits.name(), n.work_units),
+        (Setting::ModelAncestorSteps.name(), n.ancestor_steps),
+        (Setting::ModelFamilySteps.name(), n.family_steps),
+        (Setting::IntakeInputBytes.name(), n.intake.input_bytes),
+        (
+            Setting::ModelSequenceMaximum.name(),
+            u64::from(n.intake.sequence_maximum),
+        ),
+        (Setting::ObservationInputBytes.name(), o.document_bytes),
+        (Setting::ObservationObjects.name(), o.objects_per_document),
+        (Setting::ObservationValues.name(), o.values_per_document),
+    ];
+    bind_settings(&mut stage_limits, &settings, owner)?;
+    Ok(stage_limits)
+}
+
+/// Repeated owned settings agree exactly; absent values are funded and
+/// derived from their original typed owner before constructing the wire.
+fn bind_settings(
+    stage_limits: &mut std::collections::BTreeMap<String, u64>,
+    settings: &[(&'static str, u64)],
+    owner: &mut OutputAdmission,
+) -> Result<(), ReplayRefusal> {
+    for &(name, value) in settings {
         if let Some(claimed) = stage_limits.get(name) {
             if *claimed != value {
                 return Err(ReplayRefusal::Request(
@@ -216,7 +268,7 @@ fn bind_model_limits(
         owned_name.push_str(name);
         stage_limits.insert(owned_name, value);
     }
-    Ok(stage_limits)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -225,6 +277,116 @@ mod tests {
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
+
+    fn subject_limits() -> fsl_eval::simulation::model::SubjectRunLimits {
+        fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: Default::default(),
+            observation: Default::default(),
+            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 97 },
+            meter: fsl_replay_base::limits::spine_limits::default_accounting(101),
+            emit: fsl_package_base::EmitLimits::fixture(),
+        }
+    }
+
+    #[test]
+    #[trace("FR-1051-AC-43", "FR-255-AC-57")]
+    fn graph_subject_limit_binding_reaches_the_actual_reader_without_replacing_other_domains() {
+        let mut subject = subject_limits();
+        subject.normalization.work_units = 31;
+        subject.normalization.intake.sequence_maximum = 37;
+        subject.observation.document_bytes = 41;
+        subject.observation.objects_per_document = 43;
+        subject.observation.values_per_document = 47;
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100,
+            output_bytes: 4096,
+        });
+        let stage = bind_subject_limits(
+            BTreeMap::from([
+                (fsl_foundation::Setting::I2Nodes.name().to_owned(), 53),
+                (
+                    fsl_foundation::Setting::CertificateCheckMaxCertificateBytes
+                        .name()
+                        .to_owned(),
+                    59,
+                ),
+            ]),
+            subject,
+            &mut owner,
+        )
+        .unwrap();
+        let stage = fsl_replay_base::limits::spine_limits::StageLimits::with_named(stage).unwrap();
+        let caller = fsl_replay_certificate_check::execute::recompile::request_limits(
+            &stage,
+            subject.meter,
+            ReplayLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(caller.spine.model, subject.normalization);
+        assert_eq!(
+            (
+                caller.observation.document_bytes,
+                caller.observation.objects_per_document,
+                caller.observation.values_per_document
+            ),
+            (41, 43, 47)
+        );
+        assert_eq!(caller.spine.imports.nodes, 53);
+        assert_eq!(
+            stage.bound(fsl_foundation::Setting::CertificateCheckMaxCertificateBytes),
+            Some(59)
+        );
+    }
+
+    #[test]
+    #[trace("FR-1051-AC-43")]
+    fn graph_subject_limit_binding_refuses_competing_normalization_and_observation_claims() {
+        use fsl_foundation::SettingLimits;
+        let subject = subject_limits();
+        for setting in [
+            fsl_foundation::Setting::ModelWorkUnits,
+            fsl_foundation::Setting::ObservationValues,
+        ] {
+            let mut stage = subject
+                .normalization
+                .bounds()
+                .into_iter()
+                .chain(subject.observation.bounds())
+                .map(|(name, value)| (name.name().to_owned(), value))
+                .collect::<BTreeMap<_, _>>();
+            *stage.get_mut(setting.name()).unwrap() += 1;
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            });
+            assert!(matches!(
+                bind_subject_limits(stage, subject, &mut owner),
+                Err(ReplayRefusal::Request(
+                    fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch
+                ))
+            ));
+        }
+    }
+
+    #[test]
+    #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
+    fn graph_subject_limit_binding_preserves_the_original_output_owner_exhaustion() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 3,
+            output_bytes: 4096,
+        });
+        owner.admit_work(3).unwrap();
+        assert!(matches!(
+            bind_subject_limits(BTreeMap::new(), subject_limits(), &mut owner),
+            Err(ReplayRefusal::OutputAdmission(
+                OutputAdmissionFailure::Work {
+                    limit: 3,
+                    consumed: 3,
+                    requested: 1
+                }
+            ))
+        ));
+    }
 
     #[test]
     #[trace("FR-1051-AC-43")]
