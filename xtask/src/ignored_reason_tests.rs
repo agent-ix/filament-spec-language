@@ -480,7 +480,6 @@ fn workspace_scan_excludes_task_cargo_sources() {
 
 /// Provenance: QSL-2852. Runs in the default xtask library suite in CI.
 #[test]
-#[ignore = "QSL-4360: three analyze_family_cli ignore reasons remain foreign-held under open #5788"]
 fn every_ignored_test_in_the_workspace_cites_a_ticket_or_ci_target() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
