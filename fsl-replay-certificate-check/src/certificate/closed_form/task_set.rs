@@ -14,8 +14,8 @@ use filament_exact::{Identifier, Rational};
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
-use fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis;
 use fsl_foundation::QualifiedName;
+use fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis;
 
 use fsl_replay_base::certificate::closed_form::task_set::vocabulary;
 pub use vocabulary::{
@@ -99,7 +99,7 @@ pub fn refusal_cause(refusal: &TaskSetRefusal) -> &'static str {
 
 /// Admit `tasks` as the task set `name`.
 #[implements("FR-246-AC-2")]
-pub fn admit_task_set(
+pub(crate) fn admit_task_set(
     name: QualifiedName,
     tasks: Vec<ClosedFormTask>,
 ) -> Result<TaskSet, TaskSetRefusal> {
@@ -158,7 +158,7 @@ fn check_task(task: &ClosedFormTask) -> Result<(), TaskSetRefusal> {
 
 /// Admit `claim` over `task_set`, checking the analysis preconditions.
 #[implements("FR-246-AC-2")]
-pub fn admit_schedule_subject(
+pub(crate) fn admit_schedule_subject(
     task_set: TaskSet,
     claim: ClosedFormScheduleClaim,
 ) -> Result<ScheduleSubject, TaskSetRefusal> {
@@ -205,7 +205,7 @@ pub fn admit_schedule_subject(
 
 /// The closed-form analysis the claim names (RT-7).
 #[implements("FR-248-AC-1", "FR-248-AC-3")]
-pub fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
+pub(crate) fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
     match subject.claim() {
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => ClosedFormAnalysis::EdfQpa,
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => ClosedFormAnalysis::AmcRtb,
@@ -216,7 +216,7 @@ pub fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
 
 /// The tasks a fixed-priority or AMC analysis visits, highest priority first.
 #[implements("FR-248-AC-1")]
-pub fn by_priority(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
+pub(crate) fn by_priority(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
     let mut tasks: Vec<&ClosedFormTask> = subject.task_set().tasks().iter().collect();
     tasks.sort_by_key(|task| task.priority);
     tasks
@@ -224,7 +224,7 @@ pub fn by_priority(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
 
 /// The tasks of higher priority than `task`.
 #[implements("FR-248-AC-1")]
-pub fn higher_priority<'a>(
+pub(crate) fn higher_priority<'a>(
     subject: &'a ScheduleSubject,
     task: &'a ClosedFormTask,
 ) -> impl Iterator<Item = &'a ClosedFormTask> {
@@ -238,7 +238,7 @@ pub fn higher_priority<'a>(
 /// The bound a task's response time is held to: the claim's `d` for the
 /// task a response claim names, the task's deadline otherwise.
 #[implements("FR-248-AC-1")]
-pub fn bound<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> &'a Rational {
+pub(crate) fn bound<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> &'a Rational {
     match subject.claim() {
         ClosedFormScheduleClaim::Response { task: named, bound } if *named == task.name => bound,
         ClosedFormScheduleClaim::Response { .. } | ClosedFormScheduleClaim::Schedulable(_) => {
@@ -249,7 +249,7 @@ pub fn bound<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> &'a 
 
 /// The tasks the claim's fixed-priority analysis covers, in analysis order.
 #[implements("FR-248-AC-1")]
-pub fn analysed(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
+pub(crate) fn analysed(subject: &ScheduleSubject) -> Vec<&ClosedFormTask> {
     match subject.claim() {
         ClosedFormScheduleClaim::Response { task, .. } => {
             subject.task_set().task(task).into_iter().collect()

@@ -85,6 +85,10 @@ macro_rules! test_support_public {
 mod shared_world;
 
 #[cfg(test)]
+#[path = "../tests/support/schedule_source.rs"]
+pub(crate) mod schedule_source;
+
+#[cfg(test)]
 pub(crate) mod test_support;
 
 #[cfg(test)]

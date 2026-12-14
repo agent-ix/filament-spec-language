@@ -18,7 +18,7 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::TerminalValue::{Incomplete, IncompleteShared};
 use fsl_replay::{
-    task_set_refusal_cause, task_set_refusal_code, ClosedFormAnalysis,
+    task_set_refusal_cause, task_set_refusal_code, CheckedSchedule, ClosedFormAnalysis,
     ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, DeclineCode, MissEvidence,
     ProofRefusalCause, QualifiedName, ScheduleSubject, TaskSetRefusal, TerminalValue,
 };
@@ -77,6 +77,7 @@ pub(super) fn schedule_item<'a>(
     Some(subject_item(
         request_index,
         subject,
+        CheckedSchedule::from_checked(package, claim).ok(),
         name,
         unit,
         max_demand_points,
@@ -108,6 +109,7 @@ pub(super) fn refused_item<'a>(
 pub(super) fn subject_item<'a>(
     request_index: RequestIndex,
     subject: ScheduleSubject,
+    admitted: Option<CheckedSchedule>,
     name: String,
     unit: String,
     max_demand_points: u64,
@@ -126,10 +128,16 @@ pub(super) fn subject_item<'a>(
             super::accounting::update(&mut accounting, |record| {
                 record.set_limit("max_demand_points", max_demand_points)
             });
+            // The checker admitted this claim from the package itself; a producer
+            // subject the checker refuses has no verdict to settle.
+            let Some(schedule) = admitted.as_ref() else {
+                return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN))
+                    .with_accounting(accounting));
+            };
             let outcome =
                 schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
             let miss = miss_wire(&name, &unit, &subject, &outcome);
-            let (value, outcome) = match settle_analyzed(&subject, outcome, output_owner, cancel) {
+            let (value, outcome) = match settle_analyzed(schedule, outcome, output_owner, cancel) {
                 Ok(pair) => pair,
                 Err(ClosedFormRetentionError::OutputAdmission { original, failure }) => {
                     return Err(super::AnalyzeRefusal::ClosedFormRetention {
@@ -163,18 +171,16 @@ pub(super) fn subject_item<'a>(
 }
 
 /// FR-248's verdict map over EN-7's outcome: an owned stop is retained under
-/// the output owner (FSpec-FR-331-AC-87), and every claimed verdict settles
-/// only after the checker's independent recomputation agrees.
+/// the output owner (FSpec-FR-331-AC-87), and every claimed verdict is the
+/// checker's own settlement over the subject it admitted for the claim, so
+/// this code writes no certification (FR-248-AC-6).
 #[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3", "FSpec-FR-331-AC-87")]
 pub(super) fn settle_analyzed(
-    subject: &ScheduleSubject,
+    schedule: &CheckedSchedule,
     outcome: fsl_replay::ClosedFormOutcome,
     owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &filament_exact::Cancel,
 ) -> Result<(TerminalValue, fsl_replay::ClosedFormOutcome), ClosedFormRetentionError> {
-    use filament_semantic_value::catalog::Category;
-    use fsl_replay::{Certification, InconclusiveCause, ProofBasis};
-
     match outcome {
         fsl_replay::ClosedFormOutcome::Stopped(cause) => {
             match TerminalValue::Incomplete(cause).try_split_for_retention(owner) {
@@ -195,41 +201,15 @@ pub(super) fn settle_analyzed(
             TerminalValue::IncompleteShared(std::sync::Arc::clone(&cause)),
             fsl_replay::ClosedFormOutcome::StoppedShared(cause),
         )),
-        outcome @ fsl_replay::ClosedFormOutcome::Schedulable(_) => Ok((
-            checked_claim(
-                subject,
-                &outcome,
-                Category::Success,
-                TerminalValue::Proved {
-                    basis: ProofBasis::ClosedForm {
-                        analysis: admission::analysis(subject),
-                    },
-                    certification: Certification::Certified,
-                },
-                cancel,
-            ),
-            outcome,
-        )),
-        outcome @ fsl_replay::ClosedFormOutcome::Miss(_) => Ok((
-            checked_claim(
-                subject,
-                &outcome,
-                Category::Violation,
-                TerminalValue::Refuted,
-                cancel,
-            ),
-            outcome,
-        )),
-        outcome @ fsl_replay::ClosedFormOutcome::SufficientTestFailed(_) => Ok((
-            checked_claim(
-                subject,
-                &outcome,
-                Category::Inconclusive,
-                TerminalValue::Inconclusive(InconclusiveCause::SufficientTestFailed),
-                cancel,
-            ),
-            outcome,
-        )),
+        outcome => {
+            let (value, outcome, _) = schedule.settle(outcome, cancel).into_parts();
+            match outcome {
+                Some(outcome) => Ok((value, outcome)),
+                None => Err(ClosedFormRetentionError::UnexpectedTerminal(Box::new(
+                    value,
+                ))),
+            }
+        }
     }
 }
 
@@ -242,32 +222,6 @@ fn stopped_outcome(
         Incomplete(cause) => Ok(fsl_replay::ClosedFormOutcome::Stopped(cause)),
         IncompleteShared(cause) => Ok(ClosedFormOutcome::StoppedShared(cause)),
         terminal => Err(Box::new(terminal)),
-    }
-}
-
-/// The claimed verdict, kept only when the checker's recomputation agrees.
-#[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3")]
-fn checked_claim(
-    subject: &ScheduleSubject,
-    outcome: &fsl_replay::ClosedFormOutcome,
-    claimed: filament_semantic_value::catalog::Category,
-    agreed: TerminalValue,
-    cancel: &filament_exact::Cancel,
-) -> TerminalValue {
-    use filament_semantic_value::catalog::Category;
-    use fsl_replay::{ClosedFormCheck, DisagreementCause, IncompleteCause, InconclusiveCause};
-
-    match fsl_replay::recompute(subject, outcome, cancel) {
-        ClosedFormCheck::Agrees => agreed,
-        ClosedFormCheck::Cancelled(source) => {
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source })
-        }
-        ClosedFormCheck::Disagrees(_) => TerminalValue::Inconclusive(
-            InconclusiveCause::ReplayParity(DisagreementCause::NoValue {
-                proved: fsl_replay::ReplayResultVerdict::from_category(claimed),
-                replayed: fsl_replay::ReplayResultVerdict::from_category(Category::Inconclusive),
-            }),
-        ),
     }
 }
 
