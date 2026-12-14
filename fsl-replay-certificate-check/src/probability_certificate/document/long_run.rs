@@ -1749,6 +1749,14 @@ fn check_scheduled(
         // Under a workload no choice exists to name.
         return Ok(checked(malformed_member("policy")));
     }
+    if !workload
+        && cx.witness_root.is_some()
+        && document.components.iter().any(|c| c.zero_weight.is_some())
+    {
+        // The scheduled-witness route checks no zero-weight pair, so an extra
+        // pair would be accepted unchecked: it is malformed evidence here.
+        return Ok(checked(malformed_member("components")));
+    }
     if workload && !scheduler.is_empty() {
         // A workload has no scheduler to rebuild a chain from.
         return Ok(LongRunRefutation::SchedulerRefused);
@@ -2500,6 +2508,15 @@ fn check_mdp(
         return Ok(malformed_member("values"));
     }
     let values = values.into_iter().flatten().collect::<Vec<_>>();
+    // FR-412: malformed component coverage is decided for every component
+    // before any equation of any component.
+    for (mec, entry) in entry_of.iter().enumerate() {
+        let component = &document.components[entry.ok_or(ProbabilityDocumentError::Malformed)?];
+        if let Some(rejection) = zero_weight::coverage(component, &zero_components[mec], &keys, cx)?
+        {
+            return Ok(rejection);
+        }
+    }
     // Each component, in ascending order of its least state.
     for (mec, entry) in entry_of.iter().enumerate() {
         let component = &document.components[entry.ok_or(ProbabilityDocumentError::Malformed)?];

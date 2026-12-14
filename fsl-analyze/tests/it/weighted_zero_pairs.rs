@@ -669,6 +669,35 @@ fn assert_actual_refutation(world: &World, name: &str, expected: i64) {
             .unwrap(),
         fsl_replay::ProbabilityWitnessReplay::Reproduced(_)
     ));
+    // FR-412: the scheduled-witness route checks no zero-weight pair, so an
+    // extra pair on the honest refutation is malformed at `components`.
+    let mut tampered = document.clone();
+    let component = &mut tampered.certificate.components[0];
+    component.zero_weight = Some(LongRunClassPair {
+        value: component.value.clone(),
+        gain: q(0, 1),
+        bias: component.bias.clone(),
+        policy: component.policy.clone().unwrap_or_default(),
+    });
+    let mut forged = witness.clone();
+    forged.subsystem = Some(Box::new(
+        fsl_replay::subsystem_from_weighted_long_run(&tampered, limits(), &Cancel::new()).unwrap(),
+    ));
+    let refused = world.checker().replay_witness(
+        &forged.item,
+        &forged,
+        &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(
+            refused,
+            Err(fsl_replay::ProbabilityWitnessError::CertificateRejected(ref r))
+                if r.rule == ProbabilityCertificateRule::Malformed
+                    && r.at == ProbabilityCertificateLocus::Member("components")
+        ),
+        "{name}: extra zero_weight on a refutation: {refused:?}"
+    );
 }
 #[trace("FR-199-AC-6", "FR-201-AC-92", "FSpec-FR-412-AC-46")]
 #[test]
@@ -928,4 +957,75 @@ fn scalar_zero_pair_actual_refutation_routes_to_the_positive_attainer_or_zero_ti
         );
         assert_actual_refutation(&world, "Min", 0);
     }
+}
+#[trace("FR-199-AC-6", "FR-201-AC-92", "FSpec-FR-412-AC-46")]
+#[test]
+fn scalar_zero_pair_coverage_of_every_component_is_decided_before_any_equation() {
+    let world = world(
+        &[
+            e("s1", 0, 1, 0),
+            e("s2", 0, 2, 0),
+            e("p1", 1, 1, 1),
+            e("z1", 1, 1, 0),
+            e("p2", 2, 2, 1),
+            e("z2", 2, 2, 0),
+        ],
+        "s.phase = 1 or s.phase = 2",
+        ">= rational(1,4)",
+        "<= rational(99,100)",
+    );
+    let honest = fsl_replay::read_weighted_long_run_probability_certificate(
+        &produce(&world, "Min"),
+        limits(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(honest.certificate.components.len(), 2);
+    assert!(honest
+        .certificate
+        .components
+        .iter()
+        .all(|component| component.zero_weight.is_some()));
+    let check = |document: &fsl_replay::WeightedLongRunProbabilityDocument| {
+        let bytes = fsl_replay::write_weighted_long_run_probability_certificate(
+            document,
+            limits(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        world
+            .checker()
+            .check_document_as(
+                world.package.checked().probabilistic_model().claims(),
+                &document.certificate.identity,
+                &bytes,
+                CertificateRole::Claim,
+                limits(),
+                &Cancel::new(),
+            )
+            .unwrap()
+    };
+    let malformed = |checked: &ExactProbabilityCertificateCheck| {
+        matches!(checked, ExactProbabilityCertificateCheck::Rejected(r)
+            if r.rule == ProbabilityCertificateRule::Malformed
+                && r.at == ProbabilityCertificateLocus::Member("components"))
+    };
+    for (bad_gain, missing) in [(0, 1), (1, 0)] {
+        let mut document = honest.clone();
+        document.certificate.components[bad_gain].gain = q(1, 1);
+        document.certificate.components[missing].zero_weight = None;
+        let checked = check(&document);
+        assert!(
+            malformed(&checked),
+            "bad gain in {bad_gain}, missing pair in {missing}: {checked:?}"
+        );
+    }
+    let mut document = honest.clone();
+    document.certificate.components[0].gain = q(1, 1);
+    let checked = check(&document);
+    assert!(
+        matches!(&checked, ExactProbabilityCertificateCheck::Rejected(r)
+            if r.rule == ProbabilityCertificateRule::InequalityFails),
+        "complete coverage keeps the numerical rejection: {checked:?}"
+    );
 }

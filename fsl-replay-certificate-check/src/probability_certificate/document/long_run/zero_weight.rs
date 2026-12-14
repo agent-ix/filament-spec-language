@@ -127,35 +127,33 @@ fn selected(
     }
 }
 
+/// Component coverage of the auxiliary pair: present exactly when the
+/// component has zero-weight subcomponents, with bias on exactly their states.
+/// Decided for every component before any equation of any component (FR-412).
 #[implements("FR-199-AC-6", "FR-201-AC-92")]
-pub(super) fn check(
-    e: Evidence<'_>,
+pub(super) fn coverage(
+    component: &LongRunProbabilityComponent,
+    parts: &[Vec<usize>],
+    keys: &[&ProbabilityProductKey],
     cx: &mut Context<'_>,
 ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
-    if e.parts.is_empty() {
-        return Ok(e
-            .component
+    if parts.is_empty() {
+        return Ok(component
             .zero_weight
             .as_ref()
             .map(|_| malformed_member("components")));
     }
-    let Some(pair) = &e.component.zero_weight else {
+    let Some(pair) = &component.zero_weight else {
         return Ok(Some(malformed_member("components")));
     };
     cx.reserve(
-        e.parts
+        parts
             .iter()
             .map(Vec::len)
             .sum::<usize>()
             .saturating_mul(std::mem::size_of::<usize>()),
     )?;
-    cx.reserve(
-        pair.policy
-            .len()
-            .saturating_mul(std::mem::size_of::<(usize, Vec<usize>)>()),
-    )?;
-    let union = e
-        .parts
+    let union = parts
         .iter()
         .flatten()
         .copied()
@@ -165,10 +163,26 @@ pub(super) fn check(
     }
     for state in &union {
         cx.work(1)?;
-        if value(&pair.bias, e.keys[*state]).is_none() {
+        if value(&pair.bias, keys[*state]).is_none() {
             return Ok(Some(malformed_member("components")));
         }
     }
+    Ok(None)
+}
+
+#[implements("FR-199-AC-6", "FR-201-AC-92")]
+pub(super) fn check(
+    e: Evidence<'_>,
+    cx: &mut Context<'_>,
+) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
+    let Some(pair) = &e.component.zero_weight else {
+        return Ok(None);
+    };
+    cx.reserve(
+        pair.policy
+            .len()
+            .saturating_mul(std::mem::size_of::<(usize, Vec<usize>)>()),
+    )?;
     let mut witness = None;
     for part in e.parts {
         cx.work(1)?;
