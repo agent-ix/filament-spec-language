@@ -5838,7 +5838,6 @@ baseline	fsl-export	function	evidence::artifact::read
 baseline	fsl-export	function	evidence::outcome::probe_failure
 baseline	fsl-export	function	evidence::outcome::unavailable
 baseline	fsl-export	function	evidence::outcome::unsupported_projection
-baseline	fsl-export	function	evidence::replay::snapshot_value
 baseline	fsl-export	function	evidence::settle::settle_lean
 baseline	fsl-export	function	evidence::settle::settle_tlc
 baseline	fsl-export	function	source::map_compiled_package
@@ -5875,7 +5874,6 @@ baseline	fsl-export	reexport	PopulationBound::new
 baseline	fsl-export	reexport	map_compiled_package
 baseline	fsl-export	struct	evidence::artifact::AdmissionError
 baseline	fsl-export	struct	evidence::settle::SettleContext
-baseline	fsl-export	struct	evidence::tlc::TraceState
 baseline	fsl-export	struct	map::PopulationBound
 baseline	fsl-export	struct	tools::EvidenceBudget
 baseline	fsl-export	struct	tools::Probed
