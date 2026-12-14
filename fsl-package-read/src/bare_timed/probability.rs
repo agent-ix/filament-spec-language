@@ -2,6 +2,7 @@
 //! Clock constraints carried by admitted probability predicate parts.
 
 use super::*;
+use crate::ClockPathStep;
 use crate::BareClauseRefusal;
 
 impl BarePackage<'_> {
