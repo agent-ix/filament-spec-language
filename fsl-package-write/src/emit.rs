@@ -6790,6 +6790,7 @@ fn order_source_dependencies(
 }
 
 /// Both ordering routes validate own IDs through the same invariant boundary.
+#[implements("FSpec-FR-322-AC-266")]
 fn dependency_order_graph(
     nodes: &[CheckedSemanticNodeV2],
     invariant: fn(&'static str) -> EmitRefusal,
