@@ -2945,6 +2945,7 @@ fn with_settled_items<'u, R>(
         ),
         ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
+        | ResolvedItem::SettledClaim { .. }
         | ResolvedItem::Settled { .. } => false,
     });
     if requires_function_target && routed.invocation.is_none() {

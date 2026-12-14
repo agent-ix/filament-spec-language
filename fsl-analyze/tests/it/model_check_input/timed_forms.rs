@@ -124,13 +124,13 @@ fn admitted_urgencies_preserve_the_source_delay_boundary() {
     }
 }
 
-#[trace("FR-940-AC-6")]
+#[trace("FR-940-AC-6", "FR-230-AC-21", "FR-230-AC-67")]
 #[test]
 fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
     let world = crate::timed_world::world_holding(
         &crate::timed_world::timers_document(2, &[("send", &["ts"])]),
         "",
-        &format!("{DIRECT_DENSE}pre Slot using v on M::Call::send {{ 1 < size(self.ts) }}\npost ResetSlot using v on M::Call::send {{ self.ts = pre(self.ts) and self.ts[1].x = 0 ms }}\n"),
+        &format!("{DIRECT_DENSE}pre Slot using v on M::Call::send {{ 1 < size(self.ts) }}\npost ResetSlot using v on M::Call::send {{ self.ts[1].x = 0 ms }}\n"),
         &serde_json::json!({"ts": {"sequence": [
             {"record": {"type": crate::timed_world::ident("Timer"), "fields": {"n": {"integer": "0"}}}},
             {"record": {"type": crate::timed_world::ident("Timer"), "fields": {"n": {"integer": "1"}}}}
@@ -167,25 +167,36 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
             Rational::from_integer(Integer::from(0_i64))
         ]
     );
-    for timed in [&source, &package] {
+    let outcomes = [&source, &package].map(|timed| {
         let initial = timed.initial().expect("initial slot clocks");
         let delayed = timed
             .delay(&initial[0], &Rational::from_integer(Integer::from(1_i64)))
             .expect("delay check")
             .expect("delay is admitted");
         let steps = timed.steps(&delayed).expect("fixed slot reset");
-        assert_eq!(steps.len(), 1);
-        assert_eq!(
-            steps[0].1.clocks().values(),
-            &[
-                Rational::from_integer(Integer::from(1_i64)),
-                Rational::from_integer(Integer::from(0_i64)),
-            ]
-        );
-    }
+        // The frame grants the data collection: lengths 0..2 with four
+        // possible data values per element give 1 + 4 + 16 outcomes.
+        assert_eq!(steps.len(), 21);
+        for (_, next) in &steps {
+            assert_eq!(
+                next.clocks().values(),
+                &[
+                    Rational::from_integer(Integer::from(1_i64)),
+                    Rational::from_integer(Integer::from(0_i64)),
+                ]
+            );
+        }
+        steps
+            .into_iter()
+            .map(|(_, next)| {
+                timed.state_key(&next).expect("canonical timed outcome")
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(outcomes[0], outcomes[1]);
 }
 
-#[trace("FR-940-AC-6")]
+#[trace("FR-940-AC-6", "FR-230-AC-3")]
 #[test]
 fn admitted_tick_input_preserves_its_selected_operation_and_period() {
     let world = crate::timed_world::world(

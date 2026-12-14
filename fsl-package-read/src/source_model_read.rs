@@ -195,6 +195,17 @@ pub struct SourceModel {
     pub unread: Vec<UnreadSourceParameter>,
 }
 
+/// One original source unit's model availability, without replacing missing facts.
+#[derive(Debug)]
+pub struct SourceModelInput {
+    /// The source model's original identity, assigned before partitioning.
+    pub identity: String,
+    /// The admitted object declarations belonging to this model.
+    pub declarations: Vec<CheckedNodeId>,
+    /// Its existing model records or the original typed read failure.
+    pub input: Result<SourceModel, SourceModelFault>,
+}
+
 /// The rows of one declaring unit, with the identity S3 gives its source
 /// package.
 pub(crate) struct UnitRows {
@@ -402,13 +413,29 @@ impl BarePackage<'_> {
     /// A [`SourceModelFault`] when the rows do not describe such packages.
     #[implements("FR-740-AC-6")]
     pub fn source_model(&self) -> Result<SourceModel, SourceModelFault> {
+        let mut source = SourceModel::default();
+        for input in self.source_model_inputs()? {
+            let model = input.input?;
+            source.packages.extend(model.packages);
+            source.unread.extend(model.unread);
+        }
+        Ok(source)
+    }
+
+    /// Read each original source model once, retaining independent typed failures.
+    ///
+    /// # Errors
+    /// Returns the original fault when shared identity or type authority cannot
+    /// be read; a model-local failure remains beside that model's declarations.
+    #[implements("FR-940-AC-77")]
+    pub fn source_model_inputs(&self) -> Result<Vec<SourceModelInput>, SourceModelFault> {
         let units = self.source_units()?;
         let Ok((supply, identities)) = self.witness() else {
-            return Ok(SourceModel::default());
+            return Ok(Vec::new());
         };
         let rows = supply.identities.source_objects();
         let Some(first) = units.iter().find_map(|unit| unit.nodes.first()) else {
-            return Ok(SourceModel::default());
+            return Ok(Vec::new());
         };
         let package = self.package();
         let nodes: BTreeMap<&CheckedNodeId, &CheckedSemanticNodeV2> = package
@@ -434,87 +461,99 @@ impl BarePackage<'_> {
         let source_type_keys = source_object_declaration_keys(&units);
         let operation_effect_rows = package.operation_effect_rows();
         let member_facts = supply.identities.source_object_member_facts();
-        let mut model = SourceModel::default();
+        let mut inputs = Vec::with_capacity(units.len());
         for mut unit in units {
-            for (object, &index) in unit.objects.iter_mut().zip(&unit.rows) {
-                let row = &rows[index];
-                let node = &row.structural_node;
-                object.fields = direct_fields(
-                    &types,
-                    &unit.identity,
-                    &object.name,
-                    row,
-                    &member_facts[index],
-                    node,
-                )?
-                .into_iter()
-                .map(|(name, value_type, presence)| match value_type {
-                    Some(value_type) => SourceRowField::declared(name, presence, &value_type),
-                    None => SourceRowField::clock(name, presence),
-                })
-                .collect();
-                for operation in &row.operations {
-                    let name = operation
-                        .identity
-                        .split_once("::")
-                        .map(|(_, name)| name)
-                        .ok_or_else(|| SourceModelFault::MalformedOperation {
-                            identity: operation.identity.to_string(),
-                            node: node.clone(),
-                        })?;
-                    let mut parameters = Vec::with_capacity(operation.parameters.len());
-                    let mut readable = true;
-                    for parameter in &operation.parameters {
-                        let clock = operation.clock_parameters.contains(&parameter.name);
-                        let read = row_parameter(&types, parameter, clock).map_err(|fault| {
-                            SourceModelFault::ParameterTypeFault {
+            let identity = unit.identity.clone();
+            let declarations = unit.nodes.clone();
+            let input = (|| {
+                let mut model = SourceModel::default();
+                for (object, &index) in unit.objects.iter_mut().zip(&unit.rows) {
+                    let row = &rows[index];
+                    let node = &row.structural_node;
+                    object.fields = direct_fields(
+                        &types,
+                        &unit.identity,
+                        &object.name,
+                        row,
+                        &member_facts[index],
+                        node,
+                    )?
+                    .into_iter()
+                    .map(|(name, value_type, presence)| match value_type {
+                        Some(value_type) => SourceRowField::declared(name, presence, &value_type),
+                        None => SourceRowField::clock(name, presence),
+                    })
+                    .collect();
+                    for operation in &row.operations {
+                        let name = operation
+                            .identity
+                            .split_once("::")
+                            .map(|(_, name)| name)
+                            .ok_or_else(|| SourceModelFault::MalformedOperation {
+                                identity: operation.identity.to_string(),
                                 node: node.clone(),
-                                fault,
-                            }
-                        })?;
-                        match read {
-                            Some(read) => parameters.push(read),
-                            None => {
-                                readable = false;
-                                model.unread.push(UnreadSourceParameter {
-                                    object: object.name.clone(),
-                                    declaring: source_type_node_key(
-                                        self.package().name(),
-                                        &object.name,
-                                    )
-                                    .ok_or_else(|| SourceModelFault::UnownedObject {
-                                        object: object.name.clone(),
+                            })?;
+                        let mut parameters = Vec::with_capacity(operation.parameters.len());
+                        let mut readable = true;
+                        for parameter in &operation.parameters {
+                            let clock = operation.clock_parameters.contains(&parameter.name);
+                            let read =
+                                row_parameter(&types, parameter, clock).map_err(|fault| {
+                                    SourceModelFault::ParameterTypeFault {
                                         node: node.clone(),
-                                    })?,
-                                    operation: name.to_owned(),
-                                    parameter: parameter.name.to_string(),
-                                    node: node.clone(),
-                                });
+                                        fault,
+                                    }
+                                })?;
+                            match read {
+                                Some(read) => parameters.push(read),
+                                None => {
+                                    readable = false;
+                                    model.unread.push(UnreadSourceParameter {
+                                        object: object.name.clone(),
+                                        declaring: source_type_node_key(
+                                            self.package().name(),
+                                            &object.name,
+                                        )
+                                        .ok_or_else(|| SourceModelFault::UnownedObject {
+                                            object: object.name.clone(),
+                                            node: node.clone(),
+                                        })?,
+                                        operation: name.to_owned(),
+                                        parameter: parameter.name.to_string(),
+                                        node: node.clone(),
+                                    });
+                                }
                             }
                         }
-                    }
-                    if readable {
-                        let effect = source_operation_effect(
-                            operation_effect_rows,
-                            &unit.source_document,
-                            node,
-                            &operation.identity,
-                            name,
-                            &source_type_keys,
-                        )?;
-                        object.operations.push(SourceRowOperation {
-                            name: name.to_owned(),
-                            parameters,
-                            effect,
-                        });
+                        if readable {
+                            let effect = source_operation_effect(
+                                operation_effect_rows,
+                                &unit.source_document,
+                                node,
+                                &operation.identity,
+                                name,
+                                &source_type_keys,
+                            )?;
+                            object.operations.push(SourceRowOperation {
+                                name: name.to_owned(),
+                                parameters,
+                                effect,
+                            });
+                        }
                     }
                 }
-            }
-            model
-                .packages
-                .push(package_of_source_rows(&unit.identity, &unit.objects));
+                model
+                    .packages
+                    .push(package_of_source_rows(&unit.identity, &unit.objects));
+                Ok(model)
+            })();
+            inputs.push(SourceModelInput {
+                identity,
+                declarations,
+                input,
+            });
         }
-        Ok(model)
+        Ok(inputs)
     }
 }
 

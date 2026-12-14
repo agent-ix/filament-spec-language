@@ -10,7 +10,12 @@
 //! route builds it once from a [`BarePackage`]'s admitted nodes
 //! ([`PackageModelInput::of`], FR-940); it never builds a `CheckedGraph`, and
 //! a node whose package form is not read yet refuses the input with a typed
-//! [`PendingPackageForm`] rather than being left out.
+//! [`PendingPackageForm`]. Unavailable optional source-model facts remain
+//! typed beside their dependent declarations; independent items retain the
+//! available prepared owners.
+
+mod source_models;
+use source_models::UnavailableSourceModels;
 
 use filament_checked::model::probabilistic::{
     CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
@@ -840,6 +845,7 @@ struct ProbabilisticParts {
     operations: OperationTable,
     probabilistic: SourceProbabilisticModel,
     nodes: fsl_semantics::source::PackageProbabilistic,
+    unavailable_sources: UnavailableSourceModels,
     unit_names: std::collections::BTreeMap<String, filament_exact::UnitId>,
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -856,6 +862,7 @@ impl ProbabilisticParts {
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         source_objects: bool,
+        retain_unavailable_sources: bool,
         mut native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
     ) -> Result<Self, PendingPackageForm> {
         let mut world = if let Some(budget) = native_budget.as_deref_mut() {
@@ -872,13 +879,13 @@ impl ProbabilisticParts {
         .map_err(PendingPackageForm::World)?;
         let model_selections =
             fsl_package_read::analysis_view::AnalysisView::model_selections(package);
-        let source = if source_objects {
-            package
-                .source_model()
-                .map_err(PendingPackageForm::SourceModel)?
-        } else {
-            fsl_package_read::source_model_read::SourceModel::default()
-        };
+        let (source, unavailable_sources) = UnavailableSourceModels::read(
+            package,
+            source_objects,
+            retain_unavailable_sources,
+            native_budget.as_deref_mut(),
+            cancel,
+        )?;
         let mut selections = model_selections.clone();
         selections.extend(
             source
@@ -928,7 +935,12 @@ impl ProbabilisticParts {
             })
             .collect();
         let operations = world
-            .read_state_object_types(&mut model, &unit_names, cancel, native_budget)
+            .read_state_object_types(
+                &mut model,
+                &unit_names,
+                cancel,
+                native_budget.as_deref_mut(),
+            )
             .map_err(|failure| match failure {
                 fsl_package_read::BareStateObjectFailure::Native(failure) => {
                     PendingPackageForm::World(fsl_package_read::BareSelectionFailure::NativeJoin(
@@ -942,11 +954,9 @@ impl ProbabilisticParts {
                     PendingPackageForm::Operations(refusal)
                 }
             })?;
-        let nodes = package
+        let mut nodes = package
             .probabilistic()
             .map_err(PendingPackageForm::ProbabilisticNodes)?;
-        // A probabilistic node is rebuilt only over an operation whose
-        // parameter types the rows spell readably.
         if let Some(unread) = source.unread_named(&nodes) {
             return Err(PendingPackageForm::SourceModel(
                 fsl_package_read::source_model_read::SourceModelFault::UnreadParameter {
@@ -956,6 +966,7 @@ impl ProbabilisticParts {
                 },
             ));
         }
+        unavailable_sources.retain_available(&mut nodes);
         let (probabilistic, _) =
             package_probabilistic_model(&model, &operations, &nodes, Vec::new())
                 .map_err(PendingPackageForm::Probabilistic)?;
@@ -966,6 +977,7 @@ impl ProbabilisticParts {
             operations,
             probabilistic,
             nodes,
+            unavailable_sources,
             unit_names,
             clock_declarations: clock_table,
         })
@@ -1100,6 +1112,7 @@ struct TraceInputRequest<'package, 'request> {
     cancel: &'request filament_exact::Cancel,
     timed_trace: bool,
     source_objects: bool,
+    retain_unavailable_sources: bool,
     native_budget: Option<&'request mut filament_contract_model::NativeJoinBudget>,
     refinements: Option<&'request [fsl_package_read::refinement_view::RefinementView<'package>]>,
 }
@@ -1120,6 +1133,7 @@ pub struct PackageModelInput<'p> {
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
     task_sets: Vec<filament_checked::model::task::CheckedTaskSets>,
+    unavailable_sources: UnavailableSourceModels,
     time_sources: Vec<CheckedTimeSourceRef>,
     /// The package's original clock declaration table, when it reads one.
     clock_declarations:
@@ -1128,6 +1142,15 @@ pub struct PackageModelInput<'p> {
 }
 
 impl<'p> PackageModelInput<'p> {
+    /// Resolve an occurrence to its original unavailable source-model fact.
+    ///
+    #[implements("FR-940-AC-76", "FR-940-AC-77")]
+    pub fn source_model_refusal_for_occurrence(
+        &self,
+        occurrence: &OccurrenceKey,
+    ) -> Option<(&str, &fsl_package_read::source_model_read::SourceModelFault)> {
+        self.unavailable_sources.occurrence_refusal(occurrence)
+    }
     /// Carry the already consumed invocation ledger into package runtimes.
     #[must_use]
     pub fn with_reference_budget(
@@ -1229,10 +1252,13 @@ impl<'p> PackageModelInput<'p> {
             false,
             native_budget,
         )?;
-        // A value-invariant run reads every object type's attributes.
-        input
-            .world
-            .require_model_object_attributes(&input.model)
+        input.with_model_object_attributes()
+    }
+
+    #[implements("FR-940-AC-66", "FR-940-AC-67")]
+    fn with_model_object_attributes(self) -> Result<Self, PendingPackageForm> {
+        self.world
+            .require_model_object_attributes(&self.model)
             .map_err(|failure| match failure {
                 fsl_package_read::BareStateObjectFailure::Admission(failure) => {
                     PendingPackageForm::Model(failure)
@@ -1246,7 +1272,7 @@ impl<'p> PackageModelInput<'p> {
                     ))
                 }
             })?;
-        Ok(input)
+        Ok(self)
     }
 
     /// [`Self::of`] using the invocation's cumulative native ledger for the
@@ -1269,6 +1295,36 @@ impl<'p> PackageModelInput<'p> {
         )
     }
 
+    /// Prepare shared item inputs while retaining unavailable optional source
+    /// models for their own consuming-item settlements. Each available model
+    /// is normalized once under the original allowance and cancellation.
+    ///
+    /// # Errors
+    /// As [`Self::of`]; unavailable optional source-model facts instead remain
+    /// accessible through [`Self::source_model_refusal_for_occurrence`].
+    #[implements("FR-940-AC-77", "FR-940-AC-67")]
+    pub fn of_item_inputs_cancellable(
+        package: &'p BarePackage<'p>,
+        refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::of_trace_input_for_refinements(TraceInputRequest {
+            package,
+            packages,
+            normalization,
+            cancel,
+            timed_trace: false,
+            source_objects: false,
+            retain_unavailable_sources: true,
+            native_budget: Some(native_budget),
+            refinements,
+        })?
+        .with_model_object_attributes()
+    }
+
     /// Build the existing model input for selected admitted protocol refinements.
     /// Only their authenticated, redundant Boolean transition rows may join
     /// the original model-operation clauses; ordinary intake remains strict.
@@ -1288,26 +1344,11 @@ impl<'p> PackageModelInput<'p> {
             cancel,
             timed_trace: false,
             source_objects: false,
+            retain_unavailable_sources: false,
             native_budget: Some(native_budget),
             refinements: Some(refinements),
         })?;
-        input
-            .world
-            .require_model_object_attributes(&input.model)
-            .map_err(|failure| match failure {
-                fsl_package_read::BareStateObjectFailure::Admission(failure) => {
-                    PendingPackageForm::Model(failure)
-                }
-                fsl_package_read::BareStateObjectFailure::Assembly(refusal) => {
-                    PendingPackageForm::Operations(refusal)
-                }
-                fsl_package_read::BareStateObjectFailure::Native(failure) => {
-                    PendingPackageForm::World(fsl_package_read::BareSelectionFailure::NativeJoin(
-                        failure,
-                    ))
-                }
-            })?;
-        Ok(input)
+        input.with_model_object_attributes()
     }
 
     /// Build a probabilistic model-check input over source-object rows and
@@ -1393,6 +1434,7 @@ impl<'p> PackageModelInput<'p> {
             cancel,
             timed_trace,
             source_objects,
+            retain_unavailable_sources: false,
             native_budget,
             refinements: None,
         })
@@ -1409,6 +1451,7 @@ impl<'p> PackageModelInput<'p> {
             cancel,
             timed_trace,
             mut source_objects,
+            retain_unavailable_sources,
             mut native_budget,
             refinements,
         } = request;
@@ -1447,6 +1490,7 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic: _,
             nodes: probabilistic_nodes,
+            unavailable_sources,
             unit_names,
             clock_declarations,
         } = ProbabilisticParts::read(
@@ -1455,6 +1499,7 @@ impl<'p> PackageModelInput<'p> {
             normalization,
             cancel,
             source_objects,
+            retain_unavailable_sources,
             native_budget.as_deref_mut(),
         )?;
         if let Some(refinements) = refinements {
@@ -1554,9 +1599,20 @@ impl<'p> PackageModelInput<'p> {
             .map(|source| source.checked_ref())
             .collect();
         let rewards = PackageRewards::of(package, world.clone(), &source_probabilistic)?;
-        let task_sets = match package.task_product_input(
+        let selected_tasks = package
+            .package()
+            .schedulability_claims()
+            .filter(|claim| {
+                unavailable_sources
+                    .task_refusal(claim.declaration(), claim.occurrence().ordinal)
+                    .is_none()
+            })
+            .map(|claim| (claim.declaration().clone(), claim.occurrence().ordinal))
+            .collect::<BTreeSet<_>>();
+        let task_sets = match package.task_product_input_for_claims(
             &model,
             &operations,
+            &selected_tasks,
             native_budget.as_deref_mut(),
             cancel,
         ) {
@@ -1604,6 +1660,7 @@ impl<'p> PackageModelInput<'p> {
             terminals,
             timed_models,
             task_sets,
+            unavailable_sources,
             time_sources,
             reference_budget: None,
             clock_declarations,
@@ -1644,6 +1701,7 @@ impl<'p> PackageModelInput<'p> {
             normalization,
             &filament_exact::Cancel::new(),
             true,
+            false,
             None,
         )?
         .probabilistic)

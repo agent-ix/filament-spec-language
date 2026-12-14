@@ -64,6 +64,7 @@ pub(crate) use operation_contract::PackageSimulationInput;
 use resolution_helpers::{declaration_pending_family, protocol_parallel_name};
 mod probability;
 mod schedule;
+mod source_availability;
 
 use super::{
     candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,
@@ -655,9 +656,6 @@ fn with_package_settlement<R>(
     let runnable = named
         .iter()
         .any(|named| !matches!(named, Named::Settled(_)));
-    let composition_selected = named
-        .iter()
-        .any(|named| matches!(named, Named::Composition { .. }));
     let mut protocol_refinements = Vec::new();
     for selected in &named {
         let Named::Refinement {
@@ -691,24 +689,14 @@ fn with_package_settlement<R>(
     // items all settle by name settles as the source route's does.
     let mut input = runnable
         .then(|| {
-            if !protocol_refinements.is_empty() {
-                PackageModelInput::of_protocol_refinements_cancellable(
-                    package,
-                    &protocol_refinements,
-                    binding.packages,
-                    limits.normalization,
-                    cancel,
-                    &mut budget,
-                )
-            } else {
-                PackageModelInput::of_cancellable(
-                    package,
-                    binding.packages,
-                    limits.normalization,
-                    cancel,
-                    Some(&mut budget),
-                )
-            }
+            PackageModelInput::of_item_inputs_cancellable(
+                package,
+                (!protocol_refinements.is_empty()).then_some(protocol_refinements.as_slice()),
+                binding.packages,
+                limits.normalization,
+                cancel,
+                &mut budget,
+            )
         })
         .transpose()
         .map_err(input_refusal)?;
@@ -741,19 +729,17 @@ fn with_package_settlement<R>(
     }
     let mut component_inputs = Vec::with_capacity(component_packages.len());
     for component in &component_packages {
-        let input = if composition_selected {
-            let mut budget = reference_budget
-                .lock()
-                .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
-            PackageModelInput::of_with_native_budget(
-                component.package,
-                binding.packages,
-                limits.normalization,
-                &mut budget,
-            )
-        } else {
-            PackageModelInput::of(component.package, binding.packages, limits.normalization)
-        }
+        let mut budget = reference_budget
+            .lock()
+            .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+        let input = PackageModelInput::of_item_inputs_cancellable(
+            component.package,
+            None,
+            binding.packages,
+            limits.normalization,
+            cancel,
+            &mut budget,
+        )
         .map_err(input_refusal)?
         .with_reference_budget(reference_budget.clone(), reference_identity);
         component_inputs.push(input);
@@ -1114,6 +1100,7 @@ fn with_package_settlement<R>(
     } = compositions;
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
+    let resolved = source_availability::settle(resolved, &routes, input.as_ref(), &premise_inputs);
     let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
         ItemKind::Formula if composition_claims.contains(claim) => {
             Some(DeclarationFamily::Protocol)
@@ -1153,6 +1140,7 @@ fn with_package_settlement<R>(
             }
             ResolvedItem::Simulation(_)
             | ResolvedItem::Composition(_)
+            | ResolvedItem::SettledClaim { .. }
             | ResolvedItem::Settled { .. } => false,
         })
     });

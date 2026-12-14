@@ -79,12 +79,48 @@ impl BarePackage<'_> {
         &self,
         model: &StateModel,
         operations: &OperationTable,
+        budget: Option<&mut NativeJoinBudget>,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<CheckedTaskSets>, TaskInputRefusal> {
+        self.task_product_input_selected(model, operations, None, budget, cancel)
+    }
+
+    /// Join the explicitly available admitted claim occurrences.
+    ///
+    /// # Errors
+    /// Preserves the same typed joins, original allowance and cancellation as
+    /// [`Self::task_product_input`]. Unselected claims are not reconstructed.
+    #[implements("FR-940-AC-76", "FR-940-AC-77")]
+    pub fn task_product_input_for_claims(
+        &self,
+        model: &StateModel,
+        operations: &OperationTable,
+        claims: &std::collections::BTreeSet<(filament_contract_model::CheckedNodeId, u64)>,
+        budget: Option<&mut NativeJoinBudget>,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<CheckedTaskSets>, TaskInputRefusal> {
+        self.task_product_input_selected(model, operations, Some(claims), budget, cancel)
+    }
+
+    #[implements("FR-940-AC-76", "FR-940-AC-77")]
+    fn task_product_input_selected(
+        &self,
+        model: &StateModel,
+        operations: &OperationTable,
+        selected: Option<
+            &std::collections::BTreeSet<(filament_contract_model::CheckedNodeId, u64)>,
+        >,
         mut budget: Option<&mut NativeJoinBudget>,
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<CheckedTaskSets>, TaskInputRefusal> {
         let mut inputs = Vec::new();
         let names = self.package().claim_names().unwrap_or_default();
         for (row, claim) in self.package().schedulability_claims().enumerate() {
+            if selected.is_some_and(|selected| {
+                !selected.contains(&(claim.declaration().clone(), claim.occurrence().ordinal))
+            }) {
+                continue;
+            }
             let mut sets = Vec::new();
             let mut claims = Vec::new();
             let mut releases = Vec::new();

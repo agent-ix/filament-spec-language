@@ -101,7 +101,7 @@ pub use fsl_package_read::refinement_view::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::source_model_read::{
-    SourceModel, SourceModelFault, UnreadSourceParameter,
+    SourceModel, SourceModelFault, SourceModelInput, UnreadSourceParameter,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::verification_plan;
