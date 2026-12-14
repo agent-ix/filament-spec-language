@@ -2,10 +2,13 @@
 //! The delivered FR-331 `LoadBufferingDiagnosticGrant`, owned at layer F.
 
 use crate::scalar_wire::U64String as Count;
-use filament_exact::{Cancel, ScalarLimits};
+#[cfg(target_has_atomic = "64")]
+use filament_exact::Cancel;
+use filament_exact::ScalarLimits;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+#[cfg(target_has_atomic = "64")]
 use super::DiagnosticBudget;
 
 /// FR-331's closed request diagnostic selections, also used by native-analyze/1.
@@ -32,7 +35,8 @@ impl<'de> Deserialize<'de> for RequestDiagnostics {
 
 /// Explicit request-wide diagnostic policy; no member has an implicit default.
 ///
-/// Work and retention belong to one [`DiagnosticBudget`] shared by the request.
+/// Work and retention belong to one diagnostic budget shared by the request
+/// on targets with 64-bit atomics.
 /// Candidate counting alone starts again for each native expansion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DiagnosticGrant {
@@ -44,6 +48,7 @@ pub struct DiagnosticGrant {
     pub max_candidates: u64,
 }
 
+#[cfg(target_has_atomic = "64")]
 impl DiagnosticGrant {
     /// Create this request's owner once, then share its clones across items.
     /// This constructs no model or producer context and charges no verdict.
@@ -239,6 +244,7 @@ impl From<GrantWire> for DiagnosticGrant {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::ToString;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -266,12 +272,15 @@ mod tests {
         assert_eq!(grant.scalar_limits.projection_bytes, 10);
         assert_eq!(grant.max_candidates, 0);
         assert_eq!(serde_json::to_value(grant).unwrap(), document);
-        let request = Cancel::new();
-        let owner = grant.budget(&request);
-        owner.retain(u64::MAX).unwrap();
-        assert!(owner.clone().retain(1).is_err());
-        assert_eq!(owner.usage().retained_bytes, u64::MAX);
-        assert_eq!(request.tripped(), None);
+        #[cfg(target_has_atomic = "64")]
+        {
+            let request = Cancel::new();
+            let owner = grant.budget(&request);
+            owner.retain(u64::MAX).unwrap();
+            assert!(owner.clone().retain(1).is_err());
+            assert_eq!(owner.usage().retained_bytes, u64::MAX);
+            assert_eq!(request.tripped(), None);
+        }
     }
 
     #[trace("FR-226-AC-13", "FSpec-FR-331-AC-78")]
