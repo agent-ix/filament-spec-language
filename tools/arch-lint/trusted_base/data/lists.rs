@@ -90,6 +90,7 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval_kernel::automaton::capture_vector::CapturedLane",
     "fsl_replay_certificate_check::certificate::zone_certificate::AbstractModelJoinSupply",
     "fsl_replay_base::target::ModelSubjectTarget",
+    "fsl_replay_base::model_check::subject_identity::SubjectIdentity",
     "fsl_replay_base::target::ReplayTarget",
     "fsl_replay_certificate_check::hybrid_replay::certificate::wire::HybridCertificate",
     "fsl_replay_certificate_check::hybrid_replay::certificate::wire::Body",
@@ -324,6 +325,14 @@ pub(super) const SUBJECT_ROUTES: &[&str] = &[
 ];
 
 pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
+    ("fsl_replay_certificate_check::certificate::clock_selection::requires_checked_source_replay", &["R-49", "R-50"]),
+    ("fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration", &["R-49", "R-50"]),
+    ("fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks", &["R-49", "R-50", "R-51", "R-52"]),
+    ("fsl_replay_certificate_check::certificate::clock_selection::validate_stutter_reading", &["R-49", "R-50"]),
+    ("fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query", &["R-58"]),
+    ("fsl_replay_certificate_check::model_check::replay::global_conformance::check_global_conformance_pending", &["R-51"]),
+    ("fsl_replay_certificate_check::model_check::replay::global_conformance::global_conformance_has_unchecked_premises", &["R-51"]),
+    ("fsl_replay_certificate_check::model_check::replay::global_conformance::replay_global_conformance", &["R-51"]),
     (
         "fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_claim_bound",
         &["R-13"],
@@ -591,6 +600,12 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceSettlement::observation", "C-3"),
+    ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceSettlement::into_observation", "C-3"),
+    ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceReplayResult::settlement", "C-3"),
+    ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceReplayResult::hints", "C-3"),
+    ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceReplayResult::terminals", "C-3"),
+    ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceReplayResult::into_observations", "C-3"),
     (
         "fsl_replay_certificate_check::certificate::task_product::replay::TaskProductTraceReplayRefusal::code",
         "C-4",

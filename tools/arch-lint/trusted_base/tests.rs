@@ -14,6 +14,80 @@ use super::{
 mod route_rules;
 
 #[test]
+#[trace("FR-1051-AC-4", "FR-1051-AC-23", "FR-1051-AC-41", "FR-1051-AC-44")]
+fn retained_premise_findings_match_only_the_exact_entry_and_path() {
+    const ORIGINAL: &str = "fsl_replay::planner::transfer::settle_transfer";
+    const OTHER: &str = "fsl_replay::planner::transfer::settle_other";
+    const ROWS: &[ExceptionRow] = &[ExceptionRow {
+        id: "O-10",
+        rule: Rule::ProducerObject,
+        concerns: &[(
+            "planner/transfer.rs",
+            &["fsl-replay/src/planner/transfer.rs"],
+        )],
+        planned: false,
+    }];
+    const KNOWN: &[Entry] = &[Entry {
+        row: "O-10",
+        rule: Rule::ProducerObject,
+        item: ORIGINAL,
+        takes: "GraphReplayResult through premises.replay",
+    }];
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/lib.rs", "pub mod planner;")
+        .write("fsl-replay/src/planner.rs", "pub mod transfer;")
+        .write("fsl-replay/src/planner/transfer.rs", "pub struct GraphReplayResult; pub struct Earlier { pub replay: GraphReplayResult } pub fn settle_transfer(premises: Earlier, new_path: GraphReplayResult) {} pub fn settle_other(premises: Earlier) {}");
+    let policy = Policy {
+        settlement_entries: &[ORIGINAL, OTHER],
+        exceptions: ROWS,
+        entries: KNOWN,
+        ..BARE
+    };
+    let outcome = fixture.run(&policy);
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.recorded, 1);
+    assert_eq!(outcome.findings, [
+        format!("check entry {ORIGINAL} takes producer-built GraphReplayResult through new_path"),
+        format!("check entry {OTHER} takes producer-built GraphReplayResult through premises.replay"),
+    ]);
+    let stale = fixture.run(&Policy {
+        entries: &[Entry {
+            takes: "GraphReplayResult through premises.removed",
+            ..KNOWN[0]
+        }],
+        ..policy
+    });
+    assert!(
+        stale
+            .errors
+            .iter()
+            .any(|error| error.contains("stale entry") && error.contains("premises.removed")),
+        "{}",
+        stale.report()
+    );
+    assert!(
+        stale
+            .findings
+            .iter()
+            .any(|finding| finding.contains(ORIGINAL) && finding.contains("premises.replay")),
+        "{}",
+        stale.report()
+    );
+}
+
+#[test]
+#[trace("FR-1051-AC-9")]
+fn retained_premise_path_changes_are_named_by_spec_consistency() {
+    let requirement = read(REQUIREMENT);
+    let changed = requirement.replace(
+        "`premises.0.Native.1.replay.ModelGraph.0`",
+        "`premises.new_path`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences, "O-10 retained premise paths: the data has fsl_replay_planner::planner::transfer::settle_transfer GraphReplayResult through premises.0.Native.1.replay.ModelGraph.0, FR-1051 does not"), "{differences:#?}");
+}
+
+#[test]
 #[trace("FR-1051-AC-1", "FR-1051-AC-2", "FR-1051-AC-8")]
 fn task_native_accessors_do_not_readmit_producer_behavior() {
     const GETTER: &str = "fsl_eval::simulation::model::task_automaton::Guard::alternatives";
@@ -79,11 +153,9 @@ fn task_native_accessors_do_not_readmit_producer_behavior() {
             );
         }
         assert!(
-            negative
-                .findings
-                .iter()
-                .any(|finding| finding.contains("is shared outside the trusted base")
-                    && finding.contains("Guard::holds")),
+            negative.findings.iter().any(|finding| finding
+                .contains("is shared outside the trusted base")
+                && finding.contains("Guard::holds")),
             "{}",
             negative.report()
         );

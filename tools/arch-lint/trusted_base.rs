@@ -122,7 +122,8 @@ pub(crate) struct Entry {
     pub(crate) rule: Rule,
     /// The canonical item; for [`Rule::ProducerObject`], the check entry.
     pub(crate) item: &'static str,
-    /// For [`Rule::ProducerObject`], the producer-built type taken.
+    /// For [`Rule::ProducerObject`], the producer-built type taken, optionally
+    /// followed by ` through ` and one exact parameter/field path.
     pub(crate) takes: &'static str,
 }
 
@@ -1009,7 +1010,25 @@ impl Check<'_> {
         for (check_entry, takes, at) in self.objects() {
             if cover(Rule::ProducerObject, &check_entry, &takes) {
                 outcome.recorded += 1;
-            } else {
+                continue;
+            }
+            let missing: Vec<_> = at
+                .split(", ")
+                .filter(|path| {
+                    if cover(
+                        Rule::ProducerObject,
+                        &check_entry,
+                        &format!("{takes} through {path}"),
+                    ) {
+                        outcome.recorded += 1;
+                        false
+                    } else {
+                        true
+                    }
+                })
+                .collect();
+            if !missing.is_empty() {
+                let at = missing.join(", ");
                 outcome.findings.push(format!(
                     "check entry {check_entry} takes producer-built {takes} through {at}"
                 ));

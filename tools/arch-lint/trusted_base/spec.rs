@@ -312,6 +312,35 @@ fn selects(name: &str, selector: &str) -> bool {
 }
 
 fn exception_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) {
+    let premise_paths = rows(section(
+        text,
+        "#### Retained earlier-settlement premise findings (O-10)",
+    ))
+    .into_iter()
+    .filter_map(|row| {
+        let [entry, taken, path] = row.as_slice() else {
+            return None;
+        };
+        Some(format!(
+            "{} {} through {}",
+            entry.trim_matches('`'),
+            taken.trim_matches('`'),
+            path.trim_matches('`')
+        ))
+    })
+    .collect();
+    let recorded_paths = policy
+        .entries
+        .iter()
+        .filter(|entry| entry.row == "O-10")
+        .map(|entry| format!("{} {}", entry.item, entry.takes))
+        .collect();
+    compare(
+        differences,
+        "O-10 retained premise paths",
+        &premise_paths,
+        &recorded_paths,
+    );
     let mut seen = BTreeSet::new();
     for row in rows(section(text, "### Recorded exceptions")) {
         let [id, rule, concerns, ..] = row.as_slice() else {
