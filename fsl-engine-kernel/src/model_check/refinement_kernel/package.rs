@@ -5,7 +5,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
 use fsl_eval::simulation::model::PackageModelInput;
-use fsl_package::{BarePackage, RefinementView};
+use fsl_package::{AnalysisView, BarePackage, RefinementView};
 use ix_trace_rs::implements;
 
 use fsl_replay_base::refinement::package::vocabulary::{
@@ -239,8 +239,7 @@ pub fn read_package_refinement<'a>(
             hidden,
         });
     }
-    let mut concrete_protocol = None;
-    let mut concrete_protocol_name = None;
+    let (concrete_protocol, concrete_protocol_name) = concrete_clause(package, view)?.unzip();
     let mut steps = Vec::new();
     for (ordinal, row) in view.steps().iter().enumerate() {
         let concrete = match &row.source_node {
@@ -250,16 +249,6 @@ pub fn read_package_refinement<'a>(
                     Some(filament_contract_model::CheckedNodeKind::Protocol(_))
                 ) =>
             {
-                let (selected, name) = concrete_clause(package, node)
-                    .ok_or_else(|| unsupported("concrete protocol clause"))?;
-                if concrete_protocol
-                    .as_ref()
-                    .is_some_and(|owner| owner != &selected)
-                {
-                    return Err(unsupported("different concrete protocol clauses"));
-                }
-                concrete_protocol_name = Some(name);
-                concrete_protocol = Some(selected);
                 None
             }
             None if row.source_class.starts_with("memory ") => None,
@@ -481,23 +470,39 @@ fn fairness(
     ))
 }
 
-/// The closest enclosing checked protocol declaration owns the control,
-/// channel, role or template. Operations are resolved separately.
-#[implements("FR-940-AC-75")]
+/// Resolve the selected clause once and require every declared protocol
+/// source node to belong to its admitted control, channel or role topology.
+#[implements("FR-940-AC-75", "FR-214-AC-8")]
 fn concrete_clause(
     package: &BarePackage<'_>,
-    member: &filament_contract_model::CheckedNodeId,
-) -> Option<(filament_exact::NodeKey, String)> {
+    view: RefinementView<'_>,
+) -> Result<Option<(filament_exact::NodeKey, String)>, PackageRefinementRefusal> {
+    let mut protocol_rows = view
+        .steps()
+        .iter()
+        .filter_map(|row| {
+            let node = row.source_node.as_ref()?;
+            matches!(
+                view.package().node_kind(node),
+                Some(filament_contract_model::CheckedNodeKind::Protocol(_))
+            )
+            .then_some(node)
+        })
+        .peekable();
+    let Some(&member) = protocol_rows.peek() else {
+        return Ok(None);
+    };
     use filament_contract_model::{CheckedNodeKind, ProtocolForm};
+    let missing = || PackageRefinementRefusal::Unsupported("concrete protocol declaration");
     let graph = package.package();
     let nodes = &graph.resolved_graph().nodes;
     let path = &nodes
         .iter()
-        .find(|n| &n.node_id == member)?
-        .declaration
-        .as_ref()?
+        .find(|n| &n.node_id == member)
+        .and_then(|node| node.declaration.as_ref())
+        .ok_or_else(missing)?
         .qualified_name;
-    let (length, owner) = nodes
+    let (_, owner) = nodes
         .iter()
         .filter_map(|node| {
             if graph.node_kind(&node.node_id)
@@ -509,9 +514,26 @@ fn concrete_clause(
             path.starts_with(prefix)
                 .then_some((prefix.len(), &node.node_id))
         })
-        .max_by_key(|(length, _)| *length)?;
-    Some((
-        package.node_key(owner)?,
-        path.get(length.checked_sub(1)?)?.to_string(),
-    ))
+        .max_by_key(|(length, _)| *length)
+        .ok_or_else(missing)?;
+    let form = package.protocol_execution(owner).map_err(|_| missing())?;
+    let protocol = &form.protocol;
+    let members: BTreeSet<_> = protocol
+        .controls()
+        .iter()
+        .chain(protocol.channels())
+        .chain(protocol.roles())
+        .chain(protocol.compensations())
+        .copied()
+        .chain([protocol.clause(), protocol.finish()])
+        .collect();
+    if protocol_rows.any(|node| !members.contains(node)) {
+        return Err(PackageRefinementRefusal::Unsupported(
+            "different concrete protocol clauses",
+        ));
+    }
+    Ok(Some((
+        package.node_key(protocol.clause()).ok_or_else(missing)?,
+        form.name,
+    )))
 }
