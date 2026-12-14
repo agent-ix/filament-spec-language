@@ -28,9 +28,6 @@ baseline	filament-spec-language	field	complete::editor::DocumentSymbol::producti
 baseline	filament-spec-language	field	complete::editor::DocumentSymbol::span
 baseline	filament-spec-language	field	complete::editor::FormatCorrespondence::formatted
 baseline	filament-spec-language	field	complete::editor::FormatCorrespondence::original
-baseline	filament-spec-language	field	complete::editor::FormatResponse::binding
-baseline	filament-spec-language	field	complete::editor::FormatResponse::correspondence
-baseline	filament-spec-language	field	complete::editor::FormatResponse::edits
 baseline	filament-spec-language	field	population_fixtures::Fixture::bytes
 baseline	filament-spec-language	field	population_fixtures::Fixture::node_kinds
 baseline	filament-spec-language	field	population_fixtures::VariantFixture::bytes
@@ -2182,7 +2179,6 @@ baseline	fsl-cst	field	cst::NodeIdentity::span
 baseline	fsl-cst	field	cst::SourceChange::inserted
 baseline	fsl-cst	field	cst::SourceChange::range
 baseline	fsl-cst	field	diagnostic::CompleteDiagnostic::related
-baseline	fsl-cst	field	format::FormatLimits::output_bytes
 baseline	fsl-cst	field	lexer::SyntaxLimits::diagnostics
 baseline	fsl-cst	field	lexer::Token::kind
 baseline	fsl-cst	field	lexer::Token::span
@@ -9314,7 +9310,6 @@ baseline	fsl-replay-base	method	limits::plan_search::PlanLimit::from_setting
 baseline	fsl-replay-base	method	limits::plan_search::PlanSearchLimits::get
 baseline	fsl-replay-base	method	limits::spine_limits::StageLimits::accounting_entries
 baseline	fsl-replay-base	method	limits::spine_limits::StageLimits::bound
-baseline	fsl-replay-base	method	limits::spine_limits::StageLimits::iter
 baseline	fsl-replay-base	method	limits::statistical_limits::StatisticalLimit::as_str
 baseline	fsl-replay-base	method	limits::statistical_limits::StatisticalLimit::setting
 baseline	fsl-replay-base	method	model_check::bound::BoundForm::as_str
@@ -13386,3 +13381,22 @@ baseline	fsl-string-edge	variant	error::Error::RulePathOutsideBase
 baseline	fsl-string-edge	variant	error::Error::RuleReasonEmpty
 baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 baseline	fsl-string-edge	variant	error::Error::RulesRead
+# QSL-4485: active rows for the named external-boundary registration in public-surface.origin.
+baseline	filament-spec-language	enum	complete::editor::DocumentFailure
+baseline	filament-spec-language	enum	complete::editor::DocumentResult
+baseline	filament-spec-language	field	complete::editor::DocumentBinding::revision
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::apply_format
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::edit
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::open
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::receive
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::request
+baseline	filament-spec-language	method	complete::editor::authoring::AuthoringDocument::text
+baseline	filament-spec-language	struct	complete::editor::AuthoringDocument
+baseline	filament-spec-language	struct	complete::editor::DocumentAnswer
+baseline	filament-spec-language	struct	complete::editor::DocumentRequest
+baseline	filament-spec-language	struct	complete::editor::DocumentRevision
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::Compiler
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::Cst
+baseline	filament-spec-language	variant	complete::editor::DocumentFailure::FormatCandidate
+baseline	filament-spec-language	variant	complete::editor::DocumentResult::Current
+baseline	filament-spec-language	variant	complete::editor::DocumentResult::Stale
