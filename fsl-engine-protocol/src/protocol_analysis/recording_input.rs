@@ -616,10 +616,12 @@ pub struct Protocol<'a> {
     pub requirements: Vec<Requirement<'a>>,
     pub awaits: Vec<Await<'a>>,
     pub(super) parallels: Vec<Parallel<'a>>,
+    /// Each checked `recommend` control and the role that owns it.
+    pub recommendations: BTreeMap<ProtocolNodeId, String>,
 }
 
 impl<'a> Protocol<'a> {
-    #[implements("FR-895-AC-36")]
+    #[implements("FR-895-AC-36", "FSpec-FR-737-AC-16", "FR-895-AC-70")]
     pub fn source(
         source: &'a filament_checked::model::protocol::CheckedProtocol,
         owner: &fsl_package::CheckedPackage,
@@ -714,6 +716,16 @@ impl<'a> Protocol<'a> {
             requirements: source.requirements().iter().map(Requirement::Source).collect(),
             awaits: source.awaits().iter().map(Await::Source).collect(),
             parallels: source.parallels().iter().map(Parallel::Source).collect(),
+            recommendations: source
+                .recommendations()
+                .iter()
+                .map(|recommendation| {
+                    (
+                        ProtocolNodeId::new(recommendation.declaration()),
+                        recommendation.role().to_owned(),
+                    )
+                })
+                .collect(),
         })
     }
 
@@ -1270,6 +1282,8 @@ impl<'a> Protocol<'a> {
                 requirements,
                 awaits,
                 parallels,
+                // The package recording slice admits no `recommend` control.
+                recommendations: BTreeMap::new(),
                 obligations: Obligations {
                     compensations,
                     package: Some(Box::new(program)),

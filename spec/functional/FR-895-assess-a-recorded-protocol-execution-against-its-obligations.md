@@ -315,7 +315,14 @@ an absent position alone.
 1. A `sequence` SHALL supply every earlier step of that sequence as a
    predecessor, whatever the step's role or kind (message, `event`,
    `attempt`, `effect`, `commit`), including the steps of earlier nested
-   `sequence` siblings.
+   `sequence` siblings. A `recommend` step of another role that this rule
+   supplies, an earlier sibling or a step of an earlier nested `sequence`
+   sibling, is not a predecessor when no correlated message from that role
+   to the step's role is observed in the step's instance. A `recommend` step
+   changes no state and sends no message (FSpec FR-822), so no recording can
+   order it against another role's steps. Lifecycle matching still requires
+   its occurrence (FSpec FR-737-AC-17). A `recommend` step that a `choice`,
+   `parallel` or `repeat` supplies under the rules below stays a predecessor.
 2. An earlier `choice` SHALL supply the case actually taken, as its `case`
    observation and the steps of its body, and no untaken case.
 3. A `choice` with no observed case SHALL leave the verdict undecided, as an
@@ -597,6 +604,7 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-67 | The FR-895-AC-8 `requires temporal NeverRefused` fixture, plus one violated clause, gives equal rows on the source and the package route (`satisfied` closed, `pending` open, `violated`), and the rows' `node` text is equal. The package route no longer refuses a protocol with `requires`. | Test |
 | FR-895-AC-68 | A `Cancel` fired before a step, or observed by the requirement evaluator's meter, ends with the cancelled cause, no new row and the admitted state unchanged. Finite assessment under a cancelled `Cancel` returns the same cause. | Test |
 | FR-895-AC-69 | With `monitor.retained_positions` = 2, a third observation is not retained and not refused. The session settles `incomplete` with the limit record `{limit: "node count", value: 2, setting: "monitor.retained_positions"}`. Its summary keeps the rows of the two admitted observations. A later record changes no row and emits no event. An observation record over `observation.input_bytes` is refused for that record only, with `stage_limit_exceeded` naming that setting, and the state is unchanged. | Test |
+| FR-895-AC-70 | Over a protocol whose `sequence` runs an observe-only role's `recommend Advise` before another role's `attempt Apply`, with no message between the two roles, an origin recording [`Advise`, `Apply`] with each in its own role's local order and no correlation gives `Apply`'s enabledness obligation `satisfied`. Compared with `Apply` alone over the protocol without `Advise`, assessed over that protocol's own genuine prefix, observation indices mapped, its only extra rows are `Advise`'s own satisfied enabledness row and satisfied step constraint row, and it has equal lifecycle authority, raw global result, closure and other rows. The exception covers only such a rule-1 predecessor: an omitted same-role `event` before `Apply`, with `Advise` present, leaves `Apply` `pending` in an open history and `violated`, cause `unexpected`, in a closed one, and so does an omitted cross-role non-recommend predecessor; a cross-role non-recommend predecessor observed but not causally ordered before `Apply` gives `violated`, cause `unexpected`. When the `recommend` step's role also performs `Apply`, the `recommend` step stays a predecessor: `Apply` before it in that role's local order gives `violated`, cause `unexpected`, and omitting it gives `pending` in an open history and `violated` in a closed one. A `recommend` step that a `parallel` branch under `join all` or a taken `choice` case supplies stays a predecessor: omitting it leaves `Apply` `pending` in an open history. In an `on each` recording, a correlated message between the two roles in another instance leaves `Apply`'s row unchanged, and one in `Apply`'s own instance keeps the `recommend` step a predecessor. | Test |
 
 ## Dependencies
 
