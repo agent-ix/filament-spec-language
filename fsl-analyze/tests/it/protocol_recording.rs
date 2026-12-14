@@ -2342,9 +2342,7 @@ fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
 
 #[trace(
     "FR-895-AC-47",
-    "FR-895-AC-49",
     "FR-895-AC-51",
-    "FR-894-AC-3",
     "FR-990-AC-17"
 )]
 #[test]
