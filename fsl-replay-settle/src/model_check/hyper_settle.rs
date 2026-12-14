@@ -271,7 +271,8 @@ impl HyperSettleRefusal {
                 SmtEncodingRefusal::Allocation { requested } => Some(*requested),
                 SmtEncodingRefusal::Refused(_) | SmtEncodingRefusal::Fault(_) => None,
             },
-            Self::CertificateRequestMissing
+            Self::RequestBinding(_)
+            | Self::CertificateRequestMissing
             | Self::CertificateRetention { .. }
             | Self::ReductionFormNotRepresentable
             | Self::ProductMismatch { .. }
