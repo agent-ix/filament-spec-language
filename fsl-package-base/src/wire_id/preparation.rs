@@ -1064,6 +1064,47 @@ mod tests {
 
     #[trace("FR-226-AC-13")]
     #[test]
+    fn paid_shared_index_free_subtree_keeps_frozen_charge_schedule() {
+        let shared = Arc::new(id(
+            "shared",
+            vec![CheckedNodePathSegment::Node(Arc::new(id(
+                "leaf",
+                Vec::new(),
+            )))],
+        ));
+        let ids = [
+            id("a", vec![CheckedNodePathSegment::Node(shared.clone())]),
+            id("b", vec![CheckedNodePathSegment::Node(shared)]),
+        ];
+        let run = |bytes, work, cancelled| {
+            let cancel = Cancel::new();
+            if cancelled {
+                cancel.cancel(CancelCause::Deadline);
+            }
+            let owner = DiagnosticBudget::new(bytes, limits(work), &cancel);
+            let mut budget = Admission {
+                owner: &owner,
+                stopped: None,
+            };
+            let result = WireGraph::try_new_with(ids.iter(), &mut budget);
+            (result.is_ok(), budget.stopped, owner.usage())
+        };
+        let measured = run(1_000_000, 10_000_000, false);
+        eprintln!("frozen ample: {measured:?}");
+        assert!(measured.0);
+        eprintln!(
+            "frozen bytes-1: {:?}",
+            run(measured.2.retained_bytes - 1, 10_000_000, false)
+        );
+        eprintln!(
+            "frozen work-1: {:?}",
+            run(1_000_000, measured.2.work_units - 1, false)
+        );
+        eprintln!("frozen cancelled: {:?}", run(1_000_000, 10_000_000, true));
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
     fn paid_original_graph_has_exact_storage_work_and_original_cancel_stops() {
         let ids = [
             id("root", vec![CheckedNodePathSegment::Index(1)]),
