@@ -750,7 +750,7 @@ pub fn settle_protocol_item_retaining_native(
 /// Production protocol settlement that applies existing post-settlement
 /// adapters before the verdict is recorded and native diagnostics run.
 #[must_use = "retain the actual native diagnostic, original main record and consuming output token"]
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FR-621-AC-37")]
 pub(crate) fn settle_protocol_item_retaining_native_with<T>(
     item: ProtocolItem<'_>,
     constraint: Option<&str>,
@@ -771,9 +771,22 @@ where
     T: FnOnce(EngineReport) -> EngineReport,
 {
     let applicable = super::diagnostics::uses_ra(&item.request.subject.memory);
+    let spill = item.request.spill_memory_ceiling_bytes;
+    let constraint_node = constraint.or(item.request.constraint).and_then(|name| {
+        item.request
+            .subject
+            .model
+            .simulation
+            .input
+            .constraint_node(name)
+    });
     let session = fsl_eval::simulation::model::native_protocol_session_policy();
     let (request, retained, finish) = protocol_settlement_parts(item, cancel, false);
     let (index, kind, engine, claim) = context;
+    let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+        index,
+        fsl_replay::outcome::accounting::AccountingSettlement::Result,
+    );
     let mut finalizer = NativeProtocolSettlement {
         finish: Some(finish),
         owner,
@@ -787,16 +800,39 @@ where
         identity,
         session,
         applicable,
+        accounting_handed_off: false,
         transform,
     };
-    crate::model_check::check_protocol_finalizing(
+    let mut record = check_protocol_finalizing_with_accounting(
         request,
         constraint,
         reductions,
         cancel,
         &retained,
         &mut finalizer,
-    )
+        Some(&mut accounting),
+    )?;
+
+    let settled = &mut record.0;
+    if finalizer.accounting_handed_off {
+        *settled.accounting = Box::new(accounting);
+    } else if matches!(settled.accounting.as_ref(), Ok(current)
+        if current.settled_by()
+            == fsl_replay::outcome::accounting::AccountingSettlement::Result)
+    {
+        // These exits precede search; ordinary analyzer accounting already
+        // ran before H, so add only the request's remaining accounting fields.
+        super::accounting::update(settled.accounting.as_mut(), |core| {
+            if let Some(constraint) = &constraint_node {
+                core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
+            }
+            if let Some(bytes) = spill {
+                core.set_spill_memory_ceiling(bytes)?;
+            }
+            Ok(())
+        });
+    }
+    Ok(record)
 }
 
 struct NativeProtocolSettlement<'run, 'owner, 'output, F, T> {
@@ -813,6 +849,7 @@ struct NativeProtocolSettlement<'run, 'owner, 'output, F, T> {
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     session: filament_eval::SessionLimits,
     applicable: bool,
+    accounting_handed_off: bool,
 }
 
 impl<F, T> NativeProtocolSettlement<'_, '_, '_, F, T>
@@ -824,11 +861,17 @@ where
     ) -> Result<EngineReport, AnalyzeRefusal>,
     T: FnOnce(EngineReport) -> EngineReport,
 {
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-621-AC-37")]
     fn main_record(
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         over: Option<ObjectReference>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Result<super::AnalyzeRecord, AnalyzeRefusal> {
         let report = self
             .finish
@@ -840,7 +883,7 @@ where
             .transform
             .take()
             .expect("native protocol report transform runs once")(report);
-        super::settle_finished_report(
+        let mut record = super::settle_finished_report(
             self.index,
             self.kind,
             self.engine,
@@ -852,7 +895,20 @@ where
                 .take()
                 .expect("native main backend moves once before H"),
             self.owner,
-        )
+            accounting.is_some(),
+        )?;
+        if let Some(accounting) = accounting {
+            *record.accounting = Box::new(std::mem::replace(
+                accounting,
+                Err(fsl_replay::outcome::accounting::AccountingError::Identity),
+            ));
+            super::settlement::accounting::finish(&mut record, self.engine, self.owner);
+            *accounting = std::mem::replace(
+                &mut *record.accounting,
+                Err(fsl_replay::outcome::accounting::AccountingError::Identity),
+            );
+        }
+        Ok(record)
     }
 }
 
@@ -877,7 +933,7 @@ where
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
     ) -> Self::Output {
-        let record = self.main_record(result, None)?;
+        let record = self.main_record(result, None, None)?;
         Ok(super::diagnostics::consume_unprepared_protocol(
             record,
             self.session,
@@ -894,7 +950,7 @@ where
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         model: ModelSystem<'_>,
     ) -> Self::Output {
-        let record = self.main_record(result, None)?;
+        let record = self.main_record(result, None, None)?;
         Ok(super::diagnostics::consume_model_prepared_protocol(
             record,
             model,
@@ -912,7 +968,7 @@ where
         preparation: fsl_eval::simulation::protocol::ProtocolPreparation<'_>,
         max_live_instances: u64,
     ) -> Self::Output {
-        let record = self.main_record(result, None)?;
+        let record = self.main_record(result, None, None)?;
         Ok(super::diagnostics::consume_protocol_preparation(
             record,
             preparation,
@@ -931,7 +987,32 @@ where
         system: fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
     ) -> Self::Output {
         let over = system.selected_over_reference();
-        let record = self.main_record(result, over)?;
+        let record = self.main_record(result, over, None)?;
+        Ok(super::diagnostics::consume_protocol_system(
+            record,
+            system,
+            self.identity,
+            self.diagnostics,
+            self.applicable,
+            self.owner,
+        ))
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-621-AC-37")]
+    fn prepared_with_accounting<M: fsl_eval::simulation::protocol::MemoryModel>(
+        &mut self,
+        result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        system: fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
+    ) -> Self::Output {
+        self.accounting_handed_off = accounting.is_some();
+        let over = system.selected_over_reference();
+        let record = self.main_record(result, over, accounting)?;
         Ok(super::diagnostics::consume_protocol_system(
             record,
             system,

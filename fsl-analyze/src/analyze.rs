@@ -5814,6 +5814,7 @@ fn run(
         diagnostic_route,
         backend,
         output_admission,
+        false,
     )
 }
 
@@ -5846,6 +5847,7 @@ fn has_replay_materialization_failure(report: &EngineReport) -> bool {
     reason = "Move the original routing, claim and backend metadata without a second context holder"
 )]
 #[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-785-AC-2")]
+#[implements("FR-621-AC-37")]
 fn settle_finished_report(
     index: RequestIndex,
     kind: Capability,
@@ -5856,6 +5858,7 @@ fn settle_finished_report(
     diagnostic_route: bool,
     backend: BackendId,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    defer_accounting: bool,
 ) -> Result<AnalyzeRecord, AnalyzeRefusal> {
     if has_replay_materialization_failure(&report) {
         return settle(index, kind, engine, report, output_admission);
@@ -5896,7 +5899,9 @@ fn settle_finished_report(
                 *cancelled.accounting = Ok(owner);
             }
         }
-        settlement::accounting::finish(&mut cancelled, engine, output_admission);
+        if !defer_accounting {
+            settlement::accounting::finish(&mut cancelled, engine, output_admission);
+        }
         return Ok(cancelled);
     }
     let mut record = AnalyzeRecord {
@@ -5904,7 +5909,9 @@ fn settle_finished_report(
         diagnostic_route,
         ..settle(index, kind, engine, report, output_admission)?
     };
-    settlement::accounting::finish(&mut record, engine, output_admission);
+    if !defer_accounting {
+        settlement::accounting::finish(&mut record, engine, output_admission);
+    }
     Ok(record)
 }
 

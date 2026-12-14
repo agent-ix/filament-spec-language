@@ -1687,6 +1687,19 @@ test_support_public!(
             result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
             system: ProtocolSystem<'_, M>,
         ) -> Self::Output;
+
+        /// Finalize after native search with the same accounting record that
+        /// the search mutated. The borrow is lent only for this callback; an
+        /// implementation must not retain it after returning.
+        #[implements("FR-226-AC-13", "FR-621-AC-37")]
+        fn prepared_with_accounting<M: MemoryModel>(
+            &mut self,
+            result: Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+            system: ProtocolSystem<'_, M>,
+            _accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+        ) -> Self::Output {
+            self.prepared(result, system)
+        }
     }
 );
 
@@ -2029,7 +2042,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                     .with_max_live_instances(live_instances)
                     .with_step_reads(reads);
                 let outcome = protocol_run.decide(&system, automaton, bound);
-                finalizer.prepared(outcome, system)
+                finalizer.prepared_with_accounting(
+                    outcome,
+                    system,
+                    protocol_run.accounting.as_deref_mut(),
+                )
             },
         ),
         SubjectMemory::Tso(tso) => {
@@ -2052,7 +2069,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                         .with_max_live_instances(live_instances)
                         .with_step_reads(reads);
                     let outcome = protocol_run.decide(&system, automaton, Some(bound));
-                    finalizer.prepared(outcome, system)
+                    finalizer.prepared_with_accounting(
+                        outcome,
+                        system,
+                        protocol_run.accounting.as_deref_mut(),
+                    )
                 },
             )
         }
@@ -2075,7 +2096,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                         .with_max_live_instances(live_instances)
                         .with_step_reads(reads);
                     let outcome = protocol_run.decide(&system, automaton, Some(bound));
-                    finalizer.prepared(outcome, system)
+                    finalizer.prepared_with_accounting(
+                        outcome,
+                        system,
+                        protocol_run.accounting.as_deref_mut(),
+                    )
                 },
             )
         }
@@ -2299,7 +2324,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         ),
                         outcome => outcome,
                     };
-                    finalizer.prepared(outcome, system)
+                    finalizer.prepared_with_accounting(outcome, system, accounting.as_deref_mut())
                 },
             )
         }
@@ -2349,7 +2374,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         ),
                         outcome => outcome,
                     };
-                    finalizer.prepared(outcome, system)
+                    finalizer.prepared_with_accounting(outcome, system, accounting.as_deref_mut())
                 },
             )
         }
@@ -2384,7 +2409,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                         retained,
                     },
                     cancel,
-                    accounting,
+                    accounting.as_deref_mut(),
                 );
                 let outcome = match outcome {
                     Err(ModelCheckRefusal::Protocol(refusal)) => construction_refusal(
@@ -2394,7 +2419,7 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                     ),
                     outcome => outcome,
                 };
-                finalizer.prepared(outcome, system)
+                finalizer.prepared_with_accounting(outcome, system, accounting.as_deref_mut())
             },
         ),
     };
