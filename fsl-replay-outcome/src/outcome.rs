@@ -6132,17 +6132,28 @@ impl OutcomeDocument {
 
     /// The document of a native-fence check that failed as a whole, before or
     /// instead of reporting any fence: extraction refusal, a limit, cancellation
-    /// or an internal fault. It carries no items.
+    /// or an internal fault. It carries no items. FR-030's original byte or
+    /// line limit is reached by the extraction preflight over the source
+    /// bytes, so it settles incomplete at S0 with its typed cause.
     #[cfg(feature = "filament-extraction")]
+    #[implements("FR-662-AC-4")]
     pub fn from_native_fence_failure(
         failure: &StageFailure<fsl_replay_base::outcome::front_end_values::FenceCheckCause>,
     ) -> Self {
-        let refused = |cause: &fsl_replay_base::outcome::front_end_values::FenceCheckCause| {
-            let fsl_replay_base::outcome::front_end_values::FenceCheckCause::Extraction(diagnostic) =
-                cause;
-            Self::new(Operation::Check, None, cause.code().category()).with_diagnostics(vec![
-                OutcomeDiagnostic::new(None, cause.code().as_str(), None, diagnostic.to_string()),
-            ])
+        use fsl_replay_base::outcome::front_end_values::FenceCheckCause;
+        let refused = |cause: &FenceCheckCause| {
+            let last_stage = match cause {
+                FenceCheckCause::Extraction(_) => None,
+                FenceCheckCause::OriginalLimit(_) => Some(OutcomeStage::S0),
+            };
+            Self::new(Operation::Check, last_stage, cause.code().category()).with_diagnostics(
+                vec![OutcomeDiagnostic::new(
+                    cause.cause(),
+                    cause.code().as_str(),
+                    None,
+                    cause.to_string(),
+                )],
+            )
         };
         match failure {
             StageFailure::Refused(cause) => refused(cause),

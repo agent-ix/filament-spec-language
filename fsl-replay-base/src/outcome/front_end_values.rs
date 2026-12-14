@@ -49,6 +49,9 @@ pub enum FenceCheckCause {
     /// Quire extraction or source-map verification refused the document.
     #[error("{0}")]
     Extraction(Box<Diagnostic>),
+    /// FR-030: the original document is over one of its extraction limits.
+    #[error("{0}")]
+    OriginalLimit(OriginalLimit),
 }
 
 impl FenceCheckCause {
@@ -56,6 +59,82 @@ impl FenceCheckCause {
     pub fn code(&self) -> Code {
         match self {
             Self::Extraction(diagnostic) => diagnostic.code,
+            Self::OriginalLimit(_) => Code::ResourceExhausted,
         }
+    }
+
+    /// The typed catalog cause, where the failure has one.
+    pub fn cause(&self) -> Option<&'static str> {
+        match self {
+            Self::Extraction(_) => None,
+            Self::OriginalLimit(limit) => Some(limit.cause()),
+        }
+    }
+}
+
+/// FR-030's original-document limit reached before extraction, with the
+/// actual value and the configured one. Its code stays `resource_exhausted`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OriginalLimit {
+    /// The document has more bytes than the extraction byte limit.
+    SourceBytes {
+        /// The document's bytes.
+        actual: usize,
+        /// The configured limit, used as given.
+        maximum: usize,
+    },
+    /// The document has more lines than the extraction line limit.
+    Lines {
+        /// The document's lines, including the trailing empty line, or
+        /// absence if the source index cannot locate its end.
+        actual: Option<usize>,
+        /// The configured limit, used as given.
+        maximum: usize,
+    },
+}
+
+impl OriginalLimit {
+    /// The typed cause tag of this limit.
+    pub const fn cause(self) -> &'static str {
+        match self {
+            Self::SourceBytes { .. } => "source-bytes-exceeded",
+            Self::Lines { .. } => "source-lines-exceeded",
+        }
+    }
+
+    /// The check limit that raises this limit: its member of the check's
+    /// extraction limits.
+    pub const fn setting(self) -> &'static str {
+        match self {
+            Self::SourceBytes { .. } => "extraction.source_bytes",
+            Self::Lines { .. } => "extraction.lines",
+        }
+    }
+}
+
+impl core::fmt::Display for OriginalLimit {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(formatter, "{} ({}): ", Code::ResourceExhausted, self.cause())?;
+        match *self {
+            Self::SourceBytes { actual, maximum } => write!(
+                formatter,
+                "original document has {actual} bytes, over the extraction byte limit {maximum}"
+            )?,
+            Self::Lines {
+                actual: Some(actual),
+                maximum,
+            } => write!(
+                formatter,
+                "original document has {actual} lines, over the extraction line limit {maximum}"
+            )?,
+            Self::Lines {
+                actual: None,
+                maximum,
+            } => write!(
+                formatter,
+                "original document's end has no line within the extraction line limit {maximum}"
+            )?,
+        }
+        write!(formatter, "; raise the check limit `{}`", self.setting())
     }
 }
