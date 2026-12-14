@@ -21,7 +21,7 @@ test-support = ["fsl-semantics/test-support"]
 test-heavy = []
 
 [dependencies]
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 fsl-foundation = { path = "../fsl-foundation", default-features = false }
 fsl-semantics = { path = "../fsl-semantics" }
 filament-canonical = { workspace = true, optional = true }
