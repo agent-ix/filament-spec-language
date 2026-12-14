@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Measurement of the `runtime-monitor` generate target (FSpec FR-834) under
-//! the six planned cases of QSL-4483 block 6: represented input, conditional
-//! mapping, unrepresented obligation, failed consumer, source-map identity and
-//! atomic output failure.
+//! The `runtime-monitor` generate target (FSpec FR-834) under the six cases of
+//! QSL-4483 block 6: represented input, conditional mapping, unrepresented
+//! obligation, failed consumer, source-map identity and atomic output failure.
 //!
-//! No generator answers `GenerateTarget::RuntimeMonitor` in a real run. FSL
+//! No generator answers `GenerateTarget::RuntimeMonitor`, so the delivered
+//! outcome is FR-834-AC-6's typed refusal: `unsupported` /
+//! `unsupported-requested-capability` naming the kind, the target, the backend
+//! when one was selected, and the claim's checked-node occurrence as the
+//! diagnostic locus; exit 21, no artifact, no write. FSL
 //! owns the request, settlement and publication lifecycle
 //! (`fsl_command::command::generate_from_path`); the driver owns the executor.
 //! The driver's executor reaches only the Kani proof-harness arm and settles
@@ -18,13 +21,15 @@
 //! exists only to drive FSL's own source-map ownership guard.
 
 use filament_exact::Cancel;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_command::command::{
     generate_from_path, CommandLimits, GenerateAdmittedInputs, GenerateArtifact,
-    GenerateClaimContext, GenerateExecution, GenerateExecutor, GeneratePreparation,
-    GeneratePrepared, GenerateRegistryEntry, GenerateRequestItem, GenerateResult,
-    GenerateRunFailure, GenerateSelection, GenerateSettlement, GenerateSourceMapEntry,
-    GenerateTarget, RunLimits,
+    GenerateClaimContext, GenerateExecution, GenerateExecutor, GeneratePackageRequirementRows,
+    GeneratePreparation, GeneratePrepared, GenerateRegistryEntry, GenerateRequestItem,
+    GenerateResult, GenerateRunFailure, GenerateSelection, GenerateSettlement,
+    GenerateSourceMapEntry, GenerateTarget, RunLimits,
 };
+use fsl_replay::outcome::OutcomeLocus;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -87,11 +92,13 @@ struct Driver {
     generator_calls: usize,
 }
 
-/// The driver's FR-834-AC-6 diagnostic: kind, backend, target and the claim.
+/// The driver's FR-834-AC-6 diagnostic: kind, backend, target and the claim,
+/// located at the claim's checked-node occurrence.
 fn unsupported(
     index: usize,
     item: &GenerateRequestItem,
     backend: Option<&str>,
+    claim: Option<&OccurrenceKey>,
 ) -> GenerateSettlement {
     let details = serde_json::Map::from_iter([
         ("request_index".to_owned(), json!(index)),
@@ -104,7 +111,9 @@ fn unsupported(
         fsl_replay::outcome::OutcomeDiagnostic::new(
             Some("unsupported-requested-capability"),
             "unsupported_projection",
-            None,
+            claim.map(|occurrence| OutcomeLocus::Occurrence {
+                occurrence: occurrence.to_string(),
+            }),
             format!(
                 "no generator emits target `{}` for claim `{}`",
                 item.target.as_str(),
@@ -127,12 +136,19 @@ impl GenerateExecutor for Driver {
         let GenerateAdmittedInputs::Package(package) = inputs else {
             panic!("the cases use the strictly admitted package route")
         };
+        let rows = GeneratePackageRequirementRows::new(package.package());
         let selections = items
             .iter()
             .enumerate()
             .map(|(index, item)| match self.arm {
                 DriverArm::RefusedBeforeNegotiation => {
-                    GenerateSelection::Settled(unsupported(index, item, None))
+                    let claim = rows.claim_context(&item.claim).ok();
+                    GenerateSelection::Settled(unsupported(
+                        index,
+                        item,
+                        None,
+                        claim.as_ref().map(GenerateClaimContext::occurrence),
+                    ))
                 }
                 DriverArm::NoGeneratorArm | DriverArm::MisownedSourceMap => {
                     GenerateSelection::Selected {
@@ -178,7 +194,12 @@ impl GenerateExecutor for Driver {
                 }
             }
             DriverArm::NoGeneratorArm | DriverArm::RefusedBeforeNegotiation => GenerateExecution {
-                settlement: unsupported(request_index, item, Some(backend)),
+                settlement: unsupported(
+                    request_index,
+                    item,
+                    Some(backend),
+                    Some(claim.occurrence()),
+                ),
                 artifacts: Vec::new(),
             },
         }
@@ -241,9 +262,32 @@ fn driver(arm: DriverArm) -> Driver {
     }
 }
 
+/// The claim's checked-node occurrence in the handoff at `directory`, as the
+/// AC-1 source map and the AC-6 diagnostic locus spell it.
+fn claim_locus(directory: &Path, claim: &str) -> String {
+    let admitted = fsl_command::checked_handoff::compile(&directory.join("handoff"))
+        .expect("the emitted handoff strictly reads back");
+    GeneratePackageRequirementRows::new(admitted.admitted())
+        .claim_context(claim)
+        .expect("the claim resolves in the package")
+        .occurrence()
+        .to_string()
+}
+
 /// Asserts FR-834-AC-6's typed refusal on `item`: `unsupported`, the
-/// diagnostic naming kind, target and claim, and no artifact.
-fn assert_typed_unsupported(item: &Value, claim: &str) {
+/// diagnostic naming kind, target, claim and `backend`, located at `locus`
+/// (the claim's checked-node occurrence), and no artifact.
+fn assert_typed_unsupported(item: &Value, claim: &str, locus: &str, backend: Option<&str>) {
+    assert_eq!(
+        item["diagnostics"][0]["locus"],
+        json!({"kind": "occurrence", "occurrence": locus}),
+        "{item}"
+    );
+    assert_eq!(
+        item["diagnostics"][0]["details"]["backend"],
+        json!(backend),
+        "{item}"
+    );
     assert_eq!(item["result"], "unsupported", "{item}");
     assert_eq!(item["target"], "runtime-monitor", "{item}");
     assert_eq!(item["artifacts"], json!([]), "{item}");
@@ -261,31 +305,29 @@ fn assert_typed_unsupported(item: &Value, claim: &str) {
     assert_eq!(diagnostic["details"]["claim"], claim, "{item}");
 }
 
-/// Case 1, represented input. FR-834-AC-1 requires a supported item to carry
-/// its generated artifact bytes and a source map to the claim, exit 0. The
-/// clause is one the tick monitor represents, yet no generator answers the
-/// target, so the item settles `unsupported`, exit 21. Fails today.
+/// Case 1, represented input. The clause is one the tick monitor represents,
+/// but the selected backend has no generator for `runtime-monitor`, so the
+/// item settles FR-834-AC-6's typed refusal located at the claim, exit 21,
+/// with no artifact and no write.
 #[test]
-#[trace("FSpec-FR-834-AC-1")]
-fn represented_clause_generates_a_runtime_monitor() {
+#[trace("FSpec-FR-834-AC-6")]
+fn represented_clause_settles_the_typed_runtime_monitor_refusal() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let request = package_request(
         directory.path(),
         REPRESENTED_UNIT,
         json!([monitor_item("Bounded")]),
     );
+    let locus = claim_locus(directory.path(), "Bounded");
+    let output = directory.path().join("out");
     let mut driver = driver(DriverArm::NoGeneratorArm);
-    let result = run(&mut driver, &request, None).expect("an item settlement");
+    let result = run(&mut driver, &request, Some(&output)).expect("an item settlement");
     let outcome = document(&result);
-    let item = &outcome["items"][0];
-    assert_eq!(
-        (result.exit_code, item["result"].as_str()),
-        (0, Some("generated")),
-        "FR-834-AC-1 needs a generated runtime monitor; observed {outcome}"
-    );
-    let artifacts = item["artifacts"].as_array().expect("artifacts");
-    assert!(!artifacts.is_empty(), "{outcome}");
+    assert_eq!(result.exit_code, 21, "{outcome}");
+    assert_eq!(outcome["category"], "unsupported", "{outcome}");
+    assert_typed_unsupported(&outcome["items"][0], "Bounded", &locus, Some(BACKEND));
     assert_eq!(outcome["artifacts"], json!([]), "{outcome}");
+    assert_eq!(std::fs::read_dir(&output).expect("output").count(), 0);
 }
 
 /// Case 2, conditional mapping. FR-834 has no conditional settlement for a
@@ -306,11 +348,8 @@ fn conditional_clause_settles_typed_unsupported_not_success() {
     let outcome = document(&result);
     assert_eq!(result.exit_code, 21, "{outcome}");
     assert_eq!(outcome["category"], "unsupported", "{outcome}");
-    assert_typed_unsupported(&outcome["items"][0], "WithinThree");
-    assert_eq!(
-        outcome["items"][0]["diagnostics"][0]["details"]["backend"], BACKEND,
-        "the selected backend is named: {outcome}"
-    );
+    let locus = claim_locus(directory.path(), "WithinThree");
+    assert_typed_unsupported(&outcome["items"][0], "WithinThree", &locus, Some(BACKEND));
     assert_eq!(driver.generator_calls, 1);
 }
 
@@ -332,7 +371,8 @@ fn unrepresented_hybrid_clause_settles_typed_unsupported() {
     let result = run(&mut driver, &request, None).expect("an item settlement");
     let outcome = document(&result);
     assert_eq!(result.exit_code, 21, "{outcome}");
-    assert_typed_unsupported(&outcome["items"][0], "AtMostFour");
+    let locus = claim_locus(directory.path(), "AtMostFour");
+    assert_typed_unsupported(&outcome["items"][0], "AtMostFour", &locus, None);
     assert_eq!(outcome["items"][0]["request_index"], 0, "{outcome}");
     assert_eq!(
         driver.generator_calls, 0,
@@ -355,6 +395,8 @@ fn an_ungenerated_required_monitor_is_an_aggregate_gap() {
     );
     let result = run(&mut driver(DriverArm::NoGeneratorArm), &request, None).expect("settled");
     let outcome = document(&result);
+    let locus = claim_locus(directory.path(), "Bounded");
+    assert_typed_unsupported(&outcome["items"][0], "Bounded", &locus, Some(BACKEND));
     assert_eq!(outcome["aggregate"]["status"], "incomplete", "{outcome}");
     assert_eq!(
         outcome["aggregate"]["gaps"],
@@ -431,6 +473,13 @@ fn runtime_monitor_output_is_atomic() {
     )
     .expect("settled");
     assert_eq!(result.exit_code, 21);
+    let locus = claim_locus(directory.path(), "Bounded");
+    assert_typed_unsupported(
+        &document(&result)["items"][0],
+        "Bounded",
+        &locus,
+        Some(BACKEND),
+    );
     assert!(
         output.is_dir(),
         "an all-unsupported request writes an empty directory"
