@@ -57,6 +57,7 @@ pub const I2_NATIVE_JOIN_STORAGE_DEFAULT: u64 = 16_777_216;
 pub const EMIT_OUTPUT_BYTES_DEFAULT: u64 = 16_777_216;
 
 impl Default for SpineLimits {
+    #[implements("FR-255-AC-15")]
     fn default() -> Self {
         Self {
             source: fsl_cst::SyntaxLimits::default(),

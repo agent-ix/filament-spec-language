@@ -84,7 +84,7 @@ macro_rules! settings {
             /// The published default FR-255's tables give the setting, or
             /// `None` for a row whose value the caller must supply.
             #[must_use]
-            #[implements("FR-255-AC-6", "FR-255-AC-27")]
+            #[implements("FR-255-AC-6", "FR-255-AC-15", "FR-255-AC-27")]
             pub const fn default_bound(self) -> Option<u64> {
                 match self {
                     $(Self::$variant => $default,)+
@@ -628,6 +628,7 @@ pub fn parse_operands<'a>(
 mod tests {
     use super::{parse_operands, AccountingSetting, Setting, SettingName, UsageCause};
     use alloc::vec;
+    use ix_trace_rs::trace;
 
     #[test]
     fn names_are_distinct_and_round_trip() {
@@ -664,7 +665,7 @@ mod tests {
             .all(|setting| !setting.name().starts_with("accounting.")));
     }
 
-    #[ix_trace_rs::trace("FR-255-AC-6")]
+    #[trace("FR-255-AC-6", "FR-255-AC-15")]
     #[test]
     fn every_row_defaults_to_the_value_fr_255_tabulates() {
         const TABLE: &[(&str, Option<u64>)] = &[
