@@ -152,10 +152,14 @@ The `refinement_transfer` member:
   abstract premise's actual stutter-closure selection. Caller-written facts,
   slot verdicts and certification labels SHALL confer no settlement authority.
   FSL SHALL retain the actual source graph or opaque package admission,
-  initial documents and admitted population universes. FSL SHALL derive the
-  transfer's output subject from its validated concrete premise. When FSL reads
+  initial documents, exact ordered universe selector references and admitted
+  population universes. A native proved record at any certification SHALL
+  require that original custody. FSL SHALL derive the transfer's output
+  subject from the retained original selection of its concrete premise. When FSL reads
   supplied premise bytes, FSL SHALL cap certification irreversibly through
-  terminal-record projections.
+  terminal-record projections. Only strict complete request/result pair
+  admission, including equal request index and kind, SHALL create the opaque
+  supplied origin; its actual key and record SHALL remain immutable.
   Supplied premise bytes retain AC-3's trust contract.
 - An abstract premise whose proof FR-127 cannot settle `proved` is a typed
   unproved slot 1, never `proved`. A past or interval (TP-3) clause over an
