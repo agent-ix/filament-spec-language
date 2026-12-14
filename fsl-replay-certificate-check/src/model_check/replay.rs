@@ -3917,7 +3917,8 @@ pub(super) fn state_key_of<S: SubjectSystem>(
     system: &S,
     state: &S::State,
 ) -> Result<fsl_eval::simulation::StateKey, ReplayRefusal> {
-    SubjectSystem::canonical_state_key(system, state).map_err(|_| fault("replayed-state-encodes"))
+    SubjectSystem::canonical_state_key(system, state)
+        .map_err(|original| refused(ModelTraceRefusal::Encoding(original)))
 }
 
 /// ADR-018 DL-5 and ADR-027 PX-2: the last replayed state enables no
