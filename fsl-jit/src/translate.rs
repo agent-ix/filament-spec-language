@@ -393,6 +393,13 @@ enum State {
     Unsupported(Box<Outside>),
 }
 
+/// Calls before the first independent failure, in clause-node order. A
+/// failure is independent when it comes from this body or a settled callee.
+struct RecursiveSites<'a> {
+    peers: Vec<(usize, CheckedNode<'a>)>,
+    direct: bool,
+}
+
 struct FunctionCompileFrame<'a> {
     index: usize,
     id: FuncId,
@@ -674,9 +681,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
         }
         let first = self.prepare_function(index)?;
         let mut stack = vec![first];
-        // Recursive members can finish emission before a back edge settles.
-        // No entry may use their code until this traversal returns.
-        let mut provisional = HashMap::<usize, Vec<(usize, CheckedNode<'a>)>>::new();
+        // Settle each recursive component before returning to a caller outside
+        // it. A declared back edge cannot yet tell us which site to report.
+        let mut provisional = HashMap::<usize, HashMap<usize, RecursiveSites<'a>>>::new();
         while let Some(frame) = stack.last_mut() {
             if let Some(&(callee, site)) = frame.calls.get(frame.next_call) {
                 match self.state.get(&callee) {
@@ -685,6 +692,17 @@ impl<'a, 'm> Compiler<'a, 'm> {
                         continue;
                     }
                     Some(State::Unsupported(_)) => {
+                        // Continue past an unsettled peer to find this member's
+                        // independent failure, if any. Other members may need it.
+                        if self
+                            .recursive_group
+                            .get(&frame.index)
+                            .and_then(|group| provisional.get(group))
+                            .is_some_and(|members| members.contains_key(&callee))
+                        {
+                            frame.next_call += 1;
+                            continue;
+                        }
                         frame.local_failure = Some(self.unsupported_call(site)?);
                     }
                     None => {
@@ -702,9 +720,21 @@ impl<'a, 'm> Compiler<'a, 'm> {
             };
             let group = self.recursive_group.get(&frame.index).copied();
             let recursive = group.is_some();
-            let result = match frame.local_failure {
-                Some(outside) => Err(Failure::Unsupported(outside)),
-                None => self.build_declared(
+            let mut peers = frame.calls;
+            peers.truncate(frame.next_call);
+            peers.retain(|(target, _)| {
+                recursive
+                    && *target != frame.index
+                    && self.recursive_group.get(target) == group.as_ref()
+            });
+            let blocked = peers
+                .iter()
+                .find(|(target, _)| matches!(self.state.get(target), Some(State::Unsupported(_))));
+            let direct = frame.local_failure.is_some() || blocked.is_none();
+            let result = match (frame.local_failure, blocked) {
+                (Some(outside), _) => Err(Failure::Unsupported(outside)),
+                (None, Some((_, site))) => Err(Failure::Unsupported(self.unsupported_call(*site)?)),
+                (None, None) => self.build_declared(
                     frame.index,
                     frame.id,
                     &frame.parameters,
@@ -712,41 +742,39 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     recursive,
                 ),
             };
+            let failed = result.is_err();
             match result {
                 // Only recursive calls can use a declaration before emission.
                 // They must see exactly the result type that was declared.
                 Ok(ty) if !recursive || ty == frame.result_ty => {
                     self.state.insert(frame.index, State::Done(frame.id, ty));
-                    if let Some(group) = group {
-                        // In a multi-member strongly connected component every
-                        // member calls a peer. Retain the first such call, not
-                        // whichever edge happens to propagate failure first.
-                        if let Some((_, site)) = frame.calls.into_iter().find(|(target, _)| {
-                            *target != frame.index
-                                && self.recursive_group.get(target) == Some(&group)
-                        }) {
-                            provisional
-                                .entry(group)
-                                .or_default()
-                                .push((frame.index, site));
-                        }
-                    }
                 }
                 Ok(_) => return Err(fault("jit-function-result-type-matches").into()),
                 Err(Failure::Unsupported(outside)) => {
                     self.define_stub(frame.id, recursive)?;
                     self.remember_unsupported(frame.index, outside);
-                    // Every member reaches the failed function. Revoke emitted
-                    // members without redefining them. Active callers observe the
-                    // failed callee when they resume at their pending call.
-                    if let Some(members) = group.and_then(|id| provisional.remove(&id)) {
-                        for (member, site) in members {
-                            let cause = self.unsupported_call(site)?;
-                            self.remember_unsupported(member, cause);
-                        }
-                    }
                 }
                 Err(other) => return Err(other),
+            }
+            if let Some(group) = group {
+                let members = provisional.entry(group).or_default();
+                members.insert(
+                    frame.index,
+                    RecursiveSites {
+                        peers,
+                        direct: failed && direct,
+                    },
+                );
+                if stack
+                    .last()
+                    .and_then(|parent| self.recursive_group.get(&parent.index))
+                    != Some(&group)
+                {
+                    if failed {
+                        self.settle_recursive_failures(members)?;
+                    }
+                    provisional.remove(&group);
+                }
             }
         }
         match self.state.get(&index) {
@@ -754,6 +782,52 @@ impl<'a, 'm> Compiler<'a, 'm> {
             Some(State::Unsupported(cause)) => Err(Failure::Unsupported((**cause).clone())),
             Some(State::Declared(..)) | None => Err(fault("jit-function-compile-completed").into()),
         }
+    }
+
+    /// A peer call is a failure site only if the peer reaches an independent
+    /// failure without returning through this caller. Otherwise a cycle would
+    /// obscure its sole direct cause. Walk the ordered prefix iteratively and
+    /// share the visited set across all candidate calls of each member.
+    fn settle_recursive_failures(
+        &mut self,
+        members: &HashMap<usize, RecursiveSites<'a>>,
+    ) -> Result<(), Failure> {
+        for (&caller, sites) in members {
+            // A member with just one possible dependency and no local cause
+            // must fail there. Keep long simple cycles linear.
+            if let (false, [(_, site)]) = (sites.direct, sites.peers.as_slice()) {
+                let cause = self.unsupported_call(*site)?;
+                self.remember_unsupported(caller, cause);
+                continue;
+            }
+            let mut visited = HashSet::from([caller]);
+            let mut pending = Vec::new();
+            let mut first = None;
+            'calls: for &(target, site) in &sites.peers {
+                pending.push(target);
+                while let Some(index) = pending.pop() {
+                    self.meter.charge_node()?;
+                    if !visited.insert(index) {
+                        continue;
+                    }
+                    let peer = members
+                        .get(&index)
+                        .ok_or_else(|| fault("jit-recursive-member-present"))?;
+                    if peer.direct {
+                        first = Some(site);
+                        break 'calls;
+                    }
+                    pending.extend(peer.peers.iter().map(|(callee, _)| *callee));
+                }
+            }
+            if let Some(site) = first {
+                let cause = self.unsupported_call(site)?;
+                self.remember_unsupported(caller, cause);
+            } else if !sites.direct {
+                return Err(fault("jit-recursive-failure-has-cause").into());
+            }
+        }
+        Ok(())
     }
 
     #[implements("FR-1056-AC-2")]

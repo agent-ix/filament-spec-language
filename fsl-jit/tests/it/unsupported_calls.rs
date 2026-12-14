@@ -177,3 +177,103 @@ fn indirect_members_of_a_failed_recursive_group_lose_their_entries() {
         );
     }
 }
+
+#[trace("FR-560-AC-3")]
+#[test]
+fn independent_recursive_failures_select_the_first_peer_call_in_either_order() {
+    for later in ["Timestamp(0) = Timestamp(1)", "stamped()"] {
+        let package = package_of(&format!(
+            "function even using v(n: Int[0, 1000000]): Boolean pure decreases(n) {{\
+             if n > 0 then odd(n - 1) else Timestamp(0) = Timestamp(1)\
+             }}\
+             function odd using v(n: Int[0, 1000000]): Boolean pure decreases(n) {{\
+             if n > 0 then even(n - 1) else {later}\
+             }}\
+             function stamped using v(): Boolean pure {{ Timestamp(0) = Timestamp(1) }}\
+             function seven using v(): Integer pure {{ 7 }}",
+        ));
+        let peer = |name| call(&package, body(&package, name).children()[1]);
+        for order in [
+            ["even", "odd", "stamped", "seven"],
+            ["odd", "even", "stamped", "seven"],
+        ] {
+            check(
+                &package,
+                &order,
+                &[
+                    ("even", peer("even"), &[int(1)]),
+                    ("odd", peer("odd"), &[int(1)]),
+                    ("stamped", timestamp(body(&package, "stamped")), &[]),
+                ],
+            );
+        }
+    }
+}
+
+#[trace("FR-560-AC-3")]
+#[test]
+fn the_first_independent_peer_can_fail_through_another_member() {
+    let package = package_of(
+        "function outer using v(n: Int[0, 9]): Boolean pure decreases(n) {\
+         if n > 0 then middle(n - 1) else Timestamp(0) = Timestamp(1)\
+         }\
+         function middle using v(n: Int[0, 9]): Boolean pure decreases(n) {\
+         if n = 0 then true else inner(n - 1)\
+         }\
+         function inner using v(n: Int[0, 9]): Boolean pure decreases(n) {\
+         if n > 0 then outer(n - 1) else Timestamp(0) = Timestamp(1)\
+         }\
+         function seven using v(): Integer pure { 7 }",
+    );
+    let site = |name, index: usize| call(&package, body(&package, name).children()[index]);
+    for order in [
+        ["outer", "middle", "inner", "seven"],
+        ["middle", "inner", "outer", "seven"],
+        ["inner", "outer", "middle", "seven"],
+    ] {
+        check(
+            &package,
+            &order,
+            &[
+                ("outer", site("outer", 1), &[int(2)]),
+                ("middle", site("middle", 2), &[int(1)]),
+                ("inner", site("inner", 1), &[int(1)]),
+            ],
+        );
+    }
+}
+
+#[trace("FR-560-AC-3")]
+#[test]
+fn a_cycle_back_to_the_caller_does_not_hide_a_later_independent_peer() {
+    let package = package_of(
+        "function outer using v(n: Int[0, 9]): Boolean pure decreases(n) {\
+         if n > 0 then (if middle(n - 1) then true else inner(n - 1)) else Timestamp(0) = Timestamp(1)\
+         }\
+         function middle using v(n: Int[0, 9]): Boolean pure decreases(n) {\
+         if n = 0 then true else outer(n - 1)\
+         }\
+         function inner using v(n: Int[0, 9]): Boolean pure decreases(n) {\
+         if n > 0 then outer(n - 1) else Timestamp(0) = Timestamp(1)\
+         }\
+         function seven using v(): Integer pure { 7 }",
+    );
+    let outer = body(&package, "outer").children()[1].children()[2];
+    let middle = body(&package, "middle").children()[2];
+    let inner = body(&package, "inner").children()[1];
+    for order in [
+        ["outer", "middle", "inner", "seven"],
+        ["middle", "inner", "outer", "seven"],
+        ["inner", "outer", "middle", "seven"],
+    ] {
+        check(
+            &package,
+            &order,
+            &[
+                ("outer", call(&package, outer), &[int(1)]),
+                ("middle", call(&package, middle), &[int(1)]),
+                ("inner", call(&package, inner), &[int(1)]),
+            ],
+        );
+    }
+}
