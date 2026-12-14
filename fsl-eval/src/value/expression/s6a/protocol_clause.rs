@@ -55,6 +55,7 @@ pub(crate) enum ProtocolClauseInput<'a> {
 /// the checked graph the key resolves against and what the call evaluates.
 pub(crate) struct ProtocolClauseEnv<'a> {
     pub(crate) graph: &'a CheckedGraph,
+    types: Option<&'a filament_semantic_value::declaration::TypeEnvironment>,
     clocks: &'a fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     pub(crate) input: ProtocolClauseInput<'a>,
     /// The last hook call's `Evaluation.location` (FR-090-OQ-3 ruling, as
@@ -109,6 +110,7 @@ impl<'a> ProtocolClauseEnv<'a> {
     ) -> Self {
         Self {
             graph: package.checked(),
+            types: None,
             clocks: package.clock_declaration_table(),
             input,
             location: None,
@@ -135,6 +137,16 @@ impl<'a> ProtocolClauseEnv<'a> {
         origins: Vec<super::super::evaluate::ReferenceOrigins>,
     ) -> Self {
         self.reference_origins = origins;
+        self
+    }
+
+    /// Borrow the admitted model system's data declarations for this invocation.
+    #[implements("FR-940-AC-78")]
+    pub(crate) fn with_type_environment(
+        mut self,
+        types: Option<&'a filament_semantic_value::declaration::TypeEnvironment>,
+    ) -> Self {
+        self.types = types;
         self
     }
 }
@@ -172,6 +184,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
     /// `xtask::seam_probe::checked_in_locations`.
     #[deny(clippy::wildcard_enum_match_arm)]
     #[deny(clippy::match_wildcard_for_single_variants)]
+    #[implements("FR-940-AC-78")]
     fn evaluate<'a>(
         checked: &NodeKey,
         env: &mut ProtocolClauseEnv<'a>,
@@ -217,16 +230,19 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
         let trail = env.trail.take().ok_or_else(|| {
             InternalFault::new("S6a", "clause-evaluation-environment-carries-a-trail")
         })?;
-        let machine = super::super::evaluate::Machine::with_pre(
-            env.graph.scope(),
-            env.graph,
-            Some(env.clocks),
+        let machine = super::super::evaluate::Machine::with_world(
+            super::super::evaluate::World::Checked {
+                scope: env.graph.scope(),
+                graph: env.graph,
+                types: env.types,
+            },
             current,
             pre,
             Some(&reads),
             meter,
             env.graph.dispatch_tables(),
         )
+        .with_clock_declarations(env.clocks.clone())
         .with_reference_origins(std::mem::take(&mut env.reference_origins))
         .with_trail(trail);
         let machine = match env.native_allocation.take() {

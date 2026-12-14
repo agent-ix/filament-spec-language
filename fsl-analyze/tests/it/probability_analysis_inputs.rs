@@ -51,11 +51,11 @@ fn probability_analysis_inputs_keep_the_claim_profile_with_other_profiles_select
     }
 }
 
-/// The two carried clock positions keep their declared identities when the
-/// clock names have the opposite lexical order.
-#[trace("FR-940-AC-39")]
+/// Named clock-reading claims retain their explicit source output-identity
+/// and source-free package boundaries before any item runs.
+#[trace("FR-254-AC-16", "FR-254-AC-17")]
 #[test]
-fn probability_analysis_inputs_read_two_clock_predicate_parts_without_sources() {
+fn probability_analysis_inputs_refuse_named_two_clock_claims_without_sources() {
     let ws = Workspace::new("probability-analysis-two-clock");
     let unit = crate::timed_world::unit_text(
         "test/timed",
@@ -98,9 +98,30 @@ fn probability_analysis_inputs_read_two_clock_predicate_parts_without_sources() 
         }),
     );
     let source = analyze(&path);
-    assert_eq!(source.exit, 0, "{}", source.document());
-    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
-    assert_eq!(source.item(0)["certificate"]["accepted"], true);
+    let source_document = source.document();
+    assert_eq!(source.exit, 21, "{source_document}");
+    assert_eq!(
+        source_document["category"], "unsupported",
+        "{source_document}"
+    );
+    assert_eq!(source_document["items"], json!([]), "{source_document}");
+    assert!(source_document["result"].is_null(), "{source_document}");
+    assert_eq!(
+        source_document["diagnostics"][0]["code"], "unsupported_construct",
+        "{source_document}"
+    );
+    assert_eq!(
+        source_document["diagnostics"][0]["cause"], "not-yet-implemented",
+        "{source_document}"
+    );
+    assert!(
+        source_document["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|message| {
+                message.contains("clock-reading claim named outside its package")
+            }),
+        "the source output cannot name its unheld rekeyed claim: {source_document}"
+    );
     let request: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let (members, _) = package_selection(&ws, &request["request"]);
     std::fs::remove_file(ws.path("program.fsl")).unwrap();
@@ -113,8 +134,22 @@ fn probability_analysis_inputs_read_two_clock_predicate_parts_without_sources() 
                 .as_bytes(),
         ),
     );
-    assert_eq!(package.exit, 0, "{}", package.document());
-    assert_eq!(package.item(0), source.item(0));
+    let package_document = package.document();
+    assert_eq!(package.exit, 21, "{package_document}");
+    assert_eq!(
+        package_document["category"], "unsupported",
+        "{package_document}"
+    );
+    assert_eq!(package_document["items"], json!([]), "{package_document}");
+    assert!(package_document["result"].is_null(), "{package_document}");
+    assert_eq!(
+        package_document["diagnostics"][0]["code"], "unsupported_construct",
+        "{package_document}"
+    );
+    assert_eq!(
+        package_document["diagnostics"][0]["cause"], "not-yet-implemented",
+        "{package_document}"
+    );
 }
 
 /// Reset certification and the General route's original CLI work stop are

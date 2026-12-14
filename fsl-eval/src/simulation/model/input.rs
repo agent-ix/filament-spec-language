@@ -3268,28 +3268,33 @@ impl ModelEvaluator for CheckedPackage {
         super::relation_input::evaluate_source(self, relation, tuple, meter)
     }
 
+    #[implements("FR-940-AC-78")]
     fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
-        _types: &filament_semantic_value::declaration::TypeEnvironment,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        CheckedPackageEvaluation::evaluate_clause(self, clause, observations, meter)
+        crate::value::evaluate_source_clause_with_observation_using_allocation(
+            self,
+            clause,
+            observations,
+            Some(types),
+            meter,
+            None,
+            &mut fsl_foundation::native_allocation::NoQuotaReservation,
+        )
     }
 
+    #[implements("FR-940-AC-78")]
     fn evaluate_clause_set(
         &self,
         clauses: &[(QualifiedName, &AdmittedObservations)],
-        _types: &filament_semantic_value::declaration::TypeEnvironment,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         fresh_meter: &mut dyn FnMut() -> Meter,
     ) -> Result<ClauseSetEvaluation, CallFailure> {
-        crate::value::evaluate_clause_set(
-            self,
-            clauses,
-            self.checked().scope().types(),
-            fresh_meter,
-        )
+        crate::value::evaluate_clause_set(self, clauses, types, fresh_meter)
     }
 
     fn evaluate_holds(
@@ -4188,7 +4193,7 @@ impl ModelEvaluator for BarePackage<'_> {
         Ok(self.admit_protocol_state(model, packages, limits, state, identity))
     }
 
-    #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-39", "FR-940-AC-78")]
     fn evaluate_clause(
         &self,
         clause: &QualifiedName,
@@ -4205,7 +4210,7 @@ impl ModelEvaluator for BarePackage<'_> {
         )
     }
 
-    #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-39", "FR-940-AC-78")]
     fn evaluate_clause_set(
         &self,
         clauses: &[(QualifiedName, &AdmittedObservations)],

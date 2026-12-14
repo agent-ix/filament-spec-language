@@ -794,7 +794,7 @@ impl<'p> BarePackage<'p> {
         self.read_protocol_parameter_type(binder, true)
     }
 
-    #[implements("FR-1048-AC-5")]
+    #[implements("FR-1048-AC-5", "FR-940-AC-77")]
     fn read_protocol_parameter_type(
         &self,
         binder: &CheckedNodeId,
@@ -802,6 +802,9 @@ impl<'p> BarePackage<'p> {
     ) -> Result<ValueType, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
+        let source_object_ids = self
+            .source_object_effective_ids()
+            .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
         let nodes: BTreeMap<&CheckedNodeId, &Node> = package
             .resolved_graph()
@@ -815,7 +818,7 @@ impl<'p> BarePackage<'p> {
             nodes: &nodes,
             graph: &graph,
             projections: self.exact_type_projections(),
-            source_object_ids: None,
+            source_object_ids: Some(&source_object_ids),
             preparation: None,
         };
         // A carrier's exact projection can be unavailable while its admitted

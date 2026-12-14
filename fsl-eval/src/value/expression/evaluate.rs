@@ -1084,7 +1084,8 @@ pub(crate) struct Machine<'a, 'm, N> {
     diagnostic_storage:
         Option<&'m dyn Fn(usize) -> Result<(), fsl_foundation::budget::DiagnosticStop>>,
     diagnostic_identity: Option<filament_semantic_value::identity_limits::IdentityLimits>,
-    prepared_pre_reads: Option<&'a fsl_package_read::reader_protocol_projection::ReaderProtocolProjection>,
+    prepared_pre_reads:
+        Option<&'a fsl_package_read::reader_protocol_projection::ReaderProtocolProjection>,
     pre_objects: Option<&'a ObjectEnvironment>,
     /// FR-107: every model read's own observation, by its checked
     /// location (`CheckedStateClause::reads`), consulted only at an
@@ -1292,7 +1293,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         dispatch_tables: &'a [DispatchTable],
     ) -> Self {
         Self::build(
-            World::Checked { scope, graph },
+            World::Checked {
+                scope,
+                graph,
+                types: None,
+            },
             clocks,
             objects,
             None,
@@ -1424,7 +1429,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         dispatch_tables: &'a [DispatchTable],
     ) -> Self {
         Self::build(
-            World::Checked { scope, graph },
+            World::Checked {
+                scope,
+                graph,
+                types: None,
+            },
             clocks,
             objects,
             pre_objects,
@@ -5928,6 +5937,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             world: World::Checked {
                 scope: library.scope(),
                 graph: library,
+                types: None,
             },
             dispatch_tables: library.dispatch_tables(),
             units: UnitScope::new(library.scope().types().units()),

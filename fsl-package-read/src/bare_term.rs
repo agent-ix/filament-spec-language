@@ -1318,12 +1318,13 @@ impl<'p> BarePackage<'p> {
     /// The declaring type and operation selected by a protocol attempt's
     /// admitted `operation_anchor` node (FR-531/FR-940).
     #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-77")]
     pub fn protocol_operation(
         &self,
         anchor_id: &CheckedNodeId,
     ) -> Result<BareFrameOperation, BareSelectionFailure> {
         let package = self.package();
-        let (_supply, identities) = self.witness()?;
+        self.witness()?;
         let nodes = &package.resolved_graph().nodes;
         let malformed = || fault("protocol-operation-anchor-is-admitted");
         let graph = wire_graph(package).map_err(|_| malformed())?;
@@ -1345,16 +1346,7 @@ impl<'p> BarePackage<'p> {
         let operation = anchor_member(&anchor.body, "operation")
             .and_then(text)
             .ok_or_else(malformed)?;
-        let declaring = identities
-            .declaration_rows()
-            .find(|row| row.structural_node == *context)
-            .and_then(|row| match &row.exact_identity {
-                filament_contract_model::SelectedExactIdentity::Object(identity) => {
-                    Some(identity.clone())
-                }
-                _ => None,
-            })
-            .ok_or_else(malformed)?;
+        let declaring = self.protocol_role_model(context)?;
         Ok(BareFrameOperation {
             declaring,
             operation: operation.to_owned(),
@@ -1363,12 +1355,13 @@ impl<'p> BarePackage<'p> {
 
     /// The exact object type selected by one protocol role's model node
     /// (FR-531 static-role selection).
+    #[implements("FR-940-AC-77")]
     pub fn protocol_role_model(
         &self,
         model: &CheckedNodeId,
     ) -> Result<EffectiveId, BareSelectionFailure> {
         let (_supply, identities) = self.witness()?;
-        identities
+        if let Some(identity) = identities
             .declaration_rows()
             .find(|row| row.structural_node == *model)
             .and_then(|row| match &row.exact_identity {
@@ -1377,6 +1370,13 @@ impl<'p> BarePackage<'p> {
                 }
                 _ => None,
             })
+        {
+            return Ok(identity);
+        }
+        self.source_object_effective_ids()
+            .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?
+            .get(model)
+            .cloned()
             .ok_or_else(|| fault("protocol-role-model-is-selected"))
     }
 
@@ -1391,12 +1391,13 @@ impl<'p> BarePackage<'p> {
     /// frame no anchor binds or an anchor whose context has no object
     /// identity row.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-77")]
     pub fn frame_operation(
         &self,
         frame: &NodeKey,
     ) -> Result<BareFrameOperation, BareSelectionFailure> {
         let package = self.package();
-        let (_supply, identities) = self.witness()?;
+        self.witness()?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
         let nodes = &package.resolved_graph().nodes;
         let mut frame_id = None;
@@ -1432,16 +1433,7 @@ impl<'p> BarePackage<'p> {
         let operation = anchor_member(&anchor.body, "operation")
             .and_then(text)
             .ok_or_else(malformed)?;
-        let declaring = identities
-            .declaration_rows()
-            .find(|row| row.structural_node == *context)
-            .and_then(|row| match &row.exact_identity {
-                filament_contract_model::SelectedExactIdentity::Object(identity) => {
-                    Some(identity.clone())
-                }
-                _ => None,
-            })
-            .ok_or_else(malformed)?;
+        let declaring = self.protocol_role_model(context)?;
         Ok(BareFrameOperation {
             declaring,
             operation: operation.to_owned(),
@@ -1482,6 +1474,7 @@ impl BarePackage<'_> {
     /// [`BareSelectionFailure`]: a witness refusal, or `MalformedNode` for a
     /// clause node whose body, `self` parameter or anchor does not read.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-940-AC-77")]
     pub fn state_clause_declarations(
         &self,
     ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
@@ -1489,6 +1482,9 @@ impl BarePackage<'_> {
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
         let package = self.package();
         let (_supply, identities) = self.witness()?;
+        let source_objects = self
+            .source_object_effective_ids()
+            .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?;
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
         let nodes: BTreeMap<&CheckedNodeId, &CheckedSemanticNodeV2> = package
             .resolved_graph()
@@ -1506,6 +1502,7 @@ impl BarePackage<'_> {
                     }
                     _ => None,
                 })
+                .or_else(|| source_objects.get(node).cloned())
         };
         let all = package.claim_names().unwrap_or_default();
         // Each declaration once, at its claim row on its own node: a derived
@@ -1578,15 +1575,11 @@ impl BarePackage<'_> {
                 return Err(malformed());
             };
             // `self` is typed `Reference<T>`; its type projection names `T`.
-            let context = self
-                .exact_type_projections()
-                .get(receiver)
-                .and_then(|projected| projected.as_ref().ok())
-                .and_then(|projected| match projected.value_type() {
-                    filament_exact::ValueType::Reference(object) => Some(object.clone()),
-                    _ => None,
-                })
-                .ok_or_else(malformed)?;
+            let filament_exact::ValueType::Reference(context) =
+                self.protocol_parameter_type(receiver)?
+            else {
+                return Err(malformed());
+            };
             let anchor = nodes.get(anchor).copied().ok_or_else(malformed)?;
             let operation = if package.node_kind(&anchor.node_id)
                 == Some(CheckedNodeKind::State(StateForm::OperationAnchor))

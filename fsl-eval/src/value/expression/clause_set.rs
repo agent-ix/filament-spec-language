@@ -84,14 +84,23 @@ impl ClauseHost for CheckedPackage {
         Ok(resolve_clause(self, name, observations)?.observation())
     }
 
+    #[implements("FR-940-AC-78")]
     fn clause(
         &self,
         name: &QualifiedName,
         observations: &AdmittedObservations,
-        _types: &filament_semantic_value::declaration::TypeEnvironment,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         meter: &mut Meter,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        self.evaluate_clause(name, observations, meter)
+        super::evaluate_source_clause_with_observation_using_allocation(
+            self,
+            name,
+            observations,
+            Some(types),
+            meter,
+            None,
+            &mut fsl_foundation::native_allocation::NoQuotaReservation,
+        )
     }
 }
 
