@@ -49,6 +49,8 @@ pub use inputs::{
     RequirementVerdict,
 };
 mod lifecycle;
+mod session;
+pub use session::{ProtocolSession, SessionEvent, SessionLimit, SessionOpen, SessionRecord};
 pub use lifecycle::AdmittedRecording;
 pub use lifecycle::RecordingNativeFacts;
 

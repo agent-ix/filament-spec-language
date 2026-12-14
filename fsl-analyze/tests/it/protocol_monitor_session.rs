@@ -427,7 +427,7 @@ fn the_retained_positions_limit_settles_the_session_incomplete_without_refusing(
             .expect_err("an oversized observation record is refused");
         assert_eq!(
             refusal.code(),
-            filament_semantic_value::catalog::CatalogCode::new("stage_limit_exceeded", "limit-reached")
+            filament_semantic_value::catalog::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
         );
         assert!(monitor.summary().assessment.obligations.is_empty());
     });
