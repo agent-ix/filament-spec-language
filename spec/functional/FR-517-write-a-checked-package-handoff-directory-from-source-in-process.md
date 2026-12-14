@@ -93,7 +93,7 @@ A new directory containing exactly:
 | `checked-package.json` | the exact bytes `package_inputs::emit` returns |
 | `dependencies.json` | the required dependency artifact manifest, `filament.checked-handoff.dependencies/1`, as "The dependency artifact closure" states; present with an empty list when the root imports no library |
 | `dependencies/<n>/checked-package.json`, `dependencies/<n>/identities.json`, `dependencies/<n>/equality.json` | one checked package and its own FR-531 witness files per manifest row; no source is needed to admit these artifacts |
-| `sources/<label>` | the unit and library sources, exact bytes; `<label>` is the `source:<path>` label the package embeds |
+| `sources/<kind>/<path>` | the unit (`<kind>` is `source`) and library (`<kind>` is `library`) sources, exact bytes; `<kind>:<path>` is the label the package embeds, and "The source file name" maps it to the file name |
 | `models/<n>.json` | each domain package document, exact bytes, in selection order |
 | `inventory.json` | `fsl_replay::fsl_inventory` over the unit, with the formal identity the writer selects (FR-514), in the encoding "The inventory file" states; the writer runs the replay spine over the unit's source to obtain the `check` outcome `fsl_inventory` takes (FR-517-AC-11). |
 | `selection.json` | the selection sidecar, `filament.checked-handoff.selection/1` |
@@ -323,7 +323,7 @@ behind the same feature, reads `selection.json`, reads the unit, library and
 domain package files its rows name, and compiles them through the entry `write`
 compiles through, with the sidecar's package name, execution points and the clock
 configuration of each binding row, each source under the path its
-`source:<path>` or `library:<path>` label names. No file is parsed except
+`source/<path>` or `library/<path>` file name ("The source file name") names. No file is parsed except
 through the sidecar's reader, the compiler and Contract IR's reader.
 
 - The recompiled bytes SHALL equal `checked-package.json`; otherwise the call
@@ -341,6 +341,28 @@ through the sidecar's reader, the compiler and Contract IR's reader.
 `CompiledHandoff` gives the checked package (`checked`), the admitted package
 (`admitted`), the package input of the domain package documents (`packages`)
 and the emission ceiling the compile used (`emit_limits`).
+
+### The source file name
+
+A source label has the form `<kind>:<path>`, where `<kind>` is `source` for the
+unit and `library` for a library and `<path>` is the request-relative path. A
+colon is not a valid character in a Windows file name, so the handoff names the
+file `sources/<kind>/<name>`, where `<name>` is `<path>` split at `/` into
+segments with each segment escaped by one function that the writer and the
+reader share. The escape writes `%` and two upper-case hexadecimal digits for
+each byte of an escaped character, and escapes: `%`; each of `<`, `>`, `:`, `"`,
+`\`, `|`, `?`, `*`; each control character (U+0000 to U+001F and U+007F); the
+last character of a segment that ends in `.` or a space; the first character of a
+segment whose text before its first `.` is, in any letter case, `CON`, `PRN`,
+`AUX`, `NUL`, `COM1` to `COM9` or `LPT1` to `LPT9`; and an empty segment, which
+is written as `%`. Every other character, a `/` separator and non-ASCII text
+included, is written unchanged, so path segments are preserved. The mapping is
+total over labels of this form and injective, because `%` is itself escaped. No
+file name it writes holds a character, a name or an ending that Windows refuses.
+`inspect --handoff` and `compile` map a sidecar file name back to the label
+through the same function: a name that is not `sources/<kind>/<name>` for the
+expected `<kind>`, or that the escape would not write for the path it decodes
+to, is `Error::Label`. The reader has no other form of source file name.
 
 ### The inventory file
 
@@ -386,7 +408,7 @@ The formal identity is selected by one rule, so that equal requests give equal
 files and no caller input is needed. `fsl_inventory` takes Contract IR's
 `SourceIdentity`, whose `document` is a `SourceDocumentId`: it starts with an
 ASCII letter and holds only ASCII letters, digits, `.`, `_` and `-` (`:` and
-`/` are rejected), so the `source:<path>` label of `sources/<label>` cannot be
+`/` are rejected), so the `source:<path>` label cannot be
 the document. `document` is the file name of the unit's source path (the last
 path component, extension included) with every character outside that alphabet
 replaced by `_`, and prefixed with `u` when the result is empty or does not
@@ -396,7 +418,7 @@ start with an ASCII letter; `revision` is `1`. The three packages of **R**
 `unit-event-position.native`, `unit-fixed-sample.native` and
 `unit-timestamped-event.native`. The rule adds no disambiguator and no digest:
 one handoff holds one unit, so its document is unique within it, and units whose
-file names sanitize to the same text are told apart by the `sources/<label>`
+file names sanitize to the same text are told apart by the `sources/source/<path>`
 beside the file, which keeps the full path label. The formal identity is a
 parameter of `fsl_inventory` and not part of the checked unit (FR-514), so this
 rule is the writer's.
@@ -603,6 +625,7 @@ the three directories. The packages hold:
 | FR-517-AC-31 | For an admitted package with an Await binding, changing its clock name, kind or a configuration value to another reader-admitted value makes `Selection::check` refuse on the corresponding existing `clock.*` axis with `clause = Some` of the Await selector. A missing binding, a binding at another reader-admitted declaration occurrence, or an extra binding is refused on `clause.binding`; a missing or non-Await node is refused on `clause.node`. No mutation is accepted by matching another occurrence's row. | Test |
 | FR-517-AC-32 | `Selection::read` refuses an Await row with a missing, repeated or unknown member, a malformed occurrence, or a repeated `(node, occurrence)` pair. A supplied Await selection key that matches two declarations is refused as ambiguous and writes no directory; an unknown key and a repeated supplied key retain `UnknownClause` and `DuplicateClause`, respectively. A missing clock configuration required by the Await profile retains its existing refusal and writes no directory. | Test |
 | FR-517-AC-33 | An analyze request whose checked acquisition receives a caller-supplied Await clock selection preserves that exact selection in its source replay and handoff emission. Source recompilation and the package path use the same clock configuration and produce the same replay outcome; neither path silently substitutes empty selections or model-derived clocks for the supplied Await selection. | Test |
+| FR-517-AC-34 | A handoff written from a unit whose request path holds characters or names Windows refuses (a segment `CON.native`, one ending in `.`, one holding `:` or `?`, and a `%`) has no path segment under the directory that holds one of the characters the rule "The source file name" escapes, is a reserved Windows name, or ends in `.` or a space; `sources/source/<name>` holds the unit's bytes and `selection.json` names that file. Two distinct paths never give one name, and `compile` and `inspect --handoff` read the directory back. A sidecar naming `sources/source:<path>`, or a name the escape would not write, is refused `handoff-label`. | Test |
 
 ## Dependencies
 
