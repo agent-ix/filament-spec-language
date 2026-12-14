@@ -32,9 +32,9 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     settle_model_check, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceSettlement, ModelTraceSubject, QualifiedName, ReplayLimits, ReplayRequestWire,
-    ReplaySource, StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope,
-    WitnessPacket,
+    ModelTraceObservation, ModelTraceSettlement, ModelTraceSubject, QualifiedName, ReplayLimits,
+    ReplayRequestWire, ReplaySource, StateEnvironment, TemporalCounterexample, Witness,
+    WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::reductions::Reductions;
 
@@ -650,10 +650,11 @@ pub(crate) fn replay_unit(
     subject: &ModelTraceSubject,
     payload: TemporalCounterexample,
     clause: Option<(NodeKey, OccurrenceKey)>,
-) -> ModelTraceSettlement {
+) -> ModelTraceObservation {
     replay_unit_result(unit, subject, payload, clause, &Cancel::new())
         .expect("the counterexample replays")
-        .settlement
+        .into_observations()
+        .0
 }
 
 /// [`replay_unit`]'s whole result, as the replay `settle_model_check` takes.
