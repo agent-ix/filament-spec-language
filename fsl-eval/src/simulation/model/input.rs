@@ -833,7 +833,7 @@ impl<'p> ProbabilisticParts<'p> {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
-    #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72", "FR-940-AC-67")]
+    #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72", "FR-940-AC-67", "FR-940-AC-77")]
     fn read(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -1139,6 +1139,7 @@ pub struct PackageModelInput<'p> {
 impl<'p> PackageModelInput<'p> {
     /// The one admitted timed projection retained by the original input owner.
     #[cfg(feature = "test-support")]
+    #[implements("FR-940-AC-77")]
     pub fn timed_model_nodes(&self) -> &[fsl_package_read::TimedModelNodes] {
         self.unavailable_sources.timed_model_nodes()
     }
@@ -1563,6 +1564,7 @@ impl<'p> PackageModelInput<'p> {
     }
 
     #[implements("FR-630-AC-13", "FR-940-AC-39", "FR-940-AC-76", "FR-940-AC-67")]
+    #[implements("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
     fn of_trace_input_for_refinements(
         request: TraceInputRequest<'p, '_>,
     ) -> Result<Self, PendingPackageForm> {

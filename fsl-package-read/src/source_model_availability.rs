@@ -342,6 +342,7 @@ impl<'p> UnavailableSourceModels<'p> {
             .map(|model| model.is_some())
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn unavailable_model(
         &self,
         key: &NodeKey,
