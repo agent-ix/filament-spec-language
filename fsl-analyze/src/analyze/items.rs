@@ -498,6 +498,17 @@ pub(super) fn settle_protocol_item(
     Ok(report.with_accounting(accounting))
 }
 
+/// A protocol item's refusal as the analyzer settles it: a requires-bound
+/// refusal keeps the checker's typed value (FR-215-AC-6), any other refusal
+/// settles as for a model item.
+#[implements("FR-215-AC-6")]
+pub(crate) fn protocol_refusal(refusal: ModelCheckRefusal) -> Refusal {
+    match refusal {
+        ModelCheckRefusal::RequiresBound(bound) => Refusal::ProtocolRequiresBound(Box::new(bound)),
+        other => model_refusal(other),
+    }
+}
+
 /// One original protocol main-record recipe, with the old collector enabled
 /// only for its unchanged legacy wrapper. The native owner uses the existing
 /// pre-diagnostic sibling before any independently owned H work.
@@ -506,7 +517,6 @@ pub(super) fn settle_protocol_item(
     reason = "Return the original request, budget and one-shot main settlement without an extra owning envelope"
 )]
 #[implements("FR-159-AC-2", "FR-159-AC-3", "FR-226-AC-9", "FR-226-AC-13")]
-#[implements("FR-215-AC-6")]
 #[implements("FSpec-FR-331-AC-87")]
 fn protocol_settlement_parts<'a, 'scope>(
     item: ProtocolItem<'a>,
@@ -602,10 +612,7 @@ where
                 });
                 EngineReport::Protocol(Box::new(record), subject)
             }
-            Err(ModelCheckRefusal::RequiresBound(bound)) => {
-                EngineReport::Refused(Refusal::ProtocolRequiresBound(Box::new(bound)))
-            }
-            Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
+            Err(refusal) => EngineReport::Refused(protocol_refusal(refusal)),
         })
     };
     (request, retained, finish)
