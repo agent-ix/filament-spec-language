@@ -544,6 +544,19 @@ fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
 
         let cancelled = Cancel::new();
         cancelled.cancel(CancelCause::Deadline);
+        match build(&mut exhausted, &cancelled) {
+            Err(PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(
+                error,
+            ))) => {
+                assert_eq!(error, first_denial);
+            }
+            other => panic!("the unpaid ledger charge precedes cancellation: {other:?}"),
+        }
+        assert_eq!(
+            cancelled.tripped(),
+            None,
+            "the first denial returns before the next native cancellation poll"
+        );
         let mut original = NativeJoinBudget::new(1 << 40, u64::MAX);
         match build(&mut original, &cancelled) {
             Err(PendingPackageForm::Operations(error)) => assert_eq!(
