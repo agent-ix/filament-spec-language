@@ -308,7 +308,9 @@ impl World {
             fsl_forms::parse_clause_form(
                 &qsl3309_parser_context,
                 text,
-                fsl_cst::SyntaxLimits::default(), &filament_exact::Cancel::new())
+                fsl_cst::SyntaxLimits::default(),
+                &filament_exact::Cancel::new(),
+            )
         })
         .expect("the kept operation clauses parse");
         let mut declarations = PackageDeclarations::assemble(

@@ -1754,7 +1754,10 @@ impl Operation {
     }
 
     /// Imported clause membership, distinct from a unit-authored state clause.
-    pub fn imported_operation(&self) -> Option<filament_contract_model::CheckedImportedOperationClause> {
+    #[implements("FR-105-AC-20")]
+    pub fn imported_operation(
+        &self,
+    ) -> Option<filament_contract_model::CheckedImportedOperationClause> {
         self.imported_operation
     }
 

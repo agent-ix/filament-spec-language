@@ -84,7 +84,9 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64) {
         fsl_forms::parse_clause_form(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::SyntaxLimits::default(), &filament_exact::Cancel::new())
+            fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
     })
     .expect("the operation clauses parse");
     let declarations = PackageDeclarations::assemble(

@@ -251,7 +251,9 @@ fn model_package_with(
         fsl_forms::parse_clause_form(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::SyntaxLimits::default(), &filament_exact::Cancel::new())
+            fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
     })
     .expect("M15 kept operation clauses parse");
     let declarations = PackageDeclarations::assemble(

@@ -923,7 +923,12 @@ fn refining_from_units(
         )
         .expect("both units select admitted models")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_form(&context, text, fsl_cst::SyntaxLimits::default(), &filament_exact::Cancel::new())
+            fsl_forms::parse_clause_form(
+                &context,
+                text,
+                fsl_cst::SyntaxLimits::default(),
+                &filament_exact::Cancel::new(),
+            )
         })
         .expect("the model operations parse");
         let declarations = fsl_semantics::check::PackageDeclarations::assemble_units(

@@ -1735,7 +1735,7 @@ fn application_operator(operator: Operator) -> ApplicationOperator {
 
 /// Contract IR FR-038-AC-644: the operation of an application, written from the typed
 /// form and read back through the IR's strict reader.
-#[implements("IR-FR-038-AC-644")]
+#[implements("IR-FR-038-AC-644", "FR-105-AC-20")]
 fn operation_term(
     ids: &StructuralIds,
     operation: &fsl_semantics::check::Operation,
@@ -1813,7 +1813,10 @@ fn operation_term(
         }
         None => (None, None),
     };
-    if let Some(ir::CheckedOperationMember::StateClause { imported_operation, .. }) = &mut member {
+    if let Some(ir::CheckedOperationMember::StateClause {
+        imported_operation, ..
+    }) = &mut member
+    {
         *imported_operation = operation.imported_operation();
     }
     ir::CheckedApplicationOperation::from_form(&ir::CheckedApplicationOperationForm {
@@ -1931,7 +1934,10 @@ fn member_value(
                 .and_then(ir::StateClauseKind::from_wire)
                 .ok_or_else(|| encoding("a state clause member has no checked wire kind"))?;
             point = execution_point.as_ref().map(|point| point.point().clone());
-            ir::CheckedOperationMember::StateClause { clause, imported_operation: None }
+            ir::CheckedOperationMember::StateClause {
+                clause,
+                imported_operation: None,
+            }
         }
         Member::TemporalInterval { interval } => ir::CheckedOperationMember::TemporalInterval {
             interval: interval.map(|interval| ir::CheckedOperationInterval::Integer {

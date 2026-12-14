@@ -3426,13 +3426,21 @@ fn parse_type_invariants(
 /// parsed expressions to the assembler on the model. The first clause that
 /// does not parse refuses, located at the operation's `Operation.pre[k]` or
 /// `Operation.post[k]` member.
+#[implements("FR-103-AC-7", "FR-105-AC-21")]
 fn parse_operation_clauses(
     models: SelectedModels,
     limits: SourceLimits,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
     let parser_context = fsl_cst::ParserContext::new();
     models
-        .with_parsed_operation_clauses(|text| fsl_forms::parse_clause_form(&parser_context, text, limits, &filament_exact::Cancel::new()))
+        .with_parsed_operation_clauses(|text| {
+            fsl_forms::parse_clause_form(
+                &parser_context,
+                text,
+                limits,
+                &filament_exact::Cancel::new(),
+            )
+        })
         .map_err(|failure| {
             Box::new(CompileRefusal::OperationClause {
                 operation: failure.operation,

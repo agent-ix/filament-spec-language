@@ -4,20 +4,20 @@
 //!
 //! Intake keeps each clause's text ([`OperationContractClause`]) and does not
 //! parse it. The compile driver parses it with the unit clause production
-//! (`fsl_forms::parse_clause_text`) and hands the [`Expression`] to the
+//! (`fsl_forms::parse_clause_form`) and hands the body and parser spans to the
 //! assembler through [`SelectedModel::operation_clauses`], so this layer takes
 //! no dependency on S1. The assembler resolves each clause's operation into an
 //! [`OperationClauseDeclaration`]; S3 checks it as a Boolean under the kind
 //! FR-104 gives the position. A kept clause names no `using` profile, so it is
-//! checked under the typer's profile-independent defaults. Checking yields a
-//! refusal or nothing: a kept clause adds no checked state clause, claim or
-//! requirement record.
+//! checked under the typer's profile-independent defaults. Checking retains
+//! the checked operation body for shared state-clause lowering and emission;
+//! it adds no unit declaration or requestable claim name.
 //!
 //! [`OperationContractClause`]: crate::model::domain_package::OperationContractClause
 //! [`SelectedModel::operation_clauses`]: crate::model::intake::SelectedModel::operation_clauses
 
-use std::collections::BTreeMap;
 use ix_trace_rs::implements;
+use std::collections::BTreeMap;
 
 use filament_checked::model::operation::ClauseOperation;
 use filament_exact::EffectiveId;
@@ -139,8 +139,10 @@ pub(crate) fn checked_operation_clause(
             artifact: declaration.clause.artifact.clone(),
             span: declaration.clause.span,
             source: fsl_foundation::source::provenance::RawSourceRef::new(
-                declaration.clause.clause.package.clone(), declaration.clause.clause.node.clone(),
-            ).ok(),
+                declaration.clause.clause.package.clone(),
+                declaration.clause.clause.node.clone(),
+            )
+            .ok(),
             spans: declaration.clause.spans.clone(),
             text: declaration.clause.text.as_str().into(),
             operation: declaration.operation.clone(),

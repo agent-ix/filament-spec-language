@@ -642,9 +642,9 @@ pub struct ParsedOperationClause {
     pub kind: OperationClauseKind,
     /// The clause's position in the operation's list of that kind.
     pub position: usize,
-    /// The source artifact id, when the kept clause's origin provides one.
+    /// The source unit identity supplied by the intake route.
     pub artifact: Option<String>,
-    /// The source span, when the kept clause's origin provides one.
+    /// An original-artifact byte span, absent when the model provides only line/column.
     pub span: Option<fsl_foundation::source::LocatedSpan>,
     /// The parsed clause text.
     pub expression: Expression,

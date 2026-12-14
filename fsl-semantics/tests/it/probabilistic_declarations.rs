@@ -434,7 +434,9 @@ fn assemble_over(document: &[u8], body: &str) -> PackageDeclarations {
         fsl_forms::parse_clause_form(
             &qsl3309_parser_context,
             text,
-            fsl_cst::SyntaxLimits::default(), &filament_exact::Cancel::new())
+            fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
     })
     .unwrap_or_else(|failure| panic!("a kept operation clause does not parse: {failure:?}"));
     let raw = fsl_cst::parse(

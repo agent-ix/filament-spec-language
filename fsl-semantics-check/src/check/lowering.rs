@@ -8698,6 +8698,7 @@ fn is_map(content: &NodeContent) -> bool {
     "FSpec-FR-322-AC-659"
 )]
 #[ix_trace_rs::string_edge]
+#[implements("FR-105-AC-20")]
 fn derived_operands(content: &NodeContent) -> Vec<filament_exact::PathSegment> {
     use filament_exact::PathSegment;
     // The carrier is keyed by the protocol it names, not just by the

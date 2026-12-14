@@ -272,7 +272,7 @@ impl SelectedModels {
 
     /// Each selected model parsed by `parse` (see
     /// [`SelectedModel::with_parsed_operation_clauses`]); the meter is kept.
-    #[implements("FR-103-AC-7", "FR-103-AC-8")]
+    #[implements("FR-103-AC-7", "FR-103-AC-8", "FR-105-AC-21")]
     pub fn with_parsed_operation_clauses<E>(
         self,
         mut parse: impl FnMut(&str) -> Result<fsl_forms::StateClauseForm, E>,
@@ -555,7 +555,7 @@ impl SelectedModel {
     /// Marked `#[string_edge]`: a clause's `language` is the wire identifier
     /// of its authored language, compared here to pick the `filament` clauses.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-103-AC-7", "FR-103-AC-8", "FR-103-AC-13")]
+    #[implements("FR-103-AC-7", "FR-103-AC-8", "FR-103-AC-13", "FR-105-AC-21")]
     pub fn with_parsed_operation_clauses<E>(
         mut self,
         mut parse: impl FnMut(&str) -> Result<fsl_forms::StateClauseForm, E>,
@@ -573,14 +573,13 @@ impl SelectedModel {
                     .iter()
                     .filter(|clause| clause.language == "filament")
                 {
-                    let form =
-                        parse(&clause.text).map_err(|cause| OperationClauseFailure {
-                            operation: operation.key.clone(),
-                            member: MemberPath::new(MemberRoot::Operation)
-                                .name(member)
-                                .index(clause.position),
-                            cause,
-                        })?;
+                    let form = parse(&clause.text).map_err(|cause| OperationClauseFailure {
+                        operation: operation.key.clone(),
+                        member: MemberPath::new(MemberRoot::Operation)
+                            .name(member)
+                            .index(clause.position),
+                        cause,
+                    })?;
                     parsed.push(ParsedOperationClause {
                         clause: clause.clause.clone(),
                         operation: operation.key.clone(),

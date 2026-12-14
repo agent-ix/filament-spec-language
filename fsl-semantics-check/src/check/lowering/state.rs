@@ -284,6 +284,8 @@ impl Lowering<'_> {
     #[implements(
         "FR-531-AC-65",
         "FR-569-AC-12",
+        "FR-105-AC-20",
+        "FR-105-AC-21",
         "FSpec-FR-610-AC-5",
         "FSpec-FR-804-AC-9"
     )]

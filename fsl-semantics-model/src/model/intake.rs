@@ -63,7 +63,7 @@ use filament_exact::{
     TextType, ValueType,
 };
 use fsl_foundation::diagnostic::{Code, JsonPointer};
-use fsl_foundation::source::{LocatedSpan, Position};
+use fsl_foundation::source::LocatedSpan;
 use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 
@@ -770,20 +770,16 @@ fn node_identity_label(value: &Value, at: &str) -> String {
         .unwrap_or_else(|| at.to_owned())
 }
 
-/// The node's `origin.source.sourceIdentity`/`startLine`/`startColumn`,
-/// mapped onto [`fsl_foundation::source::LocatedSpan`]'s own `{start, end}` shape.
-/// FCD's wire (matching its `extraction-frontend::diagnostics::Locus`)
-/// carries a start position only -- no byte offset and no end position --
-/// so both ends of the mapped span are that same point and its byte offset
-/// is `0`, a placeholder FSL does not treat as meaningful. `(None, None)`
-/// when the node's origin is `generated`, or is itself absent or not the
-/// expected shape.
+/// The original source artifact identity. Model line/column metadata supplies
+/// no original-artifact byte authority, so it produces no `LocatedSpan`.
+#[implements("FR-105-AC-21")]
 fn node_span(value: &Value) -> (Option<String>, Option<LocatedSpan>) {
     value.get("origin").map_or((None, None), origin_locus)
 }
 
 /// [`node_span`] over the `origin` object itself, as
 /// [`crate::model::domain_package::OriginalDeclaration::origin`] retains it.
+#[implements("FR-103-AC-13", "FR-105-AC-21")]
 pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<LocatedSpan>) {
     let Some(source) = origin.get("source") else {
         return (None, None);
@@ -792,24 +788,17 @@ pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<LocatedSpa
         .get("sourceIdentity")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let span = match (
-        source.get("startLine").and_then(Value::as_u64),
-        source.get("startColumn").and_then(Value::as_u64),
-    ) {
-        (Some(start_line), Some(start_column)) => {
-            let position = Position {
-                byte: 0,
-                line: start_line as usize,
-                column: start_column as usize,
-            };
-            Some(LocatedSpan {
-                start: position,
-                end: position,
-            })
-        }
-        _ => None,
-    };
-    (artifact, span)
+    (artifact, None)
+}
+
+/// The model's source position, retained as line/column metadata without bytes.
+#[implements("FR-056-AC-5")]
+fn node_source_position(value: &Value) -> Option<(u64, u64)> {
+    let source = value.get("origin")?.get("source")?;
+    Some((
+        source.get("startLine")?.as_u64()?,
+        source.get("startColumn")?.as_u64()?,
+    ))
 }
 
 /// Whether a source URI obeys the admitted FCD semantic-identity grammar.
@@ -3333,6 +3322,7 @@ fn read_connection(
 /// `undirected`. This shape's own member is `direction`, not
 /// `flowDirection`; the two are never conflated.
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-5")]
 fn read_relationship(
     package: &str,
     owner_identity: &str,
@@ -3361,8 +3351,7 @@ fn read_relationship(
     }
     // FR-056-AC-5's other half: "a relationship member with no ... source
     // span refuses `malformed-declaration`".
-    let (_, span) = node_span(relationship);
-    if span.is_none() {
+    if node_source_position(relationship).is_none() {
         return Err(ctx.malformed_in(
             "origin.source",
             "missing; a relationship member with no source span refuses (FR-056-AC-5)",
@@ -3645,7 +3634,7 @@ pub(super) fn read_variant_type(
                 format!("identity: {identity:?} is not the case's minted variant/<Name>-<value>"),
             ));
         }
-        if node_span(case).1.is_none() {
+        if node_source_position(case).is_none() {
             refusals.push(
                 ctx.malformed_member(
                     MemberPath::type_definition()

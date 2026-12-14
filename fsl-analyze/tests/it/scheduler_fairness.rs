@@ -679,7 +679,9 @@ pub(crate) fn check_refusal(body: &str) -> SemanticCheckRefusal {
         fsl_forms::parse_clause_form(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::SyntaxLimits::default(), &filament_exact::Cancel::new())
+            fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
     })
     .expect("the operation clauses parse");
     let mut refusals = PackageDeclarations::assemble(

@@ -15,6 +15,7 @@ use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::CheckedBody;
 use filament_exact::{EffectiveId, NodeKey};
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 /// A probabilistic claim's node, its over-node and its statement.
 pub(in crate::check) type LoweredProbabilisticClaim =
@@ -333,6 +334,7 @@ pub(in crate::check) fn check(
 }
 
 /// Lower every declaration into `lowering`, step by step.
+#[implements("FR-105-AC-20", "FR-105-AC-21")]
 fn lower_all<'l>(
     lowering: &mut lowering::Lowering<'l>,
     work: &mut Work<'_>,
@@ -377,21 +379,35 @@ fn lower_imported_operation_clauses(
         };
         let location = Location::root(operation_clause::operation_clause_origin(clause));
         let kind = match clause.kind() {
-            filament_semantic_value::location::OperationClauseKind::Requires => filament_semantic_value::temporal::StateClauseKind::Precondition,
-            filament_semantic_value::location::OperationClauseKind::Ensures => filament_semantic_value::temporal::StateClauseKind::Postcondition,
+            filament_semantic_value::location::OperationClauseKind::Requires => {
+                filament_semantic_value::temporal::StateClauseKind::Precondition
+            }
+            filament_semantic_value::location::OperationClauseKind::Ensures => {
+                filament_semantic_value::temporal::StateClauseKind::Postcondition
+            }
         };
-        let Ok(position) = u64::try_from(clause.position()) else { return Err(Halt) };
+        let Ok(position) = u64::try_from(clause.position()) else {
+            return Err(Halt);
+        };
         let input = lowering::StateClauseInput {
-            kind, location: &location, name_location: &location,
+            kind,
+            location: &location,
+            name_location: &location,
             context: clause.declaring().clone(),
             anchor: Some(lowering::AnchorInput {
                 declaring: facts.operation.declaring().clone(),
-                operation: facts.operation.declaration(), location: &location, reference: &location,
+                operation: facts.operation.declaration(),
+                location: &location,
+                reference: &location,
             }),
-            parameters: clause.parameters(), body: clause.body().root(),
-            body_slots: &facts.slot_names, population_types: &facts.population_types,
+            parameters: clause.parameters(),
+            body: clause.body().root(),
+            body_slots: &facts.slot_names,
+            population_types: &facts.population_types,
             execution_point: None,
-            imported_operation: Some(filament_contract_model::CheckedImportedOperationClause { position }),
+            imported_operation: Some(filament_contract_model::CheckedImportedOperationClause {
+                position,
+            }),
         };
         if let Err(refusal) = lowering.state_clause(&input) {
             work.refusals.push(refusal);
@@ -403,6 +419,7 @@ fn lower_imported_operation_clauses(
 
 /// Refuse a function group that does not terminate, then form the package's
 /// units and each function's own.
+#[implements("FR-105-AC-20")]
 fn prepare(work: &mut Work<'_>) -> Result<Prepared, Vec<SemanticCheckRefusal>> {
     let Work {
         environment,

@@ -102,9 +102,9 @@ pub(crate) type OperationClauseKey = (filament_checked::key::DeclarationKey, boo
 /// The FSL facts of one kept operation clause.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OperationClauseFacts {
-    /// The source artifact identity of the kept clause, when supplied.
+    /// The source unit identity retained by intake.
     pub(crate) artifact: Option<String>,
-    /// The kept clause's source span, when supplied.
+    /// Original-artifact bytes, absent when the model supplies only line/column.
     pub(crate) span: Option<fsl_foundation::source::LocatedSpan>,
     /// Original clause-text authority and unit, never original-artifact bytes.
     pub(crate) source: Option<fsl_foundation::source::provenance::RawSourceRef>,

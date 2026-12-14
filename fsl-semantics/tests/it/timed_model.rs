@@ -379,7 +379,9 @@ fn check_with_other(
         fsl_forms::parse_clause_form(
             &fsl_cst::ParserContext::new(),
             text,
-            fsl_cst::SyntaxLimits::default(), &filament_exact::Cancel::new())
+            fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
     })
     .expect("kept clauses parse");
     let raw = fsl_cst::parse(

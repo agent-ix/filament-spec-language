@@ -1,0 +1,417 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Selected-model operation clauses use the ordinary checked state-clause writer.
+
+use super::receiver_frames::fixture;
+use super::*;
+
+const BEFORE: &str = "\"é\" = \"é\" and self.value >= amount";
+const AFTER: &str = "result >= amount and self.value >= amount";
+
+fn document() -> Value {
+    let mut document = fixture::document(&["bump"], &[]);
+    let counter = document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == fixture::id("Counter"))
+        .unwrap();
+    counter["clauses"] = json!([
+        fixture::base::clause("Counter", "ZBefore", BEFORE),
+        fixture::base::clause("Counter", "ABefore", BEFORE),
+        fixture::base::clause("Counter", "After", AFTER),
+        {"identity": fixture::id("Counter/Foreign"), "language": "ocl",
+         "clauseId": "Foreign", "text": "true", "origin": fixture::base::origin("Counter/Foreign")}
+    ]);
+    for clause in counter["clauses"].as_array_mut().unwrap() {
+        clause["origin"] = json!({"source": {
+            "sourceIdentity":fixture::id("spec"), "path":"orders.fspec",
+            "startLine":27, "startColumn":9
+        }});
+    }
+    counter["operations"][0]["pre"] = json!(["Foreign", "ZBefore", "ABefore"]);
+    counter["operations"][0]["post"] = json!(["After"]);
+    counter["operations"][0]["params"] = json!([{
+        "identity": fixture::id("Counter/bump/amount"), "name": "amount",
+        "typeRef": "ix://filament/native/Integer", "presence": "required",
+        "nullable": false, "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": fixture::base::origin("Counter/bump/amount")
+    }]);
+    counter["operations"][0]["returns"] = json!({
+        "typeRef": "ix://filament/native/Integer", "nullable": false,
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
+    });
+    document
+}
+
+fn declarations(capture: bool, named: bool) -> (PackageDeclarations, Vec<u8>) {
+    declarations_from(document(), capture, named)
+}
+
+fn declarations_from(
+    document: Value,
+    capture: bool,
+    named: bool,
+) -> (PackageDeclarations, Vec<u8>) {
+    let document = wire_bytes(&document).unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let mut text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel M = {:?};\nfunction marker using v(): Boolean pure {{ true }}", fixture::PACKAGE);
+    if named {
+        text.push_str(&format!(
+            "\npre Named using v on M::Counter::bump {{ {BEFORE} }}\n"
+        ));
+    }
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "imported-operation"),
+        "program.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .unwrap();
+    assert!(parsed.diagnostics().is_empty());
+    let source = parsed.source().reference().clone();
+    let unit = fsl_forms::build_unit(&parsed).unwrap();
+    let context = fsl_cst::ParserContext::new();
+    let models = fsl_semantics::model::intake::admit_unit(
+        &unit.selections().models,
+        &packages,
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+    )
+    .unwrap();
+    let models = if capture {
+        models
+            .with_parsed_operation_clauses(|text| {
+                let form = fsl_forms::parse_clause_form(
+                    &context,
+                    text,
+                    fsl_cst::SyntaxLimits::default(),
+                    &filament_exact::Cancel::new(),
+                )?;
+                Ok::<_, fsl_forms::ClauseTextRefusal>(form)
+            })
+            .unwrap()
+    } else {
+        let owner = filament_checked::key::DeclarationKey {
+            package: fixture::PACKAGE.to_owned(),
+            node: fixture::id("Counter"),
+        };
+        let mut models = models;
+        for (name, text) in [("ZBefore", BEFORE), ("ABefore", BEFORE), ("After", AFTER)] {
+            let body =
+                fsl_forms::parse_clause_text(&context, text, fsl_cst::SyntaxLimits::default())
+                    .unwrap();
+            models = models.with_inventory_clause(&owner, name, body).unwrap();
+        }
+        models
+    };
+    (
+        PackageDeclarations::assemble(source, "pkg".into(), unit, models, Vec::new()).unwrap(),
+        document,
+    )
+}
+
+#[test]
+#[trace(
+    "FR-105-AC-20",
+    "FR-105-AC-21",
+    "FSpec-FR-341-AC-21",
+    "FSpec-FR-341-AC-24",
+    "FSpec-FR-341-AC-25",
+    "FSpec-FR-341-AC-26"
+)]
+fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locations() {
+    let (declarations, document) = declarations(true, false);
+    let location = filament_semantic_value::location::ExpressionLocation::root(
+        filament_semantic_value::location::ExpressionOwner::ModelOperationClause {
+            operation: fixture::id("Counter/bump"),
+            kind: filament_semantic_value::location::OperationClauseKind::Requires,
+            position: 1,
+        },
+    );
+    let region = declarations
+        .region(&location)
+        .expect("pre-check diagnostics use clause-text bytes");
+    assert_eq!(region.source().authority(), fixture::PACKAGE);
+    assert_eq!(region.source().identity(), fixture::id("Counter/ZBefore"));
+    assert_eq!((region.start(), region.end()), (0, BEFORE.len() as u64));
+    assert_eq!(
+        declarations.regions().region(&location),
+        Some(region.clone())
+    );
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap();
+    assert_eq!(graph.region(&location), Some(region));
+    for clause in graph.checked().operation_clauses() {
+        assert!(
+            graph.operation_clause_span(clause).is_none(),
+            "model line/column metadata cannot become an original-artifact byte zero"
+        );
+    }
+    let emission =
+        emit_checked(&CheckedPackage::link(graph)).expect("checked imported clauses emit");
+    assert!(emission.omitted().is_empty());
+    let wire = wire(&emission);
+    let clauses = super::owners::node_where(&wire, "state", "state_clause");
+    assert_eq!(
+        clauses.len(),
+        3,
+        "equal checked bodies at distinct positions remain distinct clauses"
+    );
+    let mut membership = clauses
+        .iter()
+        .map(|node| {
+            let member = &node["body"]["operation"]["member"];
+            (
+                member["clause"].as_str().unwrap().to_owned(),
+                member["imported_operation"]["position"].as_u64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    membership.sort();
+    assert_eq!(
+        membership,
+        [
+            ("postcondition".into(), 0),
+            ("precondition".into(), 1),
+            ("precondition".into(), 2)
+        ]
+    );
+    assert!(wire
+        .get("claim_names")
+        .is_none_or(|rows| rows.as_array().is_some_and(Vec::is_empty)));
+    for (name, text) in [("ZBefore", BEFORE), ("ABefore", BEFORE), ("After", AFTER)] {
+        let identity = fixture::id(&format!("Counter/{name}"));
+        let roots = wire["source_map"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| {
+                row["regions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|region| region["source"]["identity"] == identity)
+            })
+            .collect::<Vec<_>>();
+        assert!(!roots.is_empty(), "{name} has its own clause-text source");
+        for root in roots {
+            for region in root["regions"].as_array().unwrap() {
+                assert_eq!(region["source"]["authority"], fixture::PACKAGE);
+                assert!(region["end"].as_u64().unwrap() <= text.len() as u64);
+            }
+        }
+    }
+    let uses = wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["root"]["slot"]["kind"] == "state_condition")
+        .collect::<Vec<_>>();
+    assert!(
+        !uses.is_empty(),
+        "field applications have captured StateCondition paths"
+    );
+    assert!(
+        uses.iter().any(|row| row["location"]["down"]
+            .as_array()
+            .is_some_and(|path| !path.is_empty())),
+        "at least one captured application descends within its original body"
+    );
+    for row in uses {
+        assert_eq!(row["region"]["source"]["authority"], fixture::PACKAGE);
+        let identity = row["region"]["source"]["identity"].as_str().unwrap();
+        let text = if identity.ends_with("/After") {
+            AFTER
+        } else {
+            BEFORE
+        };
+        let start = row["region"]["start"].as_u64().unwrap() as usize;
+        let end = row["region"]["end"].as_u64().unwrap() as usize;
+        assert!(start < end && end <= text.len());
+        assert!(row["location"]["up"].as_u64().is_some());
+        assert!(row["location"]["down"].is_array());
+    }
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in wire["lock"]["required_features"].as_array().unwrap() {
+        evidence.support_feature(feature.as_str().unwrap());
+    }
+    evidence
+        .insert_domain_package_document(package_identity(&document), document.as_slice())
+        .unwrap();
+    let bytes = jcs(&wire);
+    crate::read::read_checked_package_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence)
+        .expect("the reader admits the emitted membership and locations");
+    let removed = clauses
+        .iter()
+        .find(|node| node["body"]["operation"]["member"]["clause"] == "postcondition")
+        .unwrap()["node_id"]
+        .clone();
+    let mut missing = wire.clone();
+    missing["semantic_graph"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|node| node["node_id"] != removed);
+    missing["source_map"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["node_id"] != removed);
+    missing["checked_term_data"]["use_locations"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["root"]["declaration"] != removed);
+    match filament_contract_model::CheckedPackageV2::read(
+        &jcs(&missing),
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) => {
+            assert_eq!(
+                refusal.code,
+                filament_contract_model::CheckedPackageRefusalCode::InvalidModelBinding
+            );
+            assert_eq!(
+                refusal.cause,
+                Some(filament_contract_model::CheckedPackageRefusalCause::MalformedDeclaration)
+            );
+        }
+        other => panic!("removing a whole required postcondition group refuses: {other:?}"),
+    }
+}
+
+#[test]
+#[trace("FR-105-AC-21")]
+fn imported_operation_clauses_check_refusals_use_genuine_clause_text_coordinates() {
+    let mut document = document();
+    let text = "self = M::Counter#\"\"";
+    let counter = document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == fixture::id("Counter"))
+        .unwrap();
+    counter["clauses"][0]["text"] = json!(text);
+    let (declarations, _) = declarations_from(document, true, false);
+    let regions = declarations.regions();
+    let refusals = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect_err("an empty reference key refuses");
+    assert_eq!(refusals.len(), 1);
+    let refusal = &refusals[0];
+    assert!(
+        matches!(
+            refusal.cause.as_ref(),
+            fsl_semantics::check::CheckCause::EmptyReferenceLiteralKey { .. }
+        ),
+        "the native check refuses the authored empty key: {refusal:?}"
+    );
+    let region = regions
+        .refusal_region(refusal)
+        .expect("the explicit check span is source-located");
+    assert_eq!(region.source().authority(), fixture::PACKAGE);
+    assert_eq!(region.source().identity(), fixture::id("Counter/ZBefore"));
+    let start = text.find("\"\"").unwrap() as u64;
+    assert_eq!((region.start(), region.end()), (start, start + 2));
+}
+
+#[test]
+#[trace("FR-105-AC-21")]
+fn imported_operation_clauses_refuse_unavailable_source_capture() {
+    for capture in [true, false] {
+        let (declarations, _) = declarations(capture, false);
+        let regions = declarations.regions();
+        let graph = declarations
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+            )
+            .unwrap();
+        let package = CheckedPackage::link(graph);
+        let result = if capture {
+            emit_package(&package, |location| {
+                if matches!(
+                    location.origin,
+                    filament_semantic_value::location::ExpressionOwner::ModelOperationClause { .. }
+                ) {
+                    None
+                } else {
+                    regions.region(location)
+                }
+            })
+        } else {
+            emit_checked(&package)
+        };
+        assert!(
+            matches!(result, Err(EmitRefusal::UnlocatedOccurrence { .. })),
+            "missing imported source capture refuses, capture={capture}: {result:?}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-105-AC-21", "FSpec-FR-341-AC-25")]
+fn imported_operation_clauses_preserve_only_the_authored_claim_name() {
+    let (declarations, document) = declarations(true, true);
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap();
+    let emission = emit_checked(&CheckedPackage::link(graph)).unwrap();
+    let wire = wire(&emission);
+    let clauses = super::owners::node_where(&wire, "state", "state_clause");
+    assert_eq!(
+        clauses.len(),
+        4,
+        "the authored clause remains distinct from equal imported bodies"
+    );
+    let names = wire["claim_names"].as_array().unwrap();
+    assert_eq!(names.len(), 1);
+    assert_eq!(names[0]["name"], "Named");
+    let named = clauses
+        .iter()
+        .find(|node| node["node_id"] == names[0]["declaration"])
+        .unwrap();
+    assert!(named["body"]["operation"]["member"]
+        .get("imported_operation")
+        .is_none());
+    assert_eq!(
+        clauses
+            .iter()
+            .filter(|node| node["body"]["operation"]["member"]
+                .get("imported_operation")
+                .is_some())
+            .count(),
+        3
+    );
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in wire["lock"]["required_features"].as_array().unwrap() {
+        evidence.support_feature(feature.as_str().unwrap());
+    }
+    evidence
+        .insert_domain_package_document(package_identity(&document), document.as_slice())
+        .unwrap();
+    let read = crate::read::read_checked_package_v2(
+        &jcs(&wire),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .unwrap();
+    let admitted = read.into_value().admitted;
+    let names = admitted.claim_names().unwrap();
+    assert_eq!(names.len(), 1);
+    assert_eq!(names[0].name.as_ref(), "Named");
+}
