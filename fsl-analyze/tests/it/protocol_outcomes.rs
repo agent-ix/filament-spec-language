@@ -142,7 +142,7 @@ pub(crate) fn partial_recovery_unit() -> String {
     contracts("self.v = 0") + REFUND + &protocol("Pay", &template, &pay_run(""), "d")
 }
 
-#[trace("FR-893-AC-3", "FR-217-AC-12")]
+#[trace("FR-217-AC-12")]
 #[test]
 fn finish_recovery_summary_is_not_transition_identity() {
     explore(&pay("true"), |system, explored| {
