@@ -136,11 +136,17 @@ fn assert_record_invariants(export: &Value) {
         match record["disposition"].as_str() {
             Some("preserved") => {
                 assert!(conditions.is_empty() && causes.is_empty(), "{record}");
-                assert!(!regions.is_empty(), "a preserved record claims a region: {record}");
+                assert!(
+                    !regions.is_empty(),
+                    "a preserved record claims a region: {record}"
+                );
             }
             Some("conditional") => {
                 assert!(!conditions.is_empty(), "{record}");
-                assert!(!regions.is_empty(), "a conditional record claims a region: {record}");
+                assert!(
+                    !regions.is_empty(),
+                    "a conditional record claims a region: {record}"
+                );
             }
             Some("unrepresented" | "refused") => {
                 assert!(!causes.is_empty(), "{record}");
@@ -151,7 +157,11 @@ fn assert_record_invariants(export: &Value) {
         for region in regions {
             let start = region[0].as_u64().unwrap() as usize;
             let end = region[1].as_u64().unwrap() as usize;
-            assert!(start < end && end <= text.len(), "{region} in {}", text.len());
+            assert!(
+                start < end && end <= text.len(),
+                "{region} in {}",
+                text.len()
+            );
         }
     }
 }
@@ -243,12 +253,12 @@ fn tla_conditional_mapping_names_its_condition_and_regions() {
     assert_record_invariants(export);
 }
 
-/// FSpec FR-651 "Fidelity": a hyperproperty with two trace quantifiers of one
-/// kind is an obligation whose self-composition is `conditional`. A mapper
-/// that does not lower it stops `unimplemented_capability` (FSpec FR-811
-/// "Decision", FR-817), exit 21, with no file. Either way the obligation is
-/// never a `refused` `not-an-obligation` record, and the export never ends as
-/// an assembled file that omits it.
+/// FSpec FR-651 "Fidelity", FR-121: a hyperproperty is an obligation of the
+/// program, never a `refused` `not-an-obligation` record. This build lowers
+/// no hyperproperty, so the export stops with the typed refusal of a
+/// construct it does not lower (FSpec FR-811 "Decision", FR-817), naming the
+/// clause's node, exit 21, with no package, no text and no file, even under
+/// `minimum_fidelity` `any` beside an obligation it does lower.
 fn hyper_obligation(target: Target) {
     let directory = tempfile::tempdir().unwrap();
     let mut member = export_member(target, &["Bounded", "Equal"]);
@@ -262,40 +272,38 @@ fn hyper_obligation(target: Target) {
     );
     let (exit, value) = run(&path);
     let export = &value["export"];
-    match export["status"].as_str() {
-        Some("assembled") => {
-            let record = &export["records"][1];
-            assert_eq!(record["obligation"], "Equal", "{value}");
-            assert_eq!(
-                record["disposition"], "conditional",
-                "an assembled hyperproperty is conditional: {value}"
-            );
-            assert_record_invariants(export);
-            assert_eq!(exit, 0, "{value}");
-        }
-        Some("refused") => {
-            assert_eq!(export["refusal"]["code"], "unimplemented_capability", "{value}");
-            assert_eq!(exit, 21, "{value}");
-            assert!(!directory.path().join("m.out").exists());
-        }
-        other => panic!("status {other:?}: {value}"),
-    }
+    assert_eq!(export["status"], "refused", "{value}");
+    let refusal = &export["refusal"];
+    assert_eq!(refusal["code"], "unimplemented_capability", "{value}");
+    assert_eq!(refusal["cause"], "unimplemented-meaning", "{value}");
+    assert_eq!(refusal["target"], target.family(), "{value}");
+    let construct = refusal["construct"].as_str().unwrap();
+    assert_eq!(
+        refusal["capability"],
+        format!("export:{}:{construct}", target.family()),
+        "{value}"
+    );
+    assert!(refusal["node"].is_string(), "{value}");
+    assert!(!value.to_string().contains("not-an-obligation"), "{value}");
+    assert!(export.get("target_text").is_none(), "{value}");
+    assert!(export.get("package").is_none(), "{value}");
+    assert!(!directory.path().join("m.out").exists());
+    assert_eq!(exit, 21, "{value}");
 }
 
 /// The TLA+ side of [`hyper_obligation`].
 #[test]
 #[trace("FSpec-TC-150", "FSpec-FR-121-AC-1")]
 #[trace("FSpec-TC-150", "FSpec-FR-121-AC-2")]
-fn tla_hyperproperty_obligation_is_accounted_not_refused() {
+fn tla_hyperproperty_obligation_is_a_typed_refusal_not_a_record() {
     hyper_obligation(Target::Tla);
 }
 
-/// The Lean side of [`hyper_obligation`]: Lean's one `conditional` form the
-/// counter can carry.
+/// The Lean side of [`hyper_obligation`].
 #[test]
 #[trace("FSpec-TC-150", "FSpec-FR-121-AC-1")]
 #[trace("FSpec-TC-150", "FSpec-FR-121-AC-2")]
-fn lean_hyperproperty_obligation_is_accounted_not_refused() {
+fn lean_hyperproperty_obligation_is_a_typed_refusal_not_a_record() {
     hyper_obligation(Target::Lean);
 }
 
@@ -314,13 +322,6 @@ fn unrepresented_obligation(target: Target) {
     let path = braking_request(directory.path(), member);
     let (exit, value) = run(&path);
     let export = &value["export"];
-    if export["status"] == "refused" {
-        // A build that does not lower the hybrid skeleton must say so.
-        assert_eq!(export["refusal"]["code"], "unimplemented_capability", "{value}");
-        assert_eq!(exit, 21, "{value}");
-        assert!(!directory.path().join("m.out").exists());
-        return;
-    }
     assert_eq!(export["status"], "assembled", "{value}");
     assert_eq!(exit, 0, "{value}");
     let record = &export["records"][0];
@@ -339,7 +340,38 @@ fn unrepresented_obligation(target: Target) {
         "the mode skeleton's Init is written and named: {value}"
     );
     let text = export["target_text"].as_str().unwrap();
-    assert!(text.contains("Moving"), "{text}");
+    assert!(
+        text.contains("Moving") && text.contains("Stopped"),
+        "{text}"
+    );
+    let skeleton: &[&str] = match target {
+        Target::Tla => &[
+            "VARIABLES mode_Braking",
+            "Init == ",
+            "jump_Braking_N_Moving_N_0 ==",
+            "CONSTANT F_flow_Braking_N_Moving_N_",
+        ],
+        Target::Lean => &[
+            "structure State where\n  mode_Braking : String",
+            "def Init (s : State) : Prop",
+            "def jump_Braking_N_Moving_N_0 (s s' : State) : Prop",
+            "def F_flow_Braking_N_Moving_N_",
+            ": Type := State -> State -> Q -> Q -> Prop",
+            "def c_SlowEnough (o_h : Q -> State) : Prop",
+        ],
+    };
+    for part in skeleton {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(text.is_ascii(), "{text}");
+    assert!(
+        !text.contains("theorem") && !text.contains("sorry"),
+        "{text}"
+    );
+    assert_eq!(
+        std::fs::read(directory.path().join("m.out")).unwrap(),
+        text.as_bytes()
+    );
 }
 
 #[test]
@@ -354,6 +386,87 @@ fn tla_unrepresented_obligation_keeps_causes_and_skeleton() {
 #[trace("FSpec-TC-2040", "FSpec-FR-811-AC-7")]
 fn lean_unrepresented_obligation_keeps_causes_and_skeleton() {
     unrepresented_obligation(Target::Lean);
+}
+
+/// FR-447's `Braking` with `SlowEnough` under the counter's profile `t`.
+const BRAKING_TAIL: &str = "hybrid Braking using t {\n\
+       mode Moving invariant { v >= 0 and v <= 20 and a >= 1 and a <= 2 }\n\
+         flow { v' = -a; a' = 0; }\n\
+         transition to Stopped when { v = 0 } reset { v = 0 };\n\
+       mode Stopped invariant { v = 0 }\n\
+         flow { v' = 0; a' = 0; }\n\
+     }\n\
+     temporal SlowEnough using t over (h: Braking) clock \"model-time\" \
+     on origin { always holds(h.v < 30) }\n";
+
+/// FSpec FR-811 "Representable nodes": a request that holds an obligation
+/// the target states beside an unrepresented hybrid one writes both, the
+/// stated obligation's regions still naming its own definitions and the
+/// hybrid's mode skeleton joined into the same module with its names.
+fn mixed_obligations(target: Target) {
+    let directory = tempfile::tempdir().unwrap();
+    let mut member = export_member(target, &["Bounded", "SlowEnough"]);
+    member["minimum_fidelity"] = json!("any");
+    member["output"] = json!({"file": "m.out"});
+    let unit = counter_unit_with(BRAKING_TAIL);
+    let path = counter_case(directory.path(), Some(&unit), member, true);
+    let (exit, value) = run(&path);
+    let export = &value["export"];
+    assert_eq!(export["status"], "assembled", "{value}");
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(export["records"][0]["disposition"], "preserved", "{value}");
+    assert_eq!(
+        export["records"][1]["disposition"], "unrepresented",
+        "{value}"
+    );
+    assert_record_invariants(export);
+    let text = export["target_text"].as_str().unwrap();
+    let ob = match target {
+        Target::Tla => "c_Bounded ==",
+        Target::Lean => "def Ob_Bounded : Prop",
+    };
+    let regions = export["records"][0]["regions"].as_array().unwrap();
+    assert!(
+        regions
+            .iter()
+            .any(|region| { text[region[0].as_u64().unwrap() as usize..].starts_with(ob) }),
+        "a region of Bounded starts at its definition: {value}"
+    );
+    let names = export["name_map"].as_array().unwrap();
+    let init = match target {
+        Target::Tla => "Init_Braking",
+        Target::Lean => "Init",
+    };
+    for name in [init, "mode_Braking", "jump_Braking_N_Moving_N_0"] {
+        assert!(
+            names.iter().any(|entry| entry["name"] == name),
+            "{name}: {value}"
+        );
+    }
+    assert!(text.contains("\"Moving\""), "{text}");
+    if let Target::Lean = target {
+        assert!(text.contains("namespace H_Braking\n"), "{text}");
+    } else {
+        assert!(text.lines().nth(1).unwrap().contains("Reals"), "{text}");
+    }
+    assert_eq!(
+        std::fs::read(directory.path().join("m.out")).unwrap(),
+        text.as_bytes()
+    );
+}
+
+#[test]
+#[trace("FSpec-TC-2040", "FSpec-FR-811-AC-7")]
+#[trace("FSpec-TC-150", "FSpec-FR-121-AC-1")]
+fn tla_mixed_obligations_write_the_skeleton_beside_the_lowered_module() {
+    mixed_obligations(Target::Tla);
+}
+
+#[test]
+#[trace("FSpec-TC-2040", "FSpec-FR-811-AC-7")]
+#[trace("FSpec-TC-150", "FSpec-FR-121-AC-1")]
+fn lean_mixed_obligations_write_the_skeleton_beside_the_lowered_module() {
+    mixed_obligations(Target::Lean);
 }
 
 // ---- failed target consumer -------------------------------------------------
@@ -371,7 +484,12 @@ fn evidence_without_tool(target: Target) {
         assert!(std::env::var_os(variable).is_none(), "{variable} is set");
     }
     let directory = tempfile::tempdir().unwrap();
-    let path = counter_case(directory.path(), None, export_member(target, &["Bounded"]), true);
+    let path = counter_case(
+        directory.path(),
+        None,
+        export_member(target, &["Bounded"]),
+        true,
+    );
     let (exit, exported) = run(&path);
     assert_eq!(exit, 0, "{exported}");
     let package = exported["export"]["package"].clone();
@@ -390,7 +508,10 @@ fn evidence_without_tool(target: Target) {
     let (exit, value) = run_evidence(&evidence);
     let result = &value["export_evidence"];
     assert_eq!(result["value"], "unsupported", "{value}");
-    assert_eq!(result["diagnostics"][0]["code"], "tool-unavailable", "{value}");
+    assert_eq!(
+        result["diagnostics"][0]["code"], "tool-unavailable",
+        "{value}"
+    );
     assert_eq!(exit, 21, "{value}");
 }
 
@@ -408,46 +529,92 @@ fn lean_evidence_without_lean_settles_tool_unavailable() {
     evidence_without_tool(Target::Lean);
 }
 
-/// FR-1015 "Behavior" (FSpec FR-817 `observer`): an observer the build runs
-/// whose tool the host lacks refuses `unsupported_projection`/
-/// `tool-unavailable`, exit 21, and one the build has no backend for refuses
-/// `unsupported-requested-capability`, exit 21; either way there is no
-/// package, no target text and no file. The requirement states this in its
-/// Behavior and has no acceptance criterion for the `tool-unavailable` arm.
-fn observer_without_tool(target: Target, observer: &str) {
-    assert!(std::env::var_os("FSL_TOOL_TLA2TOOLS").is_none());
+/// FR-1015-AC-20: an observer the build runs whose tool the host lacks
+/// (TLC with neither `FSL_TOOL_JAVA` nor `FSL_TOOL_TLA2TOOLS` set) refuses
+/// `unsupported_projection`/`tool-unavailable` naming the observer and the
+/// tool, and one the build has no backend for (`lean`) refuses
+/// `unsupported-requested-capability`; each exits 21 with `details`
+/// `{"path": "/request/export/observer"}`, no package, no target text, no
+/// stage and no file.
+fn observer_without_tool(target: Target, observer: &str, cause: &str) {
+    for variable in ["FSL_TOOL_JAVA", "FSL_TOOL_TLA2TOOLS"] {
+        assert!(std::env::var_os(variable).is_none(), "{variable} is set");
+    }
     let directory = tempfile::tempdir().unwrap();
     let mut member = export_member(target, &["Bounded"]);
     member["observer"] = json!(observer);
-    member["output"] = json!({"file": "m.out"});
+    let file = match target {
+        Target::Tla => "m.tla",
+        Target::Lean => "m.lean",
+    };
+    member["output"] = json!({"file": file});
     let path = counter_case(directory.path(), None, member, true);
-    let (exit, value) = run(&path);
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("an observer refusal is a result");
+    let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
     let export = &value["export"];
     assert_eq!(export["status"], "refused", "{value}");
-    assert_eq!(export["refusal"]["code"], "unsupported_projection", "{value}");
+    let refusal = &export["refusal"];
+    assert_eq!(refusal["code"], "unsupported_projection", "{value}");
+    assert_eq!(refusal["cause"], cause, "{value}");
+    assert_eq!(refusal["capability"], "observer", "{value}");
+    assert_eq!(refusal["observer"], observer, "{value}");
     assert!(
-        matches!(
-            export["refusal"]["cause"].as_str(),
-            Some("tool-unavailable" | "unsupported-requested-capability")
-        ),
+        refusal["reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty()),
         "{value}"
     );
+    assert_eq!(
+        refusal["details"],
+        json!({"path": "/request/export/observer"}),
+        "{value}"
+    );
+    let mut members: Vec<&str> = refusal
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    members.sort_unstable();
+    let mut expected = vec![
+        "capability",
+        "cause",
+        "code",
+        "details",
+        "observer",
+        "reason",
+    ];
+    if cause == "tool-unavailable" {
+        assert_eq!(refusal["tool"], observer, "{value}");
+        expected.push("tool");
+    }
+    expected.sort_unstable();
+    assert_eq!(members, expected, "{value}");
     assert!(export.get("target_text").is_none(), "{value}");
     assert!(export.get("package").is_none(), "{value}");
-    assert!(!directory.path().join("m.out").exists());
-    assert_eq!(exit, 21, "{value}");
+    assert!(!directory.path().join(file).exists());
+    assert_eq!(result.exit_code, 21, "{value}");
+    let document = crate::plan_export_surface::outcome_json(
+        result.outcome.as_ref().expect("an outcome document"),
+    );
+    assert_eq!(document["last_stage"], Value::Null, "{document}");
+    assert_eq!(document["diagnostics"][0]["cause"], cause, "{document}");
 }
 
 #[test]
-#[trace("FR-1015")]
+#[trace("TC-3020", "FR-1015-AC-20")]
 fn tla_observer_without_tlc_refuses_with_no_file() {
-    observer_without_tool(Target::Tla, "tlc");
+    observer_without_tool(Target::Tla, "tlc", "tool-unavailable");
 }
 
 #[test]
-#[trace("FR-1015")]
+#[trace("TC-3020", "FR-1015-AC-20")]
 fn lean_observer_without_lean_refuses_with_no_file() {
-    observer_without_tool(Target::Lean, "lean");
+    observer_without_tool(Target::Lean, "lean", "unsupported-requested-capability");
 }
 
 // ---- source-map identity ----------------------------------------------------
@@ -458,7 +625,12 @@ fn lean_observer_without_lean_refuses_with_no_file() {
 /// entry of the obligation's definition names the same node and span.
 fn source_map_identity(target: Target) {
     let directory = tempfile::tempdir().unwrap();
-    let path = counter_case(directory.path(), None, export_member(target, &["Bounded"]), true);
+    let path = counter_case(
+        directory.path(),
+        None,
+        export_member(target, &["Bounded"]),
+        true,
+    );
     let (exit, value) = run(&path);
     assert_eq!(exit, 0, "{value}");
     let export = &value["export"];

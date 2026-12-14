@@ -96,13 +96,24 @@ impl ComposedOutcome {
 /// Compose the producer-owned portion of the export outcome.
 ///
 /// Output paths, writes, and lifecycle wrappers remain owned by the caller.
-#[implements("FR-1015-AC-7", "FR-1015-AC-8", "FR-286-AC-22")]
+/// A requested observer is probed before any package is composed: an
+/// observer this build cannot run, or whose tool the host lacks, refuses the
+/// whole export with no package and no target text (FR-1015).
+#[implements(
+    "FR-1015-AC-7",
+    "FR-1015-AC-8",
+    "FR-1015-AC-10",
+    "FR-1015-AC-20",
+    "FR-286-AC-22"
+)]
+#[ix_trace_rs::string_edge]
 pub fn compose(
     mapped: &Mapped,
     metadata: &OutcomeMetadata<'_>,
     observer: Option<&str>,
     obligations: &[String],
 ) -> Result<ComposedOutcome, ExportError> {
+    let mut tlc = None;
     if let Some(observer) = observer {
         let can_observe = matches!(
             mapped,
@@ -110,35 +121,23 @@ pub fn compose(
                 if records.iter().all(|record| record.disposition != Disposition::Unrepresented)
         );
         if !can_observe || observer != "tlc" || metadata.target != Target::Tla {
-            let path = "/request/export/observer";
-            let reason = format!("observer `{observer}` is not run by this build");
-            let export = json!({
-                "format": "filament.export-outcome/v1",
-                "mapping_profile_id": metadata.target.profile(),
-                "target_family": metadata.target.family(),
-                "status": "refused",
-                "records": [],
-                "refusal": {
-                    "code": "unsupported_projection",
-                    "cause": "unsupported-requested-capability",
-                    "capability": "observer",
-                    "observer": observer,
-                    "reason": reason,
-                    "details": {"path": path},
-                },
-            });
-            return Ok(ComposedOutcome {
-                export,
-                category: Category::Unsupported,
-                output_bytes: 0,
-                unsupported_observer: true,
-                diagnostic: Some(CompositionDiagnostic {
-                    cause: Some("unsupported-requested-capability"),
-                    category: "unsupported_projection",
-                    message: reason,
-                    details: Some(json!({"path": path})),
-                }),
-            });
+            return Ok(observer_refusal(
+                metadata,
+                observer,
+                None,
+                format!("observer `{observer}` is not run by this build"),
+            ));
+        }
+        match crate::tools::probe_tlc() {
+            Ok(probed) => tlc = Some(probed),
+            Err(unavailable) => {
+                return Ok(observer_refusal(
+                    metadata,
+                    observer,
+                    Some(unavailable.tool),
+                    unavailable.reason,
+                ))
+            }
         }
     }
 
@@ -174,8 +173,8 @@ pub fn compose(
         _ => 0,
     };
     if category == Category::Success {
-        if let (Some("tlc"), Mapped::Assembled { text, .. }) = (observer, mapped) {
-            export["observer"] = crate::tools::observe_tlc(text, obligations);
+        if let (Some(probed), Mapped::Assembled { text, .. }) = (&tlc, mapped) {
+            export["observer"] = crate::tools::observe_tlc(probed, text, obligations);
         }
     }
     let diagnostic = if export["refusal"]["code"] == "unimplemented_capability" {
@@ -300,4 +299,61 @@ pub(crate) fn assembled(
     export["name_map"] = json!(name_map);
     export["observer"] = Value::Null;
     Ok(Category::Success)
+}
+
+/// The export outcome of an observer the build cannot run (`tool` absent)
+/// or whose tool the host does not provide (`tool` present): refused,
+/// category unsupported, with no package, no target text and no stage.
+#[implements("FR-1015-AC-10", "FR-1015-AC-20")]
+fn observer_refusal(
+    metadata: &OutcomeMetadata<'_>,
+    observer: &str,
+    tool: Option<&str>,
+    reason: String,
+) -> ComposedOutcome {
+    let path = "/request/export/observer";
+    let cause = if tool.is_some() {
+        "tool-unavailable"
+    } else {
+        "unsupported-requested-capability"
+    };
+    let refusal = match tool {
+        Some(tool) => json!({
+            "code": "unsupported_projection",
+            "cause": cause,
+            "capability": "observer",
+            "observer": observer,
+            "tool": tool,
+            "reason": reason,
+            "details": {"path": path},
+        }),
+        None => json!({
+            "code": "unsupported_projection",
+            "cause": cause,
+            "capability": "observer",
+            "observer": observer,
+            "reason": reason,
+            "details": {"path": path},
+        }),
+    };
+    let export = json!({
+        "format": "filament.export-outcome/v1",
+        "mapping_profile_id": metadata.target.profile(),
+        "target_family": metadata.target.family(),
+        "status": "refused",
+        "records": [],
+        "refusal": refusal,
+    });
+    ComposedOutcome {
+        export,
+        category: Category::Unsupported,
+        output_bytes: 0,
+        unsupported_observer: true,
+        diagnostic: Some(CompositionDiagnostic {
+            cause: Some(cause),
+            category: "unsupported_projection",
+            message: reason,
+            details: Some(json!({"path": path})),
+        }),
+    }
 }

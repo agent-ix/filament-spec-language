@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The discrete TLA+ skeleton of an unrepresented hybrid claim.
+//! The discrete TLA+ and Lean skeleton of an unrepresented hybrid claim:
+//! modes, jumps, invariants and `Init`, with each flow equation an
+//! uninterpreted relation (FSpec FR-651, FR-811 "Representable nodes").
 
 use super::{internal, lower, mangle, ClauseFact, ExportError, Graph, Result, Target, Unlowered};
 use filament_contract_model::{
@@ -14,76 +16,312 @@ use std::ops::ControlFlow;
 
 pub(super) enum Skeleton {
     Absent,
-    Assembled(String, Vec<Value>, u64),
+    Assembled(Body),
     Unlowered(Unlowered),
 }
+
+/// The definitions of one hybrid skeleton, before they become a module of
+/// their own or join the module of the other lowered obligations.
+pub(super) struct Body {
+    target: Target,
+    /// The Lean namespace that keeps a joined skeleton's names apart.
+    scope: String,
+    definitions: Vec<String>,
+    names: Vec<Value>,
+}
+
+/// One assembled module: its text, its name map and its definition count.
+pub(super) type Module = (String, Vec<Value>, u64);
+
+impl Body {
+    fn count(&self) -> Result<u64> {
+        u64::try_from(self.definitions.len()).map_err(|_| internal("too many hybrid definitions"))
+    }
+
+    /// The skeleton as the whole module `module`.
+    pub(super) fn module(mut self, module: &str) -> Result<Module> {
+        let count = self.count()?;
+        let definitions = self.definitions.join("\n\n");
+        let text = match self.target {
+            Target::Tla => {
+                format!("---- MODULE {module} ----\nEXTENDS Reals\n\n{definitions}\n\n====\n")
+            }
+            Target::Lean => format!("namespace {module}\n\n{definitions}\n\nend {module}\n"),
+        };
+        sort_names(&mut self.names);
+        Ok((text, self.names, count))
+    }
+
+    /// The skeleton written into `lowered`, the module of the obligations
+    /// the target can state, before its footer. A TLA+ module gains the
+    /// `Reals` module; `shift` returns how far every byte after its header
+    /// moved, for the caller's output regions.
+    #[ix_trace_rs::string_edge]
+    pub(super) fn join(self, lowered: Module, shift: &mut usize) -> Result<Module> {
+        let count = self.count()?;
+        let (mut text, mut names, definitions) = lowered;
+        let definitions = definitions
+            .checked_add(count)
+            .ok_or_else(|| internal("too many export definitions"))?;
+        let body = self.definitions.join("\n\n");
+        *shift = 0;
+        match self.target {
+            Target::Tla => {
+                let footer = text
+                    .rfind("\n====\n")
+                    .ok_or_else(|| internal("a lowered TLA+ module has no footer"))?;
+                text.insert_str(footer, &format!("\n{body}\n"));
+                let (header, rest) = text
+                    .split_once('\n')
+                    .ok_or_else(|| internal("a lowered TLA+ module has no header line"))?;
+                let (extends, rest) = rest
+                    .split_once('\n')
+                    .ok_or_else(|| internal("a lowered TLA+ module has no EXTENDS line"))?;
+                if !extends.contains("Reals") {
+                    const REALS: &str = ", Reals";
+                    text = format!("{header}\n{extends}{REALS}\n{rest}");
+                    *shift = REALS.len();
+                }
+            }
+            Target::Lean => {
+                let footer = text
+                    .rfind("\nend ")
+                    .ok_or_else(|| internal("a lowered Lean file has no footer"))?;
+                let scope = &self.scope;
+                text.insert_str(
+                    footer,
+                    &format!("\nnamespace {scope}\n\n{body}\n\nend {scope}\n"),
+                );
+            }
+        }
+        names.extend(self.names);
+        sort_names(&mut names);
+        Ok((text, names, definitions))
+    }
+}
+
+/// Order name entries by name, then binding site, then node, once each.
+fn sort_names(names: &mut Vec<Value>) {
+    // Scalar target names can cover several native nodes. Preserve those
+    // source identities while ordering binding sites canonically.
+    names.sort_by(|left, right| {
+        left["name"]
+            .as_str()
+            .cmp(&right["name"].as_str())
+            .then_with(|| left["binding"].as_str().cmp(&right["binding"].as_str()))
+            .then_with(|| left["node"].as_str().cmp(&right["node"].as_str()))
+    });
+    names.dedup();
+}
+
+/// How one target spells the skeleton's state, values and connectives.
+#[derive(Clone, Copy)]
+struct Syntax(Target);
+
+impl Syntax {
+    fn lean(self) -> bool {
+        self.0 == Target::Lean
+    }
+
+    /// The state a symbol reads: TLA+ passes a record of the named
+    /// variables, Lean the state value itself.
+    fn state(
+        self,
+        fields: &BTreeMap<usize, String>,
+        variables: &BTreeMap<usize, String>,
+        lean: &str,
+    ) -> String {
+        if self.lean() {
+            lean.to_owned()
+        } else {
+            state(fields, variables)
+        }
+    }
+
+    /// A call of the unary symbol `symbol` on `argument`.
+    fn call(self, symbol: &str, argument: &str) -> String {
+        if self.lean() {
+            format!("({symbol} {argument})")
+        } else {
+            format!("{symbol}({argument})")
+        }
+    }
+
+    /// The target type of a hybrid scalar type node.
+    fn scalar(self, form: ScalarTypeForm) -> Option<&'static str> {
+        match (form, self.0) {
+            (ScalarTypeForm::Boolean, Target::Tla) => Some("BOOLEAN"),
+            (ScalarTypeForm::Rational, Target::Tla) => Some("Real"),
+            (ScalarTypeForm::Integer, Target::Tla) => Some("Int"),
+            (ScalarTypeForm::Boolean, Target::Lean) => Some("Prop"),
+            (ScalarTypeForm::Rational, Target::Lean) => Some("Q"),
+            (ScalarTypeForm::Integer, Target::Lean) => Some("Int"),
+            _ => None,
+        }
+    }
+}
+
+/// The scalar type form of the value at `position`, when it has one.
+fn scalar_form(graph: &Graph<'_>, position: usize) -> Option<ScalarTypeForm> {
+    let semantic = graph.position(&graph.node(position).semantic_type)?;
+    match graph.package.node_kind(&graph.node(semantic).node_id) {
+        Some(CheckedNodeKind::ScalarType(form)) => Some(form),
+        _ => None,
+    }
+}
+
+/// The Lean core definitions of exact rationals and of the time order a
+/// formula quantifies over, so the skeleton needs no library (FSpec FR-651).
+const LEAN_RATIONALS: [(Option<&str>, &str); 12] = [
+    (Some("Q"), "structure Q where\n  num : Int\n  den : Nat\nderiving DecidableEq"),
+    (
+        Some("Q_normalize"),
+        "def Q_normalize (n : Int) (d : Nat) : Q :=\n  let g := n.natAbs.gcd d\n  Q.mk (n / Int.ofNat g) (d / g)",
+    ),
+    (
+        Some("Q_add"),
+        "def Q_add (a b : Q) : Q :=\n  Q_normalize (a.num * Int.ofNat b.den + b.num * Int.ofNat a.den) (a.den * b.den)",
+    ),
+    (
+        Some("Q_sub"),
+        "def Q_sub (a b : Q) : Q :=\n  Q_normalize (a.num * Int.ofNat b.den - b.num * Int.ofNat a.den) (a.den * b.den)",
+    ),
+    (
+        Some("Q_mul"),
+        "def Q_mul (a b : Q) : Q :=\n  Q_normalize (a.num * b.num) (a.den * b.den)",
+    ),
+    (Some("Q_neg"), "def Q_neg (a : Q) : Q :=\n  Q.mk (-a.num) a.den"),
+    (
+        Some("Q_le"),
+        "def Q_le (a b : Q) : Prop := a.num * Int.ofNat b.den <= b.num * Int.ofNat a.den",
+    ),
+    (
+        Some("Q_lt"),
+        "def Q_lt (a b : Q) : Prop := a.num * Int.ofNat b.den < b.num * Int.ofNat a.den",
+    ),
+    (
+        Some("Q_eq"),
+        "def Q_eq (a b : Q) : Prop := a.num * Int.ofNat b.den = b.num * Int.ofNat a.den",
+    ),
+    (None, "instance : LE Q where\n  le := Q_le"),
+    (None, "instance : OfNat Q 0 where\n  ofNat := Q.mk 0 1"),
+    (
+        Some("Q_choose"),
+        "noncomputable def Q_choose (c : Prop) (a b : Q) : Q :=\n  @ite Q c (Classical.propDecidable c) a b",
+    ),
+];
 
 /// Read the selected model through its admitted, typed body references.
 /// Predicates remain graph nodes until the existing iterative text emitter
 /// writes them; no owned expression tree or second work tariff is created.
+/// `joined` names the skeleton apart from the other obligations' module.
 #[implements(
     "FSpec-FR-811-AC-7",
     "FSpec-FR-812-AC-7",
     "FR-1035-AC-2",
     "FSpec-FR-193-AC-11"
 )]
+#[ix_trace_rs::string_edge]
 pub(super) fn lower(
     graph: &Graph<'_>,
     position: usize,
     requested: &[String],
-    module: &str,
+    target: Target,
+    joined: bool,
     closure: &BTreeSet<usize>,
     clauses: &[ClauseFact],
 ) -> Result<Skeleton> {
+    let syntax = Syntax(target);
     let model = &graph.node(position).body;
     let model_name = name(graph, position)?;
     let modes = references(graph, required(model, "modes")?)?;
     let mut variables = BTreeMap::new();
     let mut variable_order = Vec::new();
     let mut fields = BTreeMap::new();
+    let mut lean_fields = Vec::new();
     for entry in members(required(model, "variables")?)? {
         let parameter = reference(graph, required(entry, "parameter")?)?;
         let parameter_name = text(required(&graph.node(parameter).body, "name")?)?;
         let name = mangle("v_", &format!("{model_name}::{parameter_name}"));
-        variables.insert(parameter, name.clone());
-        fields.insert(parameter, mangle("fld_", parameter_name));
+        if syntax.lean() {
+            if scalar_form(graph, parameter) != Some(ScalarTypeForm::Rational) {
+                return unsupported(
+                    graph,
+                    parameter,
+                    requested,
+                    "this build writes only rational hybrid variables to Lean",
+                );
+            }
+            lean_fields.push(format!("  {name} : Q"));
+            variables.insert(parameter, format!("s.{name}"));
+            fields.insert(parameter, name.clone());
+        } else {
+            variables.insert(parameter, name.clone());
+            fields.insert(parameter, mangle("fld_", parameter_name));
+        }
         variable_order.push(name);
     }
     let primed = variables
         .iter()
-        .map(|(position, name)| (*position, format!("{name}'")))
+        .map(|(position, name)| {
+            let primed = match name.strip_prefix("s.") {
+                Some(field) if syntax.lean() => format!("s'.{field}"),
+                _ => format!("{name}'"),
+            };
+            (*position, primed)
+        })
         .collect();
     let mode_variable = mangle("mode_", &model_name);
     let mut output = Definitions {
         graph,
+        target,
         text: Vec::new(),
         names: Vec::new(),
     };
+    if syntax.lean() {
+        for (name, body) in LEAN_RATIONALS {
+            match name {
+                Some(name) => output.push(position, name, body.to_owned())?,
+                None => output.push_unnamed(position, body.to_owned())?,
+            }
+        }
+    }
     let mode_names = modes
         .iter()
         .map(|&position| name(graph, position).map(|name| format!("\"{name}\"")))
         .collect::<Result<Vec<_>>>()?;
-    output.push(
-        position,
-        "Modes",
-        format!("Modes == {{{}}}", mode_names.join(", ")),
-    )?;
-    let all_variables = std::iter::once(mode_variable.clone())
-        .chain(variable_order.iter().cloned())
-        .collect::<Vec<_>>();
-    output.push(
-        position,
-        &mode_variable,
-        format!("VARIABLES {}", all_variables.join(", ")),
-    )?;
+    let modes_name = if joined && !syntax.lean() {
+        mangle("Modes_", &model_name)
+    } else {
+        "Modes".to_owned()
+    };
+    let modes_body = if syntax.lean() {
+        format!(
+            "def {modes_name} : List String := [{}]",
+            mode_names.join(", ")
+        )
+    } else {
+        format!("{modes_name} == {{{}}}", mode_names.join(", "))
+    };
+    output.push(position, &modes_name, modes_body)?;
+    let state_body = if syntax.lean() {
+        let mut lines = vec![format!("  {mode_variable} : String")];
+        lines.extend(lean_fields);
+        format!("structure State where\n{}", lines.join("\n"))
+    } else {
+        let all_variables = std::iter::once(mode_variable.clone())
+            .chain(variable_order.iter().cloned())
+            .collect::<Vec<_>>();
+        format!("VARIABLES {}", all_variables.join(", "))
+    };
+    output.push(position, &mode_variable, state_body)?;
     for (&parameter, variable) in &variables {
-        output.map_existing(parameter, variable, None)?;
+        let name = variable.strip_prefix("s.").unwrap_or(variable);
+        output.map_existing(parameter, name, None)?;
     }
     for &position in closure {
         let builtin = match graph.package.node_kind(&graph.node(position).node_id) {
-            Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean)) => Some("BOOLEAN"),
-            Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Rational)) => Some("Real"),
-            Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Integer)) => Some("Int"),
+            Some(CheckedNodeKind::ScalarType(form)) => syntax.scalar(form),
             _ => None,
         };
         if let Some(builtin) = builtin {
@@ -96,12 +334,31 @@ pub(super) fn lower(
         .collect();
     let mut symbols = BTreeMap::new();
     for position in order(graph, closure, NodeFamily::Expression)? {
-        let body = match expression(graph, position, &symbolic_variables, &symbols, "s") {
+        let body = match expression(graph, position, &symbolic_variables, &symbols, "s", syntax) {
             Ok(body) => body,
             Err(refusal) => return stopped(graph, position, requested, refusal),
         };
         let symbol = format!("F_hybrid_{position}");
-        output.push(position, &symbol, format!("{symbol}(s) == {body}"))?;
+        let definition = if syntax.lean() {
+            // Lean receives only the propositions and exact rationals its
+            // `Q` operations read; a rational may select through the
+            // noncomputable `Q_choose`, and the definition is never run.
+            let (value_type, keyword) =
+                match scalar_form(graph, position) {
+                    Some(ScalarTypeForm::Boolean) => ("Prop", "def"),
+                    Some(ScalarTypeForm::Rational) => ("Q", "noncomputable def"),
+                    _ => return unsupported(
+                        graph,
+                        position,
+                        requested,
+                        "this build writes only Boolean and rational hybrid expressions to Lean",
+                    ),
+                };
+            format!("{keyword} {symbol} (s : State) : {value_type} :=\n  {body}")
+        } else {
+            format!("{symbol}(s) == {body}")
+        };
+        output.push(position, &symbol, definition)?;
         symbols.insert(position, symbol);
     }
     if let Some(stopped) = define_mode_transitions(
@@ -117,17 +374,24 @@ pub(super) fn lower(
         &primed,
         &symbols,
         &mode_variable,
+        joined,
+        syntax,
         &mut output,
     )? {
         return Ok(stopped);
     }
     for position in order(graph, closure, NodeFamily::Formula)? {
         let symbol = format!("F_hybrid_{position}");
-        let body = match formula(graph, position, &symbols, &fields) {
+        let body = match formula(graph, position, &symbols, &fields, syntax) {
             Ok(body) => body,
             Err(refusal) => return stopped(graph, position, requested, refusal),
         };
-        output.push(position, &symbol, format!("{symbol}(b, i, D) == {body}"))?;
+        let definition = if syntax.lean() {
+            format!("def {symbol} {{T : Type}} [LE T] [OfNat T 0] (b : T -> State) (i : T) : Prop :=\n  {body}")
+        } else {
+            format!("{symbol}(b, i, D) == {body}")
+        };
+        output.push(position, &symbol, definition)?;
         symbols.insert(position, symbol);
     }
     for &position in closure {
@@ -153,9 +417,11 @@ pub(super) fn lower(
                 "this build does not lower hybrid activation, capture or fairness predicates",
             );
         }
-        let domain = match text(clock)? {
-            "model-time" => "Real",
-            "model-steps" => "Nat",
+        let domain = match (text(clock)?, target) {
+            ("model-time", Target::Tla) => "Real",
+            ("model-steps", Target::Tla) => "Nat",
+            ("model-time", Target::Lean) => "Q",
+            ("model-steps", Target::Lean) => "Nat",
             _ => {
                 return unsupported(
                     graph,
@@ -184,11 +450,12 @@ pub(super) fn lower(
         let formula = symbols
             .get(&root)
             .ok_or_else(|| internal("a hybrid claim formula has no definition"))?;
-        output.push(
-            position,
-            &symbol,
-            format!("{symbol}({parameter}) == {formula}({parameter}, 0, {domain})"),
-        )?;
+        let definition = if syntax.lean() {
+            format!("def {symbol} ({parameter} : {domain} -> State) : Prop :=\n  {formula} {parameter} 0")
+        } else {
+            format!("{symbol}({parameter}) == {formula}({parameter}, 0, {domain})")
+        };
+        output.push(position, &symbol, definition)?;
         let (binding, _) = graph.locate(position)?;
         output.map_existing(over, &parameter, Some(&binding))?;
     }
@@ -204,26 +471,16 @@ pub(super) fn lower(
             );
         }
     }
-    let definitions =
-        u64::try_from(output.text.len()).map_err(|_| internal("too many hybrid definitions"))?;
-    let text = format!(
-        "---- MODULE {module} ----\nEXTENDS Reals\n\n{}\n\n====\n",
-        output.text.join("\n\n")
-    );
-    // Scalar target names can cover several native nodes. Preserve those
-    // source identities while ordering binding sites canonically.
-    output.names.sort_by(|left, right| {
-        left["name"]
-            .as_str()
-            .cmp(&right["name"].as_str())
-            .then_with(|| left["binding"].as_str().cmp(&right["binding"].as_str()))
-            .then_with(|| left["node"].as_str().cmp(&right["node"].as_str()))
-    });
-    output.names.dedup();
-    Ok(Skeleton::Assembled(text, output.names, definitions))
+    Ok(Skeleton::Assembled(Body {
+        target,
+        scope: mangle("H_", &model_name),
+        definitions: output.text,
+        names: output.names,
+    }))
 }
 
-#[implements("FR-1015-AC-19")]
+#[implements("FR-1015-AC-19", "FSpec-FR-811-AC-7")]
+#[allow(clippy::too_many_arguments)]
 fn define_mode_transitions(
     graph: &Graph<'_>,
     position: usize,
@@ -237,11 +494,24 @@ fn define_mode_transitions(
     primed: &BTreeMap<usize, String>,
     symbols: &BTreeMap<usize, String>,
     mode_variable: &str,
+    joined: bool,
+    syntax: Syntax,
     output: &mut Definitions<'_, '_>,
 ) -> Result<Option<Skeleton>> {
-    let current = state(fields, variables);
-    let next = state(fields, primed);
-    let render = |position| expression(graph, position, variables, symbols, &current);
+    let lean = syntax.lean();
+    let current = syntax.state(fields, variables, "s");
+    let next = syntax.state(fields, primed, "s'");
+    let render = |position| expression(graph, position, variables, symbols, &current, syntax);
+    let (mode_now, mode_next) = if lean {
+        (format!("s.{mode_variable}"), format!("s'.{mode_variable}"))
+    } else {
+        (mode_variable.to_owned(), format!("{mode_variable}'"))
+    };
+    let (and, conjunction) = if lean {
+        (" /\\ ", " /\\\n  ")
+    } else {
+        (" /\\ ", "\n  /\\ ")
+    };
     let mut invariants = BTreeMap::new();
     for &mode in modes {
         let invariant = match render(reference(
@@ -252,9 +522,20 @@ fn define_mode_transitions(
             Err(refusal) => return stopped(graph, mode, requested, refusal).map(Some),
         };
         let symbol = mangle("inv_", &format!("{model_name}::{}", name(graph, mode)?));
-        output.push(mode, &symbol, format!("{symbol} == {invariant}"))?;
-        invariants.insert(mode, symbol);
+        let definition = if lean {
+            format!("def {symbol} (s : State) : Prop :=\n  {invariant}")
+        } else {
+            format!("{symbol} == {invariant}")
+        };
+        output.push(mode, &symbol, definition)?;
+        let reference = if lean {
+            format!("({symbol} s)")
+        } else {
+            symbol
+        };
+        invariants.insert(mode, reference);
     }
+    let true_text = if lean { "True" } else { "TRUE" };
     let mut initial = Vec::new();
     if let Some(entries) = binding(model, "initial") {
         for entry in members(entries)? {
@@ -266,7 +547,7 @@ fn define_mode_transitions(
                 Err(refusal) => return stopped(graph, position, requested, refusal).map(Some),
             };
             initial.push(format!(
-                "({mode_variable} = \"{}\" /\\ {condition} /\\ {})",
+                "({mode_now} = \"{}\"{and}{condition}{and}{})",
                 name(graph, mode)?,
                 invariants[&mode]
             ));
@@ -276,16 +557,25 @@ fn define_mode_transitions(
             .first()
             .ok_or_else(|| internal("a hybrid model has no modes"))?;
         initial.push(format!(
-            "({mode_variable} = \"{}\" /\\ TRUE /\\ {})",
+            "({mode_now} = \"{}\"{and}{true_text}{and}{})",
             name(graph, mode)?,
             invariants[&mode]
         ));
     }
-    output.push(
-        position,
-        "Init",
-        format!("Init == {}", initial.join(" \\/ ")),
-    )?;
+    let init_name = if joined && !lean {
+        mangle("Init_", model_name)
+    } else {
+        "Init".to_owned()
+    };
+    let init = if lean {
+        format!(
+            "def {init_name} (s : State) : Prop :=\n  {}",
+            initial.join(" \\/ ")
+        )
+    } else {
+        format!("{init_name} == {}", initial.join(" \\/ "))
+    };
+    output.push(position, &init_name, init)?;
     for &mode in modes {
         let mode_name = name(graph, mode)?;
         let body = &graph.node(mode).body;
@@ -306,20 +596,27 @@ fn define_mode_transitions(
                 suffix
             );
             let relation = format!("F_{name}");
-            output.push(rate, &relation, format!("CONSTANT {relation}(_, _, _, _)"))?;
+            let relation_body = if lean {
+                format!("def {relation} : Type := State -> State -> Q -> Q -> Prop")
+            } else {
+                format!("CONSTANT {relation}(_, _, _, _)")
+            };
+            output.push(rate, &relation, relation_body)?;
             let rate_variables = fields
                 .iter()
                 .map(|(&position, field)| (position, format!("pre.{field}")))
                 .collect();
-            let rate_value = match expression(graph, rate, &rate_variables, &symbols, "pre") {
+            let rate_value = match expression(graph, rate, &rate_variables, symbols, "pre", syntax)
+            {
                 Ok(text) => text,
                 Err(refusal) => return stopped(graph, rate, requested, refusal).map(Some),
             };
-            output.push(
-                rate,
-                &name,
-                format!("{name}(pre, post, dt) == {relation}(pre, post, dt, {rate_value})"),
-            )?;
+            let flow = if lean {
+                format!("def {name} (R : {relation}) (pre post : State) (dt : Q) : Prop :=\n  R pre post dt {rate_value}")
+            } else {
+                format!("{name}(pre, post, dt) == {relation}(pre, post, dt, {rate_value})")
+            };
+            output.push(rate, &name, flow)?;
         }
         for (index, transition) in references(graph, required(body, "transitions")?)?
             .into_iter()
@@ -334,10 +631,10 @@ fn define_mode_transitions(
                 Err(refusal) => return stopped(graph, transition, requested, refusal).map(Some),
             };
             let mut parts = vec![
-                format!("{mode_variable} = \"{mode_name}\""),
+                format!("{mode_now} = \"{mode_name}\""),
                 invariant_name.clone(),
                 guard,
-                format!("{mode_variable}' = \"{}\"", name(graph, target)?),
+                format!("{mode_next} = \"{}\"", name(graph, target)?),
             ];
             let mut reset_variables = BTreeSet::new();
             for reset in members(required(body, "resets")?)? {
@@ -351,17 +648,31 @@ fn define_mode_transitions(
                         return stopped(graph, transition, requested, refusal).map(Some)
                     }
                 };
-                let relation = match binding(reset, "relation").map(text).transpose()? {
-                    None => "=",
-                    Some("ne") => "/=",
-                    Some("lt") => "<",
-                    Some("le") => "<=",
-                    Some("ge") => ">=",
-                    Some("gt") => ">",
-                    Some(_) => return Err(internal("a hybrid reset has an unknown relation")),
-                };
+                let relation = binding(reset, "relation").map(text).transpose()?;
                 reset_variables.insert(index);
-                parts.push(format!("{variable}' {relation} {value}"));
+                parts.push(if lean {
+                    let after = format!("s'.{variable}");
+                    match relation {
+                        None => format!("(Q_eq {after} {value})"),
+                        Some("ne") => format!("(Not (Q_eq {after} {value}))"),
+                        Some("lt") => format!("(Q_lt {after} {value})"),
+                        Some("le") => format!("(Q_le {after} {value})"),
+                        Some("ge") => format!("(Q_le {value} {after})"),
+                        Some("gt") => format!("(Q_lt {value} {after})"),
+                        Some(_) => return Err(internal("a hybrid reset has an unknown relation")),
+                    }
+                } else {
+                    let relation = match relation {
+                        None => "=",
+                        Some("ne") => "/=",
+                        Some("lt") => "<",
+                        Some("le") => "<=",
+                        Some("ge") => ">=",
+                        Some("gt") => ">",
+                        Some(_) => return Err(internal("a hybrid reset has an unknown relation")),
+                    };
+                    format!("{variable}' {relation} {value}")
+                });
             }
             let unchanged = variable_order
                 .iter()
@@ -369,32 +680,40 @@ fn define_mode_transitions(
                 .filter(|(index, _)| !reset_variables.contains(index))
                 .map(|(_, name)| name.as_str())
                 .collect::<Vec<_>>();
-            if !unchanged.is_empty() {
+            if lean {
+                parts.extend(unchanged.iter().map(|name| format!("s'.{name} = s.{name}")));
+            } else if !unchanged.is_empty() {
                 parts.push(format!("UNCHANGED <<{}>>", unchanged.join(", ")));
             }
             let target_invariant = match expression(
                 graph,
                 reference(graph, required(&graph.node(target).body, "invariant")?)?,
-                &primed,
-                &symbols,
+                primed,
+                symbols,
                 &next,
+                syntax,
             ) {
                 Ok(text) => text,
                 Err(refusal) => return stopped(graph, transition, requested, refusal).map(Some),
             };
             parts.push(target_invariant);
             let name = mangle("jump_", &format!("{model_name}::{mode_name}::{index}"));
-            output.push(
-                transition,
-                &name,
-                format!("{name} ==\n  /\\ {}", parts.join("\n  /\\ ")),
-            )?;
+            let jump = if lean {
+                format!(
+                    "def {name} (s s' : State) : Prop :=\n  {}",
+                    parts.join(conjunction)
+                )
+            } else {
+                format!("{name} ==\n  /\\ {}", parts.join(conjunction))
+            };
+            output.push(transition, &name, jump)?;
         }
     }
     Ok(None)
 }
 
 #[implements("FR-1015-AC-19")]
+#[ix_trace_rs::string_edge]
 fn stopped(
     graph: &Graph<'_>,
     position: usize,
@@ -482,6 +801,7 @@ fn name(graph: &Graph<'_>, position: usize) -> Result<String> {
 
 struct Definitions<'a, 'p> {
     graph: &'a Graph<'p>,
+    target: Target,
     text: Vec<String>,
     names: Vec<Value>,
 }
@@ -489,9 +809,16 @@ struct Definitions<'a, 'p> {
 impl Definitions<'_, '_> {
     #[implements("FSpec-FR-814-AC-6")]
     fn push(&mut self, position: usize, name: &str, body: String) -> Result<()> {
-        let comment = lower::comment(self.graph, position, Target::Tla)
-            .map_err(|_| internal("a hybrid definition has no source comment"))?;
         self.map_existing(position, name, None)?;
+        self.push_unnamed(position, body)
+    }
+
+    /// A definition that introduces no name of its own, such as a Lean
+    /// instance, still carries its source comment.
+    #[implements("FSpec-FR-814-AC-6")]
+    fn push_unnamed(&mut self, position: usize, body: String) -> Result<()> {
+        let comment = lower::comment(self.graph, position, self.target)
+            .map_err(|_| internal("a hybrid definition has no source comment"))?;
         self.text.push(format!("{comment}\n{body}"));
         Ok(())
     }
@@ -615,12 +942,15 @@ fn order(graph: &Graph<'_>, closure: &BTreeSet<usize>, family: NodeFamily) -> Re
 /// A formula remains a predicate over a supplied hybrid state function.
 /// This introduces no transition system, executable Spec or flow theorem.
 #[implements("FSpec-FR-811-AC-7")]
+#[ix_trace_rs::string_edge]
 fn formula(
     graph: &Graph<'_>,
     position: usize,
     symbols: &BTreeMap<usize, String>,
     fields: &BTreeMap<usize, String>,
+    syntax: Syntax,
 ) -> std::result::Result<String, lower::Refusal> {
+    let lean = syntax.lean();
     let refusal = |detail: &str| lower::Refusal {
         construct: graph.construct(position),
         detail: detail.to_owned(),
@@ -653,28 +983,47 @@ fn formula(
     let call = |position: usize, time: &str| {
         symbols
             .get(&position)
-            .map(|symbol| format!("{symbol}(b, {time}, D)"))
+            .map(|symbol| {
+                if lean {
+                    format!("({symbol} b {time})")
+                } else {
+                    format!("{symbol}(b, {time}, D)")
+                }
+            })
             .ok_or_else(|| refusal("a formula operand has no definition"))
     };
+    let now = if lean { "(b i)" } else { "b[i]" };
     match (operation.identity(), operands.as_slice()) {
-        (Some("filament.op.temporal.true"), []) => Ok("TRUE".to_owned()),
-        (Some("filament.op.temporal.false"), []) => Ok("FALSE".to_owned()),
+        (Some("filament.op.temporal.true"), []) => {
+            Ok(if lean { "True" } else { "TRUE" }.to_owned())
+        }
+        (Some("filament.op.temporal.false"), []) => {
+            Ok(if lean { "False" } else { "FALSE" }.to_owned())
+        }
         (Some("filament.op.temporal.holds"), [expression]) => {
             if let Some(field) = fields.get(expression) {
-                Ok(format!("b[i].{field}"))
+                Ok(format!("{now}.{field}"))
             } else {
                 symbols
                     .get(expression)
-                    .map(|symbol| format!("{symbol}(b[i])"))
+                    .map(|symbol| syntax.call(symbol, now))
                     .ok_or_else(|| refusal("the hybrid atom has no definition"))
             }
         }
-        (Some("filament.op.temporal.not"), [inner]) => Ok(format!("~({})", call(*inner, "i")?)),
+        (Some("filament.op.temporal.not"), [inner]) => {
+            let inner = call(*inner, "i")?;
+            Ok(if lean {
+                format!("(Not {inner})")
+            } else {
+                format!("~({inner})")
+            })
+        }
         (Some(identity), [left, right]) => {
-            let operator = match identity {
-                "filament.op.temporal.and" => "/\\",
-                "filament.op.temporal.or" => "\\/",
-                "filament.op.temporal.implies" => "=>",
+            let operator = match (identity, lean) {
+                ("filament.op.temporal.and", _) => "/\\",
+                ("filament.op.temporal.or", _) => "\\/",
+                ("filament.op.temporal.implies", false) => "=>",
+                ("filament.op.temporal.implies", true) => "->",
                 _ => {
                     return Err(refusal(
                         "this build does not lower this hybrid formula operator",
@@ -688,6 +1037,21 @@ fn formula(
             ))
         }
         (Some(identity), [inner]) => {
+            let inner = call(*inner, "t")?;
+            if lean {
+                let (quantifier, range, connective) = match identity {
+                    "filament.op.temporal.always" => ("forall", "i <= t", "->"),
+                    "filament.op.temporal.eventually" => ("exists", "i <= t", "/\\"),
+                    "filament.op.temporal.historically" => ("forall", "0 <= t /\\ t <= i", "->"),
+                    "filament.op.temporal.once" => ("exists", "0 <= t /\\ t <= i", "/\\"),
+                    _ => {
+                        return Err(refusal(
+                            "this build does not lower this hybrid formula operator",
+                        ))
+                    }
+                };
+                return Ok(format!("({quantifier} t, ({range}) {connective} {inner})"));
+            }
             let (quantifier, range, connective) = match identity {
                 "filament.op.temporal.always" => ("\\A", "i <= t", "=>"),
                 "filament.op.temporal.eventually" => ("\\E", "i <= t", "/\\"),
@@ -700,8 +1064,7 @@ fn formula(
                 }
             };
             Ok(format!(
-                "({quantifier} t \\in D : ({range}) {connective} {})",
-                call(*inner, "t")?
+                "({quantifier} t \\in D : ({range}) {connective} {inner})"
             ))
         }
         _ => Err(refusal(
@@ -710,17 +1073,39 @@ fn formula(
     }
 }
 
+/// The Lean spelling of one binary hybrid predicate operation over exact
+/// rationals or propositions: its prefix, infix and suffix.
+#[ix_trace_rs::string_edge]
+fn lean_binary(identity: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match identity {
+        "filament.op.rational.add" => ("(Q_add ", " ", ")"),
+        "filament.op.rational.sub" => ("(Q_sub ", " ", ")"),
+        "filament.op.rational.mul" => ("(Q_mul ", " ", ")"),
+        "filament.op.rational.eq" => ("(Q_eq ", " ", ")"),
+        "filament.op.rational.ne" => ("(Not (Q_eq ", " ", "))"),
+        "filament.op.rational.lt" => ("(Q_lt ", " ", ")"),
+        "filament.op.rational.le" => ("(Q_le ", " ", ")"),
+        "filament.op.boolean.and" => ("(", " /\\ ", ")"),
+        "filament.op.boolean.or" => ("(", " \\/ ", ")"),
+        "filament.op.boolean.implies" => ("(", " -> ", ")"),
+        _ => return None,
+    })
+}
+
 /// Format borrowed graph nodes through the same iterative emitter as the
 /// state and temporal mappers.
 #[implements("FSpec-FR-812-AC-7", "FR-1015-AC-19")]
+#[ix_trace_rs::string_edge]
 fn expression(
     graph: &Graph<'_>,
     root: usize,
     variables: &BTreeMap<usize, String>,
     symbols: &BTreeMap<usize, String>,
     state: &str,
+    syntax: Syntax,
 ) -> std::result::Result<String, lower::Refusal> {
     use lower::Piece;
+    let lean = syntax.lean();
     lower::render(root, |position, out| {
         let refusal = |detail: &str| lower::Refusal {
             construct: graph.construct(position),
@@ -733,7 +1118,7 @@ fn expression(
             return Ok(());
         }
         if let Some(symbol) = symbols.get(&position) {
-            out.push(Piece::text(format!("{symbol}({state})")));
+            out.push(Piece::text(syntax.call(symbol, state)));
             return Ok(());
         }
         match &graph.node(position).body {
@@ -745,7 +1130,12 @@ fn expression(
                 let value = value
                     .as_str()
                     .ok_or_else(|| refusal("a rational has no canonical spelling"))?;
-                out.push(Piece::text(format!("({})", value.replace('/', " / "))));
+                if lean {
+                    let (numerator, denominator) = value.split_once('/').unwrap_or((value, "1"));
+                    out.push(Piece::text(format!("(Q.mk ({numerator}) {denominator})")));
+                } else {
+                    out.push(Piece::text(format!("({})", value.replace('/', " / "))));
+                }
             }
             CheckedTerm::Literal {
                 value_kind: LiteralKind::Boolean,
@@ -755,7 +1145,12 @@ fn expression(
                 let value = value
                     .as_bool()
                     .ok_or_else(|| refusal("a Boolean has no value"))?;
-                out.push(Piece::text(if value { "TRUE" } else { "FALSE" }));
+                out.push(Piece::text(match (value, lean) {
+                    (true, false) => "TRUE",
+                    (false, false) => "FALSE",
+                    (true, true) => "True",
+                    (false, true) => "False",
+                }));
             }
             CheckedTerm::Application {
                 operation,
@@ -775,25 +1170,62 @@ fn expression(
                 match (identity, operands.as_slice()) {
                     ("filament.op.rational.negate", [inner])
                     | ("filament.op.boolean.not", [inner]) => {
-                        out.extend([
-                            Piece::text(if identity == "filament.op.boolean.not" {
-                                "~("
-                            } else {
-                                "-("
-                            }),
-                            Piece::Node(*inner),
-                            Piece::text(")"),
-                        ]);
+                        let open = match (identity == "filament.op.boolean.not", lean) {
+                            (true, false) => "~(",
+                            (false, false) => "-(",
+                            (true, true) => "(Not ",
+                            (false, true) => "(Q_neg ",
+                        };
+                        out.extend([Piece::text(open), Piece::Node(*inner), Piece::text(")")]);
                     }
                     ("filament.op.control.if", [condition, yes, no]) => {
+                        if lean {
+                            out.extend([
+                                Piece::text("(Q_choose "),
+                                Piece::Node(*condition),
+                                Piece::text(" "),
+                                Piece::Node(*yes),
+                                Piece::text(" "),
+                                Piece::Node(*no),
+                                Piece::text(")"),
+                            ]);
+                        } else {
+                            out.extend([
+                                Piece::text("(IF "),
+                                Piece::Node(*condition),
+                                Piece::text(" THEN "),
+                                Piece::Node(*yes),
+                                Piece::text(" ELSE "),
+                                Piece::Node(*no),
+                                Piece::text(")"),
+                            ]);
+                        }
+                    }
+                    (_, [left, right]) if lean => {
+                        // `>=` and `>` swap their operands into `Q_le` and `Q_lt`.
+                        let (pieces, swap) = match identity {
+                            "filament.op.rational.ge" => (("(Q_le ", " ", ")"), true),
+                            "filament.op.rational.gt" => (("(Q_lt ", " ", ")"), true),
+                            _ => (
+                                lean_binary(identity).ok_or_else(|| {
+                                    refusal(
+                                        "this build does not lower this hybrid predicate operation",
+                                    )
+                                })?,
+                                false,
+                            ),
+                        };
+                        let (first, second) = if swap {
+                            (*right, *left)
+                        } else {
+                            (*left, *right)
+                        };
                         out.extend([
-                            Piece::text("(IF "),
-                            Piece::Node(*condition),
-                            Piece::text(" THEN "),
-                            Piece::Node(*yes),
-                            Piece::text(" ELSE "),
-                            Piece::Node(*no),
-                            Piece::text(")"),
+                            Piece::text(pieces.0),
+                            Piece::Node(first),
+                            Piece::text(pieces.1),
+                            Piece::Node(second),
+                            Piece::text(pieces.2),
                         ]);
                     }
                     (_, [left, right]) => {
