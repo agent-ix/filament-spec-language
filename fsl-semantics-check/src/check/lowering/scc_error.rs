@@ -8,7 +8,7 @@ fn lowering_scc_error(error: super::scc::Error<SemanticCheckRefusal>) -> Semanti
         }
         Error::Allocation(_) => fault(
             &generated_location(),
-            KeyFault::StageFault(crate::fault::internal(
+            KeyFault::StageFault(crate::check::fault::internal(
                 "S3",
                 "scc-work-buffer-allocation-failed",
             )),

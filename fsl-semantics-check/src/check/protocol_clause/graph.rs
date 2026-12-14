@@ -708,7 +708,7 @@ fn fault(invariant: &'static str) -> Vec<(Span, SemanticCheckRefusal)> {
     let location = filament_semantic_value::location::ExpressionLocation::root(
         filament_semantic_value::location::ExpressionOwner::Expression,
     );
-    let identity = crate::fault::internal("check.protocol", invariant);
+    let identity = crate::check::fault::internal("check.protocol", invariant);
     vec![(
         Span { start: 0, end: 0 },
         semantic_key(&location, KeyFault::StageFault(identity)),
