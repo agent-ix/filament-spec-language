@@ -201,8 +201,9 @@ pub enum PendingFamily {
     /// A value-validity parameter or body form has no package evaluator form.
     ValueShape,
     /// An operation contract whose admitted requirement row and record give
-    /// no item, or a named `pre` or `post` clause over a bounded extent routed
-    /// to the contract check, which has no package evaluator yet (QSL-2934).
+    /// no item. A named `pre` or `post` clause over a bounded extent routed to
+    /// the contract check is answered over a package as over its source; an
+    /// item naming a contract provider is not yet sent to it (QSL-2934).
     OperationContractRequirementRecord,
     /// A name the package carries no row for while it holds a claim whose
     /// name it does not carry ([`fsl_package::AnalysisView::unnamed_claims`]):
