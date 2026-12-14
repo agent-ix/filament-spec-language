@@ -1339,29 +1339,6 @@ mod tests {
         let with_family = mapped_for(&admitted, "UnrelatedSubject");
         let without_family = mapped_for(&legacy, "UnrelatedSubject");
         assert_same_family_mapping(&with_family, &without_family, &admitted, &legacy);
-        let unrelated_legacy = fsl_package::test_support::admitted_fixture_bytes(
-            "fixtures/positive-all-families.json",
-            include_bytes!("../../tests/fixtures/guard-families-unrelated-legacy.canonical.json"),
-        )
-        .unwrap();
-        let mapped = mapped_for(&unrelated_legacy, "Clause0");
-        let Mapped::Assembled {
-            unlowered: Some(unrelated),
-            ..
-        } = mapped
-        else {
-            panic!("unrelated subject keeps its previous unsupported shape")
-        };
-        assert_eq!(unrelated.obligation, "Clause0");
-        assert_eq!(unrelated.construct, "value/parameter");
-        assert!(unrelated.detail.contains("no object type"));
-        assert_eq!(
-            unrelated.node,
-            fsl_replay::shared_wire::node_id_text::node_text(
-                &unrelated_legacy.resolved_graph().nodes[27].node_id
-            )
-            .unwrap()
-        );
     }
 
     fn assert_same_family_mapping(

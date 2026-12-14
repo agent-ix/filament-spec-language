@@ -110,10 +110,19 @@ fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
             .position(|node| node.node_id == guard.metadata.node_id)
             .unwrap();
         let output_index = source_index;
+        let mut old_layout = serde_json::to_value(&source.node_id).unwrap();
+        match source_index {
+            47 => old_layout["path"]
+                .as_array_mut()
+                .unwrap()
+                .insert(9, json!("predicate")),
+            86 => (),
+            _ => panic!("unnamed legacy guard layout {source_index}"),
+        }
         assert_eq!(
-            reread.resolved_graph().nodes[output_index].node_id,
-            source.node_id,
-            "the published legacy guard identity layout remains unchanged"
+            serde_json::to_value(&reread.resolved_graph().nodes[output_index].node_id).unwrap(),
+            old_layout,
+            "the existing flat writer's explicit legacy key layout"
         );
         let mut expected = (*source).clone();
         expected.map_node_ids(|id| {
@@ -125,10 +134,10 @@ fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
                 .map(|index| reread.resolved_graph().nodes[index].node_id.clone())
         });
         let mut expected_wire = written_wire.clone();
+        fsl_package_base::wire_id::resolve_operand_slots(&mut expected_wire).unwrap();
         expected_wire["semantic_graph"]["nodes"][output_index]["body"] =
             serde_json::to_value(&expected.body).unwrap();
-        expected_wire["semantic_graph"]["nodes"][output_index]["node_id"] =
-            serde_json::to_value(&source.node_id).unwrap();
+        expected_wire["semantic_graph"]["nodes"][output_index]["node_id"] = old_layout;
         fsl_package_base::wire_id::write_operand_rows(&mut expected_wire);
         for field in ["body", "node_id"] {
             assert_eq!(

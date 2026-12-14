@@ -622,6 +622,60 @@ mod family_tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FSpec-FR-322-AC-570")]
+    fn guard_families_legacy_keys_use_the_unchanged_flat_helper() {
+        use fsl_package_read::internal::test_support::reader_fixtures::{
+            admitted_fixture_bytes, admitted_guard_family_witness,
+        };
+        let original = admitted_guard_family_witness().unwrap();
+        let models = TimedModelNodes::from_admitted(&original).unwrap();
+        let emitted =
+            super::super::emit_timed_models(&original, &models, EmitLimits::fixture()).unwrap();
+        let admitted = admitted_fixture_bytes(
+            "fixtures/positive-guard-families.json",
+            emitted.package().bytes(),
+        )
+        .unwrap();
+        let ids = StructuralIds::default();
+        let mut nodes = admitted.resolved_graph().nodes.clone();
+        let mut source_map = admitted.source_map().to_vec();
+        super::super::read_index_segments(&ids, &mut nodes, &mut source_map, &mut NoopEmitProbe)
+            .unwrap();
+        let mut keys = ids.key_reader();
+        for index in [47, 86] {
+            let node = &nodes[index];
+            let body = serde_json::to_value(&node.body).unwrap();
+            assert_eq!(
+                body["members"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|m| m["name"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["operation", "parts"]
+            );
+            for part in body["members"][1]["value"]["members"].as_array().unwrap() {
+                let members = part["members"].as_array().unwrap();
+                assert_eq!(members[0]["name"], "predicate");
+                assert!(members[1..]
+                    .iter()
+                    .all(|member| member["term"] == "reference"));
+            }
+            let mut operands = Vec::new();
+            super::super::timed_body_operands(&mut keys, &node.body, &mut operands).unwrap();
+            let expected = fsl_semantics::check::derived_node_key(
+                &node.node_id.package,
+                NodeTag::TimedModel,
+                "clock_guard",
+                operands,
+                fsl_semantics::check::timed_node_ordinal("clock_guard", node.node_id.ordinal),
+            )
+            .unwrap();
+            assert_eq!(keys.key(&node.node_id).unwrap(), expected);
+        }
+    }
+
+    #[test]
     #[trace("FR-356-AC-8", "FR-356-AC-11")]
     fn guard_families_deep_writer_and_identity_use_heap_walks() {
         std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
