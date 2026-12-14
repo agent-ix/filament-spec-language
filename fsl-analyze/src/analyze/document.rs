@@ -533,7 +533,7 @@ impl SubjectSelection {
     ///
     /// Returns [`AmbiguousSourcePopulation`] when more than one checked
     /// source declaration has the scheme-less population name.
-    #[implements("FR-569-AC-9", "FR-480-AC-2")]
+    #[implements("FR-569-AC-9", "FR-480-AC-2", "FR-1030-AC-13")]
     #[ix_trace_rs::string_edge]
     pub fn binding_with_source_packages<'a>(
         &self,
@@ -551,6 +551,11 @@ impl SubjectSelection {
             AmbiguousSourcePopulation { population: PopulationName::decode(population), declarations }
         })?;
         Ok(SubjectBinding {
+            universe_selectors: self
+                .universes
+                .iter()
+                .map(DocumentSelection::reference)
+                .collect(),
             packages,
             snapshots: documents,
             initial: self

@@ -33,6 +33,7 @@ pub(crate) fn admit_transfer_context(
     for document in binding
         .initial
         .iter()
+        .chain(binding.universe_selectors.iter())
         .chain(abstract_initial.into_iter().flatten())
     {
         owner.admit_work(1)?;
@@ -79,6 +80,7 @@ pub(crate) fn transfer_context(
         owner,
         claim: claim.clone(),
         initial: binding.initial.clone(),
+        universe_selectors: binding.universe_selectors.clone(),
         universes: binding.universes.clone(),
         documents: binding
             .snapshots

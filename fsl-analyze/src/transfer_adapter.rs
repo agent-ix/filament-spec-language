@@ -6,7 +6,7 @@ use filament_checked::model::temporal::{CheckedTemporalClauseNode, TemporalProfi
 use filament_exact::Cancel;
 use filament_exact::ValueType;
 use fsl_foundation::Code;
-use fsl_replay::planner::{read_premise_item, read_result_entry, EntryOrigin, ItemKey};
+use fsl_replay::planner::{read_premise_item, ItemKey, SuppliedTransferPremise, TransferPremise};
 use fsl_replay::planner::{PlannerValue, StepForStep};
 use fsl_replay::spine::CheckedUnit;
 use fsl_replay::{CertificationPolicy, TerminalRecord};
@@ -758,7 +758,7 @@ pub enum TransferExecutionFailure {
     InvalidSelection(String),
 }
 
-struct TransferPremise {
+struct ResolvedTransferPremise {
     resolved: ResolvedItem,
     key: ItemKey,
     wire: Value,
@@ -864,7 +864,7 @@ pub fn execute_transfer(
         }),
         ..Default::default()
     }];
-    let [refinement_premise] = <[TransferPremise; 1]>::try_from(resolve(
+    let [refinement_premise] = <[ResolvedTransferPremise; 1]>::try_from(resolve(
         concrete_subject,
         &concrete_binding,
         &refinement_selection,
@@ -926,8 +926,8 @@ pub fn execute_transfer(
         .collect::<Result<Vec<_>, _>>()
         .map_err(TransferExecutionFailure::SuppliedPremise)?;
 
-    let settled_refinement = match supplied_refinement {
-        Some(supplied) => supplied.record,
+    let settled_refinement = match &supplied_refinement {
+        Some(_) => None,
         None => {
             let analyzed = analyze_transfer_items(
                 (checked, package),
@@ -939,10 +939,12 @@ pub fn execute_transfer(
                 (negotiate, cancel),
             )
             .map_err(TransferExecutionFailure::AnalyzeDocument)?;
-            analyzed
-                .into_iter()
-                .next()
-                .ok_or(TransferExecutionFailure::Fault)?
+            Some(
+                analyzed
+                    .into_iter()
+                    .next()
+                    .ok_or(TransferExecutionFailure::Fault)?,
+            )
         }
     };
     let in_process = supplied_claim_results
@@ -993,21 +995,37 @@ pub fn execute_transfer(
         .zip(claim_premises)
         .zip(supplied_claim_results)
     {
-        let (claim, claim_key) = match supplied {
-            Some(supplied) => (supplied.record, supplied.key),
+        let claim = match &supplied {
+            Some(_) => None,
+            None => Some(analyzed.next().ok_or(TransferExecutionFailure::Fault)?),
+        };
+        let (claim_input, claim_key) = match &supplied {
+            Some(supplied) => (
+                SuppliedTransferPremise::as_premise(supplied),
+                SuppliedTransferPremise::key(supplied),
+            ),
             None => (
-                analyzed.next().ok_or(TransferExecutionFailure::Fault)?,
-                premise.key,
+                TransferPremise::native(
+                    &premise.key,
+                    claim.as_ref().ok_or(TransferExecutionFailure::Fault)?,
+                ),
+                &premise.key,
+            ),
+        };
+        let refinement_input = match &supplied_refinement {
+            Some(supplied) => SuppliedTransferPremise::as_premise(supplied),
+            None => TransferPremise::native(
+                &refinement_premise.key,
+                settled_refinement
+                    .as_ref()
+                    .ok_or(TransferExecutionFailure::Fault)?,
             ),
         };
         let result: fsl_replay::planner::SettledTransfer = fsl_replay::planner::settle_transfer(
             package,
             &refinement_node,
             &claim_key.claim,
-            [
-                (&refinement_premise.key, &settled_refinement),
-                (&claim_key, &claim),
-            ],
+            [refinement_input, claim_input],
             budget,
             certification,
             None,
@@ -1033,7 +1051,7 @@ pub fn execute_transfer(
 fn transfer_premise(
     resolved: ResolvedItem,
     subject: &SubjectSelection,
-) -> Result<TransferPremise, TransferExecutionFailure> {
+) -> Result<ResolvedTransferPremise, TransferExecutionFailure> {
     let ResolvedItem::Claim(claim) = &resolved else {
         return Err(TransferExecutionFailure::Fault);
     };
@@ -1042,7 +1060,7 @@ fn transfer_premise(
         .request_item_wire(subject)
         .map_err(|_| TransferExecutionFailure::Fault)?;
     let item = read_premise_item(&wire).map_err(|_| TransferExecutionFailure::Fault)?;
-    Ok(TransferPremise {
+    Ok(ResolvedTransferPremise {
         resolved,
         key: item.key,
         wire,
@@ -1170,15 +1188,6 @@ pub(crate) fn analyze_transfer_items(
     Ok(analyzed.records)
 }
 
-/// A supplied transfer premise and its selected slot value.
-#[derive(Debug)]
-pub(crate) struct SuppliedPremise {
-    /// The settled result value used by the transfer planner.
-    pub record: TerminalRecord,
-    /// The strictly read slot identity, including its actual premise form.
-    pub key: ItemKey,
-}
-
 /// A refusal while admitting a caller supplied transfer premise.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{message}")]
@@ -1213,13 +1222,13 @@ impl SuppliedPremiseRefusal {
 }
 
 /// Admit a supplied transfer premise against its selected result slot.
-#[implements("FSpec-FR-1030-AC-3")]
+#[implements("FR-1030-AC-3", "FR-1030-AC-13")]
 pub(crate) fn admit_supplied_premise(
     value: &Value,
     expected_key: &ItemKey,
     expected_wire: &Value,
     pointer: &str,
-) -> Result<SuppliedPremise, SuppliedPremiseRefusal> {
+) -> Result<SuppliedTransferPremise, SuppliedPremiseRefusal> {
     let refused = |member: String, message: &str| SuppliedPremiseRefusal {
         member,
         code: "invalid_runtime_input",
@@ -1232,19 +1241,20 @@ pub(crate) fn admit_supplied_premise(
             "premise result is missing its request item",
         )
     })?;
-    let item = read_premise_item(request).map_err(|fault| SuppliedPremiseRefusal {
-        member: format!("{pointer}/request{}", fault.pointer),
-        code: fault.cause.code(),
-        cause: fault.cause.as_str(),
-        message: fault.to_string(),
-    })?;
+    let pair: SuppliedTransferPremise = fsl_replay::planner::read_supplied_transfer_premise(value)
+        .map_err(|fault| SuppliedPremiseRefusal {
+            member: format!("{pointer}{}", fault.pointer()),
+            code: fault.code(),
+            cause: fault.cause(),
+            message: fault.to_string(),
+        })?;
     let slot_key = |mut key: ItemKey| {
         if let Some(temporal) = key.temporal.as_mut() {
             temporal.stutter_closure = false;
         }
         key
     };
-    if slot_key(item.key.clone()) != slot_key(expected_key.clone()) {
+    if slot_key(pair.key().clone()) != slot_key(expected_key.clone()) {
         return Err(refused(
             pointer.to_owned(),
             "premise item identity does not match its slot",
@@ -1256,24 +1266,7 @@ pub(crate) fn admit_supplied_premise(
             "premise item subject does not match the selected subject",
         ));
     }
-    let result = value.get("result").ok_or_else(|| {
-        refused(
-            pointer.to_owned(),
-            "premise result is missing its result entry",
-        )
-    })?;
-    let entry = read_result_entry(result, 0, EntryOrigin::FirstParty)
-        .map_err(|fault| SuppliedPremiseRefusal {
-            member: format!("{pointer}/result{}", fault.pointer),
-            code: fault.cause.code(),
-            cause: fault.cause.as_str(),
-            message: fault.to_string(),
-        })?
-        .read_from_bytes();
-    Ok(SuppliedPremise {
-        record: entry.record,
-        key: item.key,
-    })
+    Ok(pair)
 }
 
 /// FR-1030-AC-1: a transfer succeeds only when every clause is proved.

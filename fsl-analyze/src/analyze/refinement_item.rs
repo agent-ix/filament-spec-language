@@ -58,6 +58,7 @@ pub(super) fn refinement_at<'p>(
 /// budgets, or `None` when the package holds no model-to-model refinement
 /// keyed there. A protocol abstract side is FR-147's arm, which this item
 /// does not build.
+#[implements("FR-1030-AC-13")]
 pub(super) fn refinement_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -94,6 +95,7 @@ pub(super) fn refinement_item<'a>(
     // gives the concrete initial states. The declaring package holds the abstract
     // model's selection (ADR-020 RM-1).
     let abstract_initial = AbstractInitial::from(form.abstract_initial.clone());
+    let universe_selectors = binding.universe_selectors.clone();
     let form = form.clone();
     let output_claim = claim.clone();
     Some(
@@ -110,6 +112,7 @@ pub(super) fn refinement_item<'a>(
                         refinement: &refinement,
                         package,
                         claim: &output_claim,
+                        universe_selectors: &universe_selectors,
                     },
                     &concrete,
                     abstract_initial,
@@ -130,6 +133,7 @@ struct RefinementTarget<'a> {
     refinement: &'a dyn fsl_replay::RefinementRead,
     package: &'a dyn fsl_replay::RefinementWorld,
     claim: &'a OccurrenceKey,
+    universe_selectors: &'a [fsl_semantics::model::observation::DocumentRef],
 }
 
 /// FR-142/FR-143's run of `refinement` and FR-144's settlement of it.
@@ -137,6 +141,7 @@ struct RefinementTarget<'a> {
 #[implements("FR-145-AC-9")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-630-AC-12", "FR-630-AC-14")]
+#[implements("FR-1030-AC-13")]
 fn run(
     index: RequestIndex,
     target: RefinementTarget<'_>,
@@ -154,6 +159,7 @@ fn run(
         refinement,
         package,
         claim,
+        universe_selectors,
     } = target;
     let search = limits.model_check_search;
     let retained = limits.engines.item_budget(limits.accounting, cancel);
@@ -205,11 +211,12 @@ fn run(
             Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
         };
         // The checker reads the concrete subject's model input from its package.
-        let Some(checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
+        let Some(mut checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
             return Ok(EngineReport::Refused(super::Refusal::Failed(
                 super::items::BROKEN,
             )));
         };
+        checked.binding.universe_selectors = universe_selectors.to_vec();
         let replay_request = RefinementReplayRequest {
             cancel,
             subject: SimulationCertificateRequest {
@@ -482,6 +489,7 @@ impl<'a> PackageRefinementSubject<'a> {
         self
     }
 
+    #[implements("FR-1030-AC-13")]
     pub(super) fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.claim.clone();
         AnalyzeItem::new_with_output_admission(
@@ -511,6 +519,7 @@ impl<'a> PackageRefinementSubject<'a> {
                         refinement: &self.refinement,
                         package: self.input,
                         claim: &self.claim,
+                        universe_selectors: &self.binding.universe_selectors,
                     },
                     &concrete,
                     AbstractInitial::from(self.form.abstract_initial.clone()),

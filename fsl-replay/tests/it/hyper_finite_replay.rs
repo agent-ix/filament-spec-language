@@ -115,6 +115,7 @@ impl Native {
             source: self.checked.package(),
             claim,
             binding: SubjectBinding {
+                universe_selectors: Vec::new(),
                 packages: &self.packages,
                 snapshots: &self.documents,
                 initial: vec![],

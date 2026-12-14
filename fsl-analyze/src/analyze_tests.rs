@@ -42,6 +42,7 @@ mod tests {
 
         let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
         let binding = SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &packages,
             snapshots: &snapshots,
             initial: Vec::new(),
@@ -2447,6 +2448,7 @@ mod tests {
                         read: None,
                     },
                     binding: fsl_replay::SubjectBinding {
+                        universe_selectors: Vec::new(),
                         packages: &packages,
                         snapshots: &snapshots,
                         initial: Vec::new(),

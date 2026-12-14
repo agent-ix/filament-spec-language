@@ -2864,7 +2864,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     use fsl_analyze::analyze::document::*;
     use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, SourceProvision};
     use fsl_analyze::transfer_adapter::{admit_transfer_subjects, TransferSubjectsInput};
-    use fsl_replay::planner::{read_premise_item, settle_transfer, Budget};
+    use fsl_replay::planner::{read_premise_item, settle_transfer, Budget, TransferPremise};
     let packages = refinement_cas::packages(Variant::CAS);
     let unit = refinement_cas::unit_text(&packages, &transfer_declarations(true), Variant::CAS);
     let checked = crate::support::front_end::checked(
@@ -2878,8 +2878,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     let observations = std::collections::BTreeMap::from([
         ("spec".to_owned(), "spec.json".to_owned()),
         ("third".to_owned(), "third.json".to_owned()),
+        ("third-copy".to_owned(), "third-copy.json".to_owned()),
+        ("third-incomplete".to_owned(), "third-incomplete.json".to_owned()),
     ]);
-    let bytes = std::collections::BTreeMap::from([
+    let mut bytes = std::collections::BTreeMap::from([
         (
             "spec.json".to_owned(),
             serde_json::to_vec(&counter_snapshot(
@@ -2897,6 +2899,17 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             .unwrap(),
         ),
     ]);
+    let copy = counter_snapshot_with_identity(
+        refinement_cas::THIRD, "third-copy", json!({"value": {"integer": "0"}}),
+    );
+    bytes.insert("third-copy.json".to_owned(), serde_json::to_vec(&copy).unwrap());
+    let mut incomplete = counter_snapshot_with_identity(
+        refinement_cas::THIRD, "third-incomplete", json!({"value": {"integer": "0"}}),
+    );
+    for population in incomplete["populations"].as_array_mut().unwrap() {
+        population["complete"] = json!(false);
+    }
+    bytes.insert("third-incomplete.json".to_owned(), serde_json::to_vec(&incomplete).unwrap());
     let subjects = admit_transfer_subjects(TransferSubjectsInput::new(
         &observations,
         &bytes,
@@ -3054,12 +3067,12 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         (&refinement_key, &native.records[0]),
         (&claim_key, &admitted.records[0]),
     ];
-    let settle = |package, premises, read| {
+    let settle = |package, premises: [(&fsl_replay::planner::ItemKey, &fsl_replay::TerminalRecord); 2], read| {
         settle_transfer(
             package,
             refinement.identity().unwrap(),
             &claim_key.claim,
-            premises,
+            premises.map(|(key, record)| TransferPremise::native(key, record)),
             Budget::default(),
             Default::default(),
             read,
@@ -3067,6 +3080,50 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     };
     let genuine = settle(package, premises, Some(&read)).unwrap();
     assert_eq!(genuine.wire["certification"], "certified");
+    for replacement in [
+        fsl_replay::TerminalRecord::proved_by_provider(
+            fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("fixture"),
+            fsl_replay::Certification::Trusted,
+        ),
+        fsl_replay::TerminalRecord::exhaustive(
+            fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("fixture"),
+        ),
+    ] {
+        let refused = settle_transfer(
+            package, refinement.identity().unwrap(), &claim_key.claim,
+            [TransferPremise::native(&refinement_key, &native.records[0]),
+             TransferPremise::native(&claim_key, &replacement)],
+            Budget::default(), fsl_replay::CertificationPolicy::AdmitAny, Some(&read),
+        );
+        assert!(matches!(refused, Err(fsl_replay::planner::TransferSettlementRefusal::Binding("checked premise custody"))),
+            "a context-free native {:?} proof cannot replace the original claim under AdmitAny", replacement.value().certification());
+    }
+    let original_subject: Value = serde_json::from_str(&refinement_key.temporal.as_ref().unwrap().subject).unwrap();
+    let original_selector = original_subject["universes"][0].clone();
+    for (name, selectors) in [
+        ("duplicate", json!([original_selector.clone(), original_selector.clone()])),
+        ("equal population replacement", json!([{"authority":"test", "identity":"third-copy"}])),
+        ("incomplete extra", json!([original_selector, {"authority":"test", "identity":"third-incomplete"}])),
+    ] {
+        let references = selectors.as_array().unwrap().iter().map(|selector| {
+            fsl_semantics::model::observation::DocumentRef {
+                authority: selector["authority"].as_str().unwrap().to_owned(),
+                identity: selector["identity"].as_str().unwrap().to_owned(),
+            }
+        });
+        assert_eq!(
+            fsl_replay::bind_universes(references, fsl_replay::SubjectDocuments::from_provision(subjects.documents()), graph.source_packages()).unwrap(),
+            native.records[0].transfer_context().unwrap().universes(),
+            "{name} preserves the admitted population values and targets selector custody",
+        );
+        let mut changed = refinement_key.clone();
+        let mut subject = original_subject.clone();
+        subject["universes"] = selectors;
+        changed.temporal.as_mut().unwrap().subject = subject.to_string();
+        assert!(matches!(settle(package, [(&changed, &native.records[0]), premises[1]], Some(&read)),
+            Err(fsl_replay::planner::TransferSettlementRefusal::Binding("original subject selection"))),
+            "{name} cannot relabel a genuine Certified record");
+    }
     let unrelated_selection = [ItemSelection {
         claim: Some("OverThird".to_owned()),
         kind: Some("temporal-satisfaction".to_owned()),
@@ -3116,7 +3173,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             package,
             refinement.identity().unwrap(),
             &unrelated_key.claim,
-            [premises[0], (&unrelated_key, &unrelated.records[0])],
+            [premises[0], (&unrelated_key, &unrelated.records[0])].map(|(key, record)| TransferPremise::native(key, record)),
             Budget::default(),
             Default::default(),
             None
@@ -3817,6 +3874,38 @@ fn supplied_false_transfer_proof_is_uncertified_and_policy_withholds_it() {
 }
 
 #[test]
+#[trace("FR-1030-AC-3", "FR-1030-AC-13", "FR-1031-AC-4")]
+fn supplied_transfer_pairs_bind_result_index_and_kind_before_admission() {
+    use fsl_replay::planner::{read_result_entry, EntryOrigin};
+    let seed = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
+    let (_, seed_value) = transfer_run_over(&[("refinement_transfer", seed.clone())], true, true);
+    let premises = &transfer(&seed_value, "PrevSafe")["transfer"]["premises"];
+    let refinement = transfer_premise(&premises[0]["identity"], "proved");
+    let claim = transfer_premise(&premises[1]["identity"], "proved");
+    let mut matching = seed;
+    matching["premises"] = json!({"refinement": refinement, "claims": {"PrevSafe": claim}});
+    let (exit, value) = transfer_run_over(&[("refinement_transfer", matching.clone())], true, true);
+    assert_eq!(exit, 0, "matching complete AC-3 pairs still admit: {value}");
+    assert_eq!(transfer(&value, "PrevSafe")["certification"], "uncertified", "{value}");
+    for slot in ["/premises/refinement", "/premises/claims/PrevSafe"] {
+        for (member, changed) in [("request_index", json!(1)), ("kind", json!("value-validity"))] {
+            let mut request = matching.clone();
+            let pair = request.pointer_mut(slot).unwrap();
+            pair["result"][member] = changed;
+            assert!(read_result_entry(&pair["result"], 0, EntryOrigin::FirstParty).is_ok(),
+                "the individual entry is valid; {member} targets the request/result join");
+            let (exit, value) = transfer_run_over(&[("refinement_transfer", request)], true, true);
+            assert_eq!(exit, 20, "{slot}/{member}: {value}");
+            names(&value, "admit");
+            names(&value, "invalid-value");
+            names(&value, &format!("/refinement_transfer{slot}/result/{member}"));
+            assert!(value.get("refinement_transfer").is_none(),
+                "a mismatched complete pair writes no transfer: {value}");
+        }
+    }
+}
+
+#[test]
 #[trace("FR-529-AC-13")]
 fn supplied_trusted_transfer_premise_is_refused_by_the_first_party_reader() {
     let mut member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevJumpEach"]);
@@ -3927,7 +4016,7 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
         [
             (&keys[0].key, &records[0].record),
             (&keys[1].key, &records[1].record),
-        ],
+        ].map(|(key, record)| fsl_replay::planner::TransferPremise::native(key, record)),
         Budget::default(),
         fsl_replay::CertificationPolicy::RequireCertified,
         None,

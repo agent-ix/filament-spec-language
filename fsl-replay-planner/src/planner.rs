@@ -7,8 +7,8 @@
 //! The module is layer 6 `fsl-replay` (ADR-011 section 6.1), because it reads
 //! FR-331 result entries into [`TerminalRecord`](fsl_replay_settle::TerminalRecord)s,
 //! which this crate owns (ADR-013 O-24). It reads the checked package for the
-//! package identity and the declaration a request names, and nothing else of
-//! it.
+//! package identity and the declaration a request names. The transfer entry
+//! derives its rule facts from the owning checked refinement and clause nodes.
 //!
 //! - [`read_result_entry`] reads one FR-331 result entry in the order FSpec
 //!   FR-331 "Result entries" gives; a plugin's entry goes through FR-290's
@@ -101,5 +101,6 @@ pub use settle::{
 pub use step_for_step::StepForStep;
 pub(crate) use step_for_step::{StepArm, StepRow};
 pub use transfer::{
-    settle_transfer, SettledTransfer, TransferSettlementRefusal,
+    read_supplied_transfer_premise, settle_transfer, SettledTransfer, SuppliedTransferPremise,
+    TransferPremise, TransferSettlementRefusal,
 };

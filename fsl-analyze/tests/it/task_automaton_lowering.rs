@@ -911,6 +911,7 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
     let world = crate::timed_world::world(&model, crate::zone_search::TIMED, &body);
     let request = world.request();
     let binding = SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: request.packages,
         snapshots: request.snapshots,
         initial: request.initial,

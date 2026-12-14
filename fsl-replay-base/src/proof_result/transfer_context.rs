@@ -103,6 +103,8 @@ pub struct TransferContextInput {
     pub claim: OccurrenceKey,
     /// Original selected initial documents.
     pub initial: Vec<DocumentRef>,
+    /// Original ordered universe snapshot selections, without deduplication.
+    pub universe_selectors: Vec<DocumentRef>,
     /// Original admitted population universes.
     pub universes: Vec<PopulationUniverse>,
     /// Original admitted snapshot provision.
@@ -136,6 +138,11 @@ impl TransferContextInput {
     /// Original selected initial-state document identities.
     pub fn initial(&self) -> &[DocumentRef] {
         &self.initial
+    }
+    /// Original ordered universe selectors from subject admission.
+    #[implements("FR-1030-AC-13")]
+    pub fn universe_selectors(&self) -> &[DocumentRef] {
+        &self.universe_selectors
     }
     /// The exact finite populations admitted by the original checker request.
     pub fn universes(&self) -> &[PopulationUniverse] {
@@ -220,6 +227,7 @@ mod tests {
                 Origin::new(Role::new("claim"), 0),
             ),
             initial: Vec::new(),
+            universe_selectors: Vec::new(),
             universes: Vec::new(),
             documents: Default::default(),
             abstract_initial: None,

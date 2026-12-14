@@ -821,6 +821,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
     ];
     let subject = world.subject(&["a"], crate::counter::UNLIMITED);
     let binding = SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: subject.simulation.packages,
         snapshots: subject.simulation.snapshots,
         initial: subject.simulation.initial,

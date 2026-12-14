@@ -9,12 +9,13 @@ use fsl_foundation::node_wire::node_key_to_json;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::proof_result::subject_universes::{bind_universes, SubjectDocuments};
-use fsl_replay_settle::TerminalRecord;
 use fsl_semantics::check::ExtentClass;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 mod facts;
+mod premise;
+pub use premise::{read_supplied_transfer_premise, SuppliedTransferPremise, TransferPremise};
 
 use super::settle::under_policy;
 use super::step_for_step::StepForStep;
@@ -265,37 +266,43 @@ pub enum TransferSettlementRefusal {
 /// ```
 ///
 /// # Errors
-/// Refuses a missing declaration, a mismatched slot, or a certified record
+/// Refuses a missing declaration, a mismatched slot, or a native record
 /// without its unchanged original checked-obligation custody.
 #[implements("FR-1030-AC-13", "FR-1030-AC-11")]
 pub fn settle_transfer(
     package: &CheckedPackage,
     refinement: &NodeKey,
     clause: &OccurrenceKey,
-    premises: [(&super::ItemKey, &TerminalRecord); 2],
+    premises: [TransferPremise<'_>; 2],
     budget: Budget,
     policy: CertificationPolicy,
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
 ) -> Result<SettledTransfer, TransferSettlementRefusal> {
     let graph = package.checker_record();
-    for (key, _) in premises {
-        admit_identity(package, key)?;
+    for premise in premises {
+        admit_identity(package, premise.parts().0)?;
     }
+    let [refinement_premise, claim_premise] = premises;
+    let (refinement_key, refinement_record) = refinement_premise.parts();
+    let (claim_key, claim_record) = claim_premise.parts();
     let (declaration, refinement_facts) = graph
         .refinement_emitting(refinement)
         .ok_or(super::KeyWireError)?;
     // FR-630 resolves the request spelling `refinement` to the temporal
     // capability; its temporal item kind distinguishes the refinement.
-    if refinement_facts.requirement_occurrence() != Some(&premises[0].0.claim)
-        || premises[0].0.kind != super::ClaimKind::TemporalSatisfaction
-        || &premises[1].0.claim != clause
-        || premises[1].0.kind != super::ClaimKind::TemporalSatisfaction
+    if refinement_facts.requirement_occurrence() != Some(&refinement_key.claim)
+        || refinement_key.kind != super::ClaimKind::TemporalSatisfaction
+        || &claim_key.claim != clause
+        || claim_key.kind != super::ClaimKind::TemporalSatisfaction
     {
         return Err(TransferSettlementRefusal::Binding(
             "checked refinement/clause slot",
         ));
     }
-    let concrete_temporal = premises[0].0.temporal.as_ref().ok_or(super::KeyWireError)?;
+    let concrete_temporal = refinement_key
+        .temporal
+        .as_ref()
+        .ok_or(super::KeyWireError)?;
     if concrete_temporal.item_kind != super::TemporalItemKind::Refinement
         || !concrete_temporal.fairness.is_empty()
         || concrete_temporal.stutter_closure
@@ -304,14 +311,13 @@ pub fn settle_transfer(
     }
     let subject = serde_json::from_str(&concrete_temporal.subject)
         .map_err(TransferSettlementRefusal::Subject)?;
-    let temporal = premises[1].0.temporal.as_ref().ok_or(super::KeyWireError)?;
+    let temporal = claim_key.temporal.as_ref().ok_or(super::KeyWireError)?;
     if temporal.item_kind != super::TemporalItemKind::Formula {
         return Err(TransferSettlementRefusal::Binding("abstract item kind"));
     }
     let abstract_subject =
         serde_json::from_str(&temporal.subject).map_err(TransferSettlementRefusal::Subject)?;
-    let identities = [premises[0].0.to_wire()?, premises[1].0.to_wire()?];
-    let facts = TransferFacts::from_package(package, refinement, clause, subject, identities)?;
+    let identities = [refinement_key.to_wire()?, claim_key.to_wire()?];
     let node = graph
         .checked()
         .temporal_clauses()
@@ -330,17 +336,12 @@ pub fn settle_transfer(
             "abstract fairness identity",
         ));
     }
-    let stutter_closure = admit_record(
-        package,
-        read,
-        premises[1].0,
-        premises[1].1,
-        &abstract_subject,
-    )?;
-    admit_record(package, read, premises[0].0, premises[0].1, &facts.subject)?;
+    let (stutter_closure, _) = admit_record(package, read, claim_premise, &abstract_subject)?;
+    let (_, subject) = admit_record(package, read, refinement_premise, &subject)?;
+    let facts = TransferFacts::from_package(package, refinement, clause, subject, identities)?;
     if let (Some(refinement), Some(claim)) = (
-        premises[0].1.transfer_context(),
-        premises[1].1.transfer_context(),
+        refinement_record.transfer_context(),
+        claim_record.transfer_context(),
     ) {
         if refinement.abstract_initial() != Some(claim.initial()) {
             return Err(TransferSettlementRefusal::Binding(
@@ -374,11 +375,11 @@ pub fn settle_transfer(
         [
             (
                 facts.refinement_identity.clone(),
-                TransferPremiseValue::of(premises[0].1.value()),
+                TransferPremiseValue::of(refinement_record.value()),
             ),
             (
                 facts.abstract_claim_identity.clone(),
-                TransferPremiseValue::of(premises[1].1.value()),
+                TransferPremiseValue::of(claim_record.value()),
             ),
         ],
     );
@@ -422,11 +423,14 @@ fn admit_identity(
 fn admit_record(
     package: &CheckedPackage,
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
-    key: &super::ItemKey,
-    record: &TerminalRecord,
+    premise: TransferPremise<'_>,
     subject: &Value,
-) -> Result<bool, TransferSettlementRefusal> {
+) -> Result<(bool, Value), TransferSettlementRefusal> {
+    let (key, record) = premise.parts();
     let temporal = key.temporal.as_ref().ok_or(super::KeyWireError)?;
+    if premise.is_supplied() {
+        return Ok((temporal.stutter_closure, subject.clone()));
+    }
     match record.transfer_context() {
         Some(context) => {
             use fsl_replay_base::proof_result::transfer_context::TransferOwner;
@@ -455,9 +459,6 @@ fn admit_record(
                     "stutter-closure selection",
                 ));
             }
-            if subject.as_object().map(serde_json::Map::len) != Some(3) {
-                return Err(TransferSettlementRefusal::Binding("model subject shape"));
-            }
             let initial = context
                 .initial()
                 .iter()
@@ -467,37 +468,22 @@ fn admit_record(
                     })
                 })
                 .collect::<Vec<_>>();
-            if subject.get("initial_states") != Some(&json!(initial))
-                || subject.get("proof_bounds") != Some(&json!([]))
-            {
+            let selectors = context.universe_selectors()
+                .iter()
+                .map(|document| {
+                    json!({"authority": document.authority, "identity": document.identity})
+                })
+                .collect::<Vec<_>>();
+            let original_subject = json!({
+                "initial_states": initial, "universes": selectors, "proof_bounds": [],
+            });
+            if subject != &original_subject {
                 return Err(TransferSettlementRefusal::Binding(
-                    "initial states and proof bounds",
+                    "original subject selection",
                 ));
             }
-            let selectors = subject
-                .get("universes")
-                .and_then(Value::as_array)
-                .ok_or(super::KeyWireError)?
-                .iter()
-                .map(|value| {
-                    if value.as_object().map(serde_json::Map::len) != Some(2) {
-                        return Err(super::KeyWireError);
-                    }
-                    Ok(fsl_semantics::model::observation::DocumentRef {
-                        authority: value
-                            .get("authority")
-                            .and_then(Value::as_str)
-                            .ok_or(super::KeyWireError)?
-                            .to_owned(),
-                        identity: value
-                            .get("identity")
-                            .and_then(Value::as_str)
-                            .ok_or(super::KeyWireError)?
-                            .to_owned(),
-                    })
-                })
-                .collect::<Result<Vec<_>, super::KeyWireError>>()?;
-            if selectors
+            if context
+                .universe_selectors()
                 .iter()
                 .any(|selector| SubjectDocuments::get(&context.documents(), selector).is_none())
             {
@@ -506,7 +492,7 @@ fn admit_record(
                 ));
             }
             let universes = bind_universes(
-                selectors,
+                context.universe_selectors().iter().cloned(),
                 context.documents(),
                 package.checker_record().source_packages(),
             )
@@ -516,12 +502,11 @@ fn admit_record(
                     "admitted population universes",
                 ));
             }
-            Ok(context.stutter_closure())
+            Ok((context.stutter_closure(), original_subject))
         }
-        None if record.value().certification() == Some(Certification::Certified) => Err(
-            TransferSettlementRefusal::Binding("checked premise custody"),
-        ),
-        None => Ok(temporal.stutter_closure),
+        None => Err(TransferSettlementRefusal::Binding(
+            "checked premise custody",
+        )),
     }
 }
 
