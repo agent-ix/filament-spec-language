@@ -284,7 +284,7 @@ struct Composition<'a> {
 
 /// Select the guarantee pool entry the admitted request's existing FR-489
 /// discharge rule chooses for one slot, without settling the composition.
-#[implements("FSpec-FR-492-AC-21")]
+#[implements("FSpec-FR-492-AC-21", "FSpec-FR-176-AC-8")]
 pub(super) fn selected_guarantee(
     request: &SettlementRequest,
     slot: usize,
@@ -302,6 +302,13 @@ pub(super) fn selected_guarantee(
         request,
         supplies,
     };
+    // Under AG-1 the peer's own slot result discharges the slot, and the pool
+    // entry selected is the one equal to it.
+    if let Some(peer) = ag1::peer_slot(declaration, slot).filter(|_| !declaration.cyclic) {
+        return Ok(composition
+            .own_peer_result(derived, peer)
+            .and_then(|own| composition.pool_entry_equal_to(slot, own)));
+    }
     let named = composition.named_pool_candidates(slot);
     for index in named
         .iter()
@@ -812,7 +819,12 @@ fn settle_fixed_point(
 /// conclusion-fairness constraint. A counterexample named only by a
 /// transcript, or of another arm or kind, is one this route cannot replay,
 /// and so is not real.
-#[implements("FSpec-FR-176-AC-13", "FSpec-FR-492-AC-25", "FR-530-AC-21", "FR-1044-AC-9")]
+#[implements(
+    "FSpec-FR-176-AC-13",
+    "FSpec-FR-492-AC-25",
+    "FR-530-AC-21",
+    "FR-1044-AC-9"
+)]
 fn real_counterexample(counterexamples: &Value, conclusion: &[Parts]) -> bool {
     let Some(trace) = counterexamples.get("counterexample") else {
         return false;
@@ -1078,27 +1090,13 @@ impl Composition<'_> {
     /// one, is the selected `guarantee`.
     #[implements("FSpec-FR-176-AC-8", "FSpec-FR-492-AC-26")]
     fn discharge_from_peer(&self, index: usize, derived: &DerivedSlot, peer: usize) -> Settled {
-        let own = match self.request.slots.get(peer).map(|slot| &slot.fill) {
-            Some(SlotFill::Result(result)) if self.discharges(derived, result) => Some(result),
-            _ => None,
-        };
-        let Some(own) = own else {
+        let Some(own) = self.own_peer_result(derived, peer) else {
             return Settled {
                 outcome: undischarged(index, derived, SlotValue::Absent),
                 entry: None,
             };
         };
-        let named = self.named_pool_candidates(index);
-        let pool = named
-            .iter()
-            .copied()
-            .chain(0..self.request.guarantees.len())
-            .find(|at| {
-                self.request
-                    .guarantees
-                    .get(*at)
-                    .is_some_and(|entry| entry.wire.is_some() && entry.wire == own.wire)
-            });
+        let pool = self.pool_entry_equal_to(index, own);
         let certification = Some(own.certification.unwrap_or(Certification::Uncertified));
         let extent = Some(own.item.key.extent);
         Settled {
@@ -1237,6 +1235,28 @@ impl Composition<'_> {
                         .iter()
                         .any(|supplied| supplied.implies(&needed))
                 })
+            })
+    }
+
+    /// The peer's own `component-guarantee` slot result, when it discharges
+    /// `derived`.
+    fn own_peer_result(&self, derived: &DerivedSlot, peer: usize) -> Option<&PremiseResult> {
+        match self.request.slots.get(peer).map(|slot| &slot.fill) {
+            Some(SlotFill::Result(result)) if self.discharges(derived, result) => Some(result),
+            _ => None,
+        }
+    }
+
+    /// The pool entry whose wire equals `own`, entries named for `index` first.
+    fn pool_entry_equal_to(&self, index: usize, own: &PremiseResult) -> Option<usize> {
+        self.named_pool_candidates(index)
+            .into_iter()
+            .chain(0..self.request.guarantees.len())
+            .find(|at| {
+                self.request
+                    .guarantees
+                    .get(*at)
+                    .is_some_and(|entry| entry.wire.is_some() && entry.wire == own.wire)
             })
     }
 

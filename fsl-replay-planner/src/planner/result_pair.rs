@@ -1024,7 +1024,12 @@ fn validate_guarantee_links(request: &Value, result: &Value) -> Result<(), Plann
         };
         let by = object(by, pointer)?;
         if let Some(guarantee) = by.get("guarantee") {
-            exact_members(by, &["guarantee"], pointer)?;
+            // AG-1 names the peer slot whose own result the entry is.
+            if by.contains_key("slot") {
+                exact_members(by, &["guarantee", "slot"], pointer)?;
+            } else {
+                exact_members(by, &["guarantee"], pointer)?;
+            }
             let guarantee = guarantee
                 .as_u64()
                 .and_then(|value| usize::try_from(value).ok())

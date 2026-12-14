@@ -479,8 +479,11 @@ fn a_real_component_refutation_refutes_and_a_closure_stutter_lasso_does_not() {
         "transition": {"type": "closure-stutter"},
         "post_state": {"key": "k0"},
     }]);
-    request["slots"][COMPONENT_PRODUCER]["result"] =
-        refuted_pair(&producer, COMPONENT_PRODUCER, lasso(COMPONENT_PRODUCER, closure));
+    request["slots"][COMPONENT_PRODUCER]["result"] = refuted_pair(
+        &producer,
+        COMPONENT_PRODUCER,
+        lasso(COMPONENT_PRODUCER, closure),
+    );
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Inconclusive);
     assert!(result.counterexamples.is_none());
@@ -515,9 +518,13 @@ fn a_lasso_that_misses_the_conclusion_fairness_or_a_transcript_only_refutation_i
     }
     // A lasso looping on the terminal stutter enables no operation, so every
     // conclusion-fairness constraint holds on it: it is real.
-    let terminal = json!([{"transition": {"type": "terminal-stutter"}, "post_state": {"key": "k2"}}]);
-    request["slots"][COMPONENT_PRODUCER]["result"] =
-        refuted_pair(&producer, COMPONENT_PRODUCER, lasso(COMPONENT_PRODUCER, terminal));
+    let terminal =
+        json!([{"transition": {"type": "terminal-stutter"}, "post_state": {"key": "k2"}}]);
+    request["slots"][COMPONENT_PRODUCER]["result"] = refuted_pair(
+        &producer,
+        COMPONENT_PRODUCER,
+        lasso(COMPONENT_PRODUCER, terminal),
+    );
     assert_eq!(settled(&declaration, &request).value, PlannerValue::Refuted);
 }
 
@@ -529,7 +536,10 @@ fn a_round_zero_refutation_that_is_not_real_adds_no_guarantee_and_the_rounds_con
         cycle_candidate, selected_cycle, selected_cycle_request, with_assumptions,
     };
     let (_fixture, declaration) = selected_cycle();
-    assert!(!declaration.supplies.is_empty(), "the cycle supplies fairness");
+    assert!(
+        !declaration.supplies.is_empty(),
+        "the cycle supplies fairness"
+    );
     let slots: Vec<usize> = declaration
         .slots
         .iter()
@@ -537,7 +547,10 @@ fn a_round_zero_refutation_that_is_not_real_adds_no_guarantee_and_the_rounds_con
         .filter(|(_, slot)| slot.role == SlotRole::ComponentGuarantee)
         .map(|(index, _)| index)
         .collect();
-    let (first, second) = (item_key(&declaration, slots[0]), item_key(&declaration, slots[1]));
+    let (first, second) = (
+        item_key(&declaration, slots[0]),
+        item_key(&declaration, slots[1]),
+    );
     let step = json!([{"transition": {"type": "operation"}, "post_state": {"key": "k1"}}]);
     let guarantees = vec![
         cycle_candidate(&with_assumptions(&first, &[]), 0, "proved"),
@@ -644,14 +657,23 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
     let wire = result.to_wire().expect("wire");
     let consumer = wire["discharge"]["discharges"]
         .as_array()
-        .and_then(|entries| entries.iter().find(|entry| entry["slot"] == json!(COMPONENT_CONSUMER)))
+        .and_then(|entries| {
+            entries
+                .iter()
+                .find(|entry| entry["slot"] == json!(COMPONENT_CONSUMER))
+        })
         .expect("the consumer slot is discharged");
     assert_eq!(
         consumer["certificate"],
         json!(canonical_digest(&json!({"format": "certificate"})).expect("digest"))
     );
-    let unreplayed = settle_native(declaration, premises(None), run, CertificationPolicy::default())
-        .expect("settles")
-        .0;
+    let unreplayed = settle_native(
+        declaration,
+        premises(None),
+        run,
+        CertificationPolicy::default(),
+    )
+    .expect("settles")
+    .0;
     assert_eq!(unreplayed.value, PlannerValue::Inconclusive);
 }

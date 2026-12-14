@@ -97,10 +97,9 @@ pub fn settle_native(
     let mut written = BTreeMap::new();
     for (index, premise) in &mut premises {
         let subject = premise.subject.take();
-        if let (Some(subject), Some(SlotKey::Item(key))) = (
-            subject,
-            declaration.slots.get(*index).map(|slot| &slot.key),
-        ) {
+        if let (Some(subject), Some(SlotKey::Item(key))) =
+            (subject, declaration.slots.get(*index).map(|slot| &slot.key))
+        {
             if let Some(temporal) = key.temporal.as_ref() {
                 written.insert(temporal.subject.clone(), subject);
             }

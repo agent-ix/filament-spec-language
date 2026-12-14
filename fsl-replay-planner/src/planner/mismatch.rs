@@ -123,23 +123,24 @@ pub fn interface_mismatch(composition: &CheckedComposition) -> Option<InterfaceM
         .collect();
     // FSpec FR-176 "Fairness": the conclusion fairness is every `supplies`
     // constraint and every environment scheduling constraint.
-    let environment = composition
-        .environment()
-        .iter()
-        .filter_map(|member| match &member.supplies {
-            fsl_semantics::check::Supplies::Fairness {
-                kind,
-                granularity,
-                context,
-                operation,
-            } => Some(MismatchSupply {
-                context,
-                operation,
-                kind: *kind,
-                granularity: *granularity,
-            }),
-            fsl_semantics::check::Supplies::Assumption(_) => None,
-        });
+    let environment =
+        composition
+            .environment()
+            .iter()
+            .filter_map(|member| match &member.supplies {
+                fsl_semantics::check::Supplies::Fairness {
+                    kind,
+                    granularity,
+                    context,
+                    operation,
+                } => Some(MismatchSupply {
+                    context,
+                    operation,
+                    kind: *kind,
+                    granularity: *granularity,
+                }),
+                fsl_semantics::check::Supplies::Assumption(_) => None,
+            });
     let supplies: Vec<_> = composition
         .supplies()
         .iter()

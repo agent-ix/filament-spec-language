@@ -1054,8 +1054,10 @@ fn admit_parsed(
         context.json(top, "planner_request_admit")?;
     }
     // Steps 1 and 2: members, kinds, format, package, item.
+    // Another rule is refused at its item, not for `documents`.
     admit_header(
-        declaration.role == ItemRole::Composition,
+        declaration.role == ItemRole::Composition
+            && declaration.rule.as_deref() == Some("assume-guarantee"),
         top,
         &declaration.package,
     )?;
