@@ -239,7 +239,7 @@ pub struct SlotOutcome {
     pub source: Option<SourceRegion>,
     /// The used set `U(G)` a `component-guarantee` slot was filled under
     /// (FSpec FR-176 "Filling a slot by weakening").
-    pub assumptions_used: Option<Vec<u64>>,
+    pub(super) assumptions_used: Option<Vec<u64>>,
 }
 
 /// The extent of a proved guarantee (FSpec FR-488 "Conclusion record").

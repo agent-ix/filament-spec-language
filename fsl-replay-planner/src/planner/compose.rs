@@ -88,20 +88,20 @@ pub struct DischargeEntry {
     pub source: DischargeSource,
     /// The subject the discharger names, in the canonical text of the
     /// request item's `subject` member, when it has one.
-    pub subject: Option<String>,
+    pub(super) subject: Option<String>,
     /// The relation by which the discharger implies the premise.
     pub relation: Relation,
     /// The discharger's certification (FSpec FR-354).
-    pub certification: Option<Certification>,
+    pub(super) certification: Option<Certification>,
     /// The discharger's extent classification.
-    pub extent: Option<ExtentClass>,
+    pub(super) extent: Option<ExtentClass>,
     /// A `bounded` extent's bounds, as written.
-    pub bounds: Vec<Value>,
+    pub(super) bounds: Vec<Value>,
     /// The peer's own `component-guarantee` slot that discharges a `rely` or
     /// `liveness-dependency` slot (FSpec FR-176 AG-1 condition 3).
     pub peer_slot: Option<usize>,
     /// The members of a `component-guarantee` entry.
-    pub component: Option<ComponentDischarge>,
+    pub(super) component: Option<ComponentDischarge>,
 }
 
 /// FSpec FR-489's premise discharge record: one entry per discharged slot, in
@@ -116,7 +116,7 @@ pub struct DischargeRecord {
     /// Every synchronous fixed-point round, when selected by the source.
     pub iterations: Vec<FixedPointRecord>,
     /// The run members of an `assume-guarantee` record.
-    pub run: Option<RunRecord>,
+    pub(super) run: Option<RunRecord>,
 }
 
 /// One checked fixed-point round written into the composition discharge.
