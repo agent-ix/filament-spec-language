@@ -590,7 +590,11 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let ws = Workspace::new("package-initial-contract-violation-replay");
     let (_request_path, request, world) = prepare_refinement_request_variant(
         &ws,
-        &refinement_fixture::cas_refines_counter(),
+        &format!(
+            "bound ConcreteCounters on Impl::counters [1]\n\
+             bound AbstractCounters on Spec::counters [1]\n{}",
+            refinement_fixture::cas_refines_counter()
+        ),
         json!([{"claim": "CasRefinesCounter", "kind": "operation-contract"}]),
         false,
         refinement_fixture::Variant {
