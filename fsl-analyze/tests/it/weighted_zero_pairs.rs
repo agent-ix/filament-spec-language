@@ -267,6 +267,19 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
         );
     }
     let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let legacy_schema =
+        crate::provider_schema_support::provider_definition("LegacyProbabilityCertificate");
+    if let Err(errors) = legacy_schema.validate(&encoded) {
+        panic!(
+            "native scalar certificate schema paths: {:?}",
+            errors
+                .map(|error| (
+                    error.instance_path.to_string(),
+                    error.schema_path.to_string()
+                ))
+                .collect::<Vec<_>>()
+        );
+    }
     crate::provider_schema_support::assert_valid(
         &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),
         &encoded,
