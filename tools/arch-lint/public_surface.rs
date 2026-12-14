@@ -3687,13 +3687,21 @@ impl UseVisitor<'_> {
                 }
                 let mut owner = reference.clone();
                 owner.path.pop();
-                let is_variant = self
+                let targets = self
                     .resolver
                     .resolve(&reference.package, &reference.path, UseNamespace::Value)
-                    .targets
-                    .iter()
-                    .any(|target| target.kind == "variant");
-                if is_variant && self.type_paths.contains(&owner) {
+                    .targets;
+                if targets.iter().any(|target| target.kind == "variant") {
+                    return if self.type_paths.contains(&owner) {
+                        Inferred::Provider(owner)
+                    } else {
+                        Inferred::Unknown
+                    };
+                }
+                // A declared function without a recorded shape returns unit or
+                // a foreign type; only a function the workspace does not
+                // declare (`Default::default`, `From::from`) builds its owner.
+                if targets.is_empty() && self.type_paths.contains(&owner) {
                     Inferred::Provider(owner)
                 } else {
                     Inferred::Unknown
@@ -5862,7 +5870,7 @@ mod tests {
     #[trace("FR-060-AC-11")]
     fn workspace_inferred_receivers_follow_declared_shapes_per_fixture() {
         // (name, provider, consumer, [(method, unused)])
-        let rows: [(&str, &str, &str, &[(&str, bool)]); 6] = [
+        let rows: [(&str, &str, &str, &[(&str, bool)]); 7] = [
             (
                 "direct provider method named unwrap",
                 "pub struct Wrapper; pub struct Actual;\nimpl Wrapper { pub fn unwrap(&self) -> Actual { Actual } pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
@@ -5892,6 +5900,12 @@ mod tests {
                 "pub struct Holder; pub struct Actual;\nimpl Holder { pub fn find(&self) -> Option<Actual> { None } pub fn expect(&self) {} pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
                 "pub fn chain(h: &provider::Holder) { h.find().expect(\"present\").read(); }\n",
                 &[("Holder::find", false), ("Actual::read", false), ("Holder::expect", true), ("Holder::read", true)],
+            ),
+            (
+                "undeclared Default::default builds its owner",
+                "#[derive(Default)] pub struct Limits;\nimpl Limits { pub fn with_bytes(self) -> Self { self } pub fn idle(&self) {} }\n",
+                "pub fn chain() { let _ = provider::Limits::default().with_bytes(); }\n",
+                &[("Limits::with_bytes", false), ("Limits::idle", true)],
             ),
             (
                 "map_err then ? on Result<Actual, E>",
