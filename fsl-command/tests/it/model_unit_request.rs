@@ -1430,18 +1430,55 @@ fn run_instances(snapshot: &Value) -> (u8, Value) {
         &crate::negotiation::Fr290,
     )) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
-        Err(error) => (error.category().exit_code(), error.value().unwrap()),
+        Err(error) => (
+            error.category().exit_code(),
+            serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(
+                    &error.outcome_document(Operation::Execute),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        ),
     }
 }
 
+/// FR-710-AC-13: the document marks `Shape` abstract and leaves `Circle`
+/// with no `abstract` member.
 #[test]
-#[trace("FR-710-AC-13", "FR-569-AC-9")]
+#[trace("FR-710-AC-13")]
+fn an_abstract_object_is_marked_abstract_in_the_compiled_document() {
+    let packages = fsl_model_intake::package_input([INSTANCES.as_bytes()])
+        .expect("the instances model unit compiles");
+    let document = packages
+        .get("example/instances")
+        .expect("the compiled document")
+        .tree();
+    let declaration = |identity: &str| {
+        document["types"]
+            .as_array()
+            .expect("types")
+            .iter()
+            .find(|node| node["identity"] == identity)
+            .unwrap_or_else(|| panic!("{identity} is declared: {document}"))
+    };
+    let shape = declaration("ix://example/instances/Shape");
+    assert_eq!(shape["abstract"], json!(true), "{shape}");
+    let circle = declaration("ix://example/instances/Circle");
+    assert!(
+        circle.get("abstract").is_none(),
+        "a concrete object has no abstract member: {circle}"
+    );
+}
+
+#[test]
+#[trace("FR-710-AC-13")]
 fn run_refuses_snapshot_instance_of_abstract_object() {
-    let (exit, value) = run_instances(&instances_snapshot("ix://example/instances/Shape"));
-    assert_eq!(exit, 20, "{value}");
-    let text = value.to_string();
-    assert!(text.contains("invalid_runtime_input"), "{value}");
-    assert!(text.contains("abstract-instance"), "{value}");
+    let (exit, outcome) = run_instances(&instances_snapshot("ix://example/instances/Shape"));
+    assert_eq!(exit, 20, "{outcome}");
+    let refusal = &outcome["disposition"]["refusal"];
+    assert_eq!(refusal["code"], "invalid_runtime_input", "{outcome}");
+    assert_eq!(refusal["cause"], "abstract-instance", "{outcome}");
 
     let (exit, value) = run_instances(&instances_snapshot("ix://example/instances/Circle"));
     assert_eq!(exit, 0, "a concrete subtype instance admits: {value}");
