@@ -416,7 +416,7 @@ pub(super) fn item<'a>(
                 }
                 let candidate = match &outcome {
                     crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) => {
-                        task_counterexample(&product, &replay_subject, &refutation.trace, &claim)
+                        task_counterexample(&product, &refutation.trace, &claim)
                     }
                     crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => None,
                 };
@@ -565,7 +565,6 @@ pub(super) fn item<'a>(
 #[implements("FR-237-AC-10")]
 fn task_counterexample(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
-    replay_subject: &fsl_replay::CheckedSubject<'_>,
     trace: &fsl_eval::simulation::model::TaskProductTrace,
     claim: &OccurrenceKey,
 ) -> Option<(

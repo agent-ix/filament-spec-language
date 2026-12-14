@@ -102,3 +102,29 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
             "same-identity aliases select a product, whose invalid certificate is then rejected: {checked:?}");
     }
 }
+
+#[trace("FR-249-AC-18", "FSpec-FR-418-AC-14")]
+#[test]
+fn unrelated_task_declarations_leave_a_genuine_no_release_product_accepted() {
+    let doc = document(&[], &[]);
+    let other =
+        crate::timed_world::renamed_package(&document(&[], &[("go", &["phase"])]), "test/other");
+    let world = crate::timed_world::world_built_with_packages(&doc, &[&other], TIMED, &format!(
+        "model F = \"test/other\";\n{DENSE}\
+         taskset N {{ task a periodic 4 ms deadline 4 ms bcet 1 ms wcet 2 ms priority 1 lo; }}\n\
+         schedulable NFp on N under fixed_priority;\n\
+         taskset Other {{ task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
+         release Other.b on F::Call::go;\nmode Other hi on F::Call::go;\n"
+    ));
+    let certificate = no_release_certificate(&world, "NFp");
+    assert_task_verdict(
+        verdict(
+            &world,
+            "NFp",
+            &certificate,
+            CertificateCheckLimits::default(),
+        ),
+        Ok(ZoneCertificateVerdict::Accepted),
+        format_args!("unrelated releases do not enter N"),
+    );
+}
