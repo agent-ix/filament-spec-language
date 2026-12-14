@@ -3930,6 +3930,7 @@ impl<O> Checker<'_, '_, O> {
     /// node some of whose valuations enable no step after any delay. Read
     /// under the aM coverage, a deadlocked real valuation has a bisimilar
     /// deadlocked one in some node.
+    #[implements("FR-245-AC-17")]
     fn deadlocked(&self, node: usize) -> Step<bool, O> {
         let state = self.state(node)?;
         if !self.timed.is_quiescent(state).or_else(undecided)? {
@@ -3978,12 +3979,6 @@ impl<O> Checker<'_, '_, O> {
                 }
             }
         }
-        if enabling.is_empty() {
-            return Ok(matches!(
-                self.timed.system().terminal_class(state, false),
-                Ok(TerminalClass::Deadlocked)
-            ));
-        }
         let mut zone = self.certificate.nodes[node].zone.clone();
         self.constrain(&mut zone, &self.invariants(state)?)?;
         let mut uncovered = vec![zone];
@@ -3997,7 +3992,11 @@ impl<O> Checker<'_, '_, O> {
                 return Ok(false);
             }
         }
-        Ok(true)
+        match self.timed.system().terminal_class(state, false)? {
+            TerminalClass::Deadlocked | TerminalClass::Undefined { .. } => Ok(true),
+            TerminalClass::Intended | TerminalClass::NotTerminal => Ok(false),
+            TerminalClass::Undecided { .. } => undecided(()),
+        }
     }
 
     /// The step a valid edge takes, `None` for a stutter, and the
