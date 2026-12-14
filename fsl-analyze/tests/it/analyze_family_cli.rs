@@ -1444,6 +1444,7 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
     ];
     replay.max_witness_set = limits.max_witness_set;
     replay.max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
+    replay.identity = limits.identity;
     assert!(matches!(
         replay_hyper_trace_tuple(&replay, counterexample)
             .map(fsl_replay::ModelTraceSettlement::into_observation),
@@ -1456,12 +1457,8 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = settle_hyper_check(
         outcome,
-        &limits,
-        &[],
-        None,
+        &fsl_replay::HyperSettlementRequest { replay, limits, requested: &[] },
         &mut output_admission,
-        &cancel,
-        |counterexample, _output_admission| replay_hyper_trace_tuple(&replay, counterexample),
     )
     .expect("the replayed counterexample settles");
     assert!(matches!(record.value, TerminalValue::Refuted));

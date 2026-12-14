@@ -72,7 +72,8 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
             .expect("the produced deadlock counterexample uses the byte-route schema");
     baseline_payload.kind = CounterexampleKind::Deadlock;
     let mut baseline_output_owner = fixture_output_admission();
-    let baseline = (package_item().replay)(
+    let baseline = crate::model_settle_support::replay_model_item(
+        package_item(),
         &baseline_payload,
         &filament_exact::Cancel::new(),
         &mut baseline_output_owner,
@@ -113,7 +114,8 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
             };
             payload.kind = CounterexampleKind::Deadlock;
             let mut output_owner = fixture_output_admission();
-            match (package_item().replay)(
+            match crate::model_settle_support::replay_model_item(
+                package_item(),
                 &payload,
                 &filament_exact::Cancel::new(),
                 &mut output_owner,

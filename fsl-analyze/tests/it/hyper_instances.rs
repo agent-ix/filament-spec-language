@@ -1960,14 +1960,20 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
     let settle = |outcome: HyperOutcome,
                   output_owner: &mut fsl_foundation::budget::OutputAdmission| {
+        let limits = ModelCheckLimits::default();
+        let cancel = Cancel::new();
+        let selected = fsl_replay::HyperSettlementRequest {
+            replay: fsl_replay::HyperReplayRequest {
+                subject: request.subject.clone(), instance: Vec::new(), meter: request.meter,
+                max_witness_set: limits.max_witness_set, identity: limits.identity,
+                max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX), cancel: &cancel,
+            },
+            limits, requested: &[],
+        };
         fsl_replay::settle_hyper_check_with_source(
             outcome,
-            &ModelCheckLimits::default(),
-            &[],
-            Some(&request),
+            &selected,
             output_owner,
-            &Cancel::new(),
-            |_, _| unreachable!("a holding outcome has no counterexample"),
         )
     };
     let settled = settle(outcome, &mut output_owner).expect("the checker's scope is the engine's");
@@ -2069,14 +2075,20 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
     );
     parent_limits.subject.emit.output_bytes = 0;
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+    let limits = ModelCheckLimits::default();
+    let cancel = Cancel::new();
+    let selected = fsl_replay::HyperSettlementRequest {
+        replay: fsl_replay::HyperReplayRequest {
+            subject: request.subject.clone(), instance: Vec::new(), meter: request.meter,
+            max_witness_set: limits.max_witness_set, identity: limits.identity,
+            max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX), cancel: &cancel,
+        },
+        limits, requested: &[],
+    };
     let result = fsl_replay::settle_hyper_check_with_source(
         outcome,
-        &ModelCheckLimits::default(),
-        &[],
-        Some(&request),
+        &selected,
         &mut output_owner,
-        &Cancel::new(),
-        |_, _| unreachable!("a holding source has no counterexample"),
     );
     let Err(failure) = result else {
         panic!("the original request cannot fund retention of the certificate rejection");

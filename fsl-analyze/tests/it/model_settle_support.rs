@@ -84,6 +84,25 @@ fn envelope_witness_source() -> EnvelopeSource {
 /// none.
 pub(crate) const NO_ATOMS: Letters = Letters { atom: |_| None };
 
+/// Execute one fixture item's current data request with its original controls.
+pub(crate) fn replay_model_item(
+    item: fsl_analyze::analyze::ModelItem<'_>,
+    payload: &TemporalCounterexample,
+    cancel: &Cancel,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    item.replay?.model(
+        &item.certificate,
+        &item.request.limits,
+        &item.clocks,
+        None,
+        payload,
+        item.stutter_closure,
+        owner,
+        cancel,
+    )
+}
+
 /// One real emitted artifact and the authenticated rows of its handoff.
 pub(crate) struct Handoff {
     pub(crate) bytes: Vec<u8>,

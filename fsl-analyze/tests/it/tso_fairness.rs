@@ -638,13 +638,20 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let method = ModelCheckLimits::default();
+    let subject = unit.tso();
+    let certificate = unit.certificate_request(&subject, unit.item());
+    let cancel = Cancel::new();
     let record = settle_protocol_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &unit.certificate_request(&unit.tso(), unit.item()),
+        fsl_replay::ProtocolSettlementRequest {
+            certificate: &certificate, limits: &method, cancel: &cancel,
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "fixture", "diagnostic-lasso-requires-no-standard-replay",
+            ))),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a diagnostic lasso must not enter standard replay"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
