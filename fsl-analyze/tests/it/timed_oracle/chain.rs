@@ -537,7 +537,7 @@ fn least_passing(passes: impl Fn(u64) -> bool) -> u64 {
 #[test]
 fn qsl4600_given_race_charges_work_and_storage_in_the_checker() {
     const LEAST_WORK: u64 = 29_486;
-    const LEAST_STORAGE: u64 = 77_588;
+    const LEAST_STORAGE: u64 = 27_614;
     let world = declared_delay_world(
         "delay M::Call::step ~ discrete { 1 ms: 1, 2 ms: 1, 3 ms: 2 };",
         ">= 2 ms",
@@ -580,14 +580,32 @@ fn qsl4600_given_race_charges_work_and_storage_in_the_checker() {
         "{stopped:?}"
     );
 
-    let with_storage = |storage_bytes: u64| {
+    // The checker's storage account is cumulative over reading the document
+    // and rebuilding the graph, and reading the full document above takes more
+    // than the rebuild does. A value-free Minimum document over the same
+    // subject reads almost nothing, so its ceilings stop inside the rebuild,
+    // where the race reserves its buffered posts, goal vector and edges.
+    let (identity, empty) = value_free_minimum_document(&world, 1);
+    let rebuilt = |storage_bytes: u64| {
         let mut tight = limits();
         tight.storage_bytes = storage_bytes;
-        tight
+        replay_document(&world, &identity, &empty, tight)
     };
-    let least_storage = least_passing(|storage| accepted(with_storage(storage)));
+    assert!(
+        matches!(
+            rebuilt(limits().storage_bytes),
+            Err(ProbabilityDocumentError::ObjectiveMismatch)
+        ),
+        "the rebuilt targets are compared at the normal limits"
+    );
+    let least_storage = least_passing(|storage| {
+        !matches!(
+            rebuilt(storage),
+            Err(ProbabilityDocumentError::Limit { .. })
+        )
+    });
     assert_eq!(least_storage, LEAST_STORAGE);
-    let stopped = replay_document(&world, &identity, &bytes, with_storage(least_storage - 1));
+    let stopped = rebuilt(least_storage - 1);
     assert!(
         matches!(
             stopped,
