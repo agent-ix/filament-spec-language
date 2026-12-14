@@ -389,12 +389,12 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
         for rows in component.zero_weight_bias {
             let rows = read_rows(rows, false, cx)?;
             if rows.is_empty() || zero_weight_bias.last().is_some_and(|previous| previous[0].state >= rows[0].state) {
-                return Err(ProbabilityDocumentError::MalformedMember("zero_weight_bias"));
+                return Err(ProbabilityDocumentError::MalformedMember("components"));
             }
             zero_weight_bias.push(rows);
         }
         if !zero_weight_bias.is_empty() && (weight.is_none() || optimization == LongRunOptimization::Workload) {
-            return Err(ProbabilityDocumentError::MalformedMember("zero_weight_bias"));
+            return Err(ProbabilityDocumentError::MalformedMember("components"));
         }
         components.push(LongRunProbabilityComponent {
             value,
@@ -453,9 +453,9 @@ fn admit_members(
         rows(component.get("bias"), "components", cx)?;
         if let Some(biases) = component.get("zero_weight_bias") {
             let filament_canonical::Node::Array(biases) = biases.node() else {
-                return Err(ProbabilityDocumentError::MalformedMember("zero_weight_bias"));
+                return Err(ProbabilityDocumentError::MalformedMember("components"));
             };
-            for bias in biases { rows(Some(bias), "zero_weight_bias", cx)?; }
+            for bias in biases { rows(Some(bias), "components", cx)?; }
         }
     }
     Ok(())

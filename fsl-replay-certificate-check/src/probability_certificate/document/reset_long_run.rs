@@ -619,6 +619,9 @@ fn read_with_metadata(
                 .ok_or(ProbabilityDocumentError::MissingMember("policy"))?,
             cx,
         )?;
+        if !component.zero_weight_bias.is_empty() {
+            return Err(ProbabilityDocumentError::MalformedMember("components"));
+        }
         components.push(LongRunProbabilityComponent {
             zero_weight_bias: Vec::new(),
             value,

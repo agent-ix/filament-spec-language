@@ -4,6 +4,7 @@
 use crate::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
+use base64::Engine as _;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::claim_identity;
 use fsl_replay::{
@@ -199,6 +200,87 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
             .unwrap(),
             bytes
         );
+        let check = |value: &serde_json::Value| {
+            world.checker().check_document_as(
+                world.package.checked().probabilistic_model().claims(),
+                &document.certificate.identity,
+                &serde_json::to_vec(value).unwrap(),
+                CertificateRole::Claim,
+                limits(),
+                &Cancel::new(),
+            )
+        };
+        let mut missing = encoded.clone();
+        missing["components"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("zero_weight_bias");
+        assert!(matches!(
+            check(&missing),
+            Ok(ExactProbabilityCertificateCheck::Rejected(
+                ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::Malformed,
+                    at: ProbabilityCertificateLocus::Member("components"),
+                }
+            ))
+        ));
+        let mut duplicate = encoded.clone();
+        let duplicate_rows = duplicate["components"][0]["zero_weight_bias"]
+            .as_array_mut()
+            .unwrap();
+        duplicate_rows.push(duplicate_rows[0].clone());
+        assert!(matches!(
+            check(&duplicate),
+            Err(fsl_replay::ProbabilityDocumentError::MalformedMember(
+                "components"
+            ))
+        ));
+        let mut wrong = encoded.clone();
+        wrong["components"][0]["zero_weight_bias"][0][1]["value"] =
+            serde_json::json!({"numerator":"0", "denominator":"1"});
+        let offending = if name == "Low" { 1 } else { 0 };
+        let key = zero[0][offending]["state"].as_str().unwrap();
+        let key = fsl_replay::ProbabilityProductKey::from_canonical_bytes(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(key)
+                .unwrap(),
+        );
+        assert!(
+            matches!(check(&wrong), Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+            rule: ProbabilityCertificateRule::InequalityFails, at: ProbabilityCertificateLocus::ProductState(ref actual),
+        })) if actual == &key)
+        );
+        let cancel = Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert!(matches!(
+            world.checker().check_document_as(
+                world.package.checked().probabilistic_model().claims(),
+                &document.certificate.identity,
+                &bytes,
+                CertificateRole::Claim,
+                limits(),
+                &cancel
+            ),
+            Err(fsl_replay::ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        ));
+        let mut tiny = limits();
+        tiny.states = 1;
+        assert!(matches!(
+            world.checker().check_document_as(
+                world.package.checked().probabilistic_model().claims(),
+                &document.certificate.identity,
+                &bytes,
+                CertificateRole::Claim,
+                tiny,
+                &Cancel::new()
+            ),
+            Err(fsl_replay::ProbabilityDocumentError::Limit {
+                limit: fsl_replay::ProbabilityDocumentLimit::States,
+                ..
+            })
+        ));
     }
 }
 

@@ -698,6 +698,9 @@ fn read_role(
         if policy.as_ref().is_none_or(Vec::is_empty) {
             return Err(ProbabilityDocumentError::MissingMember("policy"));
         }
+        if !component.zero_weight_bias.is_empty() {
+            return Err(ProbabilityDocumentError::MalformedMember("components"));
+        }
         components.push(LongRunProbabilityComponent {
             zero_weight_bias: Vec::new(),
             value,
