@@ -183,7 +183,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
     let needed = honest.consumed(LimitKind::WorkUnits);
     assert!(needed > 1 && needed < limits.work_units);
 
-    for (allowance, precharged) in [(needed - 1, 0), (0, 0), (3, 3)] {
+    for (allowance, precharged) in [(needed - 1, 0_u64), (0, 0), (3, 3)] {
         limits.work_units = allowance;
         let mut meter = Meter::new(limits).with_cancel(cancel.clone());
         if precharged != 0 {
