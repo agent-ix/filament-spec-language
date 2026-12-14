@@ -59,6 +59,9 @@ counters = ["fsl-replay/bench-counters"]
 engine-probe = ["fsl-analyze/engine-probe", "dep:fsl-engine-explicit", "fsl-engine-explicit/engine-probe"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
 grammar-generator = ["fsl-cst/grammar-generator"]
+# Fuzz-only harnesses (`src/protocol_source.rs`), for the `fuzz/` targets and
+# `fsl-replay`'s protocol round-trip tests; never a production feature.
+test-support = []
 
 [dev-dependencies]
 # Grammar derivations are consumed only by the property-generator acceptance
