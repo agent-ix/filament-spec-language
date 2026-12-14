@@ -1512,6 +1512,7 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
 struct ClauseCorrectionOutput(std::sync::Arc<fsl_replay_clause::spine::clause::CorrectionRecord>);
 
 impl Serialize for ClauseCorrectionOutput {
+    #[implements("FR-286-AC-46")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let record = &self.0;
@@ -4662,6 +4663,7 @@ impl OutcomeItem {
     /// [`ClauseRunNotAnItem`] for an internal failure (an evaluator fault
     /// fails the whole request) and for the category inconclusive, which no
     /// clause run settles.
+    #[implements("FR-286-AC-46")]
     pub fn from_clause_run(
         request_index: RequestIndex,
         clause: &str,
@@ -6314,6 +6316,7 @@ impl OutcomeDocument {
     ///
     /// [`ClauseRunNotAnItem`] for the first run that is an evaluator fault or
     /// inconclusive: the request fails as a whole (FR-283).
+    #[implements("FR-286-AC-46")]
     pub fn from_clause_runs<'a>(
         last_stage: Option<OutcomeStage>,
         runs: impl IntoIterator<Item = (&'a str, &'a ClauseRunReport)>,

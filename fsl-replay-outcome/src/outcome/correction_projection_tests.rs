@@ -9,6 +9,7 @@ use fsl_replay_clause::spine::clause::{
 };
 use fsl_replay_spine::spine::evidence_ledger::{EvidenceKey, RunRelation};
 use fsl_replay_spine::spine::{FiniteWindowAssessment, TemporalVerdict, TimestampedCover};
+use ix_trace_rs::trace;
 
 // Only the low-rank item's shape is under test here. The command integration
 // test exercises the public edge writer of the complete document.
@@ -80,6 +81,7 @@ fn original(clause: &str) -> ClauseRunReport {
 }
 
 #[test]
+#[trace("FR-286-AC-46")]
 fn clause_item_retains_native_correction_values() {
     let report = original("first");
     let native = report.finite_window.as_ref().unwrap().correction().unwrap();
@@ -100,6 +102,7 @@ fn clause_item_retains_native_correction_values() {
 }
 
 #[test]
+#[trace("FR-286-AC-46")]
 fn clause_correction_schema_preserves_presence_and_item_association() {
     let first = original("first");
     let second = original("second");
@@ -152,6 +155,7 @@ fn clause_correction_schema_preserves_presence_and_item_association() {
 }
 
 #[test]
+#[trace("FR-286-AC-46")]
 fn clause_schema_change_preserves_non_clause_item_routes() {
     let mut record = fsl_replay_settle::TerminalRecord::from_value(
         RequestIndex::new(0),
