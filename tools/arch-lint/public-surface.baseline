@@ -6924,7 +6924,6 @@ baseline	fsl-foundation	module	scalar_wire::runtime_usize
 baseline	fsl-foundation	module	scalar_wire::runtime_usize_list
 baseline	fsl-foundation	reexport	Code::AmbiguousDispatch
 baseline	fsl-foundation	reexport	Code::CardinalityOutOfBound
-baseline	fsl-foundation	reexport	Code::DanglingReference
 baseline	fsl-foundation	reexport	Code::DuplicateObject
 baseline	fsl-foundation	reexport	Code::DuplicateSelection
 baseline	fsl-foundation	reexport	Code::FrameViolation
@@ -6932,8 +6931,6 @@ baseline	fsl-foundation	reexport	Code::InvalidProbabilisticModel
 baseline	fsl-foundation	reexport	Code::InvalidSourceIdentity
 baseline	fsl-foundation	reexport	Code::InvalidUtf8
 baseline	fsl-foundation	reexport	Code::PopulationDeltaMismatch
-baseline	fsl-foundation	reexport	Code::RunTokenExhausted
-baseline	fsl-foundation	reexport	Code::UnimplementedCapability
 baseline	fsl-foundation	reexport	Code::UnrepresentableConstraint
 baseline	fsl-foundation	reexport	Code::is_incomplete
 baseline	fsl-foundation	reexport	Code::is_unsupported
