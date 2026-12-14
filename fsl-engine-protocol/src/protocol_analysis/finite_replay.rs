@@ -774,6 +774,7 @@ impl<'a> ReplaySubject<'a, '_> {
 
     /// The instances the protocol's `over` input can be bound to.
     #[implements("FR-125-AC-13")]
+    #[implements("FR-1051-AC-43")]
     pub fn instances<S>(&self) -> Result<Vec<ModelInstance>, ReplayFault<S>> {
         let input = self
             .protocol
@@ -816,6 +817,7 @@ impl<'a> ReplaySubject<'a, '_> {
 
     /// Replay `trace` with `over` bound to `instance`.
     #[implements("FR-941-AC-4", "FR-941-AC-5")]
+    #[implements("FR-1051-AC-43")]
     fn replay_over<A: FiniteReplayEvaluator>(
         &self,
         instance: ModelInstance,
@@ -1073,6 +1075,7 @@ pub struct PackageReplayFinding<'a> {
 }
 
 /// Evaluate a package trace and return raw native evidence for its owner.
+#[implements("FR-941-AC-4", "FR-941-AC-5", "FR-1051-AC-43")]
 pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
     run: &PackageFiniteReplay<'a>,
     protocol: &str,

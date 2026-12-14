@@ -162,6 +162,7 @@ impl Run<'_, '_> {
     /// undefined at a replayed state), as an EN-1 record over the protocol
     /// subject whose replay is FR-217's.
     #[implements("FR-941-AC-4", "FR-941-AC-5")]
+    #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
     fn refute(
         &self,
         over: ModelInstance,
@@ -393,6 +394,7 @@ pub(crate) fn replay_trace(
 }
 
 #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-941-AC-8", "FR-850-AC-2")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 fn refute_package<'a>(
     run: &PackageFiniteReplay<'a>,
     subject: ProtocolSubject<'a>,
