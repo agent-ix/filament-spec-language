@@ -20712,3 +20712,5 @@ origin	fsl-replay-certificate-check	reexport	model_check::replay::ModelTraceRefu
 origin	fsl-replay-certificate-check	reexport	model_check::replay::ModelTraceRefusal::Encoding
 # QSL-4555; coordinator 170d7281; EXACT MARKER TEST INTERFACE fsl-analyze/tests/it/state_graph_settle.rs:545
 origin	fsl-analyze	function	model_check::graph_settlement::settle_state_graph_run
+# QSL-4555; coordinator 170d7281 group 2b -> 1; fsl-analyze/src/analyze/items.rs:1650
+origin	fsl-replay-settle	field	settle::zone_check::TimedRefinementProofData::max_clocks

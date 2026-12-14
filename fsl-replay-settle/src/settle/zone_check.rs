@@ -275,10 +275,7 @@ pub struct ZoneSettlementRequest<'a> {
 /// Acquisition data beside the one native timed-refinement selection.
 pub struct TimedRefinementProofData {
     /// The original live-clock ceiling of the timed run.
-    #[cfg(feature = "test-support")]
     pub max_clocks: std::num::NonZeroU64,
-    #[cfg(not(feature = "test-support"))]
-    pub(crate) max_clocks: std::num::NonZeroU64,
     /// Original package-wide emission acquisition, separate from native clocks.
     #[cfg(feature = "test-support")]
     pub emission_selections: Result<
