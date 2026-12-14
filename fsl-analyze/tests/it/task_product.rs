@@ -646,7 +646,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     };
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().meter).with_cancel(replay_cancel.clone());
+    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
@@ -1205,9 +1205,7 @@ fn task_product_key_quotients_source_clocks_above_checked_bounds() {
                     .transitions()
                     .into_iter()
                     .map(|mut transition| {
-                        if let TaskProductTransition::Task(identity) =
-                            &mut transition
-                        {
+                        if let TaskProductTransition::Task(identity) = &mut transition {
                             // Absolute deadlines are retained in replay
                             // provenance and shift with absolute task time;
                             // compare their observable relative value here.
@@ -1395,7 +1393,7 @@ fn refusal_pointer(
 ) -> (String, String, String) {
     let (subject, claim) = replay_inputs(world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().meter).with_cancel(replay_cancel.clone());
+    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
@@ -1445,9 +1443,7 @@ fn reversed_release_declarations_write_the_same_synchronized_steps() {
         .iter()
         .take(2)
         .map(|step| match &step.transition {
-            TaskProductTransition::Task(identity) => {
-                (identity.action, identity.task.clone())
-            }
+            TaskProductTransition::Task(identity) => (identity.action, identity.task.clone()),
             other => panic!("the move is written as activations: {other:?}"),
         })
         .collect();
@@ -1462,10 +1458,7 @@ fn reversed_release_declarations_write_the_same_synchronized_steps() {
     for (left, right) in declared.prefix.iter().zip(&reversed.prefix) {
         assert_eq!(left.delay, right.delay);
         match (&left.transition, &right.transition) {
-            (
-                TaskProductTransition::Task(left),
-                TaskProductTransition::Task(right),
-            ) => {
+            (TaskProductTransition::Task(left), TaskProductTransition::Task(right)) => {
                 assert_eq!(
                     (
                         left.action,
@@ -1506,7 +1499,7 @@ fn tampered_task_steps_refuse_at_their_member() {
         .all(|step| step.transition != TaskProductTransition::TerminalStutter));
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().meter).with_cancel(replay_cancel.clone());
+    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
@@ -1530,12 +1523,11 @@ fn tampered_task_steps_refuse_at_their_member() {
             )
         })
         .expect("the miss step");
-    let member =
-        |mutate: &dyn Fn(&mut TemporalCounterexample<TaskProductTransition>)| {
-            let mut tampered = original.clone();
-            mutate(&mut tampered);
-            refusal_pointer(&world, &tampered)
-        };
+    let member = |mutate: &dyn Fn(&mut TemporalCounterexample<TaskProductTransition>)| {
+        let mut tampered = original.clone();
+        mutate(&mut tampered);
+        refusal_pointer(&world, &tampered)
+    };
 
     let (pointer, supplied, recomputed) = member(&|found| task_step(found, miss).slot += 1);
     assert_eq!(pointer, format!("/prefix/{miss}/transition/slot"));
@@ -1683,7 +1675,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
             }),
             initial: request.initial.clone(),
             universes: request.universes.clone(),
-            expansion: request.expansion,
+            expansion: request.limits.expansion,
             stutter_closure: false,
         },
         &crate::model_settle_support::envelope_at(
@@ -1769,7 +1761,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
             }),
             initial: request.initial.clone(),
             universes: request.universes.clone(),
-            expansion: request.expansion,
+            expansion: request.limits.expansion,
             stutter_closure: false,
         };
         let wire = || {

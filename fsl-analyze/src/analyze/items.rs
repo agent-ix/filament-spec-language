@@ -19,10 +19,10 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    settle_hyper_form, CertificateCheckLimits, CertificateRequest,
-    DeclineCode, ModelTraceRefusal, ModelTraceReplayResult, ProofRefusalCause,
-    RefinementTraceSettlement, ReplayRefusal, SubjectRefusal, TemporalCounterexample,
-    TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode, ModelTraceRefusal,
+    ModelTraceReplayResult, ProofRefusalCause, RefinementTraceSettlement, ReplayRefusal,
+    SubjectRefusal, TemporalCounterexample, TerminalValue, UnavailabilityCause,
+    ZoneCertificateRequest,
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
@@ -239,7 +239,7 @@ fn settle_model_item_inner(
         replay,
         engines,
     } = item;
-    let retained = engines.item_budget(request.subject.simulation.meter, cancel);
+    let retained = engines.item_budget(request.subject.simulation.limits.meter, cancel);
     let limits = request.limits;
     let constraint = request
         .reductions
@@ -498,6 +498,17 @@ pub(super) fn settle_protocol_item(
     Ok(report.with_accounting(accounting))
 }
 
+/// A protocol item's refusal as the analyzer settles it: a requires-bound
+/// refusal keeps the checker's typed value (FR-215-AC-6), any other refusal
+/// settles as for a model item.
+#[implements("FR-215-AC-6")]
+pub(crate) fn protocol_refusal(refusal: ModelCheckRefusal) -> Refusal {
+    match refusal {
+        ModelCheckRefusal::RequiresBound(bound) => Refusal::ProtocolRequiresBound(Box::new(bound)),
+        other => model_refusal(other),
+    }
+}
+
 /// One original protocol main-record recipe, with the old collector enabled
 /// only for its unchanged legacy wrapper. The native owner uses the existing
 /// pre-diagnostic sibling before any independently owned H work.
@@ -531,7 +542,7 @@ where
         replay,
         engines,
     } = item;
-    let retained = engines.item_budget(request.subject.model.simulation.meter, cancel);
+    let retained = engines.item_budget(request.subject.model.simulation.limits.meter, cancel);
     let limits = request.limits;
     let protocol = request.subject.protocol.clone();
     let input = &request.subject.model.simulation.input;
@@ -601,7 +612,7 @@ where
                 });
                 EngineReport::Protocol(Box::new(record), subject)
             }
-            Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
+            Err(refusal) => EngineReport::Refused(protocol_refusal(refusal)),
         })
     };
     (request, retained, finish)
@@ -864,8 +875,8 @@ pub fn statistical_item<'a>(
         en4::BACKEND_ID,
         move |cancel| {
             let simulation = &request.subject.simulation;
-            let expansion = simulation.expansion;
-            let meter = simulation.meter;
+            let expansion = simulation.limits.expansion;
+            let meter = simulation.limits.meter;
             let sampling_limits = request.limits;
             let sampling_method = request.method;
             match check_statistical_with_references(request, cancel) {

@@ -837,10 +837,8 @@ impl World {
     pub(crate) fn subject(&self) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
-                emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
                 packages: &self.documents.packages,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.documents.snapshots,
                 initial: self.initial.clone(),
                 universes: [(
@@ -856,11 +854,15 @@ impl World {
                     })
                 })
                 .collect(),
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: self.extra.max_candidates,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: self.extra.max_candidates,
+                    },
+                    meter: UNLIMITED,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter: UNLIMITED,
             },
             proof_bounds: Vec::new(),
         }

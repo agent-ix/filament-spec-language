@@ -75,12 +75,16 @@ pub struct MonitorClause {
 }
 
 pub struct MonitorLimits {
-    pub observation: ObservationLimits,
-    pub normalization: ModelNormalizationLimits,
-    pub accounting: ScalarLimits,
-    pub max_window_values: u64,
+    pub clause: CarriedClauseLimits,
+    pub retained_positions: u64,
+    pub retained_identities: u64,
 }
 ```
+
+`clause` is the carried-clause execution limit view (FR-820): model
+normalization, observation, scalar accounting, window values and covered
+positions. Batch and stepping monitoring use that same view. The two
+retention bounds apply to the monitor session itself (FR-643).
 
 - `&CheckedPackage`.
 - `clauses`: one or more temporal clause selections, each a temporal

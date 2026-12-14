@@ -46,6 +46,7 @@ mod export_deep_nesting;
 mod export_rulings;
 mod export_state_lowering;
 mod export_surface;
+mod export_target_accounting;
 mod export_temporal_lowering;
 mod fairness_item_path;
 mod float_member_literals;

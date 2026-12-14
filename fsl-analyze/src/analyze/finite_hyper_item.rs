@@ -313,7 +313,7 @@ pub(super) fn item<'a>(
                 }
             };
             let quantifiers = finite_quantifiers(&form);
-            let mut meter = Meter::new(limits.accounting);
+            let mut meter = Meter::new(limits.subject.meter);
             let mut meter_stop = None;
             let evaluated =
                 evaluate_finite_hyper(&population, form.clause.bound(), &quantifiers, |selected| {
@@ -409,7 +409,7 @@ pub(super) fn item<'a>(
                         claim: request.claim.clone(),
                         binding: binding.clone(),
                         traces: reference.clone(),
-                        accounting: limits.accounting,
+                        accounting: limits.subject.meter,
                         cancel,
                     };
                     let reproduced = match fsl_replay::reproduce_finite_hyper_refutation(

@@ -532,7 +532,7 @@ pub(crate) fn accounted_verdict(
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                world.request().emit,
+                world.request().limits.emit,
             ))),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
@@ -560,7 +560,7 @@ fn verdict_with(
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                world.request().emit,
+                world.request().limits.emit,
             ))),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
@@ -876,10 +876,7 @@ fn template_edge(certificate: &Certificate, action: TaskTransitionAction) -> usi
 fn a_forged_template_leaves_the_successor_missing() {
     let world = solo();
     let built = build(&world, "SFp");
-    let dispatch = template_edge(
-        &built.certificate,
-        TaskTransitionAction::Dispatch,
-    );
+    let dispatch = template_edge(&built.certificate, TaskTransitionAction::Dispatch);
     let from = built.certificate.edges[dispatch].from;
     // A forged priority.
     let forged = edit(&world, "SFp", |c| {
@@ -908,10 +905,7 @@ fn a_forged_template_leaves_the_successor_missing() {
 fn an_out_of_range_activation_rank_leaves_the_successor_missing() {
     let world = solo();
     let built = build(&world, "SFp");
-    let activate = template_edge(
-        &built.certificate,
-        TaskTransitionAction::Activate,
-    );
+    let activate = template_edge(&built.certificate, TaskTransitionAction::Activate);
     let from = built.certificate.edges[activate].from;
     let result = edit(&world, "SFp", |c| {
         c.edges[activate].task_transition.as_mut().unwrap().job_rank = 7;
@@ -1184,8 +1178,9 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
         format_args!("task-product certificate"),
     );
     // A `policy` member is not a task-product certificate.
-    let mut wire = fsl_replay::task_product_to_wire(built.certificate.task_product.as_ref().unwrap())
-        .expect("wire");
+    let mut wire =
+        fsl_replay::task_product_to_wire(built.certificate.task_product.as_ref().unwrap())
+            .expect("wire");
     wire.as_object_mut()
         .unwrap()
         .insert("policy".to_owned(), serde_json::json!("fixed-priority"));
@@ -1524,11 +1519,17 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
     let ready_steps = automaton
         .successors(&release.target)
         .expect("ready successors");
-    let dispatch = ready_steps.edges.iter().find(|edge| matches!(
-        &edge.kind,
-        fsl_eval::simulation::model::EdgeKind::Scheduler(template)
-            if template.action == TaskTransitionAction::Dispatch
-    )).expect("the ready job dispatches");
+    let dispatch = ready_steps
+        .edges
+        .iter()
+        .find(|edge| {
+            matches!(
+                &edge.kind,
+                fsl_eval::simulation::model::EdgeKind::Scheduler(template)
+                    if template.action == TaskTransitionAction::Dispatch
+            )
+        })
+        .expect("the ready job dispatches");
     let [job] = dispatch.target.control().jobs.as_slice() else {
         panic!("dispatch preserves the single job");
     };
@@ -1537,11 +1538,17 @@ pub(crate) fn forged_deadline_miss_certificate(world: &World, claim_name: &str) 
     let running_steps = automaton
         .successors(&dispatch.target)
         .expect("running successors");
-    let miss = running_steps.edges.iter().find(|edge| matches!(
-        &edge.kind,
-        fsl_eval::simulation::model::EdgeKind::Scheduler(template)
-            if template.action == TaskTransitionAction::DeadlineMiss
-    )).expect("the running job can miss before completing");
+    let miss = running_steps
+        .edges
+        .iter()
+        .find(|edge| {
+            matches!(
+                &edge.kind,
+                fsl_eval::simulation::model::EdgeKind::Scheduler(template)
+                    if template.action == TaskTransitionAction::DeadlineMiss
+            )
+        })
+        .expect("the running job can miss before completing");
     assert!(miss.target.control().missed);
     assert_eq!(dispatch.target.source_key(), location.source_key());
     assert_eq!(miss.target.source_key(), location.source_key());
@@ -1792,8 +1799,7 @@ fn a_reachable_release_is_the_only_defect_of_a_no_release_closure() {
     // The release operation's own source edge, covering its successor (the
     // same node), so that no ordinary rule can reject the certificate.
     let donor = build(&solo(), "SFp").certificate;
-    let mut template =
-        donor.edges[template_edge(&donor, TaskTransitionAction::Activate)].clone();
+    let mut template = donor.edges[template_edge(&donor, TaskTransitionAction::Activate)].clone();
     let release = template
         .task_transition
         .as_ref()

@@ -151,7 +151,7 @@ pub(super) fn digital_clause_item<'a>(
                     package,
                     &[],
                     cancel,
-                    limits.emit,
+                    limits.subject.emit,
                 )
                 .map(Some);
                 let claim = fsl_replay::node_occurrence(node);

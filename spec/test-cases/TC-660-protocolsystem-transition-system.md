@@ -12,7 +12,7 @@ relationships:
 
 Verify `ProtocolSystem<Sc>`'s initial states, keys and canonically ordered successors, its transition identity form, the shared application function, `Sc` as the seam's identity, the pre-check and model checking over a protocol subject.
 
-Scope: FR-215-AC-1 to FR-215-AC-5.
+Scope: FR-215-AC-1 to FR-215-AC-6.
 
 ## Test Procedure
 
@@ -27,6 +27,9 @@ Scope: FR-215-AC-1 to FR-215-AC-5.
 5. Build the protocol system for FR-215-AC-5's `event` binder of type `Msg`
    and list the `event` steps at the state where its thread rests there; run
    the `Wide` variant.
+6. Analyze a protocol item with an unbounded root and an unbound symbolic
+   capacity; compare the disposition payload with `model_check`'s
+   `RequiresBound`.
 
 Tag the tests `#[trace("TC-660", "FR-215-AC-n")]`.
 
@@ -42,3 +45,6 @@ Tag the tests `#[trace("TC-660", "FR-215-AC-n")]`.
 - Step 5: eight `event` steps in the stated record order and no refusal when
   the system is built; `RequiresBound` naming the binder, `Wide` and `t`
   before exploring.
+- Step 6: `unsupported` with `unsupported_projection/unbounded-extent` as
+  before, and the payload's `RequiresBound` equal to `model_check`'s, its
+  domains and capacities unchanged.

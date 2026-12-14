@@ -276,6 +276,7 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         &item,
         values,
         vec![fsl_replay::LongRunProbabilityComponent {
+            zero_weight: None,
             value: rational(1800, 1801),
             gain: rational(1800, 1801),
             bias,
@@ -747,7 +748,7 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
             &mut join_budget,
         )
         .expect("the package owner supply joins");
-    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.normalization)
+    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.limits.normalization)
         .expect("the owner input admits");
     let package_system = ModelSystem::new(ModelSimulationRequest {
         input: owner.input(),
@@ -1606,10 +1607,9 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
     let replay_under = |meter: filament_exact::ScalarLimits,
                         limits: &fsl_analyze::exact_probabilistic::ExactProbLimits,
                         cancel: &Cancel| {
-        let subject = world.checker_with(fsl_replay::ProbabilitySubjectInput {
-            meter,
-            ..world.subject_input()
-        });
+        let mut input = world.subject_input();
+        input.limits.meter = meter;
+        let subject = world.checker_with(input);
         subject.replay_witness(&found.item, &found, limits, cancel)
     };
     let defaults = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
@@ -1745,6 +1745,7 @@ fn scheduled_long_run(
         (
             values,
             fsl_replay::LongRunProbabilityComponent {
+                zero_weight: None,
                 value: rational(1),
                 gain: rational(1),
                 bias,
@@ -1772,6 +1773,7 @@ fn scheduled_long_run(
         (
             vec![row(&down, rational(0))],
             fsl_replay::LongRunProbabilityComponent {
+                zero_weight: None,
                 value: rational(0),
                 gain: rational(0),
                 bias: vec![row(&down, rational(0))],
@@ -2058,6 +2060,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
         &item,
         values,
         vec![fsl_replay::LongRunProbabilityComponent {
+            zero_weight: None,
             value: zero.clone(),
             gain: zero.clone(),
             bias: vec![row(&down_key)],

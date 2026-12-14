@@ -1354,9 +1354,9 @@ fn run_timed(
         return not_yet(NOT_YET);
     };
     let limits = request.limits;
-    let meter = simulation.meter;
+    let meter = simulation.limits.meter;
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
+        expansion: simulation.limits.expansion,
         meter: &meter,
     };
     let window = crate::exact_probabilistic::is_window_claim(claim);
@@ -2538,6 +2538,7 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
 #[implements("FR-940-AC-39")]
 #[implements("FR-1042-AC-11")]
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
+#[implements("FR-922-AC-15")]
 #[implements("FR-621-AC-37")]
 fn run_timed_mean(
     request: ProductRequest<'_>,
@@ -2566,10 +2567,10 @@ fn run_timed_mean(
     };
     let claims = source_probabilistic.claims();
     let limits = request.limits;
-    let meter = simulation.meter;
+    let meter = simulation.limits.meter;
     let policy_budget = Budget::from_settings(&limits, meter, cancel);
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
+        expansion: simulation.limits.expansion,
         meter: &meter,
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
@@ -2860,7 +2861,12 @@ fn run_timed_mean(
     let unreachable_minimum = infinite && matches!(bound, Bound::AtLeast(_));
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim);
     let binding = claim_binding(&system, claim);
-    if !workload && !fair && !unreachable_minimum && (region || !holds) {
+    if !workload
+        && !fair
+        && !unreachable_minimum
+        && crate::exact_probabilistic::every_delay_free(&system, claim)
+        && (region || !holds)
+    {
         // Without an identity or a binding there is no chain document to
         // write; the value route below reports the failure.
         if let (Ok(identity), Ok(binding)) = (&identity, &binding) {
@@ -2926,13 +2932,7 @@ fn run_timed_mean(
         Some(included) => included,
         None => return broken(),
     };
-    let included_keys = product
-        .states
-        .iter()
-        .zip(&included)
-        .filter(|(_, included)| **included)
-        .filter_map(|(state, _)| state.certificate_state.clone())
-        .collect::<std::collections::BTreeSet<_>>();
+    let included_keys = mean_time_included_keys(&product, &included);
     certificate
         .values
         .retain(|value| included_keys.contains(&value.state));
@@ -3024,6 +3024,20 @@ fn run_timed_mean(
     )
 }
 
+#[implements("FR-201-AC-81")]
+fn mean_time_included_keys(
+    product: &ProbProduct,
+    included: &[bool],
+) -> std::collections::BTreeSet<fsl_replay::ProbabilityProductKey> {
+    product
+        .states
+        .iter()
+        .zip(included)
+        .filter(|(_, included)| **included)
+        .filter_map(|(state, _)| state.certificate_state.clone())
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn timed_mean_configuration(
     decided: Option<bool>,
@@ -3076,9 +3090,9 @@ fn region_not_built(
         return Ok(None);
     }
     let simulation = request.subject.simulation.clone();
-    let meter = simulation.meter;
+    let meter = simulation.limits.meter;
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
+        expansion: simulation.limits.expansion,
         meter: &meter,
     };
     let Ok(system) = ModelSystem::new_with_cancel(simulation, cancel) else {
@@ -3420,17 +3434,17 @@ fn run_product(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
-    let work = WorkScope::new(request.subject.simulation.meter);
+    let work = WorkScope::new(request.subject.simulation.limits.meter);
     let simulation = request.subject.simulation.clone();
     let Some(source_probabilistic) = simulation.input.source_probabilistic else {
         return broken();
     };
-    let policy_budget = Budget::from_settings(&request.limits, simulation.meter, cancel);
+    let policy_budget = Budget::from_settings(&request.limits, simulation.limits.meter, cancel);
     let cx = ProductCx {
         claim: request.claim,
         claims: source_probabilistic.claims(),
         limits: request.limits,
-        meter: simulation.meter,
+        meter: simulation.limits.meter,
         simulation,
         work,
         policy_budget,
@@ -3548,7 +3562,7 @@ impl ProductCx<'_> {
     /// build and each cyclic-subject check spend.
     fn subject(&self) -> SubjectLimits<'_> {
         SubjectLimits {
-            expansion: self.simulation.expansion,
+            expansion: self.simulation.limits.expansion,
             meter: &self.meter,
         }
     }
@@ -5745,9 +5759,9 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             },
             subject,
         ),
-        ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
-            limit,
-        )) => settled(
+        ProbabilityDocumentError::KeyEncoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+        ) => settled(
             ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::IdentityInputBytes,
                 value: limit.configured_bound(),
@@ -7493,14 +7507,10 @@ pub(super) fn check_subject<'p>(
 ) -> Option<Result<ProbabilityCheckSubject<'p>, AdmissionFailure>> {
     let input = ProbabilitySubjectInput {
         packages: simulation.packages,
-        normalization: simulation.normalization,
         snapshots: simulation.snapshots,
         initial: simulation.initial.clone(),
         universes: simulation.universes.clone(),
-        observation: simulation.observation,
-        expansion: simulation.expansion,
-        meter: simulation.meter,
-        emit: simulation.emit,
+        limits: simulation.limits,
     };
     if let Some(package) = simulation.source_package() {
         return Some(ProbabilityCheckSubject::from_checked(

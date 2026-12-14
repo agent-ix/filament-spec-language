@@ -602,7 +602,7 @@ fn the_search_of_a_tie_is_charged_and_cancellable() {
         reset_exact_work_checkpoints();
         let mut request = request(&world, "Tie");
         if let Some(work_units) = work_units {
-            request.subject.simulation.meter.work_units = work_units;
+            request.subject.simulation.limits.meter.work_units = work_units;
         }
         let analysis_request = request;
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(

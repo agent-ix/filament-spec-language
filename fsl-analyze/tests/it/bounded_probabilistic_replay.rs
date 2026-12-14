@@ -280,6 +280,51 @@ fn cyclic_model_has_finite_debt_products_and_replays_both_bounds_and_workload() 
     assert!(witness.scheduler.is_empty());
     assert!(mass(&world, &witness) > ratio(4, 5));
 }
+#[trace("FR-202-AC-15", "FR-202-AC-50")]
+#[test]
+fn qsl4565_bounded_profile_refuses_an_unsupported_resolution_marker() {
+    let world = World::new(&model(CLAIMS));
+    let witness = evidence(&world, "Min");
+    assert_eq!(witness.paths.len(), 1);
+    assert_eq!(mass(&world, &witness), ratio(1, 4));
+    assert!(witness.paths[0]
+        .steps
+        .iter()
+        .all(|step| step.resolved.is_none()));
+    let mut marked = witness.clone();
+    let step = &mut marked.paths[0].steps[0];
+    step.resolved = Some(step.post_key.clone());
+    assert!(matches!(
+        replay(&world, &marked, &ExactProbLimits::default(), &Cancel::new()),
+        Err(ProbabilityWitnessError::Refused)
+    ));
+}
+
+#[trace("FR-202-AC-12", "FR-202-AC-15", "FR-202-AC-50")]
+#[test]
+fn qsl4565_distinct_truthful_draws_to_one_post_keep_their_combined_mass() {
+    let mut fixture = model(
+        "probabilistic Certain using ev on M over (m: M::Msg) under every scheduler on origin \
+         { probability <= 0.9 [ eventually[0,1] holds(m.delivered) ] }\n",
+    );
+    fixture.body = fixture
+        .body
+        .replace("self.delivered = (not lost)", "self.delivered = true");
+    let world = World::new(&fixture);
+    let witness = evidence(&world, "Certain");
+    let [first, second] = witness.paths.as_slice() else {
+        panic!("the two actual draws each retain their cylinder");
+    };
+    assert_eq!(first.steps.len(), 1);
+    assert_eq!(second.steps.len(), 1);
+    assert_eq!(first.steps[0].post_key, second.steps[0].post_key);
+    assert!(!fsl_eval::simulation::model::same_values(
+        first.steps[0].draw.as_deref().unwrap(),
+        second.steps[0].draw.as_deref().unwrap(),
+    ));
+    assert_eq!(mass(&world, &witness), ratio(1, 1));
+}
+
 #[trace("TC-637", "FR-202-AC-13", "FR-202-AC-15")]
 #[test]
 fn full_key_source_and_semantic_cylinder_mutations_never_reproduce() {
@@ -691,9 +736,9 @@ fn adapter_exhaustion_preserves_incomplete_without_accepted_evidence() {
                 "paths" => request.limits.max_witness_paths = 0,
                 "states" => request.limits.model.limits.max_states = 0,
                 "transitions" => request.limits.model.limits.max_transitions = 0,
-                "work" => request.subject.simulation.meter.work_units = 0,
+                "work" => request.subject.simulation.limits.meter.work_units = 0,
                 "storage" => request.limits.document.storage_bytes = 0,
-                "expansion" => request.subject.simulation.expansion.max_candidates = 0,
+                "expansion" => request.subject.simulation.limits.expansion.max_candidates = 0,
                 _ => unreachable!(),
             }
             let record = {

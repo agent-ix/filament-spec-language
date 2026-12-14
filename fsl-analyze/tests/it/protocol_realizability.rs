@@ -51,8 +51,8 @@ fn request_output_admission(
     request: &RealizabilityRequest<'_>,
 ) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: request.subject.model.simulation.meter.work_units,
-        output_bytes: request.subject.model.simulation.emit.output_bytes,
+        work_units: request.subject.model.simulation.limits.meter.work_units,
+        output_bytes: request.subject.model.simulation.limits.emit.output_bytes,
     })
 }
 
@@ -251,7 +251,8 @@ impl Fixture {
         self.decide_needing(
             request,
             AnalyzeLimits::published(DeadlineSupply::Unbounded)
-                .accounting
+                .subject
+                .meter
                 .work_units,
         )
     }
@@ -264,7 +265,7 @@ impl Fixture {
         work_units: u64,
     ) -> RealizabilityOutcome {
         let published = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        self.decide_needing_output(request, work_units, published.emit.output_bytes)
+        self.decide_needing_output(request, work_units, published.subject.emit.output_bytes)
     }
 
     /// [`Self::decide`] under an output owner of `work_units` and
@@ -277,8 +278,8 @@ impl Fixture {
         output_bytes: u64,
     ) -> RealizabilityOutcome {
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        limits.accounting.work_units = work_units;
-        limits.emit.output_bytes = output_bytes;
+        limits.subject.meter.work_units = work_units;
+        limits.subject.emit.output_bytes = output_bytes;
         let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
         realize(
             &self.admitted,
@@ -831,7 +832,7 @@ fn realizability_limits_and_assessed_root_do_not_change_the_key() {
     let meter_baseline = meter_fixture.decide(meter_baseline_request);
     let mut meter = meter_fixture.request(64);
     meter.strategy_profile = Some("bounded".to_owned());
-    meter.subject.model.simulation.meter = filament_exact::ScalarLimits {
+    meter.subject.model.simulation.limits.meter = filament_exact::ScalarLimits {
         work_units: 0,
         ..crate::counter::UNLIMITED
     };
@@ -1220,7 +1221,7 @@ fn a_history_ending_at_a_finding_is_refused() {
     );
     let tight = || {
         let mut request = costly.request(64);
-        request.subject.model.simulation.meter = filament_exact::ScalarLimits {
+        request.subject.model.simulation.limits.meter = filament_exact::ScalarLimits {
             work_units: 100,
             ..crate::counter::UNLIMITED
         };
@@ -1666,7 +1667,7 @@ fn a_driver_run_settles_each_kind_under_each_label() {
     // One owner covers all 13 items; their measured output Work is 1,299,629
     // (1,291,984 on main before this PR).
     let mut output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    output_limits.accounting.work_units = 1_299_700;
+    output_limits.subject.meter.work_units = 1_299_700;
     let mut engine_output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(

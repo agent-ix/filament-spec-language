@@ -9,7 +9,27 @@ use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-use crate::common::{int, interpreted, jitted, package_of, prepare, unsupported_names, UNLIMITED};
+use crate::common::{
+    int, interpreted, jitted, jitted_with_session, package_of, prepare, unsupported_names,
+    UNLIMITED,
+};
+
+/// The depth the heap-frame checks recurse to, far past any native stack.
+const DEEP: u64 = 1_000_000;
+
+/// Live occurrences a recursion of `depth` holds at its bottom: it runs
+/// `depth + 1` frames (n = depth down to 0), each its one argument plus itself.
+const fn live_occurrences_for_depth(depth: u64) -> u64 {
+    2 * (depth + 1)
+}
+
+/// The default session limits with the live-occurrence limit sized for `depth`.
+fn session_for_depth(depth: u64) -> filament_eval::SessionLimits {
+    filament_eval::SessionLimits {
+        live_occurrences: live_occurrences_for_depth(depth),
+        ..filament_eval::SessionLimits::default()
+    }
+}
 
 #[trace("FR-1056-AC-1", "FR-295-AC-3", "FR-262-AC-1")]
 #[test]
@@ -31,10 +51,18 @@ fn recursive_count_matches_interpreter() {
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
+            let deep = [int(DEEP as i64)];
+            let counted = jitted_with_session(
+                &prepared,
+                "recursive_count",
+                &deep,
+                UNLIMITED,
+                session_for_depth(DEEP),
+            );
             assert!(
-                jitted(&prepared, "recursive_count", &[int(1_000_000)], UNLIMITED)
-                    .result
-                    .contains("Integer(1000000)")
+                counted.result.contains("Integer(1000000)"),
+                "{}",
+                counted.result
             );
         })
         .expect("the small-stack thread starts")
@@ -65,9 +93,10 @@ fn tail_mutual_recursion_uses_small_native_stack() {
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
-            assert!(jitted(&prepared, "even", &[int(1_000_000)], UNLIMITED)
-                .result
-                .contains("Boolean(true)"));
+            let deep = [int(DEEP as i64)];
+            let parity =
+                jitted_with_session(&prepared, "even", &deep, UNLIMITED, session_for_depth(DEEP));
+            assert!(parity.result.contains("Boolean(true)"), "{}", parity.result);
         })
         .expect("the small-stack thread starts")
         .join()
@@ -167,9 +196,25 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
-            assert!(jitted(&prepared, "recursive_total", &[int(1_000_000)], UNLIMITED)
-                .result
-                .contains("Integer(500000500000)"));
+            let needed = live_occurrences_for_depth(DEEP);
+            let deep = [int(DEEP as i64)];
+            let sized = session_for_depth(DEEP);
+            let completed =
+                jitted_with_session(&prepared, "recursive_total", &deep, UNLIMITED, sized);
+            assert!(
+                completed.result.contains("Integer(500000500000)"),
+                "{}",
+                completed.result
+            );
+            // Control: the default session limit stops the same call, as a limit
+            // and not as a native-stack overflow.
+            assert!(needed > filament_eval::SessionLimits::default().live_occurrences);
+            let stopped = jitted(&prepared, "recursive_total", &deep, UNLIMITED);
+            assert!(
+                stopped.result.contains("limit_kind: LiveOccurrences"),
+                "{}",
+                stopped.result
+            );
             let arguments = [int(32)];
             let expected = interpreted(&package, "nested", &arguments, UNLIMITED);
             let actual = jitted(&prepared, "nested", &arguments, UNLIMITED);

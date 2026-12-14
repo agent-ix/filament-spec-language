@@ -74,19 +74,21 @@ pub(crate) fn subjects<'a>(
             simulation: ModelSimulationRequest {
                 input: fsl_eval::simulation::model::ModelCheckInput::source(package),
                 packages: package_input,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots,
                 initial: initial.to_vec(),
                 universes: vec![PopulationUniverse {
                     population: hyper_world::key("vaults"),
                     keys: vec!["v".to_owned()],
                 }],
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    meter: UNLIMITED,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter: UNLIMITED,
-                emit: fsl_package::EmitLimits::fixture(),
             },
             proof_bounds: Vec::new(),
         })

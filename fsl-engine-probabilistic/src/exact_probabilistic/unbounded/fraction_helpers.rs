@@ -2,17 +2,52 @@
 
 use super::*;
 
+#[implements("FR-199-AC-6")]
+pub(super) fn route_positive_attainer(
+    graph: &Graph<'_>,
+    component: &[usize],
+    proof: &[Option<usize>],
+    selected: &mut [Option<usize>],
+    weight: FractionWeight<'_>,
+    control: SolveControl<'_>,
+    meter: &mut Meter,
+) -> Result<(), UnboundedError> {
+    let classes = policy_bottom_components(graph, component, proof, meter, control.cancel)?;
+    for class in classes {
+        let mut positive = false;
+        for state in &class {
+            let action = proof[*state].ok_or(UnboundedError::MissingAction)?;
+            for edge in &graph.choices[*state][action].edges {
+                charge_refinement_work(meter, control.cancel)?;
+                positive |= !weight.at(edge)?.is_zero();
+            }
+        }
+        if positive {
+            // The proof policy need only attain in one positive class. The
+            // actual scheduler must reach an attaining class from every state.
+            return route_within_component_with_work(
+                graph,
+                component,
+                &class,
+                selected,
+                &mut || charge_refinement_work(meter, control.cancel),
+            );
+        }
+    }
+    Err(UnboundedError::InvalidState)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-199-AC-6")]
-pub(super) fn zero_weight_end_component(
-    graph: &Graph<'_>,
+pub(super) fn zero_weight_graph<'a>(
+    graph: &Graph<'a>,
     component: &[usize],
     internal: &[Vec<usize>],
     weight: FractionWeight<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
     meter: &mut Meter,
-) -> Result<bool, UnboundedError> {
+) -> Result<Graph<'a>, UnboundedError> {
     let inline = graph
         .product
         .states
@@ -50,19 +85,153 @@ pub(super) fn zero_weight_end_component(
             }
         }
     }
-    let zero_graph = Graph {
+    Ok(Graph {
         product: graph.product,
         choices,
-    };
-    Ok(!maximal_end_components_from_with_work(
-        &zero_graph,
-        component.iter().copied().collect(),
-        &mut || charge_refinement_work(meter, cancel),
-    )?
-    .is_empty())
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-199-AC-6")]
+pub(super) fn zero_pair(
+    graph: &Graph<'_>,
+    component: &[usize],
+    predicate: &[bool],
+    weight: FractionWeight<'_>,
+    objective: UnboundedObjective,
+    control: SolveControl<'_>,
+    meter: &mut Meter,
+    shared: Option<&Budget>,
+) -> Result<Option<ZeroWeightResult>, UnboundedError> {
+    let evidence_bytes = component
+        .len()
+        .checked_mul(
+            std::mem::size_of::<(ProbStateId, Rational)>()
+                .saturating_add(std::mem::size_of::<(ProbStateId, usize)>())
+                .saturating_add(std::mem::size_of::<Vec<usize>>())
+                .saturating_add(std::mem::size_of::<usize>()),
+        )
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or(UnboundedError::MaxWorkingBytes)?;
+    if evidence_bytes > control.limits.document.storage_bytes {
+        return Err(UnboundedError::MaxWorkingBytes);
+    }
+    let members = component
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut internal = Vec::with_capacity(component.len());
+    let mut retained = evidence_bytes;
+    for state in component {
+        charge_refinement_work(meter, control.cancel)?;
+        let mut staying = Vec::new();
+        for (index, action) in graph.choices[*state].iter().enumerate() {
+            let mut closed = true;
+            for edge in &action.edges {
+                charge_refinement_work(meter, control.cancel)?;
+                closed &= members.contains(&edge.to.index());
+            }
+            if closed {
+                retained = retained
+                    .checked_add(std::mem::size_of::<usize>() as u64)
+                    .ok_or(UnboundedError::MaxWorkingBytes)?;
+                if retained > control.limits.document.storage_bytes {
+                    return Err(UnboundedError::MaxWorkingBytes);
+                }
+                staying.push(index);
+            }
+        }
+        internal.push(staying);
+    }
+    let mut positive = false;
+    for (local, state) in component.iter().enumerate() {
+        for action in &internal[local] {
+            for edge in &graph.choices[*state][*action].edges {
+                charge_refinement_work(meter, control.cancel)?;
+                positive |= !weight.at(edge)?.is_zero();
+            }
+        }
+    }
+    if !positive {
+        return Ok(None);
+    }
+    let zero = zero_weight_graph(
+        graph,
+        component,
+        &internal,
+        weight,
+        control.limits,
+        control.cancel,
+        meter,
+    )?;
+    let parts = maximal_end_components_from_with_work(&zero, members, &mut || {
+        charge_refinement_work(meter, control.cancel)
+    })?;
+    let mut bias_union = Vec::new();
+    let mut extremum: Option<Rational> = None;
+    let mut witness = Vec::new();
+    for part in parts {
+        let (rho, policy, bias, _) = optimize_mec_fraction_with_budget(
+            &zero,
+            &part,
+            predicate,
+            FractionObjective {
+                weight: FractionWeight::Positions,
+                objective,
+            },
+            control,
+            meter,
+            shared,
+        )?;
+        let better = extremum.as_ref().is_none_or(|current| match objective {
+            UnboundedObjective::Min => rho < *current,
+            UnboundedObjective::Max => rho > *current,
+        });
+        if better {
+            witness.clear();
+            for state in &part {
+                let selected = policy[*state].ok_or(UnboundedError::MissingAction)?;
+                let edge = zero.choices[*state][selected]
+                    .edges
+                    .first()
+                    .ok_or(UnboundedError::MissingAction)?;
+                let mut original = None;
+                for (index, choice) in graph.choices[*state].iter().enumerate() {
+                    charge_refinement_work(meter, control.cancel)?;
+                    if choice
+                        .edges
+                        .first()
+                        .is_some_and(|first| same_action(&first.choice, &edge.choice))
+                    {
+                        original = Some(index);
+                        break;
+                    }
+                }
+                witness.push((
+                    ProbStateId(*state),
+                    original.ok_or(UnboundedError::MissingAction)?,
+                ));
+            }
+            extremum = Some(rho);
+        }
+        bias_union.extend(
+            part.into_iter()
+                .zip(bias)
+                .map(|(state, value)| (ProbStateId(state), value)),
+        );
+    }
+    Ok(extremum.map(|gain| ZeroWeightResult {
+        component: component.iter().copied().map(ProbStateId).collect(),
+        gain_bias: GainBias {
+            gain,
+            bias: bias_union,
+        },
+        policy: witness,
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-199-AC-6")]
 pub(super) fn enumerate_fraction_policies(
     graph: &Graph<'_>,
     component: &[usize],
@@ -167,7 +336,9 @@ pub(super) fn enumerate_fraction_policies(
                 weights[component_local] = step_weight;
             }
             if denominator.is_zero() {
-                if matches!(weight, FractionWeight::Elapsed) {
+                if matches!(weight, FractionWeight::Elapsed)
+                    || (matches!(weight, FractionWeight::Reward(_)) && !unweighted_component)
+                {
                     if next_fraction_policy(&mut indices, internal) {
                         continue 'policies;
                     }

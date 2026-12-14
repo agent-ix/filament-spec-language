@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-201's exact cyclic MDP values, independently checked against all actions.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::*;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 
 /// Unchecked exact document with its closed wire-profile selection retained.
@@ -1655,9 +1655,9 @@ fn admitted_vector<T>(
     cx.reserve(requested)?;
     let mut result = Vec::new();
     result.try_reserve_exact(count).map_err(|_| {
-        ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-            requested,
-        })
+        ProbabilityDocumentError::KeyEncoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+        )
     })?;
     Ok(result)
 }
@@ -2282,7 +2282,13 @@ fn progresses(
 /// Returns the selected action at each existential state, or the first failing rule and
 /// state in key order.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-#[implements("FSpec-FR-412-AC-5", "FR-1042-AC-4", "FR-1042-AC-22", "FR-1042-AC-35")]
+#[implements(
+    "FSpec-FR-412-AC-5",
+    "FR-1042-AC-4",
+    "FR-1042-AC-22",
+    "FR-1042-AC-35",
+    "FR-201-AC-44"
+)]
 fn bound_failure(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,
@@ -2337,6 +2343,9 @@ fn bound_failure(
         }
         let value = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         if let Some(target) = state.terminal {
+            if cx.reward && side == SubsystemBoundKind::Upper && !target {
+                return Ok(Err((ProbabilityCertificateRule::RankBroken, key.clone())));
+            }
             let terminal_value = if cx.reward {
                 rational(0)
             } else {

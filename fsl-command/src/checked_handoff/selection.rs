@@ -301,8 +301,7 @@ impl fmt::Display for SelectionAxis {
 }
 
 /// A package the sidecar does not admit.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("the package departs from the selection on {axis} (clause {clause:?})")]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectionRefusal {
     /// The one axis of the departure.
     pub axis: SelectionAxis,
@@ -311,6 +310,25 @@ pub struct SelectionRefusal {
     pub clause: Option<String>,
 }
 
+/// The departing axis, and the clause by its authored name when the departure
+/// belongs to one.
+impl fmt::Display for SelectionRefusal {
+    #[implements("FR-665-AC-2")]
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "the package departs from the selection on {}",
+            self.axis
+        )?;
+        match &self.clause {
+            Some(clause) => write!(formatter, " (clause `{clause}`)"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for SelectionRefusal {}
+
 /// A sidecar that does not parse.
 #[derive(Debug, thiserror::Error)]
 pub enum SelectionReadError {
@@ -318,7 +336,7 @@ pub enum SelectionReadError {
     #[error("not a selection sidecar: {0}")]
     Malformed(#[from] serde_json::Error),
     /// The sidecar is of another format.
-    #[error("selection format {0:?} is not {SELECTION_FORMAT}")]
+    #[error("selection format `{0}` is not {SELECTION_FORMAT}")]
     Format(String),
 }
 
