@@ -1325,6 +1325,7 @@ fn bias_rows(
     Ok(rows)
 }
 
+#[implements("FR-199-AC-6", "FR-201-AC-92")]
 fn components(
     product: &ProbProduct,
     binding: Option<&ObjectReference>,

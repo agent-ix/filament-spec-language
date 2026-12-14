@@ -5,7 +5,7 @@ use ix_trace_rs::implements;
 
 type Actions = [Vec<Vec<(usize, Rational)>>];
 
-#[implements("FR-199-AC-6", "FR-201-AC-33")]
+#[implements("FR-199-AC-6", "FR-201-AC-33", "FR-201-AC-92")]
 pub(super) fn components(
     keys: &[&ProbabilityProductKey],
     actions: &Actions,
@@ -71,7 +71,7 @@ fn value<'a>(
         .map(|row| &row.value)
 }
 
-#[implements("FR-199-AC-6", "FR-201-AC-33")]
+#[implements("FR-199-AC-6", "FR-201-AC-33", "FR-201-AC-92")]
 pub(super) fn check(
     e: Evidence<'_>,
     cx: &mut Context<'_>,

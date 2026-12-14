@@ -3542,7 +3542,9 @@ fn tight_elapsed_policy(
 /// constant. A Bellman solution exists for a finite communicating MDP. The
 /// face fixing one tight action per state therefore contains a vertex. We
 /// enumerate its possible independent active rows, solve exactly, and check
-/// every inequality and one equality at every state before returning it.
+/// every inequality before returning it. Without an independently attaining
+/// weighted policy, require one equality at every state. Weighted transient
+/// actions need not be tight: their finite prefix does not change the ratio.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-199-AC-2", "FR-199-AC-6", "FR-204-AC-41")]
 #[implements("FR-203-AC-29", "FR-204-AC-45")]

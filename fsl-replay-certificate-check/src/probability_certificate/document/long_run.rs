@@ -234,6 +234,7 @@ pub fn read_weighted_long_run_probability_certificate(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-201-AC-92")]
 fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocumentError> {
     #[cfg(feature = "test-support")]
     cx.phase(LongRunProbabilityPhase::Admission)?;
@@ -418,6 +419,7 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
 }
 
 // Keep structural rejection loci separate from JSON and scalar syntax errors.
+#[implements("FR-201-AC-92")]
 fn admit_members(
     root: filament_canonical::NodeRef<'_>,
     cx: &mut Context<'_>,
@@ -584,6 +586,7 @@ impl Events<'_> {
     }
 }
 impl Encode for Events<'_> {
+    #[implements("FR-201-AC-92")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         self.text.poll()?;
         // Members are written in RFC 8785 order: the writer is in-order.
@@ -2228,7 +2231,7 @@ pub(super) fn reconstructed_end_components(
 /// over the components. The checker rebuilds the components, every action and
 /// its schedule itself, and reads the supplied policy rows only as hints it
 /// verifies.
-#[implements("FR-199-AC-6")]
+#[implements("FR-199-AC-6", "FR-201-AC-92")]
 fn check_mdp(
     system: &ModelSystem<'_>,
     document: &LongRunProbabilityDocument,
