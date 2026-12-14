@@ -265,14 +265,9 @@ fn small_protocol_admission_and_input_keep_the_same_original_native_allowance() 
         let supply = supplied.supply().expect("original authenticated supply");
         let identity_bytes = supply.identities.to_bytes(package).unwrap();
         let equality_bytes = supply.equality.unwrap().to_bytes(package).unwrap();
-        // FR-255 defines measured need with ample allowances. This caller is
-        // diagnostic; the original package acceptance requests keep defaults.
-        let limits = fsl_package::V2ReadLimits {
-            work: u64::MAX,
-            ..fsl_package::V2ReadLimits::fixture()
-        };
+        let limits = fsl_package::V2ReadLimits::fixture();
+        assert_eq!(limits.work, 16_777_216);
         let mut original = limits.native_join_budget();
-        prior(&mut original);
         let admitted = fsl_package::admit_checked_package_with_budget(
             bytes,
             packages,
@@ -298,7 +293,7 @@ fn small_protocol_admission_and_input_keep_the_same_original_native_allowance() 
             .expect("the original supply join is funded");
         let joined = original.consumed();
         eprintln!(
-            "small protocol native prefix: strict={}, identity_file={}, joined={}, storage={}, prior_work=7",
+            "small protocol native prefix: strict={}, identity_file={}, joined={}, storage={}, prior_work=0",
             read.work, files.work, joined.work, joined.storage
         );
         let input = fsl_eval::simulation::model::PackageModelInput::of_item_inputs_cancellable(
@@ -313,78 +308,90 @@ fn small_protocol_admission_and_input_keep_the_same_original_native_allowance() 
         .expect("the complete original input is funded on the same ledger");
         assert!(input.input().source_package().is_none());
         let complete = original.consumed();
+        assert_eq!(
+            complete,
+            NativeJoinCharge {
+                work: 1_169_876,
+                storage: 234_682
+            }
+        );
         assert!(
             read.work <= files.work && files.work <= joined.work && joined.work <= complete.work
         );
-        eprintln!("small protocol cumulative native work: strict={}, identity_file={}, joined={}, complete={}, storage={}, prior_work=7", read.work, files.work, joined.work, complete.work, complete.storage);
+        eprintln!("small protocol cumulative native work: strict={}, identity_file={}, joined={}, complete={}, storage={}, prior_work=0", read.work, files.work, joined.work, complete.work, complete.storage);
     });
 }
 
 #[test]
 #[trace("FR-255-AC-18", "FR-255-AC-19", "FR-255-AC-66")]
-fn small_protocol_one_short_original_chain_names_the_input_graph_work_bound() {
-    with_protocol(|package, supplied, packages, bytes| {
-        let supply = supplied.supply().unwrap();
-        let identity_bytes = supply.identities.to_bytes(package).unwrap();
-        let equality_bytes = supply.equality.unwrap().to_bytes(package).unwrap();
-        let limits = fsl_package::V2ReadLimits::fixture().with_work(1_169_876 - 1);
-        let mut original = limits.native_join_budget();
-        let admitted = fsl_package::admit_checked_package_with_budget(
-            bytes,
-            packages,
-            &Default::default(),
-            limits,
-            &mut original,
-        )
-        .expect("the earlier original strict read is funded");
-        let identities =
-            fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, &mut original)
-                .expect("the earlier original identity file is funded");
-        let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted).unwrap();
-        let bare = fsl_package::BarePackage::new(&admitted)
-            .with_supply(
-                fsl_package::BareSupply {
-                    identities: &identities,
-                    equality: Some(&equality),
-                },
+fn small_protocol_one_short_original_chain_names_each_actual_work_bound() {
+    for (need, form) in [
+        (1_169_876, "timed-model-input"),
+        (794_474 + 353_345, "model-input-graph"),
+    ] {
+        with_protocol(|package, supplied, packages, bytes| {
+            let supply = supplied.supply().unwrap();
+            let identity_bytes = supply.identities.to_bytes(package).unwrap();
+            let equality_bytes = supply.equality.unwrap().to_bytes(package).unwrap();
+            let limits = fsl_package::V2ReadLimits::fixture().with_work(need - 1);
+            let mut original = limits.native_join_budget();
+            let admitted = fsl_package::admit_checked_package_with_budget(
+                bytes,
+                packages,
+                &Default::default(),
+                limits,
                 &mut original,
             )
-            .expect("the earlier original supply join is funded");
-        let result = fsl_eval::simulation::model::PackageModelInput::of_item_inputs_cancellable(
-            &bare,
-            None,
-            &[],
-            packages,
-            Default::default(),
-            &Cancel::new(),
-            &mut original,
-        );
-        let Err(fsl_eval::simulation::model::PendingPackageForm::Preparation(failure)) = result
-        else {
-            panic!(
-                "the original preparation stop is retained: {:?}",
-                result.err()
+            .expect("the earlier original strict read is funded");
+            let identities =
+                fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, &mut original)
+                    .expect("the earlier original identity file is funded");
+            let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted).unwrap();
+            let bare = fsl_package::BarePackage::new(&admitted)
+                .with_supply(
+                    fsl_package::BareSupply {
+                        identities: &identities,
+                        equality: Some(&equality),
+                    },
+                    &mut original,
+                )
+                .expect("the earlier original supply join is funded");
+            let result = fsl_eval::simulation::model::PackageModelInput::of_item_inputs_cancellable(
+                &bare,
+                None,
+                &[],
+                packages,
+                Default::default(),
+                &Cancel::new(),
+                &mut original,
             );
-        };
-        let Some(fsl_package::input_preparation::InputPreparationStop::Native(
-            CheckedTraversalBudgetError::Exhausted {
-                denied,
-                bound,
-                paid,
-                locus,
-            },
-        )) = failure.stop()
-        else {
-            panic!("{failure:?}")
-        };
-        assert_eq!(bound, 1_169_875);
-        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-        assert_eq!(paid, original.consumed());
-        assert_eq!(
-            failure.limit().unwrap().setting(),
-            fsl_foundation::Setting::I2WorkUnits
-        );
-        assert!(u128::from(paid.work) + denied.amount > u128::from(bound));
-        assert_eq!(locus.form, "model-input-graph", "{failure:?}");
-    });
+            let Err(fsl_eval::simulation::model::PendingPackageForm::Preparation(failure)) = result
+            else {
+                panic!(
+                    "the original preparation stop is retained: {:?}",
+                    result.err()
+                );
+            };
+            let Some(fsl_package::input_preparation::InputPreparationStop::Native(
+                CheckedTraversalBudgetError::Exhausted {
+                    denied,
+                    bound,
+                    paid,
+                    locus,
+                },
+            )) = failure.stop()
+            else {
+                panic!("{failure:?}")
+            };
+            assert_eq!(bound, need - 1);
+            assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+            assert_eq!(paid, original.consumed());
+            assert_eq!(
+                failure.limit().unwrap().setting(),
+                fsl_foundation::Setting::I2WorkUnits
+            );
+            assert!(u128::from(paid.work) + denied.amount > u128::from(bound));
+            assert_eq!(locus.form, form, "{failure:?}");
+        });
+    }
 }
