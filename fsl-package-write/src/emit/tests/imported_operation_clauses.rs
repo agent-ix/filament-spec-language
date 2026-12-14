@@ -23,10 +23,12 @@ fn document() -> Value {
          "clauseId": "Foreign", "text": "true", "origin": fixture::base::origin("Counter/Foreign")}
     ]);
     for clause in counter["clauses"].as_array_mut().unwrap() {
-        clause["origin"] = json!({"source": {
+        let source = json!({
             "sourceIdentity":fixture::id("spec"), "path":"orders.fspec",
             "startLine":27, "startColumn":9
-        }});
+        });
+        clause["origin"] = json!({"source": source.clone()});
+        clause["sourceSpan"] = source;
     }
     counter["operations"][0]["pre"] = json!(["Foreign", "ZBefore", "ABefore"]);
     counter["operations"][0]["post"] = json!(["After"]);
@@ -156,6 +158,7 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
     let emission =
         emit_checked(&CheckedPackage::link(graph)).expect("checked imported clauses emit");
     assert!(emission.omitted().is_empty());
+    super::source_objects::assert_published_checked_package_schema(emission.package().bytes());
     let wire = wire(&emission);
     let clauses = super::owners::node_where(&wire, "state", "state_clause");
     assert_eq!(
@@ -370,6 +373,7 @@ fn imported_operation_clauses_preserve_only_the_authored_claim_name() {
         )
         .unwrap();
     let emission = emit_checked(&CheckedPackage::link(graph)).unwrap();
+    super::source_objects::assert_published_checked_package_schema(emission.package().bytes());
     let wire = wire(&emission);
     let clauses = super::owners::node_where(&wire, "state", "state_clause");
     assert_eq!(
