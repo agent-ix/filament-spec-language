@@ -141,6 +141,11 @@ inherits its containing producer file's class.
   is in no class or in two.
 - Settling code settles an engine record on a check entry's verdict; it is
   neither checker nor producer code.
+- The shared concrete-input universe admission in
+  `fsl_replay_base::proof_result::subject_universes` belongs to the existing
+  settling extent. B-12 records only `bind_universes` and
+  `unique_source_population` as admission services; they resolve supplied
+  snapshot populations and derive no certificate member or verdict.
 - A checker subject is a type of checker code that holds a `ModelSystem` the
   checker built itself from the checked package or, on the package route,
   from the `PackageModelInput` that the shared package admission
@@ -671,6 +676,10 @@ the shared storage does not grant a caller's readers or systems authority.
   `CheckedHyperLetters`; or the quantifier list `FiniteQuantifier` of a finite
   hyper claim, a reading of the claim the checker must derive itself. The
   checker SHALL build its own from the checked package.
+  A resolved `std::marker::PhantomData` or `core::marker::PhantomData`
+  carries no runtime value; its type arguments are variance and ownership
+  markers, not stored callbacks. A same-named workspace type has no such
+  exemption, and real callback fields remain forbidden.
 - A checker subject is not a producer object when (i) its subject
   constructors are its only constructors; (ii) its holding fields are
   private or `pub(in crate::probability_certificate)` (the module that
