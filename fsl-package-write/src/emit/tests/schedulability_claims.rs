@@ -17,6 +17,43 @@ fn source_owned_release_and_mode_bindings_join_the_selected_timed_model() {
          schedulable TaskClaim on Tasks under fixed_priority;\n",
     );
     let emission = emit_checked(&package).expect("source-owned bindings emit");
+    assert_source_owned_bindings(&emission, "u");
+}
+
+#[trace("FSpec-FR-322-AC-300")]
+#[test]
+fn source_owned_bindings_retain_the_later_units_original_owner() {
+    let header = "language \"ix:native\" edition \"1-draft\";\n\
+                  profile v = \"filament.model.complete/v1\";\n\
+                  profile t = \"filament.temporal.complete/v1\";\n";
+    let primary = format!("{header}object Independent {{ n: Int[0,9]; }}\n");
+    let later = format!(
+        "{header}\
+         dimension Time; unit ms : Time = rational(1,1);\n\
+         object O {{ n: Int[0,9]; operation step() modifies self.n; }}\n\
+         time O dense unit ms;\n\
+         taskset Tasks {{ task command periodic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
+         release Tasks.command on O::step;\n\
+         mode Tasks hi on O::step;\n\
+         schedulable TaskClaim on Tasks under fixed_priority;\n"
+    );
+    let inputs = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let graph = assemble_units_with_models(
+        &[("a-primary", &primary), ("z-owner", &later)],
+        "tasks.native",
+        &inputs,
+    )
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .expect("the source-owned operations check in their original unit");
+    let emission = emit_checked(&CheckedPackage::link(graph)).unwrap();
+    assert_source_owned_bindings(&emission, "z-owner");
+}
+
+fn assert_source_owned_bindings(emission: &Emission, expected_owner: &str) {
     let raw = raw_wire(&emission);
     let owner = raw["semantic_graph"]["nodes"]
         .as_array()
@@ -27,6 +64,15 @@ fn source_owned_release_and_mode_bindings_join_the_selected_timed_model() {
                 && node["declaration"]["qualified_name"] == json!(["O"])
         })
         .expect("the original source object is emitted");
+    assert_eq!(owner["owner"]["identity"], expected_owner);
+    let timed = raw["semantic_graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| node["node_tag"] == "timed_model" && node["semantic_form"] == "model")
+        .collect::<Vec<_>>();
+    assert_eq!(timed.len(), 1);
+    assert_eq!(timed[0]["owner"]["identity"], expected_owner);
     let row = &raw["schedulability_claims"][0];
     for route in ["release_bindings", "mode_switch_bindings"] {
         let binding = &row[route][0];
@@ -152,6 +198,17 @@ fn schedulability_claim_rows_emit_selected_release_and_mode_switch_bindings() {
             "operation_member": "bump",
         }])
     );
+    let mut evidence = read_evidence(&emission);
+    evidence
+        .insert_domain_package_document(package_identity(&document), document)
+        .expect("the original selected model supplies reader evidence");
+    crate::read::read_checked_package_v2(
+        emission.package().bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .expect("the strict reader preserves imported release and mode identities");
 }
 
 /// Semantic type ids that the claim body literals reference.
