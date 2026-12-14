@@ -99,8 +99,8 @@ pub(crate) fn operation_clause_key(
 }
 
 /// Build the provider clause of a kept operation contract (FR-702) and record
-/// its FSL facts in `facts`. A kept clause is not a declaration in the emitted checked
-/// package.
+/// its FSL facts in `facts`. A kept clause emits as an unnamed checked state
+/// clause and creates no unit declaration or requestable name.
 #[implements("FR-105-AC-20", "FR-105-AC-21")]
 pub(crate) fn checked_operation_clause(
     declaration: &OperationClauseDeclaration,
