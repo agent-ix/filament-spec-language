@@ -696,18 +696,124 @@ mod tests {
         assert!(!equal(&decimal(150, 2), &decimal(16, 1)));
     }
 
-    /// FR-106-AC-91: a sequence and a bag with the same members in the same
-    /// order are never equal: the kernel refuses a pair of collection kinds.
+    /// A deliberately inconsistent typed pair exercises the invariant-fault
+    /// route, not admission of a valid language value pair.
     #[test]
     #[trace("FR-106-AC-91")]
-    fn a_sequence_and_a_bag_with_the_same_members_are_unequal() {
+    fn comparison_fault_for_sequence_and_bag_preserves_its_classification() {
         let members = || vec![integer(1), integer(2)];
         let bag = from_admitted(
             CollectionType::new(CollectionKind::Bag, ValueType::Integer, None),
             members(),
         );
         let sequence = sequence(ValueType::Integer, members());
-        assert!(!matches!(elements_equal(&sequence, &bag), Ok(true)));
+        let mut meter = Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
+        assert!(matches!(
+            filament_exact::planned_equality(&sequence, &bag, &mut meter),
+            filament_exact::Outcome::Refused(filament_exact::Refusal::CheckedInvariant {
+                cause: filament_exact::CheckedInvariantCause::CollectionKindMismatch
+            })
+        ));
+        assert_eq!(
+            elements_equal(&sequence, &bag),
+            Err(super::InternalFault::new(
+                "observation-admission",
+                "subset-element-comparison"
+            ))
+        );
+    }
+
+    /// A deliberately inconsistent collection-kind fixture tests propagation
+    /// after a kernel invariant failure; ordinary unequal integers still refuse.
+    #[test]
+    #[trace("FR-106-AC-91", "FR-106-AC-93")]
+    fn comparison_fault_reaches_binding_without_becoming_a_subset_refusal() {
+        let view = binding_view(ValueType::Integer);
+        let sequence = sequence(ValueType::Integer, vec![integer(1)]);
+        let bag = from_admitted(
+            CollectionType::new(CollectionKind::Bag, ValueType::Integer, None),
+            vec![integer(1)],
+        );
+        let member = PopulationMember {
+            object: "a".to_owned(),
+            type_identity: DeclarationKey::fixture("Box"),
+            field_values: vec![
+                crate::model::population::MemberFieldValues {
+                    field: DeclarationKey::fixture("Box/all"),
+                    values: vec![sequence],
+                },
+                crate::model::population::MemberFieldValues {
+                    field: DeclarationKey::fixture("Box/some"),
+                    values: vec![bag],
+                },
+            ],
+        };
+        match binding_attempt(&view, vec![member], 2) {
+            AdmissionOutcome::Fault(fault) => assert_eq!(
+                fault,
+                super::InternalFault::new("observation-admission", "subset-element-comparison")
+            ),
+            other => panic!("expected original comparison fault: {other:?}"),
+        }
+        assert_subset_refusal(
+            binding_attempt(&view, vec![binding_member("a", integer(1), integer(2))], 2),
+            "a",
+        );
+    }
+
+    /// The comparator's original error ends the decision before any write
+    /// charge. A completed inequality instead charges and refuses the write.
+    #[test]
+    #[trace("FSpec-FR-046-AC-3")]
+    fn comparison_fault_reaches_frame_before_a_write_charge() {
+        use crate::model::population::{decide_frame, FrameDecision, FrameObject, FrameStop};
+        let view = binding_view(ValueType::Integer);
+        let effect = filament_checked::model::domain_package::OperationEffect::default();
+        let frame = FrameDecision {
+            index: view.model_index(),
+            ancestor_steps: u64::MAX,
+            effect: &effect,
+            declared_created: &[],
+            declared_deleted: &[],
+            receiver: None,
+            arguments: &[],
+        };
+        let object = |value| FrameObject {
+            object: "a",
+            type_identity: DeclarationKey::fixture("Box"),
+            fields: [(DeclarationKey::fixture("Box/all"), value)]
+                .into_iter()
+                .collect(),
+        };
+        let original = super::InternalFault::new("comparison-fixture", "original-failure");
+        let mut charges = Vec::new();
+        let failure = decide_frame(
+            &frame,
+            &[object(1)],
+            &[object(2)],
+            |_, _, _| Err(original.clone()),
+            &mut |charge| {
+                charges.push(charge);
+                Ok(())
+            },
+        );
+        assert!(matches!(failure, Err(FrameStop::Denied(error)) if error == original));
+        assert!(charges.is_empty());
+        let refusal = decide_frame(
+            &frame,
+            &[object(1)],
+            &[object(2)],
+            |_, left, right| Ok::<_, super::InternalFault>(left == right),
+            &mut |charge| {
+                charges.push(charge);
+                Ok(())
+            },
+        );
+        assert!(
+            matches!(refusal, Err(FrameStop::Refused(refusal)) if matches!(refusal.cause,
+            ModelRefusalCause::FrameFieldWriteOutsideGrant { .. }))
+        );
+        assert_eq!(charges, [crate::model::population::FrameCharge::Write]);
     }
 
     /// FR-106-AC-91: a nested sequence is compared in order.
