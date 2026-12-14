@@ -249,13 +249,13 @@ fn division_requirement(
         .expect("the division's value-validity requirement")
 }
 
-/// The terminal backend and value of the one item of `package` settled
+/// The terminal backend of the one item, and whether its value is an inductive proof `trusted`, of the one item of `package` settled
 /// `Supported(fsl.test-plugin)` over `engines`.
 fn run_plugin_item(
     engines: &Engines,
     package: &CheckedPackage,
     key: &filament_semantic_value::provenance::OccurrenceKey,
-) -> (Option<String>, TerminalValue) {
+) -> (Option<String>, bool) {
     let target = ValueTarget::select(package, "q", key);
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 1_000_000,
@@ -292,7 +292,13 @@ fn run_plugin_item(
         terminal
             .backend()
             .map(|backend| backend.as_str().to_owned()),
-        terminal.value().clone(),
+        matches!(
+            terminal.value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Inductive { depth: 0 },
+                certification: Certification::Trusted,
+            }
+        ),
     )
 }
 
@@ -304,15 +310,10 @@ fn run_plugin_item(
 fn configuration_3_runs_an_item_on_the_plugin_provider() {
     let package = guarded_package();
     let key = division_requirement(&package);
-    let (backend, value) = run_plugin_item(&engines_with_plugin(), &package, &key);
+    let (backend, trusted_inductive_proof) =
+        run_plugin_item(&engines_with_plugin(), &package, &key);
     assert_eq!(backend.as_deref(), Some(PLUGIN));
-    assert!(matches!(
-        value,
-        TerminalValue::Proved {
-            basis: ProofBasis::Inductive { depth: 0 },
-            certification: Certification::Trusted,
-        }
-    ));
+    assert!(trusted_inductive_proof);
 }
 
 /// FR-566-AC-1: the package bytes a provider is sent are byte-equal whichever
