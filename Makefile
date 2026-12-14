@@ -854,6 +854,13 @@ figures:
 figures-check:
 	$(IXD) build docs/images/figures.json --out docs/images --check
 
+# Manual mutation run (QSL-2120), not part of CI_CHECKS. The packages match
+# test_package in .cargo/mutants.toml; --jobserver-tasks caps the jobserver
+# that cargo-mutants hands to Cargo, which otherwise ignores -j 4.
+.PHONY: mutants
+mutants:
+	cargo mutants --config .cargo/mutants.toml -p fsl-eval -p fsl-semantics-check -p fsl-cst -j 1 --jobserver-tasks 4
+
 .PHONY: fuzz-temporal_trace
 fuzz-temporal_trace:
 	cp Cargo.lock fuzz/Cargo.lock
