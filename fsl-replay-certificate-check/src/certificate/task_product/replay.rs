@@ -68,6 +68,38 @@ pub enum TaskProductTraceReplayRefusal {
     },
 }
 
+impl TaskProductTraceReplayRefusal {
+    /// The original failure category, including identity and resource limits.
+    pub fn code(&self) -> fsl_foundation::Code {
+        use crate::certificate::zone_certificate::TaskReplayResourceRefusal as Resource;
+        use fsl_foundation::Code;
+        match self {
+            Self::Resources(Resource::Cancelled(_)) => Code::Cancelled,
+            Self::Resources(Resource::Accounting(_)) => Code::StageLimitExceeded,
+            Self::Resources(Resource::Allocation | Resource::SizeOverflow) => {
+                Code::ResourceExhausted
+            }
+            Self::Resources(Resource::Fault(_) | Resource::CancellationHandle) => {
+                Code::RuntimeInvariant
+            }
+            Self::Resources(Resource::Identity(error)) => {
+                super::super::zone_certificate::source_key_code(error)
+            }
+            Self::Claim
+            | Self::Admission(_)
+            | Self::Timed(_)
+            | Self::Plan(_)
+            | Self::Lowering(_)
+            | Self::TaskKey(_)
+            | Self::StateKey(_)
+            | Self::TraceAlphabet { .. }
+            | Self::MissingDelay { .. }
+            | Self::Product(_)
+            | Self::InvalidRuntimeInput { .. } => Code::InvalidRuntimeInput,
+        }
+    }
+}
+
 /// Replay a typed temporal trace with the caller's existing resource scope.
 /// The independent task executor reconstructs every selected binding and
 /// compares the recorded state keys. The producer's task plan is never read.

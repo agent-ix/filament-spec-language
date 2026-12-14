@@ -166,7 +166,7 @@ pub(in super::super) fn select<'a>(
             != Some(selected_model)
             || declaration.operation().key().package != timed.model().model_node().package()
         {
-            return Err(TaskProductPlanRefusal::UnknownTimedOperation.into());
+            continue;
         }
         funding::spend(funding, operations.len())?;
         for (_, name, spelling) in &operations {

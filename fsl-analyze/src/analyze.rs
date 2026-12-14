@@ -2499,16 +2499,7 @@ impl AnalyzeRefusal {
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::TaskReplay(error) => {
-                use fsl_replay::outcome::TaskProductTraceReplayRefusal as Replay;
-                use fsl_replay::TaskReplayResourceRefusal as Resource;
-                let code = match error.as_ref() {
-                    Replay::Resources(Resource::Cancelled(_)) => fsl_foundation::Code::Cancelled,
-                    Replay::Resources(Resource::Accounting(_)) => fsl_foundation::Code::StageLimitExceeded,
-                    Replay::Resources(Resource::Allocation | Resource::SizeOverflow) => fsl_foundation::Code::ResourceExhausted,
-                    Replay::Resources(Resource::Fault(_) | Resource::CancellationHandle) => fsl_foundation::Code::RuntimeInvariant,
-                    Replay::Resources(Resource::Identity(_)) | Replay::TaskKey(_) | Replay::StateKey(_) => fsl_foundation::Code::InvalidRuntimeInput,
-                    Replay::Claim | Replay::Admission(_) | Replay::Timed(_) | Replay::Plan(_) | Replay::Lowering(_) | Replay::TraceAlphabet { .. } | Replay::MissingDelay { .. } | Replay::Product(_) | Replay::InvalidRuntimeInput { .. } => fsl_foundation::Code::InvalidRuntimeInput,
-                };
+                let code = error.code();
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(None, code.as_str(), None, error.to_string())])
             }

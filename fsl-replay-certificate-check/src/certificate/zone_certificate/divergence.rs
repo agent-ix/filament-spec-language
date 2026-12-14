@@ -3,8 +3,8 @@
 //!
 //! Each node's witness is checked as `admitted` is, from the node's own
 //! zone: its path follows valid edges and ends at a quiescent node, a
-//! terminal one under a tick source, or a cycle that lets time advance and
-//! repeats. A path shows that some valuation of a node diverges; the item
+//! terminal one under a tick source, or a cycle with recurrent progress along
+//! its whole laps. A path shows that some valuation of a node diverges; the item
 //! needs every valuation to. So the checker also computes, by its own
 //! fixpoint over the model states the certificate reaches, the valuations
 //! of each state with a time-divergent continuation, and requires every

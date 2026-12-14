@@ -71,7 +71,7 @@ fn a_foreign_model_alias_cannot_hide_every_task_release() {
 
 #[trace("FR-249-AC-13", "FR-249-AC-18")]
 #[test]
-fn a_foreign_mode_switch_cannot_be_removed_from_the_selected_product() {
+fn an_unrelated_model_mode_switch_is_outside_the_selected_product() {
     let world = selected_world(false, false, true);
     let certificate = certificate_for_selection(&world, false);
     let checked = verdict(
@@ -81,7 +81,7 @@ fn a_foreign_mode_switch_cannot_be_removed_from_the_selected_product() {
         CertificateCheckLimits::default(),
     );
     assert!(
-        matches!(checked, Err(ZoneCertificateRefusal::TaskProductPlan(_))),
+        matches!(checked, Ok(ZoneCertificateVerdict::Rejected(_))),
         "{checked:?}"
     );
 }

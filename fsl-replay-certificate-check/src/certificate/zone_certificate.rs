@@ -52,12 +52,11 @@
 //! Time divergence is checked by sufficient conditions the checker proves
 //! itself, never by the search's evidence. The `admitted` path is
 //! recomputed in exact zones from the initial state. Its cycle target lets
-//! time advance when, under a tick source, it takes a tick, and under a
-//! dense source, a clock is either guarded above its previous reset value or
-//! reset after a positive delay fits under its source state's invariant; and
-//! it repeats forever: the greatest set of the exact valuations at its start
-//! each of which takes the cycle back into
-//! the set is not empty. A strongly connected set of nodes lets no time
+//! diverge when, under a tick source, it repeatedly takes a tick, and under
+//! a dense source, nonempty whole laps recurrently accumulate at least one
+//! scaled time unit. The observer resets at these recurrent boundaries;
+//! model clocks retain their valuations, including unbounded drift. A
+//! strongly connected set of nodes lets no time
 //! diverge when every member is urgent, or some clock that no edge inside
 //! it resets is bounded above by every member state's own time invariants.
 //! A certificate whose divergence needs more than these is rejected, never
@@ -545,7 +544,7 @@ fn bind_source_identities(
     }
 }
 
-fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError) -> Code {
+pub(super) fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError) -> Code {
     use filament_semantic_value::model_transition::TransitionCause;
     use filament_semantic_value::semantic_node::IdentityRefusal;
     use fsl_eval::simulation::model::ModelKeyError;
@@ -4446,7 +4445,7 @@ impl<O> Checker<'_, '_, O> {
         Ok(zone)
     }
 
-    /// Whether `cycle` can be repeated forever from some valuation of
+    /// Whether a ticking `cycle` can be repeated forever from some valuation of
     /// `zone`, the exact zone the path reaches at its start. The greatest
     /// set of valuations at the start, within its invariants, each of which
     /// takes the cycle back into the set, is computed from the whole
@@ -4500,10 +4499,9 @@ impl<O> Checker<'_, '_, O> {
         }
     }
 
-    /// Whether `cycle` is a cycle of valid edges from and back to `at`
-    /// each repetition of which lets time advance: it ticks, under a tick
-    /// source; under a dense source, some clock is guarded above its last
-    /// reset, or reset after a positive delay that fits its source invariant.
+    /// Whether `cycle` contains valid edges from and back to `at`, and a tick
+    /// under a tick source. Dense-time progress is proved independently by
+    /// `recurrent_cycle`, over the actual path-reached zone.
     #[implements("FR-245-AC-2")]
     fn advancing_cycle(&self, at: usize, cycle: &[usize]) -> Step<bool, O> {
         let mut node = at;

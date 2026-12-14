@@ -262,10 +262,12 @@ replay.
 The independent certificate and task-trace readers SHALL resolve every release
 and mode switch of the selected task set against the selected checked model
 identity and declaring operation. Aliases of the same model identity denote the
-same product. A selected task-set binding to a different model SHALL refuse as
+same product. A selected task-set release binding to a different model SHALL refuse as
 `UnknownTimedOperation`, before either finite-product or no-release closure can
 discard it. Declarations of other task sets do not constrain this selection.
-This does not require a release to be reachable, or a task set to have releases.
+Mode switches on other checked model identities remain outside the selected
+product. This does not require a release to be reachable, or a task set to have
+releases.
 
 
 ## Acceptance Criteria
@@ -291,7 +293,7 @@ This does not require a release to be reachable, or a task set to have releases.
 | FR-249-AC-17 | The task automaton of `schedulable OneFp on One under fixed_priority;` keeps each source clock exactly up to the largest constant its value can be compared with, constants reached through a carried clock and through a quantifier family part included. Where `copy` writes `self.ts = pre(self.us)` and `work`'s guard compares `ts`'s element with `5 ms`, the ceilings of the first three clocks are 5 for `us`'s element, 5 for `ts`'s and 0 for the next. Where `work`'s guard is `forall(e in self.ts: e.x >= 5 ms)`, the ceiling of the element's `x` is 5. | Test |
 
 
-| FR-249-AC-18 | Independent task-product certificate and trace selection retain releases and mode switches under aliases of the same checked model identity, and refuse `UnknownTimedOperation` when any binding of the selected task set belongs to another model, including a matching binding followed by a foreign binding. This holds before finite-product and no-release certificate closure. Unrelated task-set declarations, a task set with no releases and an unreachable release remain admitted. | Test |
+| FR-249-AC-18 | Independent task-product certificate and trace selection retain releases and mode switches under aliases of the same checked model identity, and refuse `UnknownTimedOperation` when any release binding of the selected task set belongs to another model, including a matching binding followed by a foreign binding. This holds before finite-product and no-release certificate closure. Unrelated task-set declarations, mode switches on another checked model identity, a task set with no releases and an unreachable release remain admitted. | Test |
 
 ## Dependencies
 
