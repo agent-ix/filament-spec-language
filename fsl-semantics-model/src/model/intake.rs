@@ -859,7 +859,7 @@ pub(super) fn unsupported_member(
 /// declaration of the operation's own domain package. `node`/`artifact`/
 /// `span` are the operation's own (`PendingFrame`'s own fields, read once
 /// at intake).
-#[implements("FR-103-AC-1", "FR-103-AC-2")]
+#[implements("FR-103-AC-2")]
 fn missing_frame_declaration(
     node: String,
     artifact: Option<String>,
@@ -884,7 +884,7 @@ fn missing_frame_declaration(
 /// member (an object type for `modifies`, a field for `creates`/`deletes`,
 /// and so on). See [`missing_frame_declaration`] for `node`/`artifact`/
 /// `span`.
-#[implements("FR-103-AC-1", "FR-103-AC-2")]
+#[implements("FR-103-AC-2")]
 fn malformed_frame_entry(
     node: String,
     artifact: Option<String>,
