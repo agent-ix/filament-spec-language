@@ -151,9 +151,10 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
     );
 }
 
-#[trace("FR-237-AC-16")]
+#[trace("FR-237-AC-16", "FR-621-AC-11")]
 #[test]
 fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage() {
+    use super::super as analysis;
     use filament_exact::{Charge, ChargePoint, Integer, LimitKind};
     let world = world();
     let (claim, candidate) = candidate(&world);
@@ -162,7 +163,12 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
     let cancel = Cancel::new();
     let invoke = |meter: &mut Meter| {
-        readmission_result(readmit_task_counterexample(
+        let outcome = crate::zone_check::check_task_product(
+            &product,
+            crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
+        )
+        .unwrap();
+        readmitted_report(
             &product,
             &subject,
             &claim,
@@ -172,16 +178,131 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
                 identity: system.identity_limits(),
                 cancel: &cancel,
             },
-        ))
+            outcome,
+        )
+    };
+    let pre_entry = || {
+        let outcome = crate::zone_check::check_task_product(
+            &product,
+            crate::zone_check::TaskProductSearchLimits { max_work: 0 },
+        )
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            crate::zone_check::TaskProductSearchOutcome::Stopped { .. }
+        ));
+        let mut limits = world.request().meter;
+        limits.work_units = 0;
+        let mut meter = Meter::new(limits).with_cancel(cancel.clone());
+        let report = readmitted_report(
+            &product,
+            &subject,
+            &claim,
+            None,
+            &mut fsl_replay::TaskReplayResources {
+                accounting: &mut meter,
+                identity: system.identity_limits(),
+                cancel: &cancel,
+            },
+            outcome,
+        )
+        .unwrap_or_else(|_| panic!("an earlier search stop never enters readmission"));
+        assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
+        assert!(!report.readmission_entered && report.readmission_stop.is_none());
+        report
+    };
+    let emit = |report: TaskProductReport, sibling: Option<TaskProductReport>| {
+        let stop_address = report.readmission_stop.as_deref().map(std::ptr::from_ref);
+        let mut records = Vec::new();
+        if let Some(sibling) = sibling {
+            records.push(analysis::settle_frames::task_product(
+                RequestIndex::new(83),
+                analysis::BackendId::new(crate::zone_check::manifest::BACKEND_ID),
+                Box::new(sibling),
+                None,
+            ));
+        }
+        records.push(analysis::settle_frames::task_product(
+            RequestIndex::new(7),
+            analysis::BackendId::new(crate::zone_check::manifest::BACKEND_ID),
+            Box::new(report),
+            None,
+        ));
+        let diagnostic_items = records
+            .iter()
+            .map(analysis::AnalyzeRecord::diagnostic_context)
+            .collect();
+        let mut details: Vec<_> = records.iter_mut().map(analysis::ItemDetail::of).collect();
+        details.reverse();
+        assert_eq!(
+            details
+                .iter()
+                .find(|detail| detail.request_index == RequestIndex::new(7))
+                .unwrap()
+                .readmission_stop
+                .as_deref()
+                .map(std::ptr::from_ref),
+            stop_address
+        );
+        let (records, counterexamples, recording_settlements) =
+            analysis::split_records_over_retaining(records, Some(&world.package));
+        let mut outcome = analysis::AnalyzeOutcome {
+            records,
+            counterexamples,
+            recording_settlements,
+            diagnostic_items,
+            details,
+            aggregate: Ok(analysis::Aggregate::Attainable),
+            shared_recording_outputs: Default::default(),
+            diagnostics: Vec::new(),
+            item_diagnostics: Default::default(),
+            protocol_conformance: Default::default(),
+            closed_form: Default::default(),
+            graphs: Default::default(),
+            output_admission: std::cell::RefCell::new(OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: 1_000_000,
+                    output_bytes: 1_000_000,
+                },
+            )),
+        };
+        let document = outcome
+            .document()
+            .expect("the usual public outcome writer retains the actual report");
+        serde_json::from_slice::<serde_json::Value>(
+            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+        )
+        .unwrap()
     };
     let mut limits = world.request().meter;
     limits.work_units = 1_000_000;
-    let mut honest = Meter::new(limits).with_cancel(cancel.clone());
-    let (reproduced, stop) =
-        invoke(&mut honest).unwrap_or_else(|_| panic!("the honest default replay is admitted"));
-    assert!(reproduced.is_some() && stop.is_none());
-    let needed = honest.consumed(LimitKind::WorkUnits);
+    let mut measured = Meter::new(limits).with_cancel(cancel.clone());
+    let report =
+        invoke(&mut measured).unwrap_or_else(|_| panic!("the honest original replay is admitted"));
+    assert!(
+        report.readmission_entered
+            && report.readmission_stop.is_none()
+            && report.counterexample.is_some()
+    );
+    let needed = measured.consumed(LimitKind::WorkUnits);
     assert!(needed > 1 && needed < limits.work_units);
+    eprintln!("readmission honest measured work N={needed}");
+
+    limits.work_units = needed;
+    let mut exact = Meter::new(limits).with_cancel(cancel.clone());
+    let report = invoke(&mut exact)
+        .unwrap_or_else(|_| panic!("a separate invocation at measured N completes"));
+    assert_eq!(exact.consumed(LimitKind::WorkUnits), needed);
+    let positive = emit(report, Some(pre_entry()));
+    assert_eq!(positive["last_stage"], "S8");
+    let items = positive["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let item = items
+        .iter()
+        .find(|item| item["request_index"] == 7)
+        .unwrap();
+    assert_eq!(item["result"], "refuted");
+    assert!(item.get("counterexample").is_some());
 
     for (allowance, precharged) in [(needed - 1, 0_u64), (0, 0), (3, 3)] {
         limits.work_units = allowance;
@@ -191,101 +312,49 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
                 .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(precharged)))
                 .unwrap();
         }
-        let (reproduced, stop) =
+        let report =
             invoke(&mut meter).unwrap_or_else(|_| panic!("the accounting stop retains its item"));
-        assert!(reproduced.is_none());
-        let stop = stop.expect("the native denial is moved into this item");
+        assert!(report.readmission_entered);
+        assert!(report.counterexample.is_none() && report.temporal_counterexample.is_none());
+        let stop = report
+            .readmission_stop
+            .as_ref()
+            .expect("production report keeps the native denial");
         assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
         assert_eq!(stop.limit, allowance);
         assert_eq!(stop.consumed, meter.consumed(LimitKind::WorkUnits));
-        let original_address = std::ptr::from_ref(stop.as_ref());
         let original_point = stop.charge_point;
         let original_next = stop.next_charge.to_string();
-        let outcome = crate::zone_check::check_task_product(
-            &product,
-            crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
-        )
-        .unwrap();
-        assert!(matches!(
-            outcome,
-            crate::zone_check::TaskProductSearchOutcome::Refuted(_)
-        ));
-        let index = RequestIndex::new(7);
-        let mut record = super::super::settle_frames::task_product(
-            index,
-            super::super::BackendId::new(crate::zone_check::manifest::BACKEND_ID),
-            Box::new(TaskProductReport {
-                readmission_entered: true,
-                readmission_stop: Some(stop),
-                outcome,
-                counterexample: None,
-                temporal_counterexample: None,
-                task_search: None,
-                backend_counterexample: None,
-                backend_task_search: None,
-                backend_certificate: None,
-                proof: None,
-            }),
-            None,
-        );
-        assert_eq!(
-            std::ptr::from_ref(
-                record
-                    .task_product
-                    .as_ref()
-                    .unwrap()
-                    .readmission_stop
-                    .as_ref()
-                    .unwrap()
-                    .as_ref()
-            ),
-            original_address
-        );
-        let detail = super::super::ItemDetail::of(&mut record);
-        let super::super::AnalysisSettlement::Terminal(terminal) = record.settlement else {
-            panic!("the stopped item retains its terminal")
-        };
-        assert!(
-            matches!(terminal.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::LimitReached { limit: fsl_replay::ModelCheckLimit::EvaluationMeter { counter: LimitKind::WorkUnits }, value, .. }) if *value == allowance)
-        );
-        let other = fsl_replay::TerminalRecord::incomplete(
-            RequestIndex::new(8),
-            super::super::BackendId::new(crate::zone_check::manifest::BACKEND_ID),
-            fsl_replay::IncompleteCause::UnresolvedDynamics,
-        );
-        let mut output = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
-        });
-        let document = super::super::analyze_document_routed_with_conformance(
-            &mut [*terminal, other],
-            &[],
-            &[(index, super::super::ItemRoute::InProcess)]
-                .into_iter()
-                .collect(),
-            Default::default(),
-            &Default::default(),
-            &Default::default(),
-            [&detail].into_iter(),
-            &mut output,
-        )
-        .unwrap();
-        let wire: serde_json::Value = serde_json::from_slice(
-            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
-        )
-        .unwrap();
+        let wire = emit(report, Some(pre_entry()));
         assert_eq!(wire["last_stage"], "S8");
-        assert_eq!(wire["items"].as_array().unwrap().len(), 2);
-        let item = &wire["items"][0];
+        let items = wire["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let item = items
+            .iter()
+            .find(|item| item["request_index"] == 7)
+            .unwrap();
+        assert_eq!(item["result"], "incomplete");
+        assert_eq!(item["cause"]["kind"], "limit-reached");
+        assert_eq!(item["cause"]["setting"], "accounting.work_units");
+        assert_eq!(item["cause"]["value"], allowance);
         assert!(item.get("counterexample").is_none() && item.get("replay").is_none());
         let details = &item["diagnostics"][0]["details"];
-        assert_eq!(details["setting"], "accounting.work_units");
-        assert_eq!(details["value"], allowance);
         assert_eq!(details["consumed"], meter.consumed(LimitKind::WorkUnits));
         assert_eq!(details["next_charge"], original_next);
         assert_eq!(details["charge_point"], original_point.as_str());
-        assert_eq!(details["stage"], "S8");
+        let sibling = items
+            .iter()
+            .find(|item| item["request_index"] == 83)
+            .unwrap();
+        assert_eq!(sibling["result"], "incomplete");
+        assert!(sibling.get("counterexample").is_none() && sibling.get("replay").is_none());
     }
+    let before = emit(pre_entry(), None);
+    assert_eq!(before["last_stage"], "S6c");
+    let item = &before["items"][0];
+    assert_eq!(item["request_index"], 7);
+    assert_eq!(item["result"], "incomplete");
+    assert!(item.get("counterexample").is_none() && item.get("replay").is_none());
 }
 
 #[trace("FR-237-AC-16")]

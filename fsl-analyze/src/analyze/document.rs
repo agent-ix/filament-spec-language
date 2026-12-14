@@ -6066,7 +6066,9 @@ fn negotiate_items(
                 );
                 continue;
             }
-            ResolvedItem::Claim(claim) => (*claim, None, None, Vec::new(), Default::default(), None),
+            ResolvedItem::Claim(claim) => {
+                (*claim, None, None, Vec::new(), Default::default(), None)
+            }
             ResolvedItem::Composition(derived) => {
                 let CompositionClaim {
                     claim,
@@ -6484,7 +6486,7 @@ fn write_run(
         BTreeMap::new(),
         &outcome.shared_recording_outputs,
         &outcome.item_diagnostics,
-        details.values(),
+        |index| details.get(&index),
         &mut output_admission,
     )
     .map_err(outcome_item_document_error)?

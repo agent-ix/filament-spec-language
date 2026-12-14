@@ -2824,6 +2824,10 @@ impl AnalyzeOutcome {
     pub fn document(&mut self) -> Result<OutcomeDocument, OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
         let conformance = std::mem::take(&mut self.protocol_conformance);
+        let mut details = std::collections::BTreeMap::new();
+        for detail in &self.details {
+            details.entry(detail.request_index).or_insert(detail);
+        }
         analyze_document_routed_with_conformance(
             &mut self.records,
             &self.counterexamples,
@@ -2831,7 +2835,7 @@ impl AnalyzeOutcome {
             conformance,
             &self.shared_recording_outputs,
             &self.item_diagnostics,
-            self.details.iter(),
+            |index| details.get(&index).copied(),
             &mut output_admission,
         )
         .map(|document| {
@@ -2896,7 +2900,7 @@ pub fn analyze_document_routed(
         std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
-        [].iter(),
+        |_| None,
         output_admission,
     )
 }
@@ -2916,12 +2920,13 @@ fn analyze_document_routed_with_conformance<'a>(
         fsl_replay::outcome::SharedRecordingOutput,
     >,
     item_diagnostics: &std::collections::BTreeMap<RequestIndex, Vec<OutcomeDiagnostic>>,
-    details: impl Clone + Iterator<Item = &'a ItemDetail>,
+    mut detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     // A loop, not an iterator chain: each adapter adds a frame holding a whole
     // item, which the 512 KiB stack cannot hold.
     let mut items = Vec::with_capacity(records.len());
+    let mut stage = OutcomeStage::S4;
     for record in records.iter_mut() {
         let item = analyze_item(record, counterexamples, output_admission)?;
         let index = record.request_index();
@@ -2934,17 +2939,23 @@ fn analyze_document_routed_with_conformance<'a>(
             (None, None) => item,
         };
         let mut diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
-        if let Some(stop) = details
-            .clone()
-            .find(|detail| detail.request_index == index)
-            .and_then(|detail| detail.readmission_stop.as_deref())
-        {
+        let detail = detail_at(index);
+        if let Some(stop) = detail.and_then(|detail| detail.readmission_stop.as_deref()) {
             diagnostics.push(task_product_item::readmission_diagnostic(
                 stop,
                 output_admission,
             )?);
         }
         items.push(item.with_outcome_diagnostics(diagnostics));
+        let entered = item_stage(
+            record,
+            counterexamples,
+            routes.get(&index).copied(),
+            detail.is_some_and(|detail| detail.readmission_entered),
+        );
+        if stage_rank(entered) >= stage_rank(stage) {
+            stage = entered;
+        }
     }
     // FR-286: a cancelled request names no stage.
     let cancelled = records.iter().any(|record| {
@@ -2953,20 +2964,6 @@ fn analyze_document_routed_with_conformance<'a>(
             Some(IncompleteCause::Cancelled { .. })
         )
     });
-    let stage = records
-        .iter()
-        .map(|record| {
-            item_stage(
-                record,
-                counterexamples,
-                routes.get(&record.request_index()).copied(),
-                details.clone().any(|detail| {
-                    detail.request_index == record.request_index() && detail.readmission_entered
-                }),
-            )
-        })
-        .max_by_key(|stage| stage_rank(*stage))
-        .unwrap_or(OutcomeStage::S4);
     Ok(OutcomeDocument::settled(
         Operation::Analyze,
         (!cancelled).then_some(stage),

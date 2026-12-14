@@ -25,6 +25,65 @@ mod tests {
         )
     }
 
+    #[trace("FR-621-AC-11")]
+    #[test]
+    fn ordinary_sparse_reordered_records_resolve_each_detail_once() {
+        let indices = [5001, 7, 83].map(RequestIndex::new);
+        let mut records: Vec<_> = indices
+            .into_iter()
+            .map(|index| {
+                AnalyzeRecord::of(
+                    index,
+                    terminal(TerminalRecord::proved(index, BackendId::new("ordinary"), 1)),
+                )
+            })
+            .collect();
+        let mut details: Vec<_> = records.iter_mut().map(ItemDetail::of).collect();
+        details.rotate_left(1);
+        let details: std::collections::BTreeMap<_, _> = details
+            .iter()
+            .map(|detail| (detail.request_index, detail))
+            .collect();
+        let (mut records, counterexamples) = split_records_over(records, None);
+        let mut looked_up = Vec::new();
+        let mut owner = output_admission(AnalyzeLimits::default());
+        let document = analyze_document_routed_with_conformance(
+            &mut records,
+            &counterexamples,
+            &Default::default(),
+            Default::default(),
+            &Default::default(),
+            &Default::default(),
+            |index| {
+                looked_up.push(index);
+                details.get(&index).copied()
+            },
+            &mut owner,
+        )
+        .unwrap();
+        assert_eq!(
+            looked_up, indices,
+            "one indexed association supplies both diagnostic and stage facts"
+        );
+        let wire: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(wire["last_stage"], "S6c");
+        assert_eq!(
+            wire["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["request_index"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![5001, 7, 83]
+        );
+        for item in wire["items"].as_array().unwrap() {
+            assert!(item.get("replay").is_none() && item.get("counterexample").is_none());
+        }
+    }
+
     /// FR-620 preflight selects the node-less model-subject route even when
     /// its checked model-root occurrence is unavailable; replay reports that
     /// missing root at the model-subject boundary.
@@ -715,7 +774,7 @@ mod tests {
             std::collections::BTreeMap::new(),
             &shared,
             &std::collections::BTreeMap::new(),
-            [].iter(),
+            |_| None,
             &mut output_admission,
         )
         .unwrap();
@@ -795,7 +854,7 @@ mod tests {
             [(index, output)].into_iter().collect(),
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
-            [].iter(),
+            |_| None,
             &mut output_admission,
         )
         .expect("the settled item serializes");
@@ -838,7 +897,7 @@ mod tests {
             std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
-            [].iter(),
+            |_| None,
             &mut output_admission,
         )
         .expect("the declined item serializes");

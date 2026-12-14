@@ -434,19 +434,18 @@ pub(super) fn item<'a>(
                     identity: product.source().system().identity_limits(),
                     cancel,
                 };
-                let readmission_entered = candidate.is_some();
-                let (reproduced, readmission_stop) =
-                    match readmission_result(readmit_task_counterexample(
-                        &product,
-                        &replay_subject,
-                        &claim,
-                        candidate,
-                        &mut replay_resources,
-                    )) {
-                        Ok(result) => result,
-                        Err(refusal) => return EngineReport::Refused(refusal),
-                    };
-                let task_search = match &outcome {
+                let mut report = match readmitted_report(
+                    &product,
+                    &replay_subject,
+                    &claim,
+                    candidate,
+                    &mut replay_resources,
+                    outcome,
+                ) {
+                    Ok(result) => result,
+                    Err(refusal) => return EngineReport::Refused(refusal),
+                };
+                let task_search = match &report.outcome {
                     crate::zone_check::TaskProductSearchOutcome::Stopped {
                         cause: crate::zone_check::TaskProductSearchStop::WorkLimit(work),
                         frontier,
@@ -464,10 +463,7 @@ pub(super) fn item<'a>(
                     } if !frontier.is_empty() => task_search_evidence(&product, frontier, None),
                     _ => None,
                 };
-                let counterexample = reproduced
-                    .as_ref()
-                    .map(|(_, counterexample)| counterexample.clone());
-                let temporal_counterexample = reproduced.map(|(temporal, _)| Box::new(temporal));
+                let counterexample = &report.counterexample;
                 let mut backend_counterexample = None;
                 let mut backend_task_search = None;
                 let mut backend_certificate = None;
@@ -523,21 +519,12 @@ pub(super) fn item<'a>(
                         return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause)))
                     }
                 }
-                EngineReport::TaskProduct(
-                    Box::new(TaskProductReport {
-                        readmission_entered,
-                        readmission_stop,
-                        outcome,
-                        counterexample,
-                        task_search,
-                        backend_counterexample,
-                        backend_task_search,
-                        backend_certificate,
-                        temporal_counterexample,
-                        proof: Some(proof),
-                    }),
-                    None,
-                )
+                report.task_search = task_search;
+                report.backend_counterexample = backend_counterexample;
+                report.backend_task_search = backend_task_search;
+                report.backend_certificate = backend_certificate;
+                report.proof = Some(proof);
+                EngineReport::TaskProduct(Box::new(report), None)
             })();
             let report = match report {
                 EngineReport::TaskProduct(mut report, _) => {
@@ -713,6 +700,38 @@ fn readmission_result<T>(
         },
         Err(other) => Err(other),
     }
+}
+
+/// Construct the same report for an entered replay and a pre-entry search stop.
+fn readmitted_report(
+    product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
+    subject: &fsl_replay::CheckedSubject<'_>,
+    claim: &OccurrenceKey,
+    candidate: Option<(
+        fsl_replay::TemporalCounterexample<TaskProductTransition>,
+        serde_json::Value,
+    )>,
+    resources: &mut fsl_replay::TaskReplayResources<'_>,
+    outcome: crate::zone_check::TaskProductSearchOutcome,
+) -> Result<TaskProductReport, Refusal> {
+    let readmission_entered = candidate.is_some();
+    let (reproduced, readmission_stop) = readmission_result(readmit_task_counterexample(
+        product, subject, claim, candidate, resources,
+    ))?;
+    let counterexample = reproduced.as_ref().map(|(_, wire)| wire.clone());
+    let temporal_counterexample = reproduced.map(|(temporal, _)| Box::new(temporal));
+    Ok(TaskProductReport {
+        readmission_entered,
+        readmission_stop,
+        outcome,
+        counterexample,
+        temporal_counterexample,
+        task_search: None,
+        backend_counterexample: None,
+        backend_task_search: None,
+        backend_certificate: None,
+        proof: None,
+    })
 }
 
 /// The FSpec FR-331 `task_search` frontier evidence of a stopped search,
