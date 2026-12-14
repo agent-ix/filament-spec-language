@@ -182,9 +182,8 @@ pub(crate) fn finite_replay_item<'a>(
         Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_owner| {
-            let mut materializer = FiniteReplayMaterializer {
+            let materializer = FiniteReplayMaterializer {
                 package,
-                input: &input,
                 binding: &binding,
                 limits: &limits,
                 provision,
@@ -251,11 +250,9 @@ pub(crate) fn package_finite_replay_item<'a>(
         Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_owner| {
-            let input = run.package.input();
             let no_letters = crate::analyze::NoLetters;
-            let mut materializer = PackageFiniteReplayMaterializer {
+            let materializer = PackageFiniteReplayMaterializer {
                 bytes: run.bytes,
-                input: &input,
                 binding: &run.binding,
                 limits: &adapter_limits,
                 supply: run.supply,
@@ -298,7 +295,6 @@ pub(crate) fn package_finite_replay_item<'a>(
 /// protocol engine supplies only its typed target and counterexample.
 pub(crate) struct FiniteReplayMaterializer<'a> {
     pub(crate) package: &'a fsl_package::CheckedPackage,
-    pub(crate) input: &'a fsl_eval::simulation::model::ModelCheckInput<'a>,
     pub(crate) binding: &'a SubjectBinding<'a>,
     pub(crate) limits: &'a AnalyzeLimits,
     pub(crate) provision: &'a SourceProvision,
@@ -331,7 +327,6 @@ pub(super) fn finite_replay_evaluation(
 /// the adapter; the protocol engine provides only its typed replay result.
 pub(crate) struct PackageFiniteReplayMaterializer<'a> {
     pub(crate) bytes: &'a [u8],
-    pub(crate) input: &'a fsl_eval::simulation::model::ModelCheckInput<'a>,
     pub(crate) binding: &'a SubjectBinding<'a>,
     pub(crate) limits: &'a AnalyzeLimits,
     pub(crate) supply: fsl_replay::HandoffSupply<'a>,

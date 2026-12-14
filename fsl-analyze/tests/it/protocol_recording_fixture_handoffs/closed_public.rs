@@ -134,10 +134,11 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
                     filament_contract_model::NativeJoinLocus{source:filament_contract_model::NativeJoinLocusSource::PreparationOutput(0), form:"closed-public-witness"})
                     .expect("original node reader");
                 assert_eq!(&target, finish);
-                let bytes = base64::engine::general_purpose::STANDARD.decode(body["recording"].as_str().unwrap()).unwrap();replay_counterexample(ConformanceReplaySelection::Recording {
-                    subject: subject, limits: fsl_replay::ReplayLimits::default(), cancel: cancel,
+                let bytes = base64::engine::general_purpose::STANDARD.decode(body["recording"].as_str().unwrap()).unwrap();
+                assert_eq!(replay_counterexample(ConformanceReplaySelection::Recording {
+                    subject, limits: fsl_replay::ReplayLimits::default(), cancel,
                     selected_execution_instance: Some(&execution), selected_workflow_bindings: None,
-                }, &ConformanceCounterexample::Recording{recording:bytes,trace_position:None,deciding_node:target})cel, Some(&execution), None).unwrap(), ConformanceReplay::Reproduced);
+                }, &ConformanceCounterexample::Recording{recording:bytes,trace_position:None,deciding_node:target}).unwrap(), ConformanceReplay::Reproduced);
                 let limits = AnalyzeReadLimits{bytes:16_777_216,items:1,replay_cases:0};
                 reader.read_recording_result(&result.value.to_bytes().unwrap(), limits).expect("the SAME original contextual reader admits its published witness");
             }).expect("real Source/package original operation");
