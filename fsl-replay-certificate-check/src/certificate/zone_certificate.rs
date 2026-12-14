@@ -544,6 +544,7 @@ fn bind_source_identities(
     }
 }
 
+#[implements("FR-237-AC-16")]
 pub(super) fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError) -> Code {
     use filament_semantic_value::model_transition::TransitionCause;
     use filament_semantic_value::semantic_node::IdentityRefusal;

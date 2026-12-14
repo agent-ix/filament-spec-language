@@ -70,6 +70,7 @@ pub enum TaskProductTraceReplayRefusal {
 
 impl TaskProductTraceReplayRefusal {
     /// The original failure category, including identity and resource limits.
+    #[implements("FR-237-AC-16")]
     pub fn code(&self) -> fsl_foundation::Code {
         use crate::certificate::zone_certificate::TaskReplayResourceRefusal as Resource;
         use fsl_foundation::Code;
