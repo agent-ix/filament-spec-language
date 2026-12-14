@@ -1025,22 +1025,17 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
             TimedLivenessOutcome::Violated { .. }
         ))
     ));
-    let no_replay = |_: &TemporalCounterexample,
-                     _output_owner: &mut fsl_foundation::budget::OutputAdmission|
-     -> Result<RefinementTraceSettlement, ReplayRefusal> {
-        panic!("no lasso is replayed")
-    };
-
     let TimedSafetyOutcome::Holds { certificate, .. } = &mut outcome.safety else {
         panic!("the original safety proof holds");
     };
     certificate.initials.clear();
+    let cancel = Cancel::new();
+    let replay =
+        crate::timed_refinement::replay_request(&world, world.abstract_initials.clone(), &cancel);
     let record = settle_timed_refinement(
         &outcome,
+        crate::timed_refinement::settlement_request(&world, &replay),
         &mut output_admission,
-        &Cancel::new(),
-        || Ok((certificate_request(&world), obligation(&world), Default::default())),
-        no_replay,
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =

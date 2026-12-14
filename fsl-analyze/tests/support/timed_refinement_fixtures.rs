@@ -90,6 +90,9 @@ pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_
     let concrete = world.concrete_request();
     let (provision, abstract_package) = refinement_provisions(world);
     ZoneCertificateRequest {
+        identity: fsl_eval::simulation::model::ModelSystem::new(concrete.clone())
+            .expect("the original concrete timed model admits")
+            .identity_limits(),
         subject: fsl_replay::checked_subject(&concrete, Vec::new())
             .expect("the zone subject names its package"),
         package_provision: Ok(Some(provision)),

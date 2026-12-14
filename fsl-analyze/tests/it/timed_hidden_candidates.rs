@@ -935,12 +935,13 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
         ),
         "the producer must preserve this as completeness loss: {outcome:?}"
     );
+    let cancel = Cancel::new();
+    let replay =
+        crate::timed_refinement::replay_request(&world, world.abstract_initials.clone(), &cancel);
     let record = settle_timed_refinement(
         &outcome,
+        crate::timed_refinement::settlement_request(&world, &replay),
         &mut output_admission,
-        &Cancel::new(),
-        || panic!("an undecided producer outcome has no proof certificate"),
-        |_, _output_owner| panic!("an undecided producer outcome has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1120,7 +1121,9 @@ fn polling(invariants: &str, ensures: &str) -> Refining {
 }
 
 /// Both halves of `world` under the tests' limits.
-fn both_halves(world: &Refining) -> fsl_analyze::zone_check::TimedRefinementOutcome<serde_json::Value> {
+fn both_halves(
+    world: &Refining,
+) -> fsl_analyze::zone_check::TimedRefinementOutcome<serde_json::Value> {
     let mut request = safety_request(world);
     request.limits = LIMITS;
     check_timed_refinement(request, &Cancel::new()).expect("EN-6 takes the refinement")
@@ -1195,12 +1198,15 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
     );
     // ADR-020 CT-4: no core checker covers the liveness half.
     let outcome = both_halves(&world);
+    let cancel = Cancel::new();
+    let mut replay =
+        crate::timed_refinement::replay_request(&world, world.abstract_initials.clone(), &cancel);
+    replay.limits.limits.max_states = LIMITS.max_symbolic_states;
+    replay.limits.limits.max_transitions = LIMITS.max_symbolic_transitions;
     let record = settle_timed_refinement(
         &outcome,
+        crate::timed_refinement::settlement_request(&world, &replay),
         &mut output_admission,
-        &Cancel::new(),
-        || Ok((certificate_request(&world), obligation(&world), CertificateCheckLimits::default())),
-        |_, _output_owner| panic!("a holding half replays no lasso"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

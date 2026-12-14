@@ -99,6 +99,32 @@ pub(crate) fn replay_request<'w, 'r>(
     }
 }
 
+/// Original package acquisition data beside this fixture's native selection.
+pub(crate) fn settlement_proof_data(
+    world: &Refining,
+) -> fsl_replay::settle::zone_check::TimedRefinementProofData {
+    let (_, abstract_package) = refinement_provisions(world);
+    fsl_replay::settle::zone_check::TimedRefinementProofData {
+        max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        emission_selections: fsl_replay::spine::request_model_selections(&world.package),
+        abstract_package: Ok(abstract_package),
+    }
+}
+
+/// One concrete refinement selection for both proof and trace settlement.
+pub(crate) fn settlement_request<'a, 'p, 'r>(
+    world: &Refining,
+    replay: &'a fsl_replay::RefinementReplayRequest<'p, 'r>,
+) -> fsl_replay::settle::zone_check::TimedRefinementSettlementRequest<'a, 'p, 'r> {
+    fsl_replay::settle::zone_check::TimedRefinementSettlementRequest {
+        replay,
+        proof: settlement_proof_data(world),
+        obligation: obligation(world),
+        limits: fsl_replay::CertificateCheckLimits::default(),
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+    }
+}
+
 pub(crate) const CONTRACTS: &str = "post ASend using v on A::Call::send { self.inflight }\n\
      pre MSend using v on M::Call::send { self.x >= 1 ms }\n\
      post MSent using v on M::Call::send { self.inflight }\n";
@@ -1228,16 +1254,11 @@ fn analyzed_with_reference_budget(
     let mut replay = replay_request(world, vec![world.abstract_initial.clone()], &replay_cancel);
     replay.subject.concrete = fsl_replay::checked_subject(&request.concrete, Vec::new())
         .expect("the original timed subject and its reference ledger");
-    let mut certificate = certificate_request(world);
-    certificate.subject = fsl_replay::checked_subject(&request.concrete, Vec::new())
-        .expect("the certificate retains the same reference ledger");
     let item = TimedRefinementItem {
         request,
-        certificate,
+        certificate: settlement_proof_data(world),
         certificate_limits: fsl_replay::CertificateCheckLimits::default(),
-        replay: Box::new(move |payload, _cancel, _owner| {
-            replay_timed_refinement_trace(&replay, payload)
-        }),
+        replay,
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
