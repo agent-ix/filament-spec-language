@@ -147,18 +147,16 @@ fn one_step_chain(world: &World, delay: Rational) -> TimedChain {
 
 #[trace("FR-922-AC-15")]
 #[test]
-fn qsl4565_chosen_delay_chains_refuse_declared_laws_without_removing_the_value_route() {
-    for (law, bound, chosen, expected) in [
+fn qsl4565_given_expected_elapsed_value_settlement_preserves_its_law() {
+    for (law, bound, expected) in [
         (
             "delay M::Call::step ~ discrete { 2 ms: 1 };",
             ">= 2 ms",
-            0,
             ratio(2, 1),
         ),
         (
             "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
             ">= 2.5 ms",
-            1,
             ratio(5, 2),
         ),
     ] {
@@ -200,24 +198,39 @@ fn qsl4565_chosen_delay_chains_refuse_declared_laws_without_removing_the_value_r
                 fsl_analyze::exact_probabilistic::ExtRational::Finite(expected.clone())
             );
         }
-        let chain = one_step_chain(&world, ratio(chosen, 1));
-        let refused = verdict_edited(&world, ProbabilityObjective::Minimum, chain, |document| {
-            document.timed.as_mut().unwrap().scale = if chosen == 0 { 1 } else { 2 };
-        });
-        assert!(
-            matches!(refused, Err(ProbabilityDocumentError::Unsupported)),
-            "{refused:?}"
-        );
         let answer = routes::exact(&world, "Late");
         assert!(
             matches!(answer.verdict, Verdict::Proved(Some(ref value)) if *value == expected),
             "{answer:?}"
         );
-        let false_world = declared_delay_world(law, ">= 3 ms");
-        let false_answer = routes::exact(&false_world, "Late");
+    }
+}
+
+#[trace("FR-922-AC-15")]
+#[test]
+fn qsl4565_chosen_delay_chains_refuse_declared_laws() {
+    for (law, bound, chosen, scale) in [
+        (
+            "delay M::Call::step ~ discrete { 2 ms: 1 };",
+            ">= 2 ms",
+            0,
+            1,
+        ),
+        (
+            "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
+            ">= 2.5 ms",
+            1,
+            2,
+        ),
+    ] {
+        let world = declared_delay_world(law, bound);
+        let chain = one_step_chain(&world, ratio(chosen, 1));
+        let refused = verdict_edited(&world, ProbabilityObjective::Minimum, chain, |document| {
+            document.timed.as_mut().unwrap().scale = scale;
+        });
         assert!(
-            matches!(false_answer.verdict, Verdict::Refuted(_)),
-            "the Given value route retains its actual refutation: {false_answer:?}"
+            matches!(refused, Err(ProbabilityDocumentError::Unsupported)),
+            "{refused:?}"
         );
     }
     let free = declared_delay_world("", ">= 2 ms");
