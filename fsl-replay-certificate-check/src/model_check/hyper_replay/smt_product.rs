@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned normalization of the selected hyper subject's identity rows.
 
-use std::collections::{BTreeMap, BTreeSet};
 use ix_trace_rs::implements;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::budget::OutputAdmission;
@@ -135,26 +135,93 @@ pub(super) fn checked_scope(
         .try_reserve_exact(subject.proof_bounds.len())
         .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })?;
     bounds.extend(subject.proof_bounds.iter());
-    let mut failure = None;
-    bounds.sort_unstable_by(|a, b| {
-        if failure.is_some() {
-            return std::cmp::Ordering::Equal;
-        }
-        match owner.admit_work(1) {
-            Ok(()) => a.cmp(b),
-            Err(denial) => {
-                failure = Some(denial);
-                std::cmp::Ordering::Equal
-            }
-        }
-    });
-    if let Some(failure) = failure {
-        return Err(ReplayRefusal::OutputAdmission(failure));
-    }
+    order_bounds(&mut bounds, owner)?;
     owner
         .admit_work(u64::try_from(bounds.len()).unwrap_or(u64::MAX))
         .map_err(ReplayRefusal::OutputAdmission)?;
     bounds.dedup();
     project_settlement_scope(&initial, &universes, &packages, &bounds, owner)
         .map_err(ReplayRefusal::ValueMaterialization)
+}
+
+/// Stop before an unpaid comparison; the canonical order never depends on
+/// whether a comparison happened before or after an admission denial.
+fn order_bounds(
+    bounds: &mut [&fsl_foundation::bound::ProofBound],
+    owner: &mut OutputAdmission,
+) -> Result<(), ReplayRefusal> {
+    for index in 1..bounds.len() {
+        let mut at = index;
+        while at > 0 {
+            owner
+                .admit_work(1)
+                .map_err(ReplayRefusal::OutputAdmission)?;
+            if bounds[at - 1] <= bounds[at] {
+                break;
+            }
+            bounds.swap(at - 1, at);
+            at -= 1;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
+    use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
+    fn canonical_bound_ordering_stops_at_the_original_owner_denial() {
+        let domain = fsl_foundation::bound::DomainKey::Node {
+            node: filament_exact::NodeKey::new("p", Vec::new(), 0).unwrap(),
+            path: Vec::new(),
+        };
+        let bounds = [1, 2, 3].map(|maximum| {
+            ProofBound::new(
+                domain.clone(),
+                Some(DomainKind::Population),
+                FiniteBound::Cardinality { maximum },
+            )
+            .unwrap()
+        });
+        for allowance in 0..=3 {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: allowance,
+                output_bytes: 4096,
+            });
+            let mut rows = [&bounds[2], &bounds[1], &bounds[0]];
+            let result = order_bounds(&mut rows, &mut owner);
+            if allowance == 3 {
+                result.expect("the three canonical comparisons are funded");
+                assert_eq!(rows, [&bounds[0], &bounds[1], &bounds[2]]);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(ReplayRefusal::OutputAdmission(OutputAdmissionFailure::Work {
+                        limit, consumed, requested: 1,
+                    })) if limit == allowance && consumed == allowance
+                ));
+            }
+        }
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 3,
+            output_bytes: 4096,
+        });
+        owner.admit_work(3).unwrap();
+        let mut rows = [&bounds[2], &bounds[1], &bounds[0]];
+        assert!(matches!(
+            order_bounds(&mut rows, &mut owner),
+            Err(ReplayRefusal::OutputAdmission(
+                OutputAdmissionFailure::Work {
+                    limit: 3,
+                    consumed: 3,
+                    requested: 1,
+                }
+            ))
+        ));
+    }
 }
