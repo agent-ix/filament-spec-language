@@ -94,7 +94,10 @@ fn the_symbolic_pass_charges_each_state_before_storing_it() {
         ),
         "{stop:?}"
     );
-    assert_eq!(budget.consumed(Setting::ZoneCheckMaxSymbolicStates), 1);
+    assert_eq!(
+        budget.consumed(Setting::ZoneCheckMaxSymbolicStates),
+        Some(1)
+    );
 }
 
 /// FR-239 "Task-product symbolic pass": each distinct discrete task location
@@ -145,7 +148,8 @@ fn no_release_emitted(
     let product = TaskProductSystem::new(timed, "NFp").expect("a task product");
     no_release_task_product_certificate(
         &product,
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, "NFp")).expect("occurrence"),
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, "NFp"))
+            .expect("occurrence"),
         limits,
         cancel,
     )
@@ -195,7 +199,8 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
     let product = TaskProductSystem::new(timed, "NFp").expect("task product");
     let built = no_release_task_product_certificate(
         &product,
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "NFp")).expect("occurrence"),
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "NFp"))
+            .expect("occurrence"),
         ZoneCheckLimits::default(),
         &Cancel::new(),
     )
@@ -520,7 +525,8 @@ fn engine_graph_with_work_bound(
         <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
     )
     .expect("the engine closes the product");
-    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim)).expect("an occurrence");
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim))
+        .expect("an occurrence");
     let certificate =
         task_product_certificate(&automaton, &graph, occurrence).expect("a certificate");
     (graph, certificate)
@@ -926,7 +932,7 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
                     && limit.configured_bound() == bound
                     && limit.actual() == u128::from(bound) + 1
         ));
-        assert_eq!(budget.consumed(Setting::ZoneCheckMaxCheckWork), bound);
+        assert_eq!(budget.consumed(Setting::ZoneCheckMaxCheckWork), Some(bound));
     }
     for cause in [
         filament_exact::CancelCause::Requested,

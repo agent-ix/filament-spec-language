@@ -43,13 +43,13 @@ use super::protocol_system::AbstractProtocolSystem;
 use fsl_replay_base::model_check::counterexample::{
     MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_base::model_check::counterexample::{RefinementFailure, StepRejection};
 use fsl_replay_base::proof_result::refinement_values::Undetermined;
 use fsl_replay_base::refinement::failure::vocabulary::{
     CandidateStep, ProtocolTrace, StepResult, StepVerdict, Taken,
 };
 use fsl_replay_base::refinement::vocabulary::ProtocolCandidate;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 pub(super) use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 
@@ -1250,7 +1250,9 @@ fn charge_closure_path(
         Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(
             Undetermined::UndecidedSuccessor,
         ))),
-        Err(BudgetStop::Accounting(_)) => Err(Box::new(fault("a-byte-charge-is-no-kernel-charge"))),
+        Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => {
+            Err(Box::new(fault("a-byte-charge-is-no-kernel-charge")))
+        }
     }
 }
 
@@ -1989,7 +1991,8 @@ pub(crate) fn step_row<'r>(
 pub(super) fn protocol_observation_label(
     protocol: &AbstractProtocolSystem<'_>,
     transition: &fsl_eval::simulation::protocol::ProtocolTransition,
-) -> Result<fsl_replay_base::model_check::counterexample::refinement::ObservationLabel, InternalFault> {
+) -> Result<fsl_replay_base::model_check::counterexample::refinement::ObservationLabel, InternalFault>
+{
     let step = super::protocol_transition_class(protocol, transition)
         .ok_or_else(|| InternalFault::new("refinement-relation", "protocol-class-exists"))?;
     let binder = protocol
