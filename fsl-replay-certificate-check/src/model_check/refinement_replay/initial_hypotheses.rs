@@ -130,6 +130,79 @@ mod tests {
     use filament_semantic_value::catalog::CatalogCode;
     use ix_trace_rs::trace;
 
+    #[trace("FR-1051-AC-43", "FR-1051-AC-44")]
+    #[test]
+    fn hypothesis_selection_uses_exact_concrete_contexts_and_stable_name_order() {
+        use crate::refinement_cas::{cas_refines_counter, Variant, World};
+        use fsl_foundation::budget::OutputAdmissionLimits;
+        for reversed in [false, true] {
+            let first = "invariant Zzz using v on Impl::Counter at current { true }";
+            let second = "invariant Aaa using v on Impl::Counter at current { true }";
+            let clauses = if reversed {
+                format!("{second}\n{first}")
+            } else {
+                format!("{first}\n{second}")
+            };
+            let world = World::with(Variant::CAS, &format!("{}\n{clauses}\ninvariant Foreign using v on Third::Counter at current {{ false }}\ninvariant Abstract using v on Spec::Counter at current {{ false }}", cas_refines_counter()));
+            let refinement = world.refinement();
+            let (declared, _) = world
+                .package()
+                .checker_record()
+                .refinement_emitting(refinement.identity().unwrap())
+                .unwrap();
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: 1_000_000,
+            });
+            owner.admit_work(7).unwrap();
+            let rows = selected(world.package(), declared, &Cancel::new(), &mut owner).unwrap();
+            assert_eq!(
+                rows.iter().map(|row| row.name()).collect::<Vec<_>>(),
+                ["Aaa", "Zzz"]
+            );
+            assert_ne!(rows[0].identity(), rows[1].identity());
+            assert!(owner.work_units() > 7);
+            assert!(owner.output_bytes() > 0);
+        }
+    }
+
+    #[trace("FR-1051-AC-44", "FR-158-AC-1")]
+    #[test]
+    fn a_keyed_hypothesis_retains_its_original_undefined_reading() {
+        use crate::refinement_cas::{cas_refines_counter, Variant, World, UNLIMITED};
+        let world = World::with(
+            Variant::CAS,
+            &format!(
+                "{}\ninvariant UndefinedH using v on Impl::Counter at current {{ 1 / 0 = 0 }}",
+                cas_refines_counter()
+            ),
+        );
+        let clause = world
+            .package()
+            .checked()
+            .state_clauses()
+            .iter()
+            .find(|row| row.name() == "UndefinedH")
+            .unwrap();
+        let system = world.concrete_system(UNLIMITED);
+        let state = system.initial_states().unwrap().remove(0);
+        let reading = system
+            .constraint_value_at(&state, clause.identity())
+            .unwrap();
+        assert!(
+            matches!(
+                reading,
+                ConstraintValue::Undefined {
+                    cause: fsl_eval::temporal::UndefinedCause::Kernel(
+                        filament_exact::Undefined::DivisionByZero
+                    ),
+                    ..
+                }
+            ),
+            "{reading:?}"
+        );
+    }
+
     #[trace("FR-1051-AC-43", "FR-1051-AC-44", "FR-286-AC-43")]
     #[test]
     fn first_hypothesis_native_failures_are_not_replaced_by_cancel_or_a_limit() {
