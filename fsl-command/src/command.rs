@@ -2941,7 +2941,7 @@ impl<'a> RunRequest<'a> {
 ///
 /// The located command refusal; `invalid-request` naming `providers` when a
 /// provider repeats a registered `BackendId`, before any stage runs.
-#[implements("FR-296-AC-4")]
+#[implements("FR-296-AC-4", "FR-296-AC-8", "FR-296-AC-9")]
 pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunError>> {
     let RunRequest {
         path,
@@ -3003,7 +3003,7 @@ struct Settlement<'a> {
 
 #[implements("FR-961-AC-7")]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
-#[implements("FR-296-AC-5")]
+#[implements("FR-296-AC-5", "FR-296-AC-7", "FR-296-AC-8")]
 fn run_configured(
     path: &Path,
     limits: RunLimits,
@@ -5848,6 +5848,7 @@ fn intake_with_fixed_bytes(
     })
 }
 
+#[implements("FR-296-AC-10")]
 fn prepare_run_bytes_with_sources(
     directory: &Path,
     bytes: &[u8],
@@ -6335,7 +6336,7 @@ fn read_integer_division(
         })
 }
 
-#[implements("FR-960-AC-3", "FR-1052-AC-17")]
+#[implements("FR-960-AC-3", "FR-1052-AC-17", "FR-296-AC-10")]
 fn prepare_complete_run(
     intake: &mut Intake<'_>,
     request: &wire::Request,
@@ -6669,6 +6670,7 @@ fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -
 }
 
 #[implements("FR-296-AC-4", "FR-296-AC-5", "FR-100-AC-27")]
+#[implements("FR-296-AC-7", "FR-296-AC-9", "FR-296-AC-10")]
 fn execute_prepared(
     prepared: PreparedRun,
     settle: &settle::Settle<'_>,

@@ -305,6 +305,7 @@ const SELECTORS: [&str; 5] = [
 
 /// Only a source call can reach the compiled execution seam. Check the
 /// selector before any special reader can start work or open a dependency.
+#[implements("FR-296-AC-5", "FR-296-AC-8")]
 pub(super) fn require_source_call(
     backend: fsl_replay::ExecutionBackendChoice,
     bytes: &[u8],

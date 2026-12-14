@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use fsl_eval::execution::SuppliedBackends;
 use fsl_replay::ExecutionBackendChoice;
+use ix_trace_rs::implements;
 
 use super::{request_shape, IntakeLimitKind, Result, RunCause, RunError, RunLimits};
 
@@ -22,6 +23,7 @@ pub struct LinkedExecution {
 
 impl LinkedExecution {
     /// Borrow this selection for [`super::RunRequest::execution`].
+    #[implements("FR-296-AC-7", "FR-296-AC-8")]
     pub fn execution(&self) -> RunExecution<'_> {
         RunExecution {
             backend: self.backend,
@@ -41,6 +43,7 @@ pub struct RunExecution<'a> {
 
 impl<'a> RunExecution<'a> {
     /// Select a caller-supplied implementation, checked by [`super::run`].
+    #[implements("FR-296-AC-4")]
     pub fn supplied(
         backend: ExecutionBackendChoice,
         implementations: &'a SuppliedBackends<'a>,
@@ -52,6 +55,7 @@ impl<'a> RunExecution<'a> {
         }
     }
 
+    #[implements("FR-296-AC-2", "FR-296-AC-6", "FR-296-AC-8")]
     pub(super) fn check_supply(self) -> Result<()> {
         self.implementations
             .member(self.backend)
@@ -73,6 +77,7 @@ pub(super) fn unlocated(cause: RunCause) -> Box<RunError> {
 /// # Errors
 ///
 /// An unavailable selection, an unsupported route, or a request intake error.
+#[implements("FR-296-AC-7", "FR-296-AC-8")]
 pub fn preflight_execution(
     backend: ExecutionBackendChoice,
     path: &Path,
@@ -100,6 +105,7 @@ pub fn preflight_execution(
     Ok(linked)
 }
 
+#[implements("FR-296-AC-8")]
 pub(super) fn with_input<T>(
     execution: Option<RunExecution<'_>>,
     path: &Path,

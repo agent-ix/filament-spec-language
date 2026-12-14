@@ -127,7 +127,7 @@ enum Family {
 
 /// The family that holds `setting`, or `None` for a setting no run route
 /// holds: every route refuses it.
-#[implements("FR-255-AC-59")]
+#[implements("FR-255-AC-59", "FR-296-AC-10")]
 fn family(setting: Setting) -> Option<Family> {
     match setting {
         Setting::PrepareCompileWorkUnits | Setting::PrepareCodeBytes => {
@@ -207,7 +207,7 @@ macro_rules! compiling {
 }
 
 impl RunRoute {
-    #[implements("FR-255-AC-59")]
+    #[implements("FR-255-AC-59", "FR-296-AC-10")]
     fn reads(self) -> Reads {
         let evaluates = |settings| Reads {
             accounting: true,
@@ -374,6 +374,7 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
 
 /// Preparation overrides only apply to a JIT source call. Other request
 /// families have already refused them in `admit`.
+#[implements("FR-296-AC-10")]
 pub(super) fn prepare_limits(
     overrides: &RequestOverrides<'_>,
     backend: fsl_replay::ExecutionBackendChoice,
