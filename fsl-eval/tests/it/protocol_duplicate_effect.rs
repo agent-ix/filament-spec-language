@@ -179,7 +179,7 @@ fn fixture(
     }
     if related {
         document["relationships"] = json!([{
-            "relationship": tc1070::model::id("relationship/owns"),
+            "relationship": tc1070::model::id("relationship/Node-owns-Node"),
             "complete": true,
             "instances": [{
                 "source": {"population": tc1070::model::id("nodes"), "key": "node-2"},
