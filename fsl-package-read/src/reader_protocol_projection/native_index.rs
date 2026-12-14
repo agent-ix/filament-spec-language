@@ -203,11 +203,9 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
                 // inverse map's last-row choice, including equal canonical keys.
                 for (original, id) in entries.iter().rev() {
                     preparation.work(1)?;
-                    crate::wire_id::admit_node_key_comparisons_native(original, 1, preparation)?;
-                    crate::wire_id::admit_node_key_comparisons_native(key, 1, preparation)?;
-                    preparation.work(0)?;
-                    let same = original == key;
-                    preparation.work(0)?;
+                    let same =
+                        crate::wire_id::compare_node_keys_native(original, key, preparation)?
+                            .is_eq();
                     if same {
                         preparation.storage(1, 0)?;
                         return Ok(Some(*id));

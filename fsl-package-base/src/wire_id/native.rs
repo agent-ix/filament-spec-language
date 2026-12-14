@@ -401,6 +401,18 @@ impl WireGraph {
     }
 }
 
+/// Compare borrowed canonical keys through Exact's original funded structural order.
+///
+/// # Errors
+/// Preserves the caller's first stop and Exact's original allocation or capacity failure.
+pub fn compare_node_keys_native<B: CheckedTraversalBudget + ?Sized>(
+    left: &NodeKey,
+    right: &NodeKey,
+    budget: &mut B,
+) -> Result<std::cmp::Ordering, NativeWireGraphError<B::Error>> {
+    Native { budget }.compare_keys(left, right)
+}
+
 /// Compare exactly the original borrowed IDs under their native caller.
 ///
 /// # Errors

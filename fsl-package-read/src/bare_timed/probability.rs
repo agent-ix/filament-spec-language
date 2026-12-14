@@ -25,28 +25,13 @@ impl TimedReadContext<'_, '_> {
         for (index, candidate) in self.keys.keys().iter().enumerate() {
             self.work(1)?;
             let mut preparation = self.preparation.borrow_mut();
-            let comparison = fsl_package_base::wire_id::admit_node_key_comparisons_with(
+            let comparison = fsl_package_base::wire_id::compare_node_keys_native(
                 key,
-                1,
+                candidate,
                 &mut **preparation,
             )
-            .and_then(|_| {
-                fsl_package_base::wire_id::admit_node_key_comparisons_with(
-                    candidate,
-                    1,
-                    &mut **preparation,
-                )
-            });
-            if let Err(original) = comparison {
-                return Err(preparation
-                    .first_stop()
-                    .map(crate::input_preparation::InputPreparationFailure::Stop)
-                    .unwrap_or(crate::input_preparation::InputPreparationFailure::Codec(
-                        original,
-                    ))
-                    .into());
-            }
-            if candidate == key {
+            .map_err(crate::input_preparation::InputPreparationFailure::Graph)?;
+            if comparison.is_eq() {
                 return Ok(package.package().resolved_graph().nodes.get(index));
             }
         }
