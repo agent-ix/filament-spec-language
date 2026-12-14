@@ -410,8 +410,8 @@ pub trait PreparedEntries {
 
     /// Call the function `entry` with the contract of
     /// [`CheckedPackageEvaluation::call_supplied`] under the caller's existing
-    /// supplied-value `run`, metered by
-    /// `limits.accounting` and bounded by `limits.session`. An entry listed
+    /// supplied-value `run`, metered by the request's original `meter`
+    /// and bounded by `limits.session`. An entry listed
     /// by [`Self::unsupported`] returns [`CallFailure::Unsupported`] with its
     /// [`UnsupportedEntry`].
     ///
@@ -419,7 +419,7 @@ pub trait PreparedEntries {
 
     /// Evaluate the state clause `clause` over `input` with the contract of
     /// [`CheckedPackageEvaluation::evaluate_clause`], metered by
-    /// `accounting`, and return that evaluation's `evaluation` member. The
+    /// the caller's existing `meter`, and return that evaluation's `evaluation` member. The
     /// input is already admitted, so no supplied-value phase applies. A
     /// clause listed by [`Self::unsupported`] returns
     /// [`CallFailure::Unsupported`] with its [`UnsupportedEntry`].
@@ -432,27 +432,27 @@ pub trait PreparedEntries {
     ) -> Result<Evaluation, CallFailure>;
 
     /// Evaluate a checked expression over its parameter values and object
-    /// environment, metered by `limits.accounting` and bounded by
+    /// environment, metered by the caller's existing `meter` and bounded by
     /// `limits.session`. Backends that prepare the selected expression during
     /// `prepare` can retain it by its [`EntrySelection::Expression`] root.
+    /// Every backend implements this route explicitly; one that cannot run
+    /// expressions returns [`CallFailure::Unsupported`] with its own identity.
     fn evaluate_expression(
         &self,
-        _expression: &ExpressionRecord,
-        _arguments: &[Value],
-        _environment: &ObjectEnvironment,
-        _limits: &CallLimits,
-        _meter: &mut filament_exact::Meter,
-        _cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        Err(CallFailure::Fault(InternalFault::new(
-            "FR-279",
-            "prepared-backend-implements-expression-entry",
-        )))
-    }
+        expression: &ExpressionRecord,
+        arguments: &[Value],
+        environment: &ObjectEnvironment,
+        limits: &CallLimits,
+        meter: &mut filament_exact::Meter,
+        cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure>;
 }
 
 /// An execution backend (ADR-029 EB-1).
 pub trait ExecutionBackend {
+    /// The stable implementation kind, checked before a supplied slot is dispatched.
+    fn backend_kind(&self) -> ExecutionBackendChoice;
+
     /// What this backend prepared; it may borrow the package.
     type Prepared<'p>: PreparedEntries + 'p;
 
@@ -475,6 +475,9 @@ pub trait ExecutionBackend {
 /// The object-safe form of [`ExecutionBackend`] (FR-296), implemented for
 /// every backend by boxing its prepared value.
 pub trait SuppliedBackend {
+    /// The kind declared by the supplied execution implementation.
+    fn backend_kind(&self) -> ExecutionBackendChoice;
+
     /// [`ExecutionBackend::prepare`], boxed.
     ///
     /// # Errors
@@ -489,6 +492,11 @@ pub trait SuppliedBackend {
 }
 
 impl<B: ExecutionBackend> SuppliedBackend for B {
+    #[implements("FR-296-AC-6", "FR-279-AC-7")]
+    fn backend_kind(&self) -> ExecutionBackendChoice {
+        ExecutionBackend::backend_kind(self)
+    }
+
     fn prepare_entries<'p>(
         &self,
         package: &'p CheckedPackage,
@@ -517,7 +525,8 @@ impl<'a> SuppliedBackends<'a> {
     ///
     /// # Errors
     /// [`UnsupportedEntry`] with cause `NotSupplied` when `choice` is a
-    /// backend the caller did not supply.
+    /// backend the caller did not supply under its declared kind.
+    #[implements("FR-296-AC-2", "FR-296-AC-6")]
     pub fn member(
         &self,
         choice: ExecutionBackendChoice,
@@ -527,10 +536,13 @@ impl<'a> SuppliedBackends<'a> {
             ExecutionBackendChoice::Aot => self.aot,
             ExecutionBackendChoice::Jit => self.jit,
         };
-        member.map(Some).ok_or(UnsupportedEntry {
-            backend: choice,
-            cause: UnsupportedCause::NotSupplied,
-        })
+        member
+            .filter(|implementation| implementation.backend_kind() == choice)
+            .map(Some)
+            .ok_or(UnsupportedEntry {
+                backend: choice,
+                cause: UnsupportedCause::NotSupplied,
+            })
     }
 }
 
@@ -613,6 +625,11 @@ pub struct InterpreterPrepared<'p> {
 }
 
 impl ExecutionBackend for Interpreter {
+    #[implements("FR-296-AC-6", "FR-279-AC-7")]
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Interpreter
+    }
+
     type Prepared<'p> = InterpreterPrepared<'p>;
 
     fn prepare<'p>(
@@ -764,6 +781,16 @@ pub struct ExecuteLimits {
     pub session: SessionLimits,
 }
 
+/// One execution's actual backend and evaluation, independent of the outcome
+/// document's backend-neutral encoding (FR-279-AC-7).
+#[derive(Debug)]
+pub struct Executed {
+    /// The successfully selected backend that ran this evaluation.
+    pub backend: ExecutionBackendChoice,
+    /// The backend's evaluation, unchanged by selection.
+    pub evaluation: Evaluation,
+}
+
 /// FR-279: run a checked function or clause through the chosen backend:
 /// prepare exactly the selected entry under `limits.prepare`, then call or
 /// evaluate it.
@@ -773,7 +800,7 @@ pub struct ExecuteLimits {
 /// listed the entry unsupported; [`CallFailure::Limit`] when `prepare`
 /// reached a prepare limit; [`CallFailure::Cancelled`] or
 /// [`CallFailure::Fault`] from `prepare` or the run; otherwise the run's.
-#[implements("FR-279-AC-6", "FR-403-AC-13")]
+#[implements("FR-279-AC-6", "FR-279-AC-7", "FR-296-AC-6", "FR-403-AC-13")]
 pub fn execute(
     package: &CheckedPackage,
     request: &ExecuteRequest,
@@ -782,7 +809,7 @@ pub fn execute(
     meter: &mut filament_exact::Meter,
     run: &mut SuppliedRun,
     cancel: &Cancel,
-) -> Result<Evaluation, CallFailure> {
+) -> Result<Executed, CallFailure> {
     let entry = match &request.selection {
         ExecuteSelection::Function { name, .. } => EntrySelection::function(name.clone()),
         ExecuteSelection::Clause { clause, .. } => EntrySelection::clause(clause.clone()),
@@ -798,6 +825,7 @@ pub fn execute(
         .member(request.backend)
         .map_err(CallFailure::Unsupported)?
         .unwrap_or(&interpreter);
+    let backend = chosen.backend_kind();
     let prepared = chosen
         .prepare_entries(
             package,
@@ -813,7 +841,7 @@ pub fn execute(
     {
         return Err(CallFailure::Unsupported(unsupported.clone()));
     }
-    match &request.selection {
+    let evaluation = match &request.selection {
         ExecuteSelection::Function {
             name,
             arguments,
@@ -846,7 +874,11 @@ pub fn execute(
             meter,
             cancel,
         ),
-    }
+    }?;
+    Ok(Executed {
+        backend,
+        evaluation,
+    })
 }
 
 /// FR-279: a `prepare` failure as the call failure `execute` returns. A

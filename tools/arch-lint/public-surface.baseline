@@ -6721,7 +6721,6 @@ baseline	fsl-eval	variant	execution::CoverageValueType::Timestamp
 baseline	fsl-eval	variant	execution::CoverageValueType::Union
 baseline	fsl-eval	variant	execution::EntrySelection::Expression
 baseline	fsl-eval	variant	execution::EntrySelection::Named
-baseline	fsl-eval	variant	execution::ExecuteSelection::Clause
 baseline	fsl-eval	variant	execution::ExecuteSelection::Expression
 baseline	fsl-eval	variant	execution::NamedEntryKind::Clause
 baseline	fsl-eval	variant	execution::NamedEntryKind::Function
@@ -12342,7 +12341,6 @@ baseline	fsl-replay	reexport	spine::FiniteWindowPremises
 baseline	fsl-replay	reexport	spine::FiniteWindowReport
 baseline	fsl-replay	reexport	spine::FiniteWindowSupport
 baseline	fsl-replay	reexport	spine::LateEntry
-baseline	fsl-replay	reexport	spine::ProgramBatchCallOutcome
 baseline	fsl-replay	reexport	spine::ProgramBatchOutcome
 baseline	fsl-replay	reexport	spine::ProtocolReplayRefusal
 baseline	fsl-replay	reexport	spine::RenderedClauseAtom
