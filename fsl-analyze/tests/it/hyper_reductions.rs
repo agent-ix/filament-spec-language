@@ -171,16 +171,15 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
     assert!(product_states(&reduced) < product_states(&unreduced));
     let expected_reductions = reductions.clone();
     let mut output_owner = fixture_output_admission();
-    let settled = fsl_replay::settle_hyper_check(
-        reduced,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a holding symmetry result replays nothing"),
-    )
-    .expect("FR-174's key-symmetry row needs no core certificate");
+    let cancel = Cancel::new();
+    let replay_request = secure.replay_request(&cancel);
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner)
+        .expect("FR-174's key-symmetry row needs no core certificate");
     let fsl_replay::TerminalValue::Proved {
         basis: fsl_replay::ProofBasis::Reduced { reductions },
         certification,
@@ -244,16 +243,17 @@ fn a_state_constraint_reduces_and_holds_reduced() {
         meter: crate::counter::UNLIMITED,
     };
     let mut output_owner = fixture_output_admission();
-    let settled = fsl_replay::settle_hyper_check(
-        low,
-        &ModelCheckLimits::default(),
-        &[],
-        Some(&request),
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a holding constrained result replays nothing"),
-    )
-    .expect("a constraint with no cut has a closed copy-swap certificate");
+    let cancel = Cancel::new();
+    let mut replay_request = secure.replay_request(&cancel);
+    replay_request.subject = request.subject.clone();
+    replay_request.meter = request.meter;
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner)
+        .expect("a constraint with no cut has a closed copy-swap certificate");
     assert!(matches!(
         settled.value,
         fsl_replay::TerminalValue::Proved {
@@ -404,16 +404,15 @@ fn a_finite_diagonal_stabiliser_stores_the_actual_closed_tuple_orbits() {
     assert_eq!(orbit, &["v", "w", "x"]);
     assert_eq!(stabiliser[0].keys, ["w", "x"]);
     let mut output_owner = fixture_output_admission();
-    let settled = fsl_replay::settle_hyper_check(
-        reduced,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a proof replays no counterexample"),
-    )
-    .expect("the selected key symmetry keeps its uncertified settlement");
+    let cancel = Cancel::new();
+    let replay_request = world.replay_request(&cancel);
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner)
+        .expect("the selected key symmetry keeps its uncertified settlement");
     assert!(matches!(
         settled.value,
         fsl_replay::TerminalValue::Proved {
@@ -454,16 +453,15 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
         [AppliedReduction::CopySwap { .. }]
     ));
     let mut output_owner = fixture_output_admission();
-    let settled = fsl_replay::settle_hyper_check(
-        low,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a proof replays no counterexample"),
-    )
-    .expect("finite closure settles uncertified without a checker certificate");
+    let cancel = Cancel::new();
+    let replay_request = world.replay_request(&cancel);
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner)
+        .expect("finite closure settles uncertified without a checker certificate");
     assert!(matches!(
         settled.value,
         fsl_replay::TerminalValue::Proved {
@@ -487,16 +485,15 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
         "allowed closed tuples are still read"
     );
     let mut output_owner = fixture_output_admission();
-    let settled = fsl_replay::settle_hyper_check(
-        cut,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a boundary replays no counterexample"),
-    )
-    .expect("the finite boundary retains the existing V-6 settlement");
+    let cancel = Cancel::new();
+    let replay_request = world.replay_request(&cancel);
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let settled = fsl_replay::settle_hyper_check(cut, &settlement_request, &mut output_owner)
+        .expect("the finite boundary retains the existing V-6 settlement");
     assert!(matches!(
         settled.value,
         fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ConstraintReached {
