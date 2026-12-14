@@ -46,6 +46,12 @@ public-surface ratchet and per-crate `unreachable_pub` lint.
    once with the item ungated and once with it gated by `test-support`.
 9. Build a fixture crate whose public item sits below a private module while
    `unreachable_pub` is denied.
+10. For an authorized external-boundary registration in the root crate's
+    `complete` module, inspect the named origin rows against the coordinator
+    ruling and one consumer-shaped lifecycle test. Check every registered
+    item against that test, remove retired active rows, and run the real
+    public-surface checker. Record exact before/after row inventories without
+    claiming the test is a production editor host.
 
 ## Expected Results
 
@@ -64,6 +70,10 @@ public-surface ratchet and per-crate `unreachable_pub` lint.
 - Step 8: an ungated test-only user remains a finding; the same test reference
   satisfies the checker only when the item is gated by `test-support`.
 - Step 9: compilation fails with `unreachable_pub` naming the item.
+- Step 10: only the named complete-module boundary items are registered;
+  each is driven by the lifecycle test and the real guard accepts the
+  resulting origin/active inventories. Other additions retain the existing
+  shrink-only rule.
 
 ## Metadata
 
