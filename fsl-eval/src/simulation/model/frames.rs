@@ -857,6 +857,11 @@ fn apply_argument(
     }
 
     let transition = transition.ok_or_else(|| stop(BROKEN))?;
+    if let Some(visit) = walk.dispatch_visitor {
+        if visit(&row.reference, &args, &transition)?.is_break() {
+            return Ok(());
+        }
+    }
     let transition_bytes = transition_bytes.as_deref().ok_or_else(|| stop(BROKEN))?;
     let application_run = Run {
         walk,

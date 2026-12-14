@@ -2219,6 +2219,29 @@ fn every_compensation_outcome_is_reached() {
 
 #[trace("FR-893-AC-6", "FSpec-FR-736-AC-1")]
 #[test]
+fn compensation_dispatch_preconditions_and_multiple_posts() {
+    for (pre, enabled) in [("false", false), ("true", true)] {
+        let body = pay("true")
+            .replace("self.v >= 1", pre)
+            .replace("pre(self.v) - self.v = 1", "self.v <= 1");
+        explore(&body, |system, explored| {
+            let reached = &explored.reached;
+            let charged = after(reached, 0, StepKind::Attempt);
+            let paid = after(reached, charged, StepKind::Event);
+            let (_, active) = fail(system, reached, paid, true);
+            let choices = kinds(reached, active);
+            let count = |kind| choices.iter().filter(|&&found| found == kind).count();
+            assert_eq!(count(StepKind::CExpire), 1);
+            assert_eq!(count(StepKind::CAttempt), if enabled { 2 } else { 0 });
+            for kind in [StepKind::CFail, StepKind::CTimeout] {
+                assert_eq!(count(kind), usize::from(enabled), "{kind:?} with pre {pre}");
+            }
+        });
+    }
+}
+
+#[trace("FR-893-AC-6", "FSpec-FR-736-AC-1")]
+#[test]
 fn compensation_environment_outcomes_need_no_operation_post_state() {
     let body = pay("true")
         .replace("pre(self.v) - self.v = 1", "false")
@@ -2229,15 +2252,33 @@ fn compensation_environment_outcomes_need_no_operation_post_state() {
         let paid = after(reached, charged, StepKind::Event);
         let (_, active) = fail(system, reached, paid, true);
         let choices = &reached[active].steps;
-        assert!(!choices.iter().any(|(step, _)| step.kind() == StepKind::CAttempt));
+        assert!(!choices
+            .iter()
+            .any(|(step, _)| step.kind() == StepKind::CAttempt));
         for kind in [StepKind::CFail, StepKind::CTimeout] {
-            let rows: Vec<_> = choices.iter().filter(|(step, _)| step.kind() == kind).collect();
+            let rows: Vec<_> = choices
+                .iter()
+                .filter(|(step, _)| step.kind() == kind)
+                .collect();
             assert_eq!(rows.len(), 2, "one {kind:?} per Boolean record");
             let mut records = BTreeSet::new();
             for (step, target) in rows {
                 assert_eq!(crate::fill::v(reached[*target].state.model(), "c"), 1);
-                assert!(matches!(step.anchor(), fsl_eval::simulation::protocol::PositionAnchor::Protocol { step: observed, .. } if observed == kind));
+                assert!(
+                    matches!(step.anchor(), fsl_eval::simulation::protocol::PositionAnchor::Protocol { step: observed, .. } if observed == kind)
+                );
                 assert!(step.application().is_none());
+                let footprint = system
+                    .footprint(&reached[active].state, step)
+                    .expect("the dispatch has a footprint without a post-state");
+                assert!(footprint
+                    .enabling
+                    .iter()
+                    .any(|location| !matches!(location, Location::Protocol(_))));
+                assert!(footprint
+                    .writes
+                    .iter()
+                    .all(|location| matches!(location, Location::Protocol(_))));
                 let key = identity(system, step);
                 for member in ["operation", "receiver", "arguments"] {
                     assert!(key.get(member).is_none(), "{key}");
@@ -2289,7 +2330,7 @@ fn class_kinds(explored: &Explored, target: &ProtocolTarget) -> BTreeSet<String>
 }
 
 /// FSpec FR-430: an operation's classes hold the `attempt` and `cattempt`
-/// steps that apply it, and no `cfail` or `ctimeout` of the same application.
+/// steps that apply it. Environment outcomes carry no application.
 /// Here `touch` is both the charge and the refund.
 #[trace("TC-657", "FR-212-AC-5", "FSpec-TC-384", "FSpec-FR-430")]
 #[test]
@@ -2299,9 +2340,9 @@ fn an_operation_fairness_class_holds_attempts_and_compensation_attempts_only() {
             .reached
             .iter()
             .flat_map(|state| state.steps.iter())
-            .find(|(step, _)| step.kind() == StepKind::CFail)
+            .find(|(step, _)| step.kind() == StepKind::CAttempt)
             .and_then(|(step, _)| step.application())
-            .expect("a failed refund names its application")
+            .expect("a successful refund applies its operation")
             .operation()
             .to_owned();
         assert_eq!(

@@ -49,6 +49,7 @@ pub(super) fn attempt(
         &select,
         producers,
         candidates,
+        |_, _, _| Ok(()),
         |outcome, producers| {
             if let Some(production) = admit(
                 native,
@@ -89,6 +90,11 @@ pub(super) fn visit_applications<'owner>(
     select: &dyn Fn(filament_exact::NodeKey) -> bool,
     producers: &mut Producers<'owner>,
     candidates: &mut CandidateCount,
+    on_dispatch: impl FnMut(
+        &filament_exact::ObjectReference,
+        &[(String, filament_exact::Value)],
+        &mut Producers<'owner>,
+    ) -> Result<(), Stop>,
     on_outcome: impl FnMut(DiagnosticOutcome<'_>, &mut Producers<'owner>) -> Result<(), Stop>,
 ) -> Result<(), Stop> {
     let producers = RefCell::new(producers);
@@ -139,6 +145,19 @@ pub(super) fn visit_applications<'owner>(
         |original, ready: &mut dyn FnMut() -> Result<(), filament_eval::CallFailure>| {
             with_clause_storage(&failed, original, ready)
         };
+    let on_dispatch = RefCell::new(on_dispatch);
+    let dispatch =
+        |receiver: &filament_exact::ObjectReference,
+         arguments: &[(String, filament_exact::Value)],
+         _: &filament_semantic_value::model_transition::ModelTransition| {
+            match on_dispatch.borrow_mut()(receiver, arguments, &mut producers.borrow_mut()) {
+                Ok(()) => Ok(std::ops::ControlFlow::Continue(())),
+                Err(original) => {
+                    remember(&failed, original);
+                    Err(unwind())
+                }
+            }
+        };
     let on_outcome = RefCell::new(on_outcome);
     let visit = |outcome: DiagnosticOutcome<'_>| match on_outcome.borrow_mut()(
         outcome,
@@ -172,6 +191,7 @@ pub(super) fn visit_applications<'owner>(
             clause_stop: &clause_stop,
             clause_storage: &clause_storage,
         },
+        &dispatch,
         &visit,
     );
     // Callback failure and native first-stop records are inspected before the

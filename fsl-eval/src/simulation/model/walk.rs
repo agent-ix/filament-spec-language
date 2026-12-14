@@ -313,6 +313,15 @@ pub(crate) struct DiagnosticOutcome<'o> {
     pub(crate) transition: &'o ModelTransition,
 }
 
+/// Visit an invocation once its preconditions hold. Footprint enumeration
+/// can stop at dispatch for this vector and continue to the next vector.
+pub(crate) type DispatchVisitor<'s> = dyn Fn(
+        &ObjectReference,
+        &[(String, Value)],
+        &ModelTransition,
+    ) -> Result<std::ops::ControlFlow<()>, ExpansionStop>
+    + 's;
+
 /// Consume one borrowed native outcome. The caller admits any retained data
 /// through its actual diagnostic owner before promoting the original values.
 pub(crate) type DiagnosticOutcomeVisitor<'s> =
@@ -577,6 +586,7 @@ impl<T: OriginalOriginFunding + ?Sized> filament_exact::IntegerDecimalBudget
 /// and its objects in ascending (population, key) order.
 pub(super) struct Walk<'s, 'a> {
     pub(super) result_policy: ResultPolicy,
+    pub(super) dispatch_visitor: Option<&'s DispatchVisitor<'s>>,
     pub(super) diagnostic_outcome_visitor: Option<&'s DiagnosticOutcomeVisitor<'s>>,
     pub(super) diagnostic_recommendation_visitor: Option<&'s DiagnosticRecommendationVisitor<'s>>,
     pub(super) diagnostic_origin_constructor: Option<&'s DiagnosticOriginConstructor<'s>>,
@@ -2020,6 +2030,7 @@ fn walk_with_prepared_rows<'s, 'a>(
     Walk {
         result_policy: ResultPolicy::FirstResult,
         diagnostic_outcome_visitor: None,
+        dispatch_visitor: None,
         diagnostic_recommendation_visitor: None,
         diagnostic_origin_constructor: None,
         diagnostic_value_constructor: None,

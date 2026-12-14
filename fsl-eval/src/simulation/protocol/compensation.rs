@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! ADR-027 CP-1 to CP-5, ST-11 and ST-12 (FSpec FR-427): compensation
-//! registrations, their activation, compensation threads and their
-//! `cattempt` and `cend` steps.
+//! ADR-027 CP-1 to CP-5, ST-11, ST-12 and ST-16 to ST-18 (FSpec FR-427):
+//! compensation registrations, their activation and compensation threads.
 //!
 //! Registration, activation and a commit's closure are folded into the step
 //! that causes them (FO-1): the step of a template's forward `effect`
@@ -11,7 +10,7 @@
 //! a template's commit node closes its `registered` registrations and stops
 //! later registrations and attempts. A compensation thread takes `cattempt`
 //! (one FR-120 application of its template's operation, every clause of
-//! the operation selected) up to the template's authored attempt count, and
+//! the operation selected), `cfail` or `ctimeout` up to its attempt count, and
 //! ends with `cend` at its retry point, which records the recovery
 //! predicate's value as the registration's status. If that predicate reads
 //! its recovery binder, `cend` branches over the recovery type's finite
@@ -41,6 +40,12 @@ use crate::simulation::model::encode::{reference_enc, value_enc};
 use crate::simulation::model::{
     verdict, ClauseEvaluationVerdict, FirstApplication, ModelFinding, ModelSimState, OperationRef,
 };
+
+/// ST-16 and ST-17 share one dispatch in execution and fixed-O histories.
+pub(super) const ENVIRONMENT_OUTCOMES: [(StepKind, &str); 2] = [
+    (StepKind::CFail, "failed"),
+    (StepKind::CTimeout, "timed-out"),
+];
 
 /// The record-dependent phases of the original FO-1 fold, AFTER commit
 /// closure. Both ordinary execution and fixed-O histories consume this same
@@ -423,7 +428,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// The template operation's application, as FR-120's application
     /// function takes it: the declaring type is the receiver type.
-    fn compensation_operation<'t>(template: &'t Template<'_>) -> OperationRef<'t> {
+    pub(super) fn compensation_operation<'t>(template: &'t Template<'_>) -> OperationRef<'t> {
         OperationRef {
             declaring: template.declaring.clone(),
             name: &template.operation,
@@ -437,7 +442,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         instance.lifecycle.template_closed(template)
     }
 
-    /// ST-11 and ST-12: the steps of the compensation thread `path` of
+    /// ST-11, ST-12 and ST-16 to ST-18: the steps of the compensation thread `path` of
     /// instance `ordinal` resting at `rest`.
     pub(super) fn compensation(
         &self,
@@ -505,31 +510,19 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         let operation = Self::compensation_operation(template);
         let observed = self.memory.observe(&state.memory, path, &state.model);
-        let applications =
+        let (dispatched, applications) =
             self.model
-                .apply_operation(&observed, &operation, &|_| true, &mut gathered.budget)?;
+                .apply_compensation(&observed, &operation, &mut gathered.budget)?;
         gathered.findings.extend(applications.findings);
-        for applied in applications.successors {
+        // ST-16 and ST-17 depend on dispatch, once per admitted record,
+        // independently of the number of calls and their post-states.
+        if dispatched {
             for record in &records {
-                // ST-16 and ST-17 are environment outcomes for a dispatched
-                // attempt. The operation's enabled application supplies the
-                // same application identity as `cattempt`, while these
-                // branches leave the model state untouched.
-                for (kind, outcome) in [
-                    (StepKind::CFail, "failed"),
-                    (StepKind::CTimeout, "timed-out"),
-                ] {
+                for (kind, outcome) in ENVIRONMENT_OUTCOMES {
                     let identity = ProtocolTransition::c_outcome(
                         kind,
                         path.clone(),
                         key.clone(),
-                        applied.transition.clone(),
-                        reference_enc(&applied.receiver),
-                        applied
-                            .arguments
-                            .iter()
-                            .map(|value| value_enc(value, self.model.typing()))
-                            .collect(),
                         (
                             record.enc.clone(),
                             record.value.clone().ok_or_else(|| {
@@ -552,6 +545,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     self.normalize(&mut next, ordinal)?;
                     gathered.successors.push((identity, next));
                 }
+            }
+        }
+        for applied in applications.successors {
+            for record in &records {
                 let identity = ProtocolTransition::cattempt(
                     path.clone(),
                     key.clone(),

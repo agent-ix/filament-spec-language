@@ -393,7 +393,8 @@ impl Native<'_, '_, '_> {
         };
         self.operation_footprint_selecting(
             &operation,
-            outcome,
+            outcome.receiver,
+            outcome.arguments,
             Some(attempt.contracts.as_ref()),
             producers,
         )
@@ -405,7 +406,8 @@ impl Native<'_, '_, '_> {
     pub(super) fn operation_footprint_selecting(
         &self,
         operation: &crate::simulation::model::OperationRef<'_>,
-        outcome: &crate::simulation::model::DiagnosticOutcome<'_>,
+        receiver: &filament_exact::ObjectReference,
+        arguments: &[(String, filament_exact::Value)],
         selected: Option<&std::collections::BTreeSet<filament_exact::NodeKey>>,
         producers: &mut Producers<'_>,
     ) -> Result<Footprint, Stop> {
@@ -413,8 +415,8 @@ impl Native<'_, '_, '_> {
             Expressions::Source(_) => self.with_footprint_constructor(producers, |construct| {
                 self.model.diagnostic_operation_footprint_selecting(
                     operation,
-                    outcome.receiver,
-                    outcome.arguments,
+                    receiver,
+                    arguments,
                     selected,
                     self.identity,
                     construct,
@@ -425,8 +427,8 @@ impl Native<'_, '_, '_> {
                 self.with_footprint_constructor(producers, |construct| {
                     self.model.diagnostic_package_operation_footprint_selecting(
                         operation,
-                        outcome.receiver,
-                        outcome.arguments,
+                        receiver,
+                        arguments,
                         selected,
                         world,
                         package.operation_clauses,
