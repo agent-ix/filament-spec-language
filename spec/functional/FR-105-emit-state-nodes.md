@@ -327,6 +327,10 @@ does not refuse emission. The same clause-text source and offsets locate
 checking refusals and captured StateCondition paths, following FSpec FR-341
 and FR-322.
 
+An explicit syntax span retained by a checking cause SHALL use the same
+clause-text rebasing as its ModelOperationClause location. It shall not be
+interpreted under the calling unit's source or embedding map.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

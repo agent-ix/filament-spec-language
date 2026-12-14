@@ -78,6 +78,13 @@ operation `pre`/`post` text is shape-checked and not kept (QSL-726).
   operation identity and the clause's available artifact and span. This check
   follows the existing operation owner, signature, frame and redefinition checks
   and precedes its duplicate-key check, without adding normalization charges.
+- Model source metadata SHALL retain its artifact identity and raw original
+  line/column fields without inventing original-artifact bytes. A source origin
+  that supplies only line and column has no `LocatedSpan`; byte zero is not a
+  substitute. Structural checks for a required model source position inspect
+  those original fields independently of byte-span availability. Imported
+  operation expressions and checking refusals use FR-105's genuine clause-text
+  coordinates instead.
 - Intake SHALL resolve each `modifies` entry to a field declaration or a
   navigation relationship of the package, and each `creates` and `deletes` entry to an object type or process
   declaration, under FSpec `model-complete.md`'s Frames row, checking the
