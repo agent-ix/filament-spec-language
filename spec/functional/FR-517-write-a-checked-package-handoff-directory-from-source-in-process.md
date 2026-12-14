@@ -115,7 +115,7 @@ package name (`package_name`), the unit's file under `sources/` (`unit`), the
 accepted execution points (`execution_points`, an object from authored state
 clause name to execution point, empty when the request gives none), the read limits the
 writer used (`CheckedPackageReadLimits`), the evidence rows (which `models/`
-files are domain package documents and which `sources/` files are libraries, each library row with its library identity, its source identity and its file) and
+files are domain package documents and which `sources/` files are libraries, each library row with its library identity, its source identity, its file and the SHA-256 of that file; the unit's file and its SHA-256 are in the package row, FR-665) and
 the counts of nodes by form. Every value is taken from the in-process checked
 unit and the request, never from the emitted bytes.
 

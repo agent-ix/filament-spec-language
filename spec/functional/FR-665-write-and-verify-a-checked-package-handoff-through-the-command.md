@@ -82,9 +82,11 @@ handoff and the package it holds can never configure one clock two ways.
 
 For the write: the compile's outcome document (FR-286), and the directory
 FR-517 lists. For the verify: one `filament-outcome/1` document with
-operation `inspect`, category success when the package reads and matches
-the sidecar, otherwise refusal carrying the reader's typed refusal or the
-`SelectionRefusal` with its `SelectionAxis`.
+operation `inspect`, category success when each copied unit and library file
+has the digest the sidecar records, the package reads, matches the sidecar and
+locates its occurrences in the sources the sidecar names; otherwise refusal
+carrying the digest, the reader's typed refusal, the `SelectionRefusal` with
+its `SelectionAxis`, or the source identity refusal below.
 
 ## Behavior
 
@@ -115,19 +117,41 @@ the sidecar, otherwise refusal carrying the reader's typed refusal or the
 - If the reader refuses `checked-package.json`, or the admitted package departs
   from `selection.json`, then `verify` SHALL refuse with the typed refusal the
   reader or `Selection::check` gives.
-- `verify` SHALL compile the listed sources under the sidecar's source
-  identity and compare that package with the admitted one. If the two packages
-  differ in anything but their `source_map` regions, then `verify` SHALL refuse
-  `Error::SourceDiffers`, code `handoff-source-differs`; if the sources named
-  by the admitted package's `source_map` regions are not the sources the
-  compile names, then it SHALL refuse `Error::SourceIdentityDiffers`, code
-  `handoff-source-identity-differs`. Each refusal is at `member`
-  `checked-package.json`, `pointer` `null`. The copied sources and the package
-  therefore cannot disagree, whichever of the two was edited.
-- If the reader admits `checked-package.json`, `Selection::check` accepts it
-  and neither refusal above applies, then `verify` SHALL succeed (FSpec
-  FR-301), whether or not its `source_map` regions are the ones the listed
-  sources compile to.
+- The writer SHALL record in `selection.json` the SHA-256 digest of the bytes of
+  the copied unit file and of each copied library file, as lowercase hex, in the
+  `unit_sha256` member of the sidecar's `package` row and in the `sha256` member
+  of each library row.
+- `verify` SHALL compute the digest of each copied unit and library file it
+  reads and compare it with its row, before it reads `checked-package.json`. A
+  difference refuses `Error::SourceDigestDiffers`, code
+  `handoff-source-digest-differs`, at `member` the copied file's path
+  relative to the directory, `pointer` `null`. The digest detects an edit to a
+  copied source, including an edit that leaves every offset and the package
+  unchanged. It is not a signature: an edit of both a source and its digest in
+  `selection.json` is not detected.
+- After the reader and `Selection::check` accept the package, `verify` SHALL
+  compile the listed sources under the sidecar's source identity, read that
+  package with the same reader, and compare it with the admitted one by the
+  typed values the reader returns, never by a second decoding of the bytes. The
+  two SHALL hold the same `lock` sources and, for each `source_map` entry keyed
+  by node, role and ordinal, the same source identity of each region, in order,
+  and the same temporal interval sources (source ordinal, operator-region and
+  interval-region source). If they do not, `verify` SHALL refuse
+  `Error::SourceIdentityDiffers`, code `handoff-source-identity-differs`, at
+  `member` `checked-package.json`, `pointer` `null`. The comparison ignores
+  region coordinates (`start` and `end`) and nothing else, so a package whose
+  region moved verifies, and a package that gives an occurrence another source
+  does not.
+- Which refusal applies: a digest refusal is given while the files are read,
+  before the reader and the sidecar check, so it wins over every other
+  refusal; the reader's and `Selection::check`'s refusals come next; the source
+  identity refusal is given last, only for a package both accept.
+- If every check above passes, then `verify` SHALL succeed (FSpec FR-301). What
+  success says: the copied sources are the bytes the sidecar digests name, the
+  package is one the reader admits, the sidecar describes it, and it locates
+  its occurrences in the sources the sidecar names. It does not say the package
+  is the bytes the listed sources compile to: the package's region coordinates
+  and any other part of it that no check above reads may differ.
 
 ### The locus of an `inspect --handoff` refusal
 
@@ -148,7 +172,8 @@ caller wrote it, and its `member` and `pointer` SHALL be:
 | `selection.json` does not parse as a sidecar (`handoff-sidecar`) | `selection.json` | `null`; `/format` when its `format` is another format's |
 | the strict reader refuses `checked-package.json` (`handoff-reader`) | `checked-package.json` | the reader's pointer; `null` for a defect of the byte stream |
 | the admitted package departs from the sidecar on a `SelectionAxis` (`handoff-read-back-differs`) | `selection.json` | `null` |
-| the listed sources compile to a package other than the admitted one (`handoff-source-differs`, `handoff-source-identity-differs`) | `checked-package.json` | `null` |
+| a copied unit or library file's digest differs from its row (`handoff-source-digest-differs`) | that file's path relative to the directory | `null` |
+| the admitted package locates occurrences in other sources than the sidecar names (`handoff-source-identity-differs`) | `checked-package.json` | `null` |
 | any other refusal of the read-back (a recompile of the listed sources, a library that cannot be admitted as evidence, the native join budget) | `null` | `null` |
 
 ## Acceptance Criteria
@@ -161,7 +186,7 @@ caller wrote it, and its `member` and `pointer` SHALL be:
 | FR-665-AC-4 | A handoff request over `tests/fixtures/parent.native` with `execution_points` `{"CanAttempt": {"kind": "pre", "operation": "attempt"}}` writes a directory whose `selection.json` records that object, and the same request with `execution_points` absent records `{}`; with `{"CanAttempt": {"kind": "loop", "name": "x"}}` it refuses `invalid-request` at stage `request` at `/handoff/execution_points/CanAttempt`, exit 20; with `{"Missing": {"kind": "pre", "operation": "attempt"}}` it refuses `missing_declaration`/`missing-name` at stage `check` at the unit's source-start region (FR-104-AC-15); neither writes a directory. | Test (TC-2627) |
 | FR-665-AC-5 | `inspect --handoff handoff` over AC-1's directory with `selection.json` removed writes operation `inspect`, category refusal, exit 20, one diagnostic with code `handoff-read` and `locus` exactly `{"kind": "input", "member": "selection.json", "operand": "handoff", "pointer": null}`, never an `artifact` locus; written `inspect --handoff ./handoff/`, the same refusal's `operand` is `./handoff/`. `inspect --handoff absent`, naming no directory, gives code `handoff-read` with `locus` `{"kind": "input", "member": null, "operand": "absent", "pointer": null}`. AC-2's copy with one node count more gives code `handoff-read-back-differs` with `member` `selection.json`, `pointer` `null`; AC-1's copy whose `checked-package.json` has `contract_version` changed to `filament.checked-package/v1` gives code `handoff-reader` with `member` `checked-package.json` and `pointer` `/contract_version`, the pointer the strict reader names for that refusal (`unknown_contract_version`). | Test (TC-1748) |
 | FR-665-AC-6 | Over the handoff of a unit that divides with `div` under the floor law selection, `verify` refuses each changed copy of `checked-package.json` as FR-110-AC-16's catalog-bound read does: the lock row alone changed to `filament.value.integer-division.ceiling/v1`, or to an authority the catalog does not hold, refuses `unknown_profile`/`unsupported-selection` at `/lock/definition_selections/{i}`; the row and its operation law changed to ceiling refuse `invalid_package`/`operation-law-mismatch` at that law's `definition`. | Test (TC-1748) |
-| FR-665-AC-7 | Over AC-1's directory whose copied unit source under `sources/` is edited so it still compiles to a different package, `verify` and `inspect --handoff` refuse `handoff-source-differs`, exit 20, at `member` `checked-package.json`. Over AC-1's directory whose `checked-package.json` is replaced by the package of the same unit compiled under another source identity, they refuse `handoff-source-identity-differs`, exit 20, at the same member. Over the unchanged directory both succeed. | Test (TC-1748) |
+| FR-665-AC-7 | The handoff written by AC-1's request holds `unit_sha256` in the `package` row of `selection.json` and `sha256` in each library row. `inspect --handoff handoff` over (a) that directory with the unit under `sources/` edited from `{ 7 }` to `{ 8 }`, (b) the same with one letter of the file's first comment changed to another letter, the file length unchanged, and (c) the same with a library file edited, refuses `handoff-source-digest-differs`, exit 20, one diagnostic with `locus` `{"kind": "input", "member": "<the edited file's path>", "operand": "handoff", "pointer": null}`. Over a directory written by AC-1's request with the same unit and a different `source_identity` supplied, whose `checked-package.json` replaces the first directory's file, and over a copy of the first whose `checked-package.json` has two occurrences' `source` values swapped, it refuses `handoff-source-identity-differs`, exit 20, one diagnostic with `locus` `{"kind": "input", "member": "checked-package.json", "operand": "handoff", "pointer": null}`. Over the unchanged directory, and over AC-2's moved-region copy, it succeeds (exit 0). | Test (TC-1748) |
 
 ## Dependencies
 
