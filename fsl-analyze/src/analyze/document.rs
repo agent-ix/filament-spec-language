@@ -7787,6 +7787,10 @@ mod funded_projection_error_tests {
                 .expect("the native projection is admitted by its declared output owner");
         assert_eq!(item["accounting"]["request_index"], 3);
         assert_eq!(item["record"]["settled_by"], "disposition");
+        assert_eq!(
+            item["accounting"]["settled_by"],
+            item["record"]["settled_by"]
+        );
         let required = sufficient.output_bytes();
         assert!(required > 1);
         let limit = required - 1;
@@ -7819,6 +7823,7 @@ mod funded_projection_error_tests {
         assert!(consumed
             .checked_add(*requested)
             .is_some_and(|next| next > limit));
+        assert_eq!(consumed.checked_add(*requested), Some(required));
         let original_failure = std::ptr::from_ref(failure);
         let (code, cause) = fsl_replay::output_admission_catalog(failure);
         let diagnostic =
