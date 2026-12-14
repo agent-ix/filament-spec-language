@@ -310,12 +310,12 @@ fn result_value(
 ) -> Result<Value, Box<NativeRunResultError>> {
     Ok(match result {
         PlanResult::ModelTestRefused(original) => {
-            let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the tester failure has one result owner"))?;
-            super::super::RunError::new(super::super::model_based_test::model_test_error(*failure), crate::Sources::default()).value()?
+            let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the tester failure has one result owner")).map_err(NativeRunResultError::from)?;
+            super::super::RunError::new(super::super::model_based_test::model_test_error(*failure), crate::Sources::default()).value().map_err(NativeRunResultError::from)?
         }
         PlanResult::PackageRefused(original) => {
-            let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the package failure has one result owner"))?;
-            super::super::RunError::new(super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value()?
+            let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the package failure has one result owner")).map_err(NativeRunResultError::from)?;
+            super::super::RunError::new(super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value().map_err(NativeRunResultError::from)?
         }
         PlanResult::Analysis(record) => {
             let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)
