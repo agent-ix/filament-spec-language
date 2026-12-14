@@ -272,18 +272,23 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         supplied: String,
         recomputed: String,
     ) -> Check<(), R::Stop> {
-        self.charge(
-            member
-                .len()
-                .saturating_add(supplied.len())
-                .saturating_add(recomputed.len()),
-        )?;
+        self.charge(supplied.len().saturating_add(recomputed.len()))?;
+        let mut pointer = String::new();
+        self.text(&mut pointer, member)?;
         Err(ReplayStop::Product(TaskProductReplayRefusal::Member {
             step,
-            member: member.to_owned(),
+            member: pointer,
             supplied,
             recomputed,
         }))
+    }
+
+    fn activation(&self, job: &TaskProductJob, transition: bool) -> Check<String, R::Stop> {
+        self.shown(Diagnostic::Activation {
+            task: self.task(job.task_index)?.name(),
+            occurrence: job.occurrence,
+            transition,
+        })
     }
 
     #[implements("FR-237-AC-16")]
@@ -1351,11 +1356,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             Some(at),
                             "/transition/type",
                             "transition".to_owned(),
-                            format!(
-                                "task-transition activate {}#{}",
-                                self.task(first.task_index)?.name(),
-                                first.occurrence
-                            ),
+                            self.activation(first, true)?,
                         );
                     } else {
                         return self.member(
@@ -1413,11 +1414,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                                 Some(index),
                                 "/transition",
                                 "end of trace".to_owned(),
-                                format!(
-                                    "activate {}#{}",
-                                    self.task(derived.task_index)?.name(),
-                                    derived.occurrence
-                                ),
+                                self.activation(derived, false)?,
                             );
                         };
                         let TaskProductTransition::Task(supplied) = &step.transition else {
@@ -1425,11 +1422,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                                 Some(index),
                                 "/transition",
                                 self.shown(Diagnostic::Step(&step.transition))?,
-                                format!(
-                                    "activate {}#{}",
-                                    self.task(derived.task_index)?.name(),
-                                    derived.occurrence
-                                ),
+                                self.activation(derived, false)?,
                             );
                         };
                         if supplied.action != TaskTransitionAction::Activate {
@@ -1437,11 +1430,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                                 Some(index),
                                 "/transition",
                                 self.shown(Diagnostic::Step(&step.transition))?,
-                                format!(
-                                    "activate {}#{}",
-                                    self.task(derived.task_index)?.name(),
-                                    derived.occurrence
-                                ),
+                                self.activation(derived, false)?,
                             );
                         }
                         if offset > 0 {

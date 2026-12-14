@@ -64,6 +64,115 @@ pub(super) fn replay_finite(
     meter.consumed(LimitKind::WorkUnits)
 }
 
+#[trace("FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
+#[test]
+fn activation_mismatch_text_uses_original_result_admission_before_allocation() {
+    let first = "a".repeat(512);
+    let second = "z".repeat(512);
+    let world = world(
+        &document(&[], &[("fire", &["phase"])]),
+        "",
+        &format!(
+            "{DENSE}\
+             pre Ready using v on M::Call::fire {{ self.phase = 0 }}\n\
+             post Fired using v on M::Call::fire {{ self.phase = 1 }}\n\
+             taskset S {{ task {first} sporadic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo;\n\
+             task {second} sporadic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 2 lo; }}\n\
+             release S.{first} on M::Call::fire;\n\
+             release S.{second} on M::Call::fire;\n\
+             schedulable SFp on S under fixed_priority;\n"
+        ),
+    );
+    let system = world.system();
+    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let initial = product.initial().unwrap().remove(0);
+    let group = product.source_steps(&initial).unwrap().remove(0);
+    let transitions = group.transitions();
+    assert_eq!(transitions.len(), 2);
+    let trace = TaskProductTrace {
+        initial_state: 0,
+        steps: transitions
+            .into_iter()
+            .map(|transition| TaskProductTraceStep {
+                delay: crate::zone_support::exact(0, 1),
+                transition,
+            })
+            .collect(),
+        lasso_entry: None,
+    };
+    let honest = finite_payload(&product, &trace);
+    let (subject, claim) = replay_inputs(&world);
+    let cancel = filament_exact::Cancel::new();
+    for case in 0..4 {
+        let mut payload = honest.clone();
+        let (pointer, expected) = match case {
+            0 => {
+                let TaskProductTransition::Task(identity) = &payload.prefix[0].transition else {
+                    panic!("native activation")
+                };
+                payload.prefix[0].transition =
+                    TaskProductTransition::Source(identity.release.clone());
+                (
+                    "/prefix/0/transition/type",
+                    format!("task-transition activate {first}#0"),
+                )
+            }
+            1 => {
+                payload.prefix.truncate(1);
+                ("/prefix/1/transition", format!("activate {second}#0"))
+            }
+            2 => {
+                let TaskProductTransition::Task(identity) = &payload.prefix[1].transition else {
+                    panic!("native activation")
+                };
+                payload.prefix[1].transition =
+                    TaskProductTransition::Source(identity.release.clone());
+                ("/prefix/1/transition", format!("activate {second}#0"))
+            }
+            _ => {
+                let TaskProductTransition::Task(identity) = &mut payload.prefix[1].transition
+                else {
+                    panic!("native activation")
+                };
+                identity.action = TaskTransitionAction::Dispatch;
+                ("/prefix/1/transition", format!("activate {second}#0"))
+            }
+        };
+        let invoke = |meter: &mut Meter| {
+            fsl_replay::replay_task_product_trace(
+                &subject,
+                &claim,
+                fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+                &payload,
+                &mut TaskReplayResources {
+                    accounting: meter,
+                    identity: system.identity_limits(),
+                    cancel: &cancel,
+                },
+            )
+        };
+        let mut meter = Meter::new(world.request().meter).with_cancel(cancel.clone());
+        let error = invoke(&mut meter).expect_err("adequate resources retain the precise mismatch");
+        assert!(
+            matches!(error, Refused::InvalidRuntimeInput { pointer: ref actual, ref recomputed, .. }
+            if actual == pointer && recomputed == &expected),
+            "{error:?}"
+        );
+        let needed = meter.consumed(LimitKind::ResultUnits);
+        assert!(needed > expected.len() as u64);
+        let mut limits = world.request().meter;
+        limits.result_units = needed - 1;
+        let mut short = Meter::new(limits).with_cancel(cancel.clone());
+        let error = invoke(&mut short)
+            .expect_err("one-short original result storage denies diagnostic construction");
+        assert!(
+            matches!(error, Refused::Resources(TaskReplayResourceRefusal::Accounting(ref stop))
+            if stop.limit_kind == LimitKind::ResultUnits && stop.limit == needed - 1),
+            "{error:?}"
+        );
+    }
+}
+
 #[trace("FR-237-AC-16")]
 #[test]
 fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {

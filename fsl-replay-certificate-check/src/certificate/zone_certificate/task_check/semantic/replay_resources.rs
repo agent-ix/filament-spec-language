@@ -31,6 +31,29 @@ pub(in super::super) enum Diagnostic<'a> {
     BorrowedBudget(Option<&'a Rational>),
     Step(&'a TaskProductTransition),
     Action(&'a TaskTransitionAction),
+    Activation {
+        task: &'a str,
+        occurrence: u64,
+        transition: bool,
+    },
+}
+
+struct ActivationDebug<'a> {
+    task: &'a str,
+    occurrence: &'a str,
+    transition: bool,
+}
+
+impl fmt::Debug for ActivationDebug<'_> {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.transition {
+            output.write_str("task-transition ")?;
+        }
+        output.write_str("activate ")?;
+        output.write_str(self.task)?;
+        output.write_str("#")?;
+        output.write_str(self.occurrence)
+    }
 }
 
 impl Scope<'_, '_> {
@@ -250,6 +273,18 @@ impl Scope<'_, '_> {
                     .transpose()?,
             ),
             Diagnostic::Action(value) => self.format(value),
+            Diagnostic::Activation {
+                task,
+                occurrence,
+                transition,
+            } => {
+                let occurrence = self.format(&occurrence)?;
+                self.format(&ActivationDebug {
+                    task,
+                    occurrence: &occurrence,
+                    transition,
+                })
+            }
             Diagnostic::Step(TaskProductTransition::Source(value)) => {
                 self.format(&StepDebug::Source(value))
             }
