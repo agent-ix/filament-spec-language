@@ -2858,7 +2858,7 @@ fn the_transfer_unit_emits_and_strict_reads_its_package() {
 
 /// The transfer result of `clause` in a `refinement_transfer` outcome.
 #[test]
-#[trace("FR-1030-AC-3", "FR-1030-AC-11", "FR-1030-AC-13", "FSpec-FR-820-AC-3", "FSpec-FR-820-AC-4")]
+#[trace("FR-1030-AC-3", "FR-1030-AC-11", "FR-1030-AC-13", "FR-620-AC-10", "FSpec-FR-820-AC-3", "FSpec-FR-820-AC-4")]
 fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admission() {
     use crate::support::refinement_cas::{self, Variant};
     use fsl_analyze::analyze::document::*;
@@ -3159,7 +3159,9 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                     [&wrong_concrete, &wrong_abstract], subject_limits).and_then(|selection|
                         settle_transfer(package, refinement.identity().unwrap(), &claim_key.claim,
                             inputs, &selection, Budget::default(), fsl_replay::CertificationPolicy::AdmitAny, Some(&read)));
-                assert!(matches!(result, Err(fsl_replay::planner::TransferSettlementRefusal::Model { side: actual, index: 0, .. }) if actual == side),
+                assert!(matches!(result, Err(fsl_replay::planner::TransferSettlementRefusal::Model {
+                    side: actual, index: 0, source: fsl_semantics::model::observation::AdmissionFailure::Refused(_),
+                }) if actual == side),
                     "coordinated wrong-model selection, origins {native_refinement}/{native_claim}, slot {slot}");
                 let mut wrong_concrete = concrete_binding.clone();
                 let mut wrong_abstract = abstract_binding.clone();
