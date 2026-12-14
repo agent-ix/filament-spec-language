@@ -186,6 +186,7 @@ fn references(slot: &FieldValue) -> Result<Vec<String>, AdmissionFailure> {
 /// slot's declared order: an option contributes its payload and a collection
 /// each of its elements. No element is expanded or rebuilt; each is compared
 /// whole by [`elements_equal`].
+#[implements("FR-106-AC-91")]
 pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<&Value>, AdmissionFailure> {
     let FieldValue::Present(present) = slot else {
         return Ok(Vec::new());
