@@ -32,7 +32,7 @@ pub(crate) use crate::internal::read::{
 pub(crate) use crate::read::{
     checked_package_refusal_code, hyper_roots, resolve_hyper_root, resolve_schedulability_root,
     resolve_state_graph_root, schedulability_roots, state_graph_roots, AdmittedPackages,
-    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier,
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart, CheckedGuardQuantifier,
     CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
     ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, HyperRoot,
     HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep, SchedulabilityRoot,

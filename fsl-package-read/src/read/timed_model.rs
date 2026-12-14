@@ -167,7 +167,7 @@ pub enum CheckedResetTarget {
 
 /// One part of a `clock_guard`: the constraints that hold in the operation
 /// when the predicate does.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq)]
 pub struct CheckedGuardPart {
     /// The part's Boolean expression node.
     pub predicate: CheckedNodeId,
@@ -176,8 +176,140 @@ pub struct CheckedGuardPart {
     /// The collection quantifier for an unbounded clock family, absent for
     /// an ordinary or bounded guard part.
     pub quantifier: Option<CheckedGuardQuantifier>,
+    /// Scoped families conjoined with the part's own constraints.
+    pub families: Vec<CheckedGuardFamily>,
     /// The part's `clock_constraint` nodes, in aggregate order.
     pub constraints: Vec<CheckedNodeId>,
+}
+
+/// A quantifier over the union of its child parts at each selected slot.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckedGuardFamily {
+    /// The admitted presence-read application over the original collection.
+    pub domain: CheckedNodeId,
+    /// The ordered selector parameters, including inherited selectors.
+    pub binders: Vec<CheckedNodeId>,
+    /// Whether every or some selected slot enables a child part.
+    pub quantifier: CheckedGuardQuantifier,
+    /// The nonempty per-slot disjunction; child scopes may nest.
+    pub parts: Vec<CheckedGuardPart>,
+}
+
+impl Drop for CheckedGuardPart {
+    fn drop(&mut self) {
+        filament_walk::drop_children(self, |part, pending| {
+            for family in &mut part.families {
+                pending.append(&mut family.parts);
+            }
+        });
+    }
+}
+
+impl Clone for CheckedGuardPart {
+    fn clone(&self) -> Self {
+        let mut pending = vec![(self, false)];
+        let mut built: Vec<Self> = Vec::new();
+        while let Some((part, finish)) = pending.pop() {
+            if !finish {
+                pending.push((part, true));
+                pending.extend(
+                    part.families
+                        .iter()
+                        .rev()
+                        .flat_map(|family| family.parts.iter().rev())
+                        .map(|part| (part, false)),
+                );
+                continue;
+            }
+            let count = part
+                .families
+                .iter()
+                .map(|family| family.parts.len())
+                .sum::<usize>();
+            let mut children = built.split_off(built.len() - count).into_iter();
+            built.push(Self {
+                predicate: part.predicate.clone(),
+                binders: part.binders.clone(),
+                quantifier: part.quantifier,
+                constraints: part.constraints.clone(),
+                families: part
+                    .families
+                    .iter()
+                    .map(|family| CheckedGuardFamily {
+                        domain: family.domain.clone(),
+                        binders: family.binders.clone(),
+                        quantifier: family.quantifier,
+                        parts: children.by_ref().take(family.parts.len()).collect(),
+                    })
+                    .collect(),
+            });
+        }
+        built.pop().expect("one root was cloned")
+    }
+}
+
+impl PartialEq for CheckedGuardPart {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some((left, right)) = pending.pop() {
+            if left.predicate != right.predicate
+                || left.binders != right.binders
+                || left.quantifier != right.quantifier
+                || left.constraints != right.constraints
+                || left.families.len() != right.families.len()
+            {
+                return false;
+            }
+            for (left, right) in left.families.iter().zip(&right.families) {
+                if left.domain != right.domain
+                    || left.binders != right.binders
+                    || left.quantifier != right.quantifier
+                    || left.parts.len() != right.parts.len()
+                {
+                    return false;
+                }
+                pending.extend(left.parts.iter().zip(&right.parts));
+            }
+        }
+        true
+    }
+}
+
+impl std::fmt::Debug for CheckedGuardPart {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use fsl_foundation::walk::{debug_tree, DebugField as F, DebugNode};
+        enum Node<'a> {
+            Part(&'a CheckedGuardPart),
+            Family(&'a CheckedGuardFamily),
+        }
+        debug_tree(out, Node::Part(self), |node| match node {
+            Node::Part(part) => DebugNode::record(
+                "CheckedGuardPart",
+                [
+                    ("predicate", F::Value(&part.predicate)),
+                    ("binders", F::Value(&part.binders)),
+                    ("quantifier", F::Value(&part.quantifier)),
+                    (
+                        "families",
+                        F::Nodes(part.families.iter().map(Node::Family).collect()),
+                    ),
+                    ("constraints", F::Value(&part.constraints)),
+                ],
+            ),
+            Node::Family(family) => DebugNode::record(
+                "CheckedGuardFamily",
+                [
+                    ("domain", F::Value(&family.domain)),
+                    ("binders", F::Value(&family.binders)),
+                    ("quantifier", F::Value(&family.quantifier)),
+                    (
+                        "parts",
+                        F::Nodes(family.parts.iter().map(Node::Part).collect()),
+                    ),
+                ],
+            ),
+        })
+    }
 }
 
 /// The collection quantifier on a family guard part.
@@ -665,54 +797,7 @@ fn project_guard(node: &CheckedSemanticNodeV2) -> Result<ClockGuardNode, TimedMo
         return Err(TimedModelError::ClockGuardReferenceHasWrongForm);
     }
     let body = &node.body;
-    let parts = aggregate(binding(body, "parts")?)?
-        .iter()
-        .map(|part| {
-            let members = aggregate(part)?;
-            let (predicate, remaining) = members
-                .split_first()
-                .ok_or(TimedModelError::AGuardPartIsEmpty)?;
-            let CheckedTerm::Binding { name, value, .. } = predicate else {
-                return Err(TimedModelError::AGuardPartDoesNotBeginWithItsPredicate);
-            };
-            if name.as_ref() != "predicate" {
-                return Err(TimedModelError::AGuardPartDoesNotBeginWithItsPredicate);
-            }
-            let (binders, remaining) = match remaining.split_first() {
-                Some((CheckedTerm::Binding { name, value, .. }, rest))
-                    if name.as_ref() == "binders" =>
-                {
-                    (reference_list(value)?, rest)
-                }
-                _ => (Vec::new(), remaining),
-            };
-            let (quantifier, constraints) = match remaining.split_first() {
-                Some((CheckedTerm::Binding { name, value, .. }, rest))
-                    if name.as_ref() == "quantifier" =>
-                {
-                    let quantifier = match literal_text(value)? {
-                        "each" => CheckedGuardQuantifier::Each,
-                        "some" => CheckedGuardQuantifier::Some,
-                        _ => return Err(TimedModelError::AGuardPartHasAnUnknownQuantifier),
-                    };
-                    (Some(quantifier), rest)
-                }
-                _ => (None, remaining),
-            };
-            if quantifier.is_some() && (binders.is_empty() || constraints.is_empty()) {
-                return Err(TimedModelError::AFamilyGuardPartNeedsBindersAndConstraints);
-            }
-            Ok(CheckedGuardPart {
-                predicate: reference(value)?,
-                binders,
-                quantifier,
-                constraints: constraints
-                    .iter()
-                    .map(reference)
-                    .collect::<Result<_, _>>()?,
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let parts = project_guard_parts(aggregate(binding(body, "parts")?)?)?;
     Ok(ClockGuardNode {
         metadata: TimedNodeMetadata::from_node(node),
         operation: reference(binding(body, "operation")?)?,
@@ -721,6 +806,108 @@ fn project_guard(node: &CheckedSemanticNodeV2) -> Result<ClockGuardNode, TimedMo
             .map(reference)
             .transpose()?,
     })
+}
+
+/// Build nested parts in postorder without using the native call stack.
+fn project_guard_parts(terms: &[CheckedTerm]) -> Result<Vec<CheckedGuardPart>, TimedModelError> {
+    enum Frame<'a> {
+        Enter(&'a CheckedTerm),
+        Finish(CheckedGuardPart, Vec<usize>),
+    }
+    let mut pending: Vec<_> = terms.iter().rev().map(Frame::Enter).collect();
+    let mut built: Vec<CheckedGuardPart> = Vec::new();
+    while let Some(frame) = pending.pop() {
+        match frame {
+            Frame::Finish(mut part, counts) => {
+                let total: usize = counts.iter().sum();
+                let children = built.split_off(built.len() - total);
+                let mut children = children.into_iter();
+                for (family, count) in part.families.iter_mut().zip(counts) {
+                    family.parts.extend(children.by_ref().take(count));
+                }
+                built.push(part);
+            }
+            Frame::Enter(part) => {
+                let members = aggregate(part)?;
+                let (predicate, remaining) = members
+                    .split_first()
+                    .ok_or(TimedModelError::AGuardPartIsEmpty)?;
+                let CheckedTerm::Binding { name, value, .. } = predicate else {
+                    return Err(TimedModelError::AGuardPartDoesNotBeginWithItsPredicate);
+                };
+                if name.as_ref() != "predicate" {
+                    return Err(TimedModelError::AGuardPartDoesNotBeginWithItsPredicate);
+                }
+                let (binders, remaining) = match remaining.split_first() {
+                    Some((CheckedTerm::Binding { name, value, .. }, rest))
+                        if name.as_ref() == "binders" =>
+                    {
+                        (reference_list(value)?, rest)
+                    }
+                    _ => (Vec::new(), remaining),
+                };
+                let (quantifier, remaining) = match remaining.split_first() {
+                    Some((CheckedTerm::Binding { name, value, .. }, rest))
+                        if name.as_ref() == "quantifier" =>
+                    {
+                        let quantifier = match literal_text(value)? {
+                            "each" => CheckedGuardQuantifier::Each,
+                            "some" => CheckedGuardQuantifier::Some,
+                            _ => return Err(TimedModelError::AGuardPartHasAnUnknownQuantifier),
+                        };
+                        (Some(quantifier), rest)
+                    }
+                    _ => (None, remaining),
+                };
+                let mut families = Vec::new();
+                let mut counts = Vec::new();
+                let mut children = Vec::new();
+                let constraints = match remaining.split_first() {
+                    Some((CheckedTerm::Binding { name, value, .. }, rest))
+                        if name.as_ref() == "families" =>
+                    {
+                        for family in aggregate(value)? {
+                            let parts = aggregate(binding(family, "parts")?)?;
+                            families.push(CheckedGuardFamily {
+                                domain: reference(binding(family, "domain")?)?,
+                                binders: reference_list(binding(family, "binders")?)?,
+                                quantifier: match literal_text(binding(family, "quantifier")?)? {
+                                    "each" => CheckedGuardQuantifier::Each,
+                                    "some" => CheckedGuardQuantifier::Some,
+                                    _ => {
+                                        return Err(
+                                            TimedModelError::AGuardPartHasAnUnknownQuantifier,
+                                        )
+                                    }
+                                },
+                                parts: Vec::new(),
+                            });
+                            counts.push(parts.len());
+                            children.extend(parts);
+                        }
+                        rest
+                    }
+                    _ => remaining,
+                };
+                if quantifier.is_some() && (binders.is_empty() || constraints.is_empty()) {
+                    return Err(TimedModelError::AFamilyGuardPartNeedsBindersAndConstraints);
+                }
+                let part = CheckedGuardPart {
+                    predicate: reference(value)?,
+                    binders,
+                    quantifier,
+                    families,
+                    constraints: constraints
+                        .iter()
+                        .map(reference)
+                        .collect::<Result<_, _>>()?,
+                };
+                pending.push(Frame::Finish(part, counts));
+                pending.extend(children.into_iter().rev().map(Frame::Enter));
+            }
+        }
+    }
+    Ok(built)
 }
 
 fn project_invariant(node: &CheckedSemanticNodeV2) -> Result<TimeInvariantNode, TimedModelError> {

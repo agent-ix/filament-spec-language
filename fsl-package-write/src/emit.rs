@@ -6252,6 +6252,7 @@ fn write_clauses(
                 predicate: node_id(ids, &part.predicate),
                 binders: part.binders.iter().map(|key| node_id(ids, key)).collect(),
                 quantifier: None,
+                families: Vec::new(),
                 constraints,
             });
         }

@@ -305,28 +305,7 @@ fn write_reset(reset: &ClockResetNode, types: &TimedLiteralTypes) -> CheckedSema
 }
 
 fn write_guard(guard: &ClockGuardNode, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
-    let parts = guard
-        .parts
-        .iter()
-        .map(|part| {
-            let binders = (!part.binders.is_empty())
-                .then(|| binding_term("binders", reference_terms(&part.binders)));
-            let quantifier = part.quantifier.map(|quantifier| {
-                let spelling = match quantifier {
-                    CheckedGuardQuantifier::Each => "each",
-                    CheckedGuardQuantifier::Some => "some",
-                };
-                binding_term("quantifier", text_literal(&types.text, spelling))
-            });
-            aggregate_term(
-                std::iter::once(binding_term("predicate", reference_term(&part.predicate)))
-                    .chain(binders)
-                    .chain(quantifier)
-                    .chain(part.constraints.iter().map(reference_term))
-                    .collect(),
-            )
-        })
-        .collect();
+    let parts = write_guard_parts(&guard.parts, types);
     metadata_node(
         &guard.metadata,
         TimedModelForm::Guard,
@@ -340,6 +319,92 @@ fn write_guard(guard: &ClockGuardNode, types: &TimedLiteralTypes) -> CheckedSema
             .collect(),
         ),
     )
+}
+
+fn write_guard_parts(
+    parts: &[fsl_package_read::CheckedGuardPart],
+    types: &TimedLiteralTypes,
+) -> Vec<CheckedTerm> {
+    enum Frame<'a> {
+        Enter(&'a fsl_package_read::CheckedGuardPart),
+        Finish(&'a fsl_package_read::CheckedGuardPart),
+    }
+    let mut pending: Vec<_> = parts.iter().rev().map(Frame::Enter).collect();
+    let mut built = Vec::new();
+    while let Some(frame) = pending.pop() {
+        let part = match frame {
+            Frame::Enter(part) => {
+                pending.push(Frame::Finish(part));
+                pending.extend(
+                    part.families
+                        .iter()
+                        .rev()
+                        .flat_map(|family| family.parts.iter().rev())
+                        .map(Frame::Enter),
+                );
+                continue;
+            }
+            Frame::Finish(part) => part,
+        };
+        let count = part
+            .families
+            .iter()
+            .map(|family| family.parts.len())
+            .sum::<usize>();
+        let children = built.split_off(built.len() - count);
+        let mut children = children.into_iter();
+        let families = (!part.families.is_empty()).then(|| {
+            binding_term(
+                "families",
+                aggregate_term(
+                    part.families
+                        .iter()
+                        .map(|family| {
+                            aggregate_term(vec![
+                                binding_term("domain", reference_term(&family.domain)),
+                                binding_term("binders", reference_terms(&family.binders)),
+                                binding_term(
+                                    "quantifier",
+                                    text_literal(
+                                        &types.text,
+                                        match family.quantifier {
+                                            CheckedGuardQuantifier::Each => "each",
+                                            CheckedGuardQuantifier::Some => "some",
+                                        },
+                                    ),
+                                ),
+                                binding_term(
+                                    "parts",
+                                    aggregate_term(
+                                        children.by_ref().take(family.parts.len()).collect(),
+                                    ),
+                                ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            )
+        });
+        let binders = (!part.binders.is_empty())
+            .then(|| binding_term("binders", reference_terms(&part.binders)));
+        let quantifier = part.quantifier.map(|quantifier| {
+            let spelling = match quantifier {
+                CheckedGuardQuantifier::Each => "each",
+                CheckedGuardQuantifier::Some => "some",
+            };
+            binding_term("quantifier", text_literal(&types.text, spelling))
+        });
+        let part_term = aggregate_term(
+            std::iter::once(binding_term("predicate", reference_term(&part.predicate)))
+                .chain(binders)
+                .chain(quantifier)
+                .chain(families)
+                .chain(part.constraints.iter().map(reference_term))
+                .collect(),
+        );
+        built.push(part_term);
+    }
+    built
 }
 
 /// FSpec FR-322-AC-454: the final `point_anchor` binding of a point-bound

@@ -298,6 +298,7 @@ pub mod internal {
         #[cfg(feature = "test-support")]
         pub mod reader_fixtures {
             pub use crate::read::test_support::{
+                admitted_guard_family_witness, admitted_fixture_bytes,
                 admitted_fixture_graph, fspec_directory, read_fixture_graph, FixtureSupportError,
             };
         }

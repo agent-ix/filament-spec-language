@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The authored grouped witness reaches the real byte reader unchanged.
+
+use super::*;
+
+const FIXTURE: &str = "fixtures/positive-guard-families.json";
+
+fn read_raw(envelope: &Value) -> Read {
+    let evidence = fixture_evidence(Some(FIXTURE), envelope, envelope, &[]);
+    read_v2(
+        &serde_json::to_vec(envelope).unwrap(),
+        identity(envelope["name"].as_str().unwrap()),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+}
+
+fn assert_projection(part: &crate::CheckedGuardPart, wire: &Value) {
+    let mut pending = vec![(part, wire)];
+    while let Some((part, wire)) = pending.pop() {
+        let members = wire["members"].as_array().unwrap();
+        let bound = |name| {
+            members
+                .iter()
+                .find(|member| member["name"] == name)
+                .map(|member| &member["value"])
+        };
+        assert_eq!(
+            serde_json::to_value(&part.predicate).unwrap(),
+            bound("predicate").unwrap()["target"]
+        );
+        let expected_binders: Vec<_> = bound("binders")
+            .into_iter()
+            .flat_map(|value| value["members"].as_array().unwrap())
+            .map(|value| value["target"].clone())
+            .collect();
+        assert_eq!(
+            serde_json::to_value(&part.binders).unwrap(),
+            json!(expected_binders)
+        );
+        assert_eq!(
+            part.quantifier.map(|q| match q {
+                crate::CheckedGuardQuantifier::Each => "each",
+                crate::CheckedGuardQuantifier::Some => "some",
+            }),
+            bound("quantifier").and_then(|v| v["value"].as_str())
+        );
+        let expected_constraints: Vec<_> = members
+            .iter()
+            .filter(|member| member["term"] == "reference")
+            .map(|member| member["target"].clone())
+            .collect();
+        assert_eq!(
+            serde_json::to_value(&part.constraints).unwrap(),
+            json!(expected_constraints)
+        );
+        let expected_families: Vec<_> = bound("families")
+            .into_iter()
+            .flat_map(|value| value["members"].as_array().unwrap())
+            .collect();
+        assert_eq!(part.families.len(), expected_families.len());
+        for (family, expected) in part.families.iter().zip(expected_families) {
+            let binding = |name| {
+                &expected["members"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|member| member["name"] == name)
+                    .unwrap()["value"]
+            };
+            assert_eq!(
+                serde_json::to_value(&family.domain).unwrap(),
+                binding("domain")["target"]
+            );
+            let binders: Vec<_> = binding("binders")["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value["target"].clone())
+                .collect();
+            assert_eq!(
+                serde_json::to_value(&family.binders).unwrap(),
+                json!(binders)
+            );
+            assert_eq!(
+                match family.quantifier {
+                    crate::CheckedGuardQuantifier::Each => "each",
+                    crate::CheckedGuardQuantifier::Some => "some",
+                },
+                binding("quantifier")["value"].as_str().unwrap()
+            );
+            let parts = binding("parts")["members"].as_array().unwrap();
+            assert_eq!(family.parts.len(), parts.len());
+            pending.extend(family.parts.iter().zip(parts));
+        }
+    }
+}
+
+#[test]
+#[trace(
+    "FSpec-FR-322-AC-568",
+    "FSpec-FR-322-AC-569",
+    "FSpec-FR-322-AC-570",
+    "FSpec-FR-772-AC-3"
+)]
+fn guard_families_reader_preserves_authored_scopes_and_refusals() {
+    let (_fspec, directory, _) = fspec_v2_fixtures();
+    let base = read_fixture(&directory.join("positive-guard-families.json"));
+    let vectors = read_fixture(
+        &directory
+            .parent()
+            .unwrap()
+            .join("guard-family-vectors.json"),
+    );
+    let mut outcomes = (0, 0);
+    for case in vectors["reader_cases"].as_array().unwrap() {
+        let mut wire = base.clone();
+        apply_json_patch(&mut wire, &case["patch"]);
+        let outcome = read_raw(&wire);
+        if case["expected"] == "admitted" {
+            let Read::Verified {
+                admitted,
+                timed_models,
+                ..
+            } = outcome
+            else {
+                panic!("{}: {outcome:?}", case["id"]);
+            };
+            let guard = timed_models
+                .iter()
+                .flat_map(|model| &model.guards)
+                .find(|guard| !guard.parts[0].families.is_empty())
+                .unwrap();
+            let family = &guard.parts[0].families[0];
+            let node = admitted
+                .resolved_graph()
+                .nodes
+                .iter()
+                .find(|node| node.node_id == guard.metadata.node_id)
+                .unwrap();
+            let body = serde_json::to_value(&node.body).unwrap();
+            assert_projection(&guard.parts[0], &body["members"][1]["value"]["members"][0]);
+            assert_eq!(family.domain, admitted.resolved_graph().nodes[91].node_id);
+            assert_eq!(
+                family.binders,
+                vec![admitted.resolved_graph().nodes[66].node_id.clone()]
+            );
+            assert_eq!(
+                family.quantifier,
+                if case["subject"] == "some"
+                    || case["subject"] == "two-families-some-each"
+                    || case["subject"] == "two-families-some-some"
+                {
+                    super::super::CheckedGuardQuantifier::Some
+                } else {
+                    super::super::CheckedGuardQuantifier::Each
+                }
+            );
+            let mut pending = vec![&guard.parts[0]];
+            let mut family_count = 0;
+            let mut constraints = Vec::new();
+            while let Some(part) = pending.pop() {
+                constraints.extend(&part.constraints);
+                family_count += part.families.len();
+                for family in &part.families {
+                    assert!(!family.parts.is_empty());
+                    pending.extend(&family.parts);
+                }
+            }
+            let nested = matches!(
+                case["subject"].as_str(),
+                Some("nested-each" | "nested-some" | "valid-prefix")
+            );
+            assert_eq!(
+                family_count,
+                if nested
+                    || case["subject"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("two-families")
+                {
+                    2
+                } else {
+                    1
+                },
+                "{}",
+                case["id"]
+            );
+            if case["subject"] == "each" {
+                assert_eq!(family.parts.len(), 2);
+                assert_eq!(constraints.len(), 2);
+                assert_eq!(
+                    family.parts[0].constraints,
+                    vec![admitted.resolved_graph().nodes[92].node_id.clone()]
+                );
+                assert_eq!(
+                    family.parts[1].constraints,
+                    vec![admitted.resolved_graph().nodes[93].node_id.clone()]
+                );
+            }
+            outcomes.0 += 1;
+        } else {
+            let Read::Refused(V2ReadRefusal::Envelope { refusal, .. }) = &outcome else {
+                panic!("{}: expected strict refusal, got {outcome:?}", case["id"]);
+            };
+            assert_eq!(serde_json::to_value(refusal.code).unwrap(), case["code"]);
+            assert_eq!(serde_json::to_value(refusal.cause).unwrap(), case["cause"]);
+            assert_eq!(locus_pointer(refusal).as_deref(), case["locus"].as_str());
+            outcomes.1 += 1;
+        }
+    }
+    assert_eq!(outcomes, (10, 11));
+}
+
+#[test]
+#[trace("FSpec-FR-415-AC-33", "FSpec-FR-322-AC-568", "FR-940-AC-39")]
+fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
+    let (_fspec, directory, _) = fspec_v2_fixtures();
+    let wire = read_fixture(&directory.join("positive-guard-families.json"));
+    let Read::Verified { admitted, .. } = read_raw(&wire) else {
+        panic!("witness admits")
+    };
+    let state = fsl_semantics::model::state::StateModel::from_views(
+        Vec::new(),
+        &filament_semantic_value::declaration::TypeEnvironment::default(),
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+    );
+    let failure = crate::BarePackage::new(&admitted)
+        .direct_dense_tables(&state)
+        .unwrap_err();
+    assert_eq!(
+        failure,
+        crate::BareTimedModelFailure::GuardFamilies(
+            admitted.resolved_graph().nodes[94].node_id.clone()
+        )
+    );
+    assert!(failure.to_string().contains("timed guard families"));
+}
+
+#[test]
+#[trace("FR-356-AC-8", "FR-356-AC-11")]
+fn guard_families_deep_clone_compare_debug_and_drop_use_heap_walks() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let node = filament_contract_model::CheckedNodeId {
+                package: "p".into(),
+                path: Vec::new(),
+                ordinal: 0,
+            };
+            let make = |families| crate::CheckedGuardPart {
+                predicate: node.clone(),
+                binders: Vec::new(),
+                quantifier: None,
+                families,
+                constraints: Vec::new(),
+            };
+            let mut part = make(Vec::new());
+            for _ in 0..10_000 {
+                part = make(vec![crate::CheckedGuardFamily {
+                    domain: node.clone(),
+                    binders: vec![node.clone()],
+                    quantifier: crate::CheckedGuardQuantifier::Each,
+                    parts: vec![part],
+                }]);
+            }
+            let cloned = part.clone();
+            assert_eq!(part, cloned);
+            struct Count(usize);
+            impl std::fmt::Write for Count {
+                fn write_str(&mut self, value: &str) -> std::fmt::Result {
+                    self.0 += value.len();
+                    Ok(())
+                }
+            }
+            let mut count = Count(0);
+            std::fmt::write(&mut count, format_args!("{part:?}")).unwrap();
+            assert!(count.0 > 10_000);
+            drop(part);
+            drop(cloned);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

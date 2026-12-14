@@ -17,6 +17,72 @@ use crate::V2ReadLimits;
 const TIMED_MODEL_NODES: &str = "fixtures/positive-timed-model-nodes.json";
 const TICK_TIMED_MODEL_NODES: &str = "fixtures/positive-tick-timed-model-nodes.json";
 
+#[test]
+#[trace("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
+fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
+    use fsl_package_read::internal::test_support::reader_fixtures::{
+        admitted_fixture_bytes, admitted_guard_family_witness,
+    };
+    let original = admitted_guard_family_witness().unwrap();
+    let models = crate::read::TimedModelNodes::from_admitted(&original).unwrap();
+    let written =
+        crate::emit::emit_timed_models(&original, &models, crate::EmitLimits::fixture()).unwrap();
+    let reread = admitted_fixture_bytes(
+        "fixtures/positive-guard-families.json",
+        written.package().bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::read::TimedModelNodes::from_admitted(&reread).unwrap(),
+        models
+    );
+    let before: Vec<_> = original
+        .resolved_graph()
+        .nodes
+        .iter()
+        .filter(|node| node.node_tag.as_ref() == "timed_model")
+        .collect();
+    let after: Vec<_> = reread
+        .resolved_graph()
+        .nodes
+        .iter()
+        .filter(|node| node.node_tag.as_ref() == "timed_model")
+        .collect();
+    assert_eq!(
+        before, after,
+        "all timed bodies, original IDs and operand positions survive"
+    );
+    let guard = models
+        .iter()
+        .flat_map(|model| &model.guards)
+        .find(|guard| !guard.parts[0].families.is_empty())
+        .unwrap();
+    assert_eq!(
+        guard.parts[0].families[0].parts.len(),
+        2,
+        "both alternatives of [3ms,9ms] survive"
+    );
+    for guard in models
+        .iter()
+        .flat_map(|model| &model.guards)
+        .filter(|guard| guard.parts[0].families.is_empty())
+    {
+        let source = before
+            .iter()
+            .find(|node| node.node_id == guard.metadata.node_id)
+            .unwrap();
+        let output = after
+            .iter()
+            .find(|node| node.node_id == guard.metadata.node_id)
+            .unwrap();
+        assert_eq!(
+            serde_json::to_vec(source).unwrap(),
+            serde_json::to_vec(output).unwrap(),
+            "legacy node bytes unchanged"
+        );
+    }
+}
+
 fn fspec_v2_fixtures() -> (tempfile::TempDir, PathBuf) {
     let fspec = crate::test_support::fspec_directory();
     let directory = fspec.path().join("proposals/checked-package-v2/fixtures");
