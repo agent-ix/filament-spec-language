@@ -5,7 +5,7 @@ use super::receiver_frames::fixture;
 use super::*;
 
 const BEFORE: &str = "true and // é\nself.value >= amount";
-const AFTER: &str = "result >= amount and self.value >= amount";
+const AFTER: &str = "result >= amount and self.value >= pre(self.value)";
 
 fn document() -> Value {
     let mut document = fixture::document(&["bump"], &[]);
@@ -155,6 +155,28 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
             "model line/column metadata cannot become an original-artifact byte zero"
         );
     }
+    let post = graph
+        .checked()
+        .operation_clauses()
+        .iter()
+        .find(|clause| {
+            clause.kind() == filament_semantic_value::location::OperationClauseKind::Ensures
+        })
+        .unwrap();
+    assert!(post.has_result());
+    assert_eq!(post.slots(), 3);
+    let post_parameters = post
+        .parameters()
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(post_parameters, ["self", "result", "amount"]);
+    assert!(post.reads().any(|(_, observation)| {
+        observation == filament_checked::model::observation::Observation::Pre
+    }));
+    assert!(post.reads().any(|(_, observation)| {
+        observation == filament_checked::model::observation::Observation::Post
+    }));
     let emission =
         emit_checked(&CheckedPackage::link(graph)).expect("checked imported clauses emit");
     assert!(emission.omitted().is_empty());
@@ -184,6 +206,44 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
             ("precondition".into(), 1),
             ("precondition".into(), 2)
         ]
+    );
+    let post = clauses
+        .iter()
+        .find(|node| node["body"]["operation"]["member"]["clause"] == "postcondition")
+        .unwrap();
+    let parameters = post["body"]["arguments"][0]["members"].as_array().unwrap();
+    assert_eq!(parameters.len(), post_parameters.len());
+    let nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
+    for (level, (parameter, expected)) in parameters.iter().zip(&post_parameters).enumerate() {
+        let node = nodes
+            .iter()
+            .find(|node| node["node_id"] == parameter["target"])
+            .unwrap();
+        assert_eq!(node["semantic_form"], "parameter");
+        assert_eq!(
+            super::clock_places::member(&node["body"], "name")["value"],
+            *expected
+        );
+        assert_eq!(
+            super::clock_places::member(&node["body"], "level")["value"],
+            level.to_string()
+        );
+    }
+    let mut pending = vec![post["body"]["arguments"][2]["target"].clone()];
+    let mut visited = Vec::new();
+    let mut pre_read = false;
+    while let Some(id) = pending.pop() {
+        if visited.contains(&id) {
+            continue;
+        }
+        visited.push(id.clone());
+        let node = nodes.iter().find(|node| node["node_id"] == id).unwrap();
+        pre_read |= node["body"]["operation"]["identity"] == "filament.op.state.pre";
+        pending.extend(node["dependencies"].as_array().unwrap().iter().cloned());
+    }
+    assert!(
+        pre_read,
+        "the postcondition body retains its checked pre-state read"
     );
     assert!(wire
         .get("claim_names")

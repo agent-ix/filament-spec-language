@@ -28,6 +28,7 @@ fn source_locus_diagnostic_never_invents_original_artifact_byte_zero() {
     let refusal = parse_document(document.to_string().as_bytes(), IntakeLimits::default())
         .expect_err("only the unknown member is malformed");
     assert_eq!(refusal.code, Code::InvalidModelBinding);
+    assert_eq!(refusal.cause.as_str(), "malformed-declaration");
     let ModelRefusalCause::IntakeMalformedDeclaration {
         node: actual,
         artifact,
@@ -44,7 +45,11 @@ fn source_locus_diagnostic_never_invents_original_artifact_byte_zero() {
     assert!(refusal
         .detail
         .contains("agent-ix.semantic-ir.SCHEMA_VIOLATION"));
-    assert!(refusal
-        .detail
-        .contains("/ir/types/0/unrecognizedTypeMember"));
+    assert!(
+        refusal.detail.contains(&format!(
+            "agent-ix.semantic-ir.SCHEMA_VIOLATION at /ir/types/0 (owner {node})"
+        )),
+        "the reader locates an unknown property at its containing object: {}",
+        refusal.detail
+    );
 }
