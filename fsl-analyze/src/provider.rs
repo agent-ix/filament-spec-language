@@ -2876,9 +2876,7 @@ pub(crate) fn settle_items(
                     {
                         defect(ToolFailure::UnroutedItem)
                     }
-                    Some(answer) if answer.kind != kind => {
-                        defect(ToolFailure::UnadvertisedKind)
-                    }
+                    Some(answer) if answer.kind != kind => defect(ToolFailure::UnadvertisedKind),
                     Some(answer) => Ok(answer),
                 }
             } else {
