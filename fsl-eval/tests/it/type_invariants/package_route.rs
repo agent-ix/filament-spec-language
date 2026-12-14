@@ -539,7 +539,14 @@ fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
             ))) => error,
             other => panic!("the first unpaid environment charge remains native: {other:?}"),
         };
-        assert!(format!("{first_denial:?}").contains("state-object-type-environment"));
+        match first_denial.native() {
+            fsl_package::NativeJoinFailure::Rows(error) => {
+                assert_eq!(error.denied(), exhausted.first_unpaid());
+                assert_eq!(error.configured_bound(), Some(7));
+                assert_eq!(error.locus().unwrap().form, "bare-world-type-environment");
+            }
+            other => panic!("the owning world read retains its first unpaid charge: {other:?}"),
+        }
         assert_eq!(exhausted.consumed().work, 7);
 
         let cancelled = Cancel::new();
