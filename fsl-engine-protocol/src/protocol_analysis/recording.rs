@@ -5146,8 +5146,22 @@ fn requirement_verdict(
                 .iter()
                 .filter_map(|position| {
                     let record = document.observations[*position].record.as_ref()?;
-                    recording_value(record, &subject, input.types)?;
-                    Some(record.to_string())
+                    let value = recording_value(record, &subject, input.types)?;
+                    let json = match input.enum_members {
+                        Some(members) => fsl_eval::simulation::model::typed_value_json_with_enum_members(
+                            &value,
+                            input.types,
+                            &[],
+                            members,
+                        ),
+                        None => fsl_eval::simulation::model::typed_value_json(
+                            &value,
+                            input.types,
+                            &[],
+                            &[],
+                        ),
+                    }?;
+                    sample_document_text(&json)
                 })
                 .collect();
             if records.is_empty() {
@@ -9671,4 +9685,26 @@ fn recording_window_replayed(
         }
     }
     Ok(false)
+}
+
+/// The package evaluator's sample document of a record value: its field map,
+/// each field in the one-key form `{family: value}` (FR-181). `None` for a value
+/// that is not a record of scalar-family fields.
+fn sample_document_text(typed: &serde_json::Value) -> Option<String> {
+    let fields = typed.get("fields")?.as_array()?;
+    let mut document = serde_json::Map::new();
+    for field in fields {
+        let name = field.get("name")?.as_str()?;
+        let value = field.get("value")?;
+        let family = value.get("type")?.as_str()?;
+        let mut tagged = serde_json::Map::new();
+        tagged.insert(family.to_owned(), value.get("value")?.clone());
+        document.insert(name.to_owned(), serde_json::Value::Object(tagged));
+    }
+    let bytes = filament_canonical::to_vec(
+        &serde_json::Value::Object(document),
+        filament_canonical::Limits::new(1 << 24),
+    )
+    .ok()?;
+    String::from_utf8(bytes).ok()
 }

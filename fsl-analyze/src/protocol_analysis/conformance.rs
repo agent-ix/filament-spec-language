@@ -1839,7 +1839,7 @@ fn recording_owner_refusal_terminal(
 }
 
 #[implements("FR-895-AC-1", "FR-895-AC-56")]
-fn recording_complete_terminal(
+pub(super) fn recording_complete_terminal(
     index: fsl_foundation::RequestIndex,
     assessment: &super::recording::RecordingAssessment,
     backend: fsl_foundation::BackendId,
@@ -4044,4 +4044,14 @@ mod tests {
         );
         assert!(output.replay.is_none());
     }
+}
+
+/// The terminal the finite assessment of `assessment` publishes.
+#[cfg(feature = "test-support")]
+pub fn recording_terminal(assessment: &super::recording::RecordingAssessment) -> TerminalRecord {
+    recording_complete_terminal(
+        fsl_foundation::RequestIndex::new(0),
+        assessment,
+        fsl_foundation::BackendId::new(super::manifest::BACKEND_ID),
+    )
 }
