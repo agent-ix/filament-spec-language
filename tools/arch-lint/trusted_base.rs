@@ -93,6 +93,7 @@ pub(crate) struct BaseRow {
     /// The canonical prefix of `modules`.
     pub(crate) prefix: &'static str,
     pub(crate) extent: Extent,
+    /// Exception row IDs and explicit producer-only source file selectors.
     pub(crate) except: &'static [&'static str],
     /// The items recorded under the row, canonical.
     pub(crate) recorded: &'static [&'static str],
@@ -513,8 +514,12 @@ impl Check<'_> {
             .iter()
             .filter(|row| row.extent == Extent::Module && self.row_holds(row, item))
             .max_by_key(|row| row.modules.iter().map(|name| name.len()).max());
-        let module_row =
-            nested.is_some_and(|row| !row.except.iter().any(|id| self.row_concerns(id, item)));
+        let module_row = nested.is_some_and(|row| {
+            !row.except.iter().any(|selector| {
+                self.row_concerns(selector, item)
+                    || (selector.contains('/') && self.covers(selector, item))
+            })
+        });
         module_row
             || self.policy.base.iter().any(|row| {
                 row.recorded.contains(&item.path.as_str())
@@ -855,12 +860,7 @@ impl Check<'_> {
         format!("{}:{line}", self.index.file_of(module))
     }
 
-    #[implements(
-        "FR-1051-AC-2",
-        "FR-1051-AC-3",
-        "FR-1051-AC-7",
-        "FR-1051-AC-10"
-    )]
+    #[implements("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-7", "FR-1051-AC-10")]
     #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     #[implements("FR-1051-AC-39")]
     fn run(&self) -> Outcome {

@@ -14,6 +14,126 @@ use super::{
 mod route_rules;
 
 #[test]
+#[trace("FR-1051-AC-1", "FR-1051-AC-2", "FR-1051-AC-8")]
+fn task_native_accessors_do_not_readmit_producer_behavior() {
+    const GETTER: &str = "fsl_eval::simulation::model::task_automaton::Guard::alternatives";
+    assert!(data::FSL.codec.contains(&(GETTER, "C-3")));
+    assert!(!data::FSL.exceptions.iter().any(|row| row.id == "S-8"));
+    assert!(!data::FSL.entries.iter().any(|entry| entry.row == "S-8"));
+    for retain_b6 in [true, false] {
+        let fixture = Fixture::new();
+        fixture.write("fsl-eval/src/lib.rs", "pub mod simulation { pub mod model { pub mod task_automaton; pub mod task_key; pub mod task_product; } }");
+        fixture.write("fsl-eval/src/simulation/model/task_automaton.rs", "pub struct Guard { pub alternatives: Vec<bool> } impl Guard { pub fn alternatives(&self) -> &[bool] { &self.alternatives } pub fn holds(&self) -> bool { self.alternatives.iter().any(|value| *value) } } pub struct TaskAutomaton; impl TaskAutomaton { pub fn new() -> Self { Self } }");
+        fixture.write(
+            "fsl-eval/src/simulation/model/task_key.rs",
+            "pub fn write_task_control() {}\n",
+        );
+        fixture.write("fsl-eval/src/simulation/model/task_product.rs", "pub struct TaskProductSystem; impl TaskProductSystem { pub fn new() -> Self { Self } }\n");
+        let mut base: Vec<BaseRow> = BARE
+            .base
+            .iter()
+            .filter(|row| row.id != "B-5")
+            .copied()
+            .collect();
+        base.extend(
+            data::FSL
+                .base
+                .iter()
+                .filter(|row| row.id == "B-5" || (retain_b6 && row.id == "B-6"))
+                .copied(),
+        );
+        base.push(BaseRow {
+            id: "B-12",
+            modules: &[],
+            prefix: "",
+            extent: Extent::Recorded,
+            except: &[],
+            recorded: &[],
+            type_items: &["fsl_eval::simulation::model::task_automaton::Guard"],
+        });
+        let policy = Policy {
+            base: Box::leak(base.into_boxed_slice()),
+            codec: &[(GETTER, "C-3")],
+            ..BARE
+        };
+        fixture.checker("use fsl_eval::simulation::model::task_automaton::Guard; pub fn read(value: &Guard) { Guard::alternatives(value); }\n");
+        fixture.analyze("use fsl_eval::simulation::model::task_automaton::Guard; pub fn read(value: &Guard) { Guard::alternatives(value); Guard::holds(value); }\n");
+        let positive = fixture.run(&policy);
+        assert!(positive.passed(), "{}", positive.report());
+        fixture.checker("use fsl_eval::simulation::model::task_automaton::{Guard, TaskAutomaton}; pub fn read(value: &Guard) { Guard::alternatives(value); Guard::holds(value); TaskAutomaton::new(); fsl_eval::simulation::model::task_key::write_task_control(); fsl_eval::simulation::model::task_product::TaskProductSystem::new(); }\n");
+        let negative = fixture.run(&policy);
+        assert!(negative.errors.is_empty(), "{}", negative.report());
+        for item in [
+            "Guard::holds",
+            "TaskAutomaton::new",
+            "task_key::write_task_control",
+            "TaskProductSystem::new",
+        ] {
+            assert!(
+                negative
+                    .findings
+                    .iter()
+                    .any(|finding| finding.contains(item)),
+                "{item}, B6={retain_b6}: {}",
+                negative.report()
+            );
+        }
+        assert!(
+            negative
+                .findings
+                .iter()
+                .any(|finding| finding.contains("shared semantics")
+                    && finding.contains("Guard::holds")),
+            "{}",
+            negative.report()
+        );
+        let missing = fixture.run(&Policy {
+            codec: &[
+                (GETTER, "C-3"),
+                (
+                    "fsl_eval::simulation::model::task_automaton::Guard::missing",
+                    "C-3",
+                ),
+            ],
+            ..policy
+        });
+        assert!(
+            missing
+                .errors
+                .iter()
+                .any(|error| error.contains("Guard::missing") && error.contains("does not exist")),
+            "{}",
+            missing.report()
+        );
+    }
+}
+
+#[test]
+#[trace("FR-1051-AC-9")]
+fn task_producer_file_exclusions_are_checked_against_the_spec() {
+    let requirement = read(REQUIREMENT);
+    for file in ["task_automaton.rs", "task_key.rs", "task_product.rs"] {
+        let path = format!("fsl-eval/src/simulation/model/{file}");
+        let changed = requirement.replace(
+            &format!("`{path}`"),
+            "`fsl-eval/src/simulation/model/other.rs`",
+        );
+        let differences = spec::differences(&changed, &data::FSL);
+        for row in ["B-5", "B-6"] {
+            assert!(
+                has(
+                    &differences,
+                    &format!(
+                        "base row {row} producer files: the data has {path}, FR-1051 does not"
+                    )
+                ),
+                "{differences:#?}"
+            );
+        }
+    }
+}
+
+#[test]
 #[trace("FR-1051-AC-4", "FR-1051-AC-8", "FR-1030-AC-13")]
 fn checked_transfer_settlement_rejects_a_producer_built_parameter() {
     let fixture = Fixture::new();
@@ -2974,7 +3094,7 @@ fn a_changed_table_is_named() {
     let changed = read(REQUIREMENT)
         .replace("`timed/explore.rs`", "`timed/search.rs`")
         .replace("| module, except S-9 |", "| module |")
-        .replace("| S-8 | Shared semantics |", "| S-8 | Producer object |")
+        .replace("| S-6 | Shared semantics |", "| S-6 | Producer object |")
         .replace("| R-63 |", "| R-64 |")
         .replace("`FiniteTracePopulation`", "`FiniteTrace`")
         .replace(
@@ -2992,7 +3112,7 @@ fn a_changed_table_is_named() {
         "class \"Checker code\": FR-1051 has timed/search.rs, the data does not",
         "class \"Checker code\": the data has timed/explore.rs, FR-1051 does not",
         "base row B-7 exceptions: the data has S-9, FR-1051 does not",
-        "exception row S-8: rule \"Producer object\" is not the data's \"Shared semantics\"",
+        "exception row S-6: rule \"Producer object\" is not the data's \"Shared semantics\"",
         "routes: FR-1051 has R-64, the data does not",
         "routes: the data has R-63, FR-1051 does not",
         "producer-built types: FR-1051 has FiniteTrace, the data does not",

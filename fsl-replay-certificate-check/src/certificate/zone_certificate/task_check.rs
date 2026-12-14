@@ -425,12 +425,17 @@ fn region_parameters(
 }
 
 /// Select the DBM operation from the admitted clock indices in checker code.
+fn task_atom_is_diagonal(atom: &ClockAtom) -> bool {
+    atom.left != 0 && atom.right != 0
+}
+
+/// Apply the checker-selected operation without changing the native DBM refusal.
 fn constrain_task_atom(
     zone: &mut Zone,
     atom: &ClockAtom,
     bound: &Integer,
 ) -> Result<(), ZoneError> {
-    if atom.left != 0 && atom.right != 0 {
+    if task_atom_is_diagonal(atom) {
         zone.constrain_diagonal(atom.left, atom.right, bound, atom.strict)
     } else {
         zone.constrain(atom.left, atom.right, bound, atom.strict)
@@ -1793,6 +1798,7 @@ mod tests {
                 bound: Rational::from_integer(bound.clone()),
             };
             let mut actual = Zone::universe(3);
+            assert!(!task_atom_is_diagonal(&atom));
             let mut expected = actual.clone();
             expected.constrain(left, right, &bound, false).unwrap();
             constrain_task_atom(&mut actual, &atom, &bound)
@@ -1817,6 +1823,7 @@ mod tests {
                 bound: Rational::from_integer(bound.clone()),
             };
             let mut actual = Zone::universe(3);
+            assert!(task_atom_is_diagonal(&atom));
             let mut expected = actual.clone();
             expected
                 .constrain_diagonal(left, right, &bound, true)
@@ -1837,6 +1844,7 @@ mod tests {
             bound: Rational::from_integer(bound.clone()),
         };
         let mut zone = Zone::universe(3);
+        assert!(task_atom_is_diagonal(&atom));
         let original = zone.clone();
         assert_eq!(
             constrain_task_atom(&mut zone, &atom, &bound),

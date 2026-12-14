@@ -255,7 +255,26 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
             differences,
             &format!("base row {id} exceptions"),
             &excepted,
-            &owned(data.except),
+            &data
+                .except
+                .iter()
+                .filter(|item| item.starts_with("S-"))
+                .map(|item| (*item).to_owned())
+                .collect(),
+        );
+        compare(
+            differences,
+            &format!("base row {id} producer files"),
+            &names(extent)
+                .into_iter()
+                .filter(|item| item.contains('/'))
+                .collect(),
+            &data
+                .except
+                .iter()
+                .filter(|item| item.contains('/'))
+                .map(|item| (*item).to_owned())
+                .collect(),
         );
     }
     for row in policy.base {

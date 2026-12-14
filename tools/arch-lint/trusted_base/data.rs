@@ -471,6 +471,14 @@ const fn module(
     }
 }
 
+// Native task lowering stays producer code after the semantic row is retired.
+const MODEL_PRODUCER_EXCLUSIONS: &[&str] = &[
+    "S-5",
+    "fsl-eval/src/simulation/model/task_automaton.rs",
+    "fsl-eval/src/simulation/model/task_key.rs",
+    "fsl-eval/src/simulation/model/task_product.rs",
+];
+
 const BASE: &[BaseRow] = &[
     whole(
         "B-1",
@@ -518,8 +526,12 @@ const BASE: &[BaseRow] = &[
         "B-4",
         &["filament_exact", "num_bigint", "num_integer", "num_traits"],
     ),
-    module("B-5", &["fsl_eval::simulation"], &["S-5"]),
-    module("B-6", &["fsl_eval::simulation::model"], &["S-5", "S-8"]),
+    module("B-5", &["fsl_eval::simulation"], MODEL_PRODUCER_EXCLUSIONS),
+    module(
+        "B-6",
+        &["fsl_eval::simulation::model"],
+        MODEL_PRODUCER_EXCLUSIONS,
+    ),
     module("B-7", &["fsl_eval::simulation::protocol"], &["S-9"]),
     module("B-8", &["fsl_eval::model_subject"], &[]),
     BaseRow {
@@ -700,25 +712,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         &[
             ("fsl_eval::temporal", &["fsl_eval::temporal"]),
             ("fsl_eval::value", &["fsl_eval::value"]),
-        ],
-    ),
-    row(
-        "S-8",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::simulation::model", &[]),
-            (
-                "task_automaton.rs",
-                &["fsl-eval/src/simulation/model/task_automaton.rs"],
-            ),
-            (
-                "task_key.rs",
-                &["fsl-eval/src/simulation/model/task_key.rs"],
-            ),
-            (
-                "task_product.rs",
-                &["fsl-eval/src/simulation/model/task_product.rs"],
-            ),
         ],
     ),
     row(
