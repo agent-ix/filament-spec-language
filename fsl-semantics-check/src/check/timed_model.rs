@@ -672,6 +672,7 @@ struct PartDraft {
     clocks: Vec<ClockConstraintDraft>,
     /// Each quantifier family the part conjoins: its field, whether every
     /// slot must enable a part, and its template parts.
+    family_names: Vec<String>,
     families: Vec<(Vec<String>, bool, Vec<PartDraft>)>,
 }
 
@@ -692,6 +693,7 @@ impl Drop for PartDraft {
 /// the family of its entries indexed by size (FR-230 "Quantified reads").
 #[derive(Debug)]
 struct FamilyDraft {
+    binder: String,
     forall: bool,
     path: Vec<String>,
     positive: Dnf,
@@ -2652,6 +2654,7 @@ struct DraftFrame {
     clocks: Vec<ClockConstraintDraft>,
     /// Each family's field, whether every slot must enable a part, and how
     /// many template parts it has: the parts are the next children.
+    family_names: Vec<String>,
     families: Vec<(Vec<String>, bool, usize)>,
 }
 
@@ -2661,6 +2664,7 @@ impl Fold for DraftWalk<'_, '_> {
     type Out = PartDraft;
     type Err = CheckCause;
 
+    #[implements("FR-230-AC-70")]
     fn enter(
         &mut self,
         (literals, clocks): Self::Node,
@@ -2736,10 +2740,12 @@ impl Fold for DraftWalk<'_, '_> {
         // Each family's template parts are the next children, in the order
         // of the families.
         let mut shape = Vec::new();
+        let mut family_names = Vec::new();
         for (literal, positive) in families {
             let DataLiteral::Family(family) = literal else {
                 continue;
             };
+            family_names.push(family.binder.clone());
             let template = if positive {
                 &family.positive
             } else {
@@ -2763,10 +2769,12 @@ impl Fold for DraftWalk<'_, '_> {
             element_presences,
             empty_collection_branch,
             clocks,
+            family_names,
             families: shape,
         }))
     }
 
+    #[implements("FR-230-AC-70")]
     fn exit(&mut self, frame: DraftFrame, kids: &mut [PartDraft]) -> Result<PartDraft, CheckCause> {
         let mut parts = kids.iter_mut().map(std::mem::take);
         let families = frame
@@ -2781,6 +2789,7 @@ impl Fold for DraftWalk<'_, '_> {
             elements: frame.elements,
             empty_collection_branch: frame.empty_collection_branch,
             clocks: frame.clocks,
+            family_names: frame.family_names,
             families,
         })
     }
@@ -4991,6 +5000,7 @@ struct PartFrame {
     clocks: Vec<ClockConstraintDraft>,
     /// Each family's field, whether every slot must enable a part, and how
     /// many template parts it has: the parts are the next children.
+    family_names: Vec<String>,
     families: Vec<(Vec<String>, bool, usize)>,
 }
 
@@ -5001,6 +5011,7 @@ impl Fold for PartCheck<'_, '_, '_> {
     type Out = (CheckedClockGuardPart, PartFacts);
     type Err = SemanticCheckRefusal;
 
+    #[implements("FR-230-AC-70")]
     fn enter(
         &mut self,
         (mut part, outermost): Self::Node,
@@ -5076,10 +5087,12 @@ impl Fold for PartCheck<'_, '_, '_> {
             binders: clock_binders,
             empty_collection_branch: part.empty_collection_branch,
             clocks: std::mem::take(&mut part.clocks),
+            family_names: std::mem::take(&mut part.family_names),
             families: shape,
         }))
     }
 
+    #[implements("FR-230-AC-70")]
     fn exit(
         &mut self,
         frame: PartFrame,
@@ -5100,6 +5113,8 @@ impl Fold for PartCheck<'_, '_, '_> {
             None => (None, None),
         };
         let (clocks, sites) = ClockConstraintDraft::split(frame.clocks);
+        let mut facts = PartFacts::new(data_facts, sites, family_facts);
+        facts.family_names = frame.family_names;
         Ok((
             construct::checked_clock_guard_part(
                 data,
@@ -5111,7 +5126,7 @@ impl Fold for PartCheck<'_, '_, '_> {
                 clocks,
                 families,
             ),
-            PartFacts::new(data_facts, sites, family_facts),
+            facts,
         ))
     }
 }
@@ -5665,6 +5680,7 @@ mod tests {
             elements: Vec::new(),
             empty_collection_branch: false,
             clocks: Vec::new(),
+            family_names: Vec::new(),
             families,
         }
     }
@@ -5752,6 +5768,13 @@ mod tests {
             }
         }
         elements.sort_by_key(|(binding, _)| binding.slot());
+        let family_names = families
+            .iter()
+            .filter_map(|(literal, _)| match literal {
+                DataLiteral::Family(family) => Some(family.binder.clone()),
+                _ => None,
+            })
+            .collect();
         let families = families
             .into_iter()
             .filter_map(|(literal, positive)| match literal {
@@ -5780,6 +5803,7 @@ mod tests {
             elements,
             empty_collection_branch,
             clocks,
+            family_names,
             families,
         })
     }
@@ -5834,6 +5858,7 @@ mod tests {
         negative: Vec<Template>,
     ) -> DataLiteral {
         DataLiteral::Family(Rc::new(FamilyDraft {
+            binder: path.to_owned(),
             forall,
             path: vec![path.to_owned()],
             positive,
@@ -6053,6 +6078,8 @@ mod tests {
             None => (None, None),
         };
         let (clocks, sites) = ClockConstraintDraft::split(std::mem::take(&mut part.clocks));
+        let mut facts = PartFacts::new(data_facts, sites, family_facts);
+        facts.family_names = std::mem::take(&mut part.family_names);
         Ok((
             construct::checked_clock_guard_part(
                 data,
@@ -6067,7 +6094,7 @@ mod tests {
                 clocks,
                 families,
             ),
-            PartFacts::new(data_facts, sites, family_facts),
+            facts,
         ))
     }
 
@@ -6108,6 +6135,7 @@ mod tests {
                     .collect(),
                 empty_collection_branch: false,
                 clocks,
+                family_names: Vec::new(),
                 families: Vec::new(),
             };
         let mut all = vec![
@@ -6193,6 +6221,7 @@ mod tests {
             elements: Vec::new(),
             empty_collection_branch: false,
             clocks: Vec::new(),
+            family_names: Vec::new(),
             families: Vec::new(),
         }
     }
@@ -6205,6 +6234,7 @@ mod tests {
             elements: part.elements.clone(),
             empty_collection_branch: part.empty_collection_branch,
             clocks: part.clocks.clone(),
+            family_names: part.family_names.clone(),
             families: part
                 .families
                 .iter()

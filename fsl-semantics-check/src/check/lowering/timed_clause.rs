@@ -238,20 +238,11 @@ impl Lowering<'_> {
                     Some(_) => (input.part_site)(at, index),
                     None => location.clone(),
                 };
-                let slot_binders = if part.binders().is_empty() {
-                    Vec::new()
-                } else {
-                    let integer = self.type_node(&ValueType::Integer, location)?;
-                    part.binders()
-                        .iter()
-                        .enumerate()
-                        .map(|(level, binding)| {
-                            let parameter =
-                                self.parameter(binding.name(), level, integer.clone(), location)?;
-                            Ok((binding.clone(), parameter))
-                        })
-                        .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?
-                };
+                let slot_binders = self.timed_slot_binders(
+                    part.binders(),
+                    quantifier.map(|(_, name)| name),
+                    location,
+                )?;
                 let mut conjuncts =
                     self.self_presences(model.clocks(), part.presences(), context.clone(), &site)?;
                 conjuncts.extend(self.element_presences(
@@ -298,7 +289,7 @@ impl Lowering<'_> {
                 parts.push(PartNodes {
                     predicate,
                     binders,
-                    quantifier,
+                    quantifier: quantifier.map(|(kind, _)| kind),
                     constraints,
                 });
             }
@@ -424,29 +415,8 @@ impl Lowering<'_> {
                     &sites,
                 )?
             };
-            let slot_binders = if invariant.binders().is_empty() {
-                Vec::new()
-            } else {
-                let integer = self.type_node(&ValueType::Integer, input.declaration)?;
-                invariant
-                    .binders()
-                    .iter()
-                    .enumerate()
-                    .map(|(level, binding)| {
-                        let parameter = self.parameter(
-                            binding.name(),
-                            level,
-                            integer.clone(),
-                            input.declaration,
-                        )?;
-                        Ok((binding.clone(), parameter))
-                    })
-                    .collect::<Result<Vec<_>, SemanticCheckRefusal>>()?
-            };
-            let binders = slot_binders
-                .iter()
-                .map(|(_, parameter)| parameter.clone())
-                .collect();
+            let slot_binders =
+                self.timed_slot_binders(invariant.binders(), None, input.declaration)?;
             let bounds = invariant
                 .bounds()
                 .iter()
@@ -475,6 +445,34 @@ impl Lowering<'_> {
             resets,
             invariants,
         })
+    }
+
+    /// Lower the original slot binders in order. An atomic family's name is
+    /// the authored name retained by S3; native binding identities stay opaque.
+    #[implements("FR-230-AC-55", "FR-230-AC-56", "FR-230-AC-70")]
+    fn timed_slot_binders(
+        &mut self,
+        bindings: &[ClockElementBinding],
+        authored: Option<&str>,
+        location: &Location,
+    ) -> Result<Vec<(ClockElementBinding, NodeKey)>, SemanticCheckRefusal> {
+        if bindings.is_empty() {
+            return Ok(Vec::new());
+        }
+        let integer = self.type_node(&ValueType::Integer, location)?;
+        bindings
+            .iter()
+            .enumerate()
+            .map(|(level, binding)| {
+                let parameter = self.parameter(
+                    authored.unwrap_or_else(|| binding.name()),
+                    level,
+                    integer.clone(),
+                    location,
+                )?;
+                Ok((binding.clone(), parameter))
+            })
+            .collect()
     }
 
     /// The no-point `operation_anchor` of `operation`, which a point-free

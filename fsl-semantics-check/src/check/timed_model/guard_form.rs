@@ -21,7 +21,7 @@ impl TimedModelDraft {
     ) -> Option<(
         &'a CheckedClockGuardPart,
         &'a PartFacts,
-        Option<QuantifierKind>,
+        Option<(QuantifierKind, &'a str)>,
     )> {
         if part.families().is_empty() {
             return Some((part, facts, None));
@@ -36,14 +36,20 @@ impl TimedModelDraft {
             return None;
         }
         let (child, child_facts, each) = self.atomic_family_part(part, facts)?;
+        let [name] = facts.family_names.as_slice() else {
+            return None;
+        };
         Some((
             child,
             child_facts,
-            Some(if each {
-                QuantifierKind::Forall
-            } else {
-                QuantifierKind::Exists
-            }),
+            Some((
+                if each {
+                    QuantifierKind::Forall
+                } else {
+                    QuantifierKind::Exists
+                },
+                name.as_str(),
+            )),
         ))
     }
 

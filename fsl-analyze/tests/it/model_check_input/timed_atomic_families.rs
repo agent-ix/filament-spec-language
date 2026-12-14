@@ -78,6 +78,30 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
 
         let handoff = timed_forms::admitted(&world);
         let bare = bare(&handoff);
+        let roots = fsl_package::TimedModelNodes::from_admitted(bare.package())
+            .expect("admitted atomic guard rows");
+        let binders: Vec<_> = roots
+            .iter()
+            .flat_map(|root| &root.guards)
+            .flat_map(|guard| &guard.parts)
+            .flat_map(|part| &part.binders)
+            .collect();
+        assert_eq!(binders.len(), 1, "one original authored family binder");
+        let node = bare
+            .package()
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| &node.node_id == binders[0])
+            .expect("the admitted binder node");
+        let wire = serde_json::to_value(node).expect("binder wire facts");
+        let name = wire["body"]["members"]
+            .as_array()
+            .expect("parameter body")
+            .iter()
+            .find(|member| member["name"] == "name")
+            .expect("parameter name");
+        assert_eq!(name["value"]["value"], "e", "the authored name survives");
         let owner = PackageModelInput::of(
             &bare,
             world.request().packages,

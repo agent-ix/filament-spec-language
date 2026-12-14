@@ -714,7 +714,7 @@ impl<'a> ModelCheckInput<'a> {
 
     /// Task premises for an unambiguous authored claim name.
     #[implements("FR-940-AC-76")]
-    pub fn task_sets_named(
+    pub(super) fn task_sets_named(
         &self,
         name: &str,
     ) -> Option<&'a filament_checked::model::task::CheckedTaskSets> {

@@ -19,10 +19,9 @@ pub(super) fn admitted(world: &crate::timed_world::World) -> Handoff {
     .unwrap_or_else(|failure| {
         let wire: serde_json::Value =
             serde_json::from_slice(emission.package().bytes()).expect("emitted package JSON");
-        panic!(
-            "strict admission: {failure:?}; emitted node12: {}",
-            wire["semantic_graph"]["nodes"][12]
-        );
+        let at = failure.pointer.as_deref().unwrap_or("");
+        let target = wire.pointer(at).unwrap_or(&serde_json::Value::Null);
+        panic!("strict admission: {failure:?}; refused body: {target}");
     });
     let identities = fsl_package::identity_rows(
         &emission,
