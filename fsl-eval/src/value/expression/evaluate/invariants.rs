@@ -2657,7 +2657,9 @@ fn record_present_value_branch_has_a_local_count_and_zip_proof() {
             "values.next().ok_or(CompositeFault::new(CompositeFaultKind::RecordPresentValueMissing),)"
         )
     );
-    assert!(shared.contains("RecordPresentValueMissing=>\"record-present-value-missing\""));
+    assert!(shared.contains(
+        "Self(CompositeFaultKind::RecordPresentValueMissing)=>\"record-present-value-missing\""
+    ));
     let pop_many = source
         .split("fnpop_many_forwarded(")
         .nth(1)
