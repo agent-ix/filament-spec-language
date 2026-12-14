@@ -10,7 +10,7 @@
 
 use super::contracts::{invariant_observations, verdict, ClauseEvaluationVerdict};
 use super::walk::{exhausted, stop, walk_of};
-use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
+use super::{ClauseInfo, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::simulation::reduction::ConstraintValue;
 use filament_semantic_value::location::ExpressionLocation;
@@ -64,6 +64,35 @@ impl ModelSystem<'_> {
             .iter()
             .find(|clause| clause.name == name)
             .ok_or_else(|| stop(BROKEN))?;
+        self.constraint_clause_value(state, clause)
+    }
+
+    /// Evaluate the exact admitted current-state clause at `node`.
+    /// A foreign or unknown node never falls back to a clause of the same name.
+    ///
+    /// # Errors
+    /// Preserves [`Self::constraint_value`]'s native evaluation stops; an
+    /// unknown clause identity is the same native invariant failure.
+    pub fn constraint_value_at(
+        &self,
+        state: &ModelSimState,
+        node: &filament_exact::NodeKey,
+    ) -> Result<ConstraintValue, ExpansionStop> {
+        let clause = self
+            .clauses
+            .invariants
+            .iter()
+            .find(|clause| &clause.identity == node)
+            .ok_or_else(|| stop(BROKEN))?;
+        self.constraint_clause_value(state, clause)
+    }
+
+    /// One evaluation relation for name and identity selection.
+    fn constraint_clause_value(
+        &self,
+        state: &ModelSimState,
+        clause: &ClauseInfo,
+    ) -> Result<ConstraintValue, ExpansionStop> {
         let walk = walk_of(self, state, None)?;
         let mut order: Vec<usize> = (0..walk.rows.len()).collect();
         order.sort_by(|left, right| walk.rows[*left].reference.cmp(&walk.rows[*right].reference));
