@@ -1468,6 +1468,7 @@ fn check_with_context(
 /// The chain `rows` induce from the initial state: only the reached states,
 /// each keeping its one scheduled choice. `None` when the rows are not exactly
 /// one enabled action for every reached choice state.
+#[implements("FSpec-FR-412-AC-27", "FSpec-FR-412-AC-29")]
 fn induced_graph(
     system: &ModelSystem<'_>,
     graph: CheckerGraph,
@@ -1480,16 +1481,13 @@ fn induced_graph(
     let distributions = rows
         .iter()
         .map(|(key, choice)| {
-            let distribution = match choice {
-                LongRunPolicyChoice::Deterministic(action) => vec![(action.clone(), rational(1))],
-                LongRunPolicyChoice::Randomized(distribution) => distribution.clone(),
+            let distribution = match ordinary_choice::restore(choice, system, cx)? {
+                LongRunPolicyChoice::Deterministic(action) => vec![(action, rational(1))],
+                LongRunPolicyChoice::Randomized(distribution) => distribution,
             };
-            Some((key.clone(), distribution))
+            Ok((key.clone(), distribution))
         })
-        .collect::<Option<Vec<_>>>();
-    let Some(distributions) = distributions else {
-        return Ok(None);
-    };
+        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
     let Some(chosen) = super::refutation::randomized_scheduled_choices(
         system,
         super::refutation::ScheduleEvidence {

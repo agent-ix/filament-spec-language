@@ -4,6 +4,7 @@ use super::*;
 use ix_trace_rs::implements;
 
 #[implements("FR-120-AC-39", "FR-201-AC-92")]
+#[ix_trace_rs::string_edge]
 fn read_action(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -22,6 +23,8 @@ fn read_action(
     )
     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?
     .into_model();
+    // FR-181's URI remains a name until the checker restores it against the
+    // checked subject. It is never compared directly with an enabled Schedule.
     let bytes = transition
         .canonical_bytes(filament_canonical::Limits::new(limits.bytes))
         .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
@@ -31,6 +34,7 @@ fn read_action(
 }
 
 #[implements("FR-120-AC-40", "FR-201-AC-92")]
+#[ix_trace_rs::string_edge]
 fn write_action(
     action: &crate::ProductAction,
     limits: ProbabilityDocumentLimits,
@@ -57,13 +61,19 @@ pub(super) fn read(
     bytes: &[u8],
     cx: &mut Context<'_>,
 ) -> Result<super::super::super::ProbabilisticSchedulerChoice, ProbabilityDocumentError> {
-    super::super::scheduler_choice::read_using(
+    let choice = super::super::scheduler_choice::read_using(
         bytes,
         cx.limits,
         cx.cancel,
         (&mut cx.meter, &mut cx.storage),
         read_action,
-    )
+    )?;
+    if matches!(&choice, super::super::super::ProbabilisticSchedulerChoice::Randomized(rows)
+        if rows.iter().any(|(action, _)| matches!(action, crate::ProductAction::TerminalStutter)))
+    {
+        return Err(ProbabilityDocumentError::MalformedMember("policy"));
+    }
+    Ok(choice)
 }
 
 #[implements("FR-201-AC-92", "FSpec-FR-412-AC-29")]
@@ -79,6 +89,7 @@ pub(super) fn write(
 }
 
 #[implements("FR-120-AC-40", "FR-201-AC-92")]
+#[ix_trace_rs::string_edge]
 pub(super) fn restore(
     choice: &LongRunPolicyChoice,
     system: &ModelSystem<'_>,

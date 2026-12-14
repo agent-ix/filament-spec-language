@@ -23,6 +23,7 @@ struct Edge {
     to: usize,
     other: Option<usize>,
     weight: i64,
+    reference_argument: bool,
 }
 fn e(name: &'static str, from: usize, to: usize, weight: i64) -> Edge {
     Edge {
@@ -31,6 +32,7 @@ fn e(name: &'static str, from: usize, to: usize, weight: i64) -> Edge {
         to,
         other: None,
         weight,
+        reference_argument: false,
     }
 }
 fn world(edges: &[Edge], predicate: &str, lower: &str, upper: &str) -> World {
@@ -69,7 +71,9 @@ fn world(edges: &[Edge], predicate: &str, lower: &str, upper: &str) -> World {
             .iter()
             .map(|edge| Operation {
                 name: edge.name,
-                parameters: if edge.other.is_some() {
+                parameters: if edge.reference_argument {
+                    vec![("peer", format!("ix://{package}/Node"))]
+                } else if edge.other.is_some() {
                     vec![("coin", crate::prob_world::BOOLEAN.to_owned())]
                 } else {
                     vec![]
@@ -290,6 +294,20 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
             "{name}: {result:?}"
         );
     };
+    let mut native_body = encoded.clone();
+    let LongRunPolicyChoice::Deterministic(action) =
+        &document.certificate.components[0].policy.as_ref().unwrap()[0].choice
+    else {
+        panic!("deterministic golden action");
+    };
+    assert!(matches!(action, ProductAction::Identity(_)));
+    native_body["components"][0]["policy"][0]["choice"] =
+        serde_json::from_slice(&action.to_bytes().unwrap()).unwrap();
+    rejected(
+        &native_body,
+        ProbabilityCertificateRule::Malformed,
+        ProbabilityCertificateLocus::Member("policy"),
+    );
     for alteration in ["missing", "duplicate", "reversed"] {
         let mut changed = encoded.clone();
         let bias = changed["components"][0]["zero_weight"]["bias"]
@@ -489,13 +507,12 @@ fn scalar_zero_pair_native_policy_wire_matches_the_owned_schema() {
         .as_str()
         .unwrap()
         .starts_with("ix://test/scalar-zero-pairs/Node/"));
-    assert_eq!(choice["receiver"]["identity"], "hex'73'");
+    assert_eq!(choice["receiver"]["identity"], "73");
     let identity = claim_identity(world.claim("Min")).unwrap();
-    for incorrect in ["native-body", "unknown-operation", "untyped-receiver"] {
+    for incorrect in ["unknown-operation", "untyped-receiver"] {
         let mut changed = encoded.clone();
         let choice = &mut changed["components"][0]["policy"][0]["choice"];
         match incorrect {
-            "native-body" => *choice = serde_json::json!(["identity", []]),
             "unknown-operation" => {
                 choice["operation"] = serde_json::json!("ix://unknown/operation")
             }
@@ -783,4 +800,85 @@ fn scalar_zero_pair_zero_exit_has_no_transient_zero_row() {
             },
         );
     }
+}
+
+#[trace("FR-120-AC-39", "FR-120-AC-40", "FR-201-AC-92")]
+#[test]
+fn scalar_zero_pair_transition_arguments_use_the_shared_typed_reference_writer() {
+    let mut a1 = e("a1", 0, 1, 1);
+    a1.reference_argument = true;
+    let world = world(
+        &[e("a0", 0, 0, 0), a1, e("b0", 1, 1, 0), e("b1", 1, 0, 1)],
+        "s.phase = 1",
+        ">= rational(1,4)",
+        "<= rational(3,4)",
+    );
+    let bytes = produce(&world, "Control");
+    let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    crate::provider_schema_support::assert_valid(
+        &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),
+        &encoded,
+        "ordinary weighted policy with a reference argument",
+    );
+    let index = encoded["components"][0]["policy"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|row| {
+            row["choice"]["arguments"]
+                .as_array()
+                .is_some_and(|args| args.len() == 1)
+        })
+        .unwrap();
+    assert_eq!(
+        encoded["components"][0]["policy"][index]["choice"]["arguments"][0]["identity"],
+        "73"
+    );
+    let document = fsl_replay::read_weighted_long_run_probability_certificate(
+        &bytes,
+        limits(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        fsl_replay::write_weighted_long_run_probability_certificate(
+            &document,
+            limits(),
+            &Cancel::new()
+        )
+        .unwrap(),
+        bytes
+    );
+    assert!(matches!(
+        world
+            .checker()
+            .check_document_as(
+                world.package.checked().probabilistic_model().claims(),
+                &document.certificate.identity,
+                &bytes,
+                CertificateRole::Claim,
+                limits(),
+                &Cancel::new()
+            )
+            .unwrap(),
+        ExactProbabilityCertificateCheck::Accepted(_)
+    ));
+    let mut changed = encoded;
+    changed["components"][0]["policy"][index]["choice"]["arguments"][0]["identity"] =
+        serde_json::json!("s");
+    let checked = world
+        .checker()
+        .check_document_as(
+            world.package.checked().probabilistic_model().claims(),
+            &document.certificate.identity,
+            &serde_json::to_vec(&changed).unwrap(),
+            CertificateRole::Claim,
+            limits(),
+            &Cancel::new(),
+        )
+        .unwrap();
+    assert!(
+        matches!(checked,ExactProbabilityCertificateCheck::Rejected(ref r) if r.rule==ProbabilityCertificateRule::Malformed && r.at==ProbabilityCertificateLocus::Member("policy")),
+        "{checked:?}"
+    );
 }
