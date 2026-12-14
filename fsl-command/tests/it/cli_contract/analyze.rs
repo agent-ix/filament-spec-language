@@ -485,8 +485,12 @@ mod persisted_analyze {
                             },
                             _ => ProviderVerdict::Unknown,
                         };
-                        fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict)
-                            .expect("the actual routed item index")
+                        fsl_analyze::provider::ProviderAnswer::new(
+                            item.index(),
+                            item.kind(),
+                            verdict,
+                        )
+                        .expect("the actual routed item index")
                     })
                     .collect()
             })
@@ -511,6 +515,10 @@ mod persisted_analyze {
         let descriptor = fsl_route::descriptor_from_manifest(
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
             origin,
+            match origin {
+                fsl_route::ProviderOrigin::Linked => fsl_route::ProviderParty::FirstParty,
+                fsl_route::ProviderOrigin::Process => fsl_route::ProviderParty::ThirdParty,
+            },
             [
                 (Some("value-validity"), Some("bounded")),
                 (Some("value-validity"), Some("unbounded")),
@@ -714,7 +722,6 @@ mod persisted_analyze {
                         &calls,
                         "other-native-values",
                         fsl_route::ProviderOrigin::Linked,
-                        fsl_route::ProviderParty::FirstParty,
                         "first",
                         1000,
                     ),
@@ -1339,7 +1346,6 @@ mod persisted_analyze {
                 vec![engine_with_origin(
                     &calls,
                     fsl_route::ProviderOrigin::Process,
-                    fsl_route::ProviderParty::ThirdParty,
                 )],
                 &ProviderOptions::default(),
                 &Cancel::new(),
@@ -1352,7 +1358,6 @@ mod persisted_analyze {
                             .collect::<Vec<_>>(),
                         [
                             fsl_route::ProviderOrigin::Process,
-                            fsl_route::ProviderParty::ThirdParty,
                             fsl_route::ProviderOrigin::Linked
                         ]
                     );

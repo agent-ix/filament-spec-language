@@ -144,7 +144,11 @@ impl PluginResultRefusal {
     /// The item's terminal record: `failed`, naming the plugin. The record
     /// carries no diagnostic; the driver carries the refusal in the outcome
     /// document (`OutcomeDiagnostic::new`).
-    pub fn record<A>(self, request_index: RequestIndex, plugin: BackendId) -> super::TerminalStorage<A> {
+    pub fn record<A>(
+        self,
+        request_index: RequestIndex,
+        plugin: BackendId,
+    ) -> super::TerminalStorage<A> {
         super::TerminalStorage::<A>::failed(request_index, plugin)
     }
 }
@@ -271,20 +275,19 @@ fn invalid(pointer: String) -> PluginResultRefusal {
 
 /// Resolve the FR-290 counterexample kind with the wire reader's pointer convention.
 #[doc(hidden)]
-pub fn read_hybrid_kind(kind_value: &Value, kind_pointer: &str, package: Option<&UndefinedPackage<'_>>) -> Result<HybridCounterexampleKind, PluginResultRefusal> {
+pub fn read_hybrid_kind(
+    kind_value: &Value,
+    kind_pointer: &str,
+    package: Option<&UndefinedPackage<'_>>,
+) -> Result<HybridCounterexampleKind, PluginResultRefusal> {
     // The `undefined-evaluation` envelope's pointers are rooted at the kind
     // (`/kind/where/locus`), the rest at the counterexample.
     let undefined = kind_value.get("type").and_then(Value::as_str) == Some("undefined-evaluation");
-    let kind_text = if undefined {
-        "/kind"
-    } else {
-        kind_pointer
-    };
+    let kind_text = if undefined { "/kind" } else { kind_pointer };
     let kind_at = kind_text
         .parse()
         .map_err(|_| invalid(kind_pointer.to_owned()))?;
-    HybridCounterexampleKind::from_wire(kind_value, &kind_at, package)
-        .map_err(refusal)
+    HybridCounterexampleKind::from_wire(kind_value, &kind_at, package).map_err(refusal)
 }
 
 /// A plugin refusal for a [`HybridWireRefusal`]: the one hybrid decoder's

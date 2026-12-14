@@ -27,10 +27,10 @@
     reason = "reader refusals retain the original native cause without allocating on refusal"
 )]
 
-use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
 use filament_contract_model::Std001Code;
 use filament_exact::CancelCause;
 use fsl_foundation::{BackendId, Code, RequestIndex};
+use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -107,22 +107,21 @@ impl ClaimKind {
 }
 /// The largest FR-331 count, 2^53 - 1.
 pub const MAX_COUNT: u64 = (1 << 53) - 1;
+use crate::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::TerminalRecord;
 use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
 use fsl_replay_base::outcome::recording::{
     is_recording_result_entry, is_recording_result_member, read_recording_result_entry,
 };
 use fsl_replay_base::outcome::recording_vocabulary::{OutcomeReadError, RecordingResultCause};
+use fsl_replay_base::proof_result::{
+    child, name_order, Certification, DeclineCode, InconclusiveCause, PluginResultRefusal,
+    ProofBasis, ProofRefusalCause, TerminalValue, UnavailabilityCause, ValueFault,
+};
+use fsl_replay_base::result::terminal_data::{IdleTailUndecided, IncompleteCause};
 use fsl_replay_certificate_check::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_certification, read_plugin_inconclusive_cause,
 };
-use crate::settling::{refuted_record, settled_record, SettledEvidence};
-use crate::TerminalRecord;
-use fsl_replay_base::proof_result::{
-    child, name_order, Certification, DeclineCode, InconclusiveCause,
-    PluginResultRefusal, ProofBasis, ProofRefusalCause, TerminalValue,
-    UnavailabilityCause, ValueFault,
-};
-use fsl_replay_base::result::terminal_data::{IncompleteCause, IdleTailUndecided};
 
 /// Who produced an entry. FR-331's Certification table fixes `trusted` for a
 /// backend loaded as a plugin (FR-305), so the reader needs to know.
@@ -401,7 +400,8 @@ impl From<PluginResultRefusal> for Defect {
 
 impl From<fsl_replay_base::proof_result::PluginInconclusiveRefused> for Defect {
     fn from(refused: fsl_replay_base::proof_result::PluginInconclusiveRefused) -> Self {
-        let fsl_replay_base::proof_result::PluginInconclusiveRefused { refusal, original } = refused;
+        let fsl_replay_base::proof_result::PluginInconclusiveRefused { refusal, original } =
+            refused;
         let mut defect: Self = refusal.into();
         defect.original_inconclusive = Some(original);
         defect
@@ -699,12 +699,8 @@ fn read_entry(entry: &Value, origin: EntryOrigin) -> Result<ResultEntry, Defect>
             OutcomeReadError::Recording { cause, pointer, .. } => Defect::new(
                 pointer,
                 match cause {
-                    RecordingResultCause::MissingMember => {
-                        EntryCause::MissingMember
-                    }
-                    RecordingResultCause::UnknownMember => {
-                        EntryCause::UnknownMember
-                    }
+                    RecordingResultCause::MissingMember => EntryCause::MissingMember,
+                    RecordingResultCause::UnknownMember => EntryCause::UnknownMember,
                     RecordingResultCause::InvalidValue => EntryCause::InvalidValue,
                 },
             ),
@@ -955,11 +951,7 @@ const INCOMPLETE: Table = &[
     ),
     ("bounded-search-incomplete", &["reason"], &[]),
     ("precision-budget", &["lower", "upper"], &[]),
-    (
-        IdleTailUndecided::CAUSE,
-        &["reason", "state"],
-        &[],
-    ),
+    (IdleTailUndecided::CAUSE, &["reason", "state"], &[]),
     ("cancelled", &["source"], &[]),
     ("timed-out", &[], &[]),
 ];
@@ -1825,8 +1817,12 @@ mod byte_certification_tests {
                 Some(Certification::Certified)
             );
             let source = if shared {
-                let mut owner = fsl_replay_base::proof_result::read_proof_cap_fixtures::owner(65_536);
-                let (record, source) = entry.record.try_share_value(&mut owner).expect("share proof");
+                let mut owner =
+                    fsl_replay_base::proof_result::read_proof_cap_fixtures::owner(65_536);
+                let (record, source) = entry
+                    .record
+                    .try_share_value(&mut owner)
+                    .expect("share proof");
                 entry.record = record;
                 Some(source)
             } else {

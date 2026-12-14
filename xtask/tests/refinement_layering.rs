@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-345 (TC-868) over the real layering corpus, generated at run time by
-//! `xtask::refinement::layering_corpus::generate`: every unit is compiled by
+//! `fsl_qualification::refinement::layering::generate_corpus`: every unit is compiled by
 //! the running build through the FR-278 composition. Compile outcomes are
 //! substituted only through `compare`'s compile seam and witness
 //! dispositions only through a test negotiation function, both defined here.
@@ -15,18 +15,17 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::state_clause::CheckedStateClause;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
+use fsl_qualification::refinement::compare::CaseResult;
+use fsl_qualification::refinement::layering::{
+    compare, compile_unit, generate_corpus, Compilation, EntryResult, RegistrySnapshot,
+    RegistrySnapshotBuilder, UnitInput, CONFIG_VERSION_MODEL,
+};
+use fsl_qualification::refinement::report::Verdict;
 use fsl_replay::spine::RefinementClass;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
 use fsl_semantics::value::{HeaderLayer, WitnessKind, WitnessRequest};
 use ix_trace_rs::trace;
-use xtask::refinement::compare::CaseResult;
-use xtask::refinement::layering::{
-    compare, compile_unit, Compilation, EntryResult, RegistrySnapshot, RegistrySnapshotBuilder,
-    UnitInput,
-};
-use xtask::refinement::layering_corpus::generate;
-use xtask::refinement::report::Verdict;
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -38,7 +37,7 @@ fn repository() -> PathBuf {
 /// The real corpus as `make refinement-layering` generates it.
 fn real_corpus() -> tempfile::TempDir {
     let out = tempfile::tempdir().expect("a temporary directory");
-    generate(&repository(), out.path()).expect("the corpus generates");
+    generate_corpus(CONFIG_VERSION_MODEL, out.path()).expect("the corpus generates");
     out
 }
 
@@ -780,35 +779,44 @@ fn config_model_statements(corpus: &Path) -> (BTreeSet<String>, usize) {
     (statements, entries)
 }
 
-/// FR-345-AC-14: from a root holding only the config-version model file the
-/// generator writes the whole corpus (24 entries), every unit over that
-/// model naming it by its identity alone. A root without the model file
-/// generates nothing.
+/// FR-345-AC-14: from the bytes of the config-version model alone the
+/// generator writes the whole corpus (24 entries), every unit over that model
+/// naming it by its identity alone; given edited model bytes and regenerating,
+/// the units carry the edited identity; bytes that are no model generate
+/// nothing. The committed constant is the model file's bytes.
 #[trace("TC-868", "FR-345-AC-14")]
 #[test]
-fn the_corpus_is_generated_from_the_model_file_alone() {
+fn the_corpus_is_generated_from_the_model_bytes_alone() {
     let model = "examples/config-version/model.semantic-ir.json";
-    let root = tempfile::tempdir().expect("a temporary directory");
-    fs::create_dir_all(root.path().join("examples/config-version")).unwrap();
     let original = fs::read(repository().join(model)).unwrap();
-    fs::write(root.path().join(model), &original).unwrap();
-    let generated = |label: &str| {
+    assert_eq!(CONFIG_VERSION_MODEL, original.as_slice());
+    let generated = |bytes: &[u8]| {
         let out = tempfile::tempdir().unwrap();
-        generate(root.path(), out.path()).unwrap_or_else(|error| panic!("{label}: {error}"));
+        generate_corpus(bytes, out.path()).unwrap();
         config_model_statements(out.path())
     };
 
     assert_eq!(
-        generated("the original model"),
+        generated(&original),
         (
             BTreeSet::from(["model M = \"example/config-version\";".to_owned()]),
             24
         )
     );
 
-    assert!(generate(
-        tempfile::tempdir().unwrap().path(),
-        tempfile::tempdir().unwrap().path()
-    )
-    .is_err());
+    let edited = String::from_utf8(original).unwrap().replacen(
+        "\"example/config-version\"",
+        "\"example/config-edited\"",
+        1,
+    );
+    assert_eq!(
+        generated(edited.as_bytes()),
+        (
+            BTreeSet::from(["model M = \"example/config-edited\";".to_owned()]),
+            24
+        )
+    );
+
+    let refused = tempfile::tempdir().unwrap();
+    assert!(generate_corpus(b"not json", refused.path()).is_err());
 }

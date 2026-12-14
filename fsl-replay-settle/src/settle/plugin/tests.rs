@@ -6,33 +6,33 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, NodeKey, Origin, Role};
 use filament_semantic_value::bound::DomainKey;
-use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, Code, ReductionKind, RequestIndex, SourceIdentity};
-use fsl_route::ProviderParty;
 use fsl_replay_base::proof_result::solver_basis::{SolverHorizon, SolverMethod};
+use fsl_route::ProviderParty;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+use crate::composition_fixture::{compose_in_mode, ComposeModes};
+use crate::settle::plugin_counterexample_record;
+use crate::settle::plugin_replay::{
+    PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
+};
+use crate::TerminalRecord;
+use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_base::limits::CallerLimits;
+use fsl_replay_base::proof_result::*;
+use fsl_replay_base::result::ReplayResult;
+use fsl_replay_base::witness::{CanonicalAssignment, WitnessValue};
 use fsl_replay_certificate_check::proof_result::plugin_read::{
     read_plugin_assignments, read_plugin_basis, read_plugin_certification,
     read_plugin_inconclusive_cause,
 };
-use crate::settle::plugin_replay::{
-    PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
-};
-use fsl_replay_base::proof_result::*;
-use crate::TerminalRecord;
-use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_engine::execute::{process_provider_obligation, BoundEntries};
-use fsl_replay_base::limits::CallerLimits;
-use fsl_replay_base::result::ReplayResult;
-use crate::settle::plugin_counterexample_record;
-use crate::composition_fixture::{compose_in_mode, ComposeModes};
 use fsl_replay_spine::spine::DependencyInput;
-use fsl_replay_base::witness::{CanonicalAssignment, WitnessValue};
 
 fn assert_plugin_cause(actual: &InconclusiveCause, expected: &InconclusiveCause) {
     match (actual, expected) {
@@ -676,9 +676,10 @@ fn entry(values: Value) -> Value {
 #[trace("TC-774", "FR-290-AC-10")]
 #[test]
 fn tc_774_assignment_reader_reads_and_refuses_in_order() {
-    let parameter =
-        fsl_foundation::node_wire::node_key_to_json(&fsl_replay_base::test_support::fixture_node(0x11))
-            .expect("a fixture node spells");
+    let parameter = fsl_foundation::node_wire::node_key_to_json(
+        &fsl_replay_base::test_support::fixture_node(0x11),
+    )
+    .expect("a fixture node spells");
     let value = json!({"type": "integer", "value": "0"});
     assert_eq!(
         read_plugin_assignments(&entry(json!([{"parameter": parameter, "value": value}]))),
@@ -1001,7 +1002,8 @@ fn settle(
 ) -> TerminalRecord {
     match context.request(key, bounds, &plugin(), assignments) {
         Ok(wire) => {
-            let replayed = crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
+            let replayed =
+                crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
             plugin_counterexample_record(RequestIndex::new(0), plugin(), replayed)
         }
         Err(refusal) => refusal.record(RequestIndex::new(0), plugin()),
@@ -1032,10 +1034,13 @@ fn tc_774_function_contract_and_application_items_replay() {
     );
     assert_eq!(wire.backend, "acme");
     assert_eq!(
-        fsl_replay_certificate_check::request::decoder::decode(wire.clone(), fsl_replay_base::bounds::ReplayLimits::default())
-            .unwrap()
-            .sources()
-            .len(),
+        fsl_replay_certificate_check::request::decoder::decode(
+            wire.clone(),
+            fsl_replay_base::bounds::ReplayLimits::default()
+        )
+        .unwrap()
+        .sources()
+        .len(),
         1
     );
     assert_eq!(wire.declared_domains.len(), 1);
@@ -1043,7 +1048,8 @@ fn tc_774_function_contract_and_application_items_replay() {
     assert!(wire.object_environment.is_none());
     assert_eq!(wire.byte_provision.len(), 1);
     assert_eq!(wire.byte_provision[0].2, SOURCE.as_bytes());
-    let replayed = crate::replay_packages::replay_with_fixture_packages(wire.clone(), ReplayLimits::default());
+    let replayed =
+        crate::replay_packages::replay_with_fixture_packages(wire.clone(), ReplayLimits::default());
     let Ok(ReplayResult::Input(arm)) = &replayed else {
         panic!("expected an input replay, got {replayed:?}");
     };
@@ -1285,8 +1291,9 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
             continue;
         }
         // This literal oracle is independent of the replay setting predicate.
-        let expected = (!crate::request_fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES.contains(&name))
-            .then_some(&bound);
+        let expected = (!crate::request_fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES
+            .contains(&name))
+        .then_some(&bound);
         assert_eq!(wire.stage_limits.get(name), expected, "{name}");
     }
 
@@ -1366,7 +1373,8 @@ fn tc_774_the_request_carries_the_emit_limit_and_replay_emits_under_it() {
     let fixture = fixture();
     let raised = 1 << 25;
     let mut limits = CallerLimits::default();
-    limits.spine.package = fsl_replay_spine::spine::PackageEmissionLimits::default().with_output_bytes(raised);
+    limits.spine.package =
+        fsl_replay_spine::spine::PackageEmissionLimits::default().with_output_bytes(raised);
     let context = context(&fixture, limits);
     let (p, p_x) = declaration(&fixture, "p");
     let mut wire = context
@@ -1377,8 +1385,13 @@ fn tc_774_the_request_carries_the_emit_limit_and_replay_emits_under_it() {
         .expect("the raised limit replays");
 
     wire.stage_limits.insert("emit.output_bytes".to_owned(), 1);
-    let replayed = crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
-    let Err(fsl_replay_certificate_check::execute::refusal::ReplayRefusal::Recompile { refusal, .. }) = &replayed else {
+    let replayed =
+        crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default());
+    let Err(fsl_replay_certificate_check::execute::refusal::ReplayRefusal::Recompile {
+        refusal,
+        ..
+    }) = &replayed
+    else {
         panic!("the recompile emits under the request's bound: {replayed:?}");
     };
     let limit = refusal.limit().expect("the refusal carries its limit");
@@ -1549,11 +1562,15 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
             }));
     }
     let ReplayResult::Input(result) =
-        crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default()).unwrap()
+        crate::replay_packages::replay_with_fixture_packages(wire, ReplayLimits::default())
+            .unwrap()
     else {
         panic!("the genuine multi-source function replays");
     };
-    assert_eq!(result.value(), Some(fsl_replay_base::result::EvaluatedValue::Boolean(false)));
+    assert_eq!(
+        result.value(),
+        Some(fsl_replay_base::result::EvaluatedValue::Boolean(false))
+    );
 }
 
 /// FR-290-AC-1, the two clauses `main` can assert. The driver below reads an

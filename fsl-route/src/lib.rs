@@ -1250,9 +1250,15 @@ impl StateGraphFormKind {
     /// The form of a checked claim.
     pub fn of(form: &filament_checked::model::state_graph::StateGraphForm) -> Self {
         match form.view() {
-            filament_checked::model::state_graph::StateGraphFormView::Possible { .. } => Self::Possible,
-            filament_checked::model::state_graph::StateGraphFormView::AlwaysPossible { .. } => Self::AlwaysPossible,
-            filament_checked::model::state_graph::StateGraphFormView::UniquePath { .. } => Self::UniquePath,
+            filament_checked::model::state_graph::StateGraphFormView::Possible { .. } => {
+                Self::Possible
+            }
+            filament_checked::model::state_graph::StateGraphFormView::AlwaysPossible { .. } => {
+                Self::AlwaysPossible
+            }
+            filament_checked::model::state_graph::StateGraphFormView::UniquePath { .. } => {
+                Self::UniquePath
+            }
         }
     }
 }
@@ -2125,7 +2131,6 @@ mod tests {
         BackendDescriptor::new(
             candidate(id),
             ProviderOrigin::Linked,
-            fsl_route::ProviderParty::FirstParty,
             ProviderParty::FirstParty,
             advertises,
             Some(BTreeSet::from([DomainKind::Collection])),

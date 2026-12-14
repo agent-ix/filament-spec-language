@@ -1325,6 +1325,7 @@ impl<'a> AnalyzeReadContext<'a> {
                         .then_some(*provider)
                 })
                 .ok_or(AnalyzeReadError::Unsupported("/items/provider"))?;
+            let origin = provider.origin();
             let party = provider.party();
             if read.record["backend"].as_str() != Some(provider.id().as_str()) {
                 return Err(AnalyzeReadError::Context("/items/record/backend"));

@@ -252,9 +252,9 @@ impl<'a> AnalyzeInputs<'a> {
                     emission.package().bytes(),
                 )?)
             }
-            Package::Admitted(_, bytes, _, _) => {
-                Ok(fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)?)
-            }
+            Package::Admitted(_, bytes, _, _) => Ok(
+                fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)?,
+            ),
         }
     }
 

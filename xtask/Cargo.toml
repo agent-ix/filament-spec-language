@@ -18,7 +18,7 @@ filament-walk = { workspace = true }
 # and reads its inputs as FR-106 observation documents.
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-analyze = { path = "../fsl-analyze" }
-fsl-qualification = { path = "../fsl-qualification" }
+fsl-qualification = { path = "../fsl-qualification", features = ["test-support"] }
 fsl-jit = { path = "../fsl-jit" }
 # FR-567-AC-5: the report names this package's own `CARGO_PKG_VERSION`.
 fsl-cst = { path = "../fsl-cst" }

@@ -1215,6 +1215,11 @@ mod permutation_equality {
                 } else {
                     ProviderOrigin::Process
                 },
+                if seed % 2 == 0 {
+                    fsl_route::ProviderParty::FirstParty
+                } else {
+                    fsl_route::ProviderParty::ThirdParty
+                },
                 [(
                     Some(item_label),
                     Some(if seed % 2 == 0 {

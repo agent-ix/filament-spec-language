@@ -8,11 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_qualification::refinement::compare::CaseResult;
+use fsl_qualification::refinement::report::{
+    CaseEntry, CaseName, Report, SelectionName, SideReport, Verdict,
+};
+use fsl_qualification::refinement::versioning;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
-use xtask::refinement::compare::CaseResult;
-use xtask::refinement::report::{CaseEntry, CaseName, Report, SelectionName, SideReport, Verdict};
-use xtask::refinement::{corpus, versioning};
+use xtask::refinement::corpus;
 
 #[path = "../../examples/config-version/spine_unit.rs"]
 mod config_version;

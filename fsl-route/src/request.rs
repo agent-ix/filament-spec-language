@@ -1523,7 +1523,6 @@ mod tests {
             BackendDescriptor::new(
                 crate::Candidate::new(BackendId::new(id)),
                 ProviderOrigin::Linked,
-                fsl_route::ProviderParty::FirstParty,
                 ProviderParty::FirstParty,
                 [
                     (Capability::Refinement, Mode::Bounded),
@@ -1935,7 +1934,6 @@ mod tests {
             BackendDescriptor::new(
                 Candidate::new(BackendId::new(id)),
                 ProviderOrigin::Linked,
-                fsl_route::ProviderParty::FirstParty,
                 ProviderParty::FirstParty,
                 [(Capability::TemporalSatisfaction, Mode::Unbounded)],
                 None,
@@ -1985,7 +1983,6 @@ mod tests {
                 BackendDescriptor::new(
                     Candidate::new(BackendId::new("zones")),
                     ProviderOrigin::Linked,
-                    fsl_route::ProviderParty::FirstParty,
                     ProviderParty::FirstParty,
                     [(Capability::TemporalSatisfaction, Mode::Unbounded)],
                     None,
@@ -2043,7 +2040,6 @@ mod tests {
                 BackendDescriptor::new(
                     Candidate::new(BackendId::new("en1")),
                     ProviderOrigin::Linked,
-                    fsl_route::ProviderParty::FirstParty,
                     ProviderParty::FirstParty,
                     [(Capability::TemporalSatisfaction, Mode::Unbounded)],
                     None,

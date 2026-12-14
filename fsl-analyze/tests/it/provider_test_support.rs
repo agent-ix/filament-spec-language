@@ -20,7 +20,7 @@ pub(crate) fn answers(
                 request.items()[position].kind(),
                 verdict,
             )
-                .expect("a test request index is an FR-331-safe count")
+            .expect("a test request index is an FR-331-safe count")
         })
         .collect()
 }

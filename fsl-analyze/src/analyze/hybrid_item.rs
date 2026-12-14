@@ -181,7 +181,8 @@ pub(super) fn hybrid_item<'a>(
                             CatalogCode::new("unsupported_projection", "tool-unavailable"),
                         )));
                     };
-                    let trusted = engine.descriptor().party() == fsl_route::ProviderParty::ThirdParty;
+                    let trusted =
+                        engine.descriptor().party() == fsl_route::ProviderParty::ThirdParty;
                     let certificate = match answer.read_certificate(graph, checked) {
                         Ok(certificate) => certificate,
                         Err(refusal) => {

@@ -20,6 +20,10 @@ fn descriptor(
     descriptor_from_manifest(
         Candidate::new(BackendId::new(id)),
         origin,
+        match origin {
+            ProviderOrigin::Linked => fsl_route::ProviderParty::FirstParty,
+            ProviderOrigin::Process => fsl_route::ProviderParty::ThirdParty,
+        },
         [(Some(kind), Some("unbounded"))],
         ManifestMembers {
             evidence_kinds: evidence_labels.as_ref().map(|labels| labels.as_slice()),
@@ -59,14 +63,12 @@ fn reordered_registrations_keep_exact_evidence_and_permanently_withdraw_conflict
         "probabilistic-satisfaction",
         Some("exact"),
         ProviderOrigin::Linked,
-        fsl_route::ProviderParty::FirstParty,
     );
     let statistical = descriptor(
         "statistical",
         "probabilistic-satisfaction",
         Some("statistical"),
         ProviderOrigin::Process,
-        fsl_route::ProviderParty::ThirdParty,
     );
     let conflict = descriptor("poisoned", "value-validity", None, ProviderOrigin::Linked);
     let different = descriptor("poisoned", "value-validity", None, ProviderOrigin::Process);

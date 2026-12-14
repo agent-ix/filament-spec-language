@@ -982,8 +982,12 @@ pub fn settle_scalar_smt_provider_answer(
     output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
     // This index is copied from an already admitted ProviderRequest item, so
     // constructing its existing accounting record cannot fail its index check.
-    let mut answer = ProviderAnswer::new(selection.request_index(), Capability::ValueValidity, verdict)
-        .expect("the selected provider request index admits an accounting record");
+    let mut answer = ProviderAnswer::new(
+        selection.request_index(),
+        Capability::ValueValidity,
+        verdict,
+    )
+    .expect("the selected provider request index admits an accounting record");
     if let Some(cause) = inconclusive {
         answer = answer.with_plugin_input(ProviderPluginInput::ScalarSmtInconclusive(cause));
     }
@@ -1034,7 +1038,7 @@ pub fn scalar_smt_encoding_refusal_answer(
         Capability::ValueValidity,
         ProviderVerdict::Unknown,
     )
-        .expect("the selected provider request index admits an accounting record");
+    .expect("the selected provider request index admits an accounting record");
     let answer = if unsupported {
         answer.with_plugin_input(ProviderPluginInput::Terminal {
             value: Box::new(fsl_replay::TerminalValue::Unsupported(
@@ -1078,14 +1082,14 @@ pub fn scalar_query_selection_refusal_answer(
         Capability::ValueValidity,
         ProviderVerdict::Unknown,
     )
-        .expect("the existing provider request index admits an accounting record")
-        .with_plugin_input(ProviderPluginInput::Terminal {
-            value: Box::new(fsl_replay::TerminalValue::Declined {
-                cause: ProofRefusalCause::InvalidInput,
-                code: DeclineCode::Fsl(fsl_foundation::diagnostic::Code::InvalidRequest),
-            }),
-            diagnostic: Some(Box::new(diagnostic)),
-        });
+    .expect("the existing provider request index admits an accounting record")
+    .with_plugin_input(ProviderPluginInput::Terminal {
+        value: Box::new(fsl_replay::TerminalValue::Declined {
+            cause: ProofRefusalCause::InvalidInput,
+            code: DeclineCode::Fsl(fsl_foundation::diagnostic::Code::InvalidRequest),
+        }),
+        diagnostic: Some(Box::new(diagnostic)),
+    });
     Ok(answer)
 }
 
@@ -1116,14 +1120,14 @@ pub fn scalar_smt_association_refusal_answer(
         Capability::ValueValidity,
         ProviderVerdict::Unknown,
     )
-        .expect("the existing provider request index admits an accounting record")
-        .with_plugin_input(ProviderPluginInput::Terminal {
-            value: Box::new(fsl_replay::TerminalValue::Declined {
-                cause: ProofRefusalCause::InvalidInput,
-                code: DeclineCode::Fsl(Code::InvalidRequest),
-            }),
-            diagnostic: Some(Box::new(diagnostic)),
-        });
+    .expect("the existing provider request index admits an accounting record")
+    .with_plugin_input(ProviderPluginInput::Terminal {
+        value: Box::new(fsl_replay::TerminalValue::Declined {
+            cause: ProofRefusalCause::InvalidInput,
+            code: DeclineCode::Fsl(Code::InvalidRequest),
+        }),
+        diagnostic: Some(Box::new(diagnostic)),
+    });
     Ok(answer)
 }
 
@@ -1140,7 +1144,7 @@ pub fn scalar_smt_attempt_unavailable_answer(
         Capability::ValueValidity,
         ProviderVerdict::Unknown,
     )
-        .expect("the selected provider request index admits an accounting record");
+    .expect("the selected provider request index admits an accounting record");
     Ok(answer)
 }
 

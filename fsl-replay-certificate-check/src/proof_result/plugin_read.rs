@@ -19,10 +19,9 @@ use serde_json::{Map, Value};
 
 use super::plugin_refusal::read_plugin_cause_kind;
 use super::vocabulary::{PluginResultRefusal, ValueFault};
-use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use super::{
-    child, first_undefined, Certification, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember,
-    ProofBasis,
+    child, first_undefined, Certification, InconclusiveCause, InstanceBound, MemoryBound,
+    MemoryBoundMember, ProofBasis,
 };
 use crate::outcome::ItemLabel;
 use crate::proof_result::solver_basis::{BoundDimension, SolverHorizon, SolverMethod};
@@ -30,6 +29,7 @@ use crate::witness::{CanonicalAssignment, WitnessValue};
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_foundation::ReductionKind;
+use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_route::ProviderParty;
 
 mod trace;

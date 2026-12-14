@@ -281,8 +281,12 @@ fn fixed(verdict: ProviderVerdict) -> Answer {
             .items()
             .iter()
             .map(|item| {
-                fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict.clone())
-                    .expect("a test request index is an FR-331-safe count")
+                fsl_analyze::provider::ProviderAnswer::new(
+                    item.index(),
+                    item.kind(),
+                    verdict.clone(),
+                )
+                .expect("a test request index is an FR-331-safe count")
             })
             .collect()
     }))
@@ -318,7 +322,12 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
 /// option `profile`, which an item sends only to a backend it names
 /// (FR-967).
 fn composition_provider(seen: &Seen, answer: Answer) -> fsl_analyze::analyze::Engine {
-    composition_provider_of(seen, answer, fsl_route::ProviderOrigin::Process)
+    composition_provider_of(
+        seen,
+        answer,
+        fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+    )
 }
 
 /// [`composition_provider`] registered with `origin`.
@@ -326,11 +335,13 @@ fn composition_provider_of(
     seen: &Seen,
     answer: Answer,
     origin: fsl_route::ProviderOrigin,
+    party: fsl_route::ProviderParty,
 ) -> fsl_analyze::analyze::Engine {
     use filament_checked::model::capability::Capability;
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(PROVIDER)),
         origin,
+        party,
         vec![(
             Some(capability_wire(Capability::Composition)),
             Some(fsl_route::Mode::Unbounded.to_wire()),

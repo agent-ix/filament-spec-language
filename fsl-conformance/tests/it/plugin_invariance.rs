@@ -49,17 +49,24 @@ impl ExternalProvider for Standin {
                         request.items()[index].kind(),
                         ProviderVerdict::Proved,
                     )
-                        .expect("a valid request index produces a provider answer")
+                    .expect("a valid request index produces a provider answer")
                 })
                 .collect()
         })
     }
 }
 
-fn descriptor(id: &str, origin: ProviderOrigin, kind: Capability, mode: &str) -> BackendDescriptor {
+fn descriptor(
+    id: &str,
+    origin: ProviderOrigin,
+    party: fsl_route::ProviderParty,
+    kind: Capability,
+    mode: &str,
+) -> BackendDescriptor {
     descriptor_from_manifest(
         Candidate::new(BackendId::new(id)),
         origin,
+        party,
         [(Some(capability_wire(kind)), Some(mode))],
         ManifestMembers {
             domains: Some(&["integer"]),

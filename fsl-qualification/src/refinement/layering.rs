@@ -22,8 +22,8 @@ use fsl_route::{
     BackendDescriptor, Candidate, CandidateOutcome, ItemEvidence, RegistrationRefusal, Registry,
 };
 use fsl_semantics::value::{HeaderLayer, WitnessKind, WitnessRequest};
-use logos::Logos;
 use ix_trace_rs::implements;
+use logos::Logos;
 use serde::{Deserialize, Serialize};
 
 use super::compare::CaseResult;

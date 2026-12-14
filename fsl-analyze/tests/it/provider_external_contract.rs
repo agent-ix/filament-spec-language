@@ -525,6 +525,7 @@ pub(crate) fn engines(
     verdict: ProviderVerdict,
     bounded: bool,
     origin: ProviderOrigin,
+    party: fsl_route::ProviderParty,
     cancel_during_check: bool,
 ) -> (Engines, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -536,6 +537,7 @@ pub(crate) fn engines(
         }),
         bounded,
         origin,
+        party,
     );
     (engines, calls)
 }
@@ -544,6 +546,7 @@ fn engines_for(
     provider: Box<dyn ExternalProvider>,
     bounded: bool,
     origin: ProviderOrigin,
+    party: fsl_route::ProviderParty,
 ) -> Engines {
     let mut advertised = vec![(
         Some(capability_wire(Capability::ValueValidity)),
@@ -558,6 +561,7 @@ fn engines_for(
     let descriptor = fsl_route::descriptor_from_manifest(
         Candidate::new(BackendId::new(EXTERNAL)),
         origin,
+        party,
         advertised,
         fsl_route::ManifestMembers {
             domains: Some(&[fsl_foundation::bound::DomainKind::Integer.to_wire()]),
@@ -903,11 +907,29 @@ fn a_nonviolating_external_assignment_is_never_promoted_to_refuted() {
 #[test]
 fn external_proofs_preserve_the_selected_provider_origin_through_both_entries() {
     let fixture = Fixture::new(FINITE_HOLDING);
-    for (origin, certification) in [
-        (ProviderOrigin::Linked, Certification::Uncertified),
-        (ProviderOrigin::Process, Certification::Trusted),
+    for (origin, party, certification) in [
+        (
+            ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
+            Certification::Uncertified,
+        ),
+        (
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
+            Certification::Trusted,
+        ),
+        (
+            ProviderOrigin::Linked,
+            fsl_route::ProviderParty::ThirdParty,
+            Certification::Trusted,
+        ),
+        (
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::FirstParty,
+            Certification::Uncertified,
+        ),
     ] {
-        let (engines, calls) = engines(ProviderVerdict::Proved, true, origin, false);
+        let (engines, calls) = engines(ProviderVerdict::Proved, true, origin, party, false);
         let (analyzed, served) =
             both_entries(&fixture, &engines, ExtentClassification::Bounded, false);
         assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -1029,7 +1051,12 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
 #[test]
 fn external_provider_accounting_is_captured_by_item_detail() {
     let fixture = Fixture::new(UNBOUNDED);
-    let engines = engines_for(Box::new(AccountingProvider), false, ProviderOrigin::Process);
+    let engines = engines_for(
+        Box::new(AccountingProvider),
+        false,
+        ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+    );
     let (mut outcome, _) = both_entries(
         &fixture,
         &engines,
@@ -1344,7 +1371,13 @@ fn cancellation_from_each_external_callback_keeps_no_candidate_counterexample() 
 
 fn process_failure_result(verdict: ProviderVerdict) -> (AnalyzeOutcome, ProviderResults) {
     let fixture = Fixture::new(UNBOUNDED);
-    let (engines, calls) = engines(verdict, false, ProviderOrigin::Process, false);
+    let (engines, calls) = engines(
+        verdict,
+        false,
+        ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+        false,
+    );
     let result = both_entries(
         &fixture,
         &engines,
@@ -1571,11 +1604,29 @@ fn limit_and_process_failures_refuse_non_accepted_causes() {
 #[test]
 fn a_required_certification_withholds_provider_proofs_at_both_entries() {
     let fixture = Fixture::new(FINITE_HOLDING);
-    for (origin, certification) in [
-        (ProviderOrigin::Linked, Certification::Uncertified),
-        (ProviderOrigin::Process, Certification::Trusted),
+    for (origin, party, certification) in [
+        (
+            ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
+            Certification::Uncertified,
+        ),
+        (
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
+            Certification::Trusted,
+        ),
+        (
+            ProviderOrigin::Linked,
+            fsl_route::ProviderParty::ThirdParty,
+            Certification::Trusted,
+        ),
+        (
+            ProviderOrigin::Process,
+            fsl_route::ProviderParty::FirstParty,
+            Certification::Uncertified,
+        ),
     ] {
-        let (engines, _) = engines(ProviderVerdict::Proved, true, origin, false);
+        let (engines, _) = engines(ProviderVerdict::Proved, true, origin, party, false);
         let (mut analyzed, mut served) = both_entries_under(
             &fixture,
             &engines,

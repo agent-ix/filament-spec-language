@@ -2157,10 +2157,12 @@ fn provider_answers(
             output_admission.admit_output_materialization(std::mem::size_of::<
                 fsl_analyze::provider::ProviderAnswer,
             >())?;
-            Ok(
-                fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict.clone())
-                    .expect("a routed fixture index is an FR-331-safe count"),
+            Ok(fsl_analyze::provider::ProviderAnswer::new(
+                item.index(),
+                item.kind(),
+                verdict.clone(),
             )
+            .expect("a routed fixture index is an FR-331-safe count"))
         })
         .collect()
 }

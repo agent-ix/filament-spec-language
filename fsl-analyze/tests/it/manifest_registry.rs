@@ -130,12 +130,14 @@ const BACKEND: &str = "vendor.Backend-A_1";
 fn descriptor(
     id: &str,
     origin: ProviderOrigin,
+    party: fsl_route::ProviderParty,
     kind: Option<&str>,
     domain: &str,
 ) -> Result<fsl_route::BackendDescriptor, fsl_route::RegistrationRefusal> {
     fsl_route::descriptor_from_manifest_with_max_cases(
         Candidate::new(BackendId::new(id)),
         origin,
+        party,
         [(kind, Some(Mode::Bounded.to_wire()))],
         ManifestMembers {
             domains: Some(&[domain]),
