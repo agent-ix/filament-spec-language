@@ -6694,7 +6694,6 @@ fn apply_renames(
 /// reads final constraint ids, and give the node the id its ordered body
 /// derives (FR-322 "Structural identity"). Returns the keys renamed.
 #[implements("FR-254-AC-14")]
-#[implements("FR-254-AC-14")]
 fn settle_clock_predicates(
     ids: &StructuralIds,
     nodes: &mut [CheckedSemanticNodeV2],
