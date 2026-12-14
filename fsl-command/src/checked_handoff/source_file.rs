@@ -5,6 +5,8 @@
 
 use std::path::PathBuf;
 
+use ix_trace_rs::implements;
+
 use super::Error;
 use crate::package_inputs::EmittedPackageInputs;
 
@@ -18,6 +20,7 @@ const RESERVED_DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
 /// `label`, which has the form `<kind>:<path>`. A label of another form, or a
 /// path with a `..` segment, is [`Error::Label`].
 #[ix_trace_rs::string_edge]
+#[implements("FR-517-AC-34")]
 pub(super) fn file_for_label(label: &str) -> Result<String, Error> {
     let (kind, path) = label.split_once(':').ok_or_else(|| Error::Label {
         label: label.to_owned(),
@@ -33,6 +36,7 @@ pub(super) fn file_for_label(label: &str) -> Result<String, Error> {
 
 /// The file that holds the unit: the source the command read from
 /// `command_source_file`, or else the unit's own source identity.
+#[implements("FR-517-AC-34")]
 pub(super) fn unit_file(
     compiled: &EmittedPackageInputs,
     command_source_file: Option<&str>,
@@ -47,6 +51,7 @@ pub(super) fn unit_file(
 /// its handoff file `file`. A file that is not the one [`file_for_label`]
 /// writes for `kind` and the path it decodes to is [`Error::Label`].
 #[ix_trace_rs::string_edge]
+#[implements("FR-517-AC-34")]
 pub(super) fn path_for_file(file: &str, kind: &str) -> Result<PathBuf, Error> {
     let refused = || Error::Label {
         label: file.to_owned(),
