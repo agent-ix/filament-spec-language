@@ -2,6 +2,7 @@
 //! The one resolved EN-6 resource view, shared by callers and zone search.
 
 use fsl_foundation::{Setting, SettingLimits};
+use ix_trace_rs::implements;
 
 /// FR-239's symbolic zone-search budgets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,6 +18,7 @@ pub struct ZoneCheckLimits {
 }
 
 impl Default for ZoneCheckLimits {
+    #[implements("FR-239-AC-7", "FR-255-AC-61")]
     fn default() -> Self {
         let default = |setting: Setting| setting.default_bound().unwrap_or(0);
         Self {
@@ -31,6 +33,7 @@ impl Default for ZoneCheckLimits {
 impl ZoneCheckLimits {
     /// Apply the zone rows of `settings` to their published defaults.
     #[must_use]
+    #[implements("FR-255-AC-61")]
     pub fn from_settings(settings: &dyn SettingLimits) -> Self {
         let mut limits = Self::default();
         for (setting, bound) in settings.bounds() {
@@ -41,6 +44,7 @@ impl ZoneCheckLimits {
 }
 
 impl SettingLimits for ZoneCheckLimits {
+    #[implements("FR-255-AC-3", "FR-255-AC-61")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         vec![
             (Setting::ZoneCheckMaxSymbolicStates, self.max_symbolic_states),
@@ -53,6 +57,7 @@ impl SettingLimits for ZoneCheckLimits {
         ]
     }
 
+    #[implements("FR-255-AC-3", "FR-255-AC-61")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         let slot = match setting {
             Setting::ZoneCheckMaxSymbolicStates => &mut self.max_symbolic_states,

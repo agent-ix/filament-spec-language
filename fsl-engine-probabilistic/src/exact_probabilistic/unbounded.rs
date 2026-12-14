@@ -2294,6 +2294,7 @@ pub(super) fn policy_iteration(
     }
 }
 
+#[implements("FR-198-AC-2", "FR-198-AC-4")]
 fn policy_iteration_reward(
     graph: &Graph<'_>,
     fixed: &[Option<Rational>],
