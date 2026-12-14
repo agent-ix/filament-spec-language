@@ -2141,6 +2141,7 @@ impl<'wire> BareWalker<'wire> {
     }
 
     /// Finish native population setup before a projection request can own copies.
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     pub(crate) fn with_populations_prepared(
         self,
         package: &'wire crate::bare::BarePackage<'wire>,

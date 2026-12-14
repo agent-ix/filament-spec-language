@@ -124,6 +124,7 @@ impl InputLoan for LookupPreparation<'_, '_, '_> {
 }
 
 impl NativeLookup for LookupPreparation<'_, '_, '_> {
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn take_failure(&self) -> Option<InputPreparationFailure> {
         LookupPreparation::take_failure(self)
     }
