@@ -6,6 +6,7 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
 use fsl_foundation::{Code, Diagnostic, Source, SourceIdentity};
+use ix_trace_rs::implements;
 
 use super::{
     check_category_and_diagnostics, DependencyInput, ParseRequest, ProfileCatalogInput, SpineLimits,
@@ -121,6 +122,35 @@ pub struct NativeFenceReport {
     pub fences: Vec<NativeFenceResult>,
 }
 
+/// The whole-document cause of a failed native-fence extraction: FR-030's
+/// typed original limit, or the extraction or correspondence refusal.
+#[implements("FR-662-AC-4")]
+fn extraction_cause(original: &Source, cause: fsl_source::Cause) -> FenceCheckCause {
+    use crate::outcome::front_end_values::OriginalLimit;
+    use fsl_source::{Cause, PreflightFailure};
+    match cause {
+        Cause::Preflight(failure) => match *failure {
+            PreflightFailure::SourceBytes { actual, maximum } => {
+                FenceCheckCause::OriginalLimit(OriginalLimit::SourceBytes { actual, maximum })
+            }
+            PreflightFailure::SourceLines { actual, maximum } => {
+                FenceCheckCause::OriginalLimit(OriginalLimit::Lines { actual, maximum })
+            }
+            // `extract_native_fences` checks only the original's limits, so
+            // no context preflight reaches here; keep its code and words.
+            other => FenceCheckCause::Extraction(fsl_foundation::diagnostic::error(
+                original,
+                other.code(),
+                fsl_foundation::Phase::SourceMap,
+                0,
+                0,
+                other.to_string(),
+            )),
+        },
+        Cause::Join(diagnostic) => FenceCheckCause::Extraction(diagnostic),
+    }
+}
+
 /// Check every native fence with the request's caller law (FR-767-AC-11).
 /// A refused body does not prevent checking other fences.
 #[ix_trace_rs::implements("NFR-141-AC-10")]
@@ -133,7 +163,7 @@ pub fn check_native_fences<W: super::SourceWriter>(
         return Err(StageFailure::Cancelled(cause));
     }
     let fences = fsl_source::extract_native_fences(request.original, limits.extraction)
-        .map_err(|error| StageFailure::Refused(FenceCheckCause::Extraction(error)))?;
+        .map_err(|cause| StageFailure::Refused(extraction_cause(request.original, cause)))?;
     let mut results = Vec::with_capacity(fences.len());
     let mut work = StageWork::default();
     for fence in fences {

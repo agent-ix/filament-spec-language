@@ -95,6 +95,8 @@ macro_rules! settings {
 }
 
 settings! {
+    ExtractionSourceBytes => "extraction.source_bytes", "S0", InputBytes, Some(1_048_576);
+    ExtractionLines => "extraction.lines", "S0", LineCount, Some(4096);
     S1InputBytes => "s1.input_bytes", "S1", InputBytes, Some(1_048_576);
     S1Tokens => "s1.tokens", "S1", TokenCount, Some(100_000);
     S1Nodes => "s1.nodes", "S1", NodeCount, Some(50_000);
@@ -666,6 +668,8 @@ mod tests {
     #[test]
     fn every_row_defaults_to_the_value_fr_255_tabulates() {
         const TABLE: &[(&str, Option<u64>)] = &[
+            ("extraction.source_bytes", Some(1048576)),
+            ("extraction.lines", Some(4096)),
             ("s1.input_bytes", Some(1048576)),
             ("s1.tokens", Some(100000)),
             ("s1.nodes", Some(50000)),
