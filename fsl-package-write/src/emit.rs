@@ -6694,6 +6694,7 @@ fn apply_renames(
 /// reads final constraint ids, and give the node the id its ordered body
 /// derives (FR-322 "Structural identity"). Returns the keys renamed.
 #[implements("FR-254-AC-14")]
+#[implements("FR-254-AC-14")]
 fn settle_clock_predicates(
     ids: &StructuralIds,
     nodes: &mut [CheckedSemanticNodeV2],
@@ -6763,6 +6764,7 @@ fn settle_clock_predicates(
 /// the final keys. A list with any unresolved identity keeps its complete
 /// original order. Both document re-encoding writers (the monitor plan and
 /// the timed models) use this decoder, with their own invariant refusal.
+#[implements("FSpec-FR-322-AC-266")]
 fn order_dependencies(
     nodes: &mut [CheckedSemanticNodeV2],
     invariant: fn(&'static str) -> EmitRefusal,
@@ -6776,6 +6778,7 @@ fn order_dependencies(
 /// Source dependency lists retain structural identities until index encoding.
 /// Bodies can already hold foreign wire IDs, so this reader applies only to
 /// dependencies. Keep the producer's operand memo through the whole pass.
+#[implements("FR-356-AC-5", "FSpec-FR-322-AC-266")]
 fn order_source_dependencies(
     ids: &StructuralIds,
     nodes: &mut [CheckedSemanticNodeV2],
@@ -6788,6 +6791,7 @@ fn order_source_dependencies(
     Ok(())
 }
 
+#[implements("FSpec-FR-322-AC-266")]
 fn order_dependency_lists<E>(
     nodes: &mut [CheckedSemanticNodeV2],
     mut key_of: impl FnMut(&CheckedNodeId) -> Result<NodeKey, E>,
