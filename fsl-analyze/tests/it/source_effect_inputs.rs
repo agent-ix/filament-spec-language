@@ -151,6 +151,10 @@ fn missing_source_effect_keeps_imported_probability_and_scalar_siblings() {
         "{dependent}"
     );
     assert_eq!(
+        dependent["record"]["diagnostic"]["code"], "invalid_package",
+        "the original effect-refusal class survives: {dependent}"
+    );
+    assert_eq!(
         dependent["record"]["diagnostic"]["cause"], "source-operation-effect-missing",
         "{dependent}"
     );
