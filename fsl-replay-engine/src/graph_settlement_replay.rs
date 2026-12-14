@@ -125,48 +125,7 @@ impl GraphReplayData<'_> {
             source_transport.unwrap_or_default();
         // Only these model settings belong to graph replay's wire domain. The
         // other stage entries retain their original reader/certificate owners.
-        let mut stage_limits = self.stage_limits;
-        let model_settings = [
-            (
-                "model_check.max_states",
-                u64::try_from(model_limits.limits.max_states).unwrap_or(u64::MAX),
-            ),
-            (
-                "model_check.max_transitions",
-                u64::try_from(model_limits.limits.max_transitions).unwrap_or(u64::MAX),
-            ),
-            (
-                "model_check.max_automaton_states",
-                model_limits.max_automaton_states,
-            ),
-            ("identity.input_bytes", model_limits.identity.input_bytes),
-        ];
-        for (name, value) in model_settings {
-            if let Some(claimed) = stage_limits.get(name) {
-                if *claimed != value {
-                    return Err(ReplayRefusal::Request(
-                        fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch,
-                    ));
-                }
-                continue;
-            }
-            owner
-                .admit_work(1)
-                .map_err(ReplayRefusal::OutputAdmission)?;
-            let requested = name
-                .len()
-                .checked_add(std::mem::size_of::<(String, u64)>())
-                .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-            owner
-                .admit_output_materialization(requested)
-                .map_err(ReplayRefusal::OutputAdmission)?;
-            let mut owned_name = String::new();
-            owned_name.try_reserve_exact(name.len()).map_err(|_| {
-                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested }
-            })?;
-            owned_name.push_str(name);
-            stage_limits.insert(owned_name, value);
-        }
+        let stage_limits = bind_model_limits(self.stage_limits, model_limits, owner)?;
         let envelope = self.envelope;
         let wire = ReplayRequestWire {
             package: ReplayPackage::read(bytes, self.limits.input_bytes)
@@ -207,5 +166,130 @@ impl GraphReplayData<'_> {
             ReplayResult::ModelGraph(result) => Ok(result),
             _ => Err(fault("graph-replay-result")),
         }
+    }
+}
+
+/// Bind the settings this replay domain consumes without replacing stage owners.
+fn bind_model_limits(
+    mut stage_limits: std::collections::BTreeMap<String, u64>,
+    model_limits: ModelCheckLimits,
+    owner: &mut OutputAdmission,
+) -> Result<std::collections::BTreeMap<String, u64>, ReplayRefusal> {
+    let model_settings = [
+        (
+            "model_check.max_states",
+            u64::try_from(model_limits.limits.max_states).unwrap_or(u64::MAX),
+        ),
+        (
+            "model_check.max_transitions",
+            u64::try_from(model_limits.limits.max_transitions).unwrap_or(u64::MAX),
+        ),
+        (
+            "model_check.max_automaton_states",
+            model_limits.max_automaton_states,
+        ),
+        ("identity.input_bytes", model_limits.identity.input_bytes),
+    ];
+    for (name, value) in model_settings {
+        if let Some(claimed) = stage_limits.get(name) {
+            if *claimed != value {
+                return Err(ReplayRefusal::Request(
+                    fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch,
+                ));
+            }
+            continue;
+        }
+        owner
+            .admit_work(1)
+            .map_err(ReplayRefusal::OutputAdmission)?;
+        let requested = name
+            .len()
+            .checked_add(std::mem::size_of::<(String, u64)>())
+            .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+        owner
+            .admit_output_materialization(requested)
+            .map_err(ReplayRefusal::OutputAdmission)?;
+        let mut owned_name = String::new();
+        owned_name
+            .try_reserve_exact(name.len())
+            .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })?;
+        owned_name.push_str(name);
+        stage_limits.insert(owned_name, value);
+    }
+    Ok(stage_limits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    #[test]
+    #[trace("FR-1051-AC-43")]
+    fn graph_limit_binding_preserves_nondefault_model_and_unrelated_reader_settings() {
+        let mut limits = ModelCheckLimits::default();
+        limits.limits.max_states = 17;
+        limits.limits.max_transitions = 29;
+        limits.max_automaton_states = 31;
+        limits.identity.input_bytes = 37;
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10,
+            output_bytes: 4096,
+        });
+        let stage = bind_model_limits(
+            BTreeMap::from([("s1.input_bytes".to_owned(), 43)]),
+            limits,
+            &mut owner,
+        )
+        .expect("the original model settings are admitted");
+        assert_eq!(stage["model_check.max_states"], 17);
+        assert_eq!(stage["model_check.max_transitions"], 29);
+        assert_eq!(stage["model_check.max_automaton_states"], 31);
+        assert_eq!(stage["identity.input_bytes"], 37);
+        assert_eq!(stage["s1.input_bytes"], 43);
+        assert!(!stage.contains_key("model_check.max_witness_set"));
+    }
+
+    #[test]
+    #[trace("FR-1051-AC-43")]
+    fn graph_limit_binding_refuses_a_competing_transport_ceiling() {
+        let mut limits = ModelCheckLimits::default();
+        limits.limits.max_states = 17;
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        assert!(matches!(
+            bind_model_limits(
+                BTreeMap::from([("model_check.max_states".to_owned(), 18)]),
+                limits,
+                &mut owner
+            ),
+            Err(ReplayRefusal::Request(
+                fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch
+            ))
+        ));
+    }
+
+    #[test]
+    #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
+    fn graph_limit_binding_keeps_the_original_cumulative_owner_denial() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 2,
+            output_bytes: 4096,
+        });
+        owner.admit_work(2).expect("prior work uses the same owner");
+        assert!(matches!(
+            bind_model_limits(BTreeMap::new(), ModelCheckLimits::default(), &mut owner),
+            Err(ReplayRefusal::OutputAdmission(
+                OutputAdmissionFailure::Work {
+                    limit: 2,
+                    consumed: 2,
+                    requested: 1,
+                }
+            ))
+        ));
     }
 }
