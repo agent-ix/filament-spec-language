@@ -120,18 +120,64 @@ fn admitted_task_product_preserves_independent_required_and_optional_siblings() 
 
 #[trace("FR-940-AC-76")]
 #[test]
-fn admitted_task_product_retains_original_exhausted_work_bounds() {
+fn admitted_task_product_retains_original_exhausted_task_work_bound() {
     let (document, exit) = paired(
-        "task-input-work",
+        "task-input-task-work",
+        3,
         1,
-        2,
-        json!([{
-            "claim": "TaskClaim", "backend": "en-6",
-            "temporal": {"limits": {"max_task_product_work": 1, "max_check_work": 1}}
-        }]),
+        json!([{"claim": "TaskClaim", "backend": "en-6", "temporal": {"limits": {"max_task_product_work": 1}}}]),
     );
     assert_eq!(exit, 22, "{document}");
-    assert_eq!(label(&document["items"][0]), "incomplete", "{document}");
+    let item = &document["items"][0];
+    assert_eq!(label(item), "incomplete", "{item}");
+    let cause = &item["record"]["cause"];
+    assert_eq!(cause["kind"], "limit-reached", "{item}");
+    assert_eq!(cause["limit"], "max_task_product_work", "{item}");
+    assert_eq!(cause["value"], 1, "{item}");
+    assert_eq!(
+        cause["setting"], "temporal.limits.max_task_product_work",
+        "{item}"
+    );
+    assert_eq!(
+        item["accounting"]["limits"]["max_task_product_work"], 1,
+        "{item}"
+    );
+    assert!(
+        item["accounting"]["reached"]
+            .as_array()
+            .expect("original reached limits")
+            .iter()
+            .any(|limit| limit == "max_task_product_work"),
+        "{item}"
+    );
+}
+
+#[trace("FR-940-AC-76")]
+#[test]
+fn admitted_task_product_retains_original_exhausted_check_work_bound() {
+    let (document, exit) = paired(
+        "task-input-check-work",
+        1,
+        2,
+        json!([{"claim": "TaskClaim", "backend": "en-6", "temporal": {"limits": {"max_check_work": 1}}}]),
+    );
+    assert_eq!(exit, 22, "{document}");
+    let item = &document["items"][0];
+    assert_eq!(label(item), "incomplete", "{item}");
+    let cause = &item["record"]["cause"];
+    assert_eq!(cause["kind"], "limit-reached", "{item}");
+    assert_eq!(cause["limit"], "max_check_work", "{item}");
+    assert_eq!(cause["value"], 1, "{item}");
+    assert_eq!(cause["setting"], "zone_check.max_check_work", "{item}");
+    assert_eq!(item["accounting"]["limits"]["max_check_work"], 1, "{item}");
+    assert!(
+        item["accounting"]["reached"]
+            .as_array()
+            .expect("original reached limits")
+            .iter()
+            .any(|limit| limit == "max_check_work"),
+        "{item}"
+    );
 }
 
 #[trace("FR-940-AC-76")]

@@ -403,18 +403,56 @@ impl UnavailableSourceModels {
         Ok(())
     }
 
-    #[implements("FR-940-AC-76", "FR-940-AC-77")]
+    #[implements("FR-940-AC-76", "FR-940-AC-77", "FR-940-AC-67")]
     pub(super) fn task_refusal(
         &self,
         declaration: &CheckedNodeId,
         ordinal: u64,
-    ) -> Option<(&str, &SourceModelFault)> {
-        let index = self
-            .task_dependents
-            .get(&(declaration.clone(), ordinal))
-            .or_else(|| self.dependents.get(declaration))?;
-        let model = self.models.get(*index)?;
-        Some((&model.identity, &model.fault))
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<Option<(&str, &SourceModelFault)>, PendingPackageForm> {
+        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        let mut selected = None;
+        for ((candidate, occurrence), index) in &self.task_dependents {
+            charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+            if *occurrence != ordinal {
+                continue;
+            }
+            if fsl_package_base::wire_id::compare_node_ids_native(
+                candidate,
+                declaration,
+                preparation,
+            )
+            .map_err(|failure| PendingPackageForm::Preparation(failure.into()))?
+            .is_eq()
+            {
+                selected = Some(*index);
+                break;
+            }
+        }
+        if selected.is_none() {
+            for (candidate, index) in &self.dependents {
+                charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+                if fsl_package_base::wire_id::compare_node_ids_native(
+                    candidate,
+                    declaration,
+                    preparation,
+                )
+                .map_err(|failure| PendingPackageForm::Preparation(failure.into()))?
+                .is_eq()
+                {
+                    selected = Some(*index);
+                    break;
+                }
+            }
+        }
+        let Some(index) = selected else {
+            return Ok(None);
+        };
+        charge(preparation, 0, NativeJoinChargeKind::Work, 1)?;
+        Ok(self
+            .models
+            .get(index)
+            .map(|model| (model.identity.as_str(), &model.fault)))
     }
 
     #[implements("FR-940-AC-76", "FR-940-AC-77")]
@@ -430,3 +468,6 @@ impl UnavailableSourceModels {
         Some((&model.identity, &model.fault))
     }
 }
+
+#[cfg(test)]
+mod task_lookup_tests;

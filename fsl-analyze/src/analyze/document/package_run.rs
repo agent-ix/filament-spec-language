@@ -1073,7 +1073,10 @@ fn with_package_settlement<R>(
                     context.work(1).map_err(|stop| {
                         input_refusal(PendingPackageForm::Preparation(stop.into()))
                     })?;
-                    let faults = if input.task_source_unavailable(&declaration, ordinal) {
+                    let faults = if input
+                        .task_source_unavailable(&declaration, ordinal, &mut context)
+                        .map_err(input_refusal)?
+                    {
                         &[][..]
                     } else {
                         input.task_input_refusals()

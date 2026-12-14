@@ -1534,11 +1534,16 @@ impl<'p> PackageModelInput<'p> {
     }
 
     /// Whether this exact task occurrence already carries its original source fault.
-    #[implements("FR-940-AC-76", "FR-940-AC-77")]
-    pub fn task_source_unavailable(&self, declaration: &CheckedNodeId, ordinal: u64) -> bool {
+    #[implements("FR-940-AC-76", "FR-940-AC-77", "FR-940-AC-67")]
+    pub fn task_source_unavailable(
+        &self,
+        declaration: &CheckedNodeId,
+        ordinal: u64,
+        preparation: &mut fsl_package_read::input_preparation::InputPreparation<'_>,
+    ) -> Result<bool, PendingPackageForm> {
         self.unavailable_sources
-            .task_refusal(declaration, ordinal)
-            .is_some()
+            .task_refusal(declaration, ordinal, preparation)
+            .map(|fault| fault.is_some())
     }
 
     /// Carry the already consumed invocation ledger into package runtimes.
@@ -2095,7 +2100,11 @@ impl<'p> PackageModelInput<'p> {
                     .work(1)
                     .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
                 if unavailable_sources
-                    .task_refusal(claim.declaration(), claim.occurrence().ordinal)
+                    .task_refusal(
+                        claim.declaration(),
+                        claim.occurrence().ordinal,
+                        &mut context,
+                    )?
                     .is_none()
                 {
                     context.storage(1, 0).map_err(
