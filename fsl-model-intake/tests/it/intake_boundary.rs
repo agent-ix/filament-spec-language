@@ -572,6 +572,27 @@ fn model_intake_boundary_refuses_double_optional_parameters_through_package_inpu
             .expect_err("summary retains the same cause");
         assert_eq!(summary.cause, result[0].cause);
     }
+    let parameter = document["types"][0]["operations"][0]["params"][1]
+        .as_object_mut()
+        .expect("parameter");
+    parameter.remove("name");
+    parameter.remove("presence");
+    let ambiguous =
+        parse_document_with_causes(document.to_string().as_bytes(), IntakeLimits::default())
+            .expect_err("independent missing members retain both reader diagnostics");
+    assert_eq!(ambiguous.iter().count(), 2, "{ambiguous:?}");
+    for refusal in ambiguous.iter() {
+        assert!(
+            matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration {member,..}
+            if member.to_string()=="TypeDefinition.operations[0].params[1]"),
+            "{refusal:?}"
+        );
+        assert!(refusal.detail.contains("SCHEMA_VIOLATION"), "{refusal:?}");
+        assert!(
+            refusal.detail.contains("/ir/types/0/operations/0/params/1"),
+            "{refusal:?}"
+        );
+    }
 }
 
 fn assert_operation_parameter_presence(refusal: &ModelRefusal) {

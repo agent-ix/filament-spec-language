@@ -305,7 +305,7 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         }
         let refusals: Vec<_> = diagnostics
             .iter()
-            .map(|diagnostic| fcd_refusal(&envelope, diagnostic))
+            .map(|diagnostic| fcd_refusal(&envelope, diagnostic, &diagnostics))
             .collect();
         let mut refusal = fcd_validation_refusal(&diagnostics);
         refusal.code = refusals[0].code;
@@ -427,7 +427,7 @@ fn grouped_reader_refusals(
         {
             return None;
         }
-        let mut refusal = fcd_refusal(document, diagnostic);
+        let mut refusal = fcd_refusal(document, diagnostic, diagnostics);
         if let Some(identity) = conflicting_identity {
             for detail in diagnostics.iter().filter(|detail| {
                 detail.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
@@ -436,7 +436,7 @@ fn grouped_reader_refusals(
                 refusal.detail.push('\n');
                 refusal
                     .detail
-                    .push_str(&fcd_refusal(document, detail).detail);
+                    .push_str(&fcd_refusal(document, detail, diagnostics).detail);
             }
         }
         Some(refusal)
@@ -671,6 +671,7 @@ fn located_span(
 fn fcd_refusal(
     document: &agent_ix_semantic_ir::json::Json,
     diagnostic: &agent_ix_semantic_ir::diag::Located,
+    diagnostics: &[agent_ix_semantic_ir::diag::Located],
 ) -> ModelRefusal {
     use fsl_semantics::model::refusal::MemberPath;
 
@@ -784,7 +785,8 @@ fn fcd_refusal(
                 member: member.name("appliesTo"),
             },
         )
-    } else if let Some(cause) = parameter_presence_cause(document, &tokens, diagnostic) {
+    } else if let Some(cause) = parameter_presence_cause(document, &tokens, diagnostic, diagnostics)
+    {
         (fsl_foundation::Code::InvalidModelBinding, cause)
     } else {
         let located = fcd_validation_refusal(std::slice::from_ref(diagnostic));
@@ -808,6 +810,7 @@ fn parameter_presence_cause(
     document: &agent_ix_semantic_ir::json::Json,
     tokens: &[String],
     diagnostic: &agent_ix_semantic_ir::diag::Located,
+    diagnostics: &[agent_ix_semantic_ir::diag::Located],
 ) -> Option<ModelRefusalCause> {
     use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
     let [types, _, operations, _, params, index, rest @ ..] = tokens else {
@@ -817,8 +820,16 @@ fn parameter_presence_cause(
         return None;
     }
     let parameter = value_at_tokens(document, &tokens[..6])?;
+    // Missing required members share their container pointer. Preserve the
+    // shared reader mapping when that pointer has several possible causes.
     let at_presence = matches!(rest, [presence] if presence == "presence")
-        || (rest.is_empty() && parameter.get("presence").is_none());
+        || (rest.is_empty()
+            && parameter.get("presence").is_none()
+            && diagnostics
+                .iter()
+                .filter(|entry| entry.pointer == diagnostic.pointer)
+                .count()
+                == 1);
     if !at_presence {
         return None;
     }
@@ -1067,7 +1078,7 @@ mod conversion_tests {
             locus: None,
         };
 
-        let refusal = fcd_refusal(&document, &diagnostic);
+        let refusal = fcd_refusal(&document, &diagnostic, std::slice::from_ref(&diagnostic));
 
         assert_eq!(refusal.code, fsl_foundation::Code::MissingDeclaration);
         assert!(matches!(
@@ -1099,7 +1110,7 @@ mod conversion_tests {
             locus: None,
         };
 
-        let refusal = fcd_refusal(&document, &diagnostic);
+        let refusal = fcd_refusal(&document, &diagnostic, std::slice::from_ref(&diagnostic));
 
         assert_eq!(refusal.code, fsl_foundation::Code::InvalidModelBinding);
         assert!(matches!(
