@@ -60,27 +60,32 @@ pub(super) fn item<'a>(
         crate::model_check::manifest::BACKEND_ID,
         move |cancel| {
             let Some(reference) = request.options.traces.as_ref() else {
-                return invalid_population(None, None, "finite trace population is not selected");
+                return invalid_population(
+                    None,
+                    None,
+                    None,
+                    "finite trace population is not selected",
+                );
             };
             let Some(bytes) = binding.snapshots.get(reference) else {
                 return invalid_population(
                     Some(reference),
                     None,
+                    None,
                     "selected finite trace population is not provisioned",
                 );
             };
+            let invalid_at = |pointer: String, message: String| {
+                invalid_population(
+                    Some(reference),
+                    form.population_path.as_deref(),
+                    Some(pointer),
+                    message,
+                )
+            };
             let document = match serde_json::from_slice::<PopulationDocument>(bytes) {
                 Ok(document) => document,
-                Err(error) => {
-                    return invalid_population(
-                        Some(reference),
-                        Some(String::new()),
-                        error.to_string(),
-                    )
-                }
-            };
-            let invalid_at = |pointer: String, message: String| {
-                invalid_population(Some(reference), Some(pointer), message)
+                Err(error) => return invalid_at(String::new(), error.to_string()),
             };
             if !population_header_is_valid(
                 &document,
@@ -576,6 +581,7 @@ fn invalid_population_code() -> CatalogCode {
 /// The FR-898 invalid population refusal, naming `trace` when one is at fault.
 fn invalid_population(
     reference: Option<&fsl_semantics::model::observation::DocumentRef>,
+    path: Option<&str>,
     pointer: Option<String>,
     message: impl Into<String>,
 ) -> EngineReport {
@@ -589,7 +595,7 @@ fn invalid_population(
             )
             .ok()
         }),
-        path: None,
+        path: path.map(str::to_owned),
         member: pointer_member(&pointer),
         pointer,
         object: None,

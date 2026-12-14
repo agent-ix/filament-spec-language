@@ -136,7 +136,7 @@ fn assert_invalid_at(run: &crate::analyze_cli_support::Run, pointer: &str) {
         diagnostic["locus"]["document"]["identity"], POPULATION,
         "{document}"
     );
-    assert_eq!(diagnostic["locus"]["path"], Value::Null, "{document}");
+    assert_eq!(diagnostic["locus"]["path"], "population.json", "{document}");
     assert_eq!(diagnostic["locus"]["pointer"], pointer, "{document}");
     assert_eq!(diagnostic["locus"]["object"], Value::Null, "{document}");
     let member = pointer
@@ -149,7 +149,13 @@ fn assert_invalid_at(run: &crate::analyze_cli_support::Run, pointer: &str) {
         member.map(Value::String).unwrap_or(Value::Null),
         "{document}"
     );
-    assert!(item["record"].get("diagnostic").is_none(), "{document}");
+    assert_eq!(
+        item["record"]["diagnostic"],
+        json!({
+            "code":"invalid_runtime_input", "cause":"invalid-value", "detail":{"path":pointer}
+        }),
+        "{document}"
+    );
 }
 
 const DET: &str = "hyper Det using ep over t in Obs bounded 3 \
@@ -370,8 +376,27 @@ fn bytes_only(path: &std::path::Path) -> Value {
         .into_input();
     let model = crate::counter::document(false);
     let source = input.source.source().text();
-    let package = crate::counter::package_from_text(&model, source);
     let packages = fsl_model_intake::package_input([model.as_slice()]).expect("counter");
+    let graph = crate::shared_world::declarations(
+        source,
+        &crate::shared_world::UnitSource {
+            authority: "test",
+            identity: "analyze-unit",
+            path: "program.fsl",
+        },
+        "analyze-unit",
+        &packages,
+        crate::shared_world::OperationClauses::Parsed,
+        Vec::new(),
+    )
+    .expect("the unit assembles")
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        Default::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks");
+    let package = fsl_package::CheckedPackage::link(graph);
     let binding = input.subject.binding(&packages, &input.documents);
     let engines = Engines::fsl().expect("engines");
     let mut registry = fsl_route::Registry::new();

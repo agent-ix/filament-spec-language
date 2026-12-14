@@ -23,6 +23,7 @@ use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, Re
 use fsl_foundation::serde_object::Object;
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
+use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 use crate::replay_request::RequestDefect;
@@ -389,6 +390,7 @@ pub struct AnalyzeInput {
     compile: wire::CompileRequest,
     /// The supplied documents, each under its own identity.
     pub documents: DocumentProvision,
+    population_paths: PopulationPaths,
     /// The request's default model subject.
     pub subject: SubjectSelection,
     /// The request's `memory` member (FSL FR-1033, FR-219), also carried by
@@ -587,6 +589,7 @@ fn run_package_with<R>(
         .map_err(dependency_join_cause)?;
     let RunMembers {
         documents,
+        population_paths: _,
         mut subject,
         limits,
         invocation,
@@ -1085,6 +1088,7 @@ fn read<'d>(
     require_native_header(source.source())?;
     let RunMembers {
         documents,
+        population_paths,
         mut subject,
         limits,
         invocation,
@@ -1113,6 +1117,7 @@ fn read<'d>(
             source,
             compile,
             documents,
+            population_paths,
             subject,
             memory,
             items: request.items,
@@ -1924,6 +1929,7 @@ fn run_input_with<R>(
         source,
         compile,
         documents,
+        population_paths,
         subject,
         memory,
         items,
@@ -1940,6 +1946,7 @@ fn run_input_with<R>(
     let routed = RoutedItems {
         request,
         documents,
+        population_paths,
         subject,
         memory,
         items,
@@ -1998,6 +2005,8 @@ fn run_input_with<R>(
 pub(super) struct RoutedItems {
     /// The supplied documents, each under its own identity.
     pub documents: DocumentProvision,
+    /// Original file spellings for finite population admission diagnostics.
+    pub population_paths: PopulationPaths,
     /// The request's default model subject.
     pub subject: SubjectSelection,
     /// The request's `memory` member (FSL FR-1033, FR-219).
@@ -2759,7 +2768,7 @@ fn with_settled_items<'u, R>(
             pointer: None,
             message: ambiguity.to_string(),
         })?;
-    let resolved = resolve_items_with_protocol_ordinals(
+    let mut resolved = resolve_items_with_protocol_ordinals(
         package,
         &routed.subject,
         routed.items.as_deref(),
@@ -2769,6 +2778,19 @@ fn with_settled_items<'u, R>(
         &routed.limits,
         &protocol_ordinals,
     );
+    for item in &mut resolved {
+        if let ResolvedItem::Claim(claim) = item {
+            if let Some(fsl_analyze::analyze::ItemForm::FiniteHyper(form)) = &mut claim.item.form {
+                form.population_path = claim
+                    .item
+                    .options
+                    .traces
+                    .as_ref()
+                    .and_then(|reference| routed.population_paths.get(reference))
+                    .cloned();
+            }
+        }
+    }
     routed
         .limits
         .engines
@@ -3183,6 +3205,7 @@ fn check_memory_using(
 /// model subject and the limits every item of the run shares.
 struct RunMembers {
     documents: DocumentProvision,
+    population_paths: PopulationPaths,
     subject: SubjectSelection,
     limits: AnalyzeLimits,
     invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
@@ -3201,7 +3224,8 @@ fn read_run_members(
     intake: &mut super::Intake<'_>,
     caller: &CommandLimits,
 ) -> Result<RunMembers> {
-    let documents = read_documents(intake, &request.documents, request.items.as_deref())?;
+    let (documents, population_paths) =
+        read_documents(intake, &request.documents, request.items.as_deref())?;
     let mut limits = analyze_limits(&request.limits, request.deadline_ms);
     caller.apply_to_analyze(&mut limits);
     limits.diagnostics = request
@@ -3216,6 +3240,7 @@ fn read_run_members(
     }
     Ok(RunMembers {
         documents,
+        population_paths,
         subject,
         limits,
         invocation: request.invocation_document_ref()?,
@@ -3369,6 +3394,8 @@ pub(super) fn validate_items(items: Option<&[ItemSelection]>) -> Result<()> {
     Ok(())
 }
 
+type PopulationPaths = std::collections::BTreeMap<DocumentRef, std::sync::Arc<str>>;
+
 /// Read the supplied `documents` through `intake`, each under its declared
 /// or stated identity (FR-821), and refuse an item `trace` or `recording`
 /// naming no provisioned document (FR-636). Invocation documents retain
@@ -3379,8 +3406,14 @@ pub(super) fn read_documents(
     intake: &mut super::Intake<'_>,
     selections: &[wire::DocumentFileSelection],
     items: Option<&[ItemSelection]>,
-) -> Result<DocumentProvision> {
+) -> Result<(DocumentProvision, PopulationPaths)> {
     let mut documents = DocumentProvision::new();
+    let populations: std::collections::BTreeSet<_> = items
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| item.traces.as_ref().map(|traces| traces.reference()))
+        .collect();
+    let mut population_paths = PopulationPaths::new();
     let mut recording_documents = std::collections::BTreeSet::new();
     let selected =
         fsl_analyze::analyze::document::effect_decision::selections(items.unwrap_or_default())
@@ -3497,6 +3530,9 @@ pub(super) fn read_documents(
         {
             recording_documents.insert((reference.authority.clone(), reference.identity.clone()));
         }
+        if populations.contains(&reference) {
+            population_paths.insert(reference.clone(), document.file.as_str().into());
+        }
         if documents.insert(reference, bytes).is_some() {
             return Err(invalid(
                 &format!("/documents/{position}"),
@@ -3551,7 +3587,7 @@ pub(super) fn read_documents(
             ));
         }
     }
-    Ok(documents)
+    Ok((documents, population_paths))
 }
 
 /// Why a provisioned document's own `identity` member does not read.

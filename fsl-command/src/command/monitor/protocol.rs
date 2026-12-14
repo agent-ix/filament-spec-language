@@ -280,6 +280,7 @@ pub(super) fn run(
         accounting: limits.clause.accounting,
     };
     let routed = RoutedItems {
+        population_paths: Default::default(),
         certification: None,
         documents,
         subject,

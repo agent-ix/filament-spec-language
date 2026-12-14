@@ -321,11 +321,16 @@ pub struct CompositionItem {
 pub struct FiniteHyperItem {
     /// The checked clause whose body is evaluated over the selected traces.
     pub clause: fsl_semantics::check::CheckedFiniteHyperClause,
+    /// The caller's original file spelling, absent for bytes-only provisions.
+    pub population_path: Option<Arc<str>>,
 }
 
 impl From<fsl_semantics::check::CheckedFiniteHyperClause> for FiniteHyperItem {
     fn from(clause: fsl_semantics::check::CheckedFiniteHyperClause) -> Self {
-        Self { clause }
+        Self {
+            clause,
+            population_path: None,
+        }
     }
 }
 
