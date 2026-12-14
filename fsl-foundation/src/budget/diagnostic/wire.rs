@@ -993,6 +993,7 @@ fn validate_budget(stop: &BudgetStop) -> Result<(), DiagnosticWireError> {
         {
             Err(DiagnosticWireError::LimitSetting)
         }
+        BudgetStop::NotHeld(_) => Err(DiagnosticWireError::LimitSetting),
         BudgetStop::Accounting(record) if record.next_charge.is_negative() => {
             Err(DiagnosticWireError::NonnegativeDecimal)
         }
@@ -1153,6 +1154,9 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
             }
             DiagnosticStop::Budget(BudgetStop::Accounting(record)) => {
                 serialize_accounting(serializer, record, scalar_cap(self.grant, record))
+            }
+            DiagnosticStop::Budget(BudgetStop::NotHeld(_)) => {
+                return Err(serde::ser::Error::custom(DiagnosticWireError::LimitSetting))
             }
             DiagnosticStop::KernelAccounting {
                 record,
@@ -1710,6 +1714,7 @@ fn native_payload_bytes<E>(
     Ok(match stop {
         DiagnosticStop::Budget(BudgetStop::Limit(_))
         | DiagnosticStop::Budget(BudgetStop::Cancelled(_))
+        | DiagnosticStop::Budget(BudgetStop::NotHeld(_))
         | DiagnosticStop::Stopped(_)
         | DiagnosticStop::NonBoolean
         | DiagnosticStop::KernelUndefined(_)
