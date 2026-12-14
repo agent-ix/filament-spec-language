@@ -156,6 +156,7 @@ impl TaskProductTraceReplayRefusal {
 #[allow(private_bounds)]
 #[implements("FR-1051-AC-4", "FR-237-AC-11", "FR-237-AC-12")]
 #[implements("FR-237-AC-16", "FR-249-AC-18")]
+#[implements("FR-128-AC-11")]
 pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     subject: &CheckedSubject<'_>,
     claim: &OccurrenceKey,
