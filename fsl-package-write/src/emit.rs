@@ -9001,7 +9001,7 @@ fn emit_time_source_models(
 }
 
 /// The wire ID of the declared root retained for this checked time source.
-#[implements("FR-093-CON-2", "FSpec-FR-322-AC-137")]
+#[implements("FR-093-CON-2")]
 fn time_source_root_id(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,
@@ -9015,7 +9015,7 @@ fn time_source_root_id(
 }
 
 /// One time source's timed model nodes, scalar types and source-map entries.
-#[implements("FR-093-CON-2", "FSpec-FR-322-AC-137")]
+#[implements("FR-093-CON-2", "FSpec-FR-322-AC-120")]
 fn write_time_source(
     cx: TimedSourceContext<'_, '_>,
     index: usize,

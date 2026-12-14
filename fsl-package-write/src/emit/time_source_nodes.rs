@@ -21,7 +21,7 @@ pub(super) struct TimeSourceNodeRequest<'a> {
     pub(super) source_map: &'a mut Vec<CheckedSourceMapEntry>,
 }
 
-#[implements("FR-093-CON-2", "FSpec-FR-322-AC-137")]
+#[implements("FR-093-CON-2", "FSpec-FR-322-AC-120")]
 pub(super) fn append_time_source_nodes(
     request: TimeSourceNodeRequest<'_>,
 ) -> Result<(), EmitRefusal> {
