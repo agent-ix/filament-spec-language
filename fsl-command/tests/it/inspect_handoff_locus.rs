@@ -244,3 +244,61 @@ fn a_changed_law_selection_gets_the_catalog_bound_refusal() {
         );
     }
 }
+
+fn inspect_outcome(directory: &Path) -> Value {
+    let document = command::inspect_handoff_with_operand(directory, "handoff");
+    serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).expect("outcome bytes"),
+    )
+    .expect("outcome JSON")
+}
+
+fn assert_refused_at_package(outcome: &Value, code: &str) {
+    assert_eq!(outcome["category"], "refusal", "{outcome}");
+    assert_eq!(outcome["diagnostics"][0]["code"], code, "{outcome}");
+    assert_input_locus(outcome, "handoff", Some("checked-package.json"), None);
+}
+
+/// A handoff whose copied unit source is edited, though it still compiles, is
+/// refused; the unedited handoff is the control.
+#[trace("TC-1748", "FR-665-AC-7")]
+#[test]
+fn inspect_refuses_handoff_with_edited_source() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let handoff = root.path().join("handoff");
+    write_handoff(&handoff);
+    assert_eq!(inspect_outcome(&handoff)["category"], "success");
+
+    let selection: Value =
+        serde_json::from_slice(&std::fs::read(handoff.join("selection.json")).unwrap()).unwrap();
+    let unit = handoff.join(selection["package"]["unit"].as_str().expect("unit file"));
+    let text = std::fs::read_to_string(&unit).expect("unit source");
+    assert!(text.contains("{ 7 }"));
+    std::fs::write(&unit, text.replace("{ 7 }", "{ 8 }")).expect("edit the copied source");
+
+    assert_refused_at_package(&inspect_outcome(&handoff), "handoff-source-differs");
+}
+
+/// A `checked-package.json` compiled from the same unit under another source
+/// identity is refused.
+#[trace("TC-1748", "FR-665-AC-7")]
+#[test]
+fn inspect_refuses_package_from_other_source_identity() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let handoff = root.path().join("handoff");
+    let other = root.path().join("other");
+    write_handoff(&handoff);
+    write_handoff(&other);
+    let foreign = std::fs::read(other.join("checked-package.json")).expect("other package");
+    assert_ne!(
+        foreign,
+        std::fs::read(handoff.join("checked-package.json")).unwrap(),
+        "the two writes name different source identities"
+    );
+    std::fs::write(handoff.join("checked-package.json"), foreign).expect("replace the package");
+
+    assert_refused_at_package(
+        &inspect_outcome(&handoff),
+        "handoff-source-identity-differs",
+    );
+}
