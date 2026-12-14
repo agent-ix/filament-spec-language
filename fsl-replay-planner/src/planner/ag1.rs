@@ -399,12 +399,7 @@ pub(super) fn scope_answer(declaration: &PlannerDeclaration) -> Option<(usize, S
             let Some(own) = declaration.slots.get(guarantee).and_then(component_key) else {
                 continue;
             };
-            let subject = |key: &ItemKey| {
-                key.temporal
-                    .as_ref()
-                    .map(|temporal| temporal.subject.clone())
-            };
-            if subject(own) != subject(peer_key) {
+            if !shared_subject(own, peer_key) {
                 return Some((index, ScopeReason::Subject));
             }
             if peer_key.extent == ExtentClass::Bounded && own.extent != ExtentClass::Bounded {
@@ -413,6 +408,42 @@ pub(super) fn scope_answer(declaration: &PlannerDeclaration) -> Option<(usize, S
         }
     }
     None
+}
+
+/// Whether two guarantee items are over one shared subject as far as the
+/// slot keys show it (FR-176 "Shared subject"): the same model (the subject
+/// identity after the component package) and the same
+/// snapshot, universe and bound members. The component package that carries
+/// a clause is not part of the subject; the content digests of the named
+/// documents are compared through `documents`.
+#[implements("FSpec-FR-176-AC-10")]
+fn shared_subject(own: &ItemKey, peer: &ItemKey) -> bool {
+    let members = |key: &ItemKey| {
+        key.temporal
+            .as_ref()
+            .and_then(|temporal| serde_json::from_str::<Value>(&temporal.subject).ok())
+            .map(|mut subject| {
+                if let Some(members) = subject.as_object_mut() {
+                    members.remove("package");
+                    // `<package> using <model>`: the model is the subject's.
+                    let model = members
+                        .get("identity")
+                        .and_then(Value::as_str)
+                        .map(|identity| {
+                            identity
+                                .rsplit(" using ")
+                                .next()
+                                .unwrap_or(identity)
+                                .to_owned()
+                        });
+                    if let Some(model) = model {
+                        members.insert("identity".to_owned(), Value::String(model));
+                    }
+                }
+                subject
+            })
+    };
+    members(own) == members(peer)
 }
 
 /// The `component-guarantee` slots whose assumption set names `peer`.

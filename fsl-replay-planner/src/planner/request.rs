@@ -242,7 +242,7 @@ pub struct SettlementRequest {
     /// The original admitted declaration, including its bound request settings.
     pub(crate) declaration: PlannerDeclaration,
     /// The original source component scope, after held-slot normalization.
-    held_scope: Option<(ComponentPackages, Vec<CompositionSlot>, Vec<Vec<usize>>)>,
+    pub(crate) held_scope: Option<(ComponentPackages, Vec<CompositionSlot>, Vec<Vec<usize>>)>,
     /// The checked package's identity.
     pub(crate) package: String,
     /// The complete request document as supplied, before held-identity rewrite.

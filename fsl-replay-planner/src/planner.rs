@@ -36,6 +36,7 @@ mod json;
 mod key;
 mod key_build;
 mod mismatch;
+mod native;
 mod request;
 mod result_pair;
 mod settle;
@@ -87,6 +88,7 @@ pub use key::{
     ClaimKind, Correspondence, CorrespondenceRole, FairnessKey, ItemKey, KeyWireError, LocalKey,
     OperationRef, PremiseKey, SlotKey, TemporalItemKind, TemporalKey,
 };
+pub use native::{settle_native, NativePremise, NATIVE_COMPOSITION_BACKEND};
 pub use mismatch::{
     interface_mismatch, interface_mismatch_over, InterfaceMismatch, MismatchClauseFairness,
     MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,

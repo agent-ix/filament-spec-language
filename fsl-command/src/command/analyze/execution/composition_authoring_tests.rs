@@ -40,6 +40,26 @@ impl Negotiate for NativeOnly {
     }
 }
 
+/// The corpus's `composition-system.native` declares `SysNone` with no
+/// `guarantee`, which FSpec FR-491-AC-12 refuses statically; the corpus line
+/// is dropped here until the corpus follows its own rule. The assertion fails
+/// once the corpus no longer holds it.
+fn without_vacuous_composition(name: &str, content: &[u8]) -> Vec<u8> {
+    if name != "composition-system.native" {
+        return content.to_vec();
+    }
+    let text = std::str::from_utf8(content).unwrap();
+    let kept: Vec<&str> = text
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("compose SysNone "))
+        .collect();
+    assert!(
+        kept.len() < text.split_inclusive('\n').count(),
+        "the corpus dropped SysNone"
+    );
+    kept.concat().into_bytes()
+}
+
 fn composition_paths(
     certified: bool,
 ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
@@ -48,7 +68,11 @@ fn composition_paths(
     for (path, bytes) in filament_specification::published_files(prefix) {
         let name = path.strip_prefix(prefix).unwrap();
         if name.starts_with("composition-") {
-            std::fs::write(directory.path().join(name), bytes).unwrap();
+            std::fs::write(
+                directory.path().join(name),
+                without_vacuous_composition(name, bytes),
+            )
+            .unwrap();
         }
     }
     let source_path = directory.path().join("composition-context-analyze.json");

@@ -283,6 +283,8 @@ fn an_edge_between_two_subjects_settles_the_scope_answer_before_any_slot() {
     }
     if let SlotKey::Item(key) = &mut declaration.slots[COMPONENT_CONSUMER].key {
         key.assumptions = vec![0];
+        key.temporal.as_mut().expect("temporal").subject =
+            super::super::json::canonical_text(&json!({"package": "consumer@1", "model": "Other"}));
     }
     assert_eq!(
         declaration.slots[COMPONENT_CONSUMER].role,
@@ -317,4 +319,87 @@ fn a_clause_under_another_profile_is_outside_ag1() {
         Some("filament.temporal.counted-window/v1")
     );
     assert_ne!(clause_profile(&node).as_deref(), Some(INFINITE_TRACE));
+}
+
+#[trace("FR-1044-AC-2", "FSpec-TC-2124", "FSpec-FR-489-AC-15")]
+#[test]
+fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() {
+    use super::super::native::{settle_native, NativePremise};
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::outcome::label::ItemLabel;
+    use fsl_replay_base::proof_result::{CertificationPolicy, InconclusiveCause, PremiseOutcome};
+    let (declaration, _) = assumed();
+    let records = |first: fsl_replay_settle::TerminalRecord| {
+        let second = fsl_replay_settle::TerminalRecord::proved(
+            RequestIndex::new(7),
+            BackendId::new("en-1"),
+            1,
+        );
+        [
+            (COMPONENT_PRODUCER, 6, first),
+            (COMPONENT_CONSUMER, 7, second),
+        ]
+        .into_iter()
+        .map(|(slot, request_index, record)| {
+            (
+                slot,
+                NativePremise {
+                    request_index,
+                    record,
+                },
+            )
+        })
+        .collect()
+    };
+    let run = RunBinding {
+        run: content_digest(b"analyze request"),
+        documents: Vec::new(),
+    };
+    let proved =
+        fsl_replay_settle::TerminalRecord::proved(RequestIndex::new(6), BackendId::new("en-1"), 1);
+    let result = settle_native(
+        declaration.clone(),
+        records(proved),
+        run.clone(),
+        CertificationPolicy::default(),
+    )
+    .expect("settles");
+    // The rely on `Safe` has no peer slot and the run has no pool or
+    // environment record: the first such slot leaves the item unproved.
+    assert_eq!(result.value, PlannerValue::Inconclusive);
+    let wire = result.to_wire().expect("wire");
+    assert_eq!(wire["discharge"]["run"]["digest"], json!(run.run));
+    let premise = &wire["discharge"]["discharges"][COMPONENT_PRODUCER]["premise"];
+    assert_eq!(premise["request_index"], json!(6));
+    let liveness = wire["discharge"]["discharges"]
+        .as_array()
+        .and_then(|entries| {
+            entries
+                .iter()
+                .find(|entry| entry["slot"] == json!(LIVENESS))
+        })
+        .expect("the liveness slot is discharged");
+    assert_eq!(liveness["by"], json!({"slot": COMPONENT_PRODUCER}));
+
+    let refuted = fsl_replay_settle::TerminalRecord::from_value(
+        RequestIndex::new(6),
+        fsl_replay_base::proof_result::TerminalValue::Refuted,
+    );
+    let result = settle_native(
+        declaration,
+        records(refuted),
+        run,
+        CertificationPolicy::default(),
+    )
+    .expect("settles");
+    assert_eq!(result.value, PlannerValue::Inconclusive);
+    assert!(matches!(
+        result.cause.as_deref(),
+        Some(super::super::settle::PlannerCause::Inconclusive(
+            InconclusiveCause::PremiseUnproved {
+                premise: 0,
+                result: PremiseOutcome::Label(ItemLabel::Refuted),
+            }
+        ))
+    ));
 }

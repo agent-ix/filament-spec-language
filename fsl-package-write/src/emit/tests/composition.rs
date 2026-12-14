@@ -1209,7 +1209,8 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
     let world = World::new();
     let declaration = declare(
         "interface",
-        "environment Sched by \"scheduler\" fair weak each M::Producer::send; ",
+        "guarantee Producer::Sends; \
+         environment Sched by \"scheduler\" fair weak each M::Producer::send; ",
     );
     let package = world.compile(&declaration).expect("the source checks");
     let emission = emit_checked(&package).expect("the source emits");
@@ -1240,12 +1241,13 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
         .collect();
     assert_eq!(
         generated.len(),
-        3,
-        "only two components and one environment member"
+        4,
+        "only two components, one guarantee and one environment member"
     );
     for (ordinal, member) in (0_u64..).zip([
         "component Consumer from Q using M;",
         "component Producer from P using M;",
+        "guarantee Producer::Sends;",
         "environment Sched by \"scheduler\" fair weak each M::Producer::send;",
     ]) {
         let entry = generated
@@ -1280,7 +1282,7 @@ fn composition_empty_arrays_and_region_refusal_precedence_are_preserved() {
         .iter()
         .position(|entry| {
             entry["role"] == "generated"
-                && entry["ordinal"] == 2
+                && entry["ordinal"] == 3
                 && entry["node_id"]
                     == serde_json::to_value(&named.declaration).expect("declaration key")
         })
