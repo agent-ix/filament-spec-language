@@ -536,6 +536,39 @@ mod diagnostic_messages_have_no_debug_text {
         assert_no_debug_text(message, &[]);
     }
 
+    /// FR-662-AC-4 over FR-030's preflight line limit: a document of 4,097
+    /// lines (4,096 newlines and the trailing empty line) is a whole-document
+    /// limit, incomplete at the source stage the extraction preflight belongs
+    /// to, with one diagnostic naming the typed cause, the actual line count,
+    /// the configured 4,096 and the check limit that raises it. A document of
+    /// exactly 4,096 lines is not limited.
+    #[test]
+    #[trace("FR-662-AC-4", "FR-030-AC-5")]
+    fn check_markdown_line_limit_names_stage_cause_and_setting() {
+        let (exit, long) = check_markdown(&"\n".repeat(fsl_source::MAX_LINES));
+        assert_eq!(long["category"], "incomplete", "{long}");
+        assert_eq!(exit, 22, "{long}");
+        assert_eq!(long["last_stage"], "S0", "{long}");
+        assert_eq!(long["items"], json!([]), "{long}");
+        let diagnostics = long["diagnostics"].as_array().expect("diagnostics");
+        assert_eq!(diagnostics.len(), 1, "{long}");
+        let diagnostic = &diagnostics[0];
+        assert_eq!(diagnostic["code"], "resource_exhausted", "{long}");
+        assert_eq!(diagnostic["cause"], "source-lines-exceeded", "{long}");
+        let message = diagnostic["message"].as_str().expect("a message");
+        assert_eq!(
+            message,
+            "resource_exhausted (source-lines-exceeded): original document has 4097 lines, \
+             over the extraction line limit 4096; raise the check limit `extraction.lines`"
+        );
+        assert_no_debug_text(message, &[]);
+
+        let (exit, fitting) = check_markdown(&"\n".repeat(fsl_source::MAX_LINES - 1));
+        assert_eq!(fitting["category"], "success", "{fitting}");
+        assert_eq!(exit, 0, "{fitting}");
+        assert_eq!(fitting["diagnostics"], json!([]), "{fitting}");
+    }
+
     /// The single diagnostic of `inspect --handoff` over `handoff`.
     fn inspect_diagnostic(handoff: &Path) -> Value {
         let document = command::inspect_handoff_with_operand(handoff, "handoff");
