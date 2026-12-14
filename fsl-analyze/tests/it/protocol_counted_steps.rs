@@ -727,7 +727,18 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
             "the counted prefix executes real steps"
         );
         let item = case.replaying_protocol_item("Fill", &letters);
-        let replayed = (item.replay)(&counterexample, &mut protocol_owner)
+        let cancel = Cancel::new();
+        let replayed = item
+            .replay
+            .expect("the original replay acquisition is available")
+            .protocol(
+                &item.certificate,
+                &item.request.limits,
+                &item.clocks,
+                &counterexample,
+                &mut protocol_owner,
+                &cancel,
+            )
             .expect("the native protocol witness replays");
         if refuted {
             assert!(

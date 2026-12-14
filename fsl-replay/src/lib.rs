@@ -1109,10 +1109,6 @@ pub use fsl_replay_base::proof_result::subject_universes::{
     bind_universes, check_universes, unique_source_population, AmbiguousUniversePopulation,
     SubjectDocuments, UniverseSelectionRefusal,
 };
-pub use fsl_replay_base::proof_result::subject_universes::{
-    bind_universes, check_universes, unique_source_population, AmbiguousUniversePopulation,
-    SubjectDocuments, UniverseSelectionRefusal,
-};
 pub use fsl_replay_base::reference_codec::TaskProductWireError;
 pub use fsl_replay_engine::application::{
     ApplicationBeginRefusal, ApplicationEnvironment, ApplicationRegistry, CallableLookupRefusal,

@@ -142,9 +142,9 @@ impl Case {
                 emission_selections: fsl_replay::spine::request_model_selections(&self.checked),
             },
             packet: WitnessPacket {
-                obligation_identity: Some(fsl_replay::ObligationIdentity::new(
+                obligation_identity: Some(fsl_package::ObligationIdentity::new(
                     node.clone(),
-                    Some(fsl_replay::ModelIdentity::new(node.package().to_owned())),
+                    Some(fsl_package::ModelIdentity::new(node.package().to_owned())),
                     u32::try_from(occurrence.origin().ordinal()).expect("fixture ordinal"),
                 )),
                 occurrence_key: Some(occurrence),

@@ -792,16 +792,19 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             .expect("the protocol item names its package");
             let failed = settle_protocol_check(
                 outcome,
-                &limits,
-                &certificate,
-                &mut output_admission,
-                &cancel,
-                |_, _owner| {
-                    Err(ReplayRefusal::Fault(InternalFault::new(
+                fsl_replay::ProtocolSettlementRequest {
+                    limits: &limits,
+                    certificate: &certificate,
+                    clocks: fsl_replay::SettlementClockSelection::Configured(
+                        certificate.temporal_clock_selections.to_vec(),
+                    ),
+                    replay: Err(ReplayRefusal::Fault(InternalFault::new(
                         "test",
                         "compensation-replay-port",
-                    )))
+                    ))),
+                    cancel: &cancel,
                 },
+                &mut output_admission,
             )
             .expect("the fixture native construction succeeds");
             assert_eq!(failed.label, ResultLabel::Failed);
@@ -819,11 +822,19 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             };
             let normal = settle_protocol_check(
                 safe,
-                &limits,
-                &sibling_certificate,
+                fsl_replay::ProtocolSettlementRequest {
+                    limits: &limits,
+                    certificate: &sibling_certificate,
+                    clocks: fsl_replay::SettlementClockSelection::Configured(
+                        sibling_certificate.temporal_clock_selections.to_vec(),
+                    ),
+                    replay: Err(ReplayRefusal::Fault(InternalFault::new(
+                        "test",
+                        "proof-replay-not-demanded",
+                    ))),
+                    cancel: &cancel,
+                },
                 &mut output_admission,
-                &cancel,
-                |_, _owner| panic!("the proved sibling does not replay a counterexample"),
             )
             .expect("the fixture native construction succeeds");
             assert_eq!(normal.label, ResultLabel::Proved);

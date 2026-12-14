@@ -1060,11 +1060,21 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
         let outcome = result.map_err(DiagnosticFinalizerError::Check)?;
         let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
             outcome,
-            &ModelCheckLimits::default(),
-            self.certificate,
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: self.certificate,
+                clocks: fsl_replay::SettlementClockSelection::Configured(
+                    self.certificate.temporal_clock_selections.to_vec(),
+                ),
+                replay: Err(ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "depth-zero-replay-not-demanded",
+                    ),
+                )),
+                cancel: self.cancel,
+            },
             self.output_owner,
-            self.cancel,
-            |_, _owner| panic!("this depth-zero fixture does not replay a counterexample"),
         )
         .map_err(DiagnosticFinalizerError::Settlement)?;
         let terminal = fsl_replay::model_terminal(
