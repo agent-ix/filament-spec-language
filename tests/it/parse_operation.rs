@@ -334,3 +334,33 @@ fn a_recovered_unit_refuses_at_s1_with_both_diagnostics() {
     assert_eq!(value["last_stage"], "S1");
     assert_eq!(value["diagnostics"].as_array().map(Vec::len), Some(2));
 }
+
+/// NFR-001, FR-255 (QSL-4594): the `s1.work_units` usage row a successful
+/// `parse` reports never shows more units used than the bound it reports
+/// beside them.
+#[test]
+#[trace("NFR-001")]
+fn parse_work_units_never_exceed_reported_bound() {
+    let identity = SourceIdentity::new("agent-ix", "test:work-bound");
+    let (result, document) = parse_with(
+        &identity,
+        "tests/fixtures/spine-compile.native",
+        FIXTURE,
+        SyntaxLimits::default(),
+    );
+    result.as_ref().expect("the fixture parses");
+    let value = document_value(&document);
+    let row = value["result"]["usage"]
+        .as_array()
+        .expect("usage rows")
+        .iter()
+        .find(|row| row["setting"] == "s1.work_units")
+        .expect("the work row");
+    let number = |field: &str| -> u128 { row[field].as_str().unwrap().parse().unwrap() };
+    let (bound, used) = (number("bound"), number("used"));
+    assert!(
+        used <= bound || value["category"] == "incomplete",
+        "used {used} work units against a reported bound of {bound}, settled {}",
+        value["category"]
+    );
+}
