@@ -664,7 +664,7 @@ fn run_package_with<R>(
 }
 
 #[implements("FR-620-AC-21")]
-fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
+pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
         PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),

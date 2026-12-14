@@ -410,11 +410,14 @@ const CLAUSE: &[Entry] = &[required("name", Shape::Leaf("\"Clause\""))];
 const MONITOR: &[Entry] = &[
     models(),
     required("program", Shape::Object(PROGRAM)),
-    required("clauses", Shape::Objects(CLAUSE)),
-    required(
+    Entry::OneOf(&[
+        field("clauses", Shape::Objects(CLAUSE)),
+        field("protocol", Shape::Object(&[required("name", Shape::Leaf("\"Flow\""))])),
+    ]),
+    Entry::Conditional(field(
         "trace",
         Shape::Object(&[required("kind", Shape::Leaf("\"finite\""))]),
-    ),
+    )),
     libraries(),
 ];
 
@@ -422,11 +425,14 @@ const MONITOR: &[Entry] = &[
 const MONITOR_RUN: &[Entry] = &[
     models(),
     required("program", Shape::Object(PROGRAM)),
-    required("clauses", Shape::Objects(CLAUSE)),
-    required(
+    Entry::OneOf(&[
+        field("clauses", Shape::Objects(CLAUSE)),
+        field("protocol", Shape::Object(&[required("name", Shape::Leaf("\"Flow\""))])),
+    ]),
+    Entry::Conditional(field(
         "trace",
         Shape::Object(&[required("kind", Shape::Leaf("\"finite\""))]),
-    ),
+    )),
     required("records", Shape::Leaf("\"records.jsonl\"")),
     libraries(),
 ];

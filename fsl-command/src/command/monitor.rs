@@ -28,6 +28,8 @@ use fsl_replay::spine::{
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
+mod protocol;
+
 use super::limits::{CommandLimits, MonitorPreparationLimits};
 use super::settle::Settle;
 use super::{
@@ -725,6 +727,14 @@ fn read_inputs(
     package: &fsl_package::CheckedPackage,
     target_preparer: &mut Option<&mut TargetPreparer<'_>>,
 ) -> Result<Inputs> {
+    let trace = request
+        .trace
+        .take()
+        .ok_or_else(|| invalid("trace", "is required without protocol"))?;
+    let clauses = request
+        .clauses
+        .take()
+        .ok_or_else(|| invalid("clauses", "is required without protocol"))?;
     let target = request
         .target
         .take()
@@ -779,13 +789,13 @@ fn read_inputs(
         };
         prepare(package, target, caller).map_err(|cause| *cause)?;
     }
-    let kind = match request.trace.kind {
+    let kind = match trace.kind {
         wire::MonitorKindWire::Finite => MonitorTraceKind::Finite,
         wire::MonitorKindWire::Progressed => MonitorTraceKind::Progressed,
         wire::MonitorKindWire::Timestamped => MonitorTraceKind::Timestamped,
         wire::MonitorKindWire::Timed => MonitorTraceKind::Timed,
     };
-    let lower_boundary = request.trace.lower_boundary.map_or(
+    let lower_boundary = trace.lower_boundary.map_or(
         ProgressLowerBoundary::AuthoritativeOrigin,
         read_lower_boundary,
     );
@@ -811,8 +821,7 @@ fn read_inputs(
                 .map(MonitorState::from_bytes)
         })
         .transpose()?;
-    let clauses = request
-        .clauses
+    let clauses = clauses
         .iter()
         .map(|clause| MonitorClause {
             name: clause.name.clone(),
@@ -826,8 +835,8 @@ fn read_inputs(
         clauses,
         kind,
         lower_boundary,
-        binding: request.trace.binding.map(read_trace_binding),
-        cover: request.trace.cover.map(read_cover),
+        binding: trace.binding.map(read_trace_binding),
+        cover: trace.cover.map(read_cover),
         ledger,
         state,
         snapshots,
@@ -871,6 +880,10 @@ fn drive(
     let mut request: wire::MonitorRequest = request_with_overrides(bytes, overrides)?;
     let integer_division = request_integer_division(request.integer_division.take())?;
     let records_file = request.records.clone();
+    let protocol = request.protocol.take();
+    if protocol.is_some() {
+        protocol::refuse_temporal_members(&request)?;
+    }
     match (matches!(source, Records::Batch), &records_file) {
         (true, None) => {
             return Err(invalid(
@@ -929,6 +942,26 @@ fn drive(
         None,
         super::SourceClockSelections::Complete,
         |intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
+            if let Some(protocol) = protocol {
+                let records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_> = match source {
+                    Records::Batch => {
+                        Box::new(file_lines(intake, records_file.as_deref())?.into_iter())
+                    }
+                    Records::Stream(records) => records,
+                };
+                return protocol::run(
+                    protocol::Open {
+                        protocol,
+                        package: checked.package(),
+                        packages: &packages,
+                        selections,
+                        caller,
+                    },
+                    records,
+                    sink,
+                    cancel,
+                );
+            }
             // A missing integer-division selection refuses during compilation;
             // defer reading observations until that stage has succeeded.
             let inputs = read_inputs(

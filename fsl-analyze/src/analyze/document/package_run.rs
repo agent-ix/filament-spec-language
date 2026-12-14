@@ -563,6 +563,71 @@ pub fn with_admitted_package_analyze<R>(
     )
 }
 
+/// Why a protocol monitor stream could not open over its program's package.
+#[derive(Debug)]
+pub enum ProtocolMonitorAdmission {
+    /// The program's package is not emitted or its read-back is refused: the
+    /// stream has no source fallback.
+    PackageNotEmitted,
+    /// The read-back's dependency supply was refused.
+    Supply(fsl_package::SourceSupplyRefusal),
+    /// The dependency closure could not be joined.
+    Join(fsl_package_base::DependencyJoinRefusal),
+    /// The package model input was refused.
+    Input(PackageRunError),
+}
+
+/// Visit the package model input a protocol monitor stream runs over (FR-644
+/// "Protocol obligations"): the strict read-back of the program's own
+/// emission under `selections`, built into the one input every package-route
+/// operation reads, under the request's normalization limits and one native
+/// allowance. No source package stands behind the lent input.
+///
+/// # Errors
+/// [`ProtocolMonitorAdmission`] when the emission, its read-back, its supply or
+/// the model input is refused.
+#[implements("FR-644-AC-28", "FR-644-AC-35")]
+pub fn with_admitted_package_protocol_monitor<R>(
+    package: &fsl_package::CheckedPackage,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    selections: &[fsl_package_base::TemporalClockSelection],
+    limits: &AnalyzeLimits,
+    visit: impl FnOnce(&fsl_eval::simulation::model::ModelCheckInput<'_>) -> R,
+) -> Result<R, ProtocolMonitorAdmission> {
+    let not_emitted = || ProtocolMonitorAdmission::PackageNotEmitted;
+    let identity = fsl_semantics::library::LibraryName::new(package.checked().package_name())
+        .map_err(|_| not_emitted())?;
+    let fsl_package_base::AnalysisEmission::Complete(emission) =
+        crate::provider::emit_selected_for_analysis(package, selections, limits.emit)
+    else {
+        return Err(not_emitted());
+    };
+    let read = fsl_package::read_evaluation_emission(
+        package,
+        &emission,
+        identity,
+        packages,
+        limits.read,
+        limits.emit,
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .map_err(|_| not_emitted())?;
+    let mut budget = limits.read.native_join_budget();
+    let supply =
+        fsl_package::source_supply(&read, &mut budget).map_err(ProtocolMonitorAdmission::Supply)?;
+    let bare = supply
+        .bare(&read, &mut budget)
+        .map_err(ProtocolMonitorAdmission::Join)?;
+    let input = PackageModelInput::of(&bare, packages, limits.normalization)
+        .map_err(|refusal| ProtocolMonitorAdmission::Input(input_refusal(refusal)))?
+        .with_reference_budget(
+            std::sync::Arc::new(std::sync::Mutex::new(budget)),
+            super::super::reference_output::identity_limits(limits),
+        );
+    Ok(visit(&input.input()))
+}
+
+
 /// Visit an existing prove package operation using the same admitted boundary.
 ///
 /// # Errors

@@ -78,6 +78,11 @@ fn send() -> Value {
         "keys": {"message": "m-1", "delivery": "d-1"}, "record": {"ok": true}})
 }
 
+fn second_send() -> Value {
+    json!({"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer", "instance": key(),
+        "keys": {"message": "m-2", "delivery": "d-2"}, "record": {"ok": true}})
+}
+
 fn receive() -> Value {
     json!({"kind": "receive", "node": "Flow::Main::Got", "role": "Seller", "instance": key(),
         "keys": {"message": "m-1", "delivery": "d-1"}, "record": {"ok": true}})
@@ -272,7 +277,7 @@ fn the_protocol_member_excludes_the_temporal_members_and_declines_their_records(
         ("ledger", json!("ledger.json")),
         ("state", json!("state.json")),
         ("target", json!({"counter": "c"})),
-        ("observations", json!({})),
+        ("observations", json!({"snapshot": "model.json"})),
     ] {
         let path = case.request(json!({ member: value }));
         let stream = monitor(&path, &[]);
@@ -344,15 +349,15 @@ fn a_closure_and_lifecycle_stream_proves_uncertified() {
     assert!(last_closure.iter().all(|event| event["settled"] == true));
 }
 
-/// FR-644-AC-29: a violated ordering settles on its record; exit 10.
+// FR-644-AC-29: a node repeated outside a repeat settles violated on its record; exit 10.
 #[test]
 #[trace("FR-644-AC-29")]
-fn a_receive_without_its_send_is_a_settled_violation_and_exits_10() {
+fn a_node_repeated_outside_a_repeat_is_a_settled_violation_and_exits_10() {
     let case = Case::new(PROTOCOL);
     let path = case.request(json!({}));
     let stream = monitor(
         &path,
-        &[observe(receive(), None), json!({"end": true})],
+        &[observe(send(), None), observe(second_send(), None), json!({"end": true})],
     );
     let (events, summary) = completed(&stream, 10);
     assert!(

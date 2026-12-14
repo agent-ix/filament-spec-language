@@ -1829,10 +1829,16 @@ pub(super) struct MonitorRequest {
     pub integer_division: Option<serde_json::Value>,
     #[serde(default, deserialize_with = "clocks")]
     pub clocks: fsl_replay::spine::RequestClocks,
-    #[serde(deserialize_with = "deserialize_objects")]
-    pub clauses: Vec<MonitorClauseWire>,
-    #[serde(deserialize_with = "from_object")]
-    pub trace: MonitorTraceWire,
+    /// The temporal clauses; refused beside `protocol`.
+    #[serde(default, deserialize_with = "present_objects")]
+    pub clauses: Option<Vec<MonitorClauseWire>>,
+    /// The trace kind; refused beside `protocol`.
+    #[serde(default, deserialize_with = "from_object_opt")]
+    pub trace: Option<MonitorTraceWire>,
+    /// FR-644 "Protocol obligations": the protocol whose recording the stream
+    /// carries, in place of `clauses` and `trace`.
+    #[serde(default, deserialize_with = "from_object_opt")]
+    pub protocol: Option<MonitorProtocolWire>,
     /// The path of an FR-641 ledger file.
     #[serde(default)]
     pub ledger: Option<String>,
@@ -2157,4 +2163,23 @@ mod analyze_source_observation_tests {
             assert!(request.validate().is_err());
         }
     }
+}
+
+fn present_objects<'de, D, T>(decoder: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    deserialize_objects(decoder).map(Some)
+}
+
+/// The `protocol` member of a monitor request (FR-644 "Protocol obligations").
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MonitorProtocolWire {
+    /// The selected protocol's name.
+    pub name: String,
+    /// The selected execution instance (FR-896).
+    #[serde(default)]
+    pub execution_instance: Option<fsl_foundation::WorkflowInstanceKey>,
 }
