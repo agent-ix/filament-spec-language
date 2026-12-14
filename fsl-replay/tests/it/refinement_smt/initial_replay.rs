@@ -161,6 +161,17 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
         }
         let mut mismatched_index = payload.clone();
         mismatched_index.refinement = Some(RefinementFailure::InitialNotAbstract { initial: 1 });
+        let mut absent_initial = payload.clone();
+        absent_initial.initial_state = 1;
+        absent_initial.refinement = Some(RefinementFailure::InitialNotAbstract { initial: 1 });
+        let checked = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
+            &selected, 1, &absent_initial, &cancel,
+        );
+        assert!(
+            matches!(checked, Err(fsl_replay::ReplayRefusal::ModelTrace(ref native))
+            if matches!(native.as_ref(), fsl_replay::ModelTraceRefusal::InitialState { index: 1, count: 1 })),
+            "{checked:?}"
+        );
         let mut later = payload.clone();
         later.refinement = Some(RefinementFailure::NoAbstractMatch { position: 1 });
         let mut lasso = payload.clone();
@@ -179,7 +190,14 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
             )
             .unwrap(),
         );
-        for evidence in [&mismatched_index, &later, &lasso, &other_kind, &delayed] {
+        for evidence in [
+            &mismatched_index,
+            &absent_initial,
+            &later,
+            &lasso,
+            &other_kind,
+            &delayed,
+        ] {
             let settled = settle(
                 &selected,
                 &cancel,
