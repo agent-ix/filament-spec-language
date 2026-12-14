@@ -17,6 +17,12 @@ relationships:
     type: traces_to
   - target: ix://agent-ix/filament-specification/FR-521
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-1044
+    type: references
+  - target: ix://agent-ix/filament-spec-language/FR-530
+    type: references
+  - target: ix://agent-ix/filament-specification/FR-489
+    type: references
 ---
 # FR-622: Report activation, execution, truth and settlement as four independent outcome axes
 
@@ -80,6 +86,18 @@ document or item.
   An exhaustive search closes the scope of every explored behaviour, so a
   proof's settlement is `closed-scope`; a refutation rests on the replayed
   counterexample.
+- **Composition items.** A composition item has an activation scope, so it
+  carries `axes` however it settles, a composition settled before any
+  request is written (a cycle, a scope answer) included. A composition that
+  the native backend settles (FR-1044 "Native assume-guarantee settlement")
+  is the one exception to the table: its `settlement` is the FSpec FR-243
+  basis FSpec FR-489's "Settlement" table gives its label, the basis the
+  FR-530 planner writes for the same premise records. A composition is
+  proved from its premises' records and its discharge record, not from a
+  closed scope of its own, so a `proved` composition settles
+  `decisive-witness` (FSpec FR-176-AC-8, FSpec FR-492-AC-1), and an
+  `incomplete` one settles `unavailable`. Its other three axes follow the
+  table.
 - **Independence.** Changing one input that decides one axis SHALL change
   only that axis: closing or opening a trace's scope changes `settlement`
   and leaves `truth`, `execution` and the category as they were when the
@@ -93,6 +111,7 @@ document or item.
 | FR-622-AC-2 | A function run's `spine-run-result/1` document carries no `axes` member. | Test (TC-1582) |
 | FR-622-AC-3 | Analyze items settling `proved`, `refuted`, `incomplete` and `unsupported` carry the `axes` the table gives; a `schedulability` item carries no `axes`. | Test (TC-1582) |
 | FR-622-AC-4 | Two clause runs that differ only in the trace's scope closure have equal `truth`, `execution` and category and different `settlement`. | Test (TC-1582) |
+| FR-622-AC-5 | Composition items settling `proved` (`decisive-witness`), `refuted` by a real component counterexample and by an interface mismatch, `inconclusive` `premise-unproved` and `proof-not-certified`, and `unsupported` by a cycle and by a scope answer each carry `axes`: the table's row for the label, with `settlement` the FSpec FR-489 basis of a natively settled composition; the native `settlement` equals the `basis` the FR-530 planner writes for the same premise records. | Test (TC-1582) |
 
 ## Dependencies
 

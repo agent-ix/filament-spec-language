@@ -598,6 +598,7 @@ fn occurrence(node: &filament_exact::NodeKey) -> OccurrenceKey {
 pub(super) fn failed(index: RequestIndex, name: &str) -> ResolvedItem {
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: true,
         record: Box::new(TerminalRecord::disposition_failed(
             index,
             filament_semantic_value::catalog::InternalFault::new(
@@ -645,6 +646,9 @@ pub(super) fn resolve(
 }
 
 /// Resolve `selection` of the composition `facts` describe, on either route.
+/// A composition settled here has an activation scope, so it carries FR-622's
+/// `axes` though no request echo is written for it.
+#[implements("FR-622-AC-5", "FSpec-FR-521-AC-2")]
 pub(super) fn select<F: CompositionFront>(
     front: &F,
     facts: &CompositionFacts,
@@ -676,6 +680,7 @@ pub(super) fn select<F: CompositionFront>(
         };
         return settled(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: false,
             record: Box::new(TerminalRecord::disposition_invalid_request(
                 index,
                 diagnostic.code,
@@ -686,6 +691,7 @@ pub(super) fn select<F: CompositionFront>(
     if !facts.cycles.is_empty() {
         return settled(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: true,
             record: Box::new(cyclic(index, facts)),
         });
     }
@@ -709,6 +715,7 @@ pub(super) fn select<F: CompositionFront>(
             );
             return settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: true,
                 record: Box::new(TerminalRecord::disposition_invalid_request(
                     index,
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -733,6 +740,7 @@ pub(super) fn select<F: CompositionFront>(
     if let Some(answer) = scope_of(declaration, &|_| None) {
         return settled(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: true,
             record: Box::new(out_of_scope(index, &clause_names(slots), answer)),
         });
     }
@@ -1149,6 +1157,7 @@ fn unavailable(index: RequestIndex, name: &str, failure: &Unavailable) -> Box<Re
     };
     Box::new(ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: true,
         record: Box::new(record),
     })
 }
@@ -1189,6 +1198,7 @@ fn restate<F: CompositionFront>(
         detail.insert("pointer".to_owned(), json!(pointer));
         Box::new(ResolvedItem::Settled {
             claim_name: Some(facts.name.clone()),
+            scoped: true,
             record: Box::new(TerminalRecord::disposition_invalid_request(
                 index, code, detail,
             )),

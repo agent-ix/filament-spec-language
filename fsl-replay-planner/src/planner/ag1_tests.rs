@@ -183,6 +183,7 @@ fn the_documents_member_is_required_ordered_digested_and_complete() {
 }
 
 #[trace("FSpec-TC-2125", "FSpec-FR-492-AC-26")]
+#[trace("FR-622-AC-5")]
 #[trace("FR-1044-AC-19", "FSpec-TC-2124", "FSpec-FR-489-AC-15")]
 #[test]
 fn a_proved_record_carries_the_run_members_and_stays_uncertified() {
@@ -190,6 +191,10 @@ fn a_proved_record_carries_the_run_members_and_stays_uncertified() {
     let result = settled(&declaration, &request);
     assert_eq!(result.certification, Some(Certification::Uncertified));
     let wire = result.to_wire().expect("wire");
+    // The FSpec FR-492 entry settles a proof by `decisive-witness`, the basis
+    // the native analyze item states as its `axes.settlement` (FR-622-AC-5).
+    assert_eq!(wire["basis"], "decisive-witness");
+    assert_eq!(wire["basis"], result.value.basis().as_str());
     let record = &wire["discharge"];
     assert_eq!(record["rule"], "assume-guarantee");
     let bytes = serde_json::to_vec(&request).expect("bytes");
@@ -367,6 +372,7 @@ fn a_clause_under_another_profile_is_outside_ag1() {
 }
 
 #[trace("FR-1044-AC-2", "FSpec-TC-2124", "FSpec-FR-489-AC-15")]
+#[trace("FR-622-AC-5")]
 #[test]
 fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() {
     use super::super::native::{settle_native, NativePremise};
@@ -417,6 +423,10 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
     // environment record: the first such slot leaves the item unproved.
     assert_eq!(result.value, PlannerValue::Inconclusive);
     let wire = result.to_wire().expect("wire");
+    // The analyze writer states `result.value.basis()` as the native item's
+    // `axes.settlement`: the `basis` this planner result writes.
+    assert_eq!(wire["basis"], result.value.basis().as_str());
+    assert_eq!(wire["basis"], "unsettled");
     assert_eq!(wire["discharge"]["run"]["digest"], json!(run.run));
     let premise = &wire["discharge"]["discharges"][COMPONENT_PRODUCER]["premise"];
     assert_eq!(premise["request_index"], json!(6));
@@ -650,6 +660,7 @@ fn an_environment_scheduling_constraint_is_listed_in_the_conclusion_fairness() {
 }
 
 #[trace("FR-1044-AC-9", "FR-1044-AC-19", "TC-3307")]
+#[trace("FR-622-AC-5")]
 #[test]
 fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
     use super::super::composition_tests::safety_counterexamples;
@@ -705,6 +716,11 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
     .0;
     assert_eq!(result.value, PlannerValue::Refuted);
     assert_eq!(result.counterexamples, Some(real));
+    assert_eq!(
+        result.to_wire().expect("wire")["basis"],
+        result.value.basis().as_str()
+    );
+    assert_eq!(result.value.basis().as_str(), "decisive-counterexample");
     let unreplayed = settle_native(
         declaration,
         premises(None),
