@@ -1496,6 +1496,9 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     /// clause run; absent on every item not built from a clause run.
     #[serde(skip_serializing_if = "Option::is_none")]
     axes: Option<OutcomeAxes>,
+    /// The same settled native owner, shared without copying its ledger.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    correction: Option<ClauseCorrectionOutput>,
     /// The FR-990 per-obligation, closure and global conformance result.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     protocol_conformance: Option<ProtocolConformanceOutput>,
@@ -1503,6 +1506,23 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     shared_recording_output: Option<SharedRecordingOutput>,
     #[serde(serialize_with = "category_str")]
     category: Category,
+}
+
+#[derive(Debug)]
+struct ClauseCorrectionOutput(std::sync::Arc<fsl_replay_clause::spine::clause::CorrectionRecord>);
+
+impl Serialize for ClauseCorrectionOutput {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let record = &self.0;
+        let mut item = serializer.serialize_struct("ClauseCorrection", 5)?;
+        item.serialize_field("result_identity", &record.result_identity)?;
+        item.serialize_field("input_identity", &record.input_identity)?;
+        item.serialize_field("relation", &record.relation.wire())?;
+        item.serialize_field("lineage", &record.lineage)?;
+        item.serialize_field("evidence_ledger", &record.ledger)?;
+        item.end()
+    }
 }
 
 /// The settlement member of a terminal outcome item's `record` envelope.
@@ -1751,6 +1771,7 @@ impl<D> OutcomeItem<D> {
             min_count,
             clause,
             axes,
+            correction,
             protocol_conformance,
             shared_recording_output,
             category,
@@ -1784,6 +1805,7 @@ impl<D> OutcomeItem<D> {
                 min_count,
                 clause,
                 axes,
+                correction,
                 protocol_conformance,
                 shared_recording_output,
                 category,
@@ -1819,6 +1841,7 @@ impl<D> OutcomeItem<D> {
                         min_count,
                         clause,
                         axes,
+                        correction,
                         protocol_conformance,
                         shared_recording_output,
                         category,
@@ -4157,6 +4180,7 @@ impl OutcomeItem {
             min_count: None,
             clause: None,
             axes: None,
+            correction: None,
             protocol_conformance: None,
             shared_recording_output: None,
             category,
@@ -4446,6 +4470,7 @@ impl OutcomeItem {
             min_count: None,
             clause: None,
             axes: None,
+            correction: None,
             protocol_conformance: None,
             shared_recording_output: Some(row),
             category,
@@ -4614,6 +4639,7 @@ impl OutcomeItem {
             min_count: None,
             clause: None,
             axes: None,
+            correction: None,
             protocol_conformance: None,
             shared_recording_output: None,
             category: Category::Violation,
@@ -4686,6 +4712,14 @@ impl OutcomeItem {
             limit_reached: None,
             clause: Some(clause.to_owned()),
             axes: Some(report.axes()),
+            correction: report.finite_window.as_ref().and_then(|window| {
+                use fsl_replay_clause::spine::clause::FiniteWindowReportView;
+                let record = match window {
+                    FiniteWindowReportView::Owned(window) => window.correction.as_ref(),
+                    FiniteWindowReportView::Shared(window) => window.correction.as_ref(),
+                };
+                record.map(|record| ClauseCorrectionOutput(std::sync::Arc::clone(record)))
+            }),
             protocol_conformance: None,
             shared_recording_output: None,
             category,

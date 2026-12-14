@@ -10,6 +10,23 @@ use fsl_replay_clause::spine::clause::{
 use fsl_replay_spine::spine::evidence_ledger::{EvidenceKey, RunRelation};
 use fsl_replay_spine::spine::{FiniteWindowAssessment, TemporalVerdict, TimestampedCover};
 
+// Only the low-rank item's shape is under test here. The command integration
+// test exercises the public edge writer of the complete document.
+fn schema_frame(document: &OutcomeDocument) -> serde_json::Value {
+    let mut wire = serde_json::json!({
+        "format": "filament-outcome/1",
+        "operation": document.operation(),
+        "last_stage": document.last_stage(),
+        "category": document.category().as_str(),
+        "items": document.items(), "diagnostics": [], "artifacts": [], "result": null
+    });
+    if document.operation() == Operation::Analyze {
+        wire["registry"] = serde_json::json!([]);
+        wire["aggregate"] = serde_json::json!({"status":"incomplete","gaps":[]});
+    }
+    wire
+}
+
 fn original(clause: &str) -> ClauseRunReport {
     let mut report = ClauseRunReport {
         binding: None,
@@ -41,7 +58,12 @@ fn original(clause: &str) -> ClauseRunReport {
             admitted_late: Vec::new(),
             unmatched_admissions: Vec::new(),
             correction: None,
-            key: EvidenceKey::new("package".to_owned(), clause.to_owned(), "requirement".to_owned(), 0),
+            key: EvidenceKey::new(
+                "package".to_owned(),
+                clause.to_owned(),
+                "requirement".to_owned(),
+                0,
+            ),
         })),
         counterexample: None,
         decisive: None,
@@ -62,10 +84,94 @@ fn clause_item_retains_native_correction_values() {
     let report = original("first");
     let native = report.finite_window.as_ref().unwrap().correction().unwrap();
     let item = OutcomeItem::from_clause_run(RequestIndex::new(0), "first", &report).unwrap();
+    let FiniteWindowReportView::Owned(window) = report.finite_window.as_ref().unwrap() else {
+        panic!("the fixture exercises the owned attribution");
+    };
+    assert!(std::sync::Arc::ptr_eq(
+        window.correction.as_ref().unwrap(),
+        &item.correction.as_ref().unwrap().0,
+    ));
     let wire = serde_json::to_value(item).unwrap();
     assert_eq!(wire["result_identity"], native.result_identity);
     assert_eq!(wire["input_identity"], native.input_identity);
     assert_eq!(wire["relation"], native.relation.wire());
     assert_eq!(wire["lineage"], native.lineage);
     assert_eq!(wire["evidence_ledger"], native.ledger);
+}
+
+#[test]
+fn clause_correction_schema_preserves_presence_and_item_association() {
+    let first = original("first");
+    let second = original("second");
+    let mut plain = original("plain");
+    plain.finite_window = None;
+    let document = OutcomeDocument::from_clause_runs(
+        Some(OutcomeStage::S6a),
+        [("first", &first), ("second", &second), ("plain", &plain)],
+    )
+    .unwrap();
+    let wire = schema_frame(&document);
+    let schema = fsl_replay_base::outcome::schema::outcome_schema().unwrap();
+    assert!(schema.is_valid(&wire), "{wire}");
+    for (index, report) in [first, second].iter().enumerate() {
+        let native = report.finite_window.as_ref().unwrap().correction().unwrap();
+        assert_eq!(
+            wire["items"][index]["result_identity"],
+            native.result_identity
+        );
+        assert_eq!(wire["items"][index]["evidence_ledger"], native.ledger);
+    }
+    assert_ne!(
+        wire["items"][0]["result_identity"],
+        wire["items"][1]["result_identity"]
+    );
+    for member in [
+        "result_identity",
+        "input_identity",
+        "relation",
+        "lineage",
+        "evidence_ledger",
+    ] {
+        assert!(wire.get(member).is_none(), "no root {member}");
+        assert!(
+            wire["items"][2].get(member).is_none(),
+            "plain clause omits {member}"
+        );
+        let mut null = wire.clone();
+        null["items"][0][member] = serde_json::Value::Null;
+        assert!(!schema.is_valid(&null), "null {member}");
+    }
+    for index in [0, 2] {
+        let mut extra = wire.clone();
+        extra["items"][index]["sixth_correction_field"] = serde_json::json!("invented");
+        assert!(
+            !schema.is_valid(&extra),
+            "closure covers corrected and plain clauses"
+        );
+    }
+}
+
+#[test]
+fn clause_schema_change_preserves_non_clause_item_routes() {
+    let mut record = fsl_replay_settle::TerminalRecord::from_value(
+        RequestIndex::new(0),
+        fsl_replay_base::proof_result::TerminalValue::Refuted,
+    );
+    let item = OutcomeItem::from_analyze(&mut record, Some(serde_json::json!({})), None).unwrap();
+    let document =
+        OutcomeDocument::settled(Operation::Analyze, None, vec![item]).with_empty_analyze_members();
+    let mut wire = schema_frame(&document);
+    let schema = fsl_replay_base::outcome::schema::outcome_schema().unwrap();
+    assert!(schema.is_valid(&wire), "{wire}");
+    assert!(wire["items"][0].get("clause").is_none());
+    wire["items"][0]["ordinary_detail"] = serde_json::json!({"ratio":1.25});
+    assert!(
+        schema.is_valid(&wire),
+        "the existing open ordinary item route remains open"
+    );
+    wire["items"][0]["result_identity"] = serde_json::json!("invented");
+    assert!(
+        !schema.is_valid(&wire),
+        "correction state requires a clause item"
+    );
 }
