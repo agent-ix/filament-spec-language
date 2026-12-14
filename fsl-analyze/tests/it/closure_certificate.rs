@@ -1058,11 +1058,20 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
     let request = world.request_for(&invariant.package, foreign_claim, UNLIMITED);
     let record = settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut fixture_output_admission(),
-        &Cancel::new(),
-        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(record.value.native_value(), TerminalValue::Failed));
@@ -1847,11 +1856,20 @@ fn a_stopped_check_names_what_stopped_it() {
 
     let record = settle_model_check(
         outcome,
-        &states,
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &states,
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut fixture_output_admission(),
-        &Cancel::new(),
-        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1919,11 +1937,20 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
     let request = invariant.request(&world, UNLIMITED);
     let record = settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut fixture_output_admission(),
-        &Cancel::new(),
-        |_, _output_owner| panic!("no instance replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1961,11 +1988,20 @@ fn a_subject_with_no_initial_state_is_never_certified() {
             certificate: ProofCertificate::Closure(empty),
             stats: fsl_replay::RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut fixture_output_admission(),
-        &Cancel::new(),
-        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -2107,11 +2143,20 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
                 certificate: ProofCertificate::Closure(certificate),
                 stats: outcome.stats(),
             },
-            &ModelCheckLimits::default(),
-            &request,
+            fsl_replay::ModelSettlementRequest {
+                certificate: &request,
+                limits: &ModelCheckLimits::default(),
+                cancel: &Cancel::new(),
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                reading: None,
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "proof-replay-not-demanded",
+                    ),
+                )),
+            },
             &mut output_owner,
-            &Cancel::new(),
-            |_, _output_owner| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds");
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {

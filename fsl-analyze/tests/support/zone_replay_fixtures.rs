@@ -10,8 +10,7 @@ use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::CounterexampleKind;
 use fsl_replay::Lasso;
 use fsl_replay::ModelStep;
-use fsl_replay::ModelTraceReplayResult;
-use fsl_replay::ModelTraceSettlement;
+use fsl_replay::ModelTraceObservation;
 use fsl_replay::ReplayRefusal;
 use fsl_replay::StrongFairnessHint;
 use fsl_replay::TemporalCounterexample;
@@ -23,7 +22,7 @@ pub(crate) fn replay_on(
     payload: &TemporalCounterexample,
     derived: bool,
     exploration: &ExplorationLimits,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     replay_with_hints(world, payload, derived, exploration).map(|(settlement, _)| settlement)
 }
 
@@ -33,7 +32,7 @@ pub(crate) fn replay_with_hints(
     payload: &TemporalCounterexample,
     derived: bool,
     exploration: &ExplorationLimits,
-) -> Result<(ModelTraceSettlement, Vec<StrongFairnessHint>), ReplayRefusal> {
+) -> Result<(ModelTraceObservation, Vec<StrongFairnessHint>), ReplayRefusal> {
     let node = &world.package.checked().temporal_clauses()[0];
     let request = world.request();
     let subject =
@@ -54,13 +53,14 @@ pub(crate) fn replay_with_hints(
         &crate::model_settle_support::envelope_at(payload.clone(), key, occurrence),
         &filament_exact::Cancel::new(),
     )?;
-    Ok((replayed.settlement, replayed.hints))
+    let (observation, hints, _) = replayed.into_observations();
+    Ok((observation, hints))
 }
 
 pub(crate) fn replay(
     world: &World,
     payload: &TemporalCounterexample,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     let derived = matches!(
         payload.kind,
         CounterexampleKind::Deadlock | CounterexampleKind::TimeLock
@@ -68,8 +68,8 @@ pub(crate) fn replay(
     replay_on(world, payload, derived, &ExplorationLimits::default())
 }
 
-pub(crate) fn reproduced(settlement: &ModelTraceSettlement) -> bool {
-    matches!(settlement, ModelTraceSettlement::Reproduced { .. })
+pub(crate) fn reproduced(settlement: &ModelTraceObservation) -> bool {
+    matches!(settlement, ModelTraceObservation::Reproduced { .. })
 }
 
 /// The steps `moves` take from `world`'s initial state, each after its
@@ -132,13 +132,4 @@ pub(crate) fn payload(
 
 pub(crate) fn whole(value: i64) -> Rational {
     exact(value, 1)
-}
-
-/// A replay result with no hints.
-pub(crate) fn replayed(settlement: ModelTraceSettlement) -> ModelTraceReplayResult {
-    ModelTraceReplayResult {
-        settlement,
-        hints: Vec::new(),
-        terminals: Default::default(),
-    }
 }

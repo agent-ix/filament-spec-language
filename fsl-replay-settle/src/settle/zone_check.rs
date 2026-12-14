@@ -5,7 +5,7 @@
 //! A `Holds` outcome settles `proved` only after the core's checker of its
 //! zone certificate (FR-245) accepts it, and a `Violated` outcome settles
 //! `refuted` only through its replay (FR-237) against the package the run
-//! checked. The caller provides the original subject and replay operation.
+//! checked. The caller provides the original subject and replay request data.
 //! Settlement alone submits the stored proof to the certificate checker.
 
 use crate::model_check::refinement_settle::undetermined_cause;
@@ -585,47 +585,157 @@ pub fn settle_zone_check<'a>(
             })
             .map(|result| result.into_observations().0)
         {
-            Ok(ModelTraceObservation::Reproduced { .. }) => {
-                let basis = match counterexample.kind {
-                    CounterexampleKind::TimeLock => SettlementBasis::ClosedScope,
-                    CounterexampleKind::Formula
-                    | CounterexampleKind::Deadlock
-                    | CounterexampleKind::Race(_)
-                    | CounterexampleKind::UndefinedEvaluation(_)
-                    | CounterexampleKind::LoopProof(_) => SettlementBasis::DecisiveCounterexample,
-                };
-                ZoneCheckRecord {
-                    counterexample: Some(counterexample.as_ref().clone()),
-                    non_zeno: *non_zeno,
-                    ..ZoneCheckRecord::row(
-                        TerminalValue::Refuted,
-                        ResultLabel::Refuted,
-                        basis,
-                        Execution::Completed,
-                        Truth::Violated,
-                    )
-                }
-            }
-            Ok(ModelTraceObservation::Inconclusive(cause)) => {
-                ZoneCheckRecord::inconclusive(InconclusiveCause::ReplayParity(cause))
-            }
-            Ok(ModelTraceObservation::Stopped { reached, .. }) => {
-                ZoneCheckRecord::incomplete(IncompleteCause::LimitReached {
-                    limit: reached.limit,
-                    value: reached.value,
-                    required: None,
-                })
-            }
-            Ok(ModelTraceObservation::FamilyIncomplete(cause)) => ZoneCheckRecord::incomplete(
-                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
-            ),
-            Ok(ModelTraceObservation::FamilyIncompleteShared(cause)) => {
-                ZoneCheckRecord::incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause))
-            }
+            Ok(observation) => replay_observation_record(observation, counterexample, *non_zeno),
             // A fault stays a tool failure (ADR-013 C-09).
             Err(refusal) => return replay_refusal(refusal),
         },
     })
+}
+
+/// Map observations produced by the checker after the request was bound.
+fn replay_observation_record(
+    observation: ModelTraceObservation,
+    counterexample: &TemporalCounterexample,
+    non_zeno: Option<NonZeno>,
+) -> ZoneCheckRecord {
+    match observation {
+        ModelTraceObservation::Reproduced { .. } => {
+            let basis = match counterexample.kind {
+                CounterexampleKind::TimeLock => SettlementBasis::ClosedScope,
+                CounterexampleKind::Formula
+                | CounterexampleKind::Deadlock
+                | CounterexampleKind::Race(_)
+                | CounterexampleKind::UndefinedEvaluation(_)
+                | CounterexampleKind::LoopProof(_) => SettlementBasis::DecisiveCounterexample,
+            };
+            ZoneCheckRecord {
+                counterexample: Some(counterexample.clone()),
+                non_zeno,
+                ..ZoneCheckRecord::row(
+                    TerminalValue::Refuted,
+                    ResultLabel::Refuted,
+                    basis,
+                    Execution::Completed,
+                    Truth::Violated,
+                )
+            }
+        }
+        ModelTraceObservation::Inconclusive(cause) => {
+            ZoneCheckRecord::inconclusive(InconclusiveCause::ReplayParity(cause))
+        }
+        ModelTraceObservation::Stopped { reached, .. } => {
+            ZoneCheckRecord::incomplete(IncompleteCause::LimitReached {
+                limit: reached.limit,
+                value: reached.value,
+                required: None,
+            })
+        }
+        ModelTraceObservation::FamilyIncomplete(cause) => {
+            ZoneCheckRecord::incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(cause)))
+        }
+        ModelTraceObservation::FamilyIncompleteShared(cause) => {
+            ZoneCheckRecord::incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause))
+        }
+    }
+}
+
+/// The V-6 cause of an undecided EN-6 run.
+#[cfg(test)]
+mod replay_rows {
+    use super::*;
+    use filament_semantic_value::catalog::Category;
+    use fsl_replay_base::model_check::replay::vocabulary::ModelTraceValue;
+    use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
+    use ix_trace_rs::trace;
+
+    fn payload(kind: CounterexampleKind) -> TemporalCounterexample {
+        TemporalCounterexample {
+            initial_state: 0,
+            prefix: Vec::new(),
+            over_binding: None,
+            fairness: Vec::new(),
+            kind,
+            lasso: None,
+            blocked: Vec::new(),
+            refinement: None,
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        }
+    }
+
+    #[trace("TC-690", "FR-235-AC-1")]
+    #[test]
+    fn checker_observation_rows_preserve_parity_and_native_stop() {
+        let violation = payload(CounterexampleKind::Formula);
+        let proved = ReplayResultVerdict::from_category(Category::Violation);
+        let replayed = ReplayResultVerdict::from_category(Category::Incomplete);
+        let record = replay_observation_record(
+            ModelTraceObservation::Inconclusive(DisagreementCause::NoValue { proved, replayed }),
+            &violation,
+            None,
+        );
+        assert!(
+            matches!(record.value().native_value(), TerminalValue::Inconclusive(
+            InconclusiveCause::ReplayParity(DisagreementCause::NoValue { proved: actual_proved, replayed: actual_replayed })) if *actual_proved == proved && *actual_replayed == replayed)
+        );
+        assert!(record.counterexample().is_none());
+        let record = replay_observation_record(
+            ModelTraceObservation::Stopped {
+                reached: ReachedLimit {
+                    limit: ModelCheckLimit::MaxStates,
+                    value: 1,
+                },
+                count: Some(1),
+            },
+            &violation,
+            None,
+        );
+        assert!(matches!(
+            record.value().incomplete_cause(),
+            Some(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::MaxStates,
+                value: 1,
+                required: None
+            })
+        ));
+        assert_eq!(
+            (record.label(), record.execution(), record.basis()),
+            (
+                ResultLabel::Failed,
+                Execution::ResourceIncomplete,
+                SettlementBasis::Unavailable
+            )
+        );
+        assert!(record.counterexample().is_none());
+    }
+
+    #[trace("TC-690", "FR-235-AC-1")]
+    #[test]
+    fn checker_observation_rows_keep_the_native_freedom_basis() {
+        for (kind, basis) in [
+            (
+                CounterexampleKind::Deadlock,
+                SettlementBasis::DecisiveCounterexample,
+            ),
+            (CounterexampleKind::TimeLock, SettlementBasis::ClosedScope),
+        ] {
+            let violation = payload(kind);
+            let record = replay_observation_record(
+                ModelTraceObservation::Reproduced {
+                    value: ModelTraceValue::Truth(false),
+                    trace_position: None,
+                },
+                &violation,
+                None,
+            );
+            assert!(matches!(
+                record.value().native_value(),
+                TerminalValue::Refuted
+            ));
+            assert_eq!(record.basis(), basis);
+            assert_eq!(record.counterexample(), Some(&violation));
+        }
+    }
 }
 
 /// The V-6 cause of an undecided EN-6 run.

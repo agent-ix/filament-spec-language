@@ -48,8 +48,12 @@ pub(crate) fn proof_inputs(
     world: &World,
     limits: CertificateCheckLimits,
 ) -> Result<
-    (fsl_replay::ZoneCertificateRequest<'_>, ItemObligation<&'static str>, CertificateCheckLimits),
-    ZoneCertificateRefusal<ItemObligation<&'static str>>,
+    (
+        fsl_replay::ZoneCertificateRequest<'_>,
+        ItemObligation<serde_json::Value>,
+        CertificateCheckLimits,
+    ),
+    ZoneCertificateRefusal<ItemObligation<serde_json::Value>>,
 > {
     let simulation = world.request();
     let request = fsl_replay::ZoneCertificateRequest {
@@ -60,10 +64,12 @@ pub(crate) fn proof_inputs(
         ))),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        item: fsl_replay::CertifiedItem::Clause { claim: claim_occurrence(world) },
+        item: fsl_replay::CertifiedItem::Clause {
+            claim: claim_occurrence(world),
+        },
     };
     let obligation = ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::Authored(claim_occurrence(world)),
         reductions: Default::default(),
     };
@@ -99,7 +105,7 @@ pub(crate) fn time_lock_item_with(
             subject: &timed,
             item: ZoneCheckItem::TimeLockFreedom,
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::TimeLockFreedom,
                 reductions: fsl_route::reductions::ObligationReductions::default(),
             },
@@ -1113,7 +1119,7 @@ fn a_request_obligation_must_be_its_items() {
                 letters: &letters,
             },
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::DeadlockFreedom,
                 reductions: fsl_route::reductions::ObligationReductions::default(),
             },
@@ -1128,7 +1134,7 @@ fn a_request_obligation_must_be_its_items() {
             subject: &timed,
             item: ZoneCheckItem::DeadlockFreedom,
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::Authored(claim_occurrence(&world)),
                 reductions: fsl_route::reductions::ObligationReductions::default(),
             },
@@ -1351,7 +1357,7 @@ pub(crate) fn short_of_data_claim(world: &World) -> Outcome {
                 letters: &ShortOfData(&letters),
             },
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::Authored(claim_occurrence(world)),
                 reductions: fsl_route::reductions::ObligationReductions::default(),
             },
@@ -1468,7 +1474,7 @@ fn a_claim_past_the_clock_limit_is_refused_alike() {
         &Cancel::new(),
     ));
     certificate.obligation = ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::Authored(claim_occurrence(&wide)),
         reductions: fsl_route::reductions::ObligationReductions::default(),
     };
@@ -1925,7 +1931,7 @@ fn a_capture_read_is_refused_by_the_zone_route() {
                 letters: &letters,
             },
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::Authored(claim_occurrence(&world)),
                 reductions: fsl_route::reductions::ObligationReductions::default(),
             },
