@@ -427,7 +427,7 @@ mod obligation_identity {
 /// use filament_exact::Cancel;
 /// use fsl_route::deadlock::ItemObligation;
 /// use fsl_replay_certificate_check::certificate::zone_certificate::{check_zone_certificate, ZoneCertificate, ZoneCertificateRequest};
-/// use fsl_replay_certificate_check::limits::CertificateCheckLimits;
+/// use fsl_replay_base::limits::certificate_check_limits::CertificateCheckLimits;
 /// use ix_trace_rs::trace;
 /// #[derive(Clone, Eq, PartialEq)]
 /// struct Scope { callback: fn() }
