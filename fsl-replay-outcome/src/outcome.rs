@@ -6871,7 +6871,7 @@ impl OutcomeDocument {
         document
     }
 
-    #[implements("FR-404-AC-11")]
+    #[implements("FR-404-AC-11", "FR-286-AC-45")]
     fn run_refusal_document(operation: Operation, refusal: &RunRefusal) -> Self {
         match refusal {
             RunRefusal::RelationshipRequest { .. } => {
@@ -6976,16 +6976,17 @@ impl OutcomeDocument {
                     refusal.to_string(),
                 )])
             }
-            RunRefusal::Unsupported(entry) => {
-                Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
-                    vec![OutcomeDiagnostic::new(
-                        Some(entry.catalog_code().cause()),
-                        refusal.code().as_str(),
-                        None,
-                        refusal.to_string(),
-                    )],
-                )
-            }
+            RunRefusal::Unsupported(_) | RunRefusal::PrepareLimit(_) => Self::new(
+                operation,
+                refusal.stage().map(|_| OutcomeStage::S6a),
+                refusal.category(),
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                refusal.execution_cause(),
+                refusal.code().as_str(),
+                None,
+                refusal.to_string(),
+            )]),
             RunRefusal::SourceNotSupplied { .. } => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
@@ -7026,7 +7027,6 @@ impl OutcomeDocument {
             | RunRefusal::WrongValueKind { .. }
             | RunRefusal::Admission { .. }
             | RunRefusal::Storage { .. }
-            | RunRefusal::PrepareLimit(_)
             | RunRefusal::DanglingReference { .. } => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
@@ -10947,7 +10947,7 @@ mod tests {
     }
 
     /// FR-286-AC-6: `from_run` over each arm of `spine::run`'s result.
-    #[trace("TC-770", "FR-286-AC-6")]
+    #[trace("TC-770", "FR-286-AC-6", "FR-286-AC-45")]
     #[test]
     fn from_run_documents_every_arm() {
         // Completed: the call's document.
@@ -11042,13 +11042,13 @@ mod tests {
 
         // A driver's unbuilt engine: `unimplemented_capability`, not
         // `unsupported_construct`, unsupported, no stage, exit 21.
-        let driver = OutcomeDocument::new(Operation::Execute, None, Category::Unsupported)
-            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                None,
-                Code::UnimplementedCapability.as_str(),
-                None,
-                "the AOT engine is not built",
-            )]);
+        let driver = OutcomeDocument::from_run_refusal(
+            Operation::Execute,
+            &RunRefusal::Unsupported(filament_eval::UnsupportedEntry {
+                backend: filament_eval::ExecutionBackendChoice::Aot,
+                cause: filament_eval::UnsupportedCause::NotSupplied,
+            }),
+        );
         assert_eq!(
             Code::UnimplementedCapability.category(),
             Category::Unsupported
@@ -11058,6 +11058,145 @@ mod tests {
         assert_eq!(driver.category(), Category::Unsupported);
         assert_eq!(driver.last_stage(), None);
         assert_eq!(driver.diagnostics()[0].code(), "unimplemented_capability");
+        assert_eq!(
+            driver.diagnostics()[0].cause(),
+            Some("backend-not-supplied")
+        );
+        assert_eq!(
+            diagnostic_values_of(&driver)[0]["details"],
+            json!({"backend":"aot"})
+        );
+    }
+
+    fn execution_stop(refusal: RunRefusal, exit: u8, stage: Option<OutcomeStage>) -> Value {
+        let document = OutcomeDocument::from_run_refusal(Operation::Execute, &refusal);
+        assert_eq!(document.category().exit_code(), exit);
+        assert_eq!(document.last_stage(), stage);
+        assert!(!document.has_result());
+        let diagnostics = diagnostic_values_of(&document);
+        assert_eq!(diagnostics.as_array().unwrap().len(), 1);
+        assert_eq!(diagnostics[0]["locus"], Value::Null);
+        let mut wire = json!({
+            "format": OUTCOME_FORMAT, "operation": document.operation(),
+            "last_stage": document.last_stage(), "category": document.category().as_str(),
+            "items": item_values_of(&document), "diagnostics": diagnostics,
+            "result": result_value_of(&document), "artifacts": [],
+        });
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).unwrap();
+        let schema = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .unwrap();
+        assert!(schema.is_valid(&wire), "{wire}");
+        if diagnostics[0]["details"].get("backend").is_some() {
+            wire["diagnostics"][0]["details"]["requested"] = json!("5");
+            assert!(!schema.is_valid(&wire), "{wire}");
+            wire["diagnostics"][0]["details"] = Value::Null;
+            assert!(!schema.is_valid(&wire), "{wire}");
+        }
+        diagnostics[0].clone()
+    }
+
+    #[trace("FR-286-AC-45")]
+    #[test]
+    fn execution_stop_keeps_the_selected_construct_or_host_resource() {
+        use filament_eval::{
+            EnvironmentRefusal, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,
+            UntranslatableConstruct,
+        };
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+        let unsupported = |cause| {
+            execution_stop(
+                RunRefusal::Unsupported(UnsupportedEntry {
+                    backend: ExecutionBackendChoice::Jit,
+                    cause,
+                }),
+                21,
+                Some(OutcomeStage::S6a),
+            )
+        };
+        let missing = execution_stop(
+            RunRefusal::Unsupported(UnsupportedEntry {
+                backend: ExecutionBackendChoice::Jit,
+                cause: UnsupportedCause::NotSupplied,
+            }),
+            21,
+            None,
+        );
+        assert_eq!(missing["details"], json!({"backend":"jit"}));
+        let entry = unsupported(UnsupportedCause::Untranslatable {
+            construct: UntranslatableConstruct::ExpressionForm("only".into()),
+            location: ExpressionLocation::at(
+                ExpressionOwner::Body {
+                    function: "select".into(),
+                    index: 3,
+                },
+                &[1, 0],
+            ),
+        });
+        assert_eq!(entry["code"], "unimplemented_capability");
+        assert_eq!(entry["cause"], "untranslatable-entry");
+        assert_eq!(
+            entry["details"],
+            json!({
+                "backend": "jit", "construct": "expression-form", "construct_name": "only",
+                "location": {"declaration": {"kind":"body","function":"select","index":3}, "path":[1,0]},
+            })
+        );
+        let host = unsupported(UnsupportedCause::EnvironmentRefused(
+            EnvironmentRefusal::ExecutableMemoryRefused,
+        ));
+        assert_eq!(host["code"], "environment_refused");
+        assert_eq!(host["cause"], "environment-refused");
+        assert_eq!(
+            host["details"],
+            json!({"backend":"jit","resource":"executable-memory"})
+        );
+    }
+
+    #[trace("FR-286-AC-45")]
+    #[test]
+    fn execution_stop_keeps_preparation_limits_and_cancellation_distinct() {
+        use filament_eval::{PrepareLimitReached, PrepareSetting};
+        for (setting, name, cause) in [
+            (
+                PrepareSetting::CompileWorkUnits,
+                "prepare.compile_work_units",
+                "work-budget-exceeded",
+            ),
+            (
+                PrepareSetting::CodeBytes,
+                "prepare.code_bytes",
+                "input-bytes-exceeded",
+            ),
+        ] {
+            let diagnostic = execution_stop(
+                RunRefusal::PrepareLimit(PrepareLimitReached {
+                    setting,
+                    bound: 7,
+                    actual: 12,
+                }),
+                22,
+                Some(OutcomeStage::S6a),
+            );
+            assert_eq!(diagnostic["code"], "stage_limit_exceeded");
+            assert_eq!(diagnostic["cause"], cause);
+            assert_eq!(
+                diagnostic["details"],
+                json!({
+                    "kind": cause, "setting": name, "bound":"7", "actual":"12",
+                })
+            );
+        }
+        for (source, cause) in [
+            (CancelCause::Requested, "requested"),
+            (CancelCause::Deadline, "deadline"),
+        ] {
+            let diagnostic = execution_stop(RunRefusal::Cancelled(source), 22, None);
+            assert_eq!(diagnostic["code"], "cancelled");
+            assert_eq!(diagnostic["cause"], cause);
+            assert_eq!(diagnostic["details"], Value::Null);
+        }
     }
 
     /// FR-663 (TC-1746): the pointer of a snapshot refusal is its

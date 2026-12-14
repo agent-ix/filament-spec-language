@@ -61,8 +61,11 @@ These identities give four rules:
    recorded execution, two different business-effect keys bound to one
    effect occurrence key make one duplicate-business-effect fact `duplicate`
    (FSpec FR-226-AC-3, FR-236). The fact is keyed by the registration, where
-   the effect registers one, and by the second effect key. It sits beside
-   the attempt and recovery facts and relabels neither.
+   the first effect registers one, and by the later effect key. The
+   duplicate fact carries the two keys and their original observation
+   indices in FR-895 witness order. A different registration does not
+   establish a different occurrence. Attempt and recovery facts keep
+   their own labels.
 3. **A retry is not a duplicate.** An effect established by a retried
    attempt, whose predecessor failed or timed out and established no effect,
    is the occurrence's one effect. Two successful attempts of one
@@ -164,7 +167,7 @@ the distinction in a ledger of its own.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-894-AC-1 | Fixture `Charge`: channel `ch` `fifo`, capacity 2, `delivery at-least-once`, carrying `Charge` from `Buyer` to `Seller`; `run sequence { send Snd via ch; receive Rcv via ch of Snd; attempt Pay; effect Paid of Pay }`. A behaviour that duplicates the send has two deliveries (indices 0 and 1) of one message identity. At most one receive takes a delivery, and exactly one `Paid` effect occurrence is established. A claim "`Paid` occurs at most once per instance" is `proved`. | Test (TC-2528) |
-| FR-894-AC-2 | A recorded execution (FR-895) in which two business-effect keys are bound to one `Paid` occurrence key reports one `duplicate-business-effect` fact naming both keys. The registration's attempt and recovery facts are unchanged beside it. | Test (TC-2528) |
+| FR-894-AC-2 | A recorded execution (FR-895) in which two business-effect keys are bound to one `Paid` occurrence key reports one `duplicate-business-effect` fact naming both keys and their original indices in FR-895 witness order, with one violated `duplicate-effect` obligation. The registration's attempt and recovery facts are unchanged beside it. | Test (TC-2528) |
 | FR-894-AC-3 | A recording whose first attempt is `failed` with no effect, and whose retry is `successful` with one effect, reports no duplicate. A recording in which both attempts are `successful`, each with its own effect key for the one occurrence, reports `duplicate-business-effect`. | Test (TC-2528) |
 | FR-894-AC-4 | Two effects with different occurrence keys (two `repeat` iterations, or two instances) are never reported as duplicates, whatever their payloads. One observation repeated with equal facts reports `replayed-observation`, counts once and creates no fact. | Test (TC-2528) |
 | FR-894-AC-5 | A recording with two receive observations, of deliveries 0 and 1 of one message, reports `duplicate-delivery`, on a channel whose delivery policy admits duplication. The same recording on an `exactly-once-premise` channel reports a violated delivery premise (FR-895). Each report's record names the duplicate kind. | Test (TC-2529) |

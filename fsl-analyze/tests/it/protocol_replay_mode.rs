@@ -156,15 +156,18 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                     registration: lr,
                     occurrence: lo,
                     business_effect_keys: lk,
+                    observations: li,
                     value: lv,
                 },
                 RecordingFact::DuplicateBusinessEffect {
                     registration: rr,
                     occurrence: ro,
                     business_effect_keys: rk,
+                    observations: ri,
                     value: rv,
                 },
             ) => {
+                assert_eq!(li, ri);
                 match (lr, rr) {
                     (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
                     (None, None) => {}
@@ -587,6 +590,56 @@ fn a_pair_on_a_causal_cycle_is_misordered() {
     assert_eq!(first["witness"], json!([0, 3]), "{item}");
     assert_eq!(second, first, "{item}");
     assert!(item.get("counterexample").is_none(), "{item}");
+}
+
+#[trace("FR-895-AC-2", "FR-895-AC-71", "FSpec-FR-059-AC-16")]
+#[test]
+fn duplicate_effect_after_a_causal_cycle_retains_both_violations() {
+    let source = format!(
+        "pre Room using v on M::Cell::add {{ self.id = 0 and self.v < 2 }}\n\
+         post AddOne using v on M::Cell::add {{ self.v - pre(self.v) = 1 }}\n{}",
+        told_protocol().replace("choice Decide", "attempt Apply by Seller on M::Cell::add contracts [Room, AddOne] as (applied: Boolean) { true };\n\
+            effect Paid of Main::Apply as (paid: M::Cell) { true };\nchoice Decide")
+    );
+    let effect = |key: &str| {
+        json!({
+            "kind":"effect","node":"Flow::Main::Paid","role":"Seller","instance":workflow_key(),
+            "keys":{"business_effect":key,"attempt":"op"},"occurrence":{"path":[],"ordinal":0}
+        })
+    };
+    let run = replay_uncovered(
+        "replay-cycle-effect",
+        &source,
+        &recording(
+            json!([
+                observation("receive", "Got", "Seller", "m-1"),
+                observation("send", "Note", "Seller", "m-2"),
+                observation("receive", "Heard", "Buyer", "m-2"),
+                observation("send", "Placed", "Buyer", "m-1"),
+                effect("a"),
+                effect("z"),
+                effect("z")
+            ]),
+            json!({"Seller":[0,1,6,5,4],"Buyer":[2,3]}),
+            json!([{"send":3,"receive":0},{"send":1,"receive":2}]),
+        ),
+    );
+    let item = run.item(0);
+    // The path from z to a traverses the replay alias at index 5.
+    for (kind, cause, witness) in [
+        ("causal-order", "misordered", json!([0, 3])),
+        ("duplicate-effect", "duplicated", json!([6, 4])),
+    ] {
+        assert!(
+            verdicts(&item)
+                .iter()
+                .any(|row| row["obligation"]["kind"] == kind
+                    && row["verdict"] == "violated"
+                    && row["cause"] == cause
+                    && row["witness"] == witness),
+            "{item}"
+        );
+    }
 }
 
 /// FR-895-AC-7 (TC-2815): a recording that lists `Got` before `Placed` in its

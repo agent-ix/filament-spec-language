@@ -280,6 +280,7 @@ pub(super) fn run(
         accounting: limits.clause.accounting,
     };
     let routed = RoutedItems {
+        population_paths: Default::default(),
         certification: None,
         documents,
         subject,
@@ -393,6 +394,7 @@ struct Counts {
 }
 
 #[implements("FR-644-AC-32", "FR-644-AC-34", "FR-895-AC-69")]
+#[implements("FR-644-AC-27")]
 fn stream(
     monitor: &mut ProtocolMonitor<'_, '_>,
     name: &str,
@@ -460,7 +462,11 @@ fn stream(
                     .any(|changed| matches!(changed, ProtocolEvent::Limit { .. }));
                 for changed in events {
                     emit(match changed {
-                        ProtocolEvent::Row { row, settled } => event(
+                        ProtocolEvent::Row {
+                            wire_changed: false,
+                            ..
+                        } => continue,
+                        ProtocolEvent::Row { row, settled, .. } => event(
                             index,
                             name,
                             settled,

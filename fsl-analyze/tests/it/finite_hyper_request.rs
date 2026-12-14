@@ -18,17 +18,7 @@ fn run_items(
     items: Value,
     traces: Value,
 ) -> crate::analyze_cli_support::Run {
-    let mut request = request_members(Some(items));
-    request["documents"] = json!([
-        {"file": "start.json"},
-        {"file": "population.json", "identity": {"authority": "test", "identity": POPULATION}}
-    ]);
-    request["clocks"] = json!({
-        "t": {"kind": "event_position", "sequence_authority": "obs"}
-    });
-    let path = counter_request_with(ws, "", request.clone());
-    ws.write("program.fsl", source.as_bytes());
-    ws.write("population.json", traces.to_string().as_bytes());
+    let path = write_items(ws, source, items, traces, "population.json");
     let run = analyze(&path);
     assert!(
         run.item(0).is_object(),
@@ -36,6 +26,27 @@ fn run_items(
         run.document()
     );
     run
+}
+
+fn write_items(
+    ws: &Workspace,
+    source: &str,
+    items: Value,
+    traces: Value,
+    file: &str,
+) -> std::path::PathBuf {
+    let mut request = request_members(Some(items));
+    request["documents"] = json!([
+        {"file": "start.json"},
+        {"file": file, "identity": {"authority": "test", "identity": POPULATION}}
+    ]);
+    request["clocks"] = json!({
+        "t": {"kind": "event_position", "sequence_authority": "obs"}
+    });
+    let path = counter_request_with(ws, "", request);
+    ws.write("program.fsl", source.as_bytes());
+    ws.write(file, traces.to_string().as_bytes());
+    path
 }
 
 fn unit(body: &str) -> String {
@@ -125,7 +136,7 @@ fn assert_invalid_at(run: &crate::analyze_cli_support::Run, pointer: &str) {
         diagnostic["locus"]["document"]["identity"], POPULATION,
         "{document}"
     );
-    assert_eq!(diagnostic["locus"]["path"], Value::Null, "{document}");
+    assert_eq!(diagnostic["locus"]["path"], "population.json", "{document}");
     assert_eq!(diagnostic["locus"]["pointer"], pointer, "{document}");
     assert_eq!(diagnostic["locus"]["object"], Value::Null, "{document}");
     let member = pointer
@@ -138,7 +149,13 @@ fn assert_invalid_at(run: &crate::analyze_cli_support::Run, pointer: &str) {
         member.map(Value::String).unwrap_or(Value::Null),
         "{document}"
     );
-    assert!(item["record"].get("diagnostic").is_none(), "{document}");
+    assert_eq!(
+        item["record"]["diagnostic"],
+        json!({
+            "code":"invalid_runtime_input", "cause":"invalid-value", "detail":{"path":pointer}
+        }),
+        "{document}"
+    );
 }
 
 const DET: &str = "hyper Det using ep over t in Obs bounded 3 \
@@ -301,6 +318,120 @@ fn repeated_trace_identities_are_refused_whether_or_not_records_match() {
         ),
     );
     assert_invalid_at(&conflicting, "/traces/1/identity");
+}
+
+/// The public file request supplies provenance that a bytes-only library
+/// provision lacks. The two diagnostics otherwise identify the same defect.
+#[trace("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3", "FR-898-AC-8")]
+#[test]
+fn duplicate_trace_retains_only_the_supplied_population_path() {
+    let ws = Workspace::new("finite-hyper-caller-path");
+    let file = "inputs/population.json";
+    let identity = json!({"authority": "test", "identity": POPULATION});
+    let path = write_items(
+        &ws,
+        &unit(&format!(
+            "record Obs {{ inp: Int[0, 3]; res: Int[0, 3]; }}\n{DET}"
+        )),
+        json!([{"claim":"Det", "kind":"temporal-satisfaction", "traces":identity}]),
+        population(
+            "closed",
+            json!([trace("a", &[(0, 0)]), trace("a", &[(0, 0)])]),
+        ),
+        file,
+    );
+    let run = analyze(&path);
+    assert_eq!(run.exit, 20, "{}", run.document());
+    let check = |document: Value, expected: Value| {
+        let item = &document["items"][0];
+        assert_eq!(item["record"]["result"], "declined", "{document}");
+        assert_eq!(item["record"]["cause"]["code"], "invalid_runtime_input");
+        assert_eq!(document["diagnostics"], json!([]));
+        assert_eq!(
+            item["diagnostics"],
+            json!([{
+                "code":"invalid_runtime_input", "cause":"invalid-value", "details":null,
+                "message":"trace identity is duplicated",
+                "locus":{"kind":"document", "document":identity, "path":expected,
+                    "pointer":"/traces/1/identity","object":null,"member":"identity"}
+            }])
+        );
+        assert_eq!(
+            item["record"]["diagnostic"],
+            json!({
+                "code":"invalid_runtime_input", "cause":"invalid-value",
+                "detail":{"path":"/traces/1/identity"}
+            })
+        );
+    };
+    check(run.document(), json!(file));
+    check(bytes_only(&path), Value::Null);
+}
+
+fn bytes_only(path: &std::path::Path) -> Value {
+    use fsl_analyze::analyze::document::{analyze_document, resolve_items, AnalyzeRun};
+    use fsl_analyze::analyze::{Engines, SourceProvision};
+    let input = fsl_command::command::prepare_analyze(path, Default::default())
+        .expect("native intake")
+        .into_input();
+    let model = crate::counter::document(false);
+    let source = input.source.source().text();
+    let packages = fsl_model_intake::package_input([model.as_slice()]).expect("counter");
+    let graph = crate::shared_world::declarations(
+        source,
+        &crate::shared_world::UnitSource {
+            authority: "test",
+            identity: "analyze-unit",
+            path: "program.fsl",
+        },
+        "analyze-unit",
+        &packages,
+        crate::shared_world::OperationClauses::Parsed,
+        Vec::new(),
+    )
+    .expect("the unit assembles")
+    .check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        Default::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks");
+    let package = fsl_package::CheckedPackage::link(graph);
+    let binding = input.subject.binding(&packages, &input.documents);
+    let engines = Engines::fsl().expect("engines");
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry.register(descriptor.clone()).expect("registration");
+    }
+    let selections = input.items.expect("explicit items");
+    let label = package.checker_record().source();
+    let items = resolve_items(
+        &package,
+        &input.subject,
+        Some(&selections),
+        &registry,
+        std::slice::from_ref(label),
+        &binding,
+        &input.limits,
+    );
+    analyze_document(
+        AnalyzeRun {
+            package: &package,
+            binding,
+            provision: SourceProvision::single(label, source.as_bytes()),
+            items,
+            engines: &engines,
+            limits: input.limits,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &selections,
+        },
+        &crate::analyze_cli_support::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("native result")
+    .0
 }
 
 /// FR-898-AC-5: a tuple missing an aligned state remains inconclusive.

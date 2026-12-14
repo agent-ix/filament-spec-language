@@ -1,0 +1,3 @@
+function add using v(a: Int[0, 100], b: Int[0, 100]): Integer pure { a + b }
+function twice using v(a: Int[0, 9]): Integer pure { add(a, a) + add(a, 1) }
+function third using v(): Decimal[-1000, 1000; 0, 2; nearest-even] pure { decimal(1, 0) / decimal(3, 0) }

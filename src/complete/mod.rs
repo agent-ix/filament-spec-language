@@ -15,14 +15,16 @@ pub use edit::{
     apply_edit, apply_edit_with_catalog, apply_edits, apply_edits_with_catalog, SourceEdit,
 };
 pub use editor::{
-    analyze_document, format_document, CompletionItem, CompletionKind, DocumentBinding,
-    DocumentNavigation, DocumentSnapshot, DocumentSymbol, FormatCorrespondence, FormatResponse,
+    analyze_document, format_document, AuthoringDocument, CompletionItem, CompletionKind,
+    DocumentAnswer, DocumentBinding, DocumentFailure, DocumentNavigation, DocumentRequest,
+    DocumentResult, DocumentRevision, DocumentSnapshot, DocumentSymbol, FormatCorrespondence,
+    FormatResponse,
 };
 
 use ix_trace_rs::implements;
 
 use fsl_cst::ParserContext;
-use fsl_cst::{CompleteDiagnostic, SyntaxLimits, ParsedSource};
+use fsl_cst::{CompleteDiagnostic, ParsedSource, SyntaxLimits};
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::library::extension::HeldExtensions;

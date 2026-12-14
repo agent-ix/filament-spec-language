@@ -14,6 +14,7 @@ use ix_trace_rs::trace;
 use crate::common::{
     int, interpreted, jitted, jitted_call, package_of, prepare, unsupported_names,
 };
+use crate::public_execution::compared_call;
 
 #[trace("TC-1380", "FR-560-AC-1")]
 #[test]
@@ -105,7 +106,7 @@ fn the_published_coverage_lists_the_value_floor() {
     }
 }
 
-#[trace("TC-1380", "FR-560-AC-2")]
+#[trace("TC-1380", "FR-295-AC-1", "FR-560-AC-2")]
 #[test]
 fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
     let package = package_of(
@@ -152,29 +153,29 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         prepared.unsupported()
     );
 
-    let half = jitted_call(
+    let half = compared_call(
+        &package,
         &prepared,
         "half",
         &[
             Value::Rational(Rational::new(3_i64.into(), 1_i64.into()).expect("rational")),
             Value::Rational(Rational::new(1_i64.into(), 2_i64.into()).expect("rational")),
         ],
-    )
-    .expect("rational multiplication completes");
+    );
     assert!(matches!(
         half.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value)))
             if value == Rational::new(3_i64.into(), 2_i64.into()).expect("rational")
     ));
-    let integer_equals_rational = jitted_call(
+    let integer_equals_rational = compared_call(
+        &package,
         &prepared,
         "integerEqualsRational",
         &[
             Value::Integer(Integer::from(2_i64)),
             Value::Rational(Rational::new(2_i64.into(), 1_i64.into()).expect("rational")),
         ],
-    )
-    .expect("integer-to-rational equality completes");
+    );
     assert!(
         matches!(
             integer_equals_rational.outcome,
@@ -182,14 +183,14 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         ),
         "{integer_equals_rational:?}"
     );
-    let rational_to_integer = jitted_call(
+    let rational_to_integer = compared_call(
+        &package,
         &prepared,
         "rationalToInteger",
         &[Value::Rational(
             Rational::new(3_i64.into(), 1_i64.into()).expect("rational"),
         )],
-    )
-    .expect("rational-to-integer conversion completes");
+    );
     assert!(
         matches!(rational_to_integer.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) if value == Integer::from(3_i64))
     );
@@ -203,9 +204,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         panic!("the text argument is admitted");
     };
     assert!(matches!(
-        jitted_call(&prepared, "text", &[Value::Text(text)])
-            .unwrap()
-            .outcome,
+        compared_call(&package, &prepared, "text", &[Value::Text(text)]).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Text(_)))
     ));
     let text_a = filament_exact::admit_text(
@@ -222,18 +221,18 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         panic!("text ordering arguments are admitted");
     };
     assert!(matches!(
-        jitted_call(
+        compared_call(
+            &package,
             &prepared,
             "before",
             &[Value::Text(text_a.clone()), Value::Text(text_b)],
         )
-        .unwrap()
         .outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
     assert!(matches!(
-        jitted_call(&prepared, "textSize", &[Value::Text(text_a.clone())])
-            .unwrap()
+        compared_call(&package, &prepared, "textSize", &[Value::Text(text_a.clone())])
+
             .outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(size)))
             if size == Integer::from(1_i64)
@@ -247,63 +246,68 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
         panic!("the numeric text argument is admitted");
     };
     assert!(matches!(
-        jitted_call(&prepared, "textToInteger", &[Value::Text(digits)])
-            .unwrap()
+        compared_call(&package, &prepared, "textToInteger", &[Value::Text(digits)])
+
             .outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
             if value == Integer::from(42_i64)
     ));
-    let sum = jitted_call(
+    let sum = compared_call(
+        &package,
         &prepared,
         "decimalAdd",
         &[
             Value::Decimal(Decimal::new(Integer::from(3_i64), 0)),
             Value::Decimal(Decimal::new(Integer::from(2_i64), 0)),
         ],
-    )
-    .unwrap();
+    );
     assert!(matches!(
         sum.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(value)))
             if value.numerically_equal(&Decimal::new(Integer::from(5_i64), 0))
     ));
-    let pair = jitted_call(&prepared, "pair", &[]).unwrap();
+    let pair = compared_call(&package, &prepared, "pair", &[]);
     let FamilyOutcome::Evaluated(Outcome::Completed(pair_value @ Value::Composite(_))) =
         pair.outcome
     else {
         panic!("pair construction returns a record");
     };
     assert!(matches!(
-        jitted_call(&prepared, "pairField", &[pair_value]).unwrap().outcome,
+        compared_call(&package, &prepared, "pairField", &[pair_value]).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
             if value == Integer::from(1_i64)
     ));
     assert!(matches!(
-        jitted_call(&prepared, "makeSeq", &[]).unwrap().outcome,
+        compared_call(&package, &prepared, "makeSeq", &[]).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(_)))
     ));
     assert!(matches!(
-        jitted_call(&prepared, "hasOne", &[]).unwrap().outcome,
+        compared_call(&package, &prepared, "hasOne", &[]).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
     ));
-    let make_seq = jitted_call(&prepared, "makeSeq", &[]).unwrap();
+    let make_seq = compared_call(&package, &prepared, "makeSeq", &[]);
     let FamilyOutcome::Evaluated(Outcome::Completed(sequence @ Value::Collection(_))) =
         make_seq.outcome
     else {
         panic!("sequence construction returns a collection");
     };
     assert!(matches!(
-        jitted_call(&prepared, "firstValue", std::slice::from_ref(&sequence)).unwrap().outcome,
+        compared_call(&package, &prepared, "firstValue", std::slice::from_ref(&sequence)).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
             if value == Integer::from(0_i64)
     ));
-    let dropped = jitted_call(&prepared, "dropFirstOne", std::slice::from_ref(&sequence)).unwrap();
+    let dropped = compared_call(
+        &package,
+        &prepared,
+        "dropFirstOne",
+        std::slice::from_ref(&sequence),
+    );
     assert!(matches!(
         dropped.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(ref value)))
             if value.elements().len() == 1
     ));
-    let removed = jitted_call(&prepared, "removeOneValue", &[sequence]).unwrap();
+    let removed = compared_call(&package, &prepared, "removeOneValue", &[sequence]);
     assert!(matches!(
         removed.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(ref value)))
@@ -311,7 +315,7 @@ fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {
     ));
 }
 
-#[trace("TC-1380", "FR-560-AC-1")]
+#[trace("TC-1380", "FR-295-AC-1", "FR-560-AC-1")]
 #[test]
 fn jit_executes_map_filter_count_sum_and_fold() {
     let package = package_of(
@@ -359,29 +363,27 @@ fn jit_executes_map_filter_count_sum_and_fold() {
     };
     for function in ["mapped", "filtered"] {
         assert!(matches!(
-            jitted_call(&prepared, function, std::slice::from_ref(&input))
-                .unwrap()
-                .outcome,
+            compared_call(&package, &prepared, function, std::slice::from_ref(&input)).outcome,
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(_)))
         ));
     }
     assert!(matches!(
-        jitted_call(&prepared, "counted", std::slice::from_ref(&input)).unwrap().outcome,
+        compared_call(&package, &prepared, "counted", std::slice::from_ref(&input)).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
             if value == Integer::from(2_i64)
     ));
     assert!(matches!(
-        jitted_call(&prepared, "summed", std::slice::from_ref(&input)).unwrap().outcome,
+        compared_call(&package, &prepared, "summed", std::slice::from_ref(&input)).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
             if value == Integer::from(3_i64)
     ));
     assert!(matches!(
-        jitted_call(&prepared, "quotient", &[]).unwrap().outcome,
+        compared_call(&package, &prepared, "quotient", &[]).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value)))
             if value.numerator() == &Integer::one() && value.denominator() == &Integer::from(2_i64)
     ));
     assert!(matches!(
-        jitted_call(&prepared, "folded", &[input]).unwrap().outcome,
+        compared_call(&package, &prepared, "folded", &[input]).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
             if value == Integer::from(3_i64)
     ));

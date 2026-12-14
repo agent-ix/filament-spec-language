@@ -1,21 +1,109 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Revision-bound formatter and editor snapshot over the lossless CST.
-use fsl_foundation::{Phase, SourceIdentity, Span};
+use fsl_foundation::{Phase, Source, SourceIdentity, Span};
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
+use std::sync::Arc;
+
+mod authoring;
+mod checking;
+
+use authoring::{CompilerInputs, Snapshot};
+
+/// Owner-issued identity of one immutable authoring snapshot.
+#[derive(Clone)]
+pub struct DocumentRevision {
+    owner: Arc<()>,
+    snapshot: Arc<()>,
+}
+
+impl PartialEq for DocumentRevision {
+    #[implements("FSpec-FR-303-AC-3")]
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.owner, &other.owner) && Arc::ptr_eq(&self.snapshot, &other.snapshot)
+    }
+}
+impl Eq for DocumentRevision {}
+
+impl std::fmt::Debug for DocumentRevision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DocumentRevision(..)")
+    }
+}
+
+/// The current immutable snapshot and its sole mutation authority.
+pub struct AuthoringDocument {
+    parser: Arc<super::CompleteParser>,
+    current: Arc<Snapshot>,
+}
+
+/// Retained immutable source and explicit compiler inputs for one request.
+pub struct DocumentRequest {
+    parser: Arc<super::CompleteParser>,
+    snapshot: Arc<Snapshot>,
+    binding: DocumentBinding,
+    inputs: CompilerInputs,
+    admission: Option<Box<CompleteDiagnostic>>,
+}
+
+/// A processing answer whose origin and payload cannot be rebound by a host.
+#[derive(Debug)]
+#[must_use]
+pub struct DocumentAnswer<T> {
+    binding: DocumentBinding,
+    outcome: Result<T, DocumentFailure>,
+}
+
+/// The owner's receipt decision; stale results expose no applicable payload.
+#[derive(Debug)]
+#[must_use]
+pub enum DocumentResult<T> {
+    /// The answer belongs to the owner's current immutable snapshot.
+    Current {
+        /// Full source/revision/profile tuple requested by the caller.
+        requested: DocumentBinding,
+        /// The original processing result, including typed failures.
+        outcome: Result<T, DocumentFailure>,
+    },
+    /// The owner has moved on, or the answer belongs to another owner.
+    Stale {
+        /// Full source/revision/profile tuple of the obsolete request.
+        requested: DocumentBinding,
+        /// The revision against which a new request can be made.
+        current: DocumentRevision,
+    },
+}
+
+/// An original source or compiler failure, retaining its owning coordinates.
+#[derive(Debug)]
+pub enum DocumentFailure {
+    /// Original lossless-source, profile, edit or formatter diagnostic.
+    Cst(Box<CompleteDiagnostic>),
+    /// Original compiler stage failure, with every retained payload intact.
+    Compiler(Box<fsl_replay::spine::FrontEndFailure>),
+    /// A failure in the candidate's source, never relabelled as original offsets.
+    FormatCandidate {
+        /// Exact formatted source whose coordinates the failure names.
+        source: Source,
+        /// The original source/compiler failure in that candidate.
+        refusal: Box<DocumentFailure>,
+    },
+}
 
 use super::SourceEdit;
 use fsl_cst::{
-    CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, SyntaxLimits, NodeIdentity, ParsedSource,
-    Production, TokenClass,
+    CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, NodeIdentity, ParsedSource,
+    Production, SyntaxLimits, TokenClass,
 };
 use fsl_foundation::selection::ProfileCatalog;
 
 /// Exact document/profile tuple carried by every editor request and response.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DocumentBinding {
-    /// The document's four source labels (FR-001), exactly as admitted.
+    /// The document's two source labels (FR-001), exactly as admitted.
     pub source: SourceIdentity,
+    /// Opaque identity of the immutable snapshot this tuple names.
+    pub revision: DocumentRevision,
     /// The selected formatting/language profile identity.
     pub profile: String,
 }
@@ -78,14 +166,18 @@ pub struct DocumentSnapshot {
 }
 
 /// Deterministic, non-overlapping formatting edits for an exact revision.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
+#[must_use]
 pub struct FormatResponse {
     /// Request tuple this result answers.
-    pub binding: DocumentBinding,
+    binding: DocumentBinding,
     /// At most one whole-document edit; empty means already formatted.
-    pub edits: Vec<SourceEdit>,
+    edits: Vec<SourceEdit>,
     /// Exact token correspondence from the original to formatted revision.
-    pub correspondence: Vec<FormatCorrespondence>,
+    correspondence: Vec<FormatCorrespondence>,
+    candidate: Source,
+    catalog: ProfileCatalog,
+    limits: SyntaxLimits,
 }
 
 /// One exact non-whitespace token correspondence produced by formatting.
@@ -99,28 +191,24 @@ pub struct FormatCorrespondence {
 
 /// Produce diagnostics and outline symbols through the same parsed artifact used
 /// by full and incremental requests.
-pub fn analyze_document(
+#[implements("FSpec-FR-303-AC-2", "FSpec-FR-303-AC-3")]
+pub fn analyze_document(request: &DocumentRequest) -> DocumentAnswer<DocumentSnapshot> {
+    DocumentAnswer {
+        binding: request.binding.clone(),
+        outcome: authoring::analyze(request),
+    }
+}
+
+#[implements("FSpec-FR-303-AC-2")]
+fn syntax_snapshot(
     parsed: &ParsedSource,
     binding: DocumentBinding,
-    cancelled: bool,
     catalog: &ProfileCatalog,
 ) -> Result<DocumentSnapshot, Box<CompleteDiagnostic>> {
     validate_binding(parsed, &binding, catalog)?;
-    if cancelled {
-        return Err(fsl_cst::diagnostic::error(
-            parsed.source(),
-            CompleteCode::Cancelled,
-            CompleteCause::CallerCancelled,
-            Phase::Check,
-            0,
-            0,
-            "document analysis cancelled before publication",
-        ));
-    }
     let mut diagnostics = parsed.diagnostics().to_vec();
     diagnostics.sort_by(|left, right| {
-        // One document: every region shares its digest, so region order is
-        // byte order.
+        // One document's regions have the same source owner.
         (&left.region, left.code.as_str(), &left.related)
             .cmp(&(&right.region, right.code.as_str(), &right.related))
             .then_with(|| left.message.cmp(&right.message))
@@ -194,56 +282,92 @@ pub fn analyze_document(
 /// is reparsed under the same profile catalog and explicit limits, then every
 /// non-whitespace token must correspond exactly before edits are returned. The
 /// later checked-package authority owns semantic-identity validation.
-#[implements("NFR-141-AC-10")]
-pub fn format_document(
-    parser: &super::CompleteParser,
+#[implements(
+    "NFR-141-AC-10",
+    "FSpec-FR-303-AC-1",
+    "FSpec-FR-303-AC-3",
+    "FR-003-AC-9"
+)]
+pub fn format_document(request: &DocumentRequest) -> DocumentAnswer<FormatResponse> {
+    DocumentAnswer {
+        binding: request.binding.clone(),
+        outcome: authoring::format(request),
+    }
+}
+
+#[implements("FSpec-FR-303-AC-1", "FR-003-AC-9")]
+fn format_syntax(
+    request: &DocumentRequest,
     parsed: &ParsedSource,
-    binding: DocumentBinding,
-    catalog: &ProfileCatalog,
-    limits: SyntaxLimits,
-) -> Result<FormatResponse, Box<CompleteDiagnostic>> {
-    validate_binding(parsed, &binding, catalog)?;
+) -> Result<FormatResponse, DocumentFailure> {
+    let binding = request.binding.clone();
+    let catalog = &request.inputs.catalog;
+    let limits = request.inputs.limits.spine.source;
+    let format_limits = request.inputs.limits.format;
+    validate_binding(parsed, &binding, catalog).map_err(DocumentFailure::Cst)?;
     if !parsed.is_admissible() {
         // The refusal retains the originating code and cause. The parser
         // records a diagnostic with every recovery, so a recovery without one
         // breaks that invariant.
-        let (code, cause) = parsed.diagnostics().first().map_or(
-            (
-                CompleteCode::RuntimeInvariant,
-                CompleteCause::EstablishedInvariantBroken,
-            ),
-            |origin| (origin.code, origin.cause),
-        );
-        return Err(fsl_cst::diagnostic::error(
-            parsed.source(),
-            code,
-            cause,
-            Phase::Format,
-            0,
-            parsed.source().text().len(),
-            "formatting requires an unrecovered complete-V1 source",
+        return Err(DocumentFailure::Cst(
+            parsed
+                .diagnostics()
+                .first()
+                .cloned()
+                .map(Box::new)
+                .unwrap_or_else(|| {
+                    fsl_cst::diagnostic::error_without_region(
+                        parsed.source(),
+                        CompleteCode::RuntimeInvariant,
+                        CompleteCause::EstablishedInvariantBroken,
+                        Phase::Format,
+                        "parser recovery has no originating diagnostic",
+                    )
+                }),
         ));
     }
-    let formatted = fsl_cst::format::format_with_limit(parsed, limits.source_bytes)
-        .map_err(fsl_cst::format::FormatRefusal::into_diagnostic)?;
-    let candidate = super::parse_with_catalog(
-        parser,
+    let formatted = fsl_cst::format::format_with_limits(parsed, format_limits)
+        .map_err(|failure| DocumentFailure::Cst(failure.into_diagnostic()))?;
+    // Retention is bounded by the caller's formatter allowance. Rechecking
+    // below still applies the independent, unchanged source-stage limits.
+    let candidate_source = fsl_cst::diagnostic::read_source(
         binding.source.clone(),
         parsed.source().path(),
         formatted.as_bytes(),
-        catalog,
-        limits,
-    )?;
+        format_limits.output_bytes,
+    )
+    .map_err(DocumentFailure::Cst)?;
+    let candidate = authoring::parse(request, &candidate_source).map_err(|failure| {
+        DocumentFailure::FormatCandidate {
+            source: candidate_source.clone(),
+            refusal: Box::new(failure),
+        }
+    })?;
+    validate_binding(&candidate, &binding, catalog).map_err(|failure| {
+        DocumentFailure::FormatCandidate {
+            source: candidate_source.clone(),
+            refusal: Box::new(DocumentFailure::Cst(failure)),
+        }
+    })?;
     if !candidate.is_admissible() {
-        return Err(fsl_cst::diagnostic::error(
-            parsed.source(),
-            CompleteCode::InvalidProjectionCorrespondence,
-            CompleteCause::CorrespondenceLoss,
-            Phase::Format,
-            0,
-            parsed.source().text().len(),
-            "formatter candidate is not admissible under the selected profile catalog",
-        ));
+        let failure = candidate
+            .diagnostics()
+            .first()
+            .cloned()
+            .map(Box::new)
+            .unwrap_or_else(|| {
+                fsl_cst::diagnostic::error_without_region(
+                    &candidate_source,
+                    CompleteCode::InvalidProjectionCorrespondence,
+                    CompleteCause::CorrespondenceLoss,
+                    Phase::Format,
+                    "formatter candidate contains a recovery",
+                )
+            });
+        return Err(DocumentFailure::FormatCandidate {
+            source: candidate_source,
+            refusal: Box::new(DocumentFailure::Cst(failure)),
+        });
     }
     let original_tokens: Vec<_> = parsed
         .cst()
@@ -263,15 +387,18 @@ pub fn format_document(
             .zip(&candidate_tokens)
             .any(|(original, formatted)| original.spelling() != formatted.spelling())
     {
-        return Err(fsl_cst::diagnostic::error(
-            parsed.source(),
-            CompleteCode::InvalidProjectionCorrespondence,
-            CompleteCause::CorrespondenceLoss,
-            Phase::Format,
-            0,
-            parsed.source().text().len(),
-            "formatter could not retain exact token correspondence",
-        ));
+        return Err(DocumentFailure::FormatCandidate {
+            source: candidate_source.clone(),
+            refusal: Box::new(DocumentFailure::Cst(fsl_cst::diagnostic::error(
+                &candidate_source,
+                CompleteCode::InvalidProjectionCorrespondence,
+                CompleteCause::CorrespondenceLoss,
+                Phase::Format,
+                0,
+                candidate_source.text().len(),
+                "formatter could not retain exact token correspondence",
+            ))),
+        });
     }
     let correspondence = original_tokens
         .iter()
@@ -296,9 +423,13 @@ pub fn format_document(
         binding,
         edits,
         correspondence,
+        candidate: candidate_source,
+        catalog: catalog.clone(),
+        limits,
     })
 }
 
+#[implements("FR-001-AC-12", "FSpec-FR-303-AC-2")]
 fn validate_binding(
     parsed: &ParsedSource,
     binding: &DocumentBinding,
@@ -322,13 +453,11 @@ fn validate_binding(
     if selected && catalog.contains(&binding.profile) {
         return Ok(());
     }
-    Err(fsl_cst::diagnostic::error(
+    Err(fsl_cst::diagnostic::error_without_region(
         parsed.source(),
         CompleteCode::UnknownProfile,
         CompleteCause::UnsupportedSelection,
         Phase::Profile,
-        0,
-        0,
         "editor request did not select a known complete-V1 profile",
     ))
 }

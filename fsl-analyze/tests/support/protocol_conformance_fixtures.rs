@@ -22,7 +22,7 @@ pub(crate) fn order_recording(closure: Value) -> Value {
                 {"kind": "case", "node": "Flow::Main::Decide::yes", "role": "Seller",
                  "instance": crate::recording_fixture::observation_instance(), "keys": {}},
                 {"kind": "finish", "node": "Flow::Done", "role": "Seller",
-                 "instance": crate::recording_fixture::observation_instance(), "keys": {}, "record": {"zz": true}}
+                 "instance": crate::recording_fixture::observation_instance(), "keys": {}, "record": true}
             ],
             "local_order": {"Buyer": [0], "Seller": [1, 2, 3]},
             "correlations": [{"send": 0, "receive": 1}],
