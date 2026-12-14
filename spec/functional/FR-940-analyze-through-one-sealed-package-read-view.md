@@ -413,7 +413,9 @@ checked graph. Missing, ambiguous or unsupported profile facts and other
 temporal formula shapes retain an explicit typed pending refusal, never a guessed
 infinite-trace profile. A bounded probability formula's selected temporal
 profile SHALL be retained in `lock.profile_selections`, using the existing
-profile-selection representation; a bounded formula is not reinterpreted as
+profile-selection representation, and in the claim's existing
+`temporal_profile` member. The reader SHALL use that claim-owned selection
+rather than infer it from other claims' lock selections. A bounded formula is not reinterpreted as
 an interval-less reachability claim.
 
 This includes FR-196-AC-5 and TC-641's `always[0,3]` undefined-read case:
