@@ -603,6 +603,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    ("fsl_replay_certificate_check::model_check::replay::poll_cancel", "C-4"),
     ("fsl_replay_base::model_check::subject_identity::SubjectIdentity::to_settlement_scope", "C-1"),
     ("fsl_replay_base::model_check::subject_identity::settlement_scope::project_settlement_scope", "C-1"),
     ("fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity::clause", "C-3"),
