@@ -332,8 +332,8 @@ change the existing certificate document shapes.
 
 #### Checked-subject mean-certificate replay entry
 
-Ordinary expected-elapsed chosen-delay chain and mean-policy refutations
-SHALL use only free-delay subjects (FR-922-AC-15). A declared Given or mixed
+The producer and checker SHALL restrict ordinary expected-elapsed chosen-delay
+chain and mean-policy refutations to free-delay subjects (FR-922-AC-15). A declared Given or mixed
 delay law is not a scheduler's choice of a delay. This evidence-role
 restriction does not remove their source admission or their numerical and
 law-preserving value/certificate routes.

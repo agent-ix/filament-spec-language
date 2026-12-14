@@ -106,6 +106,7 @@ fn declared_delay_world(law: &str, bound: &str) -> World {
         &format!(
             "{}pre Step using v on M::Call::step {{ self.phase = 0 }}\n\
              post Done using v on M::Call::step {{ self.phase = 1 and self.late = true }}\n\
+             time invariant Wait when {{ self.phase = 0 }} {{ self.x <= 3 ms }}\n\
              {law}\n{}",
             crate::timed_world::DENSE,
             claim(bound)

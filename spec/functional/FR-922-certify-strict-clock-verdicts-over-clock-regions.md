@@ -52,8 +52,8 @@ unsound, and the checker rejects a certificate that states it.
 
 ## Behavior
 
-Ordinary expected-elapsed chain and mean-policy refutations SHALL be emitted
-and replayed only when every subject delay is free. Their chosen rational
+The producer and checker SHALL restrict ordinary expected-elapsed chain and
+mean-policy refutations to subjects whose every delay is free. Their chosen rational
 delays are scheduler choices, not samples from a declared delay law. Given
 and mixed delay laws remain admitted by their numerical and law-preserving
 certificate routes; this restriction applies to these two evidence roles.
