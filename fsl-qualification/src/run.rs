@@ -427,13 +427,13 @@ fn run_execute(
     let choice = match input.backend {
         BackendPlan::Interpreter => ExecutionBackendChoice::Interpreter,
         BackendPlan::JitNotSupplied => ExecutionBackendChoice::Jit,
-        BackendPlan::FaultInjecting => ExecutionBackendChoice::Aot,
+        BackendPlan::FaultInjecting => ExecutionBackendChoice::Jit,
     };
     let fault_injecting = FaultInjectingBackend;
     let backends = match input.backend {
         BackendPlan::FaultInjecting => SuppliedBackends {
-            aot: Some(&fault_injecting),
-            jit: None,
+            aot: None,
+            jit: Some(&fault_injecting),
         },
         BackendPlan::Interpreter | BackendPlan::JitNotSupplied => SuppliedBackends::default(),
     };

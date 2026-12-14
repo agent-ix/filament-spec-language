@@ -85,3 +85,36 @@ fn fault() -> CallFailure {
         "the fault-injecting backend faults on every call",
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::FaultInjectingBackend;
+    use filament_eval::{ExecutionBackendChoice, UnsupportedCause};
+    use fsl_eval::execution::SuppliedBackends;
+    use ix_trace_rs::trace;
+
+    /// FR-296-AC-6: the fault backend fills the slot of the kind it declares
+    /// and is not supplied under the other slot.
+    #[trace("FR-296-AC-6", "FR-564-AC-3")]
+    #[test]
+    fn the_fault_backend_is_supplied_only_under_its_declared_kind() {
+        let fault = FaultInjectingBackend;
+        let jit_slot = SuppliedBackends {
+            aot: None,
+            jit: Some(&fault),
+        };
+        assert!(matches!(
+            jit_slot.member(ExecutionBackendChoice::Jit),
+            Ok(Some(_))
+        ));
+        let aot_slot = SuppliedBackends {
+            aot: Some(&fault),
+            jit: None,
+        };
+        let refused = aot_slot
+            .member(ExecutionBackendChoice::Aot)
+            .err()
+            .expect("a kind mismatch is not supplied");
+        assert_eq!(refused.cause, UnsupportedCause::NotSupplied);
+    }
+}
