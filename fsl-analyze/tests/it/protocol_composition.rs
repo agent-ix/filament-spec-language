@@ -2,6 +2,9 @@
 //! FR-636 (TC-1596): a supplied finite protocol trace replays through
 //! `fsl analyze`, and channel capacity under a parallel join is analyzed.
 
+mod shape;
+mod strict;
+
 use base64::Engine as _;
 use fsl_eval::model_subject::RoleBinding;
 use fsl_eval::simulation::model::ModelSystem;
