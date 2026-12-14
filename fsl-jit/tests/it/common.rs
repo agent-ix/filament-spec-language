@@ -137,6 +137,23 @@ pub fn jitted(
     arguments: &[Value],
     limits: ScalarLimits,
 ) -> Run {
+    jitted_with_session(
+        prepared,
+        function,
+        arguments,
+        limits,
+        filament_eval::SessionLimits::default(),
+    )
+}
+
+/// `jitted` under the caller's own session limits.
+pub fn jitted_with_session(
+    prepared: &PreparedJit<'_>,
+    function: &str,
+    arguments: &[Value],
+    limits: ScalarLimits,
+    session: filament_eval::SessionLimits,
+) -> Run {
     let mut meter = Meter::new(limits);
     let cancel = Cancel::new();
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
@@ -144,9 +161,7 @@ pub fn jitted(
         entry: &name(function),
         arguments,
         environment: &ObjectEnvironment::default(),
-        limits: &fsl_eval::execution::CallLimits {
-            session: filament_eval::SessionLimits::default(),
-        },
+        limits: &fsl_eval::execution::CallLimits { session },
         meter: &mut meter,
         run: &mut run,
         cancel: &cancel,
