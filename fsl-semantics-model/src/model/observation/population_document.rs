@@ -10,7 +10,8 @@ use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
 use super::{
-    admission_record, allocation_failed, fault, refuse, AdmissionFailure, AdmissionRecordExt,
+    admission_record, allocation_failed, allocation_failed_record, fault, refuse, AdmissionFailure,
+    AdmissionRecordExt,
 };
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::key::PopulationKey;
@@ -161,8 +162,11 @@ fn retain_field_values(
 ) -> Result<MemberFieldValues, AdmissionFailure> {
     let elements = subset_elements(slot)?;
     let mut values = Vec::new();
-    values.try_reserve(elements.len()).map_err(|_| {
-        allocation_failed(elements.len().saturating_mul(std::mem::size_of::<Value>()))
+    values.try_reserve(elements.len()).map_err(|error| {
+        refuse(
+            allocation_failed_record(elements.len().saturating_mul(std::mem::size_of::<Value>()))
+                .with("allocation_error", error.to_string()),
+        )
     })?;
     values.extend(elements.into_iter().cloned());
     Ok(MemberFieldValues { field, values })
@@ -198,8 +202,11 @@ pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<&Value>, Admissio
         single => std::slice::from_ref(single),
     };
     let mut elements = Vec::new();
-    elements.try_reserve(members.len()).map_err(|_| {
-        allocation_failed(members.len().saturating_mul(std::mem::size_of::<&Value>()))
+    elements.try_reserve(members.len()).map_err(|error| {
+        refuse(
+            allocation_failed_record(members.len().saturating_mul(std::mem::size_of::<&Value>()))
+                .with("allocation_error", error.to_string()),
+        )
     })?;
     elements.extend(members);
     Ok(elements)
