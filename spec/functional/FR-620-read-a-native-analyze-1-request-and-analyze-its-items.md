@@ -97,6 +97,9 @@ item per resolved analysis item, or a whole-request refusal (FR-624).
   labels, relative-path resolution, the selected-file ceiling and the
   `request_bytes` and `dependent_bytes` limits. Each supplied document counts
   toward `dependent_bytes`.
+- The content of an item's `probabilistic` member is admitted by
+  [FR-741](FR-741-request-and-report-probability-items-through-analyze.md),
+  not by this closure rule.
 - The request object and every item SHALL be closed. An unknown member, a
   duplicate provisioned document identity, a `program` and `package` both
   absent, or a member of the wrong JSON type refuses the whole request at the
