@@ -2334,6 +2334,13 @@ struct ExportCollector<'a> {
     wire_variants: &'a mut BTreeSet<ApiKey>,
 }
 
+fn generic_type_names(generics: &syn::Generics) -> BTreeSet<String> {
+    generics
+        .type_params()
+        .map(|parameter| parameter.ident.to_string())
+        .collect()
+}
+
 #[implements("FR-060-AC-11")]
 fn derives_serde_codec(attributes: &[Attribute]) -> bool {
     attributes.iter().any(|attribute| {
@@ -2358,12 +2365,7 @@ fn derives_serde_codec(attributes: &[Attribute]) -> bool {
 impl ExportCollector<'_> {
     #[implements("FR-060-AC-11")]
     fn enter_generics(&mut self, generics: &syn::Generics) {
-        self.generic_types.push(
-            generics
-                .type_params()
-                .map(|parameter| parameter.ident.to_string())
-                .collect(),
-        );
+        self.generic_types.push(generic_type_names(generics));
     }
     #[implements("FR-060-AC-11")]
     fn set_namespaces(&mut self, path: &[String], kind: &str, namespaces: BindingNamespaces) {
@@ -3128,6 +3130,7 @@ fn file_uses(
         trait_items_by_owner,
         value_types,
         resolver,
+        generic_types: Vec::new(),
         bindings: Vec::new(),
         field_bindings: Vec::new(),
         local_types: Vec::new(),
@@ -3231,6 +3234,7 @@ struct UseVisitor<'a> {
     trait_items_by_owner: &'a BTreeMap<Reference, Vec<Reference>>,
     value_types: &'a BTreeMap<Reference, Vec<Reference>>,
     resolver: &'a WorkspaceResolver<'a>,
+    generic_types: Vec<BTreeSet<String>>,
     bindings: Vec<BTreeMap<String, Reference>>,
     field_bindings: Vec<BTreeMap<String, BTreeMap<String, Reference>>>,
     local_types: Vec<BTreeMap<String, String>>,
@@ -3239,6 +3243,30 @@ struct UseVisitor<'a> {
 }
 
 impl UseVisitor<'_> {
+    fn enter_signature(&mut self, signature: &syn::Signature) {
+        self.with_scope();
+        self.generic_types
+            .push(generic_type_names(&signature.generics));
+        for input in &signature.inputs {
+            if let syn::FnArg::Typed(argument) = input {
+                if !crate::walk::has_cfg_test(&argument.attrs) {
+                    self.bind_destructure(
+                        &argument.pat,
+                        None,
+                        PatternValue {
+                            reference: self.resolve_type(&argument.ty),
+                            local_type: self.local_type_from_type(&argument.ty),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn leave_signature(&mut self) {
+        self.generic_types.pop();
+        self.leave_scope();
+    }
     #[implements("FR-060-AC-11")]
     fn projected_type(&self, owner: &Reference, member: &str) -> Option<Reference> {
         let owners = self
@@ -3310,6 +3338,14 @@ impl UseVisitor<'_> {
             .map(|segment| segment.ident.to_string())
             .collect();
         let first = segments.first()?;
+        if self
+            .generic_types
+            .iter()
+            .rev()
+            .any(|scope| scope.contains(first))
+        {
+            return None;
+        }
         let mut reference = if let Some(reference) = self.local_aliases.get(first) {
             reference.clone()
         } else {
@@ -3707,7 +3743,11 @@ struct LocalStructCollector<'a, 'uses> {
 
 impl<'ast> Visit<'ast> for LocalStructCollector<'_, '_> {
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        self.uses
+            .generic_types
+            .push(generic_type_names(&item.generics));
         self.uses.record_local_struct(item);
+        self.uses.generic_types.pop();
         syn::visit::visit_item_struct(self, item);
     }
 }
@@ -3766,12 +3806,45 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
     }
 
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+        self.generic_types.push(generic_type_names(&item.generics));
         self.record_local_struct(item);
         syn::visit::visit_item_struct(self, item);
+        self.generic_types.pop();
+    }
+
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        self.generic_types.push(generic_type_names(&item.generics));
+        syn::visit::visit_item_enum(self, item);
+        self.generic_types.pop();
+    }
+
+    fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
+        self.generic_types.push(generic_type_names(&item.generics));
+        syn::visit::visit_item_union(self, item);
+        self.generic_types.pop();
+    }
+
+    fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+        self.generic_types.push(generic_type_names(&item.generics));
+        syn::visit::visit_item_trait(self, item);
+        self.generic_types.pop();
+    }
+
+    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
+        self.generic_types.push(generic_type_names(&item.generics));
+        syn::visit::visit_item_type(self, item);
+        self.generic_types.pop();
+    }
+
+    fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        let inherited = std::mem::take(&mut self.generic_types);
+        syn::visit::visit_item_mod(self, item);
+        self.generic_types = inherited;
     }
 
     #[implements("FR-060-AC-11")]
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        self.generic_types.push(generic_type_names(&item.generics));
         if let Some((_, trait_path, _)) = &item.trait_ {
             if let Some(reference) = self.resolve_path(trait_path) {
                 for member in &item.items {
@@ -3801,48 +3874,27 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
             }
         }
         syn::visit::visit_item_impl(self, item);
+        self.generic_types.pop();
     }
 
     #[implements("FR-060-AC-11")]
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-        self.with_scope();
-        for input in &item.sig.inputs {
-            if let syn::FnArg::Typed(argument) = input {
-                if !crate::walk::has_cfg_test(&argument.attrs) {
-                    self.bind_destructure(
-                        &argument.pat,
-                        None,
-                        PatternValue {
-                            reference: self.resolve_type(&argument.ty),
-                            local_type: self.local_type_from_type(&argument.ty),
-                        },
-                    );
-                }
-            }
-        }
+        self.enter_signature(&item.sig);
         syn::visit::visit_item_fn(self, item);
-        self.leave_scope();
+        self.leave_signature();
     }
 
     #[implements("FR-060-AC-11")]
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
-        self.with_scope();
-        for input in &item.sig.inputs {
-            if let syn::FnArg::Typed(argument) = input {
-                if !crate::walk::has_cfg_test(&argument.attrs) {
-                    self.bind_destructure(
-                        &argument.pat,
-                        None,
-                        PatternValue {
-                            reference: self.resolve_type(&argument.ty),
-                            local_type: self.local_type_from_type(&argument.ty),
-                        },
-                    );
-                }
-            }
-        }
+        self.enter_signature(&item.sig);
         syn::visit::visit_impl_item_fn(self, item);
-        self.leave_scope();
+        self.leave_signature();
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        self.enter_signature(&item.sig);
+        syn::visit::visit_trait_item_fn(self, item);
+        self.leave_signature();
     }
 
     fn visit_block(&mut self, block: &'ast syn::Block) {
@@ -5100,6 +5152,7 @@ mod tests {
                     trait_items_by_owner: &traits,
                     value_types: &values,
                     resolver: &resolver,
+                    generic_types: Vec::new(),
                     bindings: Vec::new(),
                     field_bindings: Vec::new(),
                     local_types: Vec::new(),
@@ -5133,7 +5186,7 @@ mod tests {
     #[test]
     #[trace("FR-060-AC-11")]
     fn workspace_generic_bindings_do_not_become_concrete_signature_types() {
-        let root = workspace_use_fixture("pub fn call<T: provider::Contract<u8>>(_: &provider::Envelope<u8>, _: &provider::Bag<u8>, _: &provider::Storage<u8>) { provider::consume(Some(1u8)); provider::consume_real(Some(1u8), None); provider::Service::<u8>::consume(None); provider::Service::<u8>::generic(None::<u8>); T::accept(None); }", "");
+        let root = workspace_use_fixture("trait Local { type Input; } fn shadow<provider: Local>() { let _: Option<provider::Input> = None; } pub fn call<T: provider::Contract<u8>>(_: &provider::Envelope<u8>, _: &provider::Bag<u8>, _: &provider::Storage<u8>) { provider::consume(Some(1u8)); provider::consume_real(Some(1u8), None); provider::Service::<u8>::consume(None); provider::Service::<u8>::generic(None::<u8>); T::accept(None); }", "");
         fs::write(root.path().join("provider/src/lib.rs"), "pub struct Input; pub fn consume<Input>(_: Option<Input>) {} pub struct Payload; pub struct Envelope<Payload> { pub data: Payload } pub struct Genuine; pub fn consume_real<Input>(_: Option<Input>, _: Option<crate::Genuine>) {} pub struct ImplBound; pub struct MethodBound; pub struct Service<T>(std::marker::PhantomData<T>); impl<ImplBound> Service<ImplBound> { pub fn consume(_: Option<ImplBound>) {} pub fn generic<MethodBound>(_: Option<MethodBound>) {} } pub struct TraitBound; pub trait Contract<TraitBound> { fn accept(_: Option<TraitBound>); } pub struct EnumBound; pub enum Bag<EnumBound> { Value(EnumBound) } pub struct UnionBound; pub union Storage<UnionBound> { pub data: std::mem::ManuallyDrop<UnionBound> }").expect("generic provider");
         let scan = scan_public_surface(root.path()).expect("generic scan");
         for name in [
