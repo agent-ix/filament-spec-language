@@ -96,6 +96,7 @@ const ROWS: usize = Setting::COUNT - 2;
 /// native-join work and storage allowance, configured from those two
 /// settings; a `Budget` holds no row for them.
 #[cfg(target_has_atomic = "64")]
+#[implements("FR-255-AC-66")]
 const fn row(setting: Setting) -> Option<usize> {
     let index = setting.index();
     let work = Setting::I2WorkUnits.index();
@@ -147,6 +148,7 @@ pub struct HeldSetting {
 impl HeldSetting {
     /// `setting` when a `Budget` holds a row for it, else `None`.
     #[must_use]
+    #[implements("FR-255-AC-66")]
     pub const fn new(setting: Setting) -> Option<Self> {
         match row(setting) {
             Some(row) => Some(Self { row }),
@@ -204,6 +206,7 @@ impl Budget {
     /// row for it (`i2.work_units` and `i2.native_join_storage`, which
     /// `NativeJoinBudget` owns).
     #[must_use]
+    #[implements("FR-255-AC-66")]
     pub fn bound(&self, setting: Setting) -> Option<u64> {
         row(setting).map(|row| self.counters.bounds[row])
     }
@@ -212,6 +215,7 @@ impl Budget {
     /// the largest size admitted under a size row. `None` when this budget
     /// holds no row for it, as for [`Self::bound`].
     #[must_use]
+    #[implements("FR-255-AC-66")]
     pub fn consumed(&self, setting: Setting) -> Option<u64> {
         row(setting).map(|row| self.counters.consumed[row].load(Ordering::Relaxed))
     }
@@ -226,7 +230,7 @@ impl Budget {
     /// [`BudgetStop::Limit`] naming the setting, its bound and the total the
     /// charge would have reached when that total exceeds the bound. A refused
     /// charge adds nothing.
-    #[implements("FR-255-AC-28")]
+    #[implements("FR-255-AC-28", "FR-255-AC-66")]
     pub fn charge(&self, setting: Setting, amount: u64) -> Result<(), BudgetStop> {
         self.poll()?;
         let (row, bound) = self.held(setting)?;
@@ -247,6 +251,7 @@ impl Budget {
     /// # Errors
     ///
     /// As [`Self::charge`], with the refused size as the count reached.
+    #[implements("FR-255-AC-66")]
     pub fn admit_size(&self, setting: Setting, size: u64) -> Result<(), BudgetStop> {
         self.poll()?;
         let (row, bound) = self.held(setting)?;
@@ -267,7 +272,7 @@ impl Budget {
     ///
     /// [`BudgetStop::NotHeld`] for a setting this budget holds no row for, and
     /// [`BudgetStop::Limit`] when `size` exceeds the setting's bound.
-    #[implements("FR-191-AC-8")]
+    #[implements("FR-191-AC-8", "FR-255-AC-66")]
     pub fn admit_completed_size(&self, setting: Setting, size: u64) -> Result<(), BudgetStop> {
         let (row, bound) = self.held(setting)?;
         if size > bound {
@@ -438,6 +443,7 @@ mod tests {
         assert_eq!(budget.consumed(Setting::S3Nodes), Some(0));
     }
 
+    #[trace("FR-255-AC-66")]
     #[test]
     fn the_native_join_settings_have_no_budget_row() {
         let cancel = Cancel::new();
