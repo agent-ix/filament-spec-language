@@ -1507,7 +1507,7 @@ pub use probability_certificate::{
     ClockPlace, Corner, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput,
     DigitalProductKeyRead, DigitalTail, ExactProbabilityAcceptance,
     ExactProbabilityCertificateCheck, GeneralLongRunControl, GeneralLongRunDocument,
-    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent,
+    LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
     LongRunProbabilityDocument, MeasureObjective, MeasurePayoffKind, MeasureProbabilityDocument,
     OnEachInstances, OnEachOutcome, OnEachWindowActivation, OnEachWindowDocument,
     OnEachWindowReset, OnEachWindowResetPolicy, OnEachWindowRoot, ProbabilityCertificateDocument,
@@ -1526,6 +1526,9 @@ pub use probability_certificate::{
     TimedProbabilityRoute, ValueBoundsMeasureCertificate, ValueBoundsPolicyHint,
     ValueBoundsProbabilityCertificate, ValueBoundsProbabilityProofDocument,
     WeightedLongRunProbabilityDocument, WorkloadFreeDelayRefusal,
+};
+pub use fsl_replay_certificate_check::probability_certificate::document::{
+    LongRunClassPair, LongRunProbabilityComponent,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{

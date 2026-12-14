@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bounded TLC execution for an already mapped TLA+ module.
 
-use super::{probe, run, HostTools, RunBounds, RunEnd, Sandbox, Tool};
+use super::{probe, run, HostTools, Probed, RunBounds, RunEnd, Sandbox, Tool, ToolUnavailable};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::ffi::OsString;
 
-/// Run TLC as an optional observer of a successfully mapped TLA+ module.
-/// Absence is data (`tool-not-found`), not an FSL result or an error.
+/// Probe the host's TLC before an export that asks for it as its observer.
+/// A missing or unusable tool is the export's `tool-unavailable` refusal
+/// (FR-1015), never a package without its observer.
+#[implements("FR-1015-AC-20")]
+pub(crate) fn probe_tlc() -> Result<Probed, ToolUnavailable> {
+    probe(Tool::Tlc, &HostTools::from_env())
+}
+
+/// Run the probed TLC as the observer of a successfully mapped TLA+ module.
 #[implements("FR-1018-AC-2")]
-pub(crate) fn observe_tlc(text: &str, obligations: &[String]) -> Value {
+#[ix_trace_rs::string_edge]
+pub(crate) fn observe_tlc(probed: &Probed, text: &str, obligations: &[String]) -> Value {
     let Some(module_line) = text.lines().next() else {
         return json!({"outcome": "tool-error", "reason": "the mapped module is empty"});
     };
@@ -24,18 +32,6 @@ pub(crate) fn observe_tlc(text: &str, obligations: &[String]) -> Value {
         })
     else {
         return json!({"outcome": "tool-error", "reason": "the mapped module has no safe module name"});
-    };
-    let host = HostTools::from_env();
-    let probed = match probe(Tool::Tlc, &host) {
-        Ok(probed) => probed,
-        Err(unavailable) => {
-            let outcome = if unavailable.missing {
-                "tool-not-found"
-            } else {
-                "tool-unavailable"
-            };
-            return json!({"outcome": outcome, "tool": unavailable.tool, "reason": unavailable.reason});
-        }
     };
     let Ok(sandbox) = Sandbox::new() else {
         return json!({"outcome": "tool-error", "reason": "could not create an observer sandbox"});

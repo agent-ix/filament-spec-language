@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-921's independent timed-product certificate admission.
 
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use super::measure;
 use super::*;
 use crate::probability_certificate::region_key::NativeRegionKey;
 use crate::timed::clock_constraints;
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive};
@@ -61,6 +61,7 @@ pub(in crate::probability_certificate) use window::activation_members;
     "FR-201-AC-89"
 )]
 #[implements("FR-196-AC-9")]
+#[implements("FR-920-AC-16")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -277,9 +278,7 @@ pub(super) fn check(
     // FR-920: a window monitor's document states `bounded-window` on the
     // region route, every other bounded form `deadline`.
     let window = matches!(watch, Watch::Residual { .. });
-    if window != (objective.form == TimedProbabilityForm::BoundedWindow)
-        || (window && route != TimedProbabilityRoute::Region)
-    {
+    if !bounded_form_matches(&watch, objective.form, route) {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     // The checker reads every window key the document names with its own
@@ -427,6 +426,18 @@ pub(super) fn check(
         accepted.document = Some(bytes.into());
     }
     Ok(checked)
+}
+
+#[implements("FR-920-AC-16")]
+fn bounded_form_matches(
+    watch: &Watch<'_>,
+    form: TimedProbabilityForm,
+    route: TimedProbabilityRoute,
+) -> bool {
+    let window = matches!(watch, Watch::Residual { .. });
+    !matches!(watch, Watch::Elapsed(_))
+        && window == (form == TimedProbabilityForm::BoundedWindow)
+        && (!window || route == TimedProbabilityRoute::Region)
 }
 
 #[derive(Clone, Copy)]
@@ -1164,7 +1175,7 @@ pub(super) fn check_measure(
 /// [`ProbabilityDocumentError::Chain`] naming why the chain is refused;
 /// admission errors as for a value certificate.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-922-AC-6", "FR-922-AC-7", "FR-1051-AC-24")]
+#[implements("FR-922-AC-6", "FR-922-AC-7", "FR-922-AC-15", "FR-1051-AC-24")]
 pub(super) fn check_chain_refutation(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1226,6 +1237,9 @@ pub(super) fn check_chain_refutation(
     }
     let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    if admission::delays_of(system, claim)? != fsl_eval::simulation::model::DelayClass::Free {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
     let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;
     // A chain states exact delays: its scale is the plain FR-196 LCD, with no
     // region refinement.

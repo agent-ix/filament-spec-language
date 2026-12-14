@@ -1740,9 +1740,11 @@ fn the_counter_export_equals_its_golden_files() {
 
 /// FR-1018-AC-2, FSpec FR-818-AC-2: with TLC present its state count and
 /// verdict equal FSL's independent analyze run over the same counter; without
-/// it the oracle names the missing tool. Export itself reports no exploration.
+/// it the export refuses `tool-unavailable` naming `tlc` (FR-1015-AC-20).
+/// Export itself reports no exploration.
 #[test]
 #[trace("TC-2868", "FR-1018-AC-2")]
+#[trace("TC-3020", "FR-1015-AC-20")]
 #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
 fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
     let (analysis_exit, analysis) = counter_analysis();
@@ -1760,17 +1762,20 @@ fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
         Some("violation") => "violated",
         other => panic!("unexpected FSL result {other:?}: {fsl_item}"),
     };
-    let (_, value) = counter_export(json!({"profile": "filament.output.tla2/v1",
+    let (exit, value) = counter_export(json!({"profile": "filament.output.tla2/v1",
         "obligations": ["Bounded"], "observer": "tlc"}));
     assert!(value["export"].get("native").is_none(), "{value}");
+    if value["export"]["status"] == "refused" {
+        // FR-1015-AC-20: without TLC the export names the missing tool.
+        let refusal = &value["export"]["refusal"];
+        assert_eq!(refusal["cause"], "tool-unavailable", "{value}");
+        assert_eq!(refusal["tool"], "tlc", "{value}");
+        names(refusal, "tlc");
+        assert_eq!(exit, 21, "{value}");
+        return;
+    }
     let observer = &value["export"]["observer"];
-    assert!(observer.is_object(), "{value}");
     match observer["outcome"].as_str() {
-        Some("tool-not-found") => names(observer, "tlc not found"),
-        Some("tool-unavailable") => {
-            assert_eq!(observer["tool"], "tlc", "{value}");
-            names(observer, "accepted versions: none");
-        }
         Some("completed") => {
             assert_eq!(
                 observer["reachable_states"], fsl_states,
@@ -4305,6 +4310,56 @@ fn a_liveness_clause_transfers_over_the_abstract_stutter_closure() {
     );
     // The core's checker read the stutter closure, so the premise is certified.
     assert_eq!(result["slots"][1]["certification"], "certified", "{value}");
+}
+
+#[test]
+#[trace("FSpec-FR-380-AC-3", "FSpec-FR-820-AC-4")]
+fn weak_each_refinement_fairness_does_not_transfer_a_weak_whole_claim() {
+    let declarations = transfer_declarations(true).replacen(
+        "on origin { fair weak each Spec::Counter::inc;",
+        "on origin { fair weak whole Spec::Counter::inc;",
+        1,
+    );
+    let limits = std::collections::BTreeMap::from([(
+        fsl_foundation::Setting::I2WorkUnits,
+        fsl_bench::package::read_limits().work,
+    )]);
+    let (exit, value) = transfer_run_declaring(
+        &[(
+            "refinement_transfer",
+            transfer_member("CasRefinesCounter", ("Spec", "Impl"), &["EventuallyTwo"]),
+        )],
+        true,
+        &declarations,
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    );
+    let result = transfer(&value, "EventuallyTwo");
+    assert_eq!(result["slots"][0]["value"], "proved", "{value}");
+    assert_eq!(result["slots"][1]["value"], "proved", "{value}");
+    assert_eq!(
+        result["transfer"]["premise_form"], "stutter-closure",
+        "{value}"
+    );
+    assert_eq!(result["value"], "inconclusive", "{value}");
+    assert_eq!(
+        result["cause"]["type"], "transfer-not-preserving",
+        "{value}"
+    );
+    assert_eq!(result["cause"]["reason"], "fairness", "{value}");
+    assert_eq!(result["cause"]["constraint"]["kind"], "weak", "{value}");
+    assert_eq!(
+        result["cause"]["constraint"]["operation"]["name"], "inc",
+        "{value}"
+    );
+    assert_eq!(
+        result["cause"]["constraint"]["granularity"], "whole",
+        "{value}"
+    );
+    assert_eq!(result["transfer"]["fairness"]["implied"], false, "{value}");
+    assert_eq!(exit, 22, "{value}");
 }
 
 /// FSpec FR-820 rule 2: a clause fairness constraint the refinement's

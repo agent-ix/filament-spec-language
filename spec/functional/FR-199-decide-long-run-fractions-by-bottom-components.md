@@ -90,6 +90,14 @@ the zero centered mean does not replace the transported ratio by zero.
   method, each round solving the mean-payoff problem for the reward
   `R · ([P] − ρ)` by exact policy iteration and updating `ρ`, until the
   optimal gain is 0.
+- In a reward-weighted MEC with both positive-weight internal actions and
+  zero-action end components, the positive-denominator optimization SHALL
+  retain a positive recurrent attainer independently of zero-denominator
+  policies. EN-5 SHALL also compute each maximal zero-action end component's
+  exact minimum or maximum unweighted fraction and combine their extremum with the positive
+  optimum by the item's minimum or maximum. It SHALL retain the primary
+  proof policy separately from the scheduler attaining the combined result
+  used for a refutation (FSpec FR-412-AC-33, AC-46 and AC-47).
 - It SHALL combine the component values as an expected terminal reward with
   `ρ_C` at each component: `Σ_C Pr(reach C) · ρ_C` under a workload, and the
   minimum or maximum of it over every scheduler, by FR-198.
