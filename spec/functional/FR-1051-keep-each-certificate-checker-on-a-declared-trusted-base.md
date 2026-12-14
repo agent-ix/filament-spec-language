@@ -621,7 +621,7 @@ the shared storage does not grant a caller's readers or systems authority.
   derives a member value is in no codec class. A codec function may be
   named by both checker code and producer code: the one-type rule keeps it
   shared, and neither rule above counts it. That a codec function derives no member value is checked by the review of the change that records it.
-  The exact C-1 functions `product_action::Schedule::read_canonical` and
+  The exact C-1 functions `product_action::Schedule::read_canonical`,
   `product_action::Schedule::read_canonical_with_budget`, and
   `product_action::Schedule::read_transition` read a supplied schedule triple
   or FR-181 transition and check its canonical bytes and member shapes only. They
