@@ -155,10 +155,10 @@ Tag the tests `#[trace("TC-520", "FR-125-AC-n")]`.
   typed `Lamp` and typed `Switch`; the `V::Lamp` parameter reads `absent-key`
   undefined.
 - Step 15: `refuted` in both orders; `[c, e]` reports `c` with no undefined cause, `[e, c]` reports `e` with `undefined-evaluation`; the request identities differ.
-- Step 16: the guarded property is `proved`; at `t`, the helper guard returns
-  false without `absent-key` and short-circuits the property helper, and at `k`
-  and `d` both helpers return true. The unguarded property helper refutes at
-  `t` with `undefined-evaluation`/`absent-key`.
+- Step 16: the guarded property is `proved`; the guard `G` is false at `t`,
+  with no `absent-key`, and short-circuits `ageOK`; `G` and `ageOK` are true
+  at `k` and `d`; `same` forwards the reference unchanged. The unguarded
+  property helper refutes at `t` with `undefined-evaluation`/`absent-key`.
 - Step 17: `Violated` with the prefix `0 -inc-> 1 -inc-> 2` and
   `Holds{Exhaustive}`; `Violated` with the prefix to value 3, which replays
   to `reproduced-with-evaluated-witness`; `Violated` with
