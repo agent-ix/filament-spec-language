@@ -180,6 +180,7 @@ beside it as a separate item.
 | FR-144-AC-8 | `filament_canonical::to_vec` of `CasRefinesCounter`'s record property form gives the bytes `{"refinement":{"liveness":true}}`, and with its `ensure` row removed `{"refinement":{"liveness":false}}`; `PropertyForm::Liveness < Refinement{liveness: false} < Refinement{liveness: true}`. | Test (TC-1167) |
 | FR-144-AC-9 | A protocol refinement whose paired lasso satisfies all specification assumptions and violates a named implementation assumption settles `inconclusive`, `unsettled`, with `ProtocolAssumptionNotEstablished{reason: strengthened}` after FR-145's paired replay reproduces both paths and predicates; it is never settled `refuted` or `proved`. A mismatched replay settles `inconclusive`, `ReplayParity`, and a product limit settles `incomplete`. | Test (TC-553) |
 | FR-144-AC-10 | A protocol refinement with an undecided source fairness enabledness predicate and no violating paired lasso settles `inconclusive`, `unsettled`, with `ProtocolAssumptionNotEstablished{reason: relation-undetermined}` after paired replay reproduces the typed locus and both finite prefixes. It is never `refuted` or `proved`; an altered replay settles `inconclusive`, `ReplayParity`, and a product limit remains `incomplete`. | Test (TC-553) |
+| FR-144-AC-11 | Exploring Handover with `max_states` 1 stops at the second distinct product state. The item settles `incomplete` and reports the limit, its setting and the value 1. | Test |
 
 ## Dependencies
 
