@@ -4773,6 +4773,7 @@ baseline	fsl-eval	method	simulation::model::task_product::TaskProductState::crit
 baseline	fsl-eval	method	simulation::model::task_product::TaskProductState::deadline_missed
 baseline	fsl-eval	method	simulation::model::task_product::TaskProductState::running
 baseline	fsl-eval	method	simulation::model::task_product::TaskProductSystem::replay_trace
+baseline	fsl-eval	method	simulation::model::task_product::TaskProductSystem::replay_trace_observed
 baseline	fsl-eval	method	simulation::model::terminal::TerminalModel::identity
 baseline	fsl-eval	method	simulation::model::terminal::TerminalModel::label
 baseline	fsl-eval	method	simulation::model::terminal::TerminalModel::named
