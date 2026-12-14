@@ -183,7 +183,7 @@ pub enum BackendPlan {
     /// `jit` is chosen and not supplied: the call refuses as unsupported
     /// with cause `NotSupplied` (FR-296-AC-2).
     JitNotSupplied,
-    /// `aot` is chosen and [`crate::FaultInjectingBackend`] is supplied for
+    /// `jit` is chosen and [`crate::FaultInjectingBackend`] is supplied for
     /// it: `prepare` succeeds and `call` returns `CallFailure::Fault`.
     FaultInjecting,
 }
