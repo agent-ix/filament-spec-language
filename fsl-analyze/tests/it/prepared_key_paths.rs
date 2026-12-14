@@ -66,8 +66,12 @@ fn compare(
 /// path. Compare each native edge post before deduplication, including COW
 /// writes whose resulting bytes equal an already visited state's bytes.
 fn source_paths(label: &str, world: &World) -> usize {
+    source_paths_for_model(label, world, "M")
+}
+
+fn source_paths_for_model(label: &str, world: &World, model: &str) -> usize {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("the fixture timed model");
+    let timed = TimedSystem::new(&system, model).expect("the fixture timed model");
     let cancel = filament_exact::Cancel::new();
     // This is the fixture's original native policy, on a separate comparison
     // meter. It neither observes nor changes the required 1M replay meter.
@@ -343,11 +347,16 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
         "producer rejects reachable release",
         &crate::task_product_certificate::releasable(),
     );
+    source_paths_for_model(
+        "case6 genuine producer-selected-N source",
+        &crate::task_product_certificate::admission::wrong_model_producer_world(),
+        "N",
+    );
 
     // These branches of the designated controls never enter state-key
     // projection. Their named admission tests assert the original refusal;
     // they contribute no state comparisons here. The honest state-graph
     // branches use graph_world above, and the same-identity alias branches
     // use their original native source factories above.
-    eprintln!("prepared-native-path pre-key/no-state: a_foreign_model_alias_cannot_hide_every_task_release (selected foreign release binding); a_wrong_model_no_release_producer_certificate_is_refused_at_checker_admission (selected foreign release binding); state_graph_admission_keeps_conflicting_identity_and_its_priority (RequiresBound / NoInitialState / ConflictingIdentity); possible_with_no_admitted_initial_point_is_not_certified (RequiresBound / NoInitialState branches); state_graph_scope_admission_precedes_the_written_reference_check (NoInstance / unresolved written reference branches)");
+    eprintln!("prepared-native-path pre-key/no-state: a_foreign_model_alias_cannot_hide_every_task_release (selected foreign release binding); case6 checker-selected foreign release binding refuses pre-key, while genuine producer N states are compared above; state_graph_admission_keeps_conflicting_identity_and_its_priority (RequiresBound / NoInitialState / ConflictingIdentity); possible_with_no_admitted_initial_point_is_not_certified (RequiresBound / NoInitialState branches); state_graph_scope_admission_precedes_the_written_reference_check (NoInstance / unresolved written reference branches)");
 }

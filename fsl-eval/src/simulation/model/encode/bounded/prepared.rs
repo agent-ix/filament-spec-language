@@ -64,6 +64,7 @@ impl<'s, 'm> ModelKeyEncoder<'s, 'm> {
 }
 
 pub(super) enum FragmentKey<'a> {
+    EmptyMap,
     Declaration(super::super::DeclarationRecord<'a>),
     Population(&'a DeclarationKey),
     Reference(&'a DeclarationKey, &'a str),
@@ -72,6 +73,7 @@ pub(super) enum FragmentKey<'a> {
 impl FragmentKey<'_> {
     fn parts(&self) -> (u8, &str, &str, Option<&str>) {
         match self {
+            Self::EmptyMap => (3, "", "", None),
             Self::Declaration(value) => (0, value.package, value.node, None),
             Self::Population(value) => (1, &value.package, &value.node, None),
             Self::Reference(value, object) => (2, &value.package, &value.node, Some(object)),

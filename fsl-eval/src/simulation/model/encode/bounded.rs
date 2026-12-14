@@ -1156,6 +1156,12 @@ impl fsl_foundation::node_wire::NodeIdentitySink for Bounded<'_, '_> {
 }
 
 impl ValueSink for Bounded<'_, '_> {
+    fn empty_map(&mut self) -> Result<(), Self::Error> {
+        if self.prepared(FragmentKey::EmptyMap, |nested| projection::project_empty_map(nested))? {
+            return Ok(());
+        }
+        projection::project_empty_map(self)
+    }
     #[implements("FR-120-AC-42")]
     fn reference(&mut self, value: &filament_exact::ObjectReference) -> Result<(), Self::Error> {
         let Some(admission) = &self.scope.admission else {

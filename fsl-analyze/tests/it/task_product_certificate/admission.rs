@@ -263,10 +263,15 @@ fn a_complete_product_certificate_accepts_same_identity_release_aliases() {
 #[trace("FR-249-AC-6", "FR-249-AC-18")]
 #[test]
 fn a_wrong_model_no_release_producer_certificate_is_refused_at_checker_admission() {
+    let world = wrong_model_producer_world();
+    check_wrong_model_producer_certificate(&world);
+}
+
+pub(crate) fn wrong_model_producer_world() -> World {
     let doc = document(&[], &[("fire", &["phase"])]);
     let other = crate::timed_world::renamed_package(&doc, "test/other");
     let time = DENSE.replace("time M dense unit ms;", "time N dense unit ms;");
-    let world = crate::timed_world::world_built_with_packages(
+    crate::timed_world::world_built_with_packages(
         &doc,
         &[&other],
         TIMED,
@@ -277,7 +282,10 @@ fn a_wrong_model_no_release_producer_certificate_is_refused_at_checker_admission
          post Fire using v on M::Call::fire {{ self.phase = pre(self.phase) }}\n\
          schedulable SFp on S under fixed_priority;\n"
         ),
-    );
+    )
+}
+
+fn check_wrong_model_producer_certificate(world: &World) {
     let system = world.system();
     let timed = TimedSystem::new(&system, "N").expect("the selected foreign model has dense time");
     let product =

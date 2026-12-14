@@ -4214,7 +4214,6 @@ impl<'a> ModelSystem<'a> {
         scope.finish_key(result)
     }
 
-    /// Canonical raw model identity bytes under cumulative caller admission.
     /// Start an invocation-local encoder for immutable native key fragments.
     /// The caller lends the same original budget/cancellation on every encode.
     /// # Errors

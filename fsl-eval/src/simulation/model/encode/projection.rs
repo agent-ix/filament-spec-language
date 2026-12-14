@@ -103,6 +103,7 @@ pub(super) trait StructuralSink {
 /// Each sink owns its storage, scalar rendering, metadata lookup and ordering.
 /// The projection owns the complete field schema and traversal.
 pub(super) trait ValueSink: StructuralSink {
+    fn empty_map(&mut self) -> Result<(), Self::Error>;
     fn pending<T>(&mut self, stack: &mut Vec<T>, task: T) -> Result<(), Self::Error>;
     fn visit(&mut self) -> Result<(), Self::Error>;
     fn reference(&mut self, value: &ObjectReference) -> Result<(), Self::Error>;
@@ -423,6 +424,9 @@ fn map_key_bytes(value: &Enc) -> Vec<u8> {
 }
 
 impl ValueSink for Retained<'_, '_, '_> {
+    fn empty_map(&mut self) -> Result<(), Self::Error> {
+        project_empty_map(self)
+    }
     fn reference(&mut self, value: &ObjectReference) -> Result<(), Self::Error> {
         project_reference(self, value)
     }
@@ -834,6 +838,9 @@ impl StructuralSink for InitialProjectionSink<'_> {
 }
 
 impl ValueSink for InitialProjectionSink<'_> {
+    fn empty_map(&mut self) -> Result<(), Self::Error> {
+        project_empty_map(self)
+    }
     fn pending<T>(&mut self, stack: &mut Vec<T>, task: T) -> Result<(), Self::Error> {
         self.retained.pending(stack, task)
     }
@@ -1197,6 +1204,11 @@ fn map<S: ValueSink>(
     })
 }
 
+/// The schema's fixed empty map; independent of all model state and custody.
+pub(super) fn project_empty_map<S: ValueSink>(sink: &mut S) -> Result<(), S::Error> {
+    map(sink, ArrayOrder::Retained, |_| Ok(()))
+}
+
 fn entry<S: ValueSink>(
     sink: &mut S,
     key: impl FnOnce(&mut S) -> Result<(), S::Error>,
@@ -1492,7 +1504,7 @@ pub(super) fn project_model_state<S: ValueSink>(
             "memory",
         ] {
             sink.name(name)?;
-            map(sink, ArrayOrder::Retained, |_| Ok(()))?;
+            sink.empty_map()?;
         }
         Ok(())
     })
