@@ -324,6 +324,8 @@ pub enum ReplayFault<S> {
     Admission(Box<fsl_semantics::model::observation::AdmissionFailure>),
     /// An expansion stopped before the step could be decided.
     Stopped(fsl_eval::simulation::ExpansionStop),
+    /// Preserve the original canonical identity writer's native refusal.
+    Identity(fsl_foundation::diagnostic::EncodingRefusal),
     /// An invariant of the system broke.
     Broken,
     /// The protocol has a symbolic capacity, and a supplied trace's subject
@@ -622,7 +624,7 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
     let key_of = |state: &_| {
         system
             .canonical_state_key(state)
-            .map_err(|_| ReplayFault::Broken)
+            .map_err(ReplayFault::Identity)
     };
     let mut keys = vec![key_of(&state)?];
     let mut steps: Vec<ModelStep<ProtocolTransition>> = Vec::with_capacity(trace.steps.len());

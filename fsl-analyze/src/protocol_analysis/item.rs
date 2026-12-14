@@ -76,6 +76,7 @@ fn finite_replay_report_fault(
         ReplayFault::Stopped(stop) => {
             EngineReport::Refused(crate::analyze::items::native_construction(stop))
         }
+        ReplayFault::Identity(error) => EngineReport::Refused(Refusal::Identity(error)),
         ReplayFault::UnboundCapacity(capacities) => {
             EngineReport::Refused(Refusal::UnboundProtocolCapacities(capacities))
         }
