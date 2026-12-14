@@ -234,6 +234,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         self.resources.identity(value).map_err(ReplayStop::Resource)
     }
 
+    #[implements("FR-237-AC-16")]
     fn clone_transition(&self, value: &ModelTransition) -> Check<ModelTransition, R::Stop> {
         self.admitted(funding::transition_clone_work(self.resources, value))?;
         if !self.resources.retain(value.retained_bytes()) {
@@ -263,6 +264,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         }))
     }
 
+    #[implements("FR-237-AC-16")]
     fn initial(&self, index: usize) -> Check<Frame, R::Stop> {
         self.charge(1)?;
         let source = self
@@ -360,6 +362,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(())
     }
 
+    #[implements("FR-237-AC-12", "FR-237-AC-16")]
     fn compare(
         &self,
         step: usize,
@@ -488,6 +491,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(false)
     }
 
+    #[implements("FR-237-AC-12", "FR-237-AC-16")]
     fn scheduler(&self, frame: &Frame) -> Check<Option<Scheduled>, R::Stop> {
         self.charge(1)?;
         if let Some((index, source)) = frame.changes.first() {
@@ -574,6 +578,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         }))
     }
 
+    #[implements("FR-237-AC-12", "FR-237-AC-16")]
     fn scheduled_budget(
         &self,
         frame: &Frame,
@@ -589,6 +594,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(None)
     }
 
+    #[implements("FR-237-AC-12", "FR-237-AC-16")]
     fn commit_scheduler(&self, frame: &mut Frame, selected: Scheduled) -> Check<(), R::Stop> {
         self.charge(1)?;
         match selected.action {
@@ -634,6 +640,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(())
     }
 
+    #[implements("FR-237-AC-12", "FR-237-AC-16")]
     fn delay(&self, frame: &mut Frame, amount: &Rational) -> Check<bool, R::Stop> {
         self.charge(1)?;
         if !amount.is_zero() && self.scheduler(frame)?.is_some() {
@@ -712,6 +719,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(true)
     }
 
+    #[implements("FR-237-AC-12", "FR-237-AC-16")]
     fn sources(&self, frame: &Frame) -> Check<Vec<Candidate>, R::Stop> {
         self.charge(1)?;
         let mut candidates = Vec::new();
@@ -899,6 +907,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(candidates)
     }
 
+    #[implements("FR-237-AC-12", "FR-237-AC-16")]
     fn commit_source(&self, frame: &mut Frame, chosen: Candidate) -> Check<(), R::Stop> {
         self.charge(1)?;
         frame.source = chosen.reached;
@@ -919,6 +928,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(())
     }
 
+    #[implements("FR-237-AC-12", "FR-237-AC-16")]
     fn emit(&self, target: &mut KeyOutput<'_>, value: &str) -> Check<(), R::Stop> {
         match target {
             KeyOutput::Text(text) => self.text(text, value),
@@ -951,6 +961,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         }
     }
 
+    #[implements("FR-237-AC-12", "FR-237-AC-16")]
     fn source_key(&self, frame: &Frame, text: &mut KeyOutput<'_>) -> Check<(), R::Stop> {
         self.charge(1)?;
         if frame.discrete_key.get().is_none() {
@@ -1001,6 +1012,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(())
     }
 
+    #[implements("FR-237-AC-16")]
     fn release_key<'f>(&self, frame: &'f Frame, index: usize) -> Check<&'f str, R::Stop> {
         self.charge(1)?;
         let cache = frame
@@ -1017,6 +1029,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))
     }
 
+    #[implements("FR-237-AC-16")]
     fn number(&self, target: &mut String, value: impl TryInto<u64>) -> Check<(), R::Stop> {
         let value = value
             .try_into()
@@ -1024,10 +1037,12 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         self.text(target, &self.shown(Diagnostic::Count(&value))?)
     }
 
+    #[implements("FR-237-AC-16")]
     fn key_number(&self, target: &mut KeyOutput<'_>, value: u64) -> Check<(), R::Stop> {
         self.emit(target, &self.shown(Diagnostic::Count(&value))?)
     }
 
+    #[implements("FR-237-AC-12", "FR-237-AC-16")]
     fn post_key(&self, frame: &Frame, text: &mut KeyOutput<'_>) -> Check<(), R::Stop> {
         self.source_key(frame, text)?;
         self.emit(text, "|")?;
@@ -1103,6 +1118,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(())
     }
 
+    #[implements("FR-237-AC-10", "FR-237-AC-16")]
     fn loop_key(&self, frame: &Frame) -> Check<String, R::Stop> {
         let mut output = KeyOutput::Text(String::new());
         self.source_key(frame, &mut output)?;
@@ -1189,6 +1205,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(text)
     }
 
+    #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
     fn run(&self, trace: &Sequence<'_>, keys: &[&StateKey]) -> Check<(), R::Stop> {
         self.charge(1)?;
         let synthetic = matches!(

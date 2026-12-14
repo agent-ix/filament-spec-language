@@ -1937,6 +1937,7 @@ pub struct FiniteReplayDetail {
 
 impl ItemDetail {
     #[implements("FR-621-AC-37", "FR-531-AC-30")]
+    #[implements("FR-237-AC-16")]
     fn of(record: &mut AnalyzeRecord) -> Self {
         let model = record.model_check.as_deref();
         let protocol = record.protocol_check.as_deref();
@@ -2812,6 +2813,7 @@ impl AnalyzeOutcome {
     /// [`OutcomeItemError`] for a `refuted` record without its counterexample
     /// or whose counterexample has no wire spelling.
     #[implements("FR-621-AC-42")]
+    #[implements("FR-237-AC-16")]
     pub fn document(&mut self) -> Result<OutcomeDocument, OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
         let conformance = std::mem::take(&mut self.protocol_conformance);
@@ -2893,6 +2895,7 @@ pub fn analyze_document_routed(
 }
 
 #[implements("FR-621-AC-42")]
+#[implements("FR-237-AC-16")]
 fn analyze_document_routed_with_conformance<'a>(
     records: &mut [TerminalRecord],
     counterexamples: &[ItemCounterexample],
@@ -2977,6 +2980,7 @@ fn stage_rank(stage: OutcomeStage) -> u8 {
 /// FR-621 "Last stage": the stage that settled `record`, negotiated by
 /// `route` (none when it settled before negotiation); the document takes the
 /// greatest of `S4` and its items'.
+#[implements("FR-237-AC-16", "FR-621-AC-11")]
 fn item_stage(
     record: &TerminalRecord,
     counterexamples: &[ItemCounterexample],

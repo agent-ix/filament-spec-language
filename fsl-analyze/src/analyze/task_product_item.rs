@@ -699,6 +699,7 @@ const BROKEN: filament_semantic_value::catalog::CatalogCode =
 const DEFAULT_MAX_WORK: u64 = 100_000;
 
 /// The denial's native payload moves to the held item; it is never replayed.
+#[implements("FR-237-AC-16")]
 fn readmission_result<T>(
     result: Result<Option<T>, Refusal>,
 ) -> Result<(Option<T>, Option<Box<filament_exact::Incomplete>>), Refusal> {

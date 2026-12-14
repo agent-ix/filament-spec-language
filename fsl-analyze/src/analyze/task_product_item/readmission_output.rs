@@ -4,6 +4,7 @@
 use filament_exact::{Incomplete, IntegerDecimalBudget, Reservation, ReservationDenied};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_replay::{CauseCodecError, OutcomeDiagnostic, OutcomeItemError};
+use ix_trace_rs::implements;
 
 struct DecimalAdmission<'a> {
     owner: &'a mut OutputAdmission,
@@ -11,6 +12,7 @@ struct DecimalAdmission<'a> {
 }
 
 impl Reservation for DecimalAdmission<'_> {
+    #[implements("FR-237-AC-16")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.owner
             .admit_output_materialization(bytes)
@@ -22,6 +24,7 @@ impl Reservation for DecimalAdmission<'_> {
 }
 
 impl IntegerDecimalBudget for DecimalAdmission<'_> {
+    #[implements("FR-237-AC-16")]
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         self.owner.admit_work(units).map_err(|error| {
             self.denied = Some(error);
@@ -30,6 +33,7 @@ impl IntegerDecimalBudget for DecimalAdmission<'_> {
     }
 }
 
+#[implements("FR-237-AC-16")]
 pub(in super::super) fn readmission_diagnostic(
     stop: &Incomplete,
     owner: &mut OutputAdmission,

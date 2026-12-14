@@ -150,6 +150,7 @@ impl Scope<'_, '_> {
         })
     }
 
+    #[implements("FR-237-AC-16")]
     fn admit_delay(&self, value: &Rational) -> Result<(), TaskReplayResourceRefusal> {
         for part in [value.numerator(), value.denominator()] {
             self.work(1)?;
