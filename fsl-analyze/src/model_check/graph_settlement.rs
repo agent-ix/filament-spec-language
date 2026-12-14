@@ -2,6 +2,7 @@
 //! Analyzer-owned graph settlement orchestration.
 use super::{ModelCheckRefusal, StateGraphRun};
 use filament_exact::Cancel;
+use ix_trace_rs::implements;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{StateGraphInstanceOutcome, StateGraphRecord};
@@ -72,6 +73,7 @@ pub struct GraphRunSettlementRequest<'a, 's, 'p> {
     clippy::result_large_err,
     reason = "retain the original native instance on refusal"
 )]
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn settle_state_graph_run(
     mut run: StateGraphRun,
     request: GraphRunSettlementRequest<'_, '_, '_>,

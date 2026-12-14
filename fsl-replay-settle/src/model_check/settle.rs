@@ -144,6 +144,7 @@ pub use fsl_replay_certificate_check::model_check::replay::global_conformance::G
 ///
 /// # Errors
 /// Returns original native checker refusals and request-owner denials.
+#[implements("FR-1051-AC-42", "FR-1051-AC-43", "FR-896-AC-13", "FR-896-AC-14", "FR-896-AC-15")]
 pub fn settle_global_conformance(
     mut outcome: ModelCheckOutcome<ProtocolTransition>,
     request: &GlobalConformanceRequest<'_, '_>,

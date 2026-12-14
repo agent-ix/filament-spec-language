@@ -42,6 +42,7 @@ pub enum GlobalConformanceScan {
 }
 
 impl GlobalConformanceRequest<'_, '_> {
+    #[implements("FR-1051-AC-43")]
     fn bind(&self) -> Result<(), ReplayRefusal> {
         poll_cancel(self.cancel)?;
         let node = match self.subject.model.package {
@@ -106,6 +107,7 @@ impl GlobalConformanceRequest<'_, '_> {
 ///
 /// # Errors
 /// Refuses an unresolved checked protocol rather than certifying it.
+#[implements("FR-1051-AC-43")]
 pub fn global_conformance_has_unchecked_premises(
     request: &GlobalConformanceRequest<'_, '_>,
 ) -> Result<bool, ReplayRefusal> {
@@ -119,6 +121,7 @@ pub fn global_conformance_has_unchecked_premises(
 ///
 /// # Errors
 /// Preserves the original native admission, expansion and keying refusal.
+#[implements("FR-1051-AC-43", "FR-896-AC-13", "FR-896-AC-14")]
 pub fn check_global_conformance_pending(
     request: &GlobalConformanceRequest<'_, '_>,
     owner: &mut OutputAdmission,
@@ -199,6 +202,7 @@ struct Reached<S> {
     parent: Option<(usize, ModelStep<ProtocolTransition>)>,
 }
 
+#[implements("FR-1051-AC-43", "FR-896-AC-13", "FR-896-AC-14")]
 fn scan<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     request: &GlobalConformanceRequest<'_, '_>,
@@ -336,6 +340,7 @@ fn reserve<T>(values: &mut Vec<T>, owner: &mut OutputAdmission) -> Result<(), Re
 ///
 /// # Errors
 /// Preserves the original native admission, step, state-key and resource refusal.
+#[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 pub fn replay_global_conformance(
     request: &GlobalConformanceRequest<'_, '_>,
     payload: &TemporalCounterexample<ProtocolTransition>,

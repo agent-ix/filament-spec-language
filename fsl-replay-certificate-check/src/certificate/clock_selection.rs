@@ -2,6 +2,7 @@
 //! Item-scoped clock binding, independent of package emission acquisition.
 
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
+use ix_trace_rs::implements;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::TemporalClockSelection;
 use fsl_package_read::analysis_view::AnalysisView;
@@ -43,6 +44,7 @@ pub fn requires_checked_source_replay(subject: &CheckedSubject<'_>, claim: &Occu
 ///
 /// # Errors
 /// Preserves package clause reconstruction denials and refuses another reading.
+#[implements("FR-1051-AC-43")]
 pub fn validate_stutter_reading(
     subject: &CheckedSubject<'_>,
     item: CheckItem<'_>,
@@ -92,6 +94,7 @@ pub fn validate_stutter_reading(
 ///
 /// # Errors
 /// Preserves the graph's original emission refusal or unresolved declaration.
+#[implements("FR-1051-AC-43")]
 pub fn validate_retained_declaration(
     subject: &CheckedSubject<'_>,
     claim: &OccurrenceKey,
@@ -129,6 +132,7 @@ pub fn validate_retained_declaration(
 ///
 /// # Errors
 /// Preserves a required declaration's unresolved clock identity.
+#[implements("FR-1051-AC-43")]
 pub fn validate_settlement_clocks(
     subject: &CheckedSubject<'_>,
     item: CheckItem<'_>,
@@ -203,6 +207,7 @@ pub fn validate_settlement_clocks(
 }
 
 /// A package root is useful only with the same occurrence's admitted clock.
+#[implements("FR-1051-AC-43")]
 pub(crate) fn validate_package_clock(
     owner: &fsl_eval::simulation::model::PackageModelInput<'_>,
     clause: &CheckedTemporalClause,

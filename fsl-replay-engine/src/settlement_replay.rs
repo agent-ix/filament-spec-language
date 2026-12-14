@@ -2,6 +2,7 @@
 //! Replay transport data bound to a settlement's original checked selection.
 
 use filament_exact::Cancel;
+use ix_trace_rs::implements;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::OutputAdmission;
@@ -306,6 +307,7 @@ impl<'a> TraceReplayData<'a> {
     }
 
     /// Execute the selected model item's actual counterexample independently.
+    #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
     pub fn model(
         self,
         selected: &CertificateRequest<'_>,
@@ -339,6 +341,7 @@ impl<'a> TraceReplayData<'a> {
 
     /// Execute a zone witness under the same native item and timed reading
     /// used for the stored certificate check.
+    #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
     pub fn zone(
         self,
         selected: &fsl_replay_certificate_check::certificate::zone_certificate::ZoneCertificateRequest<'_>,
@@ -518,6 +521,7 @@ impl<'a> TraceReplayData<'a> {
 
     /// Re-execute protocol evidence against the same checked selection used
     /// by the proof check, with the original invocation cancellation handle.
+    #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
     pub fn protocol(
         self,
         selected: &ProtocolCertificateRequest<'_>,
@@ -702,6 +706,7 @@ impl<'a> TraceReplayData<'a> {
     }
 }
 
+#[implements("FR-1051-AC-43")]
 fn bind_item<P: FamilyPayload>(
     item: CheckItem<'_>,
     envelope: &WitnessEnvelope<P>,
@@ -726,6 +731,7 @@ fn bind_item<P: FamilyPayload>(
     Ok(())
 }
 
+#[implements("FR-1051-AC-43")]
 fn bind_kind(
     item: CheckItem<'_>,
     kind: &fsl_replay_base::model_check::counterexample::CounterexampleKind,
