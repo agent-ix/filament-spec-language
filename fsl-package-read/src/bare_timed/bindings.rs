@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Family bindings recovered from an invariant's exact admitted slot references.
+//! Family bindings recovered from exact admitted slot references.
 
 use super::*;
 use filament_checked::model::timed::{ClockElementBinding, ClockSlotRef};
@@ -8,8 +8,8 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 impl BarePackage<'_> {
-    #[implements("FR-940-AC-6", "FR-230-AC-56")]
-    pub(super) fn timed_invariant_binders(
+    #[implements("FR-940-AC-6", "FR-230-AC-56", "FR-230-AC-70")]
+    pub(super) fn timed_family_binders(
         &self,
         root: &TimedModelNodes,
         binders: &[CheckedNodeId],
@@ -89,7 +89,7 @@ impl BarePackage<'_> {
         Ok(bindings)
     }
 
-    #[implements("FR-940-AC-6", "FR-230-AC-56")]
+    #[implements("FR-940-AC-6", "FR-230-AC-56", "FR-230-AC-70")]
     pub(super) fn timed_bound_slots(
         &self,
         slots: &[CheckedNodeId],

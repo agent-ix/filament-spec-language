@@ -172,6 +172,7 @@ impl Lowering<'_> {
 
     /// Lower the terms of every guard, reset and time invariant of
     /// `input.model`, one guard for each guarded operation.
+    #[implements("FR-230-AC-70", "FR-940-AC-6")]
     pub(crate) fn timed_clauses(
         &mut self,
         input: &TimedClauseInput<'_>,
@@ -228,6 +229,9 @@ impl Lowering<'_> {
                 if covered && part.clocks().is_empty() {
                     continue;
                 }
+                let (part, part_facts, quantifier) = model
+                    .wire_guard_part(guard, part, part_facts)
+                    .ok_or_else(|| super::fault(location, KeyFault::UnkeyableRequirements))?;
                 // A part with no data predicate has no site of its own: its
                 // presences are located at the clause.
                 let site = match part.data() {
@@ -294,6 +298,7 @@ impl Lowering<'_> {
                 parts.push(PartNodes {
                     predicate,
                     binders,
+                    quantifier,
                     constraints,
                 });
             }
@@ -490,6 +495,7 @@ impl Lowering<'_> {
 
     /// The parts of two guards of one operation conjoined: each part of the
     /// first with each of the second, as one guard holding both.
+    #[implements("FR-230-AC-5", "FR-940-AC-6")]
     fn guard_product(
         &mut self,
         held: &[PartNodes],
@@ -499,6 +505,9 @@ impl Lowering<'_> {
         let mut product = Vec::with_capacity(held.len() * parts.len());
         for left in held {
             for right in parts {
+                if left.quantifier.is_some() || right.quantifier.is_some() {
+                    return Err(super::fault(location, KeyFault::UnkeyableRequirements));
+                }
                 let predicate = if self.is_truth(left.predicate.clone()) {
                     right.predicate.clone()
                 } else if self.is_truth(right.predicate.clone())
@@ -524,6 +533,7 @@ impl Lowering<'_> {
                 let part = PartNodes {
                     predicate,
                     binders,
+                    quantifier: None,
                     constraints,
                 };
                 if !product.contains(&part) {

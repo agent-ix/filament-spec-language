@@ -250,6 +250,28 @@ pub fn package_part(
     })
 }
 
+/// One atomic quantified family, retaining its original body and facts.
+#[implements("FR-230-AC-70", "FR-940-AC-6")]
+pub fn package_family_part(path: Vec<String>, each: bool, child: PartEntry) -> PartEntry {
+    PartEntry {
+        part: construct::checked_clock_guard_part(
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            false,
+            Vec::new(),
+            vec![construct::checked_clock_family(
+                path,
+                each,
+                vec![child.part],
+            )],
+        ),
+        facts: PartFacts::new(None, Vec::new(), vec![vec![child.facts]]),
+    }
+}
+
 /// One operation guard read from an admitted package; `None` for a guard
 /// with no part.
 #[implements("FR-940-AC-39")]

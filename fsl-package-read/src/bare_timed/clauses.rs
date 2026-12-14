@@ -257,7 +257,7 @@ impl TimedClauses<'_, '_> {
         Ok(data)
     }
 
-    #[implements("FR-940-AC-6", "FR-940-AC-39")]
+    #[implements("FR-940-AC-6", "FR-940-AC-39", "FR-230-AC-70")]
     pub(super) fn guards(&self) -> Result<Vec<GuardEntry>, BareTimedModelFailure> {
         let package = self.package;
         let root = self.root;
@@ -271,26 +271,56 @@ impl TimedClauses<'_, '_> {
                 self.operation(&guard.operation, Observation::Pre)?;
             let mut parts = Vec::with_capacity(guard.parts.len());
             for part in &guard.parts {
-                if !part.binders.is_empty() || part.quantifier.is_some() {
-                    return Err(bad());
-                }
-                let data = self.predicate(&part.predicate, &clause_node, &clause)?;
+                let bindings = match part.quantifier {
+                    None if part.binders.is_empty() => BTreeMap::new(),
+                    None => return Err(bad()),
+                    Some(_) => {
+                        if !package
+                            .timed_condition_is_true(&part.predicate)
+                            .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
+                        {
+                            return Err(bad());
+                        }
+                        let bindings =
+                            package.timed_family_binders(root, &part.binders, &part.constraints)?;
+                        if bindings.len() != 1 {
+                            return Err(bad());
+                        }
+                        bindings
+                    }
+                };
+                let data = if part.quantifier.is_some() {
+                    None
+                } else {
+                    Some(self.predicate(&part.predicate, &clause_node, &clause)?)
+                };
                 let clocks = part
                     .constraints
                     .iter()
-                    .map(|id| self.constraint(id, Some(&guard.operation), &BTreeMap::new()))
+                    .map(|id| self.constraint(id, Some(&guard.operation), &bindings))
                     .collect::<Result<Vec<_>, _>>()?;
-                let part = package_part(
-                    Some(data),
+                let child = package_part(
+                    data,
                     Vec::new(),
                     Vec::new(),
                     Vec::new(),
-                    Vec::new(),
+                    bindings.values().cloned().collect(),
                     false,
                     clocks,
                 )
                 .ok_or_else(bad)?;
-                parts.push(part);
+                let projected = match part.quantifier {
+                    None => child,
+                    Some(quantifier) => {
+                        let binding = bindings.values().next().ok_or_else(bad)?;
+                        fsl_semantics::source::package_family_part(
+                            binding.path().to_vec(),
+                            quantifier == crate::CheckedGuardQuantifier::Each,
+                            child,
+                        )
+                    }
+                };
+                parts.push(projected);
             }
             guards.push(
                 package_guard(
@@ -395,7 +425,7 @@ impl TimedClauses<'_, '_> {
         let mut invariants = Vec::new();
         for invariant in &root.invariants {
             let bindings =
-                package.timed_invariant_binders(root, &invariant.binders, &invariant.bounds)?;
+                package.timed_family_binders(root, &invariant.binders, &invariant.bounds)?;
             let context = invariant_context.clone();
             let data = package
                 .timed_self_predicate(&invariant.predicate, &context)

@@ -859,12 +859,13 @@ pub use temporal_clause::{
 pub(crate) use timed_model::guard_covered;
 pub use timed_model::{
     invariant_site, package_alternative, package_clock_element_binding, package_constraint,
-    package_guard, package_invariant, package_parameter_constraint, package_parameter_reset,
-    package_part, package_predicate, package_reset, package_resets, package_urgency_operation,
-    package_urgency_when, timed_by, written_of_pre_state, AlternativeEntry, ClockConstraintDraft,
-    ClockFieldDraft, ConstraintEntry, ConstraintNodes, ConstraintTargetNodes, GuardEntry,
-    GuardNodes, InvariantEntry, InvariantNodes, PartEntry, PartNodes, PredicateEntry, ResetEntry,
-    ResetNodes, ResetTargetNodes, ResetsEntry, TimedClauseNodes, TimedModelDraft, TimedSite,
+    package_family_part, package_guard, package_invariant, package_parameter_constraint,
+    package_parameter_reset, package_part, package_predicate, package_reset, package_resets,
+    package_urgency_operation, package_urgency_when, timed_by, written_of_pre_state,
+    AlternativeEntry, ClockConstraintDraft, ClockFieldDraft, ConstraintEntry, ConstraintNodes,
+    ConstraintTargetNodes, GuardEntry, GuardNodes, InvariantEntry, InvariantNodes, PartEntry,
+    PartNodes, PredicateEntry, ResetEntry, ResetNodes, ResetTargetNodes, ResetsEntry,
+    TimedClauseNodes, TimedModelDraft, TimedSite,
 };
 
 /// The signature and identity index of a checked package's functions, whose

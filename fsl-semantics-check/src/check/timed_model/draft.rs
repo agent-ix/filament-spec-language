@@ -583,12 +583,18 @@ impl TimedModelDraft {
     /// FR-322 "Clause nodes" and FR-322-AC-267): `None` when S4 writes every
     /// clock place, guard, reset, time invariant, `Clock` parameter and
     /// urgency of the model.
+    #[implements("FR-230-AC-70", "FR-940-AC-6")]
     pub fn unwritten(&self) -> Option<(TimedOmission, TimedSite)> {
         use TimedOmission::{Excluded, Unwritten};
         use UnwrittenTimedMember as Member;
         for (at, (guard, facts)) in self.guards.iter().zip(&self.facts.guards).enumerate() {
             for (index, (part, part_facts)) in guard.parts().iter().zip(&facts.parts).enumerate() {
-                if !part.elements().is_empty() || !part.families().is_empty() {
+                let Some((part, part_facts, quantifier)) =
+                    self.wire_guard_part(guard, part, part_facts)
+                else {
+                    return Some((Unwritten(Member::QuantifiedClause), facts.site.clone()));
+                };
+                if !part.elements().is_empty() {
                     return Some((Unwritten(Member::QuantifiedClause), facts.site.clone()));
                 }
                 if part.clocks().is_empty()
@@ -613,7 +619,9 @@ impl TimedModelDraft {
                         .iter()
                         .zip(&part_facts.clocks)
                         .find_map(|(constraint, site)| {
-                            unwritten_constraint(constraint)
+                            (quantifier.is_none())
+                                .then(|| unwritten_constraint(constraint))
+                                .flatten()
                                 .map(|member| (Unwritten(member), site.clone()))
                         })
                 {

@@ -84,6 +84,7 @@ use filament_checked::CheckedNode;
 
 mod collection_write;
 mod draft;
+mod guard_form;
 mod package;
 mod quantified;
 mod reading;
@@ -397,6 +398,8 @@ pub struct PartNodes {
     pub predicate: NodeKey,
     /// The typed slot parameters quantified by this part, in slot order.
     pub binders: Vec<NodeKey>,
+    /// The quantifier of an admitted atomic unbounded family.
+    pub quantifier: Option<fsl_forms::QuantifierKind>,
     /// The part's constraints, in source order.
     pub constraints: Vec<ConstraintNodes>,
 }
@@ -406,13 +409,18 @@ impl DebugWith for PartNodes {
         let Self {
             predicate,
             binders,
+            quantifier,
             constraints,
         } = self;
-        f.debug_struct("PartNodes")
+        let mut debug = f.debug_struct("PartNodes");
+        debug
             .field("predicate", &NodeKeyDebug(predicate, table))
             .field("binders", &NodeList(binders.iter(), table))
-            .field("constraints", &constraints)
-            .finish()
+            .field("constraints", &constraints);
+        if quantifier.is_some() {
+            debug.field("quantifier", quantifier);
+        }
+        debug.finish()
     }
 }
 

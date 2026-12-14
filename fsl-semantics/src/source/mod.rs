@@ -8,7 +8,7 @@ pub use fsl_semantics_check::source::{
     hyper_clause_metadata, hyper_universals, interval_key, invariant_bounds, is_step_for_step,
     model_time_binding, named_populations, node_predicates, operation_clause_origin,
     package_alternative, package_clause, package_clock_element_binding, package_constraint,
-    package_deadline, package_guard, package_hyper_clause, package_invariant,
+    package_deadline, package_family_part, package_guard, package_hyper_clause, package_invariant,
     package_model_time_clause, package_parameter_constraint, package_parameter_reset, package_part,
     package_predicate, package_probabilistic_model, package_probabilistic_operation,
     package_recording_terms, package_reset, package_resets, package_run_clause,
