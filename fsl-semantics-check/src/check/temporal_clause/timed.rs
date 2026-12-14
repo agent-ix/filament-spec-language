@@ -150,6 +150,7 @@ impl ModelTimeSource {
     /// whose state object is its model node. Two units may bind one alias to
     /// two packages (FR-480 "Selections and imports"), so the alias alone
     /// does not name the model.
+    #[implements("FR-230-AC-73")]
     pub(crate) fn times(&self, model: &AdmittedModel) -> bool {
         (model.alias() == Some(self.model.as_str()) || model.alias() == Some(""))
             && self.covers_clocks_of(model)
@@ -158,6 +159,7 @@ impl ModelTimeSource {
     /// Multiple aliases of one selected package share its clocks. Membership
     /// uses the authenticated object node, while `times` retains the alias
     /// written on the one timed root.
+    #[implements("FR-230-AC-73", "FR-230-AC-76")]
     pub(crate) fn covers_clocks_of(&self, model: &AdmittedModel) -> bool {
         model
             .object_type_model_node_keys()

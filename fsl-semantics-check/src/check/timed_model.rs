@@ -3825,6 +3825,7 @@ fn read_clause(
 }
 
 /// The type of `self` for ownership evidence, before requiring its population.
+#[implements("FR-230-AC-75", "FR-230-AC-76")]
 fn state_context(
     model: &AdmittedModel,
     inputs: &Inputs<'_>,
@@ -4491,6 +4492,7 @@ fn note_parameter_ranges(
 #[implements("FR-480-AC-22")]
 #[implements("FR-254-AC-19")]
 #[implements("FR-230-AC-61", "FR-230-AC-75")]
+#[implements("FR-230-AC-73")]
 fn prepare_models(
     inputs: &Inputs<'_>,
     state_clauses: &mut [StateClauseDeclaration],
