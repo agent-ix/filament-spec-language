@@ -3789,7 +3789,70 @@ impl<'ast> Visit<'ast> for MacroUseVisitor<'_, '_> {
     }
 }
 
+/// Gives the `.0` / `.field` shorthand of a thiserror format argument its
+/// `self` receiver, so the argument parses as an expression.
+fn thiserror_shorthand_receivers(tokens: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+    use proc_macro2::{Group, Ident, Spacing, Span, TokenTree};
+    let mut output = Vec::new();
+    let mut at_start = true;
+    let mut iterator = tokens.into_iter().peekable();
+    while let Some(token) = iterator.next() {
+        match &token {
+            TokenTree::Punct(punct)
+                if punct.as_char() == '.'
+                    && punct.spacing() == Spacing::Alone
+                    && at_start
+                    && matches!(
+                        iterator.peek(),
+                        Some(TokenTree::Ident(_) | TokenTree::Literal(_))
+                    ) =>
+            {
+                output.push(TokenTree::Ident(Ident::new("self", Span::call_site())));
+                output.push(token);
+                at_start = false;
+            }
+            TokenTree::Group(group) => {
+                let mut rewritten = Group::new(
+                    group.delimiter(),
+                    thiserror_shorthand_receivers(group.stream()),
+                );
+                rewritten.set_span(group.span());
+                output.push(TokenTree::Group(rewritten));
+                at_start = false;
+            }
+            TokenTree::Punct(punct) if punct.as_char() == ',' => {
+                output.push(token);
+                at_start = true;
+            }
+            _ => {
+                output.push(token);
+                at_start = false;
+            }
+        }
+    }
+    output.into_iter().collect()
+}
+
 impl<'ast> Visit<'ast> for UseVisitor<'_> {
+    #[implements("FR-060-AC-11")]
+    fn visit_attribute(&mut self, attribute: &'ast syn::Attribute) {
+        use syn::parse::Parser;
+        if attribute.path().is_ident("error") {
+            if let syn::Meta::List(list) = &attribute.meta {
+                let parser =
+                    syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+                if let Ok(arguments) =
+                    parser.parse2(thiserror_shorthand_receivers(list.tokens.clone()))
+                {
+                    for argument in &arguments {
+                        self.visit_expr(argument);
+                    }
+                }
+            }
+        }
+        syn::visit::visit_attribute(self, attribute);
+    }
+
     #[implements("FR-060-AC-11")]
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         use syn::parse::Parser;
@@ -5266,6 +5329,52 @@ mod tests {
                 scan.unused.contains_key(&key),
                 unused,
                 "receiver policy for {name}"
+            );
+        }
+    }
+
+    fn facade_module_fixture(consumer: &str) -> tempfile::TempDir {
+        let root = tempfile::tempdir().expect("fixture root");
+        let write = |relative: &str, contents: &str| {
+            let path = root.path().join(relative);
+            fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+            fs::write(path, contents).expect("fixture file");
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"inner\", \"facade\", \"consumer\"]\nresolver = \"2\"\n",
+        );
+        write("inner/Cargo.toml", "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+        write("inner/src/lib.rs", "pub mod words;\n");
+        write("inner/src/words.rs", "pub fn called() {}\npub fn in_error_attribute(_: u8) -> String { String::new() }\npub fn uncalled() {}\n");
+        write("facade/Cargo.toml", "[package]\nname = \"facade\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\ninner = { path = \"../inner\" }\n");
+        write("facade/src/lib.rs", "pub use inner::words;\n");
+        write("consumer/Cargo.toml", "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nfacade = { path = \"../facade\" }\ninner = { path = \"../inner\" }\n");
+        write("consumer/src/lib.rs", consumer);
+        root
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_facade_module_reexport_and_error_attribute_calls_use_the_provider() {
+        let root = facade_module_fixture(
+            "pub struct Failure(pub u8);\npub enum Refusal {\n#[error(\"refused: {}\", facade::words::in_error_attribute(.0))]\nBad(u8),\n#[error(\"also: {}\", inner::words::in_error_attribute(.0), )]\nWorse(u8),\n}\npub fn run() { facade::words::called(); }\n",
+        );
+        let scan = scan_public_surface(root.path()).expect("facade scan");
+        for (name, unused) in [
+            ("words::called", false),
+            ("words::in_error_attribute", false),
+            ("words::uncalled", true),
+        ] {
+            let key = ApiKey {
+                package: "inner".into(),
+                kind: "function".into(),
+                path: name.into(),
+            };
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "facade policy for {name}"
             );
         }
     }
