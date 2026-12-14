@@ -186,6 +186,146 @@ fn task_mismatch_text_uses_original_result_admission_before_allocation() {
 
 #[trace("FR-237-AC-16")]
 #[test]
+fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
+    let world = world(
+        &document(&[], &[("fire", &["phase"]), ("sleep", &["phase"])]),
+        "",
+        &format!(
+            "{DENSE}\
+             pre Ready using v on M::Call::fire {{ self.phase = 0 }}\n\
+             post Fired using v on M::Call::fire {{ self.phase = 1 }}\n\
+             pre Asleep using v on M::Call::sleep {{ self.phase = 1 }}\n\
+             post Slept using v on M::Call::sleep {{ self.phase = 1 }}\n\
+             taskset S {{ task a sporadic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
+             release S.a on M::Call::fire;\n\
+             schedulable SFp on S under fixed_priority;\n"
+        ),
+    );
+    let system = world.system();
+    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let initial = product.initial().unwrap().remove(0);
+    let activation = product
+        .source_steps(&initial)
+        .unwrap()
+        .into_iter()
+        .find(|step| !step.activations.is_empty())
+        .unwrap();
+    let sleep = product
+        .source_steps(&activation.state)
+        .unwrap()
+        .into_iter()
+        .find(|step| step.source.operation().contains("sleep"))
+        .unwrap();
+    let dispatch = product.scheduler_steps(&activation.state).remove(0);
+    assert_eq!(dispatch.identity.action, TaskTransitionAction::Dispatch);
+    let trace = TaskProductTrace {
+        initial_state: 0,
+        steps: vec![
+            TaskProductTraceStep {
+                delay: crate::zone_support::exact(0, 1),
+                transition: activation.transitions().remove(0),
+            },
+            TaskProductTraceStep {
+                delay: crate::zone_support::exact(0, 1),
+                transition: dispatch.transition(),
+            },
+        ],
+        lasso_entry: None,
+    };
+    let honest = finite_payload(&product, &trace);
+    let (subject, claim) = replay_inputs(&world);
+    let cancel = filament_exact::Cancel::new();
+    for source_mismatch in [true, false] {
+        let mut payload = honest.clone();
+        let (pointer, supplied, expected, omitted, charges) = if source_mismatch {
+            payload.prefix.truncate(1);
+            payload.prefix[0].transition = TaskProductTransition::Source(sleep.source.clone());
+            (
+                "/prefix/0/transition",
+                "transition",
+                "no enabled source transition",
+                10,
+                [10, 28, 11],
+            )
+        } else {
+            let TaskProductTransition::Task(identity) = &mut payload.prefix[1].transition else {
+                panic!("native scheduler action")
+            };
+            identity.action = TaskTransitionAction::Complete;
+            (
+                "/prefix/1/transition",
+                "Complete",
+                "no enabled step with this action",
+                32,
+                [8, 32, 11],
+            )
+        };
+        let invoke = |meter: &mut Meter| {
+            fsl_replay::replay_task_product_trace(
+                &subject,
+                &claim,
+                fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+                &payload,
+                &mut TaskReplayResources {
+                    accounting: meter,
+                    identity: system.identity_limits(),
+                    cancel: &cancel,
+                },
+            )
+        };
+        let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
+        meter.enable_charge_capture(65_536, 65_536);
+        let error =
+            invoke(&mut meter).expect_err("adequate original resources retain the mismatch");
+        assert!(
+            matches!(error, Refused::InvalidRuntimeInput { pointer: ref actual, supplied: ref actual_supplied, ref recomputed, .. }
+            if actual == pointer && actual_supplied == supplied && recomputed == expected),
+            "{error:?}"
+        );
+        let capture = meter
+            .take_charge_capture()
+            .unwrap()
+            .expect("the bounded native observer includes every charge on this short path");
+        let retained: Vec<_> = capture
+            .events()
+            .iter()
+            .filter(|event| !event.result_units.is_zero())
+            .collect();
+        let suffix = &retained[retained.len() - 3..];
+        assert_eq!(
+            charges,
+            [
+                supplied.len() as u64,
+                expected.len() as u64,
+                "/transition".len() as u64
+            ],
+            "the oracle counts every independently specified owned text byte"
+        );
+        for (event, bytes) in suffix.iter().zip(charges) {
+            assert_eq!(event.point, ChargePoint::GraphResultRetain);
+            assert_eq!(event.result_units, Integer::from(bytes));
+        }
+        let full_text_cost: u64 = charges.into_iter().sum();
+        let before_text = meter.consumed(LimitKind::ResultUnits) - full_text_cost;
+        let mut limits = world.request().limits.meter;
+        limits.result_units = before_text + full_text_cost - omitted;
+        let mut short = Meter::new(limits).with_cancel(cancel.clone());
+        let error = invoke(&mut short)
+            .expect_err("funding only the formerly charged bytes cannot publish the mismatch");
+        assert!(
+            matches!(error, Refused::Resources(TaskReplayResourceRefusal::Accounting(ref stop))
+            if stop.limit_kind == LimitKind::ResultUnits
+                && stop.limit == limits.result_units
+                && stop.charge_point == ChargePoint::GraphResultRetain
+                && stop.consumed == before_text + if source_mismatch { 38 } else { 8 }
+                && stop.next_charge == Integer::from(if source_mismatch { 11 } else { 32 })),
+            "{error:?}"
+        );
+    }
+}
+
+#[trace("FR-237-AC-16")]
+#[test]
 fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
     let world = world(
         &document(&[], &[("first", &["phase"]), ("second", &["phase"])]),

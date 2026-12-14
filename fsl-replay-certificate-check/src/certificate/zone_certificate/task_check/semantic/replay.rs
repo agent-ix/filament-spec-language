@@ -1370,7 +1370,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         return self.member(
                             Some(at),
                             "/transition",
-                            "transition".to_owned(),
+                            self.message(&["transition"])?,
                             self.message(&["no enabled source transition"])?,
                         );
                     }
@@ -1475,7 +1475,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             Some(at),
                             "/transition",
                             self.shown(Diagnostic::Action(&supplied.action))?,
-                            "no enabled step with this action".to_owned(),
+                            self.message(&["no enabled step with this action"])?,
                         );
                     }
                     let source = if selected.action == TaskTransitionAction::BudgetChange {
