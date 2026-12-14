@@ -162,10 +162,6 @@ fn run_document(
         }
     }
     let output = target_path(directory, &request, overrides)?;
-    let observer = match admitted_observer(&request, output.as_deref())? {
-        Ok(observer) => observer,
-        Err(refused) => return Ok(Some(*refused)),
-    };
     let package_program = body.get("package").map(source_package).transpose()?;
     if let Some(program) = package_program {
         let package_request_bytes =
@@ -181,6 +177,12 @@ fn run_document(
                 cause: "wrong-value-kind",
                 reason: "the package selection is not an object".to_owned(),
             });
+        };
+        // FR-1015: the observer is admitted once the request is, and before
+        // the package is read, mapped or metered.
+        let observer = match admitted_observer(&request, output.as_deref())? {
+            Ok(observer) => observer,
+            Err(refused) => return Ok(Some(*refused)),
         };
         let admitted = super::package_run::admit(
             directory,
@@ -246,6 +248,11 @@ fn run_document(
     let compile: wire::CompileRequest = super::request(&compile).map_err(|cause| {
         super::request_shape::export_reader_refusal(ExportSelection::Ordinary, cause)
     })?;
+    admit_compile(&compile)?;
+    let observer = match admitted_observer(&request, output.as_deref())? {
+        Ok(observer) => observer,
+        Err(refused) => return Ok(Some(*refused)),
+    };
     let mapped = compile_and_map(directory, &compile, &request, limits, overrides)?;
     finish(
         &request,
@@ -450,15 +457,10 @@ fn target_path(
     Ok(path)
 }
 
-#[implements("FR-255-AC-51")]
-#[implements("FR-660-AC-10")]
-fn compile_and_map(
-    directory: &Path,
-    compile: &wire::CompileRequest,
-    request: &Request,
-    limits: RunLimits,
-    overrides: &RequestOverrides<'_>,
-) -> Result<(Mapped, Program, ReplayDerivation)> {
+/// The request-level checks of an export's compile request: one program
+/// source and no extraction. They precede the observer's admission
+/// (FR-1015) and every file read.
+fn admit_compile(compile: &wire::CompileRequest) -> Result<()> {
     if compile.program.extraction {
         return Err(RunCause::ExtractionRequiresRun);
     }
@@ -468,6 +470,20 @@ fn compile_and_map(
             reason: "an export names one program source".to_owned(),
         });
     }
+    Ok(())
+}
+
+#[implements("FR-255-AC-51")]
+#[implements("FR-660-AC-10")]
+/// Compile the export's program and map it; the caller has run
+/// [`admit_compile`].
+fn compile_and_map(
+    directory: &Path,
+    compile: &wire::CompileRequest,
+    request: &Request,
+    limits: RunLimits,
+    overrides: &RequestOverrides<'_>,
+) -> Result<(Mapped, Program, ReplayDerivation)> {
     let counts = FileCounts {
         programs: compile
             .libraries
@@ -630,11 +646,12 @@ fn assemble_for_evidence(
         bytes,
         fsl_foundation::wire_format::WireFormat::CompileRequest,
     )?;
+    let compile: wire::CompileRequest = super::request(&compile)?;
+    admit_compile(&compile)?;
     let observer = match admitted_observer(request, None)? {
         Ok(observer) => observer,
         Err(refused) => return Ok(Rederived::Outcome(refused)),
     };
-    let compile: wire::CompileRequest = super::request(&compile)?;
     let (mapped, program, replay) =
         compile_and_map(directory, &compile, request, limits, overrides)?;
     let Some(result) = finish(request, &mapped, &program, observer.as_ref(), None)? else {

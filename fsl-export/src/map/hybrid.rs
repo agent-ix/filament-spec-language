@@ -60,8 +60,10 @@ impl Body {
     /// the target can state, before its footer. A TLA+ module gains the
     /// `Reals` module; `shift` returns how far every byte after its header
     /// moved, for the caller's output regions. A Lean skeleton keeps its
-    /// own namespace, and each name it defines is mapped by its name in
-    /// the enclosing module, `<scope>.<name>`.
+    /// own namespace, and each global name it defines is mapped by its name
+    /// in the enclosing module, `<scope>.<name>`. A bound name (an entry
+    /// with `binding`, such as a claim's behaviour parameter) is local to
+    /// its definition and keeps the spelling the text gives it.
     #[implements("FSpec-FR-811-AC-7")]
     #[ix_trace_rs::string_edge]
     pub(super) fn join(self, lowered: Module, shift: &mut usize) -> Result<Module> {
@@ -105,7 +107,8 @@ impl Body {
                         .get("name")
                         .and_then(Value::as_str)
                         .ok_or_else(|| internal("a hybrid name entry has no name"))?;
-                    if !self.builtins.contains(name) {
+                    let bound = entry.get("binding").is_some();
+                    if !bound && !self.builtins.contains(name) {
                         let scoped = json!(format!("{scope}.{name}"));
                         if let Some(object) = entry.as_object_mut() {
                             object.insert("name".to_owned(), scoped);

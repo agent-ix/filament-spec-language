@@ -721,6 +721,59 @@ fn mixed_obligations(target: Target) {
             "{name}: {value}"
         );
     }
+    if let Target::Lean = target {
+        // A bound name is local to its definition: inside `namespace
+        // H_Braking` the claim's behaviour parameter is spelled `o_h`, and
+        // the joined map keys it by that name and the clause's binding,
+        // exactly as the standalone skeleton does (FSpec FR-817-AC-19).
+        let bound = |names: &[Value]| -> Vec<Value> {
+            names
+                .iter()
+                .filter(|entry| entry.get("binding").is_some())
+                .cloned()
+                .collect()
+        };
+        let joined = bound(names);
+        let o_h = joined
+            .iter()
+            .find(|entry| entry["name"] == "o_h")
+            .unwrap_or_else(|| panic!("o_h keeps its spelling: {value}"));
+        let claim = names
+            .iter()
+            .find(|entry| entry["name"] == "H_Braking.c_SlowEnough")
+            .expect("the claim is named in its scope");
+        assert_eq!(
+            o_h["binding"], claim["node"],
+            "o_h is bound by SlowEnough: {value}"
+        );
+        assert!(
+            names
+                .iter()
+                .all(|entry| !entry["name"].as_str().unwrap().contains(".o_")),
+            "no bound name is scoped: {value}"
+        );
+        let mut alone = export_member(target, &["SlowEnough"]);
+        alone["minimum_fidelity"] = json!("any");
+        let separate = tempfile::tempdir().unwrap();
+        let path = counter_case(separate.path(), Some(&unit), alone, true);
+        let (exit, standalone) = run(&path);
+        assert_eq!(exit, 0, "{standalone}");
+        let standalone = bound(standalone["export"]["name_map"].as_array().unwrap());
+        assert!(!standalone.is_empty(), "{value}");
+        for entry in &standalone {
+            let scoped = format!("H_Braking.{}", entry["name"].as_str().unwrap());
+            assert!(
+                joined.iter().any(|joined| joined["name"] == entry["name"]
+                    && joined["binding"] == entry["binding"]
+                    && joined["node"] == entry["node"]),
+                "the joined map resolves {entry} as the standalone one does: {value}"
+            );
+            assert!(
+                names.iter().all(|joined| joined["name"] != scoped.as_str()),
+                "{scoped}: {value}"
+            );
+        }
+    }
     assert!(text.contains("\"Moving\""), "{text}");
     assert_names_unique(export);
     if let Target::Lean = target {
@@ -938,6 +991,79 @@ fn lean_observer_with_no_backend_refuses_before_the_export_is_metered() {
             )
         },
     );
+}
+
+/// FR-1015 admits the request before its observer: on the source route a
+/// request-level refusal (an export that asks for extraction) is the same
+/// with an observer with no backend (`apalache`) or one whose tool may be
+/// absent (`tlc`) as without one, never `unsupported_projection`.
+#[test]
+#[trace("TC-3020", "FR-1015-AC-10")]
+fn source_request_refusals_precede_the_observer() {
+    let refusal = |observer: Option<&str>| {
+        let directory = tempfile::tempdir().unwrap();
+        let mut member = export_member(Target::Tla, &["Bounded"]);
+        if let Some(observer) = observer {
+            member["observer"] = json!(observer);
+        }
+        let path = counter_case(directory.path(), None, member, true);
+        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        request["request"]["program"]["extraction"] = json!({"body": {"authority": "agent-ix",
+            "identity": "original:body", "document": "Counter"}});
+        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+        run(&path)
+    };
+    let (exit, plain) = refusal(None);
+    assert_eq!(exit, 20, "{plain}");
+    for observer in ["apalache", "tlc"] {
+        let (observed_exit, observed) = refusal(Some(observer));
+        assert_eq!(observed_exit, exit, "{observer}: {observed}");
+        assert_eq!(observed, plain, "{observer}");
+    }
+}
+
+/// FR-1022-AC-5: an evidence request's nested `export` that names an
+/// observer refuses `invalid-value` at `/export_evidence/export/observer`,
+/// exit 20, before any observer is admitted or any tool probed.
+#[test]
+#[trace("TC-2872", "FR-1022-AC-5")]
+fn evidence_request_refuses_an_observer_before_admitting_it() {
+    for observer in ["apalache", "tlc"] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = counter_case(
+            directory.path(),
+            None,
+            export_member(Target::Tla, &["Bounded"]),
+            true,
+        );
+        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut nested = request["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("export")
+            .unwrap();
+        nested["observer"] = json!(observer);
+        request["request"]["export_evidence"] = json!({
+            "package": {"identity": "test:w21:unit.native", "version": "1"},
+            "obligation": "Bounded", "tool": "tlc", "export": nested,
+            "artifact": "absent-artifact"
+        });
+        let evidence = directory.path().join("evidence.json");
+        std::fs::write(&evidence, serde_json::to_vec(&request).unwrap()).unwrap();
+        let (exit, value) = run_evidence(&evidence);
+        assert_eq!(exit, 20, "{observer}: {value}");
+        assert!(
+            value
+                .to_string()
+                .contains("/export_evidence/export/observer"),
+            "{value}"
+        );
+        assert!(value.to_string().contains("invalid-value"), "{value}");
+        assert!(
+            !value.to_string().contains("unsupported_projection"),
+            "{value}"
+        );
+    }
 }
 
 // ---- source-map identity ----------------------------------------------------
