@@ -187,11 +187,12 @@ impl TaskSetsDraft {
     }
 }
 
-/// What the stage found: the refusals it reports, and the checked model when
+/// What the stage found: the refusals it reports, each with the index of the
+/// declaration it concerns among those checked, and the checked model when
 /// there are none.
 pub(super) struct Checked {
     pub(super) model: TaskSetsDraft,
-    pub(super) findings: Vec<Finding>,
+    pub(super) findings: Vec<(usize, Finding)>,
 }
 
 /// One refusal of the stage.
@@ -801,7 +802,7 @@ pub(super) fn check(
     let mut findings = Vec::new();
     let mut first_of: BTreeMap<&str, Span> = BTreeMap::new();
     let mut claim_ordinals: BTreeMap<NodeKey, u64> = BTreeMap::new();
-    for declaration in declarations {
+    for (index, declaration) in declarations.iter().enumerate() {
         let TaskSetDeclaration::Taskset(form) = declaration else {
             continue;
         };
@@ -820,7 +821,7 @@ pub(super) fn check(
         } else {
             first_of.insert(form.name.name.as_str(), form.name.span);
         }
-        findings.append(&mut own);
+        findings.extend(own.into_iter().map(|finding| (index, finding)));
         let checked_set = built(&info);
         if let Some(checked_set) = &checked_set {
             model
@@ -831,7 +832,7 @@ pub(super) fn check(
             // Its claims resolve to the first task set of the name.
             continue;
         }
-        for declaration in declarations {
+        for (claim_index, declaration) in declarations.iter().enumerate() {
             let claim = match declaration {
                 TaskSetDeclaration::Schedulable(claim) if claim.task_set.name == form.name.name => {
                     ClaimRef::Schedulable(claim)
@@ -845,8 +846,8 @@ pub(super) fn check(
                 | TaskSetDeclaration::Release(_)
                 | TaskSetDeclaration::ModeSwitch(_) => continue,
             };
-            let (checked, mut defects) = check_claim(claim, &info, units, rational_bits);
-            findings.append(&mut defects);
+            let (checked, defects) = check_claim(claim, &info, units, rational_bits);
+            findings.extend(defects.into_iter().map(|finding| (claim_index, finding)));
             if let Some(pending) = checked {
                 let mut node_id = None;
                 let mut occurrence = 0;
@@ -872,7 +873,7 @@ pub(super) fn check(
         }
     }
     // A claim over a task set the unit does not declare.
-    for declaration in declarations {
+    for (index, declaration) in declarations.iter().enumerate() {
         let (claim, set) = match declaration {
             TaskSetDeclaration::Schedulable(claim) => (&claim.name.name, &claim.task_set),
             TaskSetDeclaration::Response(claim) => (&claim.name.name, &claim.task_set),
@@ -881,11 +882,14 @@ pub(super) fn check(
             | TaskSetDeclaration::ModeSwitch(_) => continue,
         };
         if !first_of.contains_key(set.name.as_str()) {
-            findings.push(Finding::Cause(TemporalCause::MissingTaskSet {
-                claim: claim.clone(),
-                name: set.name.clone(),
-                span: set.span,
-            }));
+            findings.push((
+                index,
+                Finding::Cause(TemporalCause::MissingTaskSet {
+                    claim: claim.clone(),
+                    name: set.name.clone(),
+                    span: set.span,
+                }),
+            ));
         }
     }
     model.claims.sort_by_key(|(_, span)| span.start);

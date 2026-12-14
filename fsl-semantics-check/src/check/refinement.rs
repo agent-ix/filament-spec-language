@@ -1492,9 +1492,13 @@ struct Findings {
 }
 
 impl Findings {
+    /// A refusal at `span`, located under the refinement's own site so the
+    /// span resolves in the unit that declares it (QSL-4663).
     fn refuse(&mut self, span: Span, cause: RefinementCause) {
         self.refusals.push(SemanticCheckRefusal {
-            location: Location::root(Origin::Expression),
+            location: Location::root(Origin::TypeDeclaration {
+                name: super::refinement_origin(&self.refinement),
+            }),
             cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                 refinement: self.refinement.clone(),
                 span,
@@ -4241,10 +4245,14 @@ fn relaxed_conforms(types: &TypeEnvironment, actual: &ValueType, required: &Valu
 
 /// The refusal for a `refinement` declaration that checks but that no S4
 /// emission writes yet (FR-135): refused rather than compiled with an
-/// identity equal to the same package without it.
+/// identity equal to the same package without it. Located under the
+/// refinement's own site, so its span resolves in the unit that declares it
+/// (QSL-4663).
 pub(crate) fn not_emitted(name: String, span: Span) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
-        location: Location::root(Origin::Expression),
+        location: Location::root(Origin::TypeDeclaration {
+            name: super::refinement_origin(&name),
+        }),
         cause: Box::new(CheckCause::RefinementNotEmitted { name, span }),
     }
 }

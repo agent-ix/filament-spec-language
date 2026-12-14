@@ -21,11 +21,12 @@ use filament_checked::model::task::ProbabilisticOperation;
 
 /// Check the unit's `release` declarations against its task sets and the
 /// operations `input` resolves, recording each valid one in `model`.
+/// Each refusal comes with the index of its declaration among `declarations`.
 pub(in crate::check) fn check_releases(
     declarations: &[TaskSetDeclaration],
     input: &ProbabilisticInput<'_>,
     model: &mut TaskSetsDraft,
-) -> Vec<TemporalCause> {
+) -> Vec<(usize, TemporalCause)> {
     let mut causes = Vec::new();
     for (position, declaration) in declarations.iter().enumerate() {
         let TaskSetDeclaration::Release(form) = declaration else {
@@ -41,11 +42,14 @@ pub(in crate::check) fn check_releases(
         match set {
             None => {
                 resolved = false;
-                causes.push(TemporalCause::UnknownReleaseTaskSet {
-                    name: form.task_set.name.clone(),
-                    operation: form.operation.name.clone(),
-                    span: form.task_set.span,
-                });
+                causes.push((
+                    position,
+                    TemporalCause::UnknownReleaseTaskSet {
+                        name: form.task_set.name.clone(),
+                        operation: form.operation.name.clone(),
+                        span: form.task_set.span,
+                    },
+                ));
             }
             Some(set) => {
                 if !set
@@ -54,11 +58,14 @@ pub(in crate::check) fn check_releases(
                     .any(|task| task.name.name == form.task.name)
                 {
                     resolved = false;
-                    causes.push(TemporalCause::UnknownReleaseTask {
-                        task_set: form.task_set.name.clone(),
-                        task: form.task.name.clone(),
-                        span: form.task.span,
-                    });
+                    causes.push((
+                        position,
+                        TemporalCause::UnknownReleaseTask {
+                            task_set: form.task_set.name.clone(),
+                            task: form.task.name.clone(),
+                            span: form.task.span,
+                        },
+                    ));
                 }
             }
         }
@@ -66,16 +73,19 @@ pub(in crate::check) fn check_releases(
             match input.operation(&form.operation, None, input.seen_by_task_set(position)) {
                 Ok((operation, _)) => operation,
                 Err(fault) => {
-                    causes.push(match fault {
-                        Unresolved::Missing => TemporalCause::UnresolvedReleaseOperation {
-                            name: form.operation.name.clone(),
-                            span: form.operation.span,
+                    causes.push((
+                        position,
+                        match fault {
+                            Unresolved::Missing => TemporalCause::UnresolvedReleaseOperation {
+                                name: form.operation.name.clone(),
+                                span: form.operation.span,
+                            },
+                            Unresolved::Ambiguous => TemporalCause::AmbiguousReleaseOperation {
+                                name: form.operation.name.clone(),
+                                span: form.operation.span,
+                            },
                         },
-                        Unresolved::Ambiguous => TemporalCause::AmbiguousReleaseOperation {
-                            name: form.operation.name.clone(),
-                            span: form.operation.span,
-                        },
-                    });
+                    ));
                     continue;
                 }
             };
@@ -88,13 +98,16 @@ pub(in crate::check) fn check_releases(
                 && earlier.task() == form.task.name
         });
         if let Some((_, first)) = first {
-            causes.push(TemporalCause::DuplicateRelease {
-                task_set: form.task_set.name.clone(),
-                task: form.task.name.clone(),
-                operation: form.operation.name.clone(),
-                first: *first,
-                span: form.span,
-            });
+            causes.push((
+                position,
+                TemporalCause::DuplicateRelease {
+                    task_set: form.task_set.name.clone(),
+                    task: form.task.name.clone(),
+                    operation: form.operation.name.clone(),
+                    first: *first,
+                    span: form.span,
+                },
+            ));
             continue;
         }
         model.releases.push((
