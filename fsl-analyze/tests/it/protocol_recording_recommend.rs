@@ -340,7 +340,7 @@ fn raw_rows(
 }
 
 #[test]
-#[trace("FSpec-FR-737-AC-15", "FR-895-AC-64")]
+#[trace("FSpec-FR-737-AC-15", "FR-895-AC-70")]
 fn review_recording_with_advise_before_apply_settles_like_the_same_recording_without_the_step() {
     let without = std::cell::RefCell::new(None);
     with_review(&without_advice(), |route, system, budget, cancel| {
@@ -399,7 +399,7 @@ fn review_recording_with_advise_before_apply_settles_like_the_same_recording_wit
 }
 
 #[test]
-#[trace("FR-895-AC-64")]
+#[trace("FR-895-AC-70")]
 fn recommend_step_of_the_same_role_stays_an_enabledness_predecessor() {
     let source = REVIEW.replace("recommend Advise by Buyer", "recommend Advise by Seller");
     with_review(&source, |route, system, budget, cancel| {
@@ -458,7 +458,7 @@ fn recommend_step_of_the_same_role_stays_an_enabledness_predecessor() {
 }
 
 #[test]
-#[trace("FR-895-AC-64")]
+#[trace("FR-895-AC-70")]
 fn cross_role_step_that_is_not_a_recommendation_stays_an_enabledness_predecessor() {
     let source = REVIEW.replace("observe role Buyer", "role Buyer").replace(
         "recommend Advise by Buyer on M::Cell::add contracts [Room] as (advice: Boolean) { true };",

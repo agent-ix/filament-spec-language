@@ -1191,7 +1191,7 @@ fn ordinary_failure(cause: &'static str, pointer: String, original: usize) -> Re
 /// step changes no state and sends no message (FSpec FR-822), so no recording
 /// can order it against the step; it is no enabledness predecessor. Lifecycle
 /// matching still requires its occurrence.
-#[implements("FR-895-AC-64")]
+#[implements("FR-895-AC-70")]
 pub(super) fn unordered_recommendation(
     protocol: &super::CheckedProtocol<'_>,
     document: &super::RecordingDocument<'_>,
