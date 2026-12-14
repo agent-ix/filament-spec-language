@@ -699,6 +699,7 @@ fn read_role(
             return Err(ProbabilityDocumentError::MissingMember("policy"));
         }
         components.push(LongRunProbabilityComponent {
+            zero_weight_bias: Vec::new(),
             value,
             gain,
             bias,
@@ -944,6 +945,7 @@ fn write_role(
         check_scalar(&component.value, limits)?;
         check_scalar(&component.gain, limits)?;
         components.push(long_run::Component {
+            zero_weight_bias: Vec::new(),
             value: wire_ratio(&component.value),
             gain: wire_ratio(&component.gain),
             bias: wire_values(&component.bias),

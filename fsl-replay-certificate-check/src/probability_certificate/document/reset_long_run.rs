@@ -397,6 +397,7 @@ pub fn write_reset_long_run_probability_certificate(
     for component in &certificate.components {
         cx.work(1)?;
         components.push(long_run::Component {
+            zero_weight_bias: Vec::new(),
             value: wire_ratio(&component.value),
             gain: wire_ratio(&component.gain),
             bias: wire_rows(&component.bias),
@@ -619,6 +620,7 @@ fn read_with_metadata(
             cx,
         )?;
         components.push(LongRunProbabilityComponent {
+            zero_weight_bias: Vec::new(),
             value,
             gain,
             bias,
