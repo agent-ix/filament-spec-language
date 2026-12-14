@@ -963,6 +963,16 @@ pub enum FiniteReplayReport<R> {
 
 /// Analyzer-owned document work injected at the finite-replay boundary.
 /// Requests and results contain only protocol/replay domain types.
+/// A native evaluator supplies no settlement operation or replay callback.
+///
+/// ```compile_fail,E0599
+/// use fsl_engine_protocol::protocol_analysis::finite_replay::FiniteReplayEvaluator;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42")]
+/// fn callback<E: FiniteReplayEvaluator>() {
+///     let _ = E::settle(todo!(), todo!(), todo!(), todo!(), todo!(), || unreachable!());
+/// }
+/// ```
 pub trait FiniteReplayEvaluator {
     /// The higher owner's unprojected native temporal evaluation.
     type Evaluation;
