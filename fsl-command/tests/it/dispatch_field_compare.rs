@@ -82,8 +82,10 @@ fn run(weight: &str, comparison: &str) -> (u8, Value) {
 
 /// `self.measure(0)` is declared `Integer` and `self.weight` is `Int[0, 9999]`:
 /// a call is no arithmetic operand, so the comparison is refused at compile
-/// time. With `weight: Integer` the same comparison is decided, and the
-/// arithmetic form `1 * self.weight` is typed `Int[0, 9999]` and decided.
+/// time, at the whole comparison. With `weight: Integer` both sides are
+/// `Integer` and the comparison is decided. In `1 * self.weight` integer
+/// multiply gives `Integer`, so there too both sides are `Integer` and the
+/// comparison is decided.
 #[test]
 #[trace("FR-104-AC-12")]
 fn dispatch_result_equal_to_bounded_field_is_ill_typed() {
@@ -98,6 +100,14 @@ fn dispatch_result_equal_to_bounded_field_is_ill_typed() {
         "{value}"
     );
     assert_eq!(value["disposition"]["stage"], "compile", "{value}");
+    // The refusal region is the whole comparison in the program source, not
+    // the call or the field alone.
+    let comparison = "self.measure(0) = self.weight";
+    let start = program(comparison).find(comparison).unwrap();
+    let locus = &value["disposition"]["refusal"]["locus"];
+    assert_eq!(locus["kind"], "region", "{value}");
+    assert_eq!(locus["start"], start, "{value}");
+    assert_eq!(locus["end"], start + comparison.len(), "{value}");
 
     for (weight, comparison) in [
         ("Integer", "self.measure(0) = self.weight"),
