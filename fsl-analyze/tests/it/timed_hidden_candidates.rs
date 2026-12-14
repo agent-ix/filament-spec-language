@@ -26,7 +26,7 @@ use crate::timed_refinement::{
 };
 use crate::timed_world::{document, refining, renamed_package, wire_field, Refining, DENSE};
 
-type Certificate = fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>;
+type Certificate = fsl_replay::StoredZoneCertificate<ItemObligation<serde_json::Value>>;
 
 /// The request limits every test here runs under: a few MiB of zones.
 const LIMITS: ZoneCheckLimits = ZoneCheckLimits {
@@ -76,7 +76,7 @@ fn world(abstract_guard: &str, invariant: &str, step: &str) -> Refining {
 /// The abstract time invariant that holds `y` at 0 while `h` is set.
 const TRAP: &str = "time invariant Trap when { self.h } { self.y <= 0 ms }";
 
-fn safety_with_limits(world: &Refining) -> TimedSafetyOutcome<&'static str> {
+fn safety_with_limits(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
     let mut request = safety_request(world);
     request.limits = LIMITS;
     check_timed_refinement(request, &Cancel::new())
@@ -553,7 +553,7 @@ fn timed_hidden_a_removed_death_edge_is_rejected() {
 }
 
 /// The refutation `AbstractTimeInvariant` of `outcome`.
-fn assert_time_invariant(outcome: TimedSafetyOutcome<&'static str>) -> TemporalCounterexample {
+fn assert_time_invariant(outcome: TimedSafetyOutcome<serde_json::Value>) -> TemporalCounterexample {
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the delay leaves the abstract invariant: {outcome:?}");
     };
@@ -1120,7 +1120,7 @@ fn polling(invariants: &str, ensures: &str) -> Refining {
 }
 
 /// Both halves of `world` under the tests' limits.
-fn both_halves(world: &Refining) -> fsl_analyze::zone_check::TimedRefinementOutcome<&'static str> {
+fn both_halves(world: &Refining) -> fsl_analyze::zone_check::TimedRefinementOutcome<serde_json::Value> {
     let mut request = safety_request(world);
     request.limits = LIMITS;
     check_timed_refinement(request, &Cancel::new()).expect("EN-6 takes the refinement")

@@ -73,7 +73,7 @@ fn steps(counterexample: &TemporalCounterexample) -> Vec<(String, Rational)> {
 }
 
 /// EN-6's safety half of `world`'s one refinement.
-pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<&'static str> {
+pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
     check_timed_refinement(safety_request(world), &Cancel::new())
         .expect("EN-6 takes the refinement")
         .safety
@@ -1036,7 +1036,7 @@ fn undo_world_with(retried: bool, invariant: bool, idle: bool) -> Refining {
 }
 
 /// The time-lock-freedom item of `world`'s concrete model.
-fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<&'static str> {
+fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
     let system = ModelSystem::new(world.concrete_request()).expect("the system admits");
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     check_timed_model(
@@ -1044,7 +1044,7 @@ fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<&'static str> {
             subject: &timed,
             item: ZoneCheckItem::TimeLockFreedom,
             obligation: ItemObligation {
-                subject: "timed-refinement",
+                subject: serde_json::Value::String("timed-refinement".to_owned()),
                 kind: ObligationKind::TimeLockFreedom,
                 reductions: ObligationReductions::default(),
             },

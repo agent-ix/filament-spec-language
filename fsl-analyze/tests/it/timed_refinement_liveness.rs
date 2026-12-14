@@ -58,7 +58,7 @@ fn polling(guarded: bool, invariant: bool) -> Refining {
 }
 
 /// Both halves of `world`'s one refinement.
-fn check(world: &Refining) -> TimedRefinementOutcome<&'static str> {
+fn check(world: &Refining) -> TimedRefinementOutcome<serde_json::Value> {
     check_timed_refinement(safety_request(world), &Cancel::new())
         .expect("EN-6 takes the refinement")
 }
@@ -323,7 +323,7 @@ fn hidden_timed_world_with(
 }
 
 /// The liveness half's violation of `outcome`, beside safety `Holds`.
-fn violation(outcome: TimedRefinementOutcome<&'static str>) -> TemporalCounterexample {
+fn violation(outcome: TimedRefinementOutcome<serde_json::Value>) -> TemporalCounterexample {
     assert!(
         matches!(outcome.safety, TimedSafetyOutcome::Holds { .. }),
         "{:?}",

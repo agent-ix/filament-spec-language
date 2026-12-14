@@ -29,7 +29,7 @@ pub(crate) fn the_refinement(world: &Refining) -> fsl_replay::SourceRefinement<'
 /// The obligation of `world`'s one refinement item (FR-144). A refinement
 /// with no record (one the v2 writer does not emit) names a fixed
 /// occurrence: only a proof's certificate reads it.
-pub(crate) fn obligation(world: &Refining) -> ItemObligation<&'static str> {
+pub(crate) fn obligation(world: &Refining) -> ItemObligation<serde_json::Value> {
     let unrecorded = || {
         filament_semantic_value::provenance::OccurrenceKey::new(
             crate::fixture_ids::node_key([0]),
@@ -37,7 +37,7 @@ pub(crate) fn obligation(world: &Refining) -> ItemObligation<&'static str> {
         )
     };
     ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::Refinement {
             occurrence: the_refinement(world)
                 .facts()
@@ -51,7 +51,7 @@ pub(crate) fn obligation(world: &Refining) -> ItemObligation<&'static str> {
 }
 
 /// EN-6's request for the safety half of `world`'s one refinement.
-pub(crate) fn safety_request(world: &Refining) -> TimedRefinementRequest<'_, &'static str> {
+pub(crate) fn safety_request(world: &Refining) -> TimedRefinementRequest<'_, serde_json::Value> {
     TimedRefinementRequest {
         obligation: obligation(world),
         refinement: the_refinement(world),
