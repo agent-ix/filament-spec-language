@@ -1835,3 +1835,151 @@ fn the_empty_engine_set_refuses_duplicate_provider_ids() {
     };
     assert_eq!(member, "providers");
 }
+
+/// FR-661-AC-8, FR-964-AC-3: an item whose (kind, mode) pair no consumer of
+/// the registry advertises settles `unsupported`, and the inventory over that
+/// registry lists no consumer advertising the pair; over the linked registry
+/// the item is proved and a listed consumer advertises the pair.
+#[test]
+#[trace("TC-1742", "FR-661-AC-8", "FR-964-AC-3")]
+fn the_inventory_lists_no_consumer_for_an_unsupported_pair() {
+    let advertising = |registry: &fsl_route::Registry| -> Vec<String> {
+        let inventory = fsl_replay::build_inventory(registry);
+        inventory
+            .consumers
+            .iter()
+            .filter(|consumer| {
+                consumer
+                    .capabilities
+                    .iter()
+                    .any(|pair| pair.kind == "temporal-satisfaction")
+            })
+            .map(|consumer| consumer.backend.clone())
+            .collect()
+    };
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let outcome = analyze_under(&path, RunLimits::default(), &empty_set(), &Cancel::new());
+    assert_eq!(results(&outcome.document), ["unsupported"]);
+    assert_eq!(
+        outcome.document["items"][0]["record"]["diagnostic"]["detail"]["kind"],
+        "temporal-satisfaction"
+    );
+    assert!(advertising(&fsl_route::Registry::new()).is_empty());
+
+    let linked = analyze(&path);
+    assert_eq!(results(&linked.document), ["proved"]);
+    let backend = linked.document["items"][0]["record"]["backend"]
+        .as_str()
+        .expect("a backend")
+        .to_owned();
+    let registry = fsl_command::linked_registry().expect("the linked registry builds");
+    assert!(advertising(&registry).contains(&backend), "{backend}");
+}
+
+/// FR-297-AC-1, FSpec FR-304-AC-2: the package view of a unit that selects a
+/// model and holds claim requirement records lists both, and the node view
+/// selected by a claim's `NodeKey` keeps its requirement record, each region
+/// key naming a node of the package.
+#[test]
+#[trace("TC-782", "FR-297-AC-1", "FSpec-FR-304-AC-2")]
+fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
+    use fsl_inspect::query::{query_view, QuerySubject, ViewQueryOptions};
+    use fsl_inspect::{InspectLimits, NodeSelector, RenderForm, RenderSources, View};
+    use fsl_replay::spine::{self, ParseRequest, SpineLimits};
+
+    let identity = fsl_foundation::SourceIdentity::new("contracts", "queue-workflow");
+    let limits = SpineLimits::default();
+    let cancel = Cancel::new();
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &identity,
+            path: "workflow.fsl",
+            bytes: SOURCE.as_bytes(),
+        },
+        limits.source,
+        &cancel,
+    )
+    .expect("the workflow parses")
+    .into_value();
+    let models = fsl_model_intake::package_input([MODEL]).expect("the counter model reads");
+    let admitted = spine::select(&parsed, &models, limits.model, &cancel)
+        .expect("the model selection admits")
+        .into_value();
+    let checked = spine::check(
+        &parsed,
+        spine::UnitCheckOptions::new(
+            "workflow".to_owned(),
+            &admitted,
+            &spine::DependencyInput::default(),
+            limits,
+            &cancel,
+        ),
+    )
+    .expect("the workflow checks")
+    .into_value();
+    let emitted = spine::package(&checked, limits.package, &cancel)
+        .expect("the package emits")
+        .into_value();
+    let sources = RenderSources::from_sources(emitted.sources().iter().cloned());
+    let options = ViewQueryOptions {
+        bound: std::num::NonZeroU64::new(1_000).unwrap(),
+        form: RenderForm::Json,
+    };
+    let query = |subject: QuerySubject<'_>| {
+        query_view(
+            subject,
+            &options,
+            &sources,
+            InspectLimits::default(),
+            fsl_replay::RenderLimits::default(),
+            &cancel,
+        )
+        .expect("the query succeeds")
+        .into_value()
+    };
+
+    let package = checked.package();
+    let result = query(QuerySubject::Package {
+        package,
+        emission: emitted.emission(),
+    });
+    assert!(result.complete);
+    let rendered = result.rendered.as_str();
+    assert!(rendered.contains("test/counter"), "{rendered}");
+    let requirements = package.checker_record().requirements();
+    assert!(
+        !requirements.is_empty(),
+        "the claims are requirement records"
+    );
+
+    let (key, _) = requirements.iter().next().expect("a requirement");
+    let node = key.node().clone();
+    let result = query(QuerySubject::Node {
+        package,
+        emission: emitted.emission(),
+        root: NodeSelector::Node(node.clone()),
+    });
+    assert!(
+        result.regions.contains_key(&node),
+        "regions are keyed by the node"
+    );
+    let view = fsl_inspect::inspect_node(
+        package,
+        emitted.emission(),
+        &NodeSelector::Node(node),
+        InspectLimits::default(),
+        &cancel,
+    )
+    .expect("the node inspects")
+    .into_value();
+    let View::Node(view) = view else {
+        panic!("a node request gives a node view");
+    };
+    assert!(
+        view.requirements.iter().any(|(held, _)| *held == key),
+        "the node view keeps the claim's requirement record"
+    );
+}

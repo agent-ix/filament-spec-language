@@ -31,9 +31,7 @@ mod requirements;
 mod settle;
 mod synthesis;
 mod version_op;
-pub use version_op::{
-    version, VersionFormat, VersionOutput, VersionRefusal, VersionRequest,
-};
+pub use version_op::{version, VersionFormat, VersionOutput, VersionRefusal, VersionRequest};
 mod tl;
 mod transfer;
 mod wire;
@@ -4631,7 +4629,10 @@ fn require_native_header(source: &Source) -> Result<()> {
         }
     }
     if let Some(declared) = fsl_cst::declared_edition(source.text()) {
-        if !fsl_cst::EDITIONS.iter().any(|edition| *edition == declared.edition) {
+        if !fsl_cst::EDITIONS
+            .iter()
+            .any(|edition| *edition == declared.edition)
+        {
             return Err(RunCause::Native(fsl_foundation::diagnostic::error(
                 source,
                 Code::UnknownEdition,

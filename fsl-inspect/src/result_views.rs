@@ -52,8 +52,11 @@ pub(crate) fn outcome_view<'a>(
         }));
     }
     let mut projected = Vec::with_capacity(occurrence_keys.len());
-    for (index, (diagnostic, occurrence_key)) in
-        document.diagnostics().iter().zip(occurrence_keys).enumerate()
+    for (index, (diagnostic, occurrence_key)) in document
+        .diagnostics()
+        .iter()
+        .zip(occurrence_keys)
+        .enumerate()
     {
         check_cancel(cancel)?;
         let kept = budget.admit(cancel, || {
@@ -162,8 +165,15 @@ pub fn inspect_counterexample<'a>(
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
-    counterexample_view(function, site, assignments, certification, &mut budget, cancel)
-        .map(|view| Staged::new(View::Counterexample(view)))
+    counterexample_view(
+        function,
+        site,
+        assignments,
+        certification,
+        &mut budget,
+        cancel,
+    )
+    .map(|view| Staged::new(View::Counterexample(view)))
 }
 
 /// The counterexample view; an assignment past the bound of `budget` is left
@@ -262,7 +272,9 @@ pub(crate) fn trace_view<'a>(
     }
     let mut positions = Vec::with_capacity(states.len());
     for (position, state) in states.iter().enumerate() {
-        if budget.admit(cancel, || OmittedEntry::named("position", position.to_string()))? {
+        if budget.admit(cancel, || {
+            OmittedEntry::named("position", position.to_string())
+        })? {
             positions.push(TracePositionView { position, state });
         }
     }
@@ -353,7 +365,9 @@ pub(crate) fn state_graph_view<'a, S, T, F, R>(
     }
     let mut transitions = Vec::with_capacity(exploration.graph.edges().len());
     for (index, edge) in exploration.graph.edges().iter().enumerate() {
-        if budget.admit(cancel, || OmittedEntry::named("transition", index.to_string()))? {
+        if budget.admit(cancel, || {
+            OmittedEntry::named("transition", index.to_string())
+        })? {
             transitions.push(edge);
         }
     }
@@ -422,7 +436,9 @@ pub(crate) fn model_check_graph_view<'a>(
     }
     let mut transitions = Vec::with_capacity(run.graph.edges.len());
     for (index, edge) in run.graph.edges.iter().enumerate() {
-        if budget.admit(cancel, || OmittedEntry::named("transition", index.to_string()))? {
+        if budget.admit(cancel, || {
+            OmittedEntry::named("transition", index.to_string())
+        })? {
             transitions.push(edge);
         }
     }

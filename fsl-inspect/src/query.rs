@@ -301,7 +301,12 @@ fn node_regions(emission: &Emission, node: &NodeKey) -> Vec<OccurrenceRegions> {
 /// A refusal names the view and its cause. Reaching `limits` or
 /// `render_limits` is `StageFailure::Limit` with no view or bytes, distinct
 /// from a bound that leaves entries out (`complete: false`).
-#[implements("FSpec-FR-304-AC-4", "FSpec-FR-304-AC-5", "FSpec-FR-304-AC-6", "FR-1068-AC-1")]
+#[implements(
+    "FSpec-FR-304-AC-4",
+    "FSpec-FR-304-AC-5",
+    "FSpec-FR-304-AC-6",
+    "FR-1068-AC-1"
+)]
 pub fn query_view<'a, S, T, F, R>(
     subject: QuerySubject<'a, S, T, F, R>,
     options: &ViewQueryOptions,
@@ -324,8 +329,7 @@ where
     let inspect = |failure| lift(failure, QueryCause::Inspect);
     let view: View<'a, S, T, F> = match subject {
         QuerySubject::Package { package, emission } => {
-            let view =
-                package_view(package, emission, &mut budget, cancel).map_err(inspect)?;
+            let view = package_view(package, emission, &mut budget, cancel).map_err(inspect)?;
             for node in &view.exports {
                 let key = node.key();
                 let occurrences = node_regions(emission, &key);
@@ -338,8 +342,7 @@ where
             emission,
             root,
         } => {
-            let view =
-                node_view(package, emission, &root, &mut budget, cancel).map_err(inspect)?;
+            let view = node_view(package, emission, &root, &mut budget, cancel).map_err(inspect)?;
             regions.insert(
                 view.node.key(),
                 view.occurrences
@@ -366,17 +369,26 @@ where
             assignments,
             certification,
         } => View::Counterexample(
-            counterexample_view(function, site, assignments, certification, &mut budget, cancel)
-                .map_err(inspect)?,
+            counterexample_view(
+                function,
+                site,
+                assignments,
+                certification,
+                &mut budget,
+                cancel,
+            )
+            .map_err(inspect)?,
         ),
         QuerySubject::Trace {
             shape,
             states,
             deciding,
-        } => View::Trace(trace_view(shape, states, deciding, &mut budget, cancel).map_err(inspect)?),
-        QuerySubject::StateGraph(graph) => View::StateGraph(
-            state_graph_view(graph, &mut budget, cancel).map_err(inspect)?,
-        ),
+        } => {
+            View::Trace(trace_view(shape, states, deciding, &mut budget, cancel).map_err(inspect)?)
+        }
+        QuerySubject::StateGraph(graph) => {
+            View::StateGraph(state_graph_view(graph, &mut budget, cancel).map_err(inspect)?)
+        }
         QuerySubject::ModelCheckStateGraph(run) => View::ModelCheckStateGraph(
             model_check_graph_view(run, &mut budget, cancel).map_err(inspect)?,
         ),
@@ -538,12 +550,11 @@ impl ViewDocument {
                 reason: message.to_string(),
             }
         })?;
-        let wire: Wire = serde_json::from_slice(bytes).map_err(|error| {
-            ViewDocumentError::Malformed {
+        let wire: Wire =
+            serde_json::from_slice(bytes).map_err(|error| ViewDocumentError::Malformed {
                 pointer: String::new(),
                 reason: error.to_string(),
-            }
-        })?;
+            })?;
         if wire.format != REQUEST_FORMAT {
             return Err(malformed("", "expected view-request/1"));
         }
@@ -617,7 +628,12 @@ impl ViewDocument {
     /// [`ViewDocumentError::Invalid`] for an unknown package or subject,
     /// [`ViewDocumentError::Render`] for a form the view has no rendering
     /// of, and [`ViewDocumentError::Incompatible`] for a result kind.
-    #[implements("FSpec-FR-304-AC-4", "FSpec-FR-304-AC-5", "FR-297-AC-9", "FR-1068-AC-4")]
+    #[implements(
+        "FSpec-FR-304-AC-4",
+        "FSpec-FR-304-AC-5",
+        "FR-297-AC-9",
+        "FR-1068-AC-4"
+    )]
     #[ix_trace_rs::string_edge]
     pub fn bind<'a>(
         &self,
@@ -673,3 +689,7 @@ impl ViewDocument {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "query_tests.rs"]
+mod tests;

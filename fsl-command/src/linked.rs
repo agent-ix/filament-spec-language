@@ -2,7 +2,7 @@
 //! FR-661: the one set of providers FSL links into itself.
 
 use fsl_analyze::analyze::Engines;
-use fsl_route::{Registry, RegistrationRefusal};
+use fsl_route::{RegistrationRefusal, Registry};
 
 /// The engines FSL links, read by `analyze`'s default engine set and by
 /// [`linked_registry`], so both name one set.

@@ -86,3 +86,41 @@ pub fn version(
     };
     Ok(VersionOutput { bytes })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{version, VersionFormat, VersionRequest};
+    use fsl_replay::InventoryList;
+    use ix_trace_rs::trace;
+
+    /// The `version` operation over `linked_registry()` lists exactly the
+    /// engines `analyze`'s default engine set links.
+    #[test]
+    #[trace("TC-1742", "FR-661-AC-7", "FSpec-FR-560-AC-1")]
+    fn consumers_are_the_registrations_analyze_negotiates_against() {
+        let registry = crate::linked_registry().expect("the linked registry builds");
+        let output = version(
+            &VersionRequest {
+                format: VersionFormat::Json,
+                kind: Some(InventoryList::Consumers),
+            },
+            &registry,
+        )
+        .expect("version writes");
+        let document: serde_json::Value = serde_json::from_slice(&output.bytes).expect("json");
+        let listed: Vec<&str> = document["consumers"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|consumer| consumer["backend"].as_str().expect("a backend"))
+            .collect();
+        let engines = crate::linked::linked_engines().expect("the engines link");
+        let mut linked: Vec<&str> = engines
+            .registrations()
+            .map(|descriptor| descriptor.id().as_str())
+            .collect();
+        linked.sort_unstable();
+        assert_eq!(listed, linked);
+        assert_eq!(linked.len(), 8);
+    }
+}

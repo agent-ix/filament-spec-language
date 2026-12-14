@@ -19,8 +19,8 @@ use fsl_foundation::{
 };
 use fsl_package::CheckedPackage;
 use fsl_package_base::Emission;
-use query::OmittedEntry;
 use fsl_semantics::check::{RequirementRecord, SemanticNode};
+use query::OmittedEntry;
 
 extern crate alloc;
 
@@ -231,7 +231,8 @@ pub fn inspect_package<'a>(
     cancel: &Cancel,
 ) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
-    package_view(package, emission, &mut budget, cancel).map(|view| Staged::new(View::Package(view)))
+    package_view(package, emission, &mut budget, cancel)
+        .map(|view| Staged::new(View::Package(view)))
 }
 
 /// The package view, past-the-bound entries of `budget` left out and recorded.
@@ -244,7 +245,9 @@ pub(crate) fn package_view<'a>(
     check_cancel(cancel)?;
     let mut dependencies = Vec::new();
     for (identity, dependency) in package.dependencies() {
-        if budget.admit(cancel, || OmittedEntry::named("dependency", identity.to_string()))? {
+        if budget.admit(cancel, || {
+            OmittedEntry::named("dependency", identity.to_string())
+        })? {
             dependencies.push((identity.clone(), dependency.as_ref()));
         }
     }
@@ -260,14 +263,18 @@ pub(crate) fn package_view<'a>(
     let mut exports = Vec::new();
     for node in graph.semantic_graph().nodes() {
         if node.declaration().is_some()
-            && budget.admit(cancel, || OmittedEntry::named("node", node.key().to_string()))?
+            && budget.admit(cancel, || {
+                OmittedEntry::named("node", node.key().to_string())
+            })?
         {
             exports.push(node);
         }
     }
     let mut requirements = Vec::new();
     for (key, record) in graph.requirements() {
-        if budget.admit(cancel, || OmittedEntry::named("requirement", key.to_string()))? {
+        if budget.admit(cancel, || {
+            OmittedEntry::named("requirement", key.to_string())
+        })? {
             requirements.push((key, record));
         }
     }
@@ -309,7 +316,9 @@ fn take_occurrence<'a>(
     budget: &mut EntryBudget,
     cancel: &Cancel,
 ) -> Result<Option<OccurrenceView<'a>>, StageFailure<InspectCause>> {
-    let kept = budget.admit(cancel, || OmittedEntry::named("occurrence", key.to_string()))?;
+    let kept = budget.admit(cancel, || {
+        OmittedEntry::named("occurrence", key.to_string())
+    })?;
     let mut kept_regions = 0;
     for region in regions {
         let admitted = budget.admit(cancel, || OmittedEntry::region(key, region))?;
@@ -494,7 +503,9 @@ impl EntryBudget {
 
     /// The entries the bound left out, in the order they were met.
     pub(crate) fn into_omitted(self) -> Vec<OmittedEntry> {
-        self.frontier.map(|frontier| frontier.omitted).unwrap_or_default()
+        self.frontier
+            .map(|frontier| frontier.omitted)
+            .unwrap_or_default()
     }
 }
 

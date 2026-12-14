@@ -103,7 +103,10 @@ pub enum InventoryList {
 
 /// A list name that is none of the five.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("unknown inventory list {given:?}; expected one of {}", InventoryList::NAMES)]
+#[error(
+    "unknown inventory list {given:?}; expected one of {}",
+    InventoryList::NAMES
+)]
 pub struct UnknownInventoryList {
     /// The value that was given.
     pub given: String,
@@ -332,5 +335,205 @@ pub fn build_inventory(registry: &fsl_route::Registry) -> BuildInventory {
         families,
         features,
         consumers,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{build_inventory, Application, InventoryList};
+    use fsl_foundation::bound::DomainKind;
+    use fsl_foundation::BackendId;
+    use fsl_route::{Candidate, ManifestMembers, ProviderOrigin, Registry};
+    use fsl_semantics::library::bundle::CapabilityId;
+    use ix_trace_rs::trace;
+
+    fn registry_with(origin: ProviderOrigin, backend: &str) -> Registry {
+        let mut registry = Registry::new();
+        let descriptor = fsl_route::descriptor_from_manifest(
+            Candidate::new(BackendId::new(backend)),
+            origin,
+            [(Some("value-validity"), Some("unbounded"))],
+            ManifestMembers {
+                domains: Some(&[DomainKind::Integer.to_wire()]),
+                ..ManifestMembers::default()
+            },
+        )
+        .expect("the descriptor is valid");
+        registry
+            .register(descriptor)
+            .expect("the descriptor registers");
+        registry
+    }
+
+    /// The lists read the compiler's own tables, `profiles` ascend by
+    /// identity, and the application is the one build constant.
+    #[test]
+    #[trace("TC-1742", "FR-661-AC-1", "FSpec-FR-560-AC-1")]
+    fn the_lists_equal_the_compiler_tables() {
+        let inventory = build_inventory(&Registry::new());
+        let ids: Vec<String> = CapabilityId::complete_inventory()
+            .iter()
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        assert_eq!(inventory.features, ids);
+        let grouped: Vec<String> = inventory
+            .families
+            .iter()
+            .flat_map(|family| family.features.clone())
+            .collect();
+        assert_eq!(grouped, ids);
+        assert_eq!(
+            inventory
+                .families
+                .iter()
+                .map(|family| family.family.as_str())
+                .collect::<Vec<_>>(),
+            CapabilityId::complete_families()
+                .iter()
+                .map(|(family, _)| *family)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(inventory.editions, fsl_cst::EDITIONS);
+        let identities: Vec<&str> = inventory.profiles.iter().map(|p| p.identity).collect();
+        assert!(
+            identities.windows(2).all(|pair| pair[0] < pair[1]),
+            "{identities:?}"
+        );
+        let mut table: Vec<&str> = fsl_semantics::value::HeaderLayer::ALL
+            .into_iter()
+            .map(|layer| layer.identity())
+            .collect();
+        table.sort_unstable();
+        assert_eq!(identities, table);
+        assert_eq!(inventory.application, Application::BUILD);
+        assert_eq!(inventory.application.name, "filament-spec-language");
+        assert_eq!(
+            inventory.application.version,
+            fsl_foundation::APPLICATION_VERSION
+        );
+        assert!(inventory.consumers.is_empty());
+    }
+
+    /// Two calls give equal bytes; one linked provider adds one consumer and
+    /// changes no other list.
+    #[test]
+    #[trace("TC-1742", "FR-661-AC-3", "FSpec-FR-560-AC-1")]
+    fn a_linked_provider_adds_exactly_one_consumer() {
+        let base = build_inventory(&Registry::new());
+        assert_eq!(
+            base.to_bytes().expect("writes"),
+            build_inventory(&Registry::new())
+                .to_bytes()
+                .expect("writes")
+        );
+        let after = build_inventory(&registry_with(ProviderOrigin::Linked, "inventory-provider"));
+        assert_eq!(after.editions, base.editions);
+        assert_eq!(after.profiles, base.profiles);
+        assert_eq!(after.families, base.families);
+        assert_eq!(after.features, base.features);
+        assert_eq!(after.consumers.len(), 1);
+        assert_eq!(after.consumers[0].backend, "inventory-provider");
+        assert_eq!(after.consumers[0].capabilities.len(), 1);
+        assert_eq!(after.consumers[0].capabilities[0].kind, "value-validity");
+        assert_eq!(after.consumers[0].capabilities[0].mode, "unbounded");
+        let document: serde_json::Value =
+            serde_json::from_slice(&after.to_bytes().expect("writes")).expect("json");
+        assert_eq!(
+            document["consumers"],
+            serde_json::json!([{"backend": "inventory-provider",
+                "capabilities": [{"kind": "value-validity", "mode": "unbounded"}]}])
+        );
+        assert_eq!(document["families"][0]["family"], "SRC");
+    }
+
+    /// A process-origin descriptor is a registration descriptor, not part of
+    /// the build, so it is not listed.
+    #[test]
+    #[trace("TC-1742", "FR-661-AC-4")]
+    fn a_process_descriptor_is_not_listed() {
+        let with_process = build_inventory(&registry_with(ProviderOrigin::Process, "plugin"));
+        assert_eq!(with_process, build_inventory(&Registry::new()));
+    }
+
+    /// The text form is a heading and one line per entry for each list.
+    #[test]
+    #[trace("TC-1742", "FR-661-AC-5", "FSpec-FR-560-AC-1")]
+    fn the_text_form_lists_each_entry_under_its_heading() {
+        let inventory =
+            build_inventory(&registry_with(ProviderOrigin::Linked, "inventory-provider"));
+        let text = inventory.to_text();
+        assert_eq!(
+            text,
+            build_inventory(&registry_with(ProviderOrigin::Linked, "inventory-provider")).to_text()
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].starts_with("application filament-spec-language "));
+        let heading = |name: &str| lines.iter().position(|line| *line == name).expect(name);
+        let positions: Vec<usize> = InventoryList::ALL
+            .iter()
+            .map(|list| heading(list.as_wire()))
+            .collect();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(lines[heading("editions") + 1], "1-draft");
+        assert_eq!(
+            heading("consumers") - heading("features") - 1,
+            inventory.features.len()
+        );
+        assert_eq!(
+            lines[heading("consumers") + 1],
+            "inventory-provider value-validity/unbounded"
+        );
+        let one = inventory.select(InventoryList::Editions).to_text();
+        assert!(!one.contains("profiles"), "{one}");
+    }
+
+    /// An unknown list is refused naming the value and the five names, and a
+    /// selected document keeps the full document's member order.
+    #[test]
+    #[trace("TC-1742", "FR-661-AC-6", "FSpec-FR-560-AC-3")]
+    fn an_unknown_list_is_refused_and_a_selection_shares_the_serializer() {
+        let refusal = InventoryList::from_wire("widgets").expect_err("not a list");
+        let message = refusal.to_string();
+        for name in [
+            "widgets",
+            "editions",
+            "profiles",
+            "families",
+            "features",
+            "consumers",
+        ] {
+            assert!(message.contains(name), "{name}: {message}");
+        }
+        for list in InventoryList::ALL {
+            assert_eq!(InventoryList::from_wire(list.as_wire()), Ok(list));
+        }
+        let inventory = build_inventory(&Registry::new());
+        let selected = String::from_utf8(
+            inventory
+                .select(InventoryList::Profiles)
+                .to_bytes()
+                .unwrap(),
+        )
+        .unwrap();
+        let full = String::from_utf8(inventory.to_bytes().unwrap()).unwrap();
+        assert!(selected.starts_with(r#"{"format":"filament.build-inventory/v1","application":"#));
+        let profiles = selected.find(r#","profiles":"#).expect("profiles");
+        assert!(full.contains(&selected[profiles..selected.len() - 1]));
+        assert!(!selected.contains("editions"));
+    }
+
+    /// Every feature the inventory lists resolves; an id outside it refuses.
+    #[test]
+    #[trace("TC-1742", "FSpec-FR-132-AC-3")]
+    fn an_id_absent_from_features_refuses_and_every_listed_id_resolves() {
+        let inventory = build_inventory(&Registry::new());
+        for feature in &inventory.features {
+            CapabilityId::complete(feature).expect("a listed feature resolves");
+        }
+        assert!(!inventory
+            .features
+            .iter()
+            .any(|feature| feature == "V1-SRC-016"));
+        assert!(CapabilityId::complete("V1-SRC-016").is_err());
     }
 }
