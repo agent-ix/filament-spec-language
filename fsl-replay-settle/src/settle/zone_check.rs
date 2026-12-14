@@ -513,8 +513,11 @@ pub fn settle_zone_check<'a>(
             ..
         } => {
             let proof = checked_form(stored)?;
-            let certificate = provision(certificate, clocks.rows(), cancel)
-                .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)));
+            let certificate = provision(certificate, clocks.rows(), cancel).map_err(|refusal| {
+                ZoneCertificateRefusal::<ItemObligation<serde_json::Value>>::Provision(Box::new(
+                    refusal,
+                ))
+            });
             let certificate = match certificate {
                 Ok(certificate) => certificate,
                 Err(refusal) => return certified(Err(refusal), stored.non_zeno, output_owner),

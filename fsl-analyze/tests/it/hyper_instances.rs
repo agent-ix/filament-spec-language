@@ -1618,6 +1618,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             .expect("letters");
     let matcher = CheckedStepMatch::new(&world.package, &evaluator_clause);
     let limits = ModelCheckLimits::default();
+    let cancel = Cancel::new();
     let mut outcome = check_hyper(
         HyperCheckRequest {
             fingerprint: None,
@@ -1633,13 +1634,14 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             retained: None,
             max_depth: None,
         },
-        &Cancel::new(),
+        &cancel,
     )
     .expect("the run is not refused");
     let HyperOutcome::Violated { counterexample, .. } = &mut outcome else {
         panic!("a violation: {outcome:?}");
     };
     assert_eq!(counterexample.instance, [("v".to_owned(), "p".to_owned())]);
+    let selected_instance = counterexample.instance.clone();
 
     let initial = system
         .try_initial()
@@ -1680,50 +1682,34 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
+    let replay_subject = subject();
     let record = fsl_replay::settle_hyper_check(
         outcome,
-        &limits,
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _| {
-            let [(parameter, key)] = counterexample.instance.as_slice() else {
-                panic!("one binding: {:?}", counterexample.instance);
-            };
-            let bound = system
-                .instances(&ValueType::Reference(
-                    clause.parameters()[0].object().clone(),
-                ))
-                .expect("instances")
-                .into_iter()
-                .find(|instance| &instance.key == key)
-                .expect("an instance");
-            let replay_subject = subject();
-            replay_hyper_trace_tuple(
-                &fsl_replay::HyperReplayRequest {
-                    subject: fsl_replay::CheckedProductSubject {
-                        subjects: vec![fsl_replay::checked_subject(
-                            &replay_subject.simulation,
-                            replay_subject.proof_bounds,
-                        )
-                        .expect("native checked owner")],
-                        claim: clause
-                            .occurrence()
-                            .expect("authored claim occurrence")
-                            .clone(),
-                        position_limit: u64::MAX,
-                    },
-                    instance: vec![(parameter.clone(), bound.key)],
-                    meter: UNLIMITED,
-                    max_witness_set: limits.max_witness_set,
-                    identity: limits.identity,
-                    max_states: u64::try_from(limits.limits.max_states).expect("small"),
-                    cancel: &Cancel::new(),
+        &fsl_replay::HyperSettlementRequest {
+            replay: fsl_replay::HyperReplayRequest {
+                subject: fsl_replay::CheckedProductSubject {
+                    subjects: vec![fsl_replay::checked_subject(
+                        &replay_subject.simulation,
+                        replay_subject.proof_bounds,
+                    )
+                    .expect("native checked owner")],
+                    claim: clause
+                        .occurrence()
+                        .expect("authored claim occurrence")
+                        .clone(),
+                    position_limit: u64::MAX,
                 },
-                counterexample,
-            )
+                instance: selected_instance,
+                meter: UNLIMITED,
+                max_witness_set: limits.max_witness_set,
+                identity: limits.identity,
+                max_states: u64::try_from(limits.limits.max_states).expect("small"),
+                cancel: &cancel,
+            },
+            limits,
+            requested: &[],
         },
+        &mut output_owner,
     )
     .expect("the outcome settles");
     assert!(
@@ -1736,6 +1722,94 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
         "{:?}",
         record.value
     );
+}
+
+/// Settlement checks the native selected parameter even when another admitted
+/// parameter binding would be a valid request in its own right.
+#[trace("FR-1051-AC-42", "FR-1051-AC-43", "FR-621-AC-26")]
+#[test]
+fn hyper_settlement_keeps_the_original_selected_instance() {
+    for (selected_key, reproduced) in [("p", true), ("q", false)] {
+        let world = counter_with_idle(&counter_universal(1));
+        let [clause] = world.package.checked().hyper_clauses() else {
+            panic!("one authored clause");
+        };
+        let subject = || world.subject(&["p", "q"], UNLIMITED);
+        let system = ModelSystem::new(subject().simulation).expect("admitted native subject");
+        assert!(system
+            .instances(&ValueType::Reference(
+                clause.parameters()[0].object().clone()
+            ))
+            .expect("the admitted domain is enumerable")
+            .iter()
+            .any(|instance| instance.key == selected_key));
+        let letters = CheckedHyperLetters::new(&world.package, clause, vec![&system, &system])
+            .expect("authored letters");
+        let matcher = CheckedStepMatch::new(&world.package, clause);
+        let limits = ModelCheckLimits::default();
+        let cancel = Cancel::new();
+        let outcome = check_hyper(
+            HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                clause,
+                evaluator_clause: clause,
+                subjects: vec![subject()],
+                letters: &letters,
+                matcher: &matcher,
+                limits,
+                meter: UNLIMITED,
+                reductions: Default::default(),
+                retained: None,
+                max_depth: None,
+            },
+            &cancel,
+        )
+        .expect("the native run completes");
+        assert!(
+            matches!(&outcome, HyperOutcome::Violated { counterexample, .. }
+            if counterexample.instance == [("v".to_owned(), "p".to_owned())])
+        );
+        let native = subject();
+        let request = fsl_replay::HyperSettlementRequest {
+            replay: fsl_replay::HyperReplayRequest {
+                subject: fsl_replay::CheckedProductSubject {
+                    subjects: vec![fsl_replay::checked_subject(
+                        &native.simulation,
+                        native.proof_bounds,
+                    )
+                    .expect("the original checked owner")],
+                    claim: clause.occurrence().expect("authored claim").clone(),
+                    position_limit: u64::MAX,
+                },
+                instance: vec![("v".to_owned(), selected_key.to_owned())],
+                meter: UNLIMITED,
+                max_witness_set: limits.max_witness_set,
+                identity: limits.identity,
+                max_states: u64::try_from(limits.limits.max_states).expect("fixture bound"),
+                cancel: &cancel,
+            },
+            limits,
+            requested: &[],
+        };
+        let parent = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut owner = crate::analyze_cli_support::output_admission_for_limits(&parent);
+        let record = fsl_replay::settle_hyper_check(outcome, &request, &mut owner)
+            .expect("the checked contract settles");
+        if reproduced {
+            assert!(
+                matches!(record.value, TerminalValue::Refuted),
+                "{:?}",
+                record.value
+            );
+            assert!(record.counterexample.is_some());
+        } else {
+            assert_ne!(record.label, ResultLabel::Refuted);
+            assert!(record.counterexample.is_none());
+        }
+    }
 }
 
 /// FR-125-AC-14's subject with `inc` disabled and `drop`, which may delete a

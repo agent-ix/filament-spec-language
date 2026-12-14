@@ -3,8 +3,9 @@
 //! [`HyperOutcome`] over an HP-2, HP-3 or HP-6 item to its terminal record.
 //!
 //! A `Violated` outcome settles `refuted` only on its replay (FR-183): the
-//! caller's `replay` supplies the result, in production
-//! [`replay_hyper_trace_tuple`](fsl_replay_certificate_check::model_check::hyper_replay::replay_hyper_trace_tuple). A refused
+//! settlement invokes
+//! [`replay_hyper_trace_tuple`](fsl_replay_certificate_check::model_check::hyper_replay::replay_hyper_trace_tuple)
+//! against the original checked request. A refused
 //! replay settles `inconclusive` by `ReplayRefused`, or `failed` for a
 //! fault, and carries no counterexample. Every other row is built by FR-127's
 //! own row builders, so the two maps settle each shared row alike.
