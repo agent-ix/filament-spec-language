@@ -58,6 +58,14 @@ delays are scheduler choices, not samples from a declared delay law. Given
 and mixed delay laws remain admitted by their numerical and law-preserving
 certificate routes; this restriction applies to these two evidence roles.
 
+The checker's own expected-elapsed graph SHALL fire a Given operation at a
+delay drawn from its declared `discrete` law, conditioned on the delay keeping
+every time invariant and the operation enabled, and charge that delay as the
+edge cost; it SHALL NOT treat the Given operation as a free scheduler choice.
+A subject it cannot represent this way (several racing operations, a quiescent
+state, or an operation without a `discrete` law) yields the typed unsupported
+outcome, never a failed one.
+
 - Except for the proved reset-position projection below, the region MDP's
   states SHALL be FR-920's region keys. A delay move SHALL
   go from a region to its time successor and be admissible when the time
