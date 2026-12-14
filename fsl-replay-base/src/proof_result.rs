@@ -1336,7 +1336,7 @@ pub enum InconclusiveCause {
     /// ADR-036 PA-20 (FSL FR-573): a protocol analysis that settled
     /// `inconclusive` for a cause other than its horizon, which settles
     /// `bound-reached`.
-    ProtocolAnalysis(crate::protocol_analysis::InconclusiveCause),
+    ProtocolAnalysis(protocol_causes::InconclusiveCause),
 }
 
 /// The `result` of a `premise-unproved` cause (FSpec FR-331): the premise's
