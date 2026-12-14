@@ -33,6 +33,12 @@ fn retained_premise_findings_match_only_the_exact_entry_and_path() {
         item: ORIGINAL,
         takes: "GraphReplayResult through premises.replay",
     }];
+    const STALE: &[Entry] = &[Entry {
+        row: "O-10",
+        rule: Rule::ProducerObject,
+        item: ORIGINAL,
+        takes: "GraphReplayResult through premises.removed",
+    }];
     let fixture = Fixture::new();
     fixture.write("fsl-replay/src/lib.rs", "pub mod planner;")
         .write("fsl-replay/src/planner.rs", "pub mod transfer;")
@@ -51,10 +57,7 @@ fn retained_premise_findings_match_only_the_exact_entry_and_path() {
         format!("check entry {OTHER} takes producer-built GraphReplayResult through premises.replay"),
     ]);
     let stale = fixture.run(&Policy {
-        entries: &[Entry {
-            takes: "GraphReplayResult through premises.removed",
-            ..KNOWN[0]
-        }],
+        entries: STALE,
         ..policy
     });
     assert!(

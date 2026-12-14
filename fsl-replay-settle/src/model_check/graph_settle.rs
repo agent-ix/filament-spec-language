@@ -2,8 +2,8 @@
 //! FR-169 (ADR-022 GV-1 to GV-7, GC-1 to GC-4): the one settlement map from
 //! a state-graph item instance's FR-168 outcome to its terminal record.
 //!
-//! Evidence settles only through its replay (FR-170): the caller's `replay`
-//! supplies the result. A `Witnessed`
+//! Evidence settles only through its independent replay (FR-170) against
+//! the checked request and raw evidence data. A `Witnessed`
 //! or `Holds` outcome settles `proved` only after the core's own
 //! [`check_state_graph`], which the map runs itself against the request's
 //! own package, accepts its certificate: a rejected certificate settles
@@ -603,6 +603,37 @@ mod replay_refusal_tests {
     use super::*;
     use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-169-AC-5", "FSpec-FR-331-AC-87")]
+    fn a_native_graph_replay_stop_keeps_its_exact_bound_without_a_verdict() {
+        let reached = ReachedLimit {
+            limit: ModelCheckLimit::MaxStates,
+            value: 4,
+        };
+        let row = replayed(
+            Ok(GraphReplayResult {
+                settlement: GraphReplaySettlement::Stopped(reached),
+                evaluated_predicates: Vec::new(),
+                closure_nodes: None,
+                first_target: None,
+                unique_path: false,
+            }),
+            || panic!("a stopped checker replay has no reproduced row"),
+        )
+        .expect("the private stopped-row map retains no witness");
+        assert!(matches!(
+            row.value.native_value(),
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::MaxStates,
+                value: 4,
+                required: None,
+            })
+        ));
+        assert_eq!(row.label, ResultLabel::Failed);
+        assert_eq!(row.execution, Execution::ResourceIncomplete);
+        assert_eq!(row.limit_reached, Some(reached));
+    }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
