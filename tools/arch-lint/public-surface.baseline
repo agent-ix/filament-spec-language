@@ -13707,9 +13707,6 @@ baseline	fsl-replay-base	variant	product_action::ProductAction::Reset
 baseline	fsl-replay-base	variant	product_action::ProductAction::TerminalStutter
 baseline	fsl-replay-base	variant	product_action::ProductAction::UnitDelay
 baseline	fsl-replay-base	variant	product_action::ProductAction::WorkloadResolve
-baseline	fsl-replay-base	variant	product_action::ProductActionError::Canonical
-baseline	fsl-replay-base	variant	product_action::ProductActionError::Schedule
-baseline	fsl-replay-base	variant	product_action::ProductActionError::Stopped
 baseline	fsl-replay-base	variant	product_action::ProductActionRefusal::Delay
 baseline	fsl-replay-base	variant	product_action::ProductActionRefusal::Disabled
 baseline	fsl-replay-base	variant	product_action::ProductActionRefusal::FreeIdentities
