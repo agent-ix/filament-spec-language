@@ -10874,9 +10874,10 @@ mod tests {
         ] {
             let refusal = ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::Identity(error)));
             let document = OutcomeDocument::from_replay_refusal(&refusal);
-            let wire = serde_json::to_value(&document).expect("the replay document serializes");
+            let wire = serde_json::to_value(document.diagnostics())
+                .expect("the replay document's diagnostics serialize");
             assert!(!document.has_result());
-            let diagnostics = wire["diagnostics"].as_array().expect("diagnostics array");
+            let diagnostics = wire.as_array().expect("diagnostics array");
             assert_eq!(diagnostics.len(), 1, "{wire}");
             assert_eq!(diagnostics[0]["code"], code, "{wire}");
             assert_eq!(diagnostics[0]["cause"], cause, "{wire}");

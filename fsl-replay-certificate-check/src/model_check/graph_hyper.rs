@@ -1112,15 +1112,22 @@ mod identity_halt_tests {
         let Err(ReplayRefusal::ModelTrace(refusal)) = graph_halt_result(
             HyperProductHalt::Encoding(EncodingRefusal::Limit(limit.clone())),
             1,
-            ScalarLimits::default(),
+            fsl_replay_base::test_support::scalar_limits(),
         ) else {
             panic!("the graph halt must refuse with the typed identity limit");
         };
         assert_eq!(refusal.code(), Code::StageLimitExceeded);
         assert_eq!(refusal.cause(), "input-bytes-exceeded");
-        let ModelTraceRefusal::Identity(EncodingRefusal::Limit(carried)) = *refusal else {
+        let ModelTraceRefusal::Identity(EncodingRefusal::Limit(carried)) = refusal.as_ref() else {
             panic!("the graph halt must retain its original limit");
         };
-        assert_eq!(carried, limit);
+        assert_eq!(carried, &limit);
+        let replay = ReplayRefusal::ModelTrace(refusal);
+        let crate::InconclusiveCause::ReplayRefusedAtLimit { limit: carried, .. } =
+            crate::InconclusiveCause::from(&replay)
+        else {
+            panic!("the graph limit must reach the shared reporting projection");
+        };
+        assert_eq!(*carried, limit);
     }
 }

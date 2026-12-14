@@ -2222,9 +2222,16 @@ mod identity_halt_tests {
         };
         assert_eq!(refusal.code(), Code::StageLimitExceeded);
         assert_eq!(refusal.cause(), "input-bytes-exceeded");
-        let ModelTraceRefusal::Identity(EncodingRefusal::Limit(carried)) = *refusal else {
+        let ModelTraceRefusal::Identity(EncodingRefusal::Limit(carried)) = refusal.as_ref() else {
             panic!("the witness halt must retain its original limit");
         };
-        assert_eq!(carried, limit);
+        assert_eq!(carried, &limit);
+        let replay = ReplayRefusal::ModelTrace(refusal);
+        let crate::InconclusiveCause::ReplayRefusedAtLimit { limit: carried, .. } =
+            crate::InconclusiveCause::from(&replay)
+        else {
+            panic!("the witness limit must reach the shared reporting projection");
+        };
+        assert_eq!(*carried, limit);
     }
 }
