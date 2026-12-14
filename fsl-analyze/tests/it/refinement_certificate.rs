@@ -51,7 +51,7 @@ fn request(world: &World) -> SimulationCertificateRequest<'_> {
 
 /// A send changes the queue without touching the counter. Both choices of
 /// the Boolean field are enabled, giving distinct edges at one position.
-pub(crate) fn protocol_world(value: &str) -> World {
+pub(crate) fn protocol_world(value: i64) -> World {
     let source = r#"profile p = "filament.protocol.finite-global/v1";
 record Notice { flag: Boolean; }
 protocol Transfer using p over (c: Impl::Counter) on origin {
@@ -72,7 +72,13 @@ step Impl::Transfer::Sent -> stutter;
 step Impl::Transfer::Read -> stutter;
 step Impl::Transfer::Done -> stutter;
 }"#;
-    World::new(&source.replace("self.value", value))
+    World::with(
+        Variant {
+            concrete_value: value,
+            ..Variant::CAS
+        },
+        source,
+    )
 }
 
 pub(crate) fn concrete_binding() -> fsl_replay::ProtocolBindingData {
@@ -226,18 +232,22 @@ fn check_protocol(world: &World, proof: &SimulationCertificate) -> TemporalCerti
 #[test]
 #[trace("FR-149-AC-13", "FR-149-AC-14")]
 fn protocol_certificate_baseline_is_accepted() {
-    let world = protocol_world("self.value");
+    let world = protocol_world(0);
     let proof = protocol_certificate(&world);
     assert_accepted(check_protocol(&world, &proof));
     let edges = &proof.successors[0];
     assert_eq!(edges.len(), 2);
-    for edge in edges {
-        assert!(
-            matches!(&edge.transition, Some(fsl_replay::ConcreteTransition::Protocol(step))
-            if step.kind() == fsl_eval::simulation::protocol::StepKind::Send)
-        );
-    }
-    assert_ne!(edges[0].transition, edges[1].transition);
+    let records = edges
+        .iter()
+        .map(|edge| {
+            let Some(fsl_replay::ConcreteTransition::Protocol(step)) = &edge.transition else {
+                panic!("a protocol send must be retained")
+            };
+            assert_eq!(step.kind(), fsl_eval::simulation::protocol::StepKind::Send);
+            step.send_record().expect("the send has an outcome")
+        })
+        .collect::<Vec<_>>();
+    assert_ne!(records[0], records[1]);
     let mut duplicate = protocol_request(&world);
     let roles = &mut duplicate
         .concrete_protocol_binding
@@ -269,7 +279,7 @@ fn protocol_certificate_baseline_is_accepted() {
 #[test]
 #[trace("FR-149-AC-13", "FR-141-AC-18")]
 fn protocol_certificate_changed_queue_at_initial_and_non_initial_post() {
-    let world = protocol_world("self.value");
+    let world = protocol_world(0);
     let mut proof = protocol_certificate(&world);
     let edges = &proof.successors[0];
     let first = usize::try_from(edges[0].post).unwrap();
@@ -303,7 +313,7 @@ fn protocol_certificate_changed_queue_at_initial_and_non_initial_post() {
 #[test]
 #[trace("FR-149-AC-14")]
 fn protocol_certificate_reordered_repeated_and_missing_edges_are_rejected() {
-    let world = protocol_world("self.value");
+    let world = protocol_world(0);
     let mut proof = protocol_certificate(&world);
     proof.successors[0].swap(0, 1);
     assert_rejected_at(
@@ -416,7 +426,7 @@ fn protocol_lasso_with_drifting_queue_does_not_close() {
         RefinementReplayRequest, ReplayRefusal, TemporalCounterexample,
     };
 
-    let world = protocol_world("self.value");
+    let world = protocol_world(0);
     let proof = protocol_certificate(&world);
     let send = &proof.successors[0][0];
     let post = &proof.positions[usize::try_from(send.post).unwrap()];

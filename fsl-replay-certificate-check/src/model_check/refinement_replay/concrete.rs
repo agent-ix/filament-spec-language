@@ -115,6 +115,7 @@ pub(super) fn replay_protocol(
             ConcreteFairness::Model(_) => Err(mismatch()),
         },
     )?;
+    crate::model_check::replay::send_records_in_place(&trace)?;
     let fairness = protocol_authored_fairness_set(
         owner,
         &refinement

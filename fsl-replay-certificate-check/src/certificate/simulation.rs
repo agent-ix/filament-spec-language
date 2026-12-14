@@ -767,7 +767,21 @@ impl Run<'_, '_> {
             && listed
                 .iter()
                 .zip(&computed)
-                .all(|(edge, (_, _, transition, _, _))| edge.transition == *transition);
+                .all(|(edge, (_, _, transition, _, _))| {
+                    // A send's record and weak-memory result are evidence,
+                    // outside the equality of transition identities.
+                    match (&edge.transition, transition) {
+                        (
+                            Some(ConcreteTransition::Protocol(listed)),
+                            Some(ConcreteTransition::Protocol(actual)),
+                        ) => {
+                            listed == actual
+                                && listed.send_record() == actual.send_record()
+                                && listed.memory_component() == actual.memory_component()
+                        }
+                        _ => edge.transition == *transition,
+                    }
+                });
         if !same {
             return Err(Self::reject(
                 CertificateRule::SuccessorsDiffer,

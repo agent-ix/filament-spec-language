@@ -2883,7 +2883,7 @@ fn protocol_result(
 
 /// ADR-027 PX-1 and PX-2, before any step is replayed: every `send` step
 /// carries a send record and no other step does.
-fn send_records_in_place(
+pub(super) fn send_records_in_place(
     payload: &TemporalCounterexample<ProtocolTransition>,
 ) -> Result<(), ReplayRefusal> {
     for (step, recorded) in payload.prefix.iter().enumerate() {

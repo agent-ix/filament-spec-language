@@ -1583,8 +1583,8 @@ fn class_name(
         StepKind::CFail => format!("cfail {}", transition.template()?),
         StepKind::CTimeout => format!("ctimeout {}", transition.template()?),
         StepKind::CExpire => format!("cexpire {}", transition.template()?),
-        StepKind::Duplicate => format!("duplicate {protocol}::{}", transition.channel_queue()?.0),
-        StepKind::Lose => format!("lose {protocol}::{}", transition.channel_queue()?.0),
+        StepKind::Duplicate => format!("duplicate {}", transition.channel_queue()?.0),
+        StepKind::Lose => format!("lose {}", transition.channel_queue()?.0),
         StepKind::Spawn => format!("spawn {protocol}::{}", transition.role_instance()?.0),
         StepKind::Retire => format!("retire {protocol}::{}", transition.role_instance()?.0),
         StepKind::Activate => format!("activate {protocol}"),
@@ -2175,9 +2175,9 @@ fn protocol_row<'r>(
                     kind: Channel::Lose,
                     channel,
                 }),
-            ) => step
-                .channel_queue()
-                .is_some_and(|(name, _)| name == channel),
+            ) => step.channel_queue().is_some_and(|(name, _)| {
+                name.rsplit_once("::") == Some((protocol.name(), channel.as_str()))
+            }),
             (
                 StepKind::Spawn,
                 Some(Class::Role {
