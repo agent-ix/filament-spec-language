@@ -792,11 +792,8 @@ fn run_analyze(
                 certification: Default::default(),
                 invocation: None,
             };
-            let limits = AnalyzeLimits {
-                accounting: parameters.accounting,
-                deadline: *deadline,
-                ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-            };
+            let mut limits = AnalyzeLimits::published(*deadline);
+            limits.subject.meter = parameters.accounting;
             match analyze(
                 subject.checked.package(),
                 &request,
@@ -849,10 +846,13 @@ fn run_monitor(
     };
     let defaults = SpineLimits::default();
     let limits = MonitorLimits {
-        observation: Default::default(),
-        normalization: defaults.model,
-        accounting: parameters.accounting,
-        max_window_values: parameters.max_window_values,
+        clause: fsl_replay::spine::CarriedClauseLimits {
+            observation: Default::default(),
+            model: defaults.model,
+            accounting: parameters.accounting,
+            max_window_values: parameters.max_window_values,
+            covered_positions: defaults.progress.covered_positions,
+        },
         retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
     };
@@ -878,10 +878,8 @@ fn run_prove(
     let (record, item) = match input {
         ProveInput::Provider { subject, item } => {
             let subject = Subject::new(subject, parameters)?;
-            let limits = AnalyzeLimits {
-                accounting: parameters.accounting,
-                ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-            };
+            let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+            limits.subject.meter = parameters.accounting;
             let mut records = provider::run(
                 subject.checked.package(),
                 &subject.binding(),

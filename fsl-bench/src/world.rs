@@ -501,18 +501,20 @@ impl World {
     /// The simulation request over the initial snapshot.
     pub fn simulation(&self) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
-            emit: fsl_package::EmitLimits::new(1 << 32),
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial: self.initial.clone(),
             universes: self.universes.clone(),
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: MAX_CANDIDATES,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: MAX_CANDIDATES,
+                },
+                meter: AMPLE,
+                emit: fsl_package::EmitLimits::new(1 << 32),
             },
-            meter: AMPLE,
         }
     }
 

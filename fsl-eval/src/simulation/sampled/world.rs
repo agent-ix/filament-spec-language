@@ -397,16 +397,18 @@ impl World {
         max_candidates: u64,
     ) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            emit: fsl_package_base::EmitLimits::fixture(),
             input,
             packages: &self.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial: vec![self.initial.clone()],
             universes: vec![self.universe.clone()],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits { max_candidates },
-            meter: UNLIMITED,
+            limits: crate::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits { max_candidates },
+                meter: UNLIMITED,
+                emit: fsl_package_base::EmitLimits::fixture(),
+            },
         }
     }
 

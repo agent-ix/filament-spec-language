@@ -5,6 +5,8 @@
 pub mod claims;
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/schedule_source.rs"]
+mod schedule_source;
 
 mod analyze_cli_support;
 #[allow(

@@ -12,13 +12,13 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, BOUND_POSITIONS};
-use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::bound::ProofBound;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::{ClosureRefusal, TemporalCertificateCheck};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// The fault component of the checker that broke an invariant.
 #[derive(Clone, Copy)]
@@ -59,8 +59,8 @@ impl Budgets {
     /// The budgets of `simulation`.
     pub(super) fn of(simulation: &ModelSimulationRequest<'_>) -> Self {
         Self {
-            meter: simulation.meter,
-            max_candidates: simulation.expansion.max_candidates,
+            meter: simulation.limits.meter,
+            max_candidates: simulation.limits.expansion.max_candidates,
         }
     }
 }

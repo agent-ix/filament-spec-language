@@ -211,7 +211,7 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_stored_certificat
             fsl_semantics::library::LibraryName::new("test/different-package").unwrap(),
             world.concrete_request().packages,
             &mut fsl_package::AdmittedPackages::default(),
-            world.concrete_request().emit.read_limits(),
+            world.concrete_request().limits.emit.read_limits(),
             &provision.closure,
         );
         let Err(fsl_package::ImportViewRefusal::Read { refusal, .. }) = result else {

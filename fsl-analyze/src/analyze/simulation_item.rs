@@ -240,7 +240,7 @@ fn expansion_stop_cause(
     match limit? {
         ExpansionLimit::MaxCandidates => {
             Some(json!({"kind": "limit-reached", "limit": "max_candidates",
-            "setting": "expansion.max_candidates", "value": limits.expansion.max_candidates}))
+            "setting": "expansion.max_candidates", "value": limits.subject.expansion.max_candidates}))
         }
         ExpansionLimit::EvaluationMeter(kind) => {
             Some(json!({"kind": "limit-reached", "limit": kind.as_str(),
@@ -463,7 +463,7 @@ fn enumerate(
         max_steps: settings.max_steps(),
         max_state_key_bytes: settings.max_state_key_bytes(),
     };
-    let mut meter = Meter::new(limits.accounting);
+    let mut meter = Meter::new(limits.subject.meter);
     let run = match enumerate_model(system, BOUND_POSITIONS, bounds, &mut meter, || {
         cancel.poll()
     }) {
@@ -497,7 +497,7 @@ fn enumerate(
     let mut emission = Emission {
         meter: &mut meter,
         written: 0,
-        limit: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
+        limit: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
     };
     let mut traces = Vec::new();
     let mut reported: Vec<(usize, usize, usize)> = Vec::new();
@@ -737,7 +737,7 @@ fn sample(
         samples: settings.samples(),
         max_steps: settings.max_steps(),
     };
-    let mut meter = Meter::new(limits.accounting);
+    let mut meter = Meter::new(limits.subject.meter);
     let draw = match sample_model_runs(system, BOUND_POSITIONS, &sampler, runs, &mut meter, || {
         cancel.poll()
     }) {
@@ -763,7 +763,7 @@ fn sample(
     let mut emission = Emission {
         meter: &mut meter,
         written: 0,
-        limit: fsl_package_base::internal::emit_limit_values(&limits.emit).0,
+        limit: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
     };
     let limit = settings.max_state_key_bytes();
     let mut oversized = false;

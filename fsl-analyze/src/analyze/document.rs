@@ -98,7 +98,8 @@ fn unique_source_population(
     declarations: impl IntoIterator<Item = DeclarationKey>,
 ) -> Result<Option<DeclarationKey>, AmbiguousSourcePopulation> {
     fsl_replay::unique_source_population(population, declarations).map_err(|refusal| {
-        let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
+        let (population, declarations) =
+            fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
         AmbiguousSourcePopulation {
             population: PopulationName::decode(population),
             declarations,
@@ -489,15 +490,21 @@ impl SubjectSelection {
     #[implements("FR-620-AC-10", "FR-1030-AC-13")]
     pub fn check_universes(&self, documents: &DocumentProvision) -> Result<(), UniverseRefusal> {
         use fsl_replay::{check_universes, SubjectDocuments, UniverseSelectionRefusal};
-        check_universes(self.universes.iter().map(DocumentSelection::reference), SubjectDocuments::from_provision(documents))
-            .map_err(|refusal| match refusal {
-                UniverseSelectionRefusal::Unprovisioned { position, entry } => UniverseRefusal::Unprovisioned {
-                    position, entry: DocumentSelection::of(&entry),
-                },
-                UniverseSelectionRefusal::Incomplete { population } => UniverseRefusal::Incomplete {
-                    population: PopulationKey::decode(population),
-                },
-            })
+        check_universes(
+            self.universes.iter().map(DocumentSelection::reference),
+            SubjectDocuments::from_provision(documents),
+        )
+        .map_err(|refusal| match refusal {
+            UniverseSelectionRefusal::Unprovisioned { position, entry } => {
+                UniverseRefusal::Unprovisioned {
+                    position,
+                    entry: DocumentSelection::of(&entry),
+                }
+            }
+            UniverseSelectionRefusal::Incomplete { population } => UniverseRefusal::Incomplete {
+                population: PopulationKey::decode(population),
+            },
+        })
     }
 
     /// The binding `analyze` takes over this subject: the initial states,
@@ -537,8 +544,12 @@ impl SubjectSelection {
             source_packages,
         )
         .map_err(|refusal| {
-            let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
-            AmbiguousSourcePopulation { population: PopulationName::decode(population), declarations }
+            let (population, declarations) =
+                fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
+            AmbiguousSourcePopulation {
+                population: PopulationName::decode(population),
+                declarations,
+            }
         })?;
         Ok(SubjectBinding {
             universe_selectors: self
@@ -5069,7 +5080,7 @@ fn with_settlement<'a, R>(
     let source_read = crate::provider::read_package_with_graph(
         package,
         binding.packages,
-        limits.emit,
+        limits.subject.emit,
         limits.read,
         &super::clause_item::clock_selections(package, &provision),
     );
@@ -5100,7 +5111,7 @@ fn with_settlement<'a, R>(
         .with_reference_budget(reference_budget.0.clone(), reference_budget.1);
     analysis
         .model
-        .prepare_normalized_models(binding.packages, limits.normalization)
+        .prepare_normalized_models(binding.packages, limits.subject.normalization)
         .map_err(|failure| AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)))?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(

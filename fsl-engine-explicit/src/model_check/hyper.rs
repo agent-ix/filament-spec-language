@@ -1671,7 +1671,9 @@ impl<'a> Run<'_, 'a> {
         stop: ExpansionStop,
     ) -> Result<Ending, ModelCheckRefusal> {
         if let Some(requested) = stop.allocation_requested {
-            return Err(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into());
+            return Err(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into(),
+            );
         }
         let reached = |limit, value| {
             Ending::Stopped(
@@ -1691,10 +1693,9 @@ impl<'a> Run<'_, 'a> {
                     .unwrap_or(0);
                 reached(
                     ModelCheckLimit::MaxCandidates,
-                    self.request
-                        .subjects
-                        .get(subject)
-                        .map_or(0, |subject| subject.simulation.expansion.max_candidates),
+                    self.request.subjects.get(subject).map_or(0, |subject| {
+                        subject.simulation.limits.expansion.max_candidates
+                    }),
                 )
             }
             None if stop.is_internal_failure() => return Err(fault("model-expansion-invariant")),

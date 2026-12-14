@@ -967,9 +967,9 @@ fn product_stop(
             HyperProductHalt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
                 ProductClosureRefusal::NativeConstruction(stop)
             }
-            HyperProductHalt::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                requested,
-            }) => ProductClosureRefusal::NativeConstruction(
+            HyperProductHalt::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+            ) => ProductClosureRefusal::NativeConstruction(
                 fsl_eval::simulation::ExpansionStop::allocation(requested),
             ),
             HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(outcome)) => {
@@ -1022,7 +1022,7 @@ fn product_stop(
                         .ok_or(ProductClosureRefusal::Recompute("halt-subject"))?;
                     stopped(
                         ModelCheckLimit::MaxCandidates,
-                        subject.simulation.expansion.max_candidates,
+                        subject.simulation.limits.expansion.max_candidates,
                     )
                 }
                 None => ProductClosureRefusal::Recompute("expansion"),

@@ -30,7 +30,10 @@ fn fixture_with_selections(
     profile: &str,
     activation: &str,
     body: &str,
-) -> (crate::spine::ComposedUnit, Vec<fsl_package_base::TemporalClockSelection>) {
+) -> (
+    crate::spine::ComposedUnit,
+    Vec<fsl_package_base::TemporalClockSelection>,
+) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -82,8 +85,12 @@ fn fixture_with_selections(
             )]),
         )
         .expect("the event clock configuration admits");
-        let selections = fsl_replay_spine::spine::source_fixture::fixture_selections(&clocks, &checked, &[&parsed])
-            .expect("the clock belongs to the authored declaration");
+        let selections = fsl_replay_spine::spine::source_fixture::fixture_selections(
+            &clocks,
+            &checked,
+            &[&parsed],
+        )
+        .expect("the clock belongs to the authored declaration");
         assert_eq!(selections.len(), 1);
         selections
     } else {
@@ -657,14 +664,16 @@ fn resolve_graph_only(
     let simulation = ModelSimulationRequest {
         input: ModelCheckInput::source(&unit.package),
         packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
-        normalization: limits.model,
         snapshots: &Default::default(),
         initial: vec![],
         universes: vec![],
-        observation: Default::default(),
-        expansion: ExpansionLimits { max_candidates: 1 },
-        meter: fsl_replay_base::limits::AccountingLimits::default().0,
-        emit: limits.package.emit(),
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.model,
+            observation: Default::default(),
+            expansion: ExpansionLimits { max_candidates: 1 },
+            meter: fsl_replay_base::limits::AccountingLimits::default().0,
+            emit: limits.package.emit(),
+        },
     };
     let graph = emission_graph_from_parts(
         WireGraph::read_package_bytes(unit.emitted.bytes()).expect("the genuine graph"),

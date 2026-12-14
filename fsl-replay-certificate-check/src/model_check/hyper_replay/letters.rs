@@ -341,9 +341,8 @@ mod tests {
 
     /// The checked unit: one hyper clause over two traces of ConfigVersion.
     fn unit(body: &str) -> ComposedUnit {
-        let packages =
-            package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
-                .expect("the original ConfigVersion domain admits");
+        let packages = package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+            .expect("the original ConfigVersion domain admits");
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile inf = \"filament.temporal.infinite-trace/v1\";\n\
@@ -373,9 +372,8 @@ mod tests {
     }
 
     fn inputs(listed: &[(&str, i64)], universe: &[&str], second_population: bool) -> Inputs {
-        let mut document: Json =
-            serde_json::from_str(crate::reference_fixture::DOMAIN_PACKAGE)
-                .expect("the domain parses");
+        let mut document: Json = serde_json::from_str(crate::reference_fixture::DOMAIN_PACKAGE)
+            .expect("the domain parses");
         // Creation stays finite: an absent universe key is a creatable object.
         for declaration in document["types"].as_array_mut().expect("types") {
             if let Some(operations) = declaration
@@ -448,19 +446,21 @@ mod tests {
         ModelSystem::new(ModelSimulationRequest {
             input: ModelCheckInput::source(&unit.package),
             packages: &inputs.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &inputs.provisions,
             initial: vec![inputs.selected.clone()],
             universes: vec![PopulationUniverse {
                 population: inputs.population.clone(),
                 keys: inputs.universe.clone(),
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 10_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 10_000,
+                },
+                meter: crate::spine::default_accounting(1_000_000),
+                emit: EmitLimits::new(16_777_216),
             },
-            meter: crate::spine::default_accounting(1_000_000),
-            emit: EmitLimits::new(16_777_216),
         })
         .expect("the actual source model system admits")
     }

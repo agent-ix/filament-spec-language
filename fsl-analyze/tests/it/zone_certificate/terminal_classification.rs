@@ -91,7 +91,7 @@ fn check_over(
                 .expect("original subject"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
                 &world.package,
-                simulation.emit,
+                simulation.limits.emit,
             ))),
             model,
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
@@ -385,7 +385,7 @@ fn a_terminal_evaluation_stop_is_preserved_by_both_timed_paths() {
     let certificate = proved(run(world.request()));
     with_routes(&world, |mut simulation| {
         let package_route = simulation.source_package().is_none();
-        simulation.meter.work_units = 0;
+        simulation.limits.meter.work_units = 0;
         let outcome = run(simulation.clone());
         assert!(
             matches!(&outcome, ZoneCheckOutcome::Undecided { cause: ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop)), .. } if stop.limit == Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits)))

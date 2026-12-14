@@ -407,6 +407,17 @@ source_cases! {
         &[],
         &[("protocol", "step_read"), ("protocol", "step_identity_type")]
     ),
+    #[trace("FSpec-FR-322-AC-481", "FSpec-FR-322-AC-482")]
+    step_identity => supplied!(
+        "step-identity",
+        Supplies::NOTHING,
+        &[
+            "filament.op.step_identity.eq",
+            "filament.op.step_identity.ne",
+            "filament.op.step_identity.project",
+        ],
+        &[]
+    ),
     compensation => supplied!(
         "compensation",
         Supplies {

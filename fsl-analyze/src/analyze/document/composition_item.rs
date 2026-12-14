@@ -427,7 +427,7 @@ impl CompositionFront for Context<'_> {
         let graph = match crate::provider::read_package(
             &dependency,
             self.binding.packages,
-            self.limits.emit,
+            self.limits.subject.emit,
             self.limits.read,
         ) {
             Ok(read) => crate::analyze::DocumentGraphs::of_bytes(read.emission().package().bytes())

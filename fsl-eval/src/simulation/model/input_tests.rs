@@ -198,7 +198,6 @@ mod tests {
         super::super::ModelSimulationRequest {
             input,
             packages,
-            normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
             snapshots,
             initial: vec![DocumentRef {
                 authority: "test".into(),
@@ -211,24 +210,28 @@ mod tests {
                 },
                 keys: vec!["雪🙂ab".into(), "created".into()],
             }],
-            observation: fsl_semantics::model::observation::ObservationLimits::default(),
-            expansion: super::super::ExpansionLimits {
-                max_candidates: 10000,
+            limits: crate::simulation::model::SubjectRunLimits {
+                normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(
+                ),
+                observation: fsl_semantics::model::observation::ObservationLimits::default(),
+                expansion: super::super::ExpansionLimits {
+                    max_candidates: 10000,
+                },
+                meter: filament_exact::ScalarLimits {
+                    integer_bits: 1_000_000,
+                    decimal_digits: 1_000_000,
+                    scale_expansion: 1_000_000,
+                    text_input_bytes: 1_000_000,
+                    text_scalars: 1_000_000,
+                    normalized_scalars: 1_000_000,
+                    unit_edges: 1_000_000,
+                    value_occurrences: 1_000_000,
+                    work_units: 1_000_000,
+                    result_units: 1_000_000,
+                    projection_bytes: 1_000_000,
+                },
+                emit: fsl_package::EmitLimits::new(16_777_216),
             },
-            meter: filament_exact::ScalarLimits {
-                integer_bits: 1_000_000,
-                decimal_digits: 1_000_000,
-                scale_expansion: 1_000_000,
-                text_input_bytes: 1_000_000,
-                text_scalars: 1_000_000,
-                normalized_scalars: 1_000_000,
-                unit_edges: 1_000_000,
-                value_occurrences: 1_000_000,
-                work_units: 1_000_000,
-                result_units: 1_000_000,
-                projection_bytes: 1_000_000,
-            },
-            emit: fsl_package::EmitLimits::new(16_777_216),
         }
     }
 
@@ -476,7 +479,7 @@ mod tests {
             .unwrap();
         let owners = input.normalized_models().unwrap().clone();
         let request = owner_request(input, &packages, &snapshots);
-        let scope = filament_exact::WorkScope::new(request.meter);
+        let scope = filament_exact::WorkScope::new(request.limits.meter);
         let cancel = filament_exact::Cancel::new();
         let first =
             ModelSystem::new_probability_worker(request.clone(), scope.clone(), &cancel).unwrap();

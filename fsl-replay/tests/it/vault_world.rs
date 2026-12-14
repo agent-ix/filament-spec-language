@@ -698,10 +698,8 @@ impl World {
     ) -> ModelSubject<'a> {
         ModelSubject {
             simulation: ModelSimulationRequest {
-                emit: fsl_package::EmitLimits::fixture(),
                 input: fsl_eval::simulation::model::ModelCheckInput::source(package),
                 packages: &self.packages,
-                normalization: ModelNormalizationLimits::default(),
                 snapshots: &self.snapshots,
                 initial: initial.to_vec(),
                 universes: [(key("vaults"), Some(universe))]
@@ -714,11 +712,15 @@ impl World {
                         })
                     })
                     .collect(),
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 1_000_000,
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: ModelNormalizationLimits::default(),
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 1_000_000,
+                    },
+                    meter: UNLIMITED,
+                    emit: fsl_package::EmitLimits::fixture(),
                 },
-                meter: UNLIMITED,
             },
             proof_bounds: bounds,
         }
@@ -758,13 +760,7 @@ impl World {
                 initial: simulation.initial,
                 universes: simulation.universes,
             },
-            limits: fsl_replay::SubjectRunLimits {
-                normalization: simulation.normalization,
-                observation: simulation.observation,
-                expansion: simulation.expansion,
-                meter: simulation.meter,
-                emit: simulation.emit,
-            },
+            limits: simulation.limits,
             proof_bounds,
         }
     }
@@ -924,7 +920,7 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
         .expect("the temporal clause checks");
     let mut subject = world.subject();
     subject.simulation.input.source_read = Some(held);
-    subject.simulation.emit = under;
+    subject.simulation.limits.emit = under;
     let refusal = ClauseIdentity::resolve_for_run(
         fsl_package::provide_package,
         &subject.simulation,
