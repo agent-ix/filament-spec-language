@@ -424,7 +424,7 @@ fn operation_comparison(
             + operation.key().package.len() as u128
             + operation.key().node.len() as u128,
     )?;
-    let mut chain = operation.declaring().owner_chain();
+    let mut chain = operation.declaring().owner_chain().iter();
     loop {
         context.work(1)?;
         let Some(owner) = chain.next() else {
@@ -485,10 +485,6 @@ impl PackageTaskFunding for TaskFunding<'_, '_> {
                 Ok(filament_exact::Rational::from_integer(value))
             }
             CheckedLiteralValue::Rational {
-                numerator,
-                denominator,
-            }
-            | CheckedLiteralValue::Quantity {
                 numerator,
                 denominator,
             } => self

@@ -1285,7 +1285,9 @@ impl<'p> BarePackage<'p> {
     ) -> Result<Resolved<'node>, preparation::SlotFailure> {
         let package = reader.admitted;
         let graph = reader.graph;
-        let nodes = reader.nodes;
+        let nodes = reader
+            .nodes
+            .ok_or_else(|| fault("protocol-reader-retains-its-node-index"))?;
 
         let (term, site) = if checker {
             expression_term(node, op, descriptor, package, true)

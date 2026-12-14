@@ -204,6 +204,20 @@ pub trait NativeRowFunding {
     ) -> Result<(), Self::Error>;
 }
 
+impl<B: NativeRowFunding + ?Sized> NativeRowFunding for &mut B {
+    type Error = B::Error;
+
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    fn row_charge(
+        &mut self,
+        locus: NativeJoinLocus,
+        kind: NativeJoinChargeKind,
+        amount: u128,
+    ) -> Result<(), Self::Error> {
+        (**self).row_charge(locus, kind, amount)
+    }
+}
+
 impl NativeRowFunding for NativeJoinBudget {
     type Error = NativeRowError;
 

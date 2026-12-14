@@ -254,7 +254,7 @@ impl BarePackage<'_> {
             &filament_contract_model::CheckedProbabilisticClaimNode,
             &filament_contract_model::ClaimNameRow,
         ),
-        BareClauseRefusal,
+        ProbabilityReadFailure,
     > {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
@@ -608,7 +608,7 @@ impl BarePackage<'_> {
                         _ => None,
                     })
                     .ok_or_else(malformed)?;
-                Ok::<_, BareSelectionFailure>((name, object))
+                Ok::<_, ProbabilityReadFailure>((name, object))
             })
             .transpose()?;
         let confidence = read

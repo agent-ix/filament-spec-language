@@ -53,7 +53,7 @@ fn plan(
     plan_with(
         numerator,
         denominator,
-        &mut |units| caller.work(units),
+        &mut |units| caller.work(usize::try_from(units).map_err(|_| caller.overflow())?),
         &mut || caller.overflow(),
     )
 }
