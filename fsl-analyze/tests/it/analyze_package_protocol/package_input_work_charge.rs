@@ -234,7 +234,7 @@ fn small_protocol_input_graph_preserves_original_cancellation_before_work() {
 #[test]
 #[trace("FR-255-AC-66")]
 fn small_protocol_complete_input_uses_one_original_native_allowance() {
-    with_protocol(|package, bare, packages, _| {
+    with_protocol(|_, bare, packages, _| {
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
         prior(&mut original);
         let input = fsl_eval::simulation::model::PackageModelInput::of_item_inputs_cancellable(
@@ -248,12 +248,12 @@ fn small_protocol_complete_input_uses_one_original_native_allowance() {
         )
         .expect("the complete original input is funded");
         assert!(input.input().source_package().is_none());
-        let need = original.consumed();
-        eprintln!(
-            "small protocol complete input: nodes={}, work={}, storage={}, prior_work=7",
-            package.resolved_graph().nodes.len(),
-            need.work,
-            need.storage
+        assert_eq!(
+            original.consumed(),
+            NativeJoinCharge {
+                work: 375_409,
+                storage: 45_111
+            }
         );
     });
 }
