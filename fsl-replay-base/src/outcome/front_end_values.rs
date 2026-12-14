@@ -2,6 +2,7 @@
 //! The parse report and fence-check causes a command outcome reads.
 
 use fsl_foundation::{Code, Diagnostic};
+use ix_trace_rs::implements;
 
 /// FR-663's report of a completed S1 parse, including a later S2 refusal.
 #[derive(Clone, Debug)]
@@ -95,10 +96,10 @@ pub enum OriginalLimit {
 
 impl OriginalLimit {
     /// The typed cause tag of this limit.
+    #[implements("FR-255-AC-1")]
     pub const fn cause(self) -> &'static str {
         match self {
-            Self::SourceBytes { .. } => "source-bytes-exceeded",
-            Self::Lines { .. } => "source-lines-exceeded",
+            Self::SourceBytes { .. } | Self::Lines { .. } => "intake-limit-exceeded",
         }
     }
 
@@ -109,6 +110,37 @@ impl OriginalLimit {
             Self::SourceBytes { .. } => "extraction.source_bytes",
             Self::Lines { .. } => "extraction.lines",
         }
+    }
+
+    /// The existing intake-limit projection for this whole-document size
+    /// ceiling (FR-255 Behavior 1).
+    #[implements("FR-255-AC-1")]
+    pub fn catalog_fields(
+        self,
+    ) -> Option<std::collections::BTreeMap<&'static str, String>> {
+        use fsl_semantics::model::normalize::{IntakeLimit, ModelRefusalCause};
+        let (limit, bound, actual) = match self {
+            Self::SourceBytes { actual, maximum } => (
+                IntakeLimit::SourceBytes,
+                u64::try_from(maximum).ok()?,
+                u64::try_from(actual).ok()?,
+            ),
+            Self::Lines {
+                actual: Some(actual),
+                maximum,
+            } => (
+                IntakeLimit::Lines,
+                u64::try_from(maximum).ok()?,
+                u64::try_from(actual).ok()?,
+            ),
+            Self::Lines { actual: None, .. } => return None,
+        };
+        ModelRefusalCause::IntakeLimitExceeded {
+            limit,
+            bound,
+            actual,
+        }
+        .catalog_fields()
     }
 }
 

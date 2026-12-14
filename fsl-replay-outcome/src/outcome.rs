@@ -6136,7 +6136,7 @@ impl OutcomeDocument {
     /// line limit is reached by the extraction preflight over the source
     /// bytes, so it settles incomplete at S0 with its typed cause.
     #[cfg(feature = "filament-extraction")]
-    #[implements("FR-662-AC-4")]
+    #[implements("FR-662-AC-4", "FR-255-AC-1")]
     pub fn from_native_fence_failure(
         failure: &StageFailure<fsl_replay_base::outcome::front_end_values::FenceCheckCause>,
     ) -> Self {
@@ -6146,13 +6146,23 @@ impl OutcomeDocument {
                 FenceCheckCause::Extraction(_) => None,
                 FenceCheckCause::OriginalLimit(_) => Some(OutcomeStage::S0),
             };
+            let details = match cause {
+                FenceCheckCause::Extraction(_) => None,
+                FenceCheckCause::OriginalLimit(limit) => limit.catalog_fields().map(|fields| {
+                    fields
+                        .into_iter()
+                        .map(|(name, value)| (name.to_owned(), serde_json::Value::String(value)))
+                        .collect()
+                }),
+            };
             Self::new(Operation::Check, last_stage, cause.code().category()).with_diagnostics(
                 vec![OutcomeDiagnostic::new(
                     cause.cause(),
                     cause.code().as_str(),
                     None,
                     cause.to_string(),
-                )],
+                )
+                .with_details(details)],
             )
         };
         match failure {

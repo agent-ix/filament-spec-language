@@ -529,11 +529,21 @@ mod diagnostic_messages_have_no_debug_text {
         let diagnostics = long["diagnostics"].as_array().expect("diagnostics");
         assert_eq!(diagnostics.len(), 1, "{long}");
         assert_eq!(diagnostics[0]["code"], "resource_exhausted", "{long}");
-        assert_eq!(diagnostics[0]["cause"], "source-lines-exceeded", "{long}");
+        assert_eq!(diagnostics[0]["cause"], "intake-limit-exceeded", "{long}");
+        assert_eq!(
+            diagnostics[0]["details"],
+            json!({
+                "kind": "line-count-exceeded",
+                "bound": "4096",
+                "actual": "4098",
+                "setting": "extraction.lines"
+            }),
+            "{long}"
+        );
         let message = diagnostics[0]["message"].as_str().expect("a message");
         assert_eq!(
             message,
-            "resource_exhausted (source-lines-exceeded): original document has 4098 lines, \
+            "resource_exhausted (intake-limit-exceeded): original document has 4098 lines, \
              over the extraction line limit 4096; raise the check limit `extraction.lines`"
         );
         assert_no_debug_text(message, &[]);
@@ -557,11 +567,21 @@ mod diagnostic_messages_have_no_debug_text {
         assert_eq!(diagnostics.len(), 1, "{long}");
         let diagnostic = &diagnostics[0];
         assert_eq!(diagnostic["code"], "resource_exhausted", "{long}");
-        assert_eq!(diagnostic["cause"], "source-lines-exceeded", "{long}");
+        assert_eq!(diagnostic["cause"], "intake-limit-exceeded", "{long}");
+        assert_eq!(
+            diagnostic["details"],
+            json!({
+                "kind": "line-count-exceeded",
+                "bound": "4096",
+                "actual": "4097",
+                "setting": "extraction.lines"
+            }),
+            "{long}"
+        );
         let message = diagnostic["message"].as_str().expect("a message");
         assert_eq!(
             message,
-            "resource_exhausted (source-lines-exceeded): original document has 4097 lines, \
+            "resource_exhausted (intake-limit-exceeded): original document has 4097 lines, \
              over the extraction line limit 4096; raise the check limit `extraction.lines`"
         );
         assert_no_debug_text(message, &[]);
@@ -570,21 +590,48 @@ mod diagnostic_messages_have_no_debug_text {
         assert_eq!(fitting["category"], "success", "{fitting}");
         assert_eq!(exit, 0, "{fitting}");
         assert_eq!(fitting["diagnostics"], json!([]), "{fitting}");
+    }
 
-        // The byte limit is the same kind of whole-document limit.
+    /// FR-662-AC-4 over FR-030's preflight byte limit: exactly 1,048,576
+    /// source bytes are admitted and one byte more is incomplete at S0 with
+    /// the typed cause, byte count, bound and setting.
+    #[test]
+    #[trace("FR-662-AC-4", "FR-030-AC-5")]
+    fn check_markdown_byte_limit_names_stage_cause_and_setting() {
+        let (exit, fitting) = check_markdown(&"a".repeat(fsl_source::MAX_SOURCE_BYTES));
+        assert_eq!(fitting["category"], "success", "{fitting}");
+        assert_eq!(exit, 0, "{fitting}");
+        assert_eq!(fitting["diagnostics"], json!([]), "{fitting}");
+
+        // One byte over the bound has the same typed whole-document limit.
         let (exit, wide) = check_markdown(&"a".repeat(fsl_source::MAX_SOURCE_BYTES + 1));
+        assert_eq!(wide["category"], "incomplete", "{wide}");
         assert_eq!(exit, 22, "{wide}");
         assert_eq!(wide["last_stage"], "S0", "{wide}");
         assert_eq!(wide["items"], json!([]), "{wide}");
-        let diagnostic = &wide["diagnostics"][0];
-        assert_eq!(diagnostic["cause"], "source-bytes-exceeded", "{wide}");
+        let diagnostics = wide["diagnostics"].as_array().expect("diagnostics");
+        assert_eq!(diagnostics.len(), 1, "{wide}");
+        let diagnostic = &diagnostics[0];
+        assert_eq!(diagnostic["code"], "resource_exhausted", "{wide}");
+        assert_eq!(diagnostic["cause"], "intake-limit-exceeded", "{wide}");
+        assert_eq!(
+            diagnostic["details"],
+            json!({
+                "kind": "input-bytes-exceeded",
+                "bound": "1048576",
+                "actual": "1048577",
+                "setting": "extraction.source_bytes"
+            }),
+            "{wide}"
+        );
         assert_eq!(
             diagnostic["message"],
-            "resource_exhausted (source-bytes-exceeded): original document has 1048577 bytes, \
+            "resource_exhausted (intake-limit-exceeded): original document has 1048577 bytes, \
              over the extraction byte limit 1048576; raise the check limit \
              `extraction.source_bytes`",
             "{wide}"
         );
+        assert_no_debug_text(diagnostic["message"].as_str().expect("a message"), &[]);
     }
 
     /// The single diagnostic of `inspect --handoff` over `handoff`.
