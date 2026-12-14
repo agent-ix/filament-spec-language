@@ -55,6 +55,7 @@ mod protocol_composition;
 mod protocol_conformance;
 mod protocol_read_back;
 mod protocol_recording_fixture_handoffs;
+mod protocol_recording_recommend;
 mod provider_schema_support;
 #[allow(
     dead_code,
