@@ -751,7 +751,6 @@ baseline	fsl-analyze	method	plan::PlanStatus::satisfies_requires
 baseline	fsl-analyze	method	plan_adapter::PlanAdapterInput::new
 baseline	fsl-analyze	method	plan_adapter::PlanObjective::direction
 baseline	fsl-analyze	method	plan_adapter::PlanObjective::expression
-baseline	fsl-analyze	method	plan_adapter::ValueForm::write
 baseline	fsl-analyze	method	protocol_analysis::conformance::ConformanceReplayRefusal::cause
 baseline	fsl-analyze	method	protocol_analysis::conformance::ConformanceReplayRefusal::code
 baseline	fsl-analyze	method	protocol_analysis::conformance::ConformanceReplayRefusal::native_join
@@ -4578,11 +4577,8 @@ baseline	fsl-eval	field	simulation::model::input::BodyReads::literals
 baseline	fsl-eval	field	simulation::model::input::BodyReads::reads
 baseline	fsl-eval	field	simulation::model::input::ModelCheckInput::admitted
 baseline	fsl-eval	field	simulation::model::input::ModelCheckInput::clock_declarations
-baseline	fsl-eval	field	simulation::model::input::ModelCheckInput::operations
-baseline	fsl-eval	field	simulation::model::input::ModelCheckInput::probabilistic
 baseline	fsl-eval	field	simulation::model::input::ModelCheckInput::read_rewards
 baseline	fsl-eval	field	simulation::model::input::ModelCheckInput::source_packages
-baseline	fsl-eval	field	simulation::model::input::ModelCheckInput::source_probabilistic
 baseline	fsl-eval	field	simulation::model::input::ModelCheckInput::terminals
 baseline	fsl-eval	field	simulation::model::input::ModelTerminal::declaration
 baseline	fsl-eval	field	simulation::model::input::ModelTerminal::model
@@ -5320,9 +5316,7 @@ baseline	fsl-eval	method	simulation::model::ModelSystem::packed_layout
 baseline	fsl-eval	method	simulation::model::ModelSystem::packed_state_key
 baseline	fsl-eval	method	simulation::model::ModelSystem::pending_schedule_key_bytes_with_budget
 baseline	fsl-eval	method	simulation::model::ModelSystem::pending_transition_key_bytes_with_budget
-baseline	fsl-eval	method	simulation::model::ModelSystem::plan_cancel_handle
 baseline	fsl-eval	method	simulation::model::ModelSystem::recording_reference_with_budget
-baseline	fsl-eval	method	simulation::model::ModelSystem::recording_root_reference_with_budget
 baseline	fsl-eval	method	simulation::model::ModelSystem::rooted_domains
 baseline	fsl-eval	method	simulation::model::ModelSystem::scheduled_transition_key_bytes_with_budget
 baseline	fsl-eval	method	simulation::model::ModelSystem::set_probability_admission
@@ -5479,8 +5473,6 @@ baseline	fsl-eval	method	simulation::model::timed::TaskTimingRow::work_upper
 baseline	fsl-eval	method	simulation::model::timed::TimedBehaviour::advance
 baseline	fsl-eval	method	simulation::model::timed::TimedBehaviour::clause_reading
 baseline	fsl-eval	method	simulation::model::timed::TimedBehaviour::timed_trace
-baseline	fsl-eval	method	simulation::model::timed::TimedPosition::stamp
-baseline	fsl-eval	method	simulation::model::timed::TimedPosition::state
 baseline	fsl-eval	method	simulation::model::timed::TimedPosition::step
 baseline	fsl-eval	method	simulation::model::timed::TimedState::into_parts
 baseline	fsl-eval	method	simulation::model::timed::TimedSystem::actions_with_budget_and_findings
@@ -7287,14 +7279,11 @@ baseline	fsl-forms	field	syntax::WorkloadWeightForm::weight
 baseline	fsl-forms	function	clause_text::parse_type_text
 baseline	fsl-forms	function	test_support::tc2090_reversed_punctual_subtrees
 baseline	fsl-forms	function	test_support::tc2090_unit_with_reversed_punctual_subtrees
-baseline	fsl-forms	method	cst::CompleteCause::as_str
-baseline	fsl-forms	method	cst::CompleteCause::identity_label
 baseline	fsl-forms	method	cst::CompleteDiagnostic::source_identity
 baseline	fsl-forms	method	cst::CompleteDiagnostic::source_path
 baseline	fsl-forms	method	cst::CstToken::class
 baseline	fsl-forms	method	cst::CstToken::span
 baseline	fsl-forms	method	cst::CstToken::spelling
-baseline	fsl-forms	method	cst::CstView::tokens
 baseline	fsl-forms	method	cst::ParserContext::parse
 baseline	fsl-forms	method	cst::ParserContext::parse_type_text
 baseline	fsl-forms	method	dispatch::ConstructKind::as_str
@@ -7307,7 +7296,6 @@ baseline	fsl-forms	method	dispatch::ParsedForm::form
 baseline	fsl-forms	method	dispatch::ParsedForm::into_form
 baseline	fsl-forms	method	dispatch::ParsedForm::span
 baseline	fsl-forms	method	dispatch::ParsedUnit::edition
-baseline	fsl-forms	method	dispatch::ParsedUnit::forms
 baseline	fsl-forms	method	protocol_control::ProtocolMemberForm::span
 baseline	fsl-forms	method	spans::ExpressionSpans::binder_spans
 baseline	fsl-forms	method	spans::ExpressionSpans::cut
@@ -7317,7 +7305,6 @@ baseline	fsl-forms	method	spans::ExpressionSpans::joined
 baseline	fsl-forms	method	spans::ExpressionSpans::locate
 baseline	fsl-forms	method	spans::ExpressionSpans::subtree
 baseline	fsl-forms	method	syntax::ExprNode::binders
-baseline	fsl-forms	method	syntax::ExprNode::children
 baseline	fsl-forms	method	syntax::Expression::absent
 baseline	fsl-forms	method	syntax::Expression::cut
 baseline	fsl-forms	method	syntax::Expression::cut_removing
@@ -7826,7 +7813,6 @@ baseline	fsl-forms	reexport	WorkloadWeightForm::operation
 baseline	fsl-forms	reexport	WorkloadWeightForm::span
 baseline	fsl-forms	reexport	WorkloadWeightForm::weight
 baseline	fsl-forms	reexport	parse_type_text
-baseline	fsl-forms	struct	cst::CstToken
 baseline	fsl-forms	variant	cst::TokenClass::Other
 baseline	fsl-forms	variant	dispatch::LeadingTokenKind::Abstraction
 baseline	fsl-forms	variant	dispatch::LeadingTokenKind::Body
@@ -7951,9 +7937,7 @@ baseline	fsl-foundation	method	diagnostic::RefusalRecord::locus
 baseline	fsl-foundation	method	diagnostic::admission_path::AdmissionPath::into_steps
 baseline	fsl-foundation	method	diagnostic::admission_path::AdmissionPath::steps
 baseline	fsl-foundation	method	diagnostic::budget::BudgetDenial::actual
-baseline	fsl-foundation	method	diagnostic::budget::BudgetDenial::limit
 baseline	fsl-foundation	method	diagnostic::budget::BudgetDenial::project_catalog_fields
-baseline	fsl-foundation	method	diagnostic::budget::BudgetDenial::setting
 baseline	fsl-foundation	method	diagnostic::crate::source::Source::read
 baseline	fsl-foundation	method	diagnostic::crate::source_map::SourceMap::map_span
 baseline	fsl-foundation	method	diagnostic::crate::source_map::SourceMap::verify
@@ -7965,7 +7949,6 @@ baseline	fsl-foundation	method	diagnostic::fault::FaultEnvelope::source_error
 baseline	fsl-foundation	method	diagnostic::fault::FaultEnvelope::stage
 baseline	fsl-foundation	method	diagnostic::locus::Locus::regions
 baseline	fsl-foundation	method	diagnostic::stage::LimitExceeded::render
-baseline	fsl-foundation	method	diagnostic::stage::LimitKind::catalog_cause
 baseline	fsl-foundation	method	diagnostic::stage::LimitKind::noun
 baseline	fsl-foundation	method	diagnostic::stage::StageFailure::category
 baseline	fsl-foundation	method	diagnostic::stage::StageFailure::payload
@@ -8002,17 +7985,13 @@ baseline	fsl-foundation	method	setting::Setting::greatest_bound
 baseline	fsl-foundation	method	setting::Setting::index
 baseline	fsl-foundation	method	setting::Setting::is_positive_count
 baseline	fsl-foundation	method	setting::SettingName::name
-baseline	fsl-foundation	method	source::Source::locate
 baseline	fsl-foundation	method	source::Source::region_ref
-baseline	fsl-foundation	method	source::Source::render
 baseline	fsl-foundation	method	source::SourceIdentity::is_named
 baseline	fsl-foundation	method	source::SourceLabel::as_str
 baseline	fsl-foundation	method	source::provenance::PackageSourceMap::resolve
 baseline	fsl-foundation	method	source_map::SourceMap::layout
 baseline	fsl-foundation	method	source_map::SourceMap::map_region
 baseline	fsl-foundation	method	source_map::SourceMap::map_region_ref
-baseline	fsl-foundation	method	source_map::SourceMap::region
-baseline	fsl-foundation	method	source_map::SourceMap::segments
 baseline	fsl-foundation	method	tally::Tally::add
 baseline	fsl-foundation	method	wire_format::WireFormat::admit
 baseline	fsl-foundation	module	identity_limits
@@ -8818,9 +8797,7 @@ baseline	fsl-package-read	method	evaluation_view::ProtocolSource::location
 baseline	fsl-package-read	method	evaluation_view::ProtocolSource::name
 baseline	fsl-package-read	method	evaluation_view::ProtocolSource::value_type
 baseline	fsl-package-read	method	evaluation_view::TermHandle::checked_body
-baseline	fsl-package-read	method	evaluation_view::TermHandle::node
 baseline	fsl-package-read	method	evaluation_view::TermHandle::package
-baseline	fsl-package-read	method	evaluation_view::TermHandle::view
 baseline	fsl-package-read	method	export::ExportRefusal::code
 baseline	fsl-package-read	method	model_relation_form::BareModelRelation::components
 baseline	fsl-package-read	method	model_relation_form::BareModelRelation::executions
@@ -11221,6 +11198,8 @@ baseline	fsl-replay-base	method	statistical::claim::StatisticalMethod::coverage
 baseline	fsl-replay-base	method	statistical::settle::vocabulary::NotStatisticalRequest::diagnostic
 baseline	fsl-replay-base	method	statistical::settle::vocabulary::StatisticalRecord::category
 baseline	fsl-replay-base	method	statistical::settle::vocabulary::StatisticalRecord::measured
+baseline	fsl-replay-base	method	statistical::verdict::StatisticalConfidence::alpha
+baseline	fsl-replay-base	method	statistical::verdict::StatisticalConfidence::beta
 baseline	fsl-replay-base	method	supplied_limits::SuppliedLimitsRefusal::code
 baseline	fsl-replay-base	method	target::ModelSubjectTarget::model_root
 baseline	fsl-replay-base	method	target::ReplayEntry::name
@@ -13658,7 +13637,6 @@ baseline	fsl-route	method	CandidateSet::is_empty
 baseline	fsl-route	method	CandidateSet::kind
 baseline	fsl-route	method	CandidateSet::missing_fairness_kinds
 baseline	fsl-route	method	CandidateSet::missing_reduction
-baseline	fsl-route	method	CandidateSet::requested_backend
 baseline	fsl-route	method	CandidateSet::without
 baseline	fsl-route	method	DynamicsKind::from_wire
 baseline	fsl-route	method	DynamicsKind::to_wire
@@ -13712,7 +13690,6 @@ baseline	fsl-route	method	model_request::UnanchoredItem::catalog_code
 baseline	fsl-route	method	model_request::UnanchoredItem::detail
 baseline	fsl-route	method	model_request::WrittenRequest::declared
 baseline	fsl-route	method	model_request::WrittenRequest::index_of
-baseline	fsl-route	method	model_request::WrittenRequest::items
 baseline	fsl-route	method	model_request::WrittenRequest::obligation
 baseline	fsl-route	method	model_request::WrittenRequest::unanchored
 baseline	fsl-route	method	reductions::Reductions::obligation_identity
@@ -14375,14 +14352,11 @@ baseline	fsl-semantics-check	method	check::PackageDeclarations::check_with_proto
 baseline	fsl-semantics-check	method	check::PackageDeclarations::check_with_protocol_results
 baseline	fsl-semantics-check	method	check::PackageDeclarations::check_with_protocol_results_and_cancel
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::check_clause_expression
-baseline	fsl-semantics-check	method	check::SourceCheckedGraph::check_expression
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::check_postcondition_expression
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::check_quantity_conversion
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::clock_declaration_table
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::dereferences
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::drop_temporal_guard_left_conjunct_after_s3
-baseline	fsl-semantics-check	method	check::SourceCheckedGraph::field_domain
-baseline	fsl-semantics-check	method	check::SourceCheckedGraph::finite_hyper_expression
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::function_check_mode
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::hybrid_syntheses
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::imported_graph_for_source
@@ -14391,9 +14365,7 @@ baseline	fsl-semantics-check	method	check::SourceCheckedGraph::losses
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::operation_anchor_of
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::operation_clause_artifact
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::operation_clause_span
-baseline	fsl-semantics-check	method	check::SourceCheckedGraph::operation_frame_by_anchor
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::owning_model
-baseline	fsl-semantics-check	method	check::SourceCheckedGraph::population_domain
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::population_key
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::protocol_order
 baseline	fsl-semantics-check	method	check::SourceCheckedGraph::resolve_source_operation
@@ -14431,7 +14403,6 @@ baseline	fsl-semantics-check	method	check::abstraction::FrameNodes::frame
 baseline	fsl-semantics-check	method	check::abstraction::SourceCheckedGraph::abstraction
 baseline	fsl-semantics-check	method	check::abstraction::SourceCheckedGraph::abstraction_nodes
 baseline	fsl-semantics-check	method	check::abstraction::SourceCheckedGraph::check_abstraction
-baseline	fsl-semantics-check	method	check::abstraction::SourceCheckedGraph::item_elements
 baseline	fsl-semantics-check	method	check::assemble::AssemblyCause::catalog_code
 baseline	fsl-semantics-check	method	check::assemble::AssemblyCause::catalog_fields
 baseline	fsl-semantics-check	method	check::assemble::AssemblyCause::code
@@ -14455,7 +14426,6 @@ baseline	fsl-semantics-check	method	check::check::PackageDeclarations::with_exte
 baseline	fsl-semantics-check	method	check::check::PackageDeclarations::with_refinement_internals
 baseline	fsl-semantics-check	method	check::check::PackageDeclarations::with_refinement_support
 baseline	fsl-semantics-check	method	check::check::PackageDeclarations::with_unwritten_protocols
-baseline	fsl-semantics-check	method	check::check::PackageDeclarations::with_unwritten_refinements
 baseline	fsl-semantics-check	method	check::check::Scope::dispatch_operations
 baseline	fsl-semantics-check	method	check::check::Scope::enum_member_index
 baseline	fsl-semantics-check	method	check::check::Scope::enums
@@ -14465,7 +14435,6 @@ baseline	fsl-semantics-check	method	check::check::Scope::imported_graph
 baseline	fsl-semantics-check	method	check::check::Scope::operations
 baseline	fsl-semantics-check	method	check::check::Scope::record_slot
 baseline	fsl-semantics-check	method	check::check::Scope::scope_view
-baseline	fsl-semantics-check	method	check::check::Scope::types
 baseline	fsl-semantics-check	method	check::check::Scope::variant_type
 baseline	fsl-semantics-check	method	check::check::Scope::variant_types
 baseline	fsl-semantics-check	method	check::claims::ClaimSite::location
@@ -14492,8 +14461,6 @@ baseline	fsl-semantics-check	method	check::claims::ValueClaim::is_bounded
 baseline	fsl-semantics-check	method	check::claims::ValueClaim::kind
 baseline	fsl-semantics-check	method	check::claims::ValueClaim::site
 baseline	fsl-semantics-check	method	check::claims::map::RequirementMap::contains_key
-baseline	fsl-semantics-check	method	check::claims::map::RequirementMap::get
-baseline	fsl-semantics-check	method	check::claims::map::RequirementMap::get_kind
 baseline	fsl-semantics-check	method	check::claims::map::RequirementMap::is_empty
 baseline	fsl-semantics-check	method	check::claims::map::RequirementMap::keys
 baseline	fsl-semantics-check	method	check::claims::map::RequirementMap::new
@@ -14525,7 +14492,6 @@ baseline	fsl-semantics-check	method	check::graph_facts::SourceCheckedGraph::prot
 baseline	fsl-semantics-check	method	check::graph_facts::SourceCheckedGraph::refinements_with_facts
 baseline	fsl-semantics-check	method	check::graph_facts::SourceCheckedGraph::state_graph_claim_facts_of
 baseline	fsl-semantics-check	method	check::graph_facts::SourceCheckedGraph::step_relation_facts_of
-baseline	fsl-semantics-check	method	check::graph_facts::SourceCheckedGraph::temporal_clause_facts_of
 baseline	fsl-semantics-check	method	check::graph_facts::SourceCheckedGraph::timed_model_facts_of
 baseline	fsl-semantics-check	method	check::guarantee::CheckedImplementationGuarantee::fairness
 baseline	fsl-semantics-check	method	check::guarantee::CheckedImplementationGuarantee::initial
@@ -14590,20 +14556,14 @@ baseline	fsl-semantics-check	method	check::induction::SourceCheckedGraph::induct
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::authored_operands
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::compared_operands
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::enum_members
-baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::operand_type_facts
-baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::operator
-baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::schedule
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::unit_type_facts
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerIdentity::application
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerIdentity::location
-baseline	fsl-semantics-check	method	check::ir::EqualityProducerIdentity::operand_type_nodes
-baseline	fsl-semantics-check	method	check::ir::EqualityProducerIdentity::text_plan_type_nodes
 baseline	fsl-semantics-check	method	check::lowering::NodeRecursion::anchor
 baseline	fsl-semantics-check	method	check::lowering::NodeRecursion::members
 baseline	fsl-semantics-check	method	check::lowering::NodeRecursion::ordinal
 baseline	fsl-semantics-check	method	check::lowering::NodeRecursion::size
 baseline	fsl-semantics-check	method	check::lowering::SemanticGraph::composite_node
-baseline	fsl-semantics-check	method	check::lowering::SemanticGraph::nodes
 baseline	fsl-semantics-check	method	check::lowering::SemanticGraph::remove
 baseline	fsl-semantics-check	method	check::lowering::SemanticGraph::selected_model_enum_declarations
 baseline	fsl-semantics-check	method	check::lowering::SemanticGraph::selected_model_enum_members
@@ -14819,11 +14779,9 @@ baseline	fsl-semantics-check	method	check::source_facts::protocol::ProtocolFacts
 baseline	fsl-semantics-check	method	check::source_facts::protocol::ProtocolFacts::relationship_span
 baseline	fsl-semantics-check	method	check::source_facts::protocol::ProtocolFacts::requirement_span
 baseline	fsl-semantics-check	method	check::source_facts::protocol::ProtocolFacts::terminal_node
-baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::abstract_fairness
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::abstract_model_version
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::abstract_operation_fairness
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::class_catalog
-baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::concrete_fairness
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::concrete_model_selection
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::concrete_model_version
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::concrete_operation_fairness
@@ -14832,7 +14790,6 @@ baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementF
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::property_form
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::requirement_occurrence
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::step
-baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::step_simulations
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::step_sources
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RefinementFacts::v2_emittable
 baseline	fsl-semantics-check	method	check::source_facts::refinement::RowFacts::site
@@ -15986,7 +15943,6 @@ baseline	fsl-semantics-model	method	model::normalize::EffectiveView::validate_or
 baseline	fsl-semantics-model	method	model::normalize::EffectiveView::with_operation_bodies
 baseline	fsl-semantics-model	method	model::normalize::EffectiveView::with_resolved_source_member_types
 baseline	fsl-semantics-model	method	model::normalize::ModelRefusal::catalog_code
-baseline	fsl-semantics-model	method	model::normalize::ObjectUniverse::identity
 baseline	fsl-semantics-model	method	model::normalize::ObjectUniverse::identity_view
 baseline	fsl-semantics-model	method	model::normalize::Refusals::into_first
 baseline	fsl-semantics-model	method	model::normalize::Refusals::len
