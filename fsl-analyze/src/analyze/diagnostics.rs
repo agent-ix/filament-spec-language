@@ -77,8 +77,10 @@ mod native_protocol_record;
 
 pub(super) use native_protocol_record::{
     consume_model_prepared_protocol, consume_protocol_preparation, consume_protocol_system,
-    consume_unprepared_protocol, finish_native_protocol_record, NativeProtocolRecord,
+    consume_unprepared_protocol, finish_native_protocol_record,
 };
+
+pub use native_protocol_record::NativeProtocolRecord;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use native_protocol_record::{

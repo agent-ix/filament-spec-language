@@ -815,7 +815,7 @@ where
 
     let settled = &mut record.0;
     if finalizer.accounting_handed_off {
-        *settled.accounting = Box::new(accounting);
+        *settled.accounting = accounting;
     } else if matches!(settled.accounting.as_ref(), Ok(current)
         if current.settled_by()
             == fsl_replay::outcome::accounting::AccountingSettlement::Result)
@@ -898,10 +898,10 @@ where
             accounting.is_some(),
         )?;
         if let Some(accounting) = accounting {
-            *record.accounting = Box::new(std::mem::replace(
+            *record.accounting = std::mem::replace(
                 accounting,
                 Err(fsl_replay::outcome::accounting::AccountingError::Identity),
-            ));
+            );
             super::settlement::accounting::finish(&mut record, self.engine, self.owner);
             *accounting = std::mem::replace(
                 &mut *record.accounting,
