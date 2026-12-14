@@ -622,9 +622,10 @@ fn fcd_member_path(pointer: &str) -> fsl_semantics::model::normalize::MemberPath
     fsl_semantics::model::normalize::MemberPath::from_document_location(&path)
 }
 
+#[implements("FR-056-AC-33", "FR-105-AC-21")]
 fn located_span(
     diagnostic: &agent_ix_semantic_ir::diag::Located,
-) -> (Option<String>, Option<fsl_foundation::source::LocatedSpan>) {
+) -> (Option<String>, Option<fsl_foundation::SourceCoordinates>) {
     let Some(source) = &diagnostic.locus else {
         return (None, None);
     };
@@ -632,27 +633,25 @@ fn located_span(
         .get("sourceIdentity")
         .and_then(agent_ix_semantic_ir::json::Json::as_str)
         .map(str::to_owned);
-    let span = match (
-        source
-            .get("startLine")
-            .and_then(agent_ix_semantic_ir::json::Json::as_i64),
-        source
-            .get("startColumn")
-            .and_then(agent_ix_semantic_ir::json::Json::as_i64),
-    ) {
-        (Some(line), Some(column)) if line >= 0 && column >= 0 => {
-            let position = fsl_foundation::source::Position {
-                byte: 0,
-                line: line as usize,
-                column: column as usize,
-            };
-            Some(fsl_foundation::source::LocatedSpan {
-                start: position,
-                end: position,
-            })
-        }
-        _ => None,
+    let coordinate = |name| {
+        let integer = source.get(name)?.as_i64()?;
+        let Ok(value) = u64::try_from(integer) else {
+            return None;
+        };
+        core::num::NonZeroU64::new(value)
     };
+    let point = |line, column| {
+        Some(fsl_foundation::SourcePoint {
+            line: coordinate(line)?,
+            column: coordinate(column)?,
+        })
+    };
+    let span = point("startLine", "startColumn").map(|start| {
+        fsl_foundation::SourceCoordinates {
+            start,
+            end: point("endLine", "endColumn").unwrap_or(start),
+        }
+    });
     (artifact, span)
 }
 

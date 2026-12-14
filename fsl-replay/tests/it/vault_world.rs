@@ -318,10 +318,11 @@ fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_text(
+        fsl_forms::parse_clause_form(
             &qsl3309_parser_context,
             text,
             fsl_cst::SyntaxLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     })
     .expect("the operation clauses parse");
