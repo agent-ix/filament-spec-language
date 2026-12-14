@@ -51,7 +51,7 @@ pub(super) fn prepare(
         ),
         overrides,
     );
-    let certification = super::super::analyze::certification_from_profile_selections(
+    let certification = CertificationPolicy::for_assurance_selections(
         super::super::analyze::read_certification_override(request.require_certified.clone())?,
         &admitted.package.lock().profile_selections,
     );
