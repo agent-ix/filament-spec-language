@@ -106,8 +106,8 @@ fn assert_imported_use_oracle(
                 return Err(format!("{name}: unexpected native child path {path:?}"));
             };
             let region = &visit.row.region;
-            if region.source.authority != fixture::PACKAGE
-                || region.source.identity != fixture::id(&format!("Counter/{name}"))
+            if region.source.authority.as_ref() != fixture::PACKAGE
+                || region.source.identity.as_ref() != fixture::id(&format!("Counter/{name}")).as_str()
                 || (region.start, region.end) != *wanted
             {
                 return Err(format!("{name} {path:?}: {region:?}, expected {wanted:?}"));
