@@ -1111,7 +1111,9 @@ fn a_source_endpoint_needs_a_whole_box_strictly_outward_boundary() {
         ));
         let source = bx(&[("x", start.0, start.1), ("t", "0", "0"), ("flag", "0", "0")]);
         let tube = bx(&[("x", start.0, end.1), ("t", "0", "1"), ("flag", "0", "0")]);
-        let child = bx(&[("x", end.0, end.1), ("t", "1", "1"), ("flag", "1", "1")]);
+        // Jump inclusion reads the whole guarded a-priori box, which can be
+        // wider than the advance used by endpoint ownership.
+        let child = bx(&[("x", start.0, end.1), ("t", "1", "1"), ("flag", "1", "1")]);
         let certificate = flowpipe(vec![
             step("A", ("0", "1"), "1", &source, &tube),
             jump("B", (0, 0), ("1", "1"), "1", &child, &child),
