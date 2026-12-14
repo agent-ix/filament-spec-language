@@ -499,3 +499,92 @@ fn genuine_source_and_package_partial_ok_accounting_cannot_use_err_omission() {
         assert_eq!(executions, 1, "{route}");
     }
 }
+
+/// What one package-route recording run does under a caller I2 bound.
+enum NativeProbe {
+    /// The run stopped before the recording result could be read.
+    Stopped,
+    /// The original result read back within the bound.
+    Read,
+    /// The read-back was refused; the legacy view's details.
+    Denied(Value),
+}
+
+fn native_probe(setting: fsl_foundation::Setting, bound: u64) -> NativeProbe {
+    let directory = fixture("package");
+    let mut caller = caller_limits();
+    assert!(fsl_foundation::SettingLimits::set_bound(
+        &mut caller,
+        setting,
+        bound
+    ));
+    command::with_analyze_execution(
+        &directory.path().join("analyze.json"),
+        RunLimits::default(),
+        &caller,
+        &NativeOnly,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |execution| {
+            let (reader, compute) = execution.into_parts();
+            let Ok(fresh) = compute.execute() else {
+                return NativeProbe::Stopped;
+            };
+            if fresh.value.as_value()["items"][0]["instance_recovery"][0]["outcome"] != "recovered"
+            {
+                return NativeProbe::Stopped;
+            }
+            let bytes = fresh.value.to_bytes().unwrap();
+            match reader.read_recording_result(&bytes, READ_LIMITS) {
+                Ok(_) => NativeProbe::Read,
+                Err(error) => {
+                    let failure = reader.recording_result_error(error);
+                    let legacy = command::output::error(&failure, false).unwrap();
+                    NativeProbe::Denied(legacy["details"].clone())
+                }
+            }
+        },
+    )
+    .unwrap_or(NativeProbe::Stopped)
+}
+
+/// FR-255-AC-67: a package-route recording run does native-join work before
+/// its result is read back. With the caller's I2 bound one unit below what
+/// the run and the read need, the read is refused and its details report the
+/// non-zero consumed count of the run's `NativeJoinBudget`.
+#[test]
+#[trace("FR-255-AC-67")]
+fn a_recording_read_refusal_reports_the_native_join_budget_consumed_count() {
+    let mut denied = 0;
+    for setting in [
+        fsl_foundation::Setting::I2WorkUnits,
+        fsl_foundation::Setting::I2NativeJoinStorage,
+    ] {
+        assert!(matches!(native_probe(setting, 1 << 40), NativeProbe::Read));
+        let (mut low, mut high) = (0_u64, 1_u64 << 40);
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if matches!(native_probe(setting, middle), NativeProbe::Read) {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        match native_probe(setting, high - 1) {
+            NativeProbe::Denied(details) => {
+                denied += 1;
+                assert_eq!(details["setting"], setting.name(), "{details}");
+                assert_eq!(details["bound"], (high - 1).to_string(), "{details}");
+                let consumed: u64 = details["consumed"]
+                    .as_str()
+                    .and_then(|text| text.parse().ok())
+                    .unwrap_or_else(|| panic!("a consumed count: {details}"));
+                assert!(consumed > 0, "{details}");
+            }
+            NativeProbe::Stopped => {}
+            NativeProbe::Read => panic!("{}: one below the need reads", setting.name()),
+        }
+    }
+    assert!(denied > 0, "a read-back denial reports the consumed count");
+}

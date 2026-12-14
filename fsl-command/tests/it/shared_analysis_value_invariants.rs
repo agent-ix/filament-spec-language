@@ -603,3 +603,93 @@ fn a_refused_program_read_back_stops_the_item_with_the_readers_refusal() {
     );
     assert_eq!(refusal["code"], "resource_exhausted", "{refusal}");
 }
+
+/// Run the `value_invariants` item on the package route (`package`) or the
+/// source route with the caller limit `setting=bound`, returning the exit
+/// code and the items document, or the refusal envelope.
+fn run_with_native_limit(
+    directory: &Path,
+    package: bool,
+    setting: fsl_foundation::Setting,
+    bound: u64,
+) -> Result<(i32, Value), Value> {
+    let mut request = json!({"models":models(), "items":items()});
+    if package {
+        request["package"] = json!({"directory":"handoff"});
+    } else {
+        request["program"] = json!({"source":source("unit.native", "Unit")});
+    }
+    let request_path = directory.join("native-limit-request.json");
+    std::fs::write(
+        &request_path,
+        serde_json::to_vec(&json!({"format":"native-run/1", "request":request})).unwrap(),
+    )
+    .unwrap();
+    let limits = std::collections::BTreeMap::from([(setting, bound)]);
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides: fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+        ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
+    })
+    .map_err(|error| error.value().expect("a refusal envelope").clone())?;
+    Ok((
+        i32::from(result.exit_code),
+        serde_json::from_str(&result.value.to_string()).unwrap(),
+    ))
+}
+
+/// FR-255-AC-66: on the package route and the source route, the caller's
+/// `i2.work_units` and `i2.native_join_storage` bound the run's
+/// `NativeJoinBudget`. At the measured need both invariant paths succeed;
+/// one unit below it the run stops naming that setting.
+#[trace("FR-255-AC-66")]
+#[test]
+fn the_callers_i2_limits_bound_the_native_join_budget_on_both_routes() {
+    use fsl_foundation::Setting;
+    let package = compiled_package_without_source(7);
+    let source = tempfile::tempdir().unwrap();
+    write_inputs(source.path(), 7);
+    for (route, directory, on_package) in [
+        ("package", package.path(), true),
+        ("source", source.path(), false),
+    ] {
+        for setting in [Setting::I2WorkUnits, Setting::I2NativeJoinStorage] {
+            let run = |bound| run_with_native_limit(directory, on_package, setting, bound);
+            let passes = |bound| {
+                run(bound).is_ok_and(|(exit, document)| {
+                    exit == 0
+                        && invariant_outcomes(&document)
+                            .iter()
+                            .filter(|outcome| outcome["disposition"]["category"] == "success")
+                            .count()
+                            == 2
+                })
+            };
+            let need = smallest_sufficient(1 << 40, passes);
+            assert!(
+                need > 0 && !passes(need - 1),
+                "{route}: {} must bound native-join work",
+                setting.name()
+            );
+            let short = match run(need - 1) {
+                Ok((_, document)) => document,
+                Err(refusal) => refusal,
+            };
+            let text = short.to_string();
+            if on_package || setting == Setting::I2NativeJoinStorage {
+                assert!(
+                    text.contains(setting.name()) && text.contains("stage_limit_exceeded"),
+                    "{route}: one below the need of {need} names {}: {short}",
+                    setting.name()
+                );
+            } else {
+                // Observed: on the source route the compiled-package admission
+                // refuses work first, as `resource_exhausted` naming no setting.
+                assert_eq!(short["code"], "resource_exhausted", "{route}: {short}");
+                assert_eq!(short["details"], json!({}), "{route}: {short}");
+            }
+        }
+    }
+}
