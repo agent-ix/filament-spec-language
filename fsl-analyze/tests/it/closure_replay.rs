@@ -46,13 +46,8 @@ fn alternating_enabled_identities_are_weak_each_fair_but_not_weak_whole_fair() {
         ("fair strong each M::Counter::setTo;", false),
         ("fair strong whole M::Counter::setTo;", false),
     ] {
-        let fixture = crate::liveness_support::fixture(
-            domain.clone(),
-            body,
-            fairness,
-            FORMULA,
-            &[("c", 1)],
-        );
+        let fixture =
+            crate::liveness_support::fixture(domain.clone(), body, fairness, FORMULA, &[("c", 1)]);
         for taking_both in [false, true] {
             let moves: &[(&str, i64)] = if taking_both {
                 &[("setTo", 1), ("inc", 2), ("setTo", 2), ("inc", 1)]
