@@ -165,6 +165,7 @@ fn contains(time: &(Rational, Rational), need: &Interval) -> bool {
 
 /// Prove that every endpoint lies on a fixed invariant face with strictly
 /// outward flow. Bounds depending on moving coordinates cannot prove this.
+#[implements("FR-751-AC-9")]
 fn forced_flow_end(
     machine: &mut Machine<'_, '_>,
     mode: &ModeX,
@@ -288,6 +289,7 @@ fn narrowed(
     )
 }
 
+#[implements("FR-751-AC-9", "FR-751-AC-10")]
 pub(super) fn check(
     machine: &mut Machine<'_, '_>,
     mx: &ModelX,
@@ -510,6 +512,7 @@ pub(super) fn check(
 }
 
 #[implements("FSpec-FR-652-AC-5", "FSpec-FR-819-AC-1")]
+#[implements("FR-751-AC-9", "FR-751-AC-10")]
 fn claim_rule(
     machine: &mut Machine<'_, '_>,
     mx: &ModelX,

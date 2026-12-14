@@ -148,6 +148,7 @@ impl HybridPlanAnswer {
     /// never accepted by FSL.
     #[implements("FR-1021-AC-3")]
     #[implements("FR-1021-AC-4")]
+    #[implements("FR-1021-AC-5", "FR-1021-AC-6")]
     pub fn check_exact_certificate(
         &self,
         request: &HybridPlanSolveRequest<'_>,
@@ -174,6 +175,7 @@ impl HybridPlanAnswer {
 /// the initial entry and its invariant.
 #[implements("FR-1021-AC-3")]
 #[implements("FR-1021-AC-4")]
+#[implements("FR-1021-AC-6")]
 fn exact_hybrid_plan_initial_state(
     graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,
@@ -432,6 +434,7 @@ fn comparison_at_boundary(
 /// accepts the certificate's checked inputs directly and does not require a
 /// provider request or synthesis node identity.
 #[implements("FR-1021-AC-4")]
+#[implements("FR-1021-AC-5", "FR-1021-AC-6")]
 pub fn check_exact_hybrid_plan_certificate(
     graph: &SourceCheckedGraph,
     model: &CheckedHybridModel,

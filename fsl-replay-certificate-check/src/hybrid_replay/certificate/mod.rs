@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use filament_exact::Rational;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridClock, HybridHorizon};
+use ix_trace_rs::implements;
 
 use super::{
     ExactInterval, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal, HybridTrace,
@@ -93,6 +94,7 @@ pub struct ProofCoverage {
 
 impl ProofCoverage {
     /// Independently require coverage of every state the claim can read.
+    #[implements("FR-751-AC-10")]
     fn covers_horizon(&self, clock: HybridClock, horizon: &HybridHorizon) -> bool {
         if self.horizon < super::trace::zero() {
             return false;
