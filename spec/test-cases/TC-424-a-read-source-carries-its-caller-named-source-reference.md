@@ -36,8 +36,10 @@ Scope: FR-001-AC-1, FR-001-AC-5 to FR-001-AC-16.
 6. Admit `b` with the identity and the authority blank; with the identity
    blank and an empty path; and with both labels non-blank and an empty
    path.
-7. Apply an incremental edit with a stale expected source identity and send a
-   complete-editor request bound to another source revision.
+7. Apply a low-level incremental edit with a foreign expected source identity;
+   send an authoring request offering a foreign source label at the current
+   revision. Capture a request, edit its owner, and receive the old answer;
+   also offer an edit with the old binding.
 8. From a caller outside CST, use `SourceIdentity::first_blank_label` for
    the blank-label combinations in steps 2 and 6. Construct the existing
    typed refusal from its public fields, with no region, and project it
@@ -79,9 +81,12 @@ Tag the tests `#[trace("TC-424", "FR-001-AC-n")]` with the AC each backs.
 - Step 6: `blank-label` with `label` `authority`; `blank-label` with `label`
   `identity`, not `empty-path`; `invalid_source_identity`/`empty-path` with
   no field.
-- Step 7: the edit and editor request each refuse with `invalid_source_map`
+- Step 7: the low-level edit and foreign-label request each refuse with `invalid_source_map`
   and no region, with host causes `EditPredecessor` and `RequestRevision`
-  respectively; neither is `invalid_source_identity`.
+  respectively; neither is `invalid_source_identity`. The obsolete authoring
+  answer and edit return `Stale`, retaining their full requested
+  source/revision/profile and the owner's current revision, with no applicable
+  result payload and no mutation.
 - Step 8: no bytes, admitted source or filesystem operation is needed.
   The projected cause's `identity_fields()` names `blank-label` and exactly
   the first blank label, authority before identity. U+200B is not blank.
