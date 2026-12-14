@@ -303,6 +303,46 @@ const SELECTORS: [&str; 5] = [
     "refinement_transfer",
 ];
 
+/// Only a source call can reach the compiled execution seam. Check the
+/// selector before any special reader can start work or open a dependency.
+#[implements("FR-296-AC-5", "FR-296-AC-8", "FR-1047-AC-10")]
+pub(super) fn require_source_call(
+    backend: fsl_replay::ExecutionBackendChoice,
+    bytes: &[u8],
+) -> Result<()> {
+    type Members<'a> = BTreeMap<String, &'a RawValue>;
+    let document: Members<'_> = serde_json::from_slice(bytes)?;
+    if document.contains_key("argv") {
+        return super::require_interpreter(Some(backend));
+    }
+    let super::Object(envelope): super::Object<super::wire::Envelope<'_>> =
+        serde_json::from_slice(bytes)?;
+    if envelope.format != WireFormat::RunRequest.as_str() {
+        return super::require_interpreter(Some(backend));
+    }
+    let request: Members<'_> = serde_json::from_str(envelope.request.get())?;
+    let competing = SELECTORS
+        .into_iter()
+        .chain(["items", "clause", "export", "export_evidence"])
+        .any(|name| request.contains_key(name));
+    let extracted = request
+        .get("program")
+        .and_then(|program| object(program))
+        .is_some_and(|program| program.contains_key("extraction"));
+    if competing || extracted {
+        return super::require_interpreter(Some(backend));
+    }
+    // Member presence alone admits nulls and bypasses the run reader's
+    // ordered missing-selector errors. Decode before registering providers.
+    let (selection, _) =
+        super::read_run_selection(bytes, &super::RequestOverrides::default(), backend)?;
+    if selection.package.is_some() || selection.call.is_none() {
+        return super::require_interpreter(Some(backend));
+    }
+    super::required_program(&selection)?;
+    Ok(())
+}
+
 const EXPORT: &[Entry] = &[
     PROGRAM_OR_PACKAGE,
     required(

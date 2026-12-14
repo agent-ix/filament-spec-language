@@ -1706,6 +1706,14 @@ fn decoded_probabilistic_input<'a>(
 pub enum ResolvedItem {
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
+    /// A resolved claim whose unavailable input settles before negotiation,
+    /// retaining its ordinary request echo and required/optional aggregation.
+    SettledClaim {
+        /// The independently resolved request item.
+        claim: Box<ResolvedClaim>,
+        /// Its original input-availability settlement.
+        record: Box<TerminalRecord>,
+    },
     /// A `simulation` item (FR-634), which settles no claim and is not
     /// negotiated.
     Simulation(Box<super::SimulationItem>),
@@ -2769,6 +2777,7 @@ fn resolve_derived(
             ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
+            | ResolvedItem::SettledClaim { .. }
             | ResolvedItem::Simulation(_) => None,
         });
     let Some(mut claim) = derived else {
@@ -3901,6 +3910,7 @@ fn derived_items_for_selections(
             ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
+            | ResolvedItem::SettledClaim { .. }
             | ResolvedItem::Simulation(_) => None,
         })
         .collect();
@@ -4055,6 +4065,7 @@ fn protocol_derived_items(
             ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
+            | ResolvedItem::SettledClaim { .. }
             | ResolvedItem::Simulation(_) => None,
         })
         .collect();
@@ -5139,6 +5150,7 @@ fn with_settlement<'a, R>(
         ),
         ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
+        | ResolvedItem::SettledClaim { .. }
         | ResolvedItem::Settled { .. } => false,
     });
     if requires_function_invocation {
@@ -6046,6 +6058,7 @@ fn negotiate_items(
     let mut components = BTreeMap::new();
     let mut gates = BTreeMap::new();
     for resolved in items {
+        let unavailable_input = matches!(&resolved, ResolvedItem::SettledClaim { .. });
         let (claim, owner, before, required, named, native) = match resolved {
             ResolvedItem::Simulation(item) => {
                 simulations.push(*item);
@@ -6066,7 +6079,17 @@ fn negotiate_items(
                 );
                 continue;
             }
-            ResolvedItem::Claim(claim) => (*claim, None, None, Vec::new(), Default::default(), None),
+            ResolvedItem::Claim(claim) => {
+                (*claim, None, None, Vec::new(), Default::default(), None)
+            }
+            ResolvedItem::SettledClaim { claim, record } => (
+                *claim,
+                None,
+                Some(record),
+                Vec::new(),
+                Default::default(),
+                None,
+            ),
             ResolvedItem::Composition(derived) => {
                 let CompositionClaim {
                     claim,
@@ -6086,7 +6109,11 @@ fn negotiate_items(
             subject,
             unrouted,
         } = claim;
-        let admitted = (reads.admit)(&mut item);
+        let admitted = if unavailable_input {
+            Ok(())
+        } else {
+            (reads.admit)(&mut item)
+        };
         let mut echo = item
             .request_item_wire(&subject)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -6319,6 +6346,8 @@ fn replay_was_published(
 #[implements("FR-621-AC-18")]
 #[implements("FR-622-AC-5")]
 #[implements("FR-621-AC-42")]
+#[implements("FR-237-AC-16")]
+#[implements("FR-621-AC-11")]
 fn write_run(
     mut outcome: SettledParts,
     settled: BTreeMap<RequestIndex, SettledItem>,
@@ -6469,6 +6498,9 @@ fn write_run(
                 record,
                 &outcome.counterexamples,
                 routes.get(&record.request_index()).copied(),
+                details
+                    .get(&record.request_index())
+                    .is_some_and(|detail| detail.readmission_entered),
             )
         })
         .max_by_key(|stage| super::stage_rank(*stage))
@@ -6480,6 +6512,7 @@ fn write_run(
         BTreeMap::new(),
         &outcome.shared_recording_outputs,
         &outcome.item_diagnostics,
+        |index| details.get(&index),
         &mut output_admission,
     )
     .map_err(outcome_item_document_error)?
@@ -6938,7 +6971,9 @@ fn refuse_clock_claim_items(
 ) -> Result<(), AnalyzeDocumentError> {
     fn named(item: &ResolvedItem) -> Option<&str> {
         match item {
-            ResolvedItem::Claim(claim) => Some(claim.claim_name.as_str()),
+            ResolvedItem::Claim(claim) | ResolvedItem::SettledClaim { claim, .. } => {
+                Some(claim.claim_name.as_str())
+            }
             ResolvedItem::Settled { claim_name, .. } => claim_name.as_deref(),
             ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => None,
         }

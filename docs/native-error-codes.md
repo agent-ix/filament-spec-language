@@ -130,6 +130,7 @@ reused; prose may change without changing classification.
 | invalid_probabilistic_model | A random parameter, reward, workload or `probabilistic` claim breaks a rule of FSpec FR-405 or FR-407: cause `invalid-weight`, `repeated-support-value`, `duplicate-distribution`, `duplicate-weight`, `duplicate-reward`, `state-read-in-reward`, `qualitative-threshold`, `quantile-over-fraction`, `partial-confidence` or `invalid-confidence`; `duplicate-reward`, `quantile-over-fraction` and `invalid-confidence` are FSL-proposed pending FSpec (STD-188). |
 | invalid_timed_model | FSpec FR-415/FR-416: a timed model, clock binding or timed interval breaks the rule its cause names. |
 | unimplemented_capability | FSpec FR-271: a valid complete-V1 capability the selected producer does not implement. |
+| environment_refused | The host denied executable memory to a built execution backend that translates the selected entry (FSpec FR-272). |
 | noncanonical_wire | A document is not in its canonical form: a domain package or observation document carries a number with no exact RFC 8785 spelling (FR-056, FR-106), cause `inexact-integer` or `inexact-number` with the number's `document_pointer`; or a checked-package/v2 wire's bytes are not RFC 8785 bytes (FR-322's I2 reader), with neither cause nor pointer. FSpec FR-271's `## Values` row catalogs the code, and FR-272's `noncanonical_wire` row its causes and `document_pointer` (filament-specification#180). |
 
 Phase identifies the observing boundary: source, lex, parse, profile, format or

@@ -9,8 +9,9 @@
 
 use super::*;
 use crate::spine::clause::FiniteWindowReport;
+use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::{
-    ProgressLedger, ProgressLowerBoundary, TemporalIndeterminateReason,
+    ProgressLowerBoundary, TemporalIndeterminateReason,
 };
 use fsl_foundation::progress::{
     ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
@@ -68,7 +69,7 @@ impl Progressed {
 
     fn request_with(
         &self,
-        binding: impl FnOnce(fsl_replay_spine::spine::TraceBinding) -> fsl_replay_spine::spine::TraceBinding,
+        binding: impl FnOnce(fsl_eval::temporal::evidence::TraceBinding) -> fsl_eval::temporal::evidence::TraceBinding,
     ) -> ClauseRunRequest {
         request(
             self.unit,
@@ -336,9 +337,9 @@ fn a_finite_trace_is_unchanged_and_inconsistent_progress_is_refused() {
                     execution: OPEN,
                 },
                 lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
-                binding: fsl_replay_spine::spine::TraceBinding {
-                    profile: "filament.temporal.infinite-trace/v1".to_owned(),
-                    clock_name: "model-steps".to_owned(),
+                binding: fsl_eval::temporal::evidence::TraceBinding {
+                    profile: "filament.temporal.infinite-trace/v1".into(),
+                    clock_name: "model-steps".into(),
                     parameters: fsl_package::ClockConfiguration::EventPosition {
                         sequence_authority: "counter-event-sequence".into(),
                     },
@@ -389,8 +390,8 @@ fn a_finite_trace_is_unchanged_and_inconsistent_progress_is_refused() {
 fn a_progressed_binding_that_asserts_another_profile_or_clock_is_refused() {
     let progressed = Progressed::new(Unit::FixedEventually, &[0], 3, complete(3));
     let profile = report(
-        progressed.request_with(|binding| fsl_replay_spine::spine::TraceBinding {
-            profile: "filament.temporal.event-position.false-extension/v1".to_owned(),
+        progressed.request_with(|binding| fsl_eval::temporal::evidence::TraceBinding {
+            profile: "filament.temporal.event-position.false-extension/v1".into(),
             ..binding
         }),
     );
@@ -410,8 +411,8 @@ fn a_progressed_binding_that_asserts_another_profile_or_clock_is_refused() {
     );
 
     let clock = report(
-        progressed.request_with(|binding| fsl_replay_spine::spine::TraceBinding {
-            clock_name: "ms".to_owned(),
+        progressed.request_with(|binding| fsl_eval::temporal::evidence::TraceBinding {
+            clock_name: "ms".into(),
             ..binding
         }),
     );
@@ -490,7 +491,7 @@ fn a_progressed_binding_is_authenticated_against_the_clock_row() {
     let fixed = Progressed::new(Unit::FixedEventually, &[0], 3, complete(3));
     let with_parameters = |progressed: &Progressed, parameters| {
         report(
-            progressed.request_with(|binding| fsl_replay_spine::spine::TraceBinding {
+            progressed.request_with(|binding| fsl_eval::temporal::evidence::TraceBinding {
                 parameters,
                 ..binding
             }),
@@ -567,8 +568,8 @@ fn a_progressed_binding_is_authenticated_against_the_clock_row() {
     // AC-8: a clock name and a parameter that both differ report `Clock`.
     assert_eq!(
         binding_mismatch(&report(fixed.request_with(|binding| {
-            fsl_replay_spine::spine::TraceBinding {
-                clock_name: "ms".to_owned(),
+            fsl_eval::temporal::evidence::TraceBinding {
+                clock_name: "ms".into(),
                 parameters: fixed_sample(|epoch, _, _| *epoch = integer("7")),
                 ..binding
             }
@@ -605,7 +606,7 @@ fn the_ledger_retains_progress_for_both_shapes() {
     let ledger = first
         .ledger
         .expect("an accepted request returns its updated ledger");
-    let binding = ledger.bindings().next().expect("one binding").clone();
+    let binding = ledger.entries().next().expect("one binding").0.clone();
     assert_eq!(
         ledger.entry(&binding).map(|entry| entry.watermark()),
         Some(3)
@@ -645,7 +646,7 @@ fn the_ledger_retains_progress_for_both_shapes() {
     let binding = at_nine
         .ledger
         .as_ref()
-        .and_then(|ledger| ledger.bindings().next().cloned())
+        .and_then(|ledger| ledger.entries().next().map(|(binding, _)| binding.clone()))
         .expect("the advanced ledger");
     assert_eq!(
         at_nine

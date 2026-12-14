@@ -14,7 +14,7 @@ use super::super::{candidate_list, invalid_kind, unknown_option, ItemSelection, 
 use super::{ClaimReads, PackageRunError, Resolution};
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
-    #[implements("FR-940-AC-39")]
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     pub(super) fn probability(
         &self,
         index: RequestIndex,
@@ -25,7 +25,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     ) -> Result<Resolution<()>, PackageRunError> {
         let fault = || PackageRunError::Document(super::AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
-        let node = input.package().node_key(declaration).ok_or_else(fault)?;
+        let node = input.prepare_node_key(declaration).map_err(|failure| {
+            super::input_refusal(
+                fsl_eval::simulation::model::PendingPackageForm::Preparation(failure),
+            )
+        })?;
         let occurrence = OccurrenceKey::new(
             node,
             filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
@@ -59,20 +63,18 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             stated_limits: Vec::new(),
         };
         let probabilistic_input = decoded.unwrap_or(&default);
-        let probability = match super::super::probabilistic_item(
-            probabilistic_input,
-            EvidenceKind::Exact,
-            false,
-        ) {
-            Ok(settings) => settings,
-            Err(()) => {
-                return Ok(Resolution::Settled(super::super::invalid_value(
-                    index,
-                    name,
-                    "probabilistic",
-                )));
-            }
-        };
+        let probability =
+            match super::super::probabilistic_item(probabilistic_input, EvidenceKind::Exact, false)
+            {
+                Ok(settings) => settings,
+                Err(()) => {
+                    return Ok(Resolution::Settled(super::super::invalid_value(
+                        index,
+                        name,
+                        "probabilistic",
+                    )));
+                }
+            };
         if probability.evidence == EvidenceKind::Statistical {
             return Err(PackageRunError::Pending(super::PendingPackageFamily {
                 request_index: Some(index),
@@ -81,20 +83,38 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 note: None,
             }));
         }
-        let form = input
-            .package()
-            .probability_claim_form(&occurrence)
-            .map_err(|failure| match failure {
-                fsl_package::BareClauseRefusal::Pending { fact, node } => {
-                    PackageRunError::Pending(super::PendingPackageFamily {
+        let prepared = input
+            .prepared_probability_claim(&occurrence)
+            .map_err(|original| {
+                super::input_refusal(
+                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+                )
+            })?;
+        if prepared.is_none() {
+            input
+                .probability_claim_form(&occurrence)
+                .map_err(|failure| match failure {
+                    fsl_package::ProbabilityReadFailure::Form(
+                        fsl_package::BareClauseRefusal::Pending { fact, node },
+                    ) => PackageRunError::Pending(super::PendingPackageFamily {
                         request_index: Some(index),
                         family: super::PendingFamily::ProbabilityForm(fact),
                         node: Some(node),
                         note: None,
-                    })
-                }
-                fsl_package::BareClauseRefusal::Selection(_) => fault(),
-            })?;
+                    }),
+                    fsl_package::ProbabilityReadFailure::Form(
+                        fsl_package::BareClauseRefusal::Selection(_),
+                    ) => fault(),
+                    fsl_package::ProbabilityReadFailure::Preparation(original) => {
+                        super::input_refusal(
+                            fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+                        )
+                    }
+                })?;
+            // A readable form must already have its original prepared pair.
+            // Pending forms above keep their existing typed refusal.
+            return Err(fault());
+        }
         let named = selection.backend.as_deref().map(BackendId::new);
         let backend_options = selection.options.clone().unwrap_or_default();
         if capability_applies_to_declaration(
@@ -119,7 +139,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let own_subject = self.own_subject(index, selection)?;
         let item = super::ClaimItem {
             request_index: index,
-            claim: form.occurrence,
+            claim: occurrence,
             kind,
             extent: ExtentClassification::Unbounded {
                 finite_bound_available: false,
@@ -149,10 +169,10 @@ fn package_probabilistic_input<'a>(
     name: &str,
     selection: &'a ItemSelection,
 ) -> Result<Option<&'a super::super::ProbabilisticSelectionInput>, Resolution<()>> {
-    super::super::decoded_probabilistic_input(index, name, selection)
-        .map_err(Resolution::Settled)
+    super::super::decoded_probabilistic_input(index, name, selection).map_err(Resolution::Settled)
 }
 
+#[implements("FR-940-AC-39", "FR-940-AC-67")]
 pub(super) fn item<'a>(
     input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     binding: &super::SubjectBinding<'a>,
@@ -181,25 +201,17 @@ pub(super) fn item<'a>(
         crate::exact_probabilistic::manifest::BACKEND_ID,
         move |cancel| {
             let model = input.input();
-            let Some(probabilistic) = model.source_probabilistic else {
-                return super::super::super::EngineReport::Refused(
-                    super::super::super::Refusal::Failed(super::super::super::items::BROKEN),
-                );
+            // Borrow the original claim and the checker facts prepared beside
+            // it, without repeating the admitted-form projection.
+            let claim = match input.prepared_probability_claim(&occurrence) {
+                Ok(claim) => claim,
+                Err(original) => {
+                    return super::super::super::EngineReport::Refused(
+                        super::super::super::items::preparation_refusal(&original),
+                    )
+                }
             };
-            // The facts beside the claim are the checker's, built from the
-            // same admitted form the input built the claim from.
-            let facts = input
-                .package()
-                .probability_claim_form(&occurrence)
-                .ok()
-                .map(|form| fsl_semantics::check::package_claim(form).1);
-            let Some(claim) = probabilistic
-                .claims()
-                .iter()
-                .find(|claim| claim.occurrence() == Some(&occurrence))
-                .zip(facts.as_ref())
-                .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
-            else {
+            let Some(claim) = claim else {
                 return super::super::super::EngineReport::Refused(
                     super::super::super::Refusal::Failed(super::super::super::items::BROKEN),
                 );
@@ -224,14 +236,12 @@ pub(super) fn item<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{
-        AnalyzeLimits, ItemSelection, ResolvedItem, SubjectSelection,
-    };
+    use super::super::super::{AnalyzeLimits, ItemSelection, ResolvedItem, SubjectSelection};
     use super::super::ClaimReads;
     use super::Resolution;
     use crate::analyze::{DeadlineSupply, SubjectBinding};
-    use fsl_semantics::model::observation::DocumentProvision;
     use fsl_foundation::RequestIndex;
+    use fsl_semantics::model::observation::DocumentProvision;
 
     // No trace tag: no declared criterion covers this programmatic-only
     // mismatch between raw and edge-decoded input.
@@ -246,12 +256,9 @@ mod tests {
         )
         .expect("the checked fixture emits");
         let read_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
-        let admitted = fsl_package::admit_checked_package(
-            emission.package().bytes(),
-            &packages,
-            read_limits,
-        )
-        .expect("the emitted fixture admits");
+        let admitted =
+            fsl_package::admit_checked_package(emission.package().bytes(), &packages, read_limits)
+                .expect("the emitted fixture admits");
         let mut budget = read_limits.native_join_limits().budget();
         let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
             .expect("identity rows join");
@@ -312,13 +319,7 @@ mod tests {
             probabilistic: Some(serde_json::json!({"evidence": "exact"})),
             ..ItemSelection::default()
         };
-        let result = reads.probability(
-            RequestIndex::new(2),
-            "P",
-            &declaration,
-            0,
-            &selection,
-        );
+        let result = reads.probability(RequestIndex::new(2), "P", &declaration, 0, &selection);
         let record = match result {
             Ok(Resolution::Settled(ResolvedItem::Settled { record, .. })) => record,
             Ok(Resolution::Settled(_)) => {
@@ -329,6 +330,9 @@ mod tests {
             }
             Err(_) => panic!("raw-only package probability input must settle as a refusal"),
         };
-        assert_eq!(record.value().category(), filament_semantic_value::catalog::Category::Refusal);
+        assert_eq!(
+            record.value().category(),
+            filament_semantic_value::catalog::Category::Refusal
+        );
     }
 }

@@ -16,6 +16,7 @@ pub mod composite;
 mod expression;
 pub(crate) use expression::evaluate_bare_model_capture;
 pub(crate) use expression::evaluate_clause_set;
+pub(crate) use expression::evaluate_source_clause_with_observation_using_allocation;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
 #[cfg(test)]
 pub(crate) use expression::evaluate_owned_package_protocol_frame_diagnostic;

@@ -14,7 +14,7 @@ use fsl_eval::simulation::model::{
 };
 
 /// Resolve the authored claim and its model/package-qualified declarations.
-#[implements("FR-249-AC-7", "FR-249-AC-18")]
+#[implements("FR-249-AC-7", "FR-249-AC-18", "FR-940-AC-76")]
 pub(in super::super) fn select<'a>(
     timed: &TimedSystem<'_, 'a>,
     authored: &filament_checked::model::task::CheckedScheduleClaim,
@@ -24,12 +24,21 @@ pub(in super::super) fn select<'a>(
     if !matches!(timed.source().source(), TimeSourceKind::Dense) {
         return Err(TaskProductPlanRefusal::RequiresDenseTime.into());
     }
-    let package = timed
+    let authored_node = authored
+        .node()
+        .ok_or(TaskProductPlanRefusal::MissingClaim)?;
+    let declarations = timed
         .system()
         .input()
-        .source_package()
-        .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
-    let declarations = package.checked().task_sets();
+        .task_sets_for_identity_funded(
+            authored_node,
+            authored.occurrence(),
+            "claim",
+            &mut |units| funding::spend(funding, units),
+            &mut |left, right| funding::same_key(funding, left, right),
+        )?
+        .ok_or(TaskProductPlanRefusal::MissingClaim)?;
+    let mut claim = None;
     for candidate in declarations.claims() {
         funding::spend(
             funding,
@@ -41,17 +50,20 @@ pub(in super::super) fn select<'a>(
                 .saturating_add(authored.task_set().len())
                 .saturating_add(1),
         )?;
+        if candidate.name() != authored.name()
+            || candidate.task_set() != authored.task_set()
+            || candidate.occurrence() != authored.occurrence()
+        {
+            continue;
+        }
+        if let Some(candidate_node) = candidate.node() {
+            if funding::same_key(funding, candidate_node, authored_node)? {
+                claim = Some(candidate);
+                break;
+            }
+        }
     }
-    let claim = declarations
-        .claims()
-        .iter()
-        .find(|candidate| {
-            candidate.name() == authored.name()
-                && candidate.task_set() == authored.task_set()
-                && candidate.occurrence() == authored.occurrence()
-                && candidate.node() == authored.node()
-        })
-        .ok_or(TaskProductPlanRefusal::MissingClaim)?;
+    let claim = claim.ok_or(TaskProductPlanRefusal::MissingClaim)?;
     for candidate in declarations.task_sets() {
         funding::spend(
             funding,
@@ -75,9 +87,10 @@ pub(in super::super) fn select<'a>(
             .saturating_add(declarations.mode_switches().len()),
     )?;
     let operations = timed.system().operations();
-    let selected_model = package
-        .checked()
-        .model_package_identity(timed.model().model())
+    let selected_model = timed
+        .system()
+        .input()
+        .model_identity(timed.model().model())
         .ok_or(TaskProductPlanRefusal::UnknownTimedOperation)?;
     let mut releases = Vec::new();
     for release in declarations.releases() {
@@ -94,9 +107,10 @@ pub(in super::super) fn select<'a>(
         if release.task_set() != task_set.name() {
             continue;
         }
-        if package
-            .checked()
-            .model_package_identity(release.operation().model())
+        if timed
+            .system()
+            .input()
+            .model_identity(release.operation().model())
             != Some(selected_model)
             || release.operation().key().package != timed.model().model_node().package()
         {
@@ -160,9 +174,10 @@ pub(in super::super) fn select<'a>(
         if declaration.task_set() != task_set.name() {
             continue;
         }
-        if package
-            .checked()
-            .model_package_identity(declaration.operation().model())
+        if timed
+            .system()
+            .input()
+            .model_identity(declaration.operation().model())
             != Some(selected_model)
             || declaration.operation().key().package != timed.model().model_node().package()
         {

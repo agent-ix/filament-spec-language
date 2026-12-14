@@ -4005,10 +4005,12 @@ fn evaluate_hyper_holds_inner(
 /// Original source clause admission, S6a dispatch and raw result adapter,
 /// with the explicitly lent ordinary native allocation capability.
 #[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23")]
-pub(super) fn evaluate_source_clause_with_observation_using_allocation(
+#[implements("FR-940-AC-78")]
+pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
     package: &CheckedPackage,
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: Option<&TypeEnvironment>,
     meter: &mut Meter,
     limits: Option<ConsequentObservationLimits>,
     allocation: &mut dyn filament_exact::Reservation,
@@ -4043,6 +4045,7 @@ pub(super) fn evaluate_source_clause_with_observation_using_allocation(
         setup.bindings,
         setup.trail,
     )
+    .with_type_environment(types)
     .with_reference_origins(setup.reference_origins)
     .with_ordinary_allocation(allocation);
     let evaluation = evaluate_declaration(
@@ -4841,6 +4844,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             self,
             clause,
             observations,
+            None,
             meter,
             limits,
             &mut fsl_foundation::native_allocation::NoQuotaReservation,

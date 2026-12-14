@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::{
     CheckedClockConstraint, CheckedClockField, CheckedClockGuard, CheckedClockParameterRange,
@@ -257,14 +258,6 @@ impl TimedModelDraft {
         model_node: NodeKey,
     ) -> Option<Self> {
         let clocks = super::clock_fields(model);
-        if clocks.iter().any(|clock| {
-            clock
-                .path
-                .iter()
-                .any(|step| matches!(step, ClockPlaceStep::Slot(_)))
-        }) {
-            return None;
-        }
         let dimensions = model
             .object_types()
             .map(|(_, object)| {
@@ -303,6 +296,33 @@ impl TimedModelDraft {
         Some(self)
     }
 
+    /// Retain Clock parameter ranges under the same original operation-frame
+    /// rule used by source checking. Reset positions name declared Clock
+    /// parameters; every other Clock parameter ranges over all model clocks.
+    #[implements("FR-230-AC-13", "FR-230-AC-16", "FR-940-AC-6")]
+    pub fn with_package_clock_parameters(
+        mut self,
+        operations: &[(ClauseOperation, BTreeSet<usize>)],
+    ) -> Option<Self> {
+        for (operation, resets) in operations {
+            if resets.iter().any(|position| {
+                !operation
+                    .declaration()
+                    .clock_parameters()
+                    .iter()
+                    .any(|(actual, _)| actual == position)
+            }) {
+                return None;
+            }
+            let parameters =
+                super::operation_clock_parameters(operation, &self.clocks, |position, _| {
+                    resets.contains(&position)
+                });
+            super::note_parameter_ranges(&mut self.clock_parameters, operation, &parameters);
+        }
+        Some(self)
+    }
+
     /// Attach normalized timed clauses reconstructed from an admitted
     /// package. Every clock reference must point into this model's clock
     /// table; incomplete clause tables are rejected as a whole.
@@ -314,16 +334,34 @@ impl TimedModelDraft {
         invariants: Vec<(CheckedTimeInvariant, InvariantFacts)>,
     ) -> Option<Self> {
         let clock_count = self.clocks.len();
-        let valid_constraint = |constraint: &CheckedClockConstraint| {
-            constraint.clock().index() < clock_count
-                && (!constraint.slots().is_empty() || constraint.binding().is_none())
+        let valid_parameter = |operation: &ClauseOperation, position: usize| {
+            operation
+                .declaration()
+                .clock_parameters()
+                .iter()
+                .any(|(actual, _)| *actual == position)
         };
+        let valid_constraint =
+            |constraint: &CheckedClockConstraint, operation: Option<&ClauseOperation>| {
+                match constraint.parameter() {
+                    Some(position) => {
+                        operation.is_some_and(|operation| valid_parameter(operation, position))
+                            && constraint.via().is_empty()
+                            && constraint.slots().is_empty()
+                            && constraint.binding().is_none()
+                    }
+                    None => {
+                        constraint.clock().index() < clock_count
+                            && (!constraint.slots().is_empty() || constraint.binding().is_none())
+                    }
+                }
+            };
         if guards.iter().any(|(guard, _)| {
             guard.parts().is_empty()
                 || guard.parts().iter().any(|part| {
                     part.clocks()
                         .iter()
-                        .any(|constraint| !valid_constraint(constraint))
+                        .any(|constraint| !valid_constraint(constraint, Some(guard.operation())))
                         || part
                             .presences()
                             .iter()
@@ -334,15 +372,22 @@ impl TimedModelDraft {
                             .any(|(clock, _, _)| clock.index() >= clock_count)
                 })
         }) || resets.iter().any(|(table, _)| {
-            table.drops().iter().any(|clock| clock.index() >= clock_count)
+            table
+                .drops()
+                .iter()
+                .any(|clock| clock.index() >= clock_count)
                 || table
                     .requires()
                     .iter()
                     .any(|(clock, _)| clock.index() >= clock_count)
-                || table
-                    .resets()
-                    .iter()
-                    .any(|reset| reset.clock().index() >= clock_count)
+                || table.resets().iter().any(|reset| match reset.parameter() {
+                    Some(position) => {
+                        !valid_parameter(table.operation(), position)
+                            || !reset.slots().is_empty()
+                            || reset.selection().is_some()
+                    }
+                    None => reset.clock().index() >= clock_count,
+                })
         }) || invariants.iter().any(|(invariant, _)| {
             invariant.alternatives().iter().any(|alternative| {
                 alternative
@@ -352,7 +397,7 @@ impl TimedModelDraft {
             }) || invariant
                 .bounds()
                 .iter()
-                .any(|bound| !valid_constraint(bound))
+                .any(|bound| !valid_constraint(bound, None))
         }) {
             return None;
         }
@@ -360,6 +405,14 @@ impl TimedModelDraft {
         (self.resets, self.facts.resets) = resets.into_iter().unzip();
         (self.invariants, self.facts.invariants) = invariants.into_iter().unzip();
         Some(self)
+    }
+
+    /// Attach the urgency declarations projected from the same admitted model.
+    #[implements("FR-940-AC-6", "FR-230-AC-53")]
+    pub fn with_package_urgencies(mut self, entries: Vec<(CheckedUrgency, UrgencyFacts)>) -> Self {
+        (self.urgency, self.facts.urgency) = entries.into_iter().unzip();
+        self.facts.urgency_predicates = self.urgency.iter().map(|_| None).collect();
+        self
     }
 
     /// The model alias.
@@ -530,12 +583,18 @@ impl TimedModelDraft {
     /// FR-322 "Clause nodes" and FR-322-AC-267): `None` when S4 writes every
     /// clock place, guard, reset, time invariant, `Clock` parameter and
     /// urgency of the model.
+    #[implements("FR-230-AC-70", "FR-940-AC-6")]
     pub fn unwritten(&self) -> Option<(TimedOmission, TimedSite)> {
         use TimedOmission::{Excluded, Unwritten};
         use UnwrittenTimedMember as Member;
         for (at, (guard, facts)) in self.guards.iter().zip(&self.facts.guards).enumerate() {
             for (index, (part, part_facts)) in guard.parts().iter().zip(&facts.parts).enumerate() {
-                if !part.elements().is_empty() || !part.families().is_empty() {
+                let Some((part, part_facts, quantifier)) =
+                    self.wire_guard_part(guard, part, part_facts)
+                else {
+                    return Some((Unwritten(Member::QuantifiedClause), facts.site.clone()));
+                };
+                if !part.elements().is_empty() {
                     return Some((Unwritten(Member::QuantifiedClause), facts.site.clone()));
                 }
                 if part.clocks().is_empty()
@@ -555,13 +614,16 @@ impl TimedModelDraft {
                         .unwrap_or_else(|| facts.site.clone());
                     return Some((Excluded(ExcludedClauseForm::DataOnlyDisjunct), site));
                 }
-                if let Some(found) = part
-                    .clocks()
-                    .iter()
-                    .zip(&part_facts.clocks)
-                    .find_map(|(constraint, site)| {
-                        unwritten_constraint(constraint).map(|member| (Unwritten(member), site.clone()))
-                    })
+                if let Some(found) =
+                    part.clocks()
+                        .iter()
+                        .zip(&part_facts.clocks)
+                        .find_map(|(constraint, site)| {
+                            (quantifier.is_none())
+                                .then(|| unwritten_constraint(constraint))
+                                .flatten()
+                                .map(|member| (Unwritten(member), site.clone()))
+                        })
                 {
                     return Some(found);
                 }
@@ -638,7 +700,12 @@ impl TimedModelDraft {
             .find(|((urgency, predicate), _)| {
                 matches!(urgency, CheckedUrgency::When { .. }) && predicate.is_none()
             })
-            .map(|(_, facts)| (Unwritten(Member::ElementPresence), TimedSite::Source(facts.span)))
+            .map(|(_, facts)| {
+                (
+                    Unwritten(Member::ElementPresence),
+                    TimedSite::Source(facts.span),
+                )
+            })
     }
 }
 
@@ -655,7 +722,10 @@ fn unwritten_constraint(constraint: &CheckedClockConstraint) -> Option<Unwritten
 }
 
 impl UrgencyFacts {
-    pub(super) fn when(span: Span, alternatives: Vec<crate::check::source_facts::PredicateFacts>) -> Self {
+    pub(super) fn when(
+        span: Span,
+        alternatives: Vec<crate::check::source_facts::PredicateFacts>,
+    ) -> Self {
         Self::new(span, alternatives)
     }
 }

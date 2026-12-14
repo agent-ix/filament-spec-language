@@ -11,7 +11,6 @@ use ix_trace_rs::implements;
 use std::sync::Arc;
 
 use crate::model_check::counterexample::UndefinedEvaluation;
-use crate::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use crate::probability_certificate_data::ProbabilityCertificatePart;
 use crate::product_action::{ProbabilityProductKey, ProductAction};
 use crate::proof_result::certificate_refusals::ExactProbabilityGraphError;
@@ -253,32 +252,4 @@ pub struct ProbabilityUndefinedWitness<C> {
     pub evaluation: UndefinedEvaluation,
     /// Complete product key before the failing observation advances control.
     pub product_state: ProbabilityProductKey,
-}
-impl From<ProbabilityDocumentError> for ProbabilityWitnessError {
-    #[implements("FR-921-AC-29")]
-    fn from(error: ProbabilityDocumentError) -> Self {
-        match error {
-            ProbabilityDocumentError::Subject(failure) => Self::Subject(failure),
-            ProbabilityDocumentError::Limit { limit, bound, .. } => Self::Limit {
-                limit: limit.model_limit(),
-                value: bound,
-            },
-            ProbabilityDocumentError::Cancelled(cause) => {
-                Self::Graph(ExactProbabilityGraphError::Cancelled(cause))
-            }
-            ProbabilityDocumentError::Graph(error) => Self::Graph(error),
-            ProbabilityDocumentError::Build(issue) => Self::Build(issue),
-            ProbabilityDocumentError::Accounting(incomplete) => Self::Limit {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                value: incomplete.limit,
-            },
-            ProbabilityDocumentError::IntegerText { bit_bound, .. } => Self::Limit {
-                limit: ModelCheckLimit::ExactProbMaxRationalBits,
-                value: bit_bound,
-            },
-            _ => Self::Refused,
-        }
-    }
 }

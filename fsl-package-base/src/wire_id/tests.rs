@@ -342,6 +342,7 @@ fn chain(length: usize) -> Vec<NodeKey> {
 fn wire_ids(keys: &[NodeKey]) -> Vec<CheckedNodeId> {
     let graph = WireGraph {
         keys: keys.to_vec(),
+        ordered_index: Vec::new(),
         resolved: Vec::new(),
         slots: SlotIndex::default(),
         rows: Vec::new(),

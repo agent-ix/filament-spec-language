@@ -15,6 +15,35 @@ fn read_raw(envelope: &Value) -> Read {
     )
 }
 
+fn dense_failure(
+    admitted: &CheckedPackageV2,
+    state: &fsl_semantics::model::state::StateModel,
+) -> crate::BareTimedModelFailure {
+    let cancel = filament_exact::Cancel::new();
+    let mut preparation = crate::input_preparation::InputPreparation::new(
+        None,
+        &cancel,
+        filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "timed-model-input",
+        },
+    );
+    let graph = admitted.resolved_graph();
+    let keys = crate::wire_id::WireGraph::try_with_operand_rows_native(
+        graph.nodes.iter().map(|node| &node.node_id),
+        &graph.operand_rows,
+        &mut preparation,
+    )
+    .unwrap();
+    let roots = crate::TimedModelNodes::from_admitted_funded(admitted, &mut preparation).unwrap();
+    let operations = state
+        .operation_table(&std::collections::BTreeMap::new())
+        .unwrap();
+    crate::BarePackage::new(admitted)
+        .direct_dense_tables(state, &operations, &roots, &keys, &mut preparation)
+        .unwrap_err()
+}
+
 fn assert_projection(part: &crate::CheckedGuardPart, wire: &Value) {
     let mut pending = vec![(part, wire)];
     while let Some((part, wire)) = pending.pop() {
@@ -262,9 +291,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         let Read::Verified { admitted, .. } = outcome else {
             panic!("{}: {outcome:?}", case["id"])
         };
-        let failure = crate::BarePackage::new(&admitted)
-            .direct_dense_tables(&state)
-            .unwrap_err();
+        let failure = dense_failure(&admitted, &state);
         assert_eq!(
             failure,
             crate::BareTimedModelFailure::GuardFamilies(
@@ -300,9 +327,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         .find(|node| node.node_tag.as_ref() == "timed_model")
         .unwrap();
     assert_eq!(
-        crate::BarePackage::new(&admitted)
-            .direct_dense_tables(&state)
-            .unwrap_err(),
+        dense_failure(&admitted, &state),
         crate::BareTimedModelFailure::Unread(first.node_id.clone()),
         "without family scopes, the original first timed-node refusal is retained"
     );

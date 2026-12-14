@@ -354,6 +354,17 @@ including an unsupported projection latched by the writer, SHALL retain the orig
 post-action cancellation precedence. Successful native work SHALL retain that
 same existing post-action cancellation boundary.
 
+An invocation-local prepared key encoder MAY retain successfully admitted
+immutable declaration or layout projections belonging to its fixed checked
+model, typing and identity policy. It SHALL use the original native canonical
+writer and caller admission for preparation, complete determining-key comparison,
+lookup, handles, storage and actual emitted bytes. Prepared temporary fragments
+SHALL NOT invoke final-result admission. Every key SHALL still project the current
+state; equal key bytes SHALL NOT certify origin or COW custody. Preparation SHALL
+be lazy where eager work would change a pre-key refusal. It SHALL publish no
+partial cache entry on a native stop and SHALL NOT replace the caller meter,
+identity limit, cancellation or post-action precedence.
+
 ### Frame and observation seam
 
 `fsl_semantics::model::state` is the public layer-3 seam `ModelSystem`

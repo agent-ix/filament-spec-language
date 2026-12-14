@@ -74,6 +74,7 @@ that show it, or `pending`.
 | --- | --- |
 | Causal order, one per communication and per observable Message/Effect edge in FSpec FR-059-AC-7's recording scope | the source's observation precedes the target's in the recording's causal order, which is each role's local order joined with the message correlations, never a timestamp |
 | Enabledness, one per observation | every causal predecessor of the observed step (ADR-027 CI-1) has an observation in the same protocol instance that precedes it in the recording's causal order; "Enabledness predecessors" below states which steps are predecessors |
+| Duplicate effect, one per distinct business-effect key after the first for one exact FR-894 occurrence | always `violated`, cause `duplicated`, with the first and duplicate observations as witnesses (FSpec FR-059-AC-16) |
 | Channel premise, one per channel | deliveries respect the delivery policy (FR-894's `duplicate-delivery` only where duplication is admitted, loss only where it is admitted), FIFO order per key value, and capacity and overflow |
 | Constraint, one per bound event node | the node's constraint holds over the observed record |
 | Control, one per `choice`, `repeat`, `join` and `check` | the case taken has its guard true; a repeat runs within its `max`; a join fires only when its policy holds; a `check` holds |
@@ -88,6 +89,22 @@ Message/Effect-edge obligations remain separate, including equal public
 projections. Sequence, branch and join wiring adds no separate recording
 causal rows or synthetic observations; enabledness and control retain those
 predecessor obligations. FR-990 owns publication order after assessment.
+
+**Duplicate business effects.** For each instance, effect node, thread
+path and occurrence ordinal, repeatedly choose a causally minimal
+remaining effect observation, breaking ties by the least FSpec FR-287
+business-effect identity. Project causal reachability through other observations onto
+the occurrence. A cycle upstream of all its effects cannot suppress the
+duplicate rows. The first selection supplies the first witness. Each
+subsequent distinct key adds one `duplicate-effect` obligation and one
+FR-894 fact paired with that same first witness. Both carry indices into
+the supplied recording array, including when a retained prefix has a
+compact local array. Refuse retention if a required index has no mapping.
+Each structured business-effect reference, even a singleton, requires a
+nonempty authority, kind `business-effect` and nonempty identity bytes.
+Scalar fixture keys retain their nonempty text. Equal replay counts once.
+Reuse of one key with conflicting binding facts
+is an identity contradiction under FSpec FR-737, refused before assessment.
 
 **Causal order and misorder.** The recording's causal order is the
 transitive closure of each role's local order joined with the message
@@ -315,7 +332,14 @@ an absent position alone.
 1. A `sequence` SHALL supply every earlier step of that sequence as a
    predecessor, whatever the step's role or kind (message, `event`,
    `attempt`, `effect`, `commit`), including the steps of earlier nested
-   `sequence` siblings.
+   `sequence` siblings. A `recommend` step of another role that this rule
+   supplies, an earlier sibling or a step of an earlier nested `sequence`
+   sibling, is not a predecessor when no correlated message from that role
+   to the step's role is observed in the step's instance. A `recommend` step
+   changes no state and sends no message (FSpec FR-822), so no recording can
+   order it against another role's steps. Lifecycle matching still requires
+   its occurrence (FSpec FR-737-AC-17). A `recommend` step that a `choice`,
+   `parallel` or `repeat` supplies under the rules below stays a predecessor.
 2. An earlier `choice` SHALL supply the case actually taken, as its `case`
    observation and the steps of its body, and no untaken case.
 3. A `choice` with no observed case SHALL leave the verdict undecided, as an
@@ -462,6 +486,14 @@ explicit closure record.
   stream makes each role's arrival order total.
 - *Settled rows.* A row is settled when its verdict is `violated`, and every row
   is settled once a `closed` closure is admitted. Otherwise a row is provisional.
+  A duplicate effect's stream identity is its second witness, the duplicate
+  observation's admission index. That observation remains a duplicate as
+  the stream grows. When a newly arrived independent effect becomes first,
+  emit the revised evidence for each affected duplicate. Replace the prior
+  row for that index and keep the verdict settled. Typed subscribers also
+  receive replacements when only the FR-990 publication rank changes, so
+  sorting their retained rows yields batch order. FR-644 emits command
+  events only for changes visible in the serialized row.
 - *Retention.* `monitor.retained_positions` bounds the admitted observations
   (FR-643's consequence): the record that would exceed it is neither retained nor
   refused, the session settles `incomplete` with the limit record `{limit: "node
@@ -593,10 +625,12 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-63 | Source and genuine-package attempt observations with multiple applicable checked definitions require closed evidence `{definition}` even when registration labels differ; genuine unique-definition omission and explicit matching definition produce identical raw rows, with no explicit-invalid fallback. On compensation-attempt, activate and recovery, foreign/unknown/wrong-effect definition and missing/shape failures refuse ordinary recording admission at the exact evidence/definition or failing member before any rows or native factory; old activation/recovery foreign-definition controls now assert no retained rows. Pair those with a raw-admitted A observation bound to a genuine B native transition: the exact post-raw refusal retains the actual A assessment/rows rather than reassigning them. Existing checkpoint, trigger, record and capture native mismatches retain their post-raw boundary; actual budget, allocation, unavailable-owner, poison and cancellation sources retain their own phase and typed cause. | Test |
 | FR-895-AC-64 | Over a stream of a recording R in `causal_prefix_order` (the topological order of local orders joined with correlations, ties by array position), the rows after each admission equal the `assess_selected_prefixes` entry, index-mapped. After the closure and lifecycle records, the assessment and the terminal record equal the batch assessment of R and its finite recorded-conformance terminal, including `Uncertified` on `proved`; no route reports `Certified`. For any other causal order, FR-895-AC-65 checks only the final equality. | Test |
 | FR-895-AC-65 | R's observations arrive in a causal order other than R's array order. A receive whose `correlates` names a send not yet admitted is refused for that record, `invalid-value` at `/correlates`, state unchanged; it is admitted after the send. The final assessment equals batch R. | Test |
-| FR-895-AC-66 | A satisfied row that later becomes violated is emitted with `settled` `false`, then `true`. No row leaves `violated`. After a `closed` closure every row is settled and an observation record is refused. | Test |
+| FR-895-AC-66 | A satisfied row that later becomes violated is emitted with `settled` `false`, then `true`. No row leaves `violated`. With `z`, `a` then independent `m`, the settled duplicate at 1 replaces its witness `[0,1]` with `[2,1]`. A second settled row at 0 has witness `[2,0]`. Together they match batch assessment. With `a`, `z` then independent `m`, the typed row at 1 retains witness `[0,1]` and moves from duplicate rank 0 to 1. The new row at 2 has rank 0. Sorting the retained rows gives batch order. After a `closed` closure every row is settled and an observation record is refused. | Test |
 | FR-895-AC-67 | The FR-895-AC-8 `requires temporal NeverRefused` fixture, plus one violated clause, gives equal rows on the source and the package route (`satisfied` closed, `pending` open, `violated`), and the rows' `node` text is equal. The package route no longer refuses a protocol with `requires`. | Test |
 | FR-895-AC-68 | A `Cancel` fired before a step, or observed by the requirement evaluator's meter, ends with the cancelled cause, no new row and the admitted state unchanged. Finite assessment under a cancelled `Cancel` returns the same cause. | Test |
 | FR-895-AC-69 | With `monitor.retained_positions` = 2, a third observation is not retained and not refused. The session settles `incomplete` with the limit record `{limit: "node count", value: 2, setting: "monitor.retained_positions"}`. Its summary keeps the rows of the two admitted observations. A later record changes no row and emits no event. An observation record over `observation.input_bytes` is refused for that record only, with `stage_limit_exceeded` naming that setting, and the state is unchanged. | Test |
+| FR-895-AC-70 | Over a protocol whose `sequence` runs an observe-only role's `recommend Advise` before another role's `attempt Apply`, with no message between the two roles, an origin recording [`Advise`, `Apply`] with each in its own role's local order and no correlation gives `Apply`'s enabledness obligation `satisfied`. Compared with `Apply` alone over the protocol without `Advise`, assessed over that protocol's own genuine prefix, observation indices mapped, its only extra rows are `Advise`'s own satisfied enabledness row and satisfied step constraint row, and it has equal lifecycle authority, raw global result, closure and other rows. The exception covers only such a rule-1 predecessor: an omitted same-role `event` before `Apply`, with `Advise` present, leaves `Apply` `pending` in an open history and `violated`, cause `unexpected`, in a closed one, and so does an omitted cross-role non-recommend predecessor; a cross-role non-recommend predecessor observed but not causally ordered before `Apply` gives `violated`, cause `unexpected`. When the `recommend` step's role also performs `Apply`, the `recommend` step stays a predecessor: `Apply` before it in that role's local order gives `violated`, cause `unexpected`, and omitting it gives `pending` in an open history and `violated` in a closed one. A `recommend` step that a `parallel` branch under `join all` or a taken `choice` case supplies stays a predecessor: omitting it leaves `Apply` `pending` in an open history. In an `on each` recording, a correlated message between the two roles in another instance leaves `Apply`'s row unchanged, and one in `Apply`'s own instance keeps the `recommend` step a predecessor. | Test |
+| FR-895-AC-71 | For one occurrence with `z` causally before `a` and independent `m`, every array permutation yields violated `duplicate-effect` rows with cause `duplicated` for `(m,z)` then `(m,a)`, with original array indices in that order on each row and fact. Unordered keys choose the least identity. Three causally ordered keys pair the last two with the first. Equal replay adds no row. Different keys on one occurrence add a row even with the same attempt. One key with unequal facts refuses before rows. A retained prefix in order `[2,1]` of array `[m,a,z]` retains witness `[2,1]`. | Test |
 
 ## Dependencies
 

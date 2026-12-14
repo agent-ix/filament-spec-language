@@ -3,8 +3,9 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use filament_canonical::{Encode, Error, Limits, NodeRef, Sink, Writer};
+use filament_canonical::{CanonicalValue, Encode, Error, Limits, NodeRef, Sink, Writer};
 use filament_checked::key::DeclarationKey;
 #[cfg(test)]
 use filament_exact::Reservation;
@@ -23,11 +24,11 @@ use super::projection::{self, ArrayOrder, Scalar, StructuralSink, ValueSink};
 use super::Typing;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
-#[derive(Clone, Copy)]
-enum OutputPurpose {
-    Temporary,
-    Final,
-}
+mod prepared;
+mod admission;
+use admission::OutputPurpose;
+pub use prepared::ModelKeyEncoder;
+use prepared::{FragmentKey, Fragments, OrderBytes};
 
 struct Scope<'a> {
     admission: Option<Admission<'a>>,
@@ -297,33 +298,7 @@ impl<'a> Scope<'a> {
             )
         };
         let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
-        let native_allocation =
-            self.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
-        let result = result.map_err(|error| {
-            let original = match error {
-                Error::Limit(_) | Error::Allocation { .. } => {
-                    ModelKeyError::Encoding(EncodingRefusal::of(&error, self.identity))
-                }
-                Error::ReservationDenied { .. } => ModelKeyError::Denied,
-                _ => ModelKeyError::Unsupported("canonical value"),
-            };
-            self.preserve_key_failure(original)
-        });
-        if ordered {
-            // The diagnostic envelope keeps its original first failed operation.
-            if let Some(error) = self.refused.borrow_mut().take() {
-                return Err(error);
-            }
-        }
-        // Admission and physical failures retain precedence over later polling.
-        // Ordinary semantic refusals retain their post-action cancellation order.
-        if !self.has_admission_or_allocation_refusal() && !native_allocation {
-            self.poll()?;
-        }
-        if let Some(error) = self.refused.borrow_mut().take() {
-            return Err(error);
-        }
-        result?;
+        self.encoding_result(result, ordered)?;
         Ok(output.bytes)
     }
 
@@ -412,25 +387,6 @@ impl<'a> Scope<'a> {
             _ => ModelKeyError::Unsupported("canonical string measurement"),
         })?;
         Ok(count.bytes)
-    }
-
-    fn text_equal(&self, left: &str, right: &str) -> Result<bool, ModelKeyError> {
-        if self.admission.is_none() {
-            return Ok(left == right);
-        }
-        self.work(1)?;
-        if left.len() != right.len() {
-            return Ok(false);
-        }
-        let (mut left, mut right) = (left.bytes(), right.bytes());
-        loop {
-            self.work(1)?;
-            match (left.next(), right.next()) {
-                (Some(left), Some(right)) if left == right => {}
-                (None, None) => return Ok(true),
-                _ => return Ok(false),
-            }
-        }
     }
 
     #[implements("FR-226-AC-13")]
@@ -557,6 +513,7 @@ enum Emit {
 }
 
 #[implements("FR-226-AC-13")]
+#[implements("FR-120-AC-42")]
 fn write_arena<S: Sink + ?Sized>(
     scope: &Scope<'_>,
     nodes: &[ArenaNode],
@@ -567,6 +524,7 @@ fn write_arena<S: Sink + ?Sized>(
 }
 
 #[implements("FR-226-AC-13")]
+#[implements("FR-120-AC-42")]
 fn write_arena_using<S: Sink + ?Sized>(
     scope: &Scope<'_>,
     nodes: &[ArenaNode],
@@ -612,6 +570,10 @@ fn write_arena_using<S: Sink + ?Sized>(
                             .work(text.len() as u64)
                             .map_err(|error| scope.refuse(error))?;
                         writer.string(text)?;
+                        scope.poll().map_err(|error| scope.refuse(error))?;
+                    }
+                    ArenaNode::Prepared(value) => {
+                        writer.canonical_value(value)?;
                         scope.poll().map_err(|error| scope.refuse(error))?;
                     }
                     ArenaNode::Ordinal { value, digits } => {
@@ -756,6 +718,7 @@ enum ArenaNode {
     Null,
     Boolean(bool),
     Text(String),
+    Prepared(Arc<CanonicalValue>),
     Ordinal { value: u64, digits: usize },
     Object(Vec<ArenaMember>),
     Array(Vec<ArenaMember>),
@@ -763,7 +726,7 @@ enum ArenaNode {
 struct ArenaMember {
     name: Option<&'static str>,
     node: usize,
-    order_bytes: Option<Vec<u8>>,
+    order_bytes: Option<OrderBytes>,
 }
 struct Frame {
     members: Vec<ArenaMember>,
@@ -773,6 +736,7 @@ struct Frame {
 }
 struct Bounded<'s, 'a> {
     scope: &'s Scope<'a>,
+    fragments: Option<&'s RefCell<Fragments>>,
     stack: Vec<Frame>,
     nodes: Vec<ArenaNode>,
     root: Option<usize>,
@@ -782,6 +746,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
     fn new(scope: &'s Scope<'a>) -> Self {
         Self {
             scope,
+            fragments: None,
             stack: Vec::new(),
             nodes: Vec::new(),
             root: None,
@@ -813,9 +778,10 @@ impl<'s, 'a> Bounded<'s, 'a> {
         self.push(identity)
     }
     #[implements("FR-226-AC-13")]
+    #[implements("FR-120-AC-42")]
     fn push(&mut self, node: usize) -> Result<(), ModelKeyError> {
         let order_bytes = match self.stack.last().map(|frame| frame.order) {
-            Some(ArrayOrder::CanonicalBytes) => Some(self.encode_node(node)?),
+            Some(ArrayOrder::CanonicalBytes) => Some(self.order_bytes(node)?),
             Some(ArrayOrder::MapKeys) => {
                 let Some(ArenaNode::Object(members)) = self.nodes.get(node) else {
                     return Err(ModelKeyError::Unsupported("map entry shape"));
@@ -828,7 +794,7 @@ impl<'s, 'a> Bounded<'s, 'a> {
                         break;
                     }
                 }
-                Some(self.encode_node(key.ok_or(ModelKeyError::Unsupported("map entry key"))?)?)
+                Some(self.order_bytes(key.ok_or(ModelKeyError::Unsupported("map entry key"))?)?)
             }
             _ => None,
         };
@@ -1107,6 +1073,13 @@ impl fsl_foundation::node_wire::NodeIdentitySink for Bounded<'_, '_> {
 }
 
 impl ValueSink for Bounded<'_, '_> {
+    #[implements("FR-120-AC-4", "FR-120-AC-42")]
+    fn empty_map(&mut self) -> Result<(), Self::Error> {
+        if self.prepared(FragmentKey::EmptyMap, |nested| projection::project_empty_map(nested))? {
+            return Ok(());
+        }
+        projection::project_empty_map(self)
+    }
     #[implements("FR-120-AC-42")]
     fn reference(&mut self, value: &filament_exact::ObjectReference) -> Result<(), Self::Error> {
         let Some(admission) = &self.scope.admission else {
@@ -1141,6 +1114,7 @@ impl ValueSink for Bounded<'_, '_> {
     fn visit(&mut self) -> Result<(), Self::Error> {
         self.scope.work(1)
     }
+    #[implements("FR-120-AC-4", "FR-120-AC-42")]
     fn scalar(&mut self, source: Scalar<'_>) -> Result<(), Self::Error> {
         match source {
             Scalar::Null => {
@@ -1186,6 +1160,17 @@ impl ValueSink for Bounded<'_, '_> {
             Scalar::Node(value) => self.node(value),
             Scalar::Effective(value) => self.effective(value),
             Scalar::Declaration(value) => {
+                if self.prepared(FragmentKey::Declaration(value), |nested| {
+                    let mut declaration = Bounded::new(nested.scope);
+                    projection::project_declaration(&mut declaration, value)?;
+                    let bytes = declaration.finish_bytes()?;
+                    nested.text(
+                        std::str::from_utf8(&bytes)
+                            .map_err(|_| ModelKeyError::Unsupported("declaration UTF-8"))?,
+                    )
+                })? {
+                    return Ok(());
+                }
                 let mut nested = Bounded::new(self.scope);
                 projection::project_declaration(&mut nested, value)?;
                 let bytes = nested.finish_bytes()?;
@@ -1231,6 +1216,16 @@ impl ValueSink for Bounded<'_, '_> {
                 let universe = universe
                     .identity_view()
                     .map_err(|_| ModelKeyError::Unsupported("universe identity"))?;
+                if self.prepared(FragmentKey::Reference(object_type, object), |nested| {
+                    projection::project_reference_parts(
+                        nested,
+                        |sink| universe.project(sink),
+                        effective,
+                        object,
+                    )
+                })? {
+                    return Ok(());
+                }
                 projection::project_reference_parts(
                     self,
                     |sink| universe.project(sink),
@@ -1239,6 +1234,11 @@ impl ValueSink for Bounded<'_, '_> {
                 )
             }
             Scalar::PopulationName { population, .. } => {
+                if self.prepared(FragmentKey::Population(population), |nested| {
+                    projection::project_population(nested, population)
+                })? {
+                    return Ok(());
+                }
                 projection::project_population(self, population)
             }
             Scalar::UnitText(value) => {

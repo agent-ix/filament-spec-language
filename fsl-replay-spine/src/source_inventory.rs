@@ -91,9 +91,12 @@ impl SourceInventoryEnumerator for Traversal<'_> {
 }
 
 /// The IR dimension an FSL stage limit kind charges, or `None` for a kind
-/// that is not a type-admission stage limit. `TickCount` is a runtime
-/// temporal-evidence limit (FR-523) reported as `Incomplete`, and `LogicalStorage` is the native-join storage limit (FR-358); FR-514 maps no
-/// type-work dimension to it, so it never becomes a `TypeWorkExhausted` cause.
+/// that is not a type-admission stage limit. `LineCount` belongs to the
+/// whole-document extraction limit reported as `resource_exhausted`, not a
+/// type-admission stage failure. `TickCount` is a runtime temporal-evidence
+/// limit (FR-523) reported as `Incomplete`, and `LogicalStorage` is the
+/// native-join storage limit (FR-358); FR-514 maps no type-work dimension to
+/// those kinds, so they never become a `TypeWorkExhausted` cause.
 fn dimension(kind: LimitKind) -> Option<SourceTypeWorkDimension> {
     match kind {
         LimitKind::InputBytes => Some(SourceTypeWorkDimension::Bytes),
@@ -104,7 +107,7 @@ fn dimension(kind: LimitKind) -> Option<SourceTypeWorkDimension> {
         }
         LimitKind::WorkBudget => Some(SourceTypeWorkDimension::Constraints),
         LimitKind::RationalBits => Some(SourceTypeWorkDimension::Normalization),
-        LimitKind::TickCount | LimitKind::LogicalStorage => None,
+        LimitKind::LineCount | LimitKind::TickCount | LimitKind::LogicalStorage => None,
     }
 }
 

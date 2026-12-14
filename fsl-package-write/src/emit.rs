@@ -6178,7 +6178,7 @@ fn list_claim_constraints(
 /// nodes of equal content are one node with one `expression` occurrence at
 /// each source (FR-322: a node has one or more occurrences), listed once;
 /// the root lists every constraint a part or an invariant names.
-#[implements("FSpec-FR-322-AC-570")]
+#[implements("FR-230-AC-70")]
 fn write_clauses(
     ids: &StructuralIds,
     model: &mut TimedModelNodes,
@@ -6253,7 +6253,10 @@ fn write_clauses(
             parts.push(CheckedGuardPart {
                 predicate: node_id(ids, &part.predicate),
                 binders: part.binders.iter().map(|key| node_id(ids, key)).collect(),
-                quantifier: None,
+                quantifier: part.quantifier.map(|quantifier| match quantifier {
+                    fsl_semantics::check::QuantifierKind::Forall => crate::read::CheckedGuardQuantifier::Each,
+                    fsl_semantics::check::QuantifierKind::Exists => crate::read::CheckedGuardQuantifier::Some,
+                }),
                 families: Vec::new(),
                 constraints,
             });

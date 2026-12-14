@@ -483,6 +483,16 @@ envelope reads, and the driver can show them.
 - An `execute` diagnostic from a request-stage refusal of an argument
   `value` (FR-650 "Arguments") SHALL carry `{"path":
   "/call/arguments/<index>/value"}`, the pointer the envelope names.
+- An `execute` diagnostic for an unavailable backend SHALL name the requested
+  backend in `details.backend` with cause `backend-not-supplied` and no stage.
+  For `untranslatable-entry` it SHALL also carry the first unsupported
+  construct, its name and its original expression location. An expression
+  location alone supplies no authored span, so `locus` remains null.
+  A host refusal SHALL use `environment_refused` with cause
+  `environment-refused` and retain the requested backend and denied resource.
+  A preparation limit SHALL use the FR-255 setting's cause and the same
+  four limit fields as a strict read. Neither a preparation refusal nor a
+  cancellation supplies an evaluation result.
 - An `unimplemented_capability` diagnostic with cause `unimplemented-meaning`
   SHALL carry `{"capability": C}`, where C is the capability name required
   by FSpec FR-272, matching the export refusal when one is present.
@@ -516,8 +526,8 @@ envelope reads, and the driver can show them.
   `field`, `reason` or `cause`; a generation limit may identify its `setting`,
   numeric `bound` and numeric `value`; and a profile-closure diagnostic may
   identify its `alias`, `protocol` and optional `selected` profile. These
-  generate-only members do not widen the diagnostic details vocabulary for
-  other operations.
+  permissions apply only to generation. Execution refusals use their own
+  closed backend details above.
 - A recording lifecycle-evidence diagnostic owned by FR-990-AC-20 SHALL
   retain that criterion's exact closed terminal `detail` as its diagnostic
   `details`, including `{"pointer": P}` for an original recording refusal.
@@ -531,7 +541,7 @@ envelope reads, and the driver can show them.
 - Every other diagnostic SHALL carry `details` `null`: its `locus`,
   `cause` and payload members already locate it.
 
-The generate-only detail members have these meanings and kinds:
+For generation, the detail members have these meanings and kinds:
 
 | Member | Kind | Meaning |
 | --- | --- | --- |
@@ -584,7 +594,11 @@ meaning and one JSON kind, and no other member is written:
 | `actual` | string | the attempted counter value as a canonical unsigned decimal |
 | `setting` | string | the FR-255 setting name that raises the limit |
 | `requested` | string | the original native allocator's physically refused byte request, as a canonical unsigned decimal |
-| `location` | object | the original retained FR-207 expression location; only with `requested` for `allocation-failed`, never an inferred source region |
+| `location` | object | the original retained FR-207 expression location for `untranslatable-entry` or with `requested` for `allocation-failed` |
+| `backend` | string | the requested execution backend in a refusal, independent of executed-backend evidence |
+| `construct` | string | `expression-form`, `value-type` or `operation` |
+| `construct_name` | string | the form name, canonical value type name or operation node key |
+| `resource` | string | `executable-memory` for a host refusal |
 
 `missing` is written alone, and `accepted` only with `path` `/format`; both
 are additive to the vocabulary, so a document that carries neither stays
@@ -1068,8 +1082,9 @@ member goes untested against a real writer's bytes.
 | FR-286-AC-40 | For each `selection` of "Missing selections", the diagnostic its producer writes carries `selection` equal to that string, `code` `missing_import`, `cause` `missing-selection`, and `hint` equal to that row's text byte for byte; the document validates against `OUTCOME_SCHEMA_1`, which accepts exactly those nine `selection` values; the diagnostic of `UnresolvedDependency` carries no `selection` and the pair's catalog `hint`; `hint_for(Code::MissingImport, Some("missing-selection"), Some(<selection>))` returns the row's text for each of the nine, and `check_hint_catalog` returns `Ok`. | Test (TC-3203) |
 | FR-286-AC-41 | Each object reference a step of a `protocol-analysis-counterexample` body writes, the receiver, actor and reference arguments of a step's `transition` and the references of its `send_record`, in `history_a`, `history_b` and every `defeats_per_branch` play, is FSpec FR-181's typed reference with the universe a node id, the object type its effective declaration identity and the identity the lowercase hexadecimal of the key's UTF-8 bytes (FSpec FR-181-AC-21), never the engine's text spelling, on the Source and the checked-Package route alike, so each validates against FSpec's `TypedValue`. FR-941 reads a supplied trace's steps in this same form: a supplied step whose written transition and send record equal the engine's own transition respelled this way replays. A step that holds the engine text is not refused when the document is read (FR-941 "Read" checks shape only); it matches no successor, so it is stale at its position in the replay phase and the item settles `declined` `invalid-input`, `invalid-value`, `details.position` that step's position (FR-941 "Replay"). For `role Holder each L::Lock from locks` refuted at the key `m`, the step reference identity is `"6d"`, in the histories of an `indistinguishable-histories` body and the plays of an `environment-defeat` body. FR-741-AC-7 owns the other references an analyze result writes. | Test (TC-2066) |
 | FR-286-AC-42 | A request-stage strict package-read limit refusal in source export, package synthesis or package-run serializes `details.kind`, `details.bound`, `details.actual` and `details.setting` as the exact catalog fields of the `LimitExceeded`; `details.path` is retained when the reader supplies one, and each document validates against `OUTCOME_SCHEMA_1`. | Test (TC-3300, TC-721) |
-| FR-286-AC-43 | An outcome produced from a real native allocation failure retains `resource_exhausted` / `allocation-failed` and `details.requested` equal to that allocator's original failed request. It retains an available original expression location in `details.location` using FR-207's codec, omits that member when none is retained, and writes no configured `bound` or `setting`. The document validates against `OUTCOME_SCHEMA_1`; a noncanonical `requested`, an unknown location member, or a location without `requested` is rejected by that schema. | Test |
+| FR-286-AC-43 | An outcome produced from a real native allocation failure retains `resource_exhausted` / `allocation-failed` and `details.requested` equal to that allocator's original failed request. It retains an available original expression location in `details.location` using FR-207's codec, omits that member when none is retained, and writes no configured `bound` or `setting`. The document validates against `OUTCOME_SCHEMA_1`; a noncanonical `requested`, an unknown location member, or an allocation location without `requested` is rejected by that schema. | Test |
 | FR-286-AC-44 | A `native-generate/1` request with two items writes one canonical `filament-outcome/1` document with `operation` `generate`, both `aggregate` and `registry`, and one item per request index in request order. A generated item retains its requested target and required flag, typed result/category/record/diagnostics and each returned artifact's request index, kind, identity, exact bytes as unpadded base64url and source-map entries; the root `artifacts` member is `[]` and `result` is `null`. A stopped item has no artifacts. The document validates against `OUTCOME_SCHEMA_1` and reads through the strict outcome reader; removing either root member, any required item or artifact member, or adding an unknown member is refused. | Test (`fsl-command::command::generate`) |
+| FR-286-AC-45 | An unavailable backend produces `unimplemented_capability/backend-not-supplied` with only the requested backend in details and null last stage. An unsupported entry produces `unimplemented_capability/untranslatable-entry` with backend, construct, construct name and original expression location. Denied executable memory produces `environment_refused/environment-refused` with backend and resource. Each exits 21. A preparation stop exits 22 with `stage_limit_exceeded`, kind and cause `work-budget-exceeded` for `prepare.compile_work_units` or `input-bytes-exceeded` for `prepare.code_bytes`, the setting and decimal bound and actual. Cancellation exits 22 with `cancelled`, the original `requested` or `deadline` cause and null last stage. These documents validate against the outcome schema and have null locus and result. | Test |
 
 ## Status
 

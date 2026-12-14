@@ -368,6 +368,7 @@ struct CompiledVector {
     documents: DocumentProvision,
 }
 
+#[implements("FR-940-AC-77")]
 fn retain_resolution(
     vector: &Vector,
     resolved: Vec<ResolvedItem>,
@@ -377,6 +378,16 @@ fn retain_resolution(
 ) {
     let mut claims = Vec::new();
     let mut entries = Vec::new();
+    let settled = |claim_name: Option<String>, mut record: Box<fsl_replay::TerminalRecord>| {
+        let written = fsl_replay::OutcomeItem::from_terminal(&mut record);
+        let failed =
+            written.category() == filament_semantic_value::catalog::Category::InternalFailure;
+        (
+            record.request_index().get(),
+            json!({"reason":"settled-before-negotiation","claim_name":claim_name,"record":written}),
+            failed,
+        )
+    };
     for item in resolved {
         let (index, detail, tool_failure) = match item {
             ResolvedItem::Claim(claim) => {
@@ -384,19 +395,9 @@ fn retain_resolution(
                 continue;
             }
             ResolvedItem::Settled {
-                claim_name,
-                mut record,
-                ..
-            } => {
-                let written = fsl_replay::OutcomeItem::from_terminal(&mut record);
-                let failed = written.category()
-                    == filament_semantic_value::catalog::Category::InternalFailure;
-                (
-                    record.request_index().get(),
-                    json!({"reason":"settled-before-negotiation","claim_name":claim_name,"record":written}),
-                    failed,
-                )
-            }
+                claim_name, record, ..
+            } => settled(claim_name, record),
+            ResolvedItem::SettledClaim { claim, record } => settled(Some(claim.claim_name), record),
             ResolvedItem::Simulation(item) => (
                 item.index.get(),
                 json!({"reason":"simulation-is-not-a-verification-item"}),

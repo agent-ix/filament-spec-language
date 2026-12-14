@@ -778,7 +778,17 @@ impl<'p> BarePackage<'p> {
         &self,
         binder: &CheckedNodeId,
     ) -> Result<ValueType, BareSelectionFailure> {
-        self.read_protocol_parameter_type(binder, false)
+        self.read_protocol_parameter_type(binder, false, None)
+    }
+
+    /// Read against the same authenticated source identities as the enclosing inventory.
+    #[implements("FR-940-AC-77")]
+    pub(crate) fn protocol_parameter_type_in(
+        &self,
+        binder: &CheckedNodeId,
+        source_object_ids: &BTreeMap<CheckedNodeId, filament_exact::EffectiveId>,
+    ) -> Result<ValueType, BareSelectionFailure> {
+        self.read_protocol_parameter_type(binder, false, Some(source_object_ids))
     }
 
     /// The admitted activation record type, including declared bounds and
@@ -791,14 +801,15 @@ impl<'p> BarePackage<'p> {
         &self,
         binder: &CheckedNodeId,
     ) -> Result<ValueType, BareSelectionFailure> {
-        self.read_protocol_parameter_type(binder, true)
+        self.read_protocol_parameter_type(binder, true, None)
     }
 
-    #[implements("FR-1048-AC-5")]
+    #[implements("FR-1048-AC-5", "FR-940-AC-77")]
     fn read_protocol_parameter_type(
         &self,
         binder: &CheckedNodeId,
         read_declaration: bool,
+        source_object_ids: Option<&BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
     ) -> Result<ValueType, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
@@ -812,11 +823,12 @@ impl<'p> BarePackage<'p> {
         let reader = TypeReader {
             admitted: package,
             identities,
-            nodes: &nodes,
+            nodes: Some(&nodes),
             graph: &graph,
             projections: self.exact_type_projections(),
-            source_object_ids: None,
+            source_object_ids,
             preparation: None,
+            native_preparation: None,
         };
         // A carrier's exact projection can be unavailable while its admitted
         // type declaration has a native reader (for example Text bounds or
@@ -1112,11 +1124,12 @@ impl<'p> BarePackage<'p> {
         let reader = TypeReader {
             admitted: package,
             identities,
-            nodes: &nodes,
+            nodes: Some(&nodes),
             graph,
             projections: self.exact_type_projections(),
             source_object_ids: None,
             preparation: admission.0,
+            native_preparation: None,
         };
         let resolve = |descriptor: &ProtocolSlotDescriptor| {
             self.resolve_protocol_slot_using(descriptor, node, op, &reader, admission, checker)
@@ -1272,7 +1285,9 @@ impl<'p> BarePackage<'p> {
     ) -> Result<Resolved<'node>, preparation::SlotFailure> {
         let package = reader.admitted;
         let graph = reader.graph;
-        let nodes = reader.nodes;
+        let nodes = reader
+            .nodes
+            .ok_or_else(|| fault("protocol-reader-retains-its-node-index"))?;
 
         let (term, site) = if checker {
             expression_term(node, op, descriptor, package, true)

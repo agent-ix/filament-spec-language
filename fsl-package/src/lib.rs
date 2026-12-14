@@ -35,6 +35,10 @@ pub use fsl_package_read::{
     SemanticReferenceSupport,
 };
 
+#[cfg(feature = "std")]
+pub use fsl_package_read::input_preparation;
+#[cfg(feature = "std")]
+pub use fsl_package_read::bare_probability::ProbabilityReadFailure;
 /// FR-286: the package reader's typed refusal catalog pairs.
 pub use fsl_package_read::CATALOG_PAIRS;
 
@@ -101,10 +105,11 @@ pub use fsl_package_read::refinement_view::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::source_model_read::{
-    SourceModel, SourceModelFault, UnreadSourceParameter,
+    SourceModel, SourceModelFault, SourceModelInput, UnreadSourceParameter,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::verification_plan;
+pub use fsl_package_read::TaskInputRefusal;
 #[cfg(feature = "std")]
 pub use fsl_package_read::{
     AbstractionBindingRefusal, PackageAbstractionBindings, SourceOperationClause,
@@ -177,8 +182,8 @@ pub use fsl_package_read::{
     ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, HyperRoot,
     HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep, SchedulabilityRoot,
     SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode, TimedLiteralTypes,
-    TimedModelError, TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode,
-    V2ReadRefusal,
+    TimedModelError, TimedModelNodes, TimedModelReadFailure, TimedNodeMetadata, UnsupportedWire,
+    UrgencyNode, V2ReadRefusal,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_write::emit::emit;
@@ -189,13 +194,14 @@ pub use fsl_package_write::UseEmissionBudget;
 #[cfg(feature = "std")]
 pub use fsl_package_write::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
-    declaration_less_function_id, emit_monitor_plan_over, emit_timed_models,
-    dependency_emission, emitted_package_name, remembered_emission, has_original_source_operation, hyper_clock_name, hyper_wrapper, is_model_binding_name,
-    link_prepared, link_with, link_with_prepared, original_source_operation, profile_clock_kind,
-    provide_closure, provide_package, read_evaluation_emission, read_evaluation_package,
-    read_import_view, source_emission_operation, supply_closure, Analysis, Dependency, EmitPurpose,
-    EmitRequest, Linked, MonitorPlanWire, Package, ProtocolEmission, ProtocolEmissionAggregate,
-    ProtocolEmissionResult, ProtocolResults, RegionResolver, SourceEmissionOperation,
+    declaration_less_function_id, dependency_emission, emit_monitor_plan_over, emit_timed_models,
+    emitted_package_name, has_original_source_operation, hyper_clock_name, hyper_wrapper,
+    is_model_binding_name, link_prepared, link_with, link_with_prepared, original_source_operation,
+    profile_clock_kind, provide_closure, provide_package, read_evaluation_emission,
+    read_evaluation_package, read_import_view, remembered_emission, source_emission_operation,
+    supply_closure, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, MonitorPlanWire,
+    Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults,
+    RegionResolver, SourceEmissionOperation,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_write::{Import, LinkRefusal};
@@ -271,6 +277,9 @@ pub mod test_support {
     pub use fsl_package_write::test_support::*;
 }
 
+/// Package evidence carriers used by integration-test fixtures.
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use fsl_package_base::{ClosureProvision, PackageProvision};
 #[cfg(feature = "std")]
 pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinFailure};
 #[cfg(feature = "std")]
@@ -286,9 +295,6 @@ pub use fsl_package_read::internal::test_support::package_admission::{
     admit_checked_package, admit_checked_package_with_budget,
     admit_checked_package_with_dependencies, PackageDocumentSource,
 };
-/// Package evidence carriers used by integration-test fixtures.
-#[cfg(all(feature = "std", feature = "test-support"))]
-pub use fsl_package_base::{ClosureProvision, PackageProvision};
 #[cfg(feature = "std")]
 pub use fsl_package_read::source_operation::select_source_operation_clause;
 #[cfg(feature = "std")]

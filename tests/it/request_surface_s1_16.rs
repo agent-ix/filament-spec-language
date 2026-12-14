@@ -5038,9 +5038,9 @@ fn package_window_adapter_controls(
             timestamp_unit: "ms".into(),
         }
     };
-    let binding = replay::TraceBinding {
-        profile: profile.to_owned(),
-        clock_name: "sensor".to_owned(),
+    let binding = fsl_eval::temporal::evidence::TraceBinding {
+        profile: profile.into(),
+        clock_name: "sensor".into(),
         parameters,
     };
     let trace = if profile == EVENT_POSITION {

@@ -4,6 +4,8 @@
 
 extern crate alloc;
 #[cfg(feature = "std")]
+pub mod input_preparation;
+#[cfg(feature = "std")]
 use ix_trace_rs::implements;
 
 /// FR-286: the typed refusal pairs emitted by checked-package admission.
@@ -31,6 +33,8 @@ pub mod bare;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod bare_probability;
+#[cfg(feature = "std")]
+pub use bare_probability::ProbabilityReadFailure;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub mod bare_slot;

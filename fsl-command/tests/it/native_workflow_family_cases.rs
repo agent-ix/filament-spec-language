@@ -106,10 +106,7 @@ mod backend_conformance {
         let mut outcomes = Vec::new();
         for backend in [ExecutionBackendChoice::Jit, ExecutionBackendChoice::Aot] {
             let result = command::run(&RunRequest {
-                execution: Some(RunExecution {
-                    backend,
-                    implementations: &backends,
-                }),
+                execution: Some(RunExecution::supplied(backend, &backends)),
                 ..RunRequest::new(&path, &crate::negotiation::Fr290)
             });
             let refused = matches!(result, Err(ref error)
