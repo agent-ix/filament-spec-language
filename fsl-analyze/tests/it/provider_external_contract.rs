@@ -257,7 +257,7 @@ impl ExternalProvider for SequenceProvider {
                 .iter()
                 .zip(request.items())
                 .map(|((verdict, plugin), item)| {
-                    let answer = ProviderAnswer::new(item.index(), verdict.clone())
+                    let answer = ProviderAnswer::new(item.index(), item.kind(), verdict.clone())
                         .expect("a test request index is an FR-331-safe count");
                     match plugin {
                         Some(plugin) => answer.with_plugin_input(plugin.build()),
@@ -297,7 +297,7 @@ impl ExternalProvider for AccountingProvider {
                     accounting
                         .set_limit("max_states", 37)
                         .expect("a native model-checking accounting limit");
-                    ProviderAnswer::new(item.index(), ProviderVerdict::Proved)
+                    ProviderAnswer::new(item.index(), item.kind(), ProviderVerdict::Proved)
                         .expect("a test request index is an FR-331-safe count")
                         .with_accounting(accounting)
                 })
@@ -325,7 +325,7 @@ impl ExternalProvider for RecordingProvider {
                 .items()
                 .iter()
                 .map(|item| {
-                    ProviderAnswer::new(item.index(), verdict.clone())
+                    ProviderAnswer::new(item.index(), item.kind(), verdict.clone())
                         .expect("a test request index is an FR-331-safe count")
                 })
                 .collect()
@@ -360,6 +360,7 @@ impl ExternalProvider for ScalarQueryRefusalProvider {
         }
         Ok(vec![ProviderAnswer::new(
             item.index(),
+            item.kind(),
             ProviderVerdict::Unknown,
         )
         .expect("a test request index is an FR-331-safe count")])
@@ -395,6 +396,7 @@ impl ExternalProvider for ScalarQueryProvider {
         ));
         Ok(vec![ProviderAnswer::new(
             item.index(),
+            item.kind(),
             ProviderVerdict::Unknown,
         )
         .expect("a test request index is an FR-331-safe count")])

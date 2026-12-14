@@ -82,7 +82,7 @@ impl PluginResultRefusal {
                 (INVALID, cause.as_str(), Some(pointer))
             }
             Self::UnknownMember { pointer } => (INVALID, "unknown-member", Some(pointer)),
-            Self::CertificationNotTrusted { .. } => {
+            Self::CertificationMismatch { .. } => {
                 (INVALID, "certification-mismatch", Some("/certification"))
             }
             Self::Unsupported { pointer, .. } => (
@@ -96,9 +96,8 @@ impl PluginResultRefusal {
     /// The outcome-document diagnostic for this refusal (FR-290
     /// "Diagnostics", ADR-029 CB-4), with the FR-272 code and cause the table
     /// gives. Every `invalid_result` cause names `document_pointer`, the
-    /// refusal's pointer, and `CertificationNotTrusted`
-    /// (`certification-mismatch`) also names `expected` `trusted` and
-    /// `actual`. `Unsupported` is `unknown_required_feature`/
+    /// refusal's pointer, and `CertificationMismatch`
+    /// (`certification-mismatch`) also names `expected` and `actual`. `Unsupported` is `unknown_required_feature`/
     /// `unsupported-feature`. `item_index` is the result item's index and
     /// `received` the spelling or JSON kind the plugin sent, which the driver
     /// holds as wire text.
@@ -122,10 +121,13 @@ impl PluginResultRefusal {
             Self::MissingCounterexample { pointer, cause } => invalid(cause.as_str(), pointer, ""),
             Self::UnknownMember { pointer } => invalid("unknown-member", pointer, ""),
             Self::Malformed { pointer, cause } => invalid(cause.as_str(), pointer, ""),
-            Self::CertificationNotTrusted { received: actual } => invalid(
+            Self::CertificationMismatch {
+                expected,
+                received: actual,
+            } => invalid(
                 "certification-mismatch",
                 "/certification",
-                &format!(", expected `trusted`, actual `{actual}`"),
+                &format!(", expected `{}`, actual `{actual}`", expected.as_str()),
             ),
             Self::Unsupported { pointer, feature } => OutcomeDiagnostic::new(
                 Some("unsupported-feature"),

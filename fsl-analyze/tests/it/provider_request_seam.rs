@@ -161,6 +161,7 @@ impl fsl_analyze::provider::ExternalProvider for AccountedProvider {
                         .expect("typed provider-owned metadata");
                     fsl_analyze::provider::ProviderAnswer::new(
                         item.index(),
+                        item.kind(),
                         fsl_analyze::provider::ProviderVerdict::Proved,
                     )
                     .expect("the actual local request index")

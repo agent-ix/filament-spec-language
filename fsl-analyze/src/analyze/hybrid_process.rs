@@ -77,6 +77,9 @@ pub(super) struct ProcessCall<'a> {
     pub(super) options: &'a std::collections::BTreeMap<String, String>,
     /// The run's provider deadline (FSpec FR-462).
     pub(super) deadline_ms: u64,
+    /// The registered party of the provider: it decides which certification
+    /// label a `proved` entry may state (FR-290-AC-22).
+    pub(super) party: fsl_route::ProviderParty,
 }
 
 /// The item's answer, or the report that settles it without one.
@@ -110,7 +113,7 @@ pub(super) fn answer(
         serde_json::from_slice(&body).map_err(|_| tool_failed(ToolFailure::MalformedFrame))?;
     let (entry, counterexamples) = item_entry(&outcome, call.backend)?;
     if entry.get("result").and_then(Value::as_str) == Some("proved") {
-        read_plugin_certification(entry.get("certification")).map_err(|refusal| {
+        read_plugin_certification(entry.get("certification"), call.party).map_err(|refusal| {
             let (code, cause, pointer) = refusal.catalog();
             invalid(code, cause, pointer)
         })?;

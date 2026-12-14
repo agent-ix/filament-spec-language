@@ -44,7 +44,11 @@ impl ExternalProvider for Standin {
         Ok({
             (0..request.items().len())
                 .map(|index| {
-                    ProviderAnswer::new(RequestIndex::new(index), ProviderVerdict::Proved)
+                    ProviderAnswer::new(
+                        RequestIndex::new(index),
+                        request.items()[index].kind(),
+                        ProviderVerdict::Proved,
+                    )
                         .expect("a valid request index produces a provider answer")
                 })
                 .collect()

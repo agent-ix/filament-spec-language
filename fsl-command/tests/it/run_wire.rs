@@ -2158,7 +2158,7 @@ fn provider_answers(
                 fsl_analyze::provider::ProviderAnswer,
             >())?;
             Ok(
-                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
+                fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict.clone())
                     .expect("a routed fixture index is an FR-331-safe count"),
             )
         })

@@ -485,7 +485,7 @@ mod persisted_analyze {
                             },
                             _ => ProviderVerdict::Unknown,
                         };
-                        fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
+                        fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict)
                             .expect("the actual routed item index")
                     })
                     .collect()

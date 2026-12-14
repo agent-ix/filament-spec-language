@@ -388,10 +388,10 @@ impl From<PluginResultRefusal> for Defect {
             PluginResultRefusal::Unsupported { pointer, feature } => {
                 Self::unsupported(pointer, &feature)
             }
-            PluginResultRefusal::CertificationNotTrusted { received } => Self::new(
+            PluginResultRefusal::CertificationMismatch { expected, received } => Self::new(
                 "/certification",
                 EntryCause::CertificationMismatch {
-                    expected: Some(Certification::Trusted),
+                    expected: Some(expected),
                     actual: parse_certification(&received).unwrap_or(Certification::Uncertified),
                 },
             ),
@@ -855,7 +855,7 @@ fn read_certification(
     const POINTER: &str = "/certification";
     let value = member(members, "certification")?;
     if origin == EntryOrigin::Plugin {
-        read_plugin_certification(Some(value))?;
+        read_plugin_certification(Some(value), fsl_route::ProviderParty::ThirdParty)?;
         return Ok(Certification::Trusted);
     }
     let text = value

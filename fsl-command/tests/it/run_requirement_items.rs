@@ -424,7 +424,7 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
                 .items()
                 .iter()
                 .map(|item| {
-                    fsl_analyze::provider::ProviderAnswer::new(item.index(), self.verdict.clone())
+                    fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), self.verdict.clone())
                         .expect("the actual routed item index")
                 })
                 .collect()

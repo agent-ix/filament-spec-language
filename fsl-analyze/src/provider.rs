@@ -39,7 +39,7 @@ use fsl_replay::planner::{interface_mismatch, InterfaceMismatch};
 use fsl_replay::value_check::{ValueCheckSelection, ValueTarget};
 use fsl_replay::{Certification, InconclusiveCause, Value};
 use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
-use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderOrigin, Registry};
+use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderParty, Registry};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
@@ -982,7 +982,7 @@ pub fn settle_scalar_smt_provider_answer(
     output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
     // This index is copied from an already admitted ProviderRequest item, so
     // constructing its existing accounting record cannot fail its index check.
-    let mut answer = ProviderAnswer::new(selection.request_index(), verdict)
+    let mut answer = ProviderAnswer::new(selection.request_index(), Capability::ValueValidity, verdict)
         .expect("the selected provider request index admits an accounting record");
     if let Some(cause) = inconclusive {
         answer = answer.with_plugin_input(ProviderPluginInput::ScalarSmtInconclusive(cause));
@@ -1029,7 +1029,11 @@ pub fn scalar_smt_encoding_refusal_answer(
         ScalarQueryEncodingRefusal::Encoding(_) => false,
     };
     output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
-    let answer = ProviderAnswer::new(selection.request_index(), ProviderVerdict::Unknown)
+    let answer = ProviderAnswer::new(
+        selection.request_index(),
+        Capability::ValueValidity,
+        ProviderVerdict::Unknown,
+    )
         .expect("the selected provider request index admits an accounting record");
     let answer = if unsupported {
         answer.with_plugin_input(ProviderPluginInput::Terminal {
@@ -1069,7 +1073,11 @@ pub fn scalar_query_selection_refusal_answer(
         None,
         message,
     );
-    let answer = ProviderAnswer::new(request_index, ProviderVerdict::Unknown)
+    let answer = ProviderAnswer::new(
+        request_index,
+        Capability::ValueValidity,
+        ProviderVerdict::Unknown,
+    )
         .expect("the existing provider request index admits an accounting record")
         .with_plugin_input(ProviderPluginInput::Terminal {
             value: Box::new(fsl_replay::TerminalValue::Declined {
@@ -1103,7 +1111,11 @@ pub fn scalar_smt_association_refusal_answer(
         None,
         message,
     );
-    let answer = ProviderAnswer::new(request_index, ProviderVerdict::Unknown)
+    let answer = ProviderAnswer::new(
+        request_index,
+        Capability::ValueValidity,
+        ProviderVerdict::Unknown,
+    )
         .expect("the existing provider request index admits an accounting record")
         .with_plugin_input(ProviderPluginInput::Terminal {
             value: Box::new(fsl_replay::TerminalValue::Declined {
@@ -1123,7 +1135,11 @@ pub fn scalar_smt_attempt_unavailable_answer(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
     output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
-    let answer = ProviderAnswer::new(selection.request_index(), ProviderVerdict::Unknown)
+    let answer = ProviderAnswer::new(
+        selection.request_index(),
+        Capability::ValueValidity,
+        ProviderVerdict::Unknown,
+    )
         .expect("the selected provider request index admits an accounting record");
     Ok(answer)
 }
@@ -1746,6 +1762,15 @@ pub enum ProviderVerdict {
         /// The observed process failure: `Crash` or `NonzeroExit`.
         cause: ToolFailure,
     },
+    /// A transport or admission defect that is not a configured-limit breach:
+    /// settles `failed` with `tool-failure{defect}` (FR-968-AC-6).
+    ToolFailed {
+        /// The typed defect.
+        cause: ToolFailure,
+    },
+    /// The provider overran its deadline: settles `incomplete`/`timed-out`
+    /// (FSpec FR-462 "Lifecycle", FR-968-AC-6).
+    TimedOut,
     /// The provider neither proved nor refuted the claim.
     Unknown,
 }
@@ -1788,6 +1813,7 @@ pub enum ProviderPluginInput {
 /// verdict, typed plugin input and shared accounting core together.
 #[derive(Debug)]
 pub struct ProviderAnswer {
+    kind: Capability,
     verdict: ProviderVerdict,
     plugin: Option<ProviderPluginInput>,
     cross_check: Option<fsl_replay::CrossCheckRun>,
@@ -1795,12 +1821,16 @@ pub struct ProviderAnswer {
 }
 
 impl ProviderAnswer {
-    /// Build an ordinary verdict answer at the provider-local request index.
+    /// Build an ordinary verdict answer at the provider-local request index,
+    /// naming the capability kind it answers. FSL admits it only for an item of
+    /// that kind that the descriptor advertises (FR-968 "Result admission").
     pub fn new(
         local_request_index: RequestIndex,
+        kind: Capability,
         verdict: ProviderVerdict,
     ) -> Result<Self, fsl_replay::outcome::accounting::AccountingError> {
         Ok(Self {
+            kind,
             verdict,
             plugin: None,
             cross_check: None,
@@ -1940,9 +1970,13 @@ impl ProviderLimit {
 /// kinds (FR-968).
 pub trait ExternalProvider: std::fmt::Debug + Send + Sync {
     /// Decide every item of `request`, stopping early when `cancel` fires:
-    /// one answer per item, in [`ProviderRequest::items`] order. An item
-    /// with no answer, and every item of a list of another length, settles
-    /// as [`ProviderVerdict::Unknown`]. `output_admission` is the same mutable
+    /// one answer per item, in [`ProviderRequest::items`] order. FSL admits
+    /// the answers itself (FR-968 "Result admission"): an item with no answer
+    /// settles `failed` `missing-terminal-record`, an answer at another local
+    /// index or beyond the routed items `unrouted-item`, and an answer for
+    /// another or an unadvertised kind `unadvertised-kind`; none is ever
+    /// [`ProviderVerdict::Unknown`], which means the provider answered and
+    /// decided nothing. `output_admission` is the same mutable
     /// request owner used by analyze for provider preparation and retained
     /// outputs. Return its exact failure without a partial answer; do not
     /// replace it with an unknown verdict.
@@ -2024,6 +2058,8 @@ pub(crate) enum ProviderReport {
     ReplayRefused(fsl_foundation::Code),
     /// The provider transport failed while enforcing a typed byte limit.
     Failed(ToolFailure),
+    /// The provider overran its deadline.
+    TimedOut,
     /// The provider's counterexample, confirmed by replay or not.
     Replayed(ValueReport),
     /// The provider's contract counterexample, read by FSpec FR-485 "Replay".
@@ -2112,7 +2148,7 @@ pub(crate) fn settle_report(
     mut report: ProviderReport,
     index: RequestIndex,
     backend: BackendId,
-    origin: ProviderOrigin,
+    party: ProviderParty,
 ) -> SettledProviderItem {
     let mut diagnostic = None;
     let mut accounting = None;
@@ -2145,7 +2181,7 @@ pub(crate) fn settle_report(
                 };
             }
             base => {
-                let (record, counterexample) = settle_record(base, index, backend, origin);
+                let (record, counterexample) = settle_record(base, index, backend, party);
                 return SettledProviderItem {
                     record,
                     counterexample,
@@ -2801,34 +2837,15 @@ pub(crate) fn settle_items(
             limits: engines.options().provider_limits,
         };
         let answers = provider.settle(&request, cancel, output_admission)?;
-        let complete = answers.len() == indices.len();
+        // Result admission (FR-968 "Result admission"): one answer per routed
+        // item, at the item's local index, for the item's kind. An answer
+        // list longer than the routed items cannot be aligned, so every item
+        // of the request settles `unrouted-item`.
+        let aligned = answers.len() <= indices.len();
         let mut answers = answers.into_iter();
         for (local_position, index) in indices.into_iter().enumerate() {
             let local_index = RequestIndex::new(local_position);
-            let answer = match answers.next().filter(|_| complete) {
-                Some(answer) => answer,
-                None => match ProviderAnswer::new(local_index, ProviderVerdict::Unknown) {
-                    Ok(answer) => answer,
-                    Err(_) => {
-                        settled.insert(
-                            index,
-                            Err(Refusal::Failed(CatalogCode::new(
-                                "invalid_result",
-                                "invalid-value",
-                            ))),
-                        );
-                        continue;
-                    }
-                },
-            };
-            if answer
-                .accounting
-                .validate_identity(
-                    local_index,
-                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
-                )
-                .is_err()
-            {
+            let Some(kind) = request.items.get(local_position).map(RequirementItem::kind) else {
                 settled.insert(
                     index,
                     Err(Refusal::Failed(CatalogCode::new(
@@ -2837,7 +2854,51 @@ pub(crate) fn settle_items(
                     ))),
                 );
                 continue;
-            }
+            };
+            let defect = |cause| {
+                ProviderAnswer::new(local_index, kind, ProviderVerdict::ToolFailed { cause })
+            };
+            let admitted = if aligned {
+                match answers.next() {
+                    None => defect(ToolFailure::MissingTerminalRecord),
+                    Some(answer)
+                        if answer
+                            .accounting
+                            .validate_identity(
+                                local_index,
+                                fsl_replay::outcome::accounting::AccountingSettlement::Result,
+                            )
+                            .is_err() =>
+                    {
+                        defect(ToolFailure::UnroutedItem)
+                    }
+                    Some(answer)
+                        if answer.kind != kind
+                            || !request
+                                .descriptor
+                                .advertises()
+                                .any(|(advertised, _)| advertised == answer.kind) =>
+                    {
+                        defect(ToolFailure::UnadvertisedKind)
+                    }
+                    Some(answer) => Ok(answer),
+                }
+            } else {
+                defect(ToolFailure::UnroutedItem)
+            };
+            let answer = match admitted {
+                Ok(answer) => answer,
+                Err(_) => {
+                    settled.insert(
+                        index,
+                        Err(Refusal::Failed(CatalogCode::new(
+                            "invalid_result",
+                            "invalid-value",
+                        ))),
+                    );
+                    continue;
+                }
+            };
             let refusal_index = match answer.plugin.as_ref() {
                 Some(ProviderPluginInput::ResultRefusal { result_index, .. }) => {
                     Some(*result_index)
@@ -3199,6 +3260,10 @@ fn finish_supported(
                 InternalFault::new("external-provider", "limit-cause-mismatch").catalog_code(),
             )),
             ProviderVerdict::ProcessFailed { cause } => process_failure(cause),
+            ProviderVerdict::ToolFailed { cause } => {
+                EngineReport::Provider(Box::new(ProviderReport::Failed(cause)))
+            }
+            ProviderVerdict::TimedOut => EngineReport::Provider(Box::new(ProviderReport::TimedOut)),
             // FSpec FR-331-AC-63: a well-formed `interface-mismatch` is
             // admitted only when it equals the first mismatch the declaration
             // gives; any other is the reader's `invalid_result`.
@@ -3261,6 +3326,12 @@ fn report(
             return EngineReport::Provider(Box::new(ProviderReport::Failed(cause)));
         }
         ProviderVerdict::ProcessFailed { cause } => return process_failure(cause),
+        ProviderVerdict::ToolFailed { cause } => {
+            return EngineReport::Provider(Box::new(ProviderReport::Failed(cause)));
+        }
+        ProviderVerdict::TimedOut => {
+            return EngineReport::Provider(Box::new(ProviderReport::TimedOut));
+        }
         ProviderVerdict::Refuted { counterexample } => counterexample,
         // A contract counterexample answers no value item.
         ProviderVerdict::RefutedContract { .. } => {
@@ -3301,12 +3372,13 @@ fn process_failure(cause: ToolFailure) -> EngineReport {
     }
 }
 
-/// The certification of a provider's proof (FSpec FR-331, FR-354): a linked
-/// first-party provider is `uncertified`, a plugin process `trusted`.
-fn certification(origin: ProviderOrigin) -> Certification {
-    match origin {
-        ProviderOrigin::Linked => Certification::Uncertified,
-        ProviderOrigin::Process => Certification::Trusted,
+/// The certification of a provider's proof no core checker re-checked (FSpec
+/// FR-331, FR-354; FR-1052): a first-party provider is `uncertified` and a
+/// third-party plugin `trusted`, whatever its transport.
+fn certification(party: ProviderParty) -> Certification {
+    match party {
+        ProviderParty::FirstParty => Certification::Uncertified,
+        ProviderParty::ThirdParty => Certification::Trusted,
     }
 }
 
@@ -3334,19 +3406,19 @@ pub(crate) fn settle_record(
     report: ProviderReport,
     index: RequestIndex,
     backend: BackendId,
-    origin: ProviderOrigin,
+    party: ProviderParty,
 ) -> (TerminalRecord, Option<ProviderCounterexample>) {
     match report {
         ProviderReport::Accounted { report, .. } | ProviderReport::Reported { report, .. } => {
-            settle_record(*report, index, backend, origin)
+            settle_record(*report, index, backend, party)
         }
         ProviderReport::CrossChecked { report, run } => {
-            let (record, counterexample) = settle_record(*report, index, backend, origin);
+            let (record, counterexample) = settle_record(*report, index, backend, party);
             (apply_cross_check(record, run), counterexample)
         }
         ProviderReport::Admitted { record, .. } => (*record, None),
         ProviderReport::Proved => (
-            TerminalRecord::proved_by_provider(index, backend, certification(origin)),
+            TerminalRecord::proved_by_provider(index, backend, certification(party)),
             None,
         ),
         ProviderReport::Unknown => (
@@ -3370,6 +3442,10 @@ pub(crate) fn settle_record(
             None,
         ),
         ProviderReport::Failed(cause) => (TerminalRecord::tool_failed(index, backend, cause), None),
+        ProviderReport::TimedOut => (
+            TerminalRecord::incomplete(index, backend, fsl_replay::IncompleteCause::TimedOut),
+            None,
+        ),
         ProviderReport::Replayed(report) => {
             let (record, found) = crate::analyze::settlement::value(report, index, backend);
             (

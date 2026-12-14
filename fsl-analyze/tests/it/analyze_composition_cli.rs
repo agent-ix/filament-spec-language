@@ -281,7 +281,7 @@ fn fixed(verdict: ProviderVerdict) -> Answer {
             .items()
             .iter()
             .map(|item| {
-                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
+                fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict.clone())
                     .expect("a test request index is an FR-331-safe count")
             })
             .collect()

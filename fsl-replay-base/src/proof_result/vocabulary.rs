@@ -81,10 +81,12 @@ pub enum PluginResultRefusal {
         /// The received spelling.
         feature: String,
     },
-    /// A `certification` of `certified` or `uncertified`: only the core and
-    /// first-party engines may claim them.
-    #[error("a plugin proof claims the certification `{received}`, not `trusted`")]
-    CertificationNotTrusted {
+    /// A `certification` string of FSpec FR-331 that is not the label of the
+    /// registered party (FR-290-AC-22): `certified` is the core's alone.
+    #[error("a plugin proof claims the certification `{received}`, not `{}`", .expected.as_str())]
+    CertificationMismatch {
+        /// The label the registered party may claim.
+        expected: super::Certification,
         /// The received string.
         received: String,
     },

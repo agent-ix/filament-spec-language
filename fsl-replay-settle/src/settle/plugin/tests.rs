@@ -11,6 +11,7 @@ use filament_semantic_value::fairness::PropertyForm;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, Code, ReductionKind, RequestIndex, SourceIdentity};
+use fsl_route::ProviderParty;
 use fsl_replay_base::proof_result::solver_basis::{SolverHorizon, SolverMethod};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -283,27 +284,59 @@ fn tc_774_basis_reader_refuses_in_order() {
     }
 }
 
+/// FR-290-AC-22: the certification label a plugin entry may state is the
+/// registered party's alone.
+#[trace("TC-774", "FR-290-AC-22")]
+#[test]
+fn tc_774_certification_reader_accepts_only_the_registered_partys_label() {
+    let mismatch = |expected, received: &str| {
+        Err(PluginResultRefusal::CertificationMismatch {
+            expected,
+            received: received.to_owned(),
+        })
+    };
+    let read = |label: &str, party| read_plugin_certification(Some(&json!(label)), party);
+    assert_eq!(read("trusted", ProviderParty::ThirdParty), Ok(()));
+    assert_eq!(
+        read("uncertified", ProviderParty::ThirdParty),
+        mismatch(Certification::Trusted, "uncertified")
+    );
+    assert_eq!(read("uncertified", ProviderParty::FirstParty), Ok(()));
+    assert_eq!(
+        read("trusted", ProviderParty::FirstParty),
+        mismatch(Certification::Uncertified, "trusted")
+    );
+    assert_eq!(
+        read("certified", ProviderParty::FirstParty),
+        mismatch(Certification::Uncertified, "certified")
+    );
+}
+
 /// FR-290-AC-7.
 #[trace("TC-774", "FR-290-AC-7")]
 #[test]
 fn tc_774_certification_reader_accepts_only_trusted() {
-    assert_eq!(read_plugin_certification(Some(&json!("trusted"))), Ok(()));
     assert_eq!(
-        read_plugin_certification(None),
+        read_plugin_certification(Some(&json!("trusted")), ProviderParty::ThirdParty),
+        Ok(())
+    );
+    assert_eq!(
+        read_plugin_certification(None, ProviderParty::ThirdParty),
         Err(missing("/certification"))
     );
     assert_eq!(
-        read_plugin_certification(Some(&json!("vouched"))),
+        read_plugin_certification(Some(&json!("vouched")), ProviderParty::ThirdParty),
         Err(invalid("/certification"))
     );
     assert_eq!(
-        read_plugin_certification(Some(&json!(7))),
+        read_plugin_certification(Some(&json!(7)), ProviderParty::ThirdParty),
         Err(wrong("/certification"))
     );
     for received in ["certified", "uncertified"] {
         assert_eq!(
-            read_plugin_certification(Some(&json!(received))),
-            Err(PluginResultRefusal::CertificationNotTrusted {
+            read_plugin_certification(Some(&json!(received)), ProviderParty::ThirdParty),
+            Err(PluginResultRefusal::CertificationMismatch {
+                expected: Certification::Trusted,
                 received: received.to_owned()
             })
         );
@@ -311,11 +344,11 @@ fn tc_774_certification_reader_accepts_only_trusted() {
     // The driver reads `certification` before `basis`.
     let entry =
         json!({"certification": "certified", "basis": {"type": "bounded-proof", "checks": 3}});
-    let driver = read_plugin_certification(entry.get("certification"))
+    let driver = read_plugin_certification(entry.get("certification"), ProviderParty::ThirdParty)
         .and_then(|()| read_plugin_basis(&entry["basis"]));
     assert!(matches!(
         driver,
-        Err(PluginResultRefusal::CertificationNotTrusted { .. })
+        Err(PluginResultRefusal::CertificationMismatch { .. })
     ));
 }
 
@@ -804,7 +837,8 @@ fn tc_774_refusal_diagnostics_carry_the_table_codes() {
             "/counterexample/type",
         ),
         (
-            PluginResultRefusal::CertificationNotTrusted {
+            PluginResultRefusal::CertificationMismatch {
+                expected: Certification::Trusted,
                 received: "certified".to_owned(),
             },
             "invalid_result",
@@ -1526,7 +1560,7 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
 /// entry's `certification`, then its `basis`, and builds a record only when
 /// both readers accept: a `trusted` entry settles `proved` with the read
 /// basis, the provider's `BackendId` and certification `trusted`; a
-/// `certified` entry is refused with `CertificationNotTrusted` and builds no
+/// `certified` entry is refused with `CertificationMismatch` and builds no
 /// record. `bounded-solver` is refused on the non-hybrid path. A Kani
 /// `proved` record built as C-09 carries `certified`.
 ///
@@ -1540,7 +1574,7 @@ fn plugin_replay_retains_every_source_of_each_selected_library() {
 #[test]
 fn tc_774_plugin_proof_settles_trusted_and_kani_proof_certified() {
     let settle_entry = |entry: &Value| {
-        read_plugin_certification(entry.get("certification"))?;
+        read_plugin_certification(entry.get("certification"), ProviderParty::ThirdParty)?;
         let basis = read_plugin_basis(&entry["basis"])?;
         TerminalRecord::from_plugin_proof(RequestIndex::new(3), plugin(), basis)
     };
@@ -1561,7 +1595,8 @@ fn tc_774_plugin_proof_settles_trusted_and_kani_proof_certified() {
     assert_eq!(record.request_index(), RequestIndex::new(3));
     assert_eq!(
         (settle_entry(&json!({"certification": "certified", "basis": basis}))).unwrap_err(),
-        PluginResultRefusal::CertificationNotTrusted {
+        PluginResultRefusal::CertificationMismatch {
+            expected: Certification::Trusted,
             received: "certified".to_owned()
         }
     );

@@ -392,7 +392,7 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                         **counterexample =
                             serde_json::from_value(document).expect("the document reads back");
                     }
-                    fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
+                    fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict)
                         .expect("a test request index is an FR-331-safe count")
                 })
                 .collect()

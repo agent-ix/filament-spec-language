@@ -1325,7 +1325,7 @@ impl<'a> AnalyzeReadContext<'a> {
                         .then_some(*provider)
                 })
                 .ok_or(AnalyzeReadError::Unsupported("/items/provider"))?;
-            let origin = provider.origin();
+            let party = provider.party();
             if read.record["backend"].as_str() != Some(provider.id().as_str()) {
                 return Err(AnalyzeReadError::Context("/items/record/backend"));
             }
@@ -1339,9 +1339,9 @@ impl<'a> AnalyzeReadContext<'a> {
                 &read.record,
                 read.request_index,
                 kind,
-                match origin {
-                    ProviderOrigin::Linked => EntryOrigin::FirstParty,
-                    ProviderOrigin::Process => EntryOrigin::Plugin,
+                match party {
+                    fsl_route::ProviderParty::FirstParty => EntryOrigin::FirstParty,
+                    fsl_route::ProviderParty::ThirdParty => EntryOrigin::Plugin,
                 },
                 read.counterexample.is_some(),
             )?;
