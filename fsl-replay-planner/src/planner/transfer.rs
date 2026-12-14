@@ -101,7 +101,7 @@ pub(crate) enum TransferPremiseValue {
 impl TransferPremiseValue {
     /// The slot value a settled premise `value` gives: `proved` keeps its
     /// certification, every other label is the premise's unproved result.
-    #[implements("FSpec-FR-820-AC-1")]
+    #[implements("FSpec-FR-820-AC-1", "FR-1030-AC-13", "FSpec-FR-820-AC-4")]
     pub(crate) fn of(value: &TerminalValue) -> Self {
         let raw = value.native_value();
         match (ItemLabel::of(raw), raw.certification()) {

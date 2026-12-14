@@ -135,7 +135,7 @@ struct Transfer<'a> {
 }
 
 impl Transfer<'_> {
-    #[implements("FR-1030-AC-1", "FR-1030-AC-13")]
+    #[implements("FR-1030-AC-1", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]
     #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
         let result = fsl_analyze::transfer_adapter::execute_transfer_route(
@@ -211,6 +211,29 @@ impl Transfer<'_> {
                     ) => super::analyze::analyze_document_cause(error),
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Settlement(refusal) => {
                         match refusal {
+                            fsl_replay::planner::TransferSettlementRefusal::Model { side, index, source } => match source {
+                                fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+                                | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => RunCause::TransferSelection {
+                                    stage: "admit", member: format!("/refinement_transfer/{side}/initial/{index}"),
+                                    cause: record.catalog.cause(), code: Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput),
+                                    message: format!("snapshot admission refused: {}/{}", record.catalog.code(), record.catalog.cause()),
+                                    details: Map::new(),
+                                },
+                                fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => RunCause::TransferSelection {
+                                    stage: "admit", member: format!("/refinement_transfer/{side}/initial/{index}"),
+                                    cause: "established-invariant-broken", code: Code::RuntimeInvariant,
+                                    message: fault.to_string(), details: Map::new(),
+                                },
+                            },
+                            fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
+                                stage: "admit", member: format!("/refinement_transfer/{side}/universes"),
+                                code: Code::InvalidRuntimeInput,
+                                cause: match &source {
+                                    fsl_replay::UniverseSelectionRefusal::Unprovisioned { .. } => "invalid-request",
+                                    fsl_replay::UniverseSelectionRefusal::Incomplete { .. } => "incomplete_population",
+                                },
+                                message: source.to_string(), details: Map::new(),
+                            },
                             fsl_replay::planner::TransferSettlementRefusal::Binding(reason) => RunCause::TransferSelection {
                                 stage: "admit", member: "/refinement_transfer".to_owned(),
                                 cause: "established-invariant-broken", code: Code::RuntimeInvariant,

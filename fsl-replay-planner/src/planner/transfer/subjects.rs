@@ -13,7 +13,7 @@ use ix_trace_rs::implements;
 /// use fsl_replay_planner::planner::AdmittedTransferSubjects;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-1030-AC-13", "FSpec-FR-820-AC-3")]
-/// fn forge(subjects: &mut AdmittedTransferSubjects<'_, '_>) { subjects.bindings = []; }
+/// fn forge(subjects: &mut AdmittedTransferSubjects<'_, '_>) { subjects.bindings = subjects.bindings; }
 /// ```
 pub struct AdmittedTransferSubjects<'s, 'd> {
     pub(super) package: &'s CheckedPackage,

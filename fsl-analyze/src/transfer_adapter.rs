@@ -814,10 +814,10 @@ pub fn execute_transfer(
     }
     let abstract_binding = abstract_subject
         .binding_with_source_packages(packages, documents, graph.source_packages())
-        .map_err(|_| TransferExecutionFailure::Fault)?;
+        .map_err(|ambiguity| transfer_binding_refusal("abstract", ambiguity))?;
     let concrete_binding = concrete_subject
         .binding_with_source_packages(packages, documents, graph.source_packages())
-        .map_err(|_| TransferExecutionFailure::Fault)?;
+        .map_err(|ambiguity| transfer_binding_refusal("concrete", ambiguity))?;
     let admitted_subjects: fsl_replay::planner::AdmittedTransferSubjects<'_, '_> =
         fsl_replay::planner::admit_transfer_subjects(
             package,
@@ -1071,6 +1071,26 @@ fn clone_transfer_claim(item: &ResolvedItem) -> Result<ResolvedItem, TransferExe
         ResolvedItem::Claim(claim) => Ok(ResolvedItem::Claim(Box::new((**claim).clone()))),
         _ => Err(TransferExecutionFailure::Fault),
     }
+}
+
+#[implements("FR-480-AC-2", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]
+fn transfer_binding_refusal(
+    side: &'static str,
+    ambiguity: crate::analyze::document::AmbiguousSourcePopulation,
+) -> TransferExecutionFailure {
+    let record = ambiguity.admission_record();
+    TransferExecutionFailure::Selection(TransferSelectionRefusal {
+        stage: "admit",
+        member: format!("/refinement_transfer/{side}/initial"),
+        cause: record.catalog.cause(),
+        code: Code::AmbiguousDeclaration,
+        message: ambiguity.to_string(),
+        details: record
+            .fields
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), json!(value)))
+            .collect(),
+    })
 }
 
 #[implements("FR-480-AC-2", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]

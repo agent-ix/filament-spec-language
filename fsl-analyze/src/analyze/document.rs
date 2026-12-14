@@ -486,7 +486,7 @@ impl SubjectSelection {
     /// [`UniverseRefusal::Unprovisioned`] naming the first entry no
     /// provisioned snapshot answers, and [`UniverseRefusal::Incomplete`]
     /// naming the first population a referenced snapshot marks incomplete.
-    #[implements("FR-569-AC-9", "FR-1030-AC-13")]
+    #[implements("FR-620-AC-10", "FR-1030-AC-13")]
     pub fn check_universes(&self, documents: &DocumentProvision) -> Result<(), UniverseRefusal> {
         use fsl_replay::{check_universes, SubjectDocuments, UniverseSelectionRefusal};
         check_universes(self.universes.iter().map(DocumentSelection::reference), SubjectDocuments::from_provision(documents))

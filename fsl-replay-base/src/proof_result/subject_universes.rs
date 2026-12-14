@@ -54,7 +54,7 @@ pub enum UniverseSelectionRefusal {
 }
 
 /// Admit every explicit selector before population binding can filter rows.
-#[implements("FR-569-AC-9", "FR-1030-AC-13")]
+#[implements("FR-620-AC-10", "FR-1030-AC-13")]
 pub fn check_universes(
     selections: impl IntoIterator<Item = DocumentRef>,
     documents: SubjectDocuments<'_>,
