@@ -1204,8 +1204,6 @@ baseline	fsl-bench	function	prop::unit::fifo_value_key_names
 baseline	fsl-bench	function	prop::unit::package_units
 baseline	fsl-bench	function	prop::unit::unproved_capture_dividends
 baseline	fsl-bench	function	prop::unit::whole_model_role_names
-baseline	fsl-bench	function	protocol_source::check_generated_protocols
-baseline	fsl-bench	function	protocol_source::check_saved_mutations
 baseline	fsl-bench	function	protocol_source::fuzz_protocol_source
 baseline	fsl-bench	function	recursion::self_recursive
 baseline	fsl-bench	function	rss::peak_rss_kib
@@ -1283,7 +1281,6 @@ baseline	fsl-bench	module	prop
 baseline	fsl-bench	module	prop::model
 baseline	fsl-bench	module	prop::trace
 baseline	fsl-bench	module	prop::unit
-baseline	fsl-bench	module	protocol_source
 baseline	fsl-bench	module	recursion
 baseline	fsl-bench	module	request_intake
 baseline	fsl-bench	module	rss

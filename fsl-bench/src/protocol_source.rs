@@ -5,11 +5,30 @@
 //! It never repairs an emitted package or turns an unexpected refusal into a
 //! successful fuzz input. Sources stay small; only the deliberate valuation
 //! explosion uses a smaller caller work budget to reach its typed stop quickly.
+//!
+//! Oracle (the block outcome of QSL-2119): every input ends in a typed refusal
+//! with the code/cause its mutation targets, or in a package the strict I2
+//! reader admits and that compares equal. An internal-failure refusal
+//! (`Category::InternalFailure`, the CLI's exit 30), a cancellation or fault,
+//! an emission failure of an accepted source, and a strict-reader refusal of an
+//! emitted package are all violations and fail the input.
+//!
+//! Known producer gaps, excluded by name rather than rediscovered:
+//! - QSL-4631: grouped quantified guard families (a quantified timed guard
+//!   whose body is a disjunction) have no Contract IR encoding yet. The
+//!   generator never writes a quantifier (`forall`/`exists`) or a timed guard.
+//! - QSL-4642: state clauses on operations with `Clock` parameters or results
+//!   are refused by the strict reader. The generator's model has no operations
+//!   and its source declares no `Clock` parameter or result.
+//!
+//! [`check_generated_protocols`] asserts both exclusions hold for the
+//! generated sources.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use filament_exact::Cancel;
+use filament_semantic_value::catalog::Category;
 use fsl_cst::ParserContext;
 use fsl_foundation::diagnostic::Stopped;
 use fsl_foundation::{Code, Setting, SourceIdentity};
@@ -134,6 +153,34 @@ const MUTATIONS: [Mutation; 15] = [
     },
 ];
 
+/// Delivery policies (FR-218-AC-13 delivery premises), varied on the round-trip input.
+const DELIVERY: [&str; 5] = [
+    "at-most-once",
+    "at-least-once",
+    "exactly-once-premise",
+    "unknown",
+    "[1, 3]",
+];
+
+/// Channel orderings: unordered, or FIFO keyed by a message field.
+const ORDERING: [&str; 2] = ["unordered", "fifo by (m: Msg) { m.n }"];
+
+/// Message guards on every send and receive: constant, Boolean field read,
+/// Integer comparison.
+const GUARD: [(&str, &str); 3] = [
+    ("true", "true"),
+    ("tx{i}.ready or not tx{i}.ready", "rx{i}.n = rx{i}.n"),
+    ("tx{i}.n >= 0 or tx{i}.n < 0", "rx{i}.ready or true"),
+];
+
+/// Source fragments that would reach a known producer gap; no generated
+/// source may contain them (see the module documentation).
+const EXCLUDED_PRODUCER_GAPS: [(&str, &str); 3] = [
+    ("QSL-4631", "forall("),
+    ("QSL-4631", "exists("),
+    ("QSL-4642", "Clock"),
+];
+
 const OVERFLOW: [(&str, &str, Option<&str>); 5] = [
     ("reject", "reject", None),
     ("block", "block", None),
@@ -155,6 +202,18 @@ impl Input {
         let messages = 1 + usize::from(data.get(1).copied().unwrap_or(0)) % 4;
         let overflow = usize::from(data.get(2).copied().unwrap_or(0)) % OVERFLOW.len();
         let roles = 2 + usize::from(data.get(3).copied().unwrap_or(0)) % 3;
+        // Channel premises and message guards vary on the round-trip input only:
+        // each mutation edits the fixed base text to reach its one refusal.
+        let vary = |at: usize, len: usize| {
+            if mutation == 0 {
+                usize::from(data.get(at).copied().unwrap_or(0)) % len
+            } else {
+                0
+            }
+        };
+        let delivery = DELIVERY[vary(5, DELIVERY.len())];
+        let ordering = ORDERING[vary(6, ORDERING.len())];
+        let (send_guard, receive_guard) = GUARD[vary(7, GUARD.len())];
         let mut source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.model.complete/v1\";\n{PROFILE}\
@@ -165,10 +224,13 @@ impl Input {
         for index in 2..roles {
             writeln!(source, "role Extra{index} on M::Item;").expect("write to a String");
         }
-        writeln!(source, "channel C from R to S carries Msg ordering unordered delivery at-most-once capacity {} overflow {};", 1 + overflow, OVERFLOW[overflow].0).expect("write to a String");
+        writeln!(source, "channel C from R to S carries Msg ordering {ordering} delivery {delivery} capacity {} overflow {};", 1 + overflow, OVERFLOW[overflow].0).expect("write to a String");
         source.push_str("run sequence Main {\n");
         for index in 0..messages {
-            writeln!(source, "send Tx{index} via C as (tx{index}: Msg) {{ true }};\nreceive Rx{index} via C of Tx{index} as (rx{index}: Msg) {{ true }};").expect("write to a String");
+            let i = index.to_string();
+            let send = send_guard.replace("{i}", &i);
+            let receive = receive_guard.replace("{i}", &i);
+            writeln!(source, "send Tx{index} via C as (tx{index}: Msg) {{ {send} }};\nreceive Rx{index} via C of Tx{index} as (rx{index}: Msg) {{ {receive} }};").expect("write to a String");
         }
         source.push_str("choice Pick by S visible (rx0.ready) {\ncase yes when { rx0.ready } sequence Yes { }\ncase no when { not rx0.ready } sequence No { }\n}\n}\nfinish End as (outcome: Boolean) { true };\n}\n");
         match mutation {
@@ -316,11 +378,13 @@ impl Input {
             .checked_sub(1)
             .unwrap_or_else(|| panic!("valid source refused: {pairs:?}\n{}", self.source));
         let expected = &MUTATIONS[index];
+        // FR-275: an internal failure (`RuntimeInvariant`, `OutputFailure`;
+        // the CLI's exit 30) is never a refusal of the input.
         assert!(
             pairs
                 .iter()
-                .all(|(code, _)| *code != Code::RuntimeInvariant),
-            "{}: {pairs:?}",
+                .all(|(code, _)| code.category() != Category::InternalFailure),
+            "{}: internal failure reported as a refusal: {pairs:?}",
             self.name()
         );
         assert!(
@@ -442,15 +506,31 @@ pub fn fuzz_protocol_source(data: &[u8]) {
     Input::from_bytes(data).exercise(&ParserContext::new());
 }
 
-/// Check generated sources with every overflow/loss policy and varying widths.
+/// Check generated sources with every overflow/loss policy, varying widths, and
+/// every delivery, ordering and guard combination.
 ///
 /// # Panics
 /// Fails when checking, emission, strict reading or equality disagrees.
 pub fn check_generated_protocols() {
     let parser = ParserContext::new();
-    for seed in 0..20 {
-        Input::from_bytes(&[0, seed, seed, seed, seed]).exercise(&parser);
+    // Seeds 0..30 map one-to-one onto delivery x ordering x guard; widths,
+    // overflow policies and role counts cycle alongside them.
+    for seed in 0..30 {
+        let input = Input::from_bytes(&[0, seed, seed / 2, seed, seed, seed, seed / 5, seed / 10]);
+        for (ticket, fragment) in EXCLUDED_PRODUCER_GAPS {
+            assert!(
+                !input.source.contains(fragment),
+                "generated source reaches excluded producer gap {ticket} ({fragment}):\n{}",
+                input.source
+            );
+        }
+        input.exercise(&parser);
     }
+    // The full-width fuzz seed: interval delivery, FIFO ordering, Integer guards.
+    Input::from_bytes(include_bytes!(
+        "../../fuzz/corpus/protocol_source/16-round-trip-premises"
+    ))
+    .exercise(&parser);
 }
 
 /// Replay the committed mutation corpus, requiring each designated typed stop.
