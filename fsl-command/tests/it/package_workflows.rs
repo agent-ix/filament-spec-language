@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Source/package workflow parity over the same counter and checked claims.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use fsl_command::command::{self, CompileRequest, RequestOverrides, RunRequest};
+use fsl_foundation::Setting;
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+const MODEL: &str = r#"language "ix:native" edition "1-draft";
+domain "test/workflows";
+object Counter {
+  n: Int[0, 5];
+  operation inc(): Boolean modifies self.n;
+}
+population counters: Counter;
+"#;
+
+const PROGRAM: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile t = "filament.temporal.event-position.false-extension/v1";
+model M = "test/workflows";
+pre Enabled using v on M::Counter::inc { self.n < 5 }
+post Increment using v on M::Counter::inc { self.n = pre(self.n) + 1 }
+invariant Ready using v on M::Counter at current { self.n <= 5 }
+invariant Small using v on M::Counter at current { self.n <= 3 }
+temporal Safe using t over (c: M::Counter) clock "model-steps" on origin {
+  always[0,5] holds(c.n <= 2)
+}
+verify Release using v {
+  check safe claim Safe method model_check domain M::Counter bound 6;
+  check tested claim Ready method model_based_test domain M::Counter bound 20;
+  check timely claim Safe method model_check domain M::Counter depends [safe];
+}
+"#;
+
+fn source(file: &str) -> Value {
+    json!({"file":file,"authority":"agent-ix","identity":format!("test:workflows:{file}"),
+        "document":"Workflows","formal_revision":1})
+}
+
+fn models() -> Value {
+    json!([{"format":"native-model-unit/1","source":source("model.native")}])
+}
+
+fn fixture() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("model.native"), MODEL).unwrap();
+    std::fs::write(root.join("program.native"), PROGRAM).unwrap();
+    std::fs::write(root.join("initial.json"), serde_json::to_vec(&json!({
+        "format":"filament.state.snapshot/v1",
+        "identity":{"authority":"agent-ix","identity":"test:workflows:initial"},
+        "observation":"current","anchor":{"kind":"initialization","name":"start"},
+        "model":{"identity":"test/workflows"},
+        "populations":[{"population":"ix://test/workflows/counters","complete":true,
+            "objects":[{"key":"c","type":"ix://test/workflows/Counter","fields":{"n":{"integer":"0"}}}]}]
+    })).unwrap()).unwrap();
+    let path = root.join("compile.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({"format":"native-compile/1","request":{
+            "models":models(),"program":{"source":source("program.native")},
+            "output":{"package":"package.json"},
+            "handoff":{"directory":"handoff","package_name":"test:workflows:program.native",
+                "native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}}
+        }}))
+        .unwrap(),
+    )
+    .unwrap();
+    command::compile(&CompileRequest::new(&path)).expect("counter and plans compile");
+    directory
+}
+
+fn run(root: &Path, package: bool, member: Value, limits: &BTreeMap<Setting, u64>) -> (u8, Value) {
+    let mut body = member;
+    body["models"] = models();
+    if package {
+        body["package"] = json!({"directory":"handoff"});
+    } else {
+        body["program"] = json!({"source":source("program.native")});
+    }
+    let path = root.join("run.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({"format":"native-run/1","request":body})).unwrap(),
+    )
+    .unwrap();
+    let request = RunRequest {
+        overrides: RequestOverrides {
+            limits: Some(limits),
+            ..Default::default()
+        },
+        ..RunRequest::new(&path, &crate::negotiation::Fr290)
+    };
+    match command::run(&request) {
+        Ok(result) => (result.exit_code, result.value.as_value().clone()),
+        Err(error) => (error.category().exit_code(), error.value().unwrap()),
+    }
+}
+
+fn model_test(clause: &str) -> Value {
+    json!({"model_based_test":{"clause":clause,"seed":7,"max_cases":20,
+        "max_trace_length":8,"initial":"initial.json"}})
+}
+
+fn plan_request() -> Value {
+    json!({"verification_plan":{"plan":"Release","initial":"initial.json",
+        "seed":7,"max_trace_length":8}})
+}
+
+/// Obtain the source emitter's actual document, not a hand-authored plan.
+fn emitted_plan(root: &Path) -> Value {
+    let (exit, result) = run(
+        root,
+        false,
+        json!({"verification_plan":{
+            "plan":"Release","emit":true,"execute":false
+        }}),
+        &BTreeMap::new(),
+    );
+    assert_eq!(exit, 0, "{result}");
+    let plan = result["verification_plan"]["document"].clone();
+    assert_eq!(plan["format"], "filament.verification-plan/v1", "{result}");
+    std::fs::write(root.join("plan.json"), serde_json::to_vec(&plan).unwrap()).unwrap();
+    plan
+}
+
+fn package_plan(mut request: Value) -> Value {
+    request["verification_plan"]["document"] = json!({"file":"plan.json"});
+    request
+}
+
+#[trace("FR-1039-AC-20", "FSpec-FR-190-AC-10")]
+#[test]
+fn matching_model_test_retains_the_source_record_without_source() {
+    let directory = fixture();
+    let root = directory.path();
+    let request = model_test("Ready");
+    let expected = run(root, false, request.clone(), &BTreeMap::new());
+    assert_eq!(expected.0, 0, "{expected:?}");
+    assert_eq!(
+        expected.1["model_based_test"]["result"], "tested",
+        "{expected:?}"
+    );
+    assert_eq!(expected.1["model_based_test"]["cases"]["generated"], 20);
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    let actual = run(root, true, request.clone(), &BTreeMap::new());
+    assert_eq!(actual.0, expected.0, "{actual:?}");
+    assert_eq!(actual.1["model_based_test"], expected.1["model_based_test"]);
+    let repeated = run(root, true, request, &BTreeMap::new());
+    assert_eq!(repeated.1["model_based_test"], actual.1["model_based_test"]);
+}
+
+#[trace(
+    "FR-1039-AC-20",
+    "FSpec-FR-190-AC-5",
+    "FSpec-FR-190-AC-10",
+    "FSpec-FR-190-AC-32"
+)]
+#[test]
+fn failing_model_test_reproduces_the_shrunk_trace_and_evidence() {
+    let directory = fixture();
+    let root = directory.path();
+    let request = model_test("Small");
+    let expected = run(root, false, request.clone(), &BTreeMap::new());
+    assert_eq!(expected.0, 10, "{expected:?}");
+    let record = &expected.1["model_based_test"];
+    assert_eq!(record["result"], "refuted", "{record}");
+    assert_eq!(
+        record["retained"],
+        json!({"minimality":"1-minimal","replay":"reproduced","disposition":"invariant-violated"})
+    );
+    assert!(record["counterexample"].is_object(), "{record}");
+    assert_eq!(
+        record["counterexample"]["prefix"].as_array().unwrap().len(),
+        4,
+        "{record}"
+    );
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    let actual = run(root, true, request.clone(), &BTreeMap::new());
+    assert_eq!(actual.0, 10, "{actual:?}");
+    assert_eq!(actual.1["model_based_test"], *record);
+    let repeated = run(root, true, request, &BTreeMap::new());
+    assert_eq!(repeated.1["model_based_test"], *record);
+}
+
+#[trace("FR-1039-AC-20", "FR-1038-AC-1", "FR-753-AC-4")]
+#[test]
+fn multistep_plan_preserves_independent_evidence_and_blocking() {
+    let directory = fixture();
+    let root = directory.path();
+    emitted_plan(root);
+    let request = plan_request();
+    let expected = run(root, false, request.clone(), &BTreeMap::new());
+    let outcome = &expected.1["verification_plan"];
+    assert_eq!(expected.0, 22, "{expected:?}");
+    assert_eq!(
+        outcome["dispositions"]["safe"]["status"], "refuted",
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["dispositions"]["tested"]["evidence"], "tested",
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["dispositions"]["timely"]["blocked_by"], "safe",
+        "{outcome}"
+    );
+    assert_eq!(outcome["failed_steps"], json!(["safe"]));
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    let actual = run(root, true, package_plan(request), &BTreeMap::new());
+    assert_eq!(actual.0, expected.0, "{actual:?}");
+    assert_eq!(actual.1["verification_plan"], *outcome);
+}
+
+#[trace(
+    "FR-1039-AC-20",
+    "FR-753-AC-5",
+    "FSpec-FR-824-AC-3",
+    "FSpec-FR-192-AC-11"
+)]
+#[test]
+fn wrong_package_plan_refuses_before_missing_step_inputs() {
+    let directory = fixture();
+    let root = directory.path();
+    let mut document = emitted_plan(root);
+    let expected = run(root, false, plan_request(), &BTreeMap::new());
+    assert_eq!(
+        expected.1["verification_plan"]["plan"], "Release",
+        "{expected:?}"
+    );
+    document["package"] = json!("another-package");
+    std::fs::write(
+        root.join("plan.json"),
+        serde_json::to_vec(&document).unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    for bound in [None, Some(8)] {
+        let mut member = json!({"verification_plan":{"document":{"file":"plan.json"}}});
+        if let Some(bound) = bound {
+            member["verification_plan"]["max_trace_length"] = json!(bound);
+        }
+        let (exit, actual) = run(root, true, member, &BTreeMap::new());
+        assert_eq!(exit, 20, "{actual}");
+        assert_eq!(actual["code"], "invalid_runtime_input", "{actual}");
+        assert_eq!(actual["cause"], "invalid-value", "{actual}");
+        assert_eq!(
+            actual["details"]["path"], "/request/verification_plan/document",
+            "{actual}"
+        );
+        let message = actual["message"].as_str().unwrap();
+        assert!(
+            message.contains("another-package")
+                && message.contains("test:workflows:program.native"),
+            "{actual}"
+        );
+        assert!(actual.get("verification_plan").is_none());
+    }
+}
+
+#[trace("FR-1039-AC-20", "FR-1038-AC-4")]
+#[test]
+fn missing_plan_bound_matches_source_and_names_first_consumer() {
+    let directory = fixture();
+    let root = directory.path();
+    emitted_plan(root);
+    let request = json!({"verification_plan":{"plan":"Release"}});
+    let expected = run(root, false, request.clone(), &BTreeMap::new());
+    assert_eq!(expected.0, 20, "{expected:?}");
+    assert_eq!(expected.1["cause"], "missing-member", "{expected:?}");
+    assert_eq!(
+        expected.1["details"]["path"],
+        "/request/verification_plan/max_trace_length"
+    );
+    assert!(expected.1["message"].as_str().unwrap().contains("tested"));
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    let actual = run(root, true, package_plan(request), &BTreeMap::new());
+    assert_eq!(actual, expected);
+}
+
+#[trace("FR-1039-AC-20")]
+#[test]
+fn exhausted_model_expansion_preserves_incomplete_cause_and_setting() {
+    let directory = fixture();
+    let root = directory.path();
+    let limits = BTreeMap::from([(Setting::ExpansionMaxCandidates, 1)]);
+    let request = model_test("Ready");
+    let expected = run(root, false, request.clone(), &limits);
+    assert_eq!(expected.0, 22, "{expected:?}");
+    let record = &expected.1["model_based_test"];
+    assert_eq!(record["result"], "incomplete", "{record}");
+    assert_eq!(record["cause"]["limit"], "max_candidates", "{record}");
+    assert_eq!(
+        record["cause"]["setting"], "expansion.max_candidates",
+        "{record}"
+    );
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    let actual = run(root, true, request, &limits);
+    assert_eq!(actual.0, 22, "{actual:?}");
+    assert_eq!(actual.1["model_based_test"], *record);
+}
