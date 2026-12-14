@@ -10284,7 +10284,6 @@ baseline	fsl-replay-clause	field	spine::clause::temporal::SharedFiniteWindowRepo
 baseline	fsl-replay-clause	field	spine::clause::temporal::SharedFiniteWindowReport::unmatched_admissions
 baseline	fsl-replay-clause	field	spine::clause::temporal::TemporalAuthentication::admitted_package
 baseline	fsl-replay-clause	field	spine::clause::temporal::TemporalAuthentication::clock_rows
-baseline	fsl-replay-clause	field	spine::clause::temporal::TemporalBounds::covered_positions
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::accounting
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::dependencies
 baseline	fsl-replay-clause	field	spine::clause::trace_subject::TraceSubjectClauseRequest::limits

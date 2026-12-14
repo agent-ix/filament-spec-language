@@ -22,7 +22,7 @@ use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBind
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
-use filament_semantic_value::catalog::{CatalogCode, Category};
+use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
@@ -6750,6 +6750,7 @@ fn unavailable_graph_record(
 /// code decides its category, and its diagnostic keeps the stop's typed
 /// cause and reason.
 #[implements("FR-621-AC-30", "FR-621-AC-31")]
+#[implements("FR-255-AC-1")]
 pub(super) fn unavailable_graph_terminal(
     index: RequestIndex,
     cause: &super::GraphUnavailable,
@@ -6768,8 +6769,31 @@ pub(super) fn unavailable_graph_terminal(
             cause.code().as_str(),
             cause.cause().unwrap_or("invalid-value"),
         ),
-        Map::from_iter([("reason".to_owned(), json!(reason))]),
+        limit_detail(
+            reason,
+            match cause {
+                super::GraphUnavailable::EmitRefused(refusal) => {
+                    refusal.limit().and_then(|limit| limit.catalog_fields())
+                }
+                _ => None,
+            },
+        ),
     )
+}
+
+/// The detail of an unavailable-graph disposition: its reason and, for a
+/// stage limit, the FR-255 catalog fields `kind`, `bound`, `actual` and
+/// `setting`.
+#[implements("FR-255-AC-1")]
+pub(super) fn limit_detail(
+    reason: String,
+    fields: Option<std::collections::BTreeMap<&'static str, String>>,
+) -> Map<String, serde_json::Value> {
+    let mut detail = Map::from_iter([("reason".to_owned(), json!(reason))]);
+    for (name, value) in fields.unwrap_or_default() {
+        detail.insert(name.to_owned(), json!(value));
+    }
+    detail
 }
 
 #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]

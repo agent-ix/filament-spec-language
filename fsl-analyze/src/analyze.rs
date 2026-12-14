@@ -3713,6 +3713,10 @@ pub(crate) enum Refusal {
     /// the item settles the unavailable-graph disposition carrying that
     /// original refusal.
     UnavailableEmission(Box<fsl_package_base::EmitRefusal>),
+    /// A replay read the package past `replay.input_bytes`: the item settles the
+    /// same `stage_limit_exceeded` disposition as an emit limit, naming the
+    /// setting and the bytes reached.
+    ReplayInputBytes(fsl_replay::BoundExceeded),
 }
 
 impl Refusal {
@@ -6150,6 +6154,7 @@ enum Overlay {
 #[implements("FR-531-AC-30")]
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
+#[implements("FR-255-AC-1")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -6790,6 +6795,22 @@ fn settle(
                         document::unavailable_graph_terminal(
                             index,
                             &GraphUnavailable::EmitRefused(refusal),
+                        )
+                    }),
+                    None,
+                ),
+                Refusal::ReplayInputBytes(exceeded) => record(
+                    terminal_by(|| {
+                        TerminalRecord::disposition_unavailable_graph(
+                            index,
+                            fsl_foundation::Code::StageLimitExceeded,
+                            filament_semantic_value::catalog::CatalogCoded::catalog_code(&exceeded),
+                            document::limit_detail(
+                                exceeded.to_string(),
+                                filament_semantic_value::catalog::CatalogCoded::catalog_fields(
+                                    &exceeded,
+                                ),
+                            ),
                         )
                     }),
                     None,

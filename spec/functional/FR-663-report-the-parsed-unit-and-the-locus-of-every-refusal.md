@@ -49,7 +49,13 @@ not, `result` is:
 `source` holds the unit's two FR-001 labels exactly; `path` is the path
 label the caller gave; `bytes` is the exact count of source bytes read;
 `usage` lists the four FR-255 S1 resource settings in this order (the diagnostic bound `s1.diagnostics` bounds the report, not the parse, and is not listed: FR-762), each with the
-bound the parse ran under and the count the parse reached. Counts are ASCII
+bound the parse ran under and the count the parse reached. The `s1.work_units`
+row's `used` is the parser interpreter steps taken and its `bound` the step
+budgets applied, each summed over every parser engine run the parse made (the
+selection prelude, the main parse and each recovery retry; FR-255 sets each
+run's budget as `s1.work_units` per significant token plus one token). Lexer
+leaves are counted under `s1.tokens`, not in that row, so `used` never exceeds
+`bound` for a parse that completes. Counts are ASCII
 decimal strings in FR-038's integer spelling. The unit's identity is the
 pair of labels the caller gave; the report adds no other identity of the
 bytes. A parse refused before S1 completes (an identity, read or limit
@@ -128,12 +134,13 @@ node origins; this rule governs the planning finite-domain refusal.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-663-AC-1 | `OutcomeDocument::from_parse` over the `parse` operation's result for `tests/fixtures/spine-compile.native` with identity `agent-ix`/`test:parent` has `result` of kind `parsed` whose `source` is those labels, `path` the fixture path, `bytes` the fixture's byte count, and `usage` the four S1 settings in order with each `bound` the default and each `used` the count the parse reached, `s1.input_bytes` used equal to `bytes`. A unit holding `a < b < c` has a `parsed` result beside its `invalid_syntax` diagnostic. A parse with a blank label has `result` `null`. | Test (TC-1745) |
+| FR-663-AC-1 | `OutcomeDocument::from_parse` over the `parse` operation's result for `tests/fixtures/spine-compile.native` with identity `agent-ix`/`test:parent` has `result` of kind `parsed` whose `source` is those labels, `path` the fixture path, `bytes` the fixture's byte count, and `usage` the four S1 settings in order with the `s1.input_bytes`, `s1.tokens` and `s1.nodes` rows each `bound` the default and each `used` the count the parse reached, `s1.input_bytes` used equal to `bytes`, and the `s1.work_units` row as AC-7 states. A unit holding `a < b < c` has a `parsed` result beside its `invalid_syntax` diagnostic. A parse with a blank label has `result` `null`. | Test (TC-1745) |
 | FR-663-AC-2 | Parsing the fixture twice gives equal `result` members; parsing it with `s1.tokens` set to its token count reports `used` equal to `bound` for `s1.tokens`. | Test (TC-1745) |
 | FR-663-AC-3 | A clause run over a current snapshot whose object `child` of population `config_history` lacks a required field `parent` refuses `invalid_runtime_input`/`missing-member` with a document locus naming the snapshot's labels, pointer `/populations/0/objects/1/fields/parent` (the absent member, not its containing object), `object` `{config_history, child}` and `member` `parent`; an unknown member `extra` on that object gives `unknown-member` with `member` `extra` and the pointer to it; a run whose request file is absent gives a refusal record whose `locus` is present and `null`. | Test (TC-1746) |
 | FR-663-AC-4 | For TC-1746's operation-parameter planning refusal with an imported FCD origin, both the compile adapter and the native-run compile adapter write the imported `located` form and the exact flat command-error `details`, retaining URI, path and coordinates without bytes or a native source-label pair. A complete end-coordinate pair is preserved; an incomplete pair projects the start point while its partial original remains retained. Changing program labels preserves the projections. Removing the parameter origin without supplying a direct JSON document locus gives a present `locus: null`, even when the operation has an origin. An `ix://` URI remains imported, including when the imported declaration's native producer and its native pair are known separately. | Test |
 | FR-663-AC-5 | A clause run over a current snapshot whose object `root` of population `config_history` holds `versionNumber` as a Boolean refuses `invalid_runtime_input`/`wrong-value-kind`, and one holding `{"integer": "1001"}` refuses `invalid-value`, each with a document locus naming the snapshot's labels, pointer `/populations/0/objects/0/fields/versionNumber`, `object` `{config_history, root}` and `member` `versionNumber`; a snapshot listing `root` again as its third object refuses `conflicting-identity` with pointer `/populations/0/objects/2/key`, the same `object` and `member` `key`. | Test (TC-1746) |
 | FR-663-AC-6 | Over TC-1045's `pre` snapshot, a context without `cancelled` refuses `invalid_runtime_input`/`missing-member` with `member` `cancelled` and pointer `/contexts/0/fields/cancelled`, the absent member; one with an unknown field `extra` refuses `unknown-member` with `member` `extra` and pointer `/contexts/0/fields/extra`; and one holding `placed` as an integer refuses `wrong-value-kind` with pointer `/contexts/0/fields/placed`. | Test (TC-1045) |
+| FR-663-AC-7 | `OutcomeDocument::from_parse` over the `parse` operation's result for `tests/fixtures/spine-compile.native` under the default limits reports an `s1.work_units` usage row whose `used` is no greater than its `bound`, and whose `bound` is the sum of the budgets the parser engine runs applied, not the per-token `s1.work_units` setting. | Test |
 
 ## Dependencies
 

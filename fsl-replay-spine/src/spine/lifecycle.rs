@@ -1676,15 +1676,7 @@ fn parse_operation(
                 context,
             )
         });
-        let parsed = match parsed {
-            Ok(parsed) => parsed,
-            Err(mut error) => {
-                if let Some(report) = &mut error.parsed {
-                    report.work_units = work.s1;
-                }
-                return Err(error);
-            }
-        };
+        let parsed = parsed?;
         if !continue_protocol_refusals
             && parsed.protocol_results.iter().any(|result| {
                 matches!(
@@ -2748,7 +2740,7 @@ pub(crate) fn parse_unit(
                 let refusal = source_diagnostics_refusal(parsed.diagnostics())
                     .expect("a non-empty diagnostic slice builds a refusal");
                 let diagnostic = &parsed.diagnostics()[0];
-                let report = ParseReport::from_parsed(&parsed, 0);
+                let report = ParseReport::from_parsed(&parsed);
                 if let Some(results) =
                     bounded_protocol_results_around_nonprotocol_diagnostic(&parsed, diagnostic)
                 {
