@@ -1116,6 +1116,27 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-235-AC-2")]
+    fn an_unsupported_certificate_refusal_is_a_failure_without_evidence() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1024,
+            output_bytes: 1024,
+        });
+        let record = certified::<()>(
+            Err(ZoneCertificateRefusal::UnsupportedItem),
+            None,
+            &mut owner,
+        )
+        .expect("the private refusal map needs no retained witness");
+        assert!(matches!(
+            record.value().native_value(),
+            TerminalValue::Failed
+        ));
+        assert_eq!(record.label(), ResultLabel::Failed);
+        assert!(record.counterexample().is_none());
+    }
+
+    #[test]
     #[trace("FR-235-AC-2", "FR-430-AC-8")]
     fn rejected_and_stopped_checks_keep_their_exact_locus_and_bound() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {

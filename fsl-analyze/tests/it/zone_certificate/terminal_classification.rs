@@ -179,13 +179,14 @@ fn settled(world: &World, outcome: &Outcome) -> fsl_replay::settle::zone_check::
     let mut owner = crate::analyze_cli_support::output_admission_for_limits(&limits);
     settle_zone_check(
         ZoneItem::Outcome(outcome),
+        crate::zone_replay::settlement_request(
+            world,
+            fsl_replay::CertifiedItem::DeadlockFreedom,
+            CertificateCheckLimits::default(),
+            Default::default(),
+            &Cancel::new(),
+        ),
         &mut owner,
-        &Cancel::new(),
-        || Err(ZoneCertificateRefusal::UnsupportedItem),
-        |counterexample, _| {
-            crate::zone_replay::replay_on(world, counterexample, true, &Default::default())
-                .map(crate::zone_replay::replayed)
-        },
     )
     .expect("the native settlement retains its evidence")
 }
