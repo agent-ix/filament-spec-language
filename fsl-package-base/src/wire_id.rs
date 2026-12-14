@@ -2115,6 +2115,7 @@ impl WireGraph {
             keys,
             resolved,
             index,
+            ordered_index: Vec::new(),
             slots: SlotIndex::default(),
             rows: Vec::new(),
         })
