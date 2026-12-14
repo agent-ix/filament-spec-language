@@ -78,6 +78,8 @@ mod node_path_tests;
 mod clock_reference_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod model_state_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod refusal_region_tests;
 #[cfg(test)]
 mod document_admission_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
