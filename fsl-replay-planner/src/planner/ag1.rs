@@ -109,7 +109,7 @@ pub struct RunBinding {
 impl RunBinding {
     /// The entries of the documents a subject text names, in `documents`
     /// order.
-    #[implements("FSpec-FR-492-AC-24")]
+    #[implements("FSpec-FR-492-AC-26", "FSpec-FR-489-AC-17")]
     pub(super) fn of_subject(&self, subject: &str) -> Vec<DocumentDigest> {
         let names: Vec<Value> = subject_references(subject);
         self.documents
@@ -529,7 +529,7 @@ fn guarantees_on(declaration: &PlannerDeclaration, peer: usize) -> Vec<usize> {
 }
 
 /// The scope answer's FR-331 diagnostic.
-#[implements("FR-1044-AC-17", "FSpec-FR-492-AC-27")]
+#[implements("FSpec-FR-492-AC-27")]
 pub(super) fn scope_diagnostic(slot: usize, reason: ScopeReason) -> Value {
     json!({
         "code": "unsupported_projection",
