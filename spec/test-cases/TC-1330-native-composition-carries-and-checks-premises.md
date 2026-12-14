@@ -40,7 +40,8 @@ build the settlement request from those results. Then:
 7. Add a forged slot, then a premise result for another slot's identity
    (FR-530-AC-8), then a `proved` result for the same guarantee made under no
    assumptions for a slot keyed with one, and one whose `assumptions_used`
-   names a peer outside the key (FR-530-AC-10).
+   names a peer outside the key, and a `refuted` and an `inconclusive` result
+   with no `assumptions_used` for that slot (FR-530-AC-10).
 8. Declare a `rely` on a peer clause no `guarantee` covers; a peer guarantee
    conditional on a fairness constraint nothing supplied implies; a `weaker` at
    slot 3 with an `absent` at slot 4; two `absent` slots; and, with the
@@ -102,7 +103,8 @@ the tests `#[trace("TC-1330", "<AC id>")]` and `#[trace("FSpec-TC-983")]` or
 7. The forged slot and the other slot's result refused
    `invalid_runtime_input`/`invalid-value`; the unassumed `proved` result
    fills the slot with used set `[]`; the outside peer refused at
-   `assumptions_used`.
+   `assumptions_used`; the `refuted` and `inconclusive` results never make the
+   slot `proved` and stay its outcome.
 8. `refuted`, `decisive-counterexample`, `mismatch` naming the peer, the clause,
    the slot and `absent`/`weaker`, with the complete slot list when the work
    limit suffices and `incomplete` naming `max_work` when it does not; the slot 4

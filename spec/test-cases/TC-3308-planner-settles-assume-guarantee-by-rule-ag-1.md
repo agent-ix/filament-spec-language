@@ -25,12 +25,14 @@ and produce each component guarantee's result by running its own item. Then:
    Counter universe. Then, one per run: compile `B` with a `pre` clause on a
    model operation; change `documents`' `start` digest as a separate snapshot
    with the same reference label would; replace `PB::Capped` with a
-   counted-window clause (FR-530-AC-20).
+   counted-window clause; make `PA::Bounded`'s item bounded with one domain
+   bound different from `PB::Capped`'s item (FR-530-AC-20).
 3. Replace `PA::Bounded` with `always holds(c.value <= 2)` and make slot 1
    `inconclusive`; then supply slot 0's `refuted` result with a counterexample
    ending in a closure stutter step (FR-530-AC-21).
 4. Settle the positive request with every premise result `certified` and read
-   `discharge`; then point the `discharges` entry at a pool entry that is not
+   `discharge`; add an `environment` member used as an assumption and settle
+   again; then point the `discharges` entry at a pool entry that is not
    slot 0's result (FR-530-AC-22).
 5. Make `PA::Bounded` conditional on (`weak`, `Op`, `whole`) and supply only
    (`weak`, `Op`, `each`); then add an `environment` scheduling constraint
@@ -50,13 +52,15 @@ in every run.
    `invalid_model_binding`/`conflicting-binding` naming both members, at S3
    and on read-back, under every rule; no item or slot.
 2. `proved` for the positive request; each mutation `unsupported`, form
-   `assume-guarantee`, `reason` `subject`, `subject`, `item-kind`, before any
-   slot is read.
+   `assume-guarantee`, `reason` `subject`, `subject`, `item-kind`, `extent`,
+   before any slot is read.
 3. `refuted`, `decisive-counterexample`, slot 0's counterexample, no
    `mismatch`, no `cause`; then `inconclusive`, `premise-unproved` naming slot
    0 with `result` `refuted`.
 4. Every `discharge` member FR-530-AC-22 lists, `run.digest` equal to the
-   independently computed digest, certification `uncertified`; the
+   independently computed digest, certification `uncertified`, also with the
+   environment member, which appears with its digest in
+   `discharge.environment` and in `conditional_on`; the
    substituted pool entry refused `invalid-value` at the entry.
 5. `refuted` with a `weaker` mismatch; then no mismatch, the environment
    constraint listed in `fairness`.
