@@ -1588,11 +1588,10 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
     }
 }
 
-/// FR-1039-AC-20: a `model_based_test` run over a package refuses typed at
-/// `/request/model_based_test`; the source route runs it.
+/// FR-1039-AC-20: both routes settle the same selected model test.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-20")]
-fn a_model_based_test_over_a_package_refuses_typed() {
+fn a_model_based_test_over_a_package_matches_source() {
     let directory = tempfile::tempdir().unwrap();
     let models = compile_graph(directory.path());
     let (from_source, from_package) = from_source_then_package(
@@ -1605,16 +1604,7 @@ fn a_model_based_test_over_a_package_refuses_typed() {
         from_source.1["code"], "unknown_required_feature",
         "{from_source:?}"
     );
-    assert_eq!(from_package.0, 21, "{from_package:?}");
-    assert_eq!(
-        from_package.1["code"], "unknown_required_feature",
-        "{from_package:?}"
-    );
-    let message = from_package.1["message"].as_str().unwrap();
-    assert!(
-        message.contains("model-based-test-package-core"),
-        "{message}"
-    );
+    assert_eq!(from_package, from_source);
 }
 
 /// FR-1039-AC-21: a compiled package carries its (here empty) type-invariant
@@ -1647,34 +1637,21 @@ fn a_value_invariants_item_over_a_compiled_package_writes_an_empty_items_documen
     assert_eq!(from_package.1["selections"], from_source.1["selections"]);
 }
 
-/// FR-1039-AC-20: the same typed refusal for a `verification_plan` run.
+/// A missing selected plan document is located before runtime input reads.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-20")]
-fn a_verification_plan_over_a_package_refuses_typed() {
+fn a_verification_plan_over_a_package_locates_a_missing_document() {
     let directory = tempfile::tempdir().unwrap();
     let models = compile_graph(directory.path());
-    let (_, from_source) = run(
-        directory.path(),
-        json!({"models": models, "program": {"source": source("program.fsl")},
-            "verification_plan": {"universe_snapshot": "data/current.json", "max_trace_length": 8}}),
-    );
-    assert_ne!(
-        from_source["code"], "unknown_required_feature",
-        "{from_source}"
-    );
     let (exit, value) = run(
         directory.path(),
         json!({"models": models, "package": {"directory": "handoff"},
             "verification_plan": {"universe_snapshot": "data/current.json",
                 "document": {"file": "plan.json"}, "max_trace_length": 8}}),
     );
-    assert_eq!(exit, 21, "{value}");
-    assert_eq!(value["code"], "unknown_required_feature", "{value}");
-    let message = value["message"].as_str().unwrap();
-    assert!(
-        message.contains("verification-plan-package-core"),
-        "{message}"
-    );
+    assert_ne!(exit, 0, "{value}");
+    assert_eq!(value["code"], "io_error", "{value}");
+    assert!(value.to_string().contains("/request/verification_plan/document"), "{value}");
 }
 
 /// FR-1039-AC-15: each argument form a function selection reads (a bare

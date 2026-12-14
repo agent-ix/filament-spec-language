@@ -46,10 +46,14 @@ fn models() -> Value {
 }
 
 fn fixture() -> tempfile::TempDir {
+    fixture_with_program(PROGRAM)
+}
+
+fn fixture_with_program(program: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     std::fs::write(root.join("model.native"), MODEL).unwrap();
-    std::fs::write(root.join("program.native"), PROGRAM).unwrap();
+    std::fs::write(root.join("program.native"), program).unwrap();
     std::fs::write(root.join("initial.json"), serde_json::to_vec(&json!({
         "format":"filament.state.snapshot/v1",
         "identity":{"authority":"agent-ix","identity":"test:workflows:initial"},
@@ -131,6 +135,37 @@ fn emitted_plan(root: &Path) -> Value {
 fn package_plan(mut request: Value) -> Value {
     request["verification_plan"]["document"] = json!({"file":"plan.json"});
     request
+}
+
+#[trace("FR-517-AC-36", "FR-1039-AC-20", "FR-1038-AC-1")]
+#[test]
+fn handoff_emits_zero_or_two_sidecars_and_document_alone_selects_the_second() {
+    let no_plans = PROGRAM.split("verify Release").next().unwrap();
+    let empty = fixture_with_program(no_plans);
+    assert!(!empty.path().join("handoff/verification-plans").exists());
+    let second = format!("{PROGRAM}\nverify Second using v {{\n  check ready claim Ready method model_based_test domain M::Counter bound 20;\n}}\n");
+    let directory = fixture_with_program(&second);
+    let root = directory.path();
+    let bytes = std::fs::read(root.join("handoff/checked-package.json")).unwrap();
+    assert_eq!(bytes, std::fs::read(root.join("package.json")).unwrap());
+    let first: Value = serde_json::from_slice(&std::fs::read(root.join("handoff/verification-plans/0.json")).unwrap()).unwrap();
+    let selected: Value = serde_json::from_slice(&std::fs::read(root.join("handoff/verification-plans/1.json")).unwrap()).unwrap();
+    assert_eq!(first["plan"]["name"], "Release");
+    assert_eq!(selected["plan"]["name"], "Second");
+    let mut source_request = plan_request();
+    source_request["verification_plan"]["plan"] = json!("Second");
+    let expected = run(root, false, source_request.clone(), &BTreeMap::new());
+    assert_eq!(expected.0, 0, "{expected:?}");
+    source_request["verification_plan"].as_object_mut().unwrap().remove("plan");
+    source_request["verification_plan"]["document"] = json!({"file":"handoff/verification-plans/1.json"});
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    let actual = run(root, true, source_request, &BTreeMap::new());
+    assert_eq!(actual, expected);
+    assert_eq!(bytes, std::fs::read(root.join("handoff/checked-package.json")).unwrap());
+    let before = std::fs::read(root.join("handoff/verification-plans/1.json")).unwrap();
+    std::fs::write(root.join("program.native"), second).unwrap();
+    assert!(command::compile(&CompileRequest::new(&root.join("compile.json"))).is_err());
+    assert_eq!(before, std::fs::read(root.join("handoff/verification-plans/1.json")).unwrap());
 }
 
 #[trace("FR-1039-AC-20", "FSpec-FR-190-AC-10")]
