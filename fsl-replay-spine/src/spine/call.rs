@@ -456,6 +456,7 @@ pub enum RunRefusal {
     PrepareLimit(filament_eval::PrepareLimitReached),
 }
 
+#[implements("FR-286-AC-45")]
 fn prepare_setting(setting: filament_eval::PrepareSetting) -> fsl_foundation::Setting {
     match setting {
         filament_eval::PrepareSetting::CompileWorkUnits => {
@@ -472,7 +473,7 @@ impl RunRefusal {
     /// own stage is `call`, FR-100). A cancel has no stage (FR-286: its
     /// `last_stage` is null whichever stage it stopped), so this is `None`
     /// for [`Self::Cancelled`]. An unavailable backend precedes every stage.
-    #[implements("FR-404-AC-11")]
+    #[implements("FR-404-AC-11", "FR-286-AC-45")]
     pub fn stage(&self) -> Option<&'static str> {
         if self.cancel_cause().is_some() {
             return None;
@@ -553,6 +554,7 @@ impl RunRefusal {
     }
 
     /// The execution diagnostic shared by the command envelope and the outcome.
+    #[implements("FR-286-AC-45")]
     pub fn execution_cause(&self) -> Option<&'static str> {
         match self {
             Self::Unsupported(entry) => Some(entry.catalog_code().cause()),
@@ -568,7 +570,7 @@ impl RunRefusal {
 
     /// The catalog code. For [`Self::Fault`] this is always
     /// `runtime_invariant`.
-    #[implements("FR-404-AC-11")]
+    #[implements("FR-404-AC-11", "FR-286-AC-45")]
     pub fn code(&self) -> Code {
         match self {
             Self::ReferenceCatalog(error) => super::run_value::catalog_error_code(error),
@@ -639,7 +641,7 @@ impl RunRefusal {
     /// object that locates this refusal inside the request and the call, or
     /// `None` for a refusal whose row has none. The command-error envelope and
     /// the outcome diagnostic carry this same object.
-    #[implements("FR-404-AC-11")]
+    #[implements("FR-404-AC-11", "FR-286-AC-45")]
     #[must_use]
     pub fn details(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
         use serde_json::{json, Value};

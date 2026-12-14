@@ -393,6 +393,7 @@ impl Code {
     }
 
     /// A valid request that this build or host cannot execute exits 21.
+    #[implements("FR-286-AC-45")]
     pub fn is_unsupported(self) -> bool {
         matches!(
             self,

@@ -6881,7 +6881,7 @@ impl OutcomeDocument {
         document
     }
 
-    #[implements("FR-404-AC-11")]
+    #[implements("FR-404-AC-11", "FR-286-AC-45")]
     fn run_refusal_document(operation: Operation, refusal: &RunRefusal) -> Self {
         match refusal {
             RunRefusal::RelationshipRequest { .. } => {
