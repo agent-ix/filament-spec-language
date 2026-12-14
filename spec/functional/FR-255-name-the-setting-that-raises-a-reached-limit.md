@@ -225,6 +225,34 @@ bound and consumed reads return none for them, and a charge naming one is
 refused as a setting the budget does not hold, never as a reached limit. The
 setting ids and their refusal names are unchanged.
 
+For a native operation, the measured need for a resource is the cumulative
+charge on that pass's `NativeJoinBudget` through the operation with ample
+allowances. Hold the input fixed, fund earlier stages and leave the other
+limits sufficient. The operation succeeds at its measured need. One unit
+below a positive need the native budget denies the charge, naming the setting
+and configured bound. A refusal in an earlier stage gives no evidence about
+this boundary.
+
+The following routes use the caller's `i2.work_units` and
+`i2.native_join_storage` for native joins.
+
+- Package `run` and `call` settlement report `stage_limit_exceeded` naming
+  the setting on denial.
+- Package `analyze` admission reports `stage_limit_exceeded` naming the
+  setting. A denied engine read settles the item as `incomplete` with a
+  `limit-reached` diagnostic.
+- Source `analyze` applies the limits to the emitted package's read-back
+  and settlement when the source is eligible for admitted-package execution.
+- A value synthesis uses one allowance through checked-package admission,
+  witness construction and the supply join. A denied supply join refuses
+  the synthesis request.
+
+Replay re-reads take the run's two bounds from the replay request's
+`stage_limits` and settle as FR-255-AC-58 states. The checked compile
+handoff takes its work and storage bounds from the request's
+`handoff.native_join` members (FR-255-AC-16) and refuses the compile
+naming the denied setting.
+
 `V2ReadLimits.storage` is a required field with no `Default`. The published
 table default 16777216 applies only where the outer configuration (the compile
 or import entry that reads the `i2.*` settings table, such as
@@ -952,9 +980,8 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-63 | An analyze request, a supplied-trace replay and a model simulation request carry the five resolved model-subject limits (normalization, observation, per-expansion candidates, evaluation meter and emission) as one declared `SubjectRunLimits`. A caller that sets a distinct value in each of the five sees all five unchanged in the limits the supplied-trace replay runs under. | Test |
 | FR-255-AC-64 | An analyze caller that sets `zone_check.max_symbolic_states`, `zone_check.max_symbolic_transitions`, `zone_check.max_automaton_states` and `zone_check.max_zone_bytes` to four distinct non-default values has all four reach the zone search limits unchanged. | Test |
 | FR-255-AC-65 | Setting a `model_check.*` value changes none of the four `zone_check` limits the zone search receives. | Test |
-| FR-255-AC-66 | The shared `Budget` holds no row for `i2.work_units` or `i2.native_join_storage`: its bound and consumed reads return none for them, and its charge and size admissions refuse either as a setting it does not hold. Each route that joins a checked package natively configures its `NativeJoinBudget` from that route's source and, under a bound one unit below the route's measured need, its native budget denies the charge naming the setting and that bound, while at the need the request passes. The routes, their configuration sources and their public projections of that denial are: the package route of `run` and a `call` settlement (the caller's `i2.*` limits) refuse `stage_limit_exceeded` naming the setting; the package route of `analyze` and its admitted-package settlement (the caller's `i2.*` limits) stop `stage_limit_exceeded` naming the setting, as the run's package-admission refusal or as the item's `incomplete` `limit-reached` diagnostic when an engine read is denied; a replay re-read of a package the run emitted (the run's `i2.*` bounds in the replay request's `stage_limits`) settles the item as FR-255-AC-58 states; synthesis (the caller's `i2.*` limits) refuses the request `invalid-request` at stage `request` from its package admission; and the checked handoff of a compile is configured from the request's `handoff.native_join` work and storage members (FR-255-AC-16), not from `--limit`, and refuses the compile naming the setting. | Test |
-
-| FR-255-AC-67 | When a package-route recording's original result is read back under a caller `i2.native_join_storage` bound one unit below the read-back's measured need, the system shall refuse the read-back naming `i2.native_join_storage` with that configured bound and a non-zero `consumed` storage count taken from the run's `NativeJoinBudget`, and at the measured need the read-back shall succeed; no result view shall report an I2 native-join used or bound figure from `Budget`. | Test |
+| FR-255-AC-66 | For each native operation above, the system enforces the route's measured work and storage boundaries through its `NativeJoinBudget` alone, with no corresponding charge or size admission in the shared item `Budget`. | Test |
+| FR-255-AC-67 | When a package recording's original result is read back one unit below its measured storage need, the system reports the denial with `i2.native_join_storage`, its configured bound and a positive consumed storage count from that read-back's `NativeJoinBudget`. | Test |
 
 ## Status
 
