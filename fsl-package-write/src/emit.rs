@@ -6928,7 +6928,7 @@ fn timed_model_node_id(
 }
 
 /// The guard-only recursive suffix leaves legacy guard identities untouched.
-#[implements("FSpec-FR-322-AC-570", "FR-356-AC-11")]
+#[implements("FSpec-FR-322-AC-570", "FR-356-AC-14")]
 fn scoped_guard_operands(
     keys: &mut StructuralKeys,
     body: &CheckedTerm,

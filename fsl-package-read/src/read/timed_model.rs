@@ -201,7 +201,7 @@ pub struct CheckedGuardFamily {
 }
 
 impl Drop for CheckedGuardPart {
-    #[implements("FR-356-AC-8")]
+    #[implements("FR-356-AC-14")]
     fn drop(&mut self) {
         filament_walk::drop_children(self, |part, pending| {
             for family in &mut part.families {
@@ -212,13 +212,14 @@ impl Drop for CheckedGuardPart {
 }
 
 impl Clone for CheckedGuardPart {
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn clone(&self) -> Self {
         self.clone_in_order(|_, _| {})
     }
 }
 
 impl CheckedGuardPart {
+    #[implements("FR-356-AC-14")]
     fn clone_in_order(&self, mut visit: impl FnMut(&'static str, &CheckedNodeId)) -> Self {
         enum Step<'a> {
             Part(&'a CheckedGuardPart),
@@ -279,13 +280,14 @@ impl CheckedGuardPart {
 }
 
 impl PartialEq for CheckedGuardPart {
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn eq(&self, other: &Self) -> bool {
         self.eq_in_order(other, |_, _| {})
     }
 }
 
 impl CheckedGuardPart {
+    #[implements("FR-356-AC-14")]
     fn eq_in_order(
         &self,
         other: &Self,
@@ -373,7 +375,7 @@ impl CheckedGuardPart {
 }
 
 impl std::fmt::Debug for CheckedGuardPart {
-    #[implements("FR-356-AC-11")]
+    #[implements("FR-356-AC-14")]
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use fsl_foundation::walk::{debug_tree, DebugField as F, DebugNode};
         enum Node<'a> {
@@ -627,7 +629,7 @@ impl TimedModelNodes {
     /// IR admission has already checked each closed body and all typed edges;
     /// this projection nevertheless returns an error if its internal view no
     /// longer agrees with that admitted shape.
-    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-11")]
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
     pub fn from_admitted(package: &CheckedPackageV2) -> Result<Vec<Self>, TimedModelError> {
         Self::project_admitted(
             package.resolved_graph().nodes.iter(),
@@ -649,7 +651,7 @@ impl TimedModelNodes {
         }
     }
 
-    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-11")]
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
     pub(crate) fn from_nodes(
         wire_nodes: &[CheckedSemanticNodeV2],
     ) -> Result<Vec<Self>, TimedModelError> {
@@ -657,7 +659,7 @@ impl TimedModelNodes {
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
-    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-11")]
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
     fn project_admitted<'a>(
         wire_nodes: impl Iterator<Item = &'a CheckedSemanticNodeV2>,
         funding: &funding::Funding<'_, '_>,
