@@ -577,6 +577,117 @@ fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
     }
 }
 
+#[trace("FR-1051-AC-42", "FR-1051-AC-43", "FR-170-AC-1")]
+#[test]
+fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
+    let world = config_world(REACHES_TWO, &[(0, 0)]);
+    let handoff = handoff_package(&world.package, world.packages());
+    let bare = handoff.bare();
+    let cancel = Cancel::new();
+    let input = PackageModelInput::of_with_native_budget(
+        &bare,
+        world.packages(),
+        ModelNormalizationLimits::default(),
+        &cancel,
+        None,
+    )
+    .unwrap();
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let mut native = world.subject(AB, UNLIMITED);
+    let n = &mut native.simulation.limits.normalization;
+    n.declaration_records = 1_000_003;
+    n.derivation_facts = 1_000_019;
+    n.effective_declarations = 1_000_033;
+    n.dispatch_candidates = 1_000_037;
+    n.work_units = 1_000_000_007;
+    n.ancestor_steps = 1_000_039;
+    n.family_steps = 1_000_081;
+    n.intake.input_bytes = 8_000_009;
+    n.intake.sequence_maximum = 100_003;
+    native.simulation.limits.observation.document_bytes = 8_000_011;
+    native.simulation.limits.observation.objects_per_document = 100_019;
+    native.simulation.limits.observation.values_per_document = 1_000_099;
+    let mut request = world.request(AB, vec![world.item("ReachesTwo")], no_samples());
+    request.subject = native.clone();
+    let run = check_state_graph(request, &mut owner, &cancel).unwrap();
+    let instance = &run.items[0][0];
+    let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
+        panic!("the original native subject yields its genuine witness");
+    };
+    let evidence = GraphEvidence::Witness {
+        paths: paths
+            .iter()
+            .map(|path| (WitnessPath::Path(path.path.clone()), path.source.clone()))
+            .collect(),
+        over: vec![ModelInstance {
+            population: native.simulation.universes[0].population.clone(),
+            key: instance.over.as_ref().unwrap().object().as_str().to_owned(),
+        }],
+    };
+    for packaged in [false, true] {
+        for case in [
+            "genuine",
+            "competing-observation",
+            "original-observation-denial",
+        ] {
+            let mut subject = native.clone();
+            if packaged {
+                subject.simulation.input = input.input();
+            }
+            if case == "original-observation-denial" {
+                subject.simulation.limits.observation.document_bytes = 0;
+            }
+            let selected = fsl_replay::checked_subject(&subject.simulation, Vec::new()).unwrap();
+            let original = world
+                .replay_data(
+                    world.claim("ReachesTwo"),
+                    &evidence,
+                    AB,
+                    fsl_replay::ReplayLimits::default(),
+                    &mut owner,
+                )
+                .unwrap();
+            let mut data = fsl_replay::GraphReplayData {
+                envelope: original.envelope,
+                route: if packaged {
+                    fsl_replay::TraceReplayRoute::Package {
+                        bytes: &handoff.bytes,
+                        supply: handoff.supply(),
+                    }
+                } else {
+                    original.route
+                },
+                limits: original.limits,
+                stage_limits: original.stage_limits,
+            };
+            if case == "competing-observation" {
+                data.stage_limits.insert(
+                    fsl_foundation::Setting::ObservationInputBytes
+                        .name()
+                        .to_owned(),
+                    8_000_013,
+                );
+            }
+            let result = data.check(
+                &selected,
+                Some(instance),
+                world.claim("ReachesTwo").occurrence().unwrap(),
+                &[],
+                None,
+                no_samples(),
+                &cancel,
+                &mut owner,
+            );
+            match case {
+                "genuine" => assert!(matches!(result.unwrap().settlement, GraphReplaySettlement::Reproduced), "package={packaged}"),
+                "competing-observation" => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::AdmissionMismatch))), "package={packaged}: {result:?}"),
+                _ => assert!(matches!(result, Err(fsl_replay::ReplayRefusal::Admission(_))), "the original observation denial precedes witness comparison, package={packaged}: {result:?}"),
+            }
+        }
+    }
+}
+
 /// FR-621-AC-25(k): the request's state constraint is carried into its proof
 /// records, and the selector chooses q's constrained record over p's.
 #[trace("TC-3219", "FR-621-AC-25")]
