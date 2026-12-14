@@ -467,11 +467,13 @@ mod tests {
         members: Vec<PopulationMember>,
         work_units: u64,
     ) -> AdmissionOutcome {
+        let expected_charges =
+            work_units.min(u64::try_from(members.len()).expect("fixture size") + 1);
         let mut meter = AdmissionMeter::new(PopulationAdmissionLimits {
             work_units,
             ..PopulationAdmissionLimits::UNLIMITED
         });
-        admit_binding(
+        let outcome = admit_binding(
             view,
             &PopulationDocument {
                 model_identity: "test/orders".to_owned(),
@@ -481,7 +483,21 @@ mod tests {
             GeneralizationClosure::Closed,
             Some(3),
             &mut meter,
-        )
+        );
+        assert_eq!(meter.admission_count(), expected_charges);
+        assert_eq!(
+            meter.consumed(crate::model::population::AdmissionLimitKind::WorkUnits),
+            expected_charges
+        );
+        if let AdmissionOutcome::Incomplete(incomplete) = &outcome {
+            assert_eq!(
+                incomplete.charge_point,
+                crate::model::population::AdmissionChargePoint::BindingSubsetValue
+            );
+            assert_eq!(incomplete.consumed, 3);
+            assert_eq!(incomplete.next_charge, 1);
+        }
+        outcome
     }
 
     fn assert_subset_refusal(outcome: AdmissionOutcome, expected: &str) {
