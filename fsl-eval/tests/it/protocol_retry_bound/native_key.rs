@@ -11,10 +11,6 @@ use fsl_eval::simulation::protocol::{MemoryModel, RestKind, Status};
 use fsl_eval::simulation::TransitionSystem;
 use serde_json::Value as Json;
 
-// This is the caller's actual ModelKeyBudget seam, not a simulated engine.
-// ReferenceBudget identity and native-join ownership are exercised separately
-// through the original-subject prefix factory.
-
 #[test]
 #[trace("FR-1051-AC-43", "FR-259-AC-6", "FR-259-AC-7")]
 fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
@@ -61,6 +57,8 @@ fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
     }
 }
 
+// The caller's actual ModelKeyBudget seam. ReferenceBudget identity and native
+// join ownership are exercised through the original-subject prefix factory.
 struct KeyBudget {
     work: u64,
     storage: usize,

@@ -845,7 +845,7 @@ fn replay_model_trace_from_package_with_target<
             Some((budget, identity)) => input.with_reference_budget(budget, identity),
             None => input.with_reference_budget(
                 std::sync::Arc::new(std::sync::Mutex::new(budget)),
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                limits.spine.assembly.identity,
             ),
         };
         let payload: &TemporalCounterexample = envelope.family_payload().borrow();
