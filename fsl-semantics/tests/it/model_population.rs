@@ -2313,6 +2313,52 @@ fn r06_subsetting_violation_refuses_after_the_charged_subset_value() {
     assert_eq!(admission.consumed(AdmissionLimitKind::WorkUnits), 4);
 }
 
+/// FR-151-AC-10 under a caller's budget: the violating `r06` population needs
+/// four work units (three `binding.member` charges and one
+/// `binding.subset-value`). Three units deny the subset charge before any
+/// comparison, so the result is `Incomplete`, not a refusal; four units reach
+/// the comparison and refuse `subsetting-violation`.
+#[test]
+#[trace("FR-151-AC-10", "FR-106-AC-91")]
+fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficient_one() {
+    let domain_package = r06_bundle();
+    let view = view_of(&domain_package);
+    let document = PopulationDocument {
+        model_identity: "test/orders".to_owned(),
+        members: vec![
+            member_with_fields(
+                "a1",
+                "model.A",
+                vec![("model.A.all", vec!["a2"]), ("model.A.some", vec!["a3"])],
+            ),
+            member("a2", "model.A"),
+            member("a3", "model.A"),
+        ],
+    };
+    for (work_units, refused) in [(3, false), (4, true)] {
+        let mut admission = AdmissionMeter::new(PopulationAdmissionLimits {
+            work_units,
+            ..PopulationAdmissionLimits::UNLIMITED
+        });
+        let outcome = admit_binding(
+            &view,
+            &document,
+            &p1_population_key(),
+            GeneralizationClosure::Closed,
+            Some(3),
+            &mut admission,
+        );
+        match (outcome, refused) {
+            (AdmissionOutcome::Incomplete(_), false) => {}
+            (AdmissionOutcome::Refused(refusal), true) => assert!(
+                matches!(refusal.cause, ModelRefusalCause::SubsettingViolation { .. }),
+                "{refusal:?}"
+            ),
+            (other, _) => panic!("{work_units} work units: unexpected {other:?}"),
+        }
+    }
+}
+
 /// FR-403-AC-8 (TC-1121): a population document whose members are listed in
 /// two different orders, with a subsetting violation on two of them, refuses
 /// both times naming the violating member with the lowest reference key, on

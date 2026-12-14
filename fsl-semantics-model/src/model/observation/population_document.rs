@@ -125,7 +125,7 @@ pub fn admitted_population_document(
             let slot = held
                 .get(attribute.field().name())
                 .ok_or_else(|| fault("population-slot-unresolved"))?;
-            let values = references(slot)?;
+            let values = subset_elements(slot)?;
             field_values
                 .try_reserve(1)
                 .map_err(|_| allocation_failed(std::mem::size_of::<MemberFieldValues>()))?;
@@ -155,19 +155,42 @@ fn copy(value: &str) -> Result<String, AdmissionFailure> {
     Ok(retained)
 }
 
-fn references(slot: &FieldValue) -> Result<Vec<String>, AdmissionFailure> {
-    match slot {
-        FieldValue::Present(value) => {
-            map_references(value, |reference| copy(reference.object().as_str()))
-        }
-        FieldValue::Absent | FieldValue::Null => Ok(Vec::new()),
-    }
+/// The elements FR-151's subsetting check compares for one field slot, in
+/// the slot's canonical order: each object reference by its object key, and
+/// each other leaf value (an integer, a text, an enumeration member) by its
+/// typed rendering, so a scalar subset is compared as a reference subset is.
+/// A reference and a scalar never compare equal.
+pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<String>, AdmissionFailure> {
+    let FieldValue::Present(value) = slot else {
+        return Ok(Vec::new());
+    };
+    map_leaves(value, |leaf| {
+        let element = match leaf {
+            Value::Reference(reference) => format!("ref:{}", reference.object().as_str()),
+            other => format!("value:{other:?}"),
+        };
+        Ok(Some(element))
+    })
 }
 
 /// Map references in the same canonical order used for population documents.
 pub(super) fn map_references<T>(
     value: &Value,
     mut map: impl FnMut(&filament_exact::ObjectReference) -> Result<T, AdmissionFailure>,
+) -> Result<Vec<T>, AdmissionFailure> {
+    map_leaves(value, |leaf| match leaf {
+        Value::Reference(reference) => map(reference).map(Some),
+        _ => Ok(None),
+    })
+}
+
+/// Map the leaves of `value` in the canonical order used for population
+/// documents: options, collections, maps (by FSpec FR-144's key order),
+/// composites and unions are walked, and every other value is a leaf `leaf`
+/// maps or skips by returning `None`.
+fn map_leaves<T>(
+    value: &Value,
+    mut leaf: impl FnMut(&Value) -> Result<Option<T>, AdmissionFailure>,
 ) -> Result<Vec<T>, AdmissionFailure> {
     let mut values = Vec::new();
     let mut pending = Vec::new();
@@ -177,12 +200,6 @@ pub(super) fn map_references<T>(
     pending.push(value);
     while let Some(value) = pending.pop() {
         match value {
-            Value::Reference(reference) => {
-                values
-                    .try_reserve(1)
-                    .map_err(|_| allocation_failed(std::mem::size_of::<T>()))?;
-                values.push(map(reference)?);
-            }
             Value::Option(option) => {
                 if let Some(payload) = option.payload() {
                     pending
@@ -262,7 +279,8 @@ pub(super) fn map_references<T>(
                 })?;
                 pending.extend(union.payload().iter().rev());
             }
-            Value::Boolean(_)
+            Value::Reference(_)
+            | Value::Boolean(_)
             | Value::Integer(_)
             | Value::Rational(_)
             | Value::Decimal(_)
@@ -279,7 +297,14 @@ pub(super) fn map_references<T>(
             | Value::ClockReference(_)
             | Value::Population(_)
             // The unavailable marker has no ObjectReference payload.
-            | Value::UnavailableSequenceOccurrence => {}
+            | Value::UnavailableSequenceOccurrence => {
+                if let Some(leaf) = leaf(value)? {
+                    values
+                        .try_reserve(1)
+                        .map_err(|_| allocation_failed(std::mem::size_of::<T>()))?;
+                    values.push(leaf);
+                }
+            }
         }
     }
     Ok(values)
@@ -301,7 +326,7 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
-    use super::references;
+    use super::subset_elements;
     use filament_exact::{FieldValue, Value};
 
     fn reference(name: &str, universe: &UniverseId, object_type: &EffectiveId) -> Value {
@@ -341,9 +366,9 @@ mod tests {
             ],
         )
         .expect("distinct integer keys admit");
-        let integer_references =
-            references(&FieldValue::Present(integer_map)).expect("walk integer map references");
-        assert_eq!(integer_references, ["value-9", "value-10"]);
+        let integer_references = subset_elements(&FieldValue::Present(integer_map))
+            .expect("walk integer map references");
+        assert_eq!(integer_references, ["ref:value-9", "ref:value-10"]);
 
         let decimal_map_type = MapType::new(
             ValueType::Decimal(
@@ -374,8 +399,8 @@ mod tests {
             ],
         )
         .expect("distinct decimal keys admit");
-        let decimal_references =
-            references(&FieldValue::Present(decimal_map)).expect("walk decimal map references");
-        assert_eq!(decimal_references, ["value-9", "value-10"]);
+        let decimal_references = subset_elements(&FieldValue::Present(decimal_map))
+            .expect("walk decimal map references");
+        assert_eq!(decimal_references, ["ref:value-9", "ref:value-10"]);
     }
 }

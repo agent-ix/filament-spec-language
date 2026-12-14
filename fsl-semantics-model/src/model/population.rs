@@ -149,6 +149,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_semantic_value::absence::AbsenceMode;
 use fsl_foundation::diagnostic::Code;
+use ix_trace_rs::implements;
 
 use filament_exact::{
     length_amount, CardinalityBound, Charge as ScalarCharge, ChargePoint as ScalarChargePoint,
@@ -537,15 +538,15 @@ pub struct ReferenceKey {
     pub object: String,
 }
 
-/// One reference-valued field's runtime values on a population member: the
-/// declared identities of the other population members it names, in the
-/// document's declared order. `binding.subset-value` (see the module docs)
-/// is this rung's only consumer.
+/// One field's runtime values on a population member: the elements FR-151's
+/// subsetting check compares (each named object's declared identity, and each
+/// other leaf value by its typed rendering), in the document's declared order.
+/// `binding.subset-value` (see the module docs) is this rung's only consumer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MemberFieldValues {
     /// The field's own original producer key.
     pub field: DeclarationKey,
-    /// The named objects' own declared identities, in declared order.
+    /// The compared elements, in declared order.
     pub values: Vec<String>,
 }
 
@@ -1024,12 +1025,57 @@ fn admit_binding_as(
         admitted.insert(key, member.type_identity.clone());
     }
 
-    // `binding.subset-value`: once per admitted member's subsetting-feature
-    // value, in canonical reference-key order (`admitted` iterates in that
-    // order already), then each subsetting field reaching that member's
-    // most-specific type ascending by declaration key, then each value of
-    // the subsetting feature in its declared order (see the module docs).
+    // `binding.subset-value`: [`check_subsetting`] in canonical reference-key
+    // order (`admitted` iterates in that order already).
+    {
+        let member_by_object: HashMap<&str, &PopulationMember> = document
+            .members
+            .iter()
+            .map(|member| (member.object.as_str(), member))
+            .collect();
+        let ordered: Vec<&PopulationMember> = admitted
+            .keys()
+            .filter_map(|key| member_by_object.get(key.object.as_str()).copied())
+            .collect();
+        if let Some(outcome) = check_subsetting(domain_package, index, &ordered, meter) {
+            return outcome;
+        }
+    }
 
+    let population_id = match crate::model::key::population_node_key(population_key) {
+        Ok(node) => PopulationId::new(node),
+        Err(error) => return AdmissionOutcome::Refused(node_key_refusal(&error)),
+    };
+    AdmissionOutcome::Admitted(PopulationBinding {
+        population_key: population_key.clone(),
+        universe: universe.clone(),
+        members: admitted,
+        declared_member_types: population.member_types.iter().cloned().collect(),
+        declared_maximum,
+        index: Arc::clone(view.shared_model_index()),
+        ancestor_steps,
+        type_catalog: Arc::clone(view.shared_type_catalog()),
+        pre_anchor: None,
+        population_id,
+    })
+}
+
+/// `binding.subset-value`: FR-151's runtime subsetting check over `members`,
+/// each charged once per value of its subsetting feature, in the order given.
+/// The members are admitted members in canonical order: first per member the
+/// subsetting fields reaching its most-specific type ascending by declaration
+/// key, then each value of the subsetting feature in its declared order (see
+/// the module docs). Returns the first refusal or denied charge, or `None`
+/// when every subsetting value is among its subsetted feature's values.
+/// [`admit_binding`] and snapshot admission both call this one definition.
+#[implements("FR-151-AC-10", "FR-106-AC-91")]
+pub(crate) fn check_subsetting(
+    domain_package: &crate::model::domain_package::DomainPackage,
+    index: &ModelIndex,
+    members: &[&PopulationMember],
+    meter: &mut AdmissionMeter,
+) -> Option<AdmissionOutcome> {
+    let ancestor_steps = meter.limits().ancestor_steps;
     /// The first field named by more than one of `member`'s own
     /// `field_values` entries, or `None` when every named field is unique.
     /// [`values_of`]'s `find` keeps only the first matching entry, so an
@@ -1069,98 +1115,74 @@ fn admit_binding_as(
             })
         })
         .collect();
-    if !subsetting_edges.is_empty() {
-        let member_by_object: HashMap<&str, &PopulationMember> = document
-            .members
-            .iter()
-            .map(|member| (member.object.as_str(), member))
-            .collect();
-
-        for (key, original_type) in &admitted {
-            let Some(&member) = member_by_object.get(key.object.as_str()) else {
-                continue;
-            };
-            if let Some(field) = duplicate_field(member) {
-                return AdmissionOutcome::Refused(ModelRefusal {
-                    code: Code::InvalidRuntimeInput,
-                    // FR-272's `invalid_runtime_input` cause list is
-                    // closed; there is no dedicated duplicate-field
-                    // variant, so this is the catalogued `duplicate-member`.
-                    cause: ModelRefusalCause::DuplicateMember {
-                        object: key.object.clone(),
-                        field: field.clone(),
-                    },
-                    detail: format!(
-                        "object {} declares field {} more than once in its field_values",
-                        key.object, field.node
-                    ),
-                });
+    if subsetting_edges.is_empty() {
+        return None;
+    }
+    for &member in members {
+        let original_type = &member.type_identity;
+        if let Some(field) = duplicate_field(member) {
+            return Some(AdmissionOutcome::Refused(ModelRefusal {
+                code: Code::InvalidRuntimeInput,
+                // FR-272's `invalid_runtime_input` cause list is
+                // closed; there is no dedicated duplicate-field
+                // variant, so this is the catalogued `duplicate-member`.
+                cause: ModelRefusalCause::DuplicateMember {
+                    object: member.object.clone(),
+                    field: field.clone(),
+                },
+                detail: format!(
+                    "object {} declares field {} more than once in its field_values",
+                    member.object, field.node
+                ),
+            }));
+        }
+        let mut applicable: Vec<&SubsettingEdge<'_>> = Vec::new();
+        for edge in &subsetting_edges {
+            match index.conforms(
+                original_type,
+                edge.owner,
+                ancestor_steps,
+                fsl_foundation::Setting::AdmissionAncestorSteps,
+            ) {
+                Ok(true) => applicable.push(edge),
+                Ok(false) => {}
+                Err(refusal) => return Some(AdmissionOutcome::Refused(refusal)),
             }
-            let mut applicable: Vec<&SubsettingEdge<'_>> = Vec::new();
-            for edge in &subsetting_edges {
-                match index.conforms(
-                    original_type,
-                    edge.owner,
-                    ancestor_steps,
-                    fsl_foundation::Setting::AdmissionAncestorSteps,
+        }
+        applicable.sort_by(|a, b| a.subsetting.cmp(b.subsetting));
+
+        for edge in applicable {
+            let subsetting_values = values_of(member, edge.subsetting);
+            let subsetted_values = values_of(member, edge.subsetted);
+            for value in subsetting_values {
+                let n = length_amount(subsetted_values.len());
+                if let Err(incomplete) = meter.charge(
+                    AdmissionCharge::new(AdmissionChargePoint::BindingSubsetValue).work(n.max(1)),
                 ) {
-                    Ok(true) => applicable.push(edge),
-                    Ok(false) => {}
-                    Err(refusal) => return AdmissionOutcome::Refused(refusal),
+                    return Some(AdmissionOutcome::Incomplete(incomplete));
                 }
-            }
-            applicable.sort_by(|a, b| a.subsetting.cmp(b.subsetting));
-
-            for edge in applicable {
-                let subsetting_values = values_of(member, edge.subsetting);
-                let subsetted_values = values_of(member, edge.subsetted);
-                for value in subsetting_values {
-                    let n = length_amount(subsetted_values.len());
-                    if let Err(incomplete) = meter.charge(
-                        AdmissionCharge::new(AdmissionChargePoint::BindingSubsetValue)
-                            .work(n.max(1)),
-                    ) {
-                        return AdmissionOutcome::Incomplete(incomplete);
-                    }
-                    if !subsetted_values.iter().any(|other| other == value) {
-                        return AdmissionOutcome::Refused(ModelRefusal {
-                            code: Code::InvalidRuntimeInput,
-                            cause: ModelRefusalCause::SubsettingViolation {
-                                object: key.object.clone(),
-                                subsetting: edge.subsetting.clone(),
-                                subsetted: edge.subsetted.clone(),
-                            },
-                            detail: format!(
-                                "object {}'s {} names {value}, not among its {} values \
-                                 (subsetting field {})",
-                                key.object,
-                                edge.subsetting.node,
-                                edge.subsetted.node,
-                                edge.subsetting.node
-                            ),
-                        });
-                    }
+                if !subsetted_values.iter().any(|other| other == value) {
+                    return Some(AdmissionOutcome::Refused(ModelRefusal {
+                        code: Code::InvalidRuntimeInput,
+                        cause: ModelRefusalCause::SubsettingViolation {
+                            object: member.object.clone(),
+                            subsetting: edge.subsetting.clone(),
+                            subsetted: edge.subsetted.clone(),
+                        },
+                        detail: format!(
+                            "object {}'s {} names {value}, not among its {} values \
+                             (subsetting field {})",
+                            member.object,
+                            edge.subsetting.node,
+                            edge.subsetted.node,
+                            edge.subsetting.node
+                        ),
+                    }));
                 }
             }
         }
     }
-
-    let population_id = match crate::model::key::population_node_key(population_key) {
-        Ok(node) => PopulationId::new(node),
-        Err(error) => return AdmissionOutcome::Refused(node_key_refusal(&error)),
-    };
-    AdmissionOutcome::Admitted(PopulationBinding {
-        population_key: population_key.clone(),
-        universe: universe.clone(),
-        members: admitted,
-        declared_member_types: population.member_types.iter().cloned().collect(),
-        declared_maximum,
-        index: Arc::clone(view.shared_model_index()),
-        ancestor_steps,
-        type_catalog: Arc::clone(view.shared_type_catalog()),
-        pre_anchor: None,
-        population_id,
-    })
+    None
 }
 
 // ---------------------------------------------------------------------------
