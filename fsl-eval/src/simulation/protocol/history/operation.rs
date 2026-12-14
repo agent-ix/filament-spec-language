@@ -84,6 +84,7 @@ pub(super) fn attempt(
 /// compensation attempt. Both borrow actual outcomes before projection and
 /// preserve every first native construction, clause and callback failure.
 #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
+#[implements("FR-893-AC-6")]
 pub(super) fn visit_applications<'owner>(
     native: &Native<'_, '_, '_>,
     operation: &OperationRef<'_>,

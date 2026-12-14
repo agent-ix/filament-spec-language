@@ -428,6 +428,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// The template operation's application, as FR-120's application
     /// function takes it: the declaring type is the receiver type.
+    #[implements("FR-893-AC-6")]
     pub(super) fn compensation_operation<'t>(template: &'t Template<'_>) -> OperationRef<'t> {
         OperationRef {
             declaring: template.declaring.clone(),
@@ -444,6 +445,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// ST-11, ST-12 and ST-16 to ST-18: the steps of the compensation thread `path` of
     /// instance `ordinal` resting at `rest`.
+    #[implements("FR-893-AC-6")]
     pub(super) fn compensation(
         &self,
         state: &ProtocolState<M>,

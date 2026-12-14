@@ -23,6 +23,7 @@ use crate::simulation::Footprint;
 struct Dispatches(Option<Footprint>);
 
 impl Dispatches {
+    #[implements("FR-893-AC-6")]
     fn admit(
         &mut self,
         mut call: Footprint,
@@ -43,6 +44,7 @@ impl Dispatches {
         Ok(())
     }
 
+    #[implements("FR-893-AC-6")]
     fn reader(self, owner: &DiagnosticBudget) -> Result<Option<Effect>, ProjectionStop> {
         self.0
             .map(|footprint| {
@@ -58,6 +60,7 @@ impl Dispatches {
     }
 }
 
+#[implements("FR-893-AC-6")]
 fn outcomes<'a>(
     reader: Option<&'a Effect>,
     successes: &'a [Effect],
@@ -76,6 +79,7 @@ fn outcomes<'a>(
 /// independently evaluated recovery alternatives coexist with actual attempts.
 /// Operation failures remain native stops, never empty applications.
 #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
+#[implements("FR-893-AC-6")]
 pub(super) fn extend(
     native: &Native<'_, '_, '_>,
     configuration: &Configuration,

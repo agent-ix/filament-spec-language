@@ -403,6 +403,7 @@ impl Native<'_, '_, '_> {
     /// The original all-clause selection is used by native compensation;
     /// ordinary attempt callers keep their exact selected (including empty) set.
     #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
+    #[implements("FR-893-AC-6")]
     pub(super) fn operation_footprint_selecting(
         &self,
         operation: &crate::simulation::model::OperationRef<'_>,

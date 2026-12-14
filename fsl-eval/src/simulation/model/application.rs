@@ -325,6 +325,7 @@ impl<'a> ModelSystem<'a> {
 
     /// ST-16 and ST-17 need only the existence of a dispatch. Share the
     /// ST-11 walk so each argument vector is charged exactly once.
+    #[implements("FR-893-AC-6")]
     pub(crate) fn apply_compensation(
         &self,
         observed: &ModelSimState,
@@ -344,6 +345,7 @@ impl<'a> ModelSystem<'a> {
 
     /// Each environment outcome depends on the union of dispatch reads.
     /// Stop before post-state enumeration even if there is no valid post.
+    #[implements("FR-893-AC-6")]
     pub(crate) fn compensation_dispatches(
         &self,
         observed: &ModelSimState,
@@ -488,6 +490,7 @@ impl<'a> ModelSystem<'a> {
     /// selected contracts retain their original findings in clause order.
     ///
     #[implements("FR-226-AC-7", "FR-226-AC-13", "FR-226-AC-16")]
+    #[implements("FR-893-AC-6")]
     pub(crate) fn visit_diagnostic_operation(
         &self,
         inputs: DiagnosticOperationInputs<'_, '_, '_, '_>,

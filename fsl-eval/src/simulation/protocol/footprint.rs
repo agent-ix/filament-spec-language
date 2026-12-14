@@ -1003,6 +1003,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// sets. Its recovery predicate reads no model state (FR-381).
     /// Environment outcomes retain dispatch reads without any model writes.
     #[implements("FR-1048-AC-3")]
+    #[implements("FR-893-AC-6")]
     fn compensation_footprint(
         &self,
         state: &ProtocolState<M>,
