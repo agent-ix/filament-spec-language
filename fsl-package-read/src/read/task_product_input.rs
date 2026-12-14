@@ -81,13 +81,14 @@ impl BarePackage<'_> {
         operations: &OperationTable,
         mut budget: Option<&mut NativeJoinBudget>,
         cancel: &filament_exact::Cancel,
-    ) -> Result<CheckedTaskSets, TaskInputRefusal> {
-        let mut sets = Vec::new();
-        let mut claims = Vec::new();
-        let mut releases = Vec::new();
-        let mut switches = Vec::new();
+    ) -> Result<Vec<CheckedTaskSets>, TaskInputRefusal> {
+        let mut inputs = Vec::new();
         let names = self.package().claim_names().unwrap_or_default();
         for (row, claim) in self.package().schedulability_claims().enumerate() {
+            let mut sets = Vec::new();
+            let mut claims = Vec::new();
+            let mut releases = Vec::new();
+            let mut switches = Vec::new();
             if let Some(cause) = cancel.cause() {
                 return Err(TaskInputRefusal::Cancelled(cause));
             }
@@ -102,11 +103,6 @@ impl BarePackage<'_> {
             let node = self
                 .node_key(claim.declaration())
                 .ok_or(TaskInputRefusal::Missing("claim-identity"))?;
-            if !sets
-                .iter()
-                .any(|set: &filament_checked::model::task::CheckedTaskSet| {
-                    set.name() == claim.task_set()
-                })
             {
                 charge(
                     &mut budget,
@@ -188,7 +184,8 @@ impl BarePackage<'_> {
                     switches.push(switch);
                 }
             }
+            inputs.push(package_task_sets(sets, claims, releases, switches));
         }
-        Ok(package_task_sets(sets, claims, releases, switches))
+        Ok(inputs)
     }
 }

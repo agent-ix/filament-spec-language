@@ -66,9 +66,12 @@ pub(super) fn recompiled_item_identity(
         package_state_graph_identity(input, claim)
     } else if let CertifiedItem::Schedulability { claim } = item {
         input
-            .task_sets()
-            .claims()
-            .iter()
+            .task_sets_for(
+                &fsl_semantics::source::schedule_claim_occurrence(claim)
+                    .ok_or(CheckerFault::SourceForms)?,
+            )
+            .into_iter()
+            .flat_map(|sets| sets.claims())
             .find(|own| *own == *claim)
             .and_then(fsl_semantics::source::schedule_claim_occurrence)
             .map_or(ItemIdentity::Other, ItemIdentity::Schedulability)

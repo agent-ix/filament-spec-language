@@ -290,7 +290,7 @@ pub(super) fn prepared_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
 ) -> Option<AnalyzeItem<'a>> {
-    let task_sets = simulation.input.task_sets();
+    let task_sets = simulation.input.task_sets_for(claim)?;
     let checked_claim = task_sets.claims().iter().find(|checked| {
         matches!(checked.claim(), ScheduleClaim::Schedulable(_))
             && fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim)

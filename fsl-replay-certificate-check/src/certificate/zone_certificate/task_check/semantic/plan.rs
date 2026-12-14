@@ -24,7 +24,13 @@ pub(in super::super) fn select<'a>(
     if !matches!(timed.source().source(), TimeSourceKind::Dense) {
         return Err(TaskProductPlanRefusal::RequiresDenseTime.into());
     }
-    let declarations = timed.system().input().task_sets();
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(authored)
+        .ok_or(TaskProductPlanRefusal::MissingClaim)?;
+    let declarations = timed
+        .system()
+        .input()
+        .task_sets_for(&occurrence)
+        .ok_or(TaskProductPlanRefusal::MissingClaim)?;
     for candidate in declarations.claims() {
         funding::spend(
             funding,

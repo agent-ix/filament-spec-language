@@ -1526,7 +1526,11 @@ impl<'a> TaskProductPlan<'a> {
         if !matches!(timed.source().source(), TimeSourceKind::Dense) {
             return Err(TaskProductPlanRefusal::RequiresDenseTime);
         }
-        let checked = timed.system().input().task_sets();
+        let checked = timed
+            .system()
+            .input()
+            .task_sets_named(claim_name)
+            .ok_or(TaskProductPlanRefusal::MissingClaim)?;
         let claim = checked
             .claims()
             .iter()

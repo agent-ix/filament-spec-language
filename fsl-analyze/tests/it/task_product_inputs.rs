@@ -9,6 +9,9 @@ use crate::analyze_cli_support::{analyze, label, package_selection, request_over
 #[path = "task_product_input_fixture.rs"]
 mod fixture;
 
+#[path = "task_claim_partition.rs"]
+mod task_claim_partition;
+
 fn paired(name: &str, work: u32, deadline: u32, items: Value) -> (Value, i32) {
     paired_with_snapshots(
         name,
@@ -197,7 +200,13 @@ fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
             &filament_exact::Cancel::new(),
         )
         .expect("same retained task input under the original allowance");
-    assert_eq!(tasks, *input.task_sets());
+    for collection in &tasks {
+        for claim in collection.claims() {
+            let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim)
+                .expect("retained claim occurrence");
+            assert_eq!(Some(collection), input.task_sets_for(&occurrence));
+        }
+    }
     assert!(
         original.consumed().work > before.work,
         "task preparation advances the original cumulative meter"

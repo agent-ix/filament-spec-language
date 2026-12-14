@@ -227,7 +227,7 @@ pub struct ModelCheckInput<'a> {
     pub source_packages: &'a [DomainPackage],
     /// The timed model of each time source, in time-source order (FR-230).
     pub timed_models: &'a [CheckedTimedModel],
-    task_sets: &'a filament_checked::model::task::CheckedTaskSets,
+    task_sets: &'a [filament_checked::model::task::CheckedTaskSets],
     /// The authenticated declaration table of the clock places, which a
     /// `Reference<Clock>` identity is validated and enumerated against;
     /// `None` when the route supplies no table.
@@ -361,7 +361,7 @@ impl<'a> ModelCheckInput<'a> {
             model_selections: graph.model_selections(),
             source_packages: CheckedPackage::source_packages(package),
             timed_models: graph.timed_models(),
-            task_sets: graph.task_sets(),
+            task_sets: std::slice::from_ref(graph.task_sets()),
             clock_declarations: Some(package.clock_declaration_table()),
             time_sources: graph.time_sources(),
             probabilistic: graph.probabilistic_model(),
@@ -591,7 +591,7 @@ impl<'a> ModelCheckInput<'a> {
                 && std::ptr::eq(self.model_selections, graph.model_selections())
                 && std::ptr::eq(self.source_packages, source.source_packages())
                 && std::ptr::eq(self.timed_models, graph.timed_models())
-                && std::ptr::eq(self.task_sets, graph.task_sets())
+                && std::ptr::eq(self.task_sets, std::slice::from_ref(graph.task_sets()))
                 && std::ptr::eq(self.time_sources, graph.time_sources())
                 && self
                     .clock_declarations
@@ -606,10 +606,35 @@ impl<'a> ModelCheckInput<'a> {
         self.admitted
     }
 
-    /// Task premises retained by the original source or admitted-package input.
+    /// Task premises belonging to this exact retained claim occurrence.
     #[implements("FR-940-AC-76")]
-    pub fn task_sets(&self) -> &'a filament_checked::model::task::CheckedTaskSets {
-        self.task_sets
+    pub fn task_sets_for(
+        &self,
+        occurrence: &OccurrenceKey,
+    ) -> Option<&'a filament_checked::model::task::CheckedTaskSets> {
+        let mut matches = self.task_sets.iter().filter(|sets| {
+            sets.claims().iter().any(|claim| {
+                fsl_semantics::source::schedule_claim_occurrence(claim).as_ref() == Some(occurrence)
+            })
+        });
+        let selected = matches.next()?;
+        matches.next().is_none().then_some(selected)
+    }
+
+    /// Task premises for an unambiguous authored claim name.
+    #[implements("FR-940-AC-76")]
+    pub fn task_sets_named(
+        &self,
+        name: &str,
+    ) -> Option<&'a filament_checked::model::task::CheckedTaskSets> {
+        let mut matches = self.task_sets.iter().flat_map(|sets| {
+            sets.claims()
+                .iter()
+                .filter(move |claim| claim.name() == name)
+                .map(move |_| sets)
+        });
+        let selected = matches.next()?;
+        matches.next().is_none().then_some(selected)
     }
 
     /// The bare owner of this input, only while all execution tables and the
@@ -1008,7 +1033,7 @@ pub struct PackageModelInput<'p> {
     terminals: Vec<fsl_package_read::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
-    task_sets: filament_checked::model::task::CheckedTaskSets,
+    task_sets: Vec<filament_checked::model::task::CheckedTaskSets>,
     time_sources: Vec<CheckedTimeSourceRef>,
     /// The package's original clock declaration table, when it reads one.
     clock_declarations:
@@ -1863,7 +1888,7 @@ impl<'p> PackageModelInput<'p> {
                 .is_some_and(|(actual, owned)| std::sync::Arc::ptr_eq(actual, owned))
             && input.source_packages.is_empty()
             && std::ptr::eq(input.timed_models, self.timed_models.as_slice())
-            && std::ptr::eq(input.task_sets, &self.task_sets)
+            && std::ptr::eq(input.task_sets, self.task_sets.as_slice())
             && input.clock_declarations.map(std::ptr::from_ref)
                 == self.clock_declarations.as_ref().map(std::ptr::from_ref)
             && std::ptr::eq(input.time_sources, self.time_sources.as_slice())

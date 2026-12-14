@@ -95,7 +95,10 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         });
     }
     let simulation = crate::certificate::subject::subject_simulation(subject);
-    let tasks = simulation.input.task_sets();
+    let tasks = simulation
+        .input
+        .task_sets_for(claim)
+        .ok_or(TaskProductTraceReplayRefusal::Claim)?;
     let checked_claim = tasks
         .claims()
         .iter()
