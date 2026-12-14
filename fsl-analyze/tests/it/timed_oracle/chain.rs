@@ -99,6 +99,96 @@ fn verdict(
     verdict_edited(world, optimization, chain, |_| {})
 }
 
+fn declared_delay_world(law: &str, bound: &str) -> World {
+    crate::timed_world::world(
+        &crate::timed_world::document(&["x"], &[("step", &["phase", "late"])]),
+        models::PROFILES,
+        &format!(
+            "{}pre Step using v on M::Call::step {{ self.phase = 0 }}\n\
+             post Done using v on M::Call::step {{ self.phase = 1 and self.late = true }}\n\
+             {law}\n{}",
+            crate::timed_world::DENSE,
+            claim(bound)
+        ),
+    )
+}
+
+fn one_step_chain(world: &World, delay: Rational) -> TimedChain {
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").unwrap();
+    let start = timed.initial().unwrap().remove(0);
+    let delayed = timed.delay(&start, &delay).unwrap().unwrap();
+    let post = timed.steps(&delayed).unwrap().remove(0).1;
+    TimedChain {
+        initial: 0,
+        value: delay.clone(),
+        states: vec![
+            TimedChainState {
+                state: timed.state_key(&start).unwrap().hex(),
+                delay,
+                action: r#"{"node":"ix://test/timed/Call/step","package":"test/timed"}"#.to_owned(),
+                branches: vec![TimedChainBranch {
+                    target: 1,
+                    probability: ratio(1, 1),
+                }],
+                goal: false,
+            },
+            TimedChainState {
+                state: timed.state_key(&post).unwrap().hex(),
+                delay: ratio(0, 1),
+                action: String::new(),
+                branches: Vec::new(),
+                goal: true,
+            },
+        ],
+    }
+}
+
+#[trace("FR-922-AC-15")]
+#[test]
+fn qsl4565_chosen_delay_chains_refuse_declared_laws_without_removing_the_value_route() {
+    for (law, bound, chosen, expected) in [
+        (
+            "delay M::Call::step ~ discrete { 2 ms: 1 };",
+            ">= 2 ms",
+            0,
+            ratio(2, 1),
+        ),
+        (
+            "delay M::Call::step ~ discrete { 1 ms: 1, 3 ms: 3 };",
+            ">= 2.5 ms",
+            1,
+            ratio(5, 2),
+        ),
+    ] {
+        let world = declared_delay_world(law, bound);
+        let chain = one_step_chain(&world, ratio(chosen, 1));
+        let refused = verdict_edited(&world, ProbabilityObjective::Minimum, chain, |document| {
+            document.timed.as_mut().unwrap().scale = if chosen == 0 { 1 } else { 2 };
+        });
+        assert!(
+            matches!(refused, Err(ProbabilityDocumentError::Unsupported)),
+            "{refused:?}"
+        );
+        let answer = routes::exact(&world, "Late");
+        assert!(
+            matches!(answer.verdict, Verdict::Proved(Some(ref value)) if *value == expected),
+            "{answer:?}"
+        );
+    }
+    let free = declared_delay_world("", ">= 2 ms");
+    let value = verdict_edited(
+        &free,
+        ProbabilityObjective::Minimum,
+        one_step_chain(&free, ratio(0, 1)),
+        |document| {
+            document.timed.as_mut().unwrap().scale = 1;
+        },
+    )
+    .expect("zero is an admitted scheduler delay on the free subject");
+    assert_eq!(value, ratio(0, 1));
+}
+
 /// [`verdict`] over a document `edit` has altered after it was built.
 fn verdict_edited(
     world: &World,

@@ -52,6 +52,12 @@ unsound, and the checker rejects a certificate that states it.
 
 ## Behavior
 
+Ordinary expected-elapsed chain and mean-policy refutations SHALL be emitted
+and replayed only when every subject delay is free. Their chosen rational
+delays are scheduler choices, not samples from a declared delay law. Given
+and mixed delay laws remain admitted by their numerical and law-preserving
+certificate routes; this restriction applies to these two evidence roles.
+
 - Except for the proved reset-position projection below, the region MDP's
   states SHALL be FR-920's region keys. A delay move SHALL
   go from a region to its time successor and be admissible when the time
@@ -211,6 +217,7 @@ a qualified old-coordinate source or reset cannot be invented as zero.
 | FR-922-AC-12 | In FR-204-AC-41, A delays tending to 1 from above and B=1 realize the long-run lower value 1/2 under the reset-epsilon recipe; A=3,B=1 realize maximum 3/4 under fixed/v1. The accepted bound is not classified unattained solely because a stationary A=1 is excluded. | Test |
 | FR-922-AC-13 | In the region 0<x<y<1, the unit primitive maps corner (0,0) to (1,1), rejects (0,1) as a unit source, and preserves the actual region label. The zero primitive from (1,1) reaches only 0<x<1,y=1, never x=y=1. For a mixed saturated/open region only the open coordinate advances; saturated-only and empty-live regions retain unit self-loops. Invalid corners, mismatched dimensions and arithmetic overflow cannot create a primitive. Producer and independent checker satisfy the hand-computed cases. | Test |
 | FR-922-AC-14 | A simultaneous swap of two open coordinates preserves their opposite order and swaps their corner coordinates; deleting a fraction class renumbers the survivor to class1. A reset overrides a carry and a freshly live reset coordinate has fraction0. Copying a saturated source to a smaller-cap destination uses that destination's cap-1 corner; copying it to a larger-cap destination, an uninitialized live coordinate, an invalid source corner or a mismatched map refuses. Producer and independent checker derive these post images separately. | Test |
+| FR-922-AC-15 | Ordinary expected-elapsed chosen-delay chain and mean-policy refutations are admitted only for free-delay subjects. A Given 2 ms delay with a stated 0 ms chain, and a nonuniform Given law with one selected supported atom, yield no refutation token. Free-delay refuting chains still replay, and the Given numerical and law-preserving certificate routes retain their actual expectations. | Test |
 
 ## Dependencies
 

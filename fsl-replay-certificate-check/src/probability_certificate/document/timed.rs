@@ -1168,7 +1168,7 @@ pub(super) fn check_measure(
 /// [`ProbabilityDocumentError::Chain`] naming why the chain is refused;
 /// admission errors as for a value certificate.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-922-AC-6", "FR-922-AC-7", "FR-1051-AC-24")]
+#[implements("FR-922-AC-6", "FR-922-AC-7", "FR-922-AC-15", "FR-1051-AC-24")]
 pub(super) fn check_chain_refutation(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -1230,6 +1230,9 @@ pub(super) fn check_chain_refutation(
     }
     let timed = TimedSystem::for_subject(system, claim.subject())
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    if admission::delays_of(system, claim)? != fsl_eval::simulation::model::DelayClass::Free {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
     let route = admission::certificate_route(system, &timed, claim, limits, cancel)?;
     // A chain states exact delays: its scale is the plain FR-196 LCD, with no
     // region refinement.

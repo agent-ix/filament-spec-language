@@ -738,6 +738,12 @@ timed enumerator.
 
 ## Dependencies
 
+Ordinary expected-elapsed chosen-delay chain and mean-policy refutations
+SHALL use only free-delay subjects (FR-922-AC-15). A declared Given or mixed
+delay law is not a scheduler's choice of a delay. This evidence-role
+restriction does not remove their source admission or their numerical and
+law-preserving value/certificate routes.
+
 - ADR-028 WS-1 to WS-6, XV-3, XV-5, FS-9; ADR-018 CX-2, CX-3.
 - [FR-098](FR-098-execute-a-replay-request.md),
   [FR-128](FR-128-replay-a-model-counterexample.md),
