@@ -1790,7 +1790,7 @@ mod tests {
     #[trace("FR-249-AC-1", "FR-245-AC-4")]
     fn task_atom_reference_indices_choose_the_general_zone_operation() {
         for (left, right) in [(0, 0), (0, 1), (1, 0)] {
-            let bound = Integer::from(2);
+            let bound = Integer::from(2_i64);
             let atom = ClockAtom {
                 left,
                 right,
@@ -1815,7 +1815,7 @@ mod tests {
     #[trace("FR-249-AC-1", "FR-245-AC-4")]
     fn task_atom_two_real_clocks_choose_the_diagonal_zone_operation() {
         for (left, right) in [(1, 2), (2, 1)] {
-            let bound = Integer::from(2);
+            let bound = Integer::from(2_i64);
             let atom = ClockAtom {
                 left,
                 right,
@@ -1836,7 +1836,7 @@ mod tests {
     #[test]
     #[trace("FR-249-AC-1", "FR-245-AC-4")]
     fn task_atom_same_real_clock_keeps_the_diagonal_shape_refusal() {
-        let bound = Integer::from(2);
+        let bound = Integer::from(2_i64);
         let atom = ClockAtom {
             left: 1,
             right: 1,
