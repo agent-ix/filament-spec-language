@@ -154,6 +154,7 @@ fn one_manifest_converts_to_descriptors_equal_except_for_host_origin() {
     let linked = descriptor(
         BACKEND,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         Some(capability_wire(Capability::ValueValidity)),
         DomainKind::Integer.to_wire(),
     )
@@ -161,6 +162,7 @@ fn one_manifest_converts_to_descriptors_equal_except_for_host_origin() {
     let process = descriptor(
         BACKEND,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         Some(capability_wire(Capability::ValueValidity)),
         DomainKind::Integer.to_wire(),
     )
@@ -197,6 +199,7 @@ fn manifest_identity_is_verbatim_and_other_fields_change_descriptor_capabilities
     let base = descriptor(
         BACKEND,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         Some(capability_wire(Capability::ValueValidity)),
         DomainKind::Integer.to_wire(),
     )
@@ -206,6 +209,7 @@ fn manifest_identity_is_verbatim_and_other_fields_change_descriptor_capabilities
     let changed_kind = descriptor(
         BACKEND,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         Some(capability_wire(Capability::OperationContract)),
         DomainKind::Integer.to_wire(),
     )
@@ -219,6 +223,7 @@ fn manifest_identity_is_verbatim_and_other_fields_change_descriptor_capabilities
     let changed_domain = descriptor(
         BACKEND,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         Some(capability_wire(Capability::ValueValidity)),
         DomainKind::Collection.to_wire(),
     )
@@ -245,6 +250,7 @@ fn manifest_without_advertised_kind_is_refused_and_only_valid_descriptor_registe
     let refusal = descriptor(
         BACKEND,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         None,
         DomainKind::Integer.to_wire(),
     )
@@ -254,6 +260,7 @@ fn manifest_without_advertised_kind_is_refused_and_only_valid_descriptor_registe
     let valid = descriptor(
         "vendor.Valid_2",
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         Some(capability_wire(Capability::ValueValidity)),
         DomainKind::Integer.to_wire(),
     )

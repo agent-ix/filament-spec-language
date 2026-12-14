@@ -156,6 +156,7 @@ fn operation_contract_provider(calls: Arc<AtomicUsize>) -> Engine {
     let descriptor = fsl_route::descriptor_from_manifest(
         Candidate::new(BackendId::new("fsl.test-contract")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(
             Some(capability_wire(Capability::OperationContract)),
             Some(Mode::Unbounded.to_wire()),

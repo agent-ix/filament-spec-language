@@ -51,18 +51,21 @@ fn front_end_package_is_independent_of_provider_registry() {
             "value-validity",
             "unbounded",
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
         ),
         (
             "provider-b",
             "operation-contract",
             "bounded",
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
         ),
         (
             "provider-c",
             "finite-replay",
             "bounded",
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
         ),
     ] {
         populated

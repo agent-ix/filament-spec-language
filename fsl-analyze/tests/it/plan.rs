@@ -432,6 +432,7 @@ fn a_plan_that_requires_certified_proofs_withholds_a_provider_step() {
         fsl_analyze::provider::ProviderVerdict::Proved,
         true,
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         false,
     );
     for (certification, status) in [

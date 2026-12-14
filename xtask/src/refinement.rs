@@ -103,6 +103,7 @@ mod tests {
         let refusal = descriptor_from_manifest(
             Candidate::new(BackendId::new("bad-provider")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [(Some("unknown-kind"), Some("bounded"))],
             fsl_route::ManifestMembers::default(),
         )

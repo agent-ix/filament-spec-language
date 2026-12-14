@@ -74,6 +74,7 @@ fn linked() -> BackendDescriptor {
     descriptor(
         LINKED,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         Capability::OperationContract,
         "bounded",
     )
@@ -85,6 +86,7 @@ fn plugin() -> BackendDescriptor {
     descriptor(
         PLUGIN,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         Capability::ValueValidity,
         "unbounded",
     )

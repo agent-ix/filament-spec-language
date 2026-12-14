@@ -269,8 +269,21 @@ pub enum ProviderOrigin {
     Process,
 }
 
+/// Who wrote a registered provider (FSpec FR-305, FR-288). The host's
+/// registration call states it; no manifest member carries it. It decides the
+/// certification of a provider's `proved` that no core checker re-checked,
+/// never the transport ([`ProviderOrigin`]).
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum ProviderParty {
+    /// An FSL engine, or a provider the producer runs as its own engine,
+    /// linked or as a process.
+    FirstParty,
+    /// A plugin (FSpec FR-305).
+    ThirdParty,
+}
+
 /// One backend's registration (FR-075 Inputs): its identity, its
-/// [`ProviderOrigin`], the `(capability kind, mode)` pairs it advertises,
+/// [`ProviderOrigin`], its [`ProviderParty`], the `(capability kind, mode)` pairs it advertises,
 /// and the boundable domain kinds its manifest accepts a finite bound for
 /// (`domains`). Two descriptors of one identity that differ in origin
 /// differ in a member, so they conflict like any other differing pair
@@ -283,6 +296,7 @@ pub enum ProviderOrigin {
 pub struct BackendDescriptor {
     backend: Candidate,
     origin: ProviderOrigin,
+    party: ProviderParty,
     advertises: HashSet<(Capability, Mode)>,
     domains: Option<BTreeSet<DomainKind>>,
     fairness_kinds: BTreeSet<FairnessKind>,
@@ -360,6 +374,7 @@ pub struct ManifestMembers<'a> {
 pub fn descriptor_from_manifest<'a>(
     backend: Candidate,
     origin: ProviderOrigin,
+    party: ProviderParty,
     advertised: impl IntoIterator<Item = (Option<&'a str>, Option<&'a str>)>,
     members: ManifestMembers<'_>,
 ) -> Result<BackendDescriptor, RegistrationRefusal> {
@@ -413,6 +428,7 @@ pub fn descriptor_from_manifest<'a>(
     Ok(BackendDescriptor {
         backend,
         origin,
+        party,
         advertises,
         domains,
         fairness_kinds,
@@ -501,11 +517,12 @@ pub enum DynamicsMember<'a> {
 pub fn descriptor_from_manifest_with_max_cases<'a>(
     backend: Candidate,
     origin: ProviderOrigin,
+    party: ProviderParty,
     advertised: impl IntoIterator<Item = (Option<&'a str>, Option<&'a str>)>,
     members: ManifestMembers<'_>,
     max_cases: MaxCasesMember,
 ) -> Result<BackendDescriptor, RegistrationRefusal> {
-    let descriptor = descriptor_from_manifest(backend, origin, advertised, members)?;
+    let descriptor = descriptor_from_manifest(backend, origin, party, advertised, members)?;
     if !(descriptor.advertises_kind(Capability::ValueValidity)
         || descriptor.advertises_kind(Capability::OperationContract))
     {
@@ -532,12 +549,13 @@ pub fn descriptor_from_manifest_with_max_cases<'a>(
 pub fn descriptor_from_manifest_with_dynamics<'a>(
     backend: Candidate,
     origin: ProviderOrigin,
+    party: ProviderParty,
     advertised: impl IntoIterator<Item = (Option<&'a str>, Option<&'a str>)>,
     members: ManifestMembers<'_>,
     dynamics: Option<DynamicsMember<'_>>,
     bounds: Option<SolverBounds>,
 ) -> Result<BackendDescriptor, RegistrationRefusal> {
-    let descriptor = descriptor_from_manifest(backend, origin, advertised, members)?;
+    let descriptor = descriptor_from_manifest(backend, origin, party, advertised, members)?;
     if !descriptor.advertises_kind(Capability::TemporalSatisfaction) {
         return Ok(descriptor);
     }
@@ -651,6 +669,7 @@ impl BackendDescriptor {
     pub fn new(
         backend: Candidate,
         origin: ProviderOrigin,
+        party: ProviderParty,
         advertises: impl IntoIterator<Item = (Capability, Mode)>,
         domains: Option<BTreeSet<DomainKind>>,
         evidence_kinds: Option<BTreeSet<EvidenceKind>>,
@@ -679,6 +698,7 @@ impl BackendDescriptor {
         Ok(Self {
             backend,
             origin,
+            party,
             advertises,
             domains,
             fairness_kinds: BTreeSet::new(),
@@ -1018,6 +1038,12 @@ impl BackendDescriptor {
     /// process (ADR-029 PV-1, PV-4).
     pub fn origin(&self) -> ProviderOrigin {
         self.origin
+    }
+
+    /// Who wrote this provider: an FSL first-party provider, or a plugin
+    /// (FR-288). The host states it at registration.
+    pub fn party(&self) -> ProviderParty {
+        self.party
     }
 
     /// Every advertised `(kind, mode)` pair, in no particular order: the
@@ -2099,6 +2125,8 @@ mod tests {
         BackendDescriptor::new(
             candidate(id),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
+            ProviderParty::FirstParty,
             advertises,
             Some(BTreeSet::from([DomainKind::Collection])),
             None,

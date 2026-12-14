@@ -72,6 +72,7 @@ fn discrete() -> BackendDescriptor {
     BackendDescriptor::new(
         Candidate::new(BackendId::new("fsl-model-check")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Capability::TemporalSatisfaction, Mode::Bounded)],
         Some(BTreeSet::from([DomainKind::Collection])),
         None,
@@ -83,6 +84,7 @@ fn hybrid() -> BackendDescriptor {
     BackendDescriptor::new(
         Candidate::new(BackendId::new("hybrid-fixture")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Capability::TemporalSatisfaction, Mode::Bounded)],
         Some(BTreeSet::from([DomainKind::Collection])),
         None,

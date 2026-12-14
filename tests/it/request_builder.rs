@@ -94,6 +94,7 @@ fn backend(id: &str, advertises: (Capability, Mode)) -> BackendDescriptor {
     BackendDescriptor::new(
         Candidate::new(BackendId::new(id)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [advertises],
         Some(BTreeSet::from([DomainKind::Collection])),
         None,

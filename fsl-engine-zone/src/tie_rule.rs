@@ -120,6 +120,7 @@ mod tests {
                     BackendDescriptor::new(
                         Candidate::new(BackendId::new(backend)),
                         ProviderOrigin::Linked,
+                        fsl_route::ProviderParty::FirstParty,
                         [(Capability::Schedulability, Mode::Unbounded)],
                         None,
                         None,

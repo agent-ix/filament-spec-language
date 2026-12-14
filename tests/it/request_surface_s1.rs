@@ -1147,6 +1147,7 @@ fn version_includes_provider_backed_registry_consumers() {
     let descriptor = fsl_route::descriptor_from_manifest(
         Candidate::new(BackendId::new("inventory-provider")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("value-validity"), Some("unbounded"))],
         ManifestMembers {
             domains: Some(&[DomainKind::Integer.to_wire()]),

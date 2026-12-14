@@ -40,6 +40,7 @@ fn descriptor_holds_the_origin_it_was_built_with() {
     let admitted = descriptor_from_manifest(
         Candidate::new(BackendId::new("plug")),
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         [(Some("value-validity"), Some("bounded"))],
         ManifestMembers {
             domains: Some(&["collection"]),

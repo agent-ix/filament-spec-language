@@ -254,6 +254,7 @@ pub(crate) fn descriptor_of(descriptor: &Value) -> Result<fsl_route::BackendDesc
     fsl_route::descriptor_from_manifest_with_dynamics(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
         fsl_route::ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         pairs
             .iter()
             .map(|(kind, mode)| (Some(kind.as_str()), Some(mode.as_str()))),
@@ -1933,6 +1934,7 @@ fn recording_hybrid_engine(
     let descriptor = fsl_route::descriptor_from_manifest_with_dynamics(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("tc-3035-provider")),
         fsl_route::ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("temporal-satisfaction"), Some("bounded"))],
         fsl_route::ManifestMembers {
             domains: Some(&[fsl_foundation::bound::DomainKind::Integer.to_wire()]),

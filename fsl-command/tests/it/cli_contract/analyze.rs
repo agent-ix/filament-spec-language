@@ -714,6 +714,7 @@ mod persisted_analyze {
                         &calls,
                         "other-native-values",
                         fsl_route::ProviderOrigin::Linked,
+                        fsl_route::ProviderParty::FirstParty,
                         "first",
                         1000,
                     ),
@@ -1338,6 +1339,7 @@ mod persisted_analyze {
                 vec![engine_with_origin(
                     &calls,
                     fsl_route::ProviderOrigin::Process,
+                    fsl_route::ProviderParty::ThirdParty,
                 )],
                 &ProviderOptions::default(),
                 &Cancel::new(),
@@ -1350,6 +1352,7 @@ mod persisted_analyze {
                             .collect::<Vec<_>>(),
                         [
                             fsl_route::ProviderOrigin::Process,
+                            fsl_route::ProviderParty::ThirdParty,
                             fsl_route::ProviderOrigin::Linked
                         ]
                     );

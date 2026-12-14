@@ -26,6 +26,7 @@ fn admit(
     descriptor_from_manifest(
         Candidate::new(BackendId::new(id)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some(kind), Some("unbounded"))],
         ManifestMembers {
             domains: None,
@@ -83,6 +84,7 @@ fn each_admitted_evidence_set_is_retained_exactly() {
         let typed = BackendDescriptor::new(
             Candidate::new(BackendId::new("p")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [(Capability::ProbabilisticSatisfaction, Mode::Unbounded)],
             None,
             Some(kinds(expected)),
@@ -135,6 +137,7 @@ fn a_defective_evidence_set_is_refused_keyed_by_backend() {
     let typed = BackendDescriptor::new(
         Candidate::new(BackendId::new("p")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Capability::ProbabilisticSatisfaction, Mode::Unbounded)],
         None,
         Some(BTreeSet::new()),
@@ -367,6 +370,7 @@ fn another_backends_evidence_labels_are_ignored() {
     let typed = BackendDescriptor::new(
         Candidate::new(BackendId::new("p")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Capability::ValueValidity, Mode::Unbounded)],
         None,
         Some(kinds(&[EvidenceKind::Exact])),
@@ -399,6 +403,7 @@ fn evidence_is_judged_after_pairs_domains_and_fairness() {
         descriptor_from_manifest(
             Candidate::new(BackendId::new("p")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             advertised,
             ManifestMembers {
                 domains,

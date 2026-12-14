@@ -15,6 +15,7 @@ fn exact_backend() -> fsl_route::BackendDescriptor {
     descriptor_from_manifest(
         Candidate::new(fsl_foundation::BackendId::new("en-5")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(
             Some(capability_wire(Capability::ProbabilisticSatisfaction)),
             Some(Mode::Bounded.to_wire()),

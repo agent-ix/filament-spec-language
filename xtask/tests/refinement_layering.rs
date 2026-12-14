@@ -47,6 +47,7 @@ fn backend(name: &str, capabilities: &[Capability]) -> BackendDescriptor {
     BackendDescriptor::new(
         Candidate::new(BackendId::new(name)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         capabilities
             .iter()
             .map(|capability| (*capability, Mode::Bounded)),

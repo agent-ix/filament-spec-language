@@ -1211,6 +1211,7 @@ fn an_assume_guarantee_proof_stands_only_over_proved_components() {
             &seen,
             fixed(ProviderVerdict::Proved),
             fsl_route::ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
         )],
     );
     let document = run.document();

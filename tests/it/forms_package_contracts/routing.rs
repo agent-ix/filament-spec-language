@@ -59,12 +59,14 @@ fn reordered_registrations_keep_exact_evidence_and_permanently_withdraw_conflict
         "probabilistic-satisfaction",
         Some("exact"),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
     );
     let statistical = descriptor(
         "statistical",
         "probabilistic-satisfaction",
         Some("statistical"),
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let conflict = descriptor("poisoned", "value-validity", None, ProviderOrigin::Linked);
     let different = descriptor("poisoned", "value-validity", None, ProviderOrigin::Process);
@@ -203,6 +205,7 @@ fn manifest_admission_refuses_exact_bad_kind_and_mode_without_replacement() {
         let refusal = descriptor_from_manifest(
             backend.clone(),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(kind, mode)],
             ManifestMembers::default(),
         )
@@ -217,6 +220,7 @@ fn manifest_admission_refuses_exact_bad_kind_and_mode_without_replacement() {
     let accepted = descriptor_from_manifest(
         backend.clone(),
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         [(Some("value-validity"), Some("unbounded"))],
         ManifestMembers::default(),
     )

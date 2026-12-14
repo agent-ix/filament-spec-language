@@ -1238,6 +1238,7 @@ mod tests {
         let descriptor = BackendDescriptor::new(
             Candidate::new(BackendId::new("backend-a")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [(Capability::OperationContract, Mode::Bounded)],
             Some(BTreeSet::from([DomainKind::Collection])),
             None,
@@ -1259,6 +1260,7 @@ mod tests {
         fsl_route::descriptor_from_manifest(
             Candidate::new(BackendId::new("injected-invalid")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [(Some("unknown-kind"), Some("bounded"))],
             fsl_route::ManifestMembers::default(),
         )
@@ -1438,6 +1440,7 @@ mod tests {
         let descriptor = BackendDescriptor::new(
             Candidate::new(BackendId::new("backend-a")),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [
                 (Capability::OperationContract, Mode::Bounded),
                 (Capability::ValueValidity, Mode::Bounded),

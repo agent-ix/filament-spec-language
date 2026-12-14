@@ -101,6 +101,7 @@ fn spy_for_with_diagnostic(
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(SMT)),
         fsl_route::ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some(capability_wire(kind)), Some(Mode::Unbounded.to_wire()))],
         members,
     )
@@ -873,6 +874,7 @@ mod admitted_real_cg {
         fsl_route::descriptor_from_manifest(
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
             fsl_route::ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [
                 (Some("value-validity"), Some("bounded")),
                 (Some("value-validity"), Some("unbounded")),

@@ -106,6 +106,7 @@ fn an_undecided_tie_settles_ambiguous_backend() {
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("fsl.test-contract")),
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         vec![(
             Some(capability_wire(Capability::OperationContract)),
             Some(fsl_route::Mode::Unbounded.to_wire()),
@@ -171,6 +172,7 @@ fn advertising(
     fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         pairs
             .iter()
             .map(|(kind, mode)| (Some(capability_wire(*kind)), Some(mode.to_wire())))
@@ -279,6 +281,7 @@ fn a_provider_registers_for_the_kinds_it_advertises() {
     let empty = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("fsl.test-nothing")),
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         Vec::new(),
         fsl_route::ManifestMembers {
             domains: None,

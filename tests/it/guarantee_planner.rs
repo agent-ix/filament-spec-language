@@ -600,6 +600,7 @@ fn registry_for(graph: &fsl_semantics::check::SourceCheckedGraph) -> Registry {
         let descriptor = descriptor_from_manifest(
             Candidate::new(BackendId::new(format!("backend-{kind}"))),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(Some(kind), Some("unbounded"))],
             ManifestMembers {
                 domains: None,

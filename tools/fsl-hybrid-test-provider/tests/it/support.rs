@@ -175,6 +175,7 @@ pub fn descriptor(id: &str) -> fsl_route::BackendDescriptor {
     fsl_route::descriptor_from_manifest_with_dynamics(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         [
             (Some("temporal-satisfaction"), Some("bounded")),
             (Some("temporal-satisfaction"), Some("unbounded")),

@@ -412,6 +412,7 @@ fn scalar_query_selection_is_request_bound_and_canonical() {
         Box::new(ScalarQueryProvider(observed.clone())),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (_, served) = both_entries_with_items(
         &fixture,
@@ -451,6 +452,7 @@ fn scalar_refuses_nonlinear_multiplication_in_dead_branch() {
         Box::new(ScalarQueryRefusalProvider(refusal.clone())),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (_, served) = both_entries_with_items(
         &fixture,
@@ -488,6 +490,7 @@ fn div14_holding_query_retains_guard_and_emits_checked_package() {
         Box::new(ScalarQueryProvider(observed.clone())),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (_, served) = both_entries_with_items(
         &fixture,
@@ -709,6 +712,7 @@ fn external_unbounded_counterexamples_are_called_and_replayed_by_both_entries() 
         },
         false,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         false,
     );
     let (mut analyzed, mut served) = both_entries(
@@ -764,6 +768,7 @@ fn process_counterexamples_require_replay_agreement_before_terminal_settlement()
         },
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         false,
     );
     let (mut outcome, _) = both_entries(
@@ -796,6 +801,7 @@ fn process_counterexamples_require_replay_agreement_before_terminal_settlement()
         },
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         false,
     );
     let (mut outcome, _) = both_entries(
@@ -840,6 +846,7 @@ fn a_bounded_external_candidate_keeps_its_unknown_verdict_instead_of_a_native_re
         ProviderVerdict::Unknown,
         true,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         false,
     );
     let (mut analyzed, mut served) =
@@ -870,6 +877,7 @@ fn a_nonviolating_external_assignment_is_never_promoted_to_refuted() {
         },
         false,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         false,
     );
     let (mut analyzed, mut served) = both_entries(
@@ -944,6 +952,7 @@ fn an_external_provider_decline_preserves_native_code_and_diagnostic() {
         }),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (mut outcome, mut served) = both_entries(
         &fixture,
@@ -987,6 +996,7 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
         }),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (mut outcome, mut served) = both_entries(
         &fixture,
@@ -1063,6 +1073,7 @@ fn external_request_body_refusal_keeps_each_items_diagnostic() {
         }),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let items = vec![
         fixture.item_at(
@@ -1135,6 +1146,7 @@ fn plugin_result_refusals_keep_the_owner_readers_typed_diagnostic() {
             }),
             false,
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
         );
         let (mut outcome, _) = both_entries(
             &fixture,
@@ -1182,6 +1194,7 @@ fn changing_only_external_diagnostic_text_keeps_terminal_selection() {
             }),
             false,
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
         );
         both_entries(
             &fixture,
@@ -1231,6 +1244,7 @@ fn unsupported_owner_result_forms_remain_typed_failed_refusals() {
         }),
         false,
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
     );
     let (mut outcome, _) = both_entries(
         &fixture,
@@ -1268,6 +1282,7 @@ fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
         },
         false,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         false,
     );
     let (mut analyzed, mut served) = both_entries(
@@ -1299,6 +1314,7 @@ fn cancellation_from_each_external_callback_keeps_no_candidate_counterexample() 
         },
         false,
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         true,
     );
     let (mut analyzed, mut served) = both_entries(

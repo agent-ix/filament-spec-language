@@ -1557,6 +1557,7 @@ fn a_check_arm_descriptor_needs_a_positive_max_cases_default() {
             let admitted = descriptor_from_manifest_with_max_cases(
                 Candidate::new(fsl_foundation::BackendId::new("arm")),
                 ProviderOrigin::Linked,
+                fsl_route::ProviderParty::FirstParty,
                 [(Some(kind), Some("bounded"))],
                 ManifestMembers {
                     domains: Some(&["integer"]),
@@ -1582,6 +1583,7 @@ fn a_check_arm_descriptor_needs_a_positive_max_cases_default() {
     assert!(descriptor_from_manifest_with_max_cases(
         Candidate::new(fsl_foundation::BackendId::new("other")),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("refinement"), Some("bounded"))],
         ManifestMembers {
             domains: Some(&["integer"]),
@@ -1673,6 +1675,7 @@ fn missing_division_bound_is_negotiated_and_skips_value_evaluation() {
     let descriptor = FslBackendDescriptor::new(
         FslCandidate::new(fsl_foundation::BackendId::new(backend)),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(
             filament_checked::model::capability::Capability::ValueValidity,
             Mode::Bounded,

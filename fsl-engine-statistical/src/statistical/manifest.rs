@@ -51,6 +51,7 @@ pub fn descriptor(origin: ProviderOrigin) -> Result<BackendDescriptor, Registrat
     descriptor_from_manifest(
         Candidate::new(fsl_foundation::BackendId::new(BACKEND_ID)),
         origin,
+        fsl_route::ProviderParty::FirstParty,
         ADVERTISED,
         ManifestMembers {
             domains: Some(&DOMAINS),
