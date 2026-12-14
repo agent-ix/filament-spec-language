@@ -5086,6 +5086,7 @@ fn requirement_obligations(
 /// The verdict of one requirement clause over the recording's records, read
 /// through the route the package gives: the source package's checked clause, or
 /// the admitted package's own.
+#[ix_trace_rs::string_edge]
 #[implements("FR-895-AC-67")]
 fn requirement_verdict(
     env: RequirementEnv<'_>,

@@ -164,6 +164,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
     /// Where the stream stands before it settles through the finite item: a
     /// retention limit's `incomplete`, or the admitted prefix of a cancelled
     /// stream. No lifecycle is qualified here, so this summary never proves.
+    #[ix_trace_rs::string_edge]
     #[implements("FR-895-AC-69", "FR-644-AC-34")]
     pub fn summary(&self) -> ProtocolSummary {
         let assessment = self.session.assessment().clone();

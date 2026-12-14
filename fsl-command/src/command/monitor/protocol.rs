@@ -113,14 +113,7 @@ fn read_record(line: &[u8], bound: u64) -> std::result::Result<Record, Declined>
     };
     for member in ["checkpoint", "progress", "through"] {
         if members.contains_key(member) {
-            return Err(declined(
-                match member {
-                    "checkpoint" => "checkpoint",
-                    "progress" => "progress",
-                    _ => "through",
-                },
-                "is not read by a protocol stream",
-            ));
+            return Err(declined(member, "is not read by a protocol stream"));
         }
     }
     // Exactly one record: any member beside its own is refused.
