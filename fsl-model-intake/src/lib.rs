@@ -125,9 +125,10 @@ pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, Mode
     Ok(ModelPackageDocument::from_value(value))
 }
 
-/// Parses a package while retaining every typed reader refusal in source order.
-/// Diagnostics on a member with a duplicate identity remain detail of that
-/// member's one conflicting-binding refusal (FR-056).
+/// Parses a package while retaining every typed reader refusal in reader order.
+/// The FCD reader sorts diagnostics by their byte-ordered JSON pointers
+/// (FR-056-AC-73). Diagnostics on a member with a duplicate identity remain
+/// detail of that member's one conflicting-binding refusal (FR-056).
 ///
 /// # Errors
 /// Returns the nonempty reader refusal list, or one byte/collection-limit refusal.
@@ -260,6 +261,7 @@ fn refusal(detail: impl Into<String>) -> ModelRefusal {
     "FR-056-AC-14",
     "FR-505-AC-1"
 )]
+#[implements("FSpec-FR-154-AC-10")]
 fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, Refusals)> {
     let text =
         std::str::from_utf8(bytes).map_err(|error| single_refusal(refusal(error.to_string())))?;
@@ -294,27 +296,35 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
         .get("ir")
         .expect("the validation envelope contains ir");
 
-    let diagnostics: Vec<_> = agent_ix_semantic_ir::decide(&envelope)
+    let mut diagnostics: Vec<_> = agent_ix_semantic_ir::decide(&envelope)
         .diagnostics
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == agent_ix_semantic_ir::diag::Severity::Error)
         .collect();
+    let identity_overrides = repeated_parameter_identity_diagnostics(ir, &diagnostics);
+    diagnostics.extend(identity_overrides);
+    diagnostics.sort_by(|left, right| left.pointer.cmp(&right.pointer));
     if !diagnostics.is_empty() {
         if let Some(refusals) = repeated_rational_bound_refusals(ir, &diagnostics) {
             return Err(refusals);
         }
-        let refusals: Vec<_> = diagnostics
+        let causes = grouped_reader_refusals(&envelope, &diagnostics);
+        let first = causes
+            .iter()
+            .next()
+            .expect("reader rejection has an error diagnostic");
+        let diagnostic_refusals: Vec<_> = diagnostics
             .iter()
             .map(|diagnostic| fcd_refusal(&envelope, diagnostic))
             .collect();
         let mut refusal = fcd_validation_refusal(&diagnostics);
-        refusal.code = refusals[0].code;
-        refusal.cause = refusals[0].cause.clone();
+        refusal.code = first.code;
+        refusal.cause = first.cause.clone();
         refusal.detail = format!(
             "FCD validation refused package:\n{}",
             diagnostics
                 .iter()
-                .zip(&refusals)
+                .zip(&diagnostic_refusals)
                 .map(|(diagnostic, refusal)| format!(
                     "{} at {} (owner {}): {} [{} / {}]",
                     diagnostic.code,
@@ -327,9 +337,79 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        return Err((refusal, grouped_reader_refusals(&envelope, &diagnostics)));
+        return Err((refusal, causes));
     }
     value_from_json(ir).map_err(|error| single_refusal(refusal(error.to_string())))
+}
+
+/// Preserve FR-154-AC-14's duplicate-parameter precedence when FCD's
+/// schema-first pass stops at a name diagnostic before emitting its
+/// duplicate-identity rule. This returns only the missing collision
+/// diagnostic; all FCD diagnostics remain in the shared grouping path.
+#[implements("FSpec-FR-154-AC-14")]
+fn repeated_parameter_identity_diagnostics(
+    ir: &agent_ix_semantic_ir::json::Json,
+    diagnostics: &[agent_ix_semantic_ir::diag::Located],
+) -> Vec<agent_ix_semantic_ir::diag::Located> {
+    use agent_ix_semantic_ir::json::Json;
+
+    let Some(types) = ir.get("types").and_then(Json::as_array) else {
+        return Vec::new();
+    };
+    let mut missing = Vec::new();
+    for (type_index, type_value) in types.iter().enumerate() {
+        let Some(operations) = type_value.get("operations").and_then(Json::as_array) else {
+            continue;
+        };
+        for (operation_index, operation) in operations.iter().enumerate() {
+            let Some(parameters) = operation.get("params").and_then(Json::as_array) else {
+                continue;
+            };
+            let mut first = BTreeMap::<&str, usize>::new();
+            let mut emitted = HashSet::<&str>::new();
+            for (parameter_index, parameter) in parameters.iter().enumerate() {
+                let Some(identity) = parameter.get("identity").and_then(Json::as_str) else {
+                    continue;
+                };
+                let Some(first_index) = first.get(identity).copied() else {
+                    first.insert(identity, parameter_index);
+                    continue;
+                };
+                let name_schema_failed = (first_index..=parameter_index).any(|index| {
+                    let name_pointer = format!(
+                        "/ir/types/{type_index}/operations/{operation_index}/params/{index}/name"
+                    );
+                    diagnostics.iter().any(|diagnostic| {
+                        diagnostic.code == agent_ix_semantic_ir::schema::SCHEMA_VIOLATION
+                            && diagnostic.pointer == name_pointer
+                    })
+                });
+                if emitted.contains(identity)
+                    || diagnostics.iter().any(|diagnostic| {
+                        diagnostic.code == agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
+                            && diagnostic.owner == identity
+                    })
+                    || !name_schema_failed
+                {
+                    continue;
+                }
+                emitted.insert(identity);
+                missing.push(agent_ix_semantic_ir::diag::Located {
+                    pointer: format!(
+                        "/ir/types/{type_index}/operations/{operation_index}/params/{parameter_index}/identity"
+                    ),
+                    code: agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY,
+                    severity: agent_ix_semantic_ir::diag::Severity::Error,
+                    message: "a repeated parameter identity takes precedence over its name checks"
+                        .to_owned(),
+                    owner: identity.to_owned(),
+                    blocking: true,
+                    locus: parameter.get("origin").cloned(),
+                });
+            }
+        }
+    }
+    missing
 }
 
 /// A repeated Rational bound can repeat its generated identity as well as its
@@ -407,17 +487,52 @@ fn repeated_rational_bound_refusals(
     Some((first.clone(), Refusals::new(first, rest)))
 }
 
-#[implements("FR-056-AC-19", "FR-056-AC-73")]
+#[implements(
+    "FR-056-AC-19",
+    "FR-056-AC-73",
+    "FSpec-FR-154-AC-10",
+    "FSpec-FR-154-AC-14"
+)]
 fn grouped_reader_refusals(
     document: &agent_ix_semantic_ir::json::Json,
     diagnostics: &[agent_ix_semantic_ir::diag::Located],
 ) -> Refusals {
+    let repeated_identities: HashSet<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY)
+        .map(|diagnostic| diagnostic.owner.as_str())
+        .collect();
+    let repeated_identity_name = |diagnostic: &agent_ix_semantic_ir::diag::Located| {
+        let pointer = diagnostic.pointer.strip_suffix("/name")?;
+        let tokens = pointer
+            .strip_prefix("/ir/")?
+            .split('/')
+            .map(|token| token.replace("~1", "/").replace("~0", "~"))
+            .collect::<Vec<_>>();
+        let ir = document.get("ir").unwrap_or(document);
+        value_at_tokens(ir, &tokens)
+            .and_then(|parameter| parameter.get("identity"))
+            .and_then(agent_ix_semantic_ir::json::Json::as_str)
+    };
+    // AC-14 suppresses the schema's malformed-name check for a repeated
+    // identity. Keep semantic diagnostics at the same pointer (such as
+    // DUPLICATE_PARAM) so the colliding entry retains its complete detail.
+    let suppress_repeated_name = |diagnostic: &agent_ix_semantic_ir::diag::Located| {
+        diagnostic.code == agent_ix_semantic_ir::schema::SCHEMA_VIOLATION
+            && diagnostic.pointer.ends_with("/name")
+            && (repeated_identities.contains(diagnostic.owner.as_str())
+                || repeated_identity_name(diagnostic)
+                    .is_some_and(|identity| repeated_identities.contains(identity)))
+    };
     let parent = |pointer: &str| {
         pointer
             .rsplit_once('/')
             .map(|(member, _)| member.to_owned())
     };
-    let mut entries = diagnostics.iter().filter_map(|diagnostic| {
+    let entries = diagnostics.iter().filter_map(|diagnostic| {
+        if suppress_repeated_name(diagnostic) {
+            return None;
+        }
         let conflicting_identity = diagnostics.iter().find(|candidate| {
             candidate.code == agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
                 && parent(&candidate.pointer) == parent(&diagnostic.pointer)
@@ -431,6 +546,7 @@ fn grouped_reader_refusals(
         if let Some(identity) = conflicting_identity {
             for detail in diagnostics.iter().filter(|detail| {
                 detail.code != agent_ix_semantic_ir::rules::DUPLICATE_IDENTITY
+                    && !suppress_repeated_name(detail)
                     && parent(&detail.pointer) == parent(&identity.pointer)
             }) {
                 refusal.detail.push('\n');
@@ -441,10 +557,75 @@ fn grouped_reader_refusals(
         }
         Some(refusal)
     });
-    let first = entries
+    let entries: Vec<_> = entries.collect();
+    let order = declaration_report_order(&entries);
+    let mut slots: Vec<_> = entries.into_iter().map(Some).collect();
+    let mut ordered = order
+        .into_iter()
+        .map(|position| slots[position].take().expect("each position is taken once"));
+    let first = ordered
         .next()
         .expect("reader rejection has an error diagnostic");
-    Refusals::new(first, entries.collect())
+    Refusals::new(first, ordered.collect())
+}
+
+/// The rank of a declaration refusal kind in FSpec FR-154's "Declaration
+/// refusals" table: within one node every failing check reports in table
+/// order, so a malformed declaration (the form rows) reports before a
+/// reference naming no node (`missing-name`), that before two nodes sharing
+/// one identity (`conflicting-binding`), and that before a multiplicity with
+/// `lower > upper` (`unpreserved-model-meaning`, the table's last row). A
+/// repeated identity suppresses schema name diagnostics for every member that
+/// carries that identity, as FR-154-AC-14 requires; other reader diagnostics
+/// on that name path remain attached to the conflicting-binding entry.
+/// FR-154-AC-10 states this order for a relationship declaration: malformed
+/// declaration, unresolved end type, duplicate identity, reversed
+/// multiplicity. [`fcd_refusal`] maps every reader diagnostic to one of these
+/// four kinds. Other refusal kinds rank last until explicitly ordered.
+#[implements("FSpec-FR-154-AC-10")]
+fn declaration_refusal_rank(cause: &ModelRefusalCause) -> u8 {
+    match cause {
+        ModelRefusalCause::IntakeMalformedDeclaration { .. } => 0,
+        ModelRefusalCause::IntakeMissingDeclaration { .. } => 1,
+        ModelRefusalCause::ConflictingBinding { .. } => 2,
+        ModelRefusalCause::UnpreservedModelMeaning { .. } => 3,
+        _ => u8::MAX,
+    }
+}
+
+/// The node a declaration refusal names, when it names one.
+fn declaration_refusal_node(refusal: &ModelRefusal) -> Option<&str> {
+    match &refusal.cause {
+        ModelRefusalCause::IntakeMalformedDeclaration { node, .. }
+        | ModelRefusalCause::IntakeMissingDeclaration { node, .. }
+        | ModelRefusalCause::UnpreservedModelMeaning { node, .. } => Some(node),
+        ModelRefusalCause::ConflictingBinding { key, .. } => Some(&key.node),
+        _ => None,
+    }
+}
+
+/// The positions of `refusals` (in reader order) in intake report order:
+/// nodes stay at the first FCD diagnostic's byte-sorted pointer position
+/// (FR-056-AC-5, FR-056-AC-73), then refusals within one node follow
+/// [`declaration_refusal_rank`], with ties retaining reader order. A refusal
+/// that names no node is a node of its own.
+#[implements("FSpec-FR-154-AC-10", "FR-056-AC-5")]
+fn declaration_report_order(refusals: &[ModelRefusal]) -> Vec<usize> {
+    let mut first_position = BTreeMap::new();
+    let mut order: Vec<_> = refusals
+        .iter()
+        .enumerate()
+        .map(|(position, refusal)| {
+            let node_position = match declaration_refusal_node(refusal) {
+                Some(node) => *first_position.entry(node).or_insert(position),
+                None => position,
+            };
+            let rank = declaration_refusal_rank(&refusal.cause);
+            (node_position, rank, position)
+        })
+        .collect();
+    order.sort_unstable();
+    order.into_iter().map(|(_, _, position)| position).collect()
 }
 
 /// Inspect the producer tree in source order before schema validation or
@@ -699,7 +880,12 @@ fn fcd_refusal(
         .unwrap_or_default();
     let (node, reference, origin) = fcd_diagnostic_context(document, &tokens);
     let location = document_location(&tokens);
-    let member = MemberPath::from_document_location(&location);
+    let member_location = if diagnostic.code == agent_ix_semantic_ir::rules::INVALID_MULTIPLICITY {
+        location.strip_suffix(".upper").unwrap_or(&location)
+    } else {
+        &location
+    };
+    let member = MemberPath::from_document_location(member_location);
     let existing_redefinition = diagnostic.code == "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
         && tokens.last().is_some_and(|member| member == "redefines")
         && reference
@@ -745,6 +931,19 @@ fn fcd_refusal(
                     node: node.unwrap_or_else(|| diagnostic.owner.clone()),
                 },
                 member: Some(member),
+            },
+        )
+    } else if diagnostic.code == agent_ix_semantic_ir::rules::INVALID_MULTIPLICITY {
+        // FR-154 "A multiplicity has `lower > upper`": the declaration is
+        // well formed but its meaning cannot be preserved (FR-154-AC-10).
+        let (artifact, span) = located_span(diagnostic);
+        (
+            fsl_foundation::Code::InvalidModelBinding,
+            ModelRefusalCause::UnpreservedModelMeaning {
+                node: node.unwrap_or_else(|| diagnostic.owner.clone()),
+                artifact,
+                span,
+                member,
             },
         )
     } else if unresolved_reference {
