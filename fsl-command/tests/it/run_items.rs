@@ -572,10 +572,10 @@ fn items_program_syntax_error_refuses_without_an_items_document() {
     );
 }
 
-/// FR-651-AC-5: a check refusal is the whole request's refusal at its
-/// refusing stage and never becomes an item result.
+/// FR-651 Behavior: a check refusal is the whole request's refusal at its
+/// refusing stage and never becomes an item result. No acceptance criterion
+/// states the check-stage case yet, so this test carries no trace tag.
 #[test]
-#[trace("TC-1712", "FR-651-AC-5")]
 fn items_compile_refusal_has_no_items_document() {
     let directory = tempfile::tempdir().unwrap();
     write_cases(directory.path());
