@@ -1485,6 +1485,118 @@ fn run_refuses_snapshot_instance_of_abstract_object() {
 }
 
 #[test]
+#[trace("FR-710-AC-16", "FR-366-AC-9", "FR-109-AC-2", "FR-652-AC-3")]
+fn model_unit_object_invariant_selectable_by_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let model = "language \"ix:native\" edition \"1-draft\";\n\
+        domain \"example/shop\";\n\
+        object Order { total: Integer; invariant Bounded { self.total >= 0 }; }\n\
+        population orders: Order;\n";
+    std::fs::write(dir.join("shop.fsl"), model).unwrap();
+    std::fs::write(dir.join("program.fsl"), program("example/shop")).unwrap();
+    let mut snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:invariant:current"},
+        "observation": "current", "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "example/shop"},
+        "populations": [{"population": "ix://example/shop/orders", "complete": true,
+            "objects": [{"key": "o1", "type": "ix://example/shop/Order",
+                "fields": {"total": {"integer": "1"}}}]}],
+    });
+    let mut request = json!({
+        "models": [{"format": "native-model-unit/1", "source": source("shop.fsl")}],
+        "program": {"source": source("program.fsl")},
+        "clause": {"observations": {"current": "current.json"}, "selection": {"clause": {
+            "name": "I", "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "self": {"population": "ix://example/shop/orders", "key": "o1"}}}},
+    });
+    let execute = |request: &Value| {
+        let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
+        command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+            .unwrap_or_else(|error| panic!("valid invariant request failed intake: {error}"))
+    };
+    std::fs::write(
+        dir.join("current.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    let unit_clause = execute(&request);
+    assert_eq!(unit_clause.exit_code, 0, "{:?}", unit_clause.value);
+    assert_eq!(unit_clause.value.as_value()["disposition"]["truth"], true);
+
+    let mut items_request = request.clone();
+    items_request.as_object_mut().unwrap().remove("clause");
+    items_request["items"] = json!({"observations": {"current": "current.json"},
+        "selections": [{"value_invariants": {"snapshot": "current"}}]});
+    for (total, exit, category) in [("1", 0, "success"), ("-1", 10, "violation")] {
+        snapshot["populations"][0]["objects"][0]["fields"]["total"]["integer"] = json!(total);
+        std::fs::write(
+            dir.join("current.json"),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )
+        .unwrap();
+        let result = execute(&items_request);
+        let document = result.value.as_value();
+        assert_eq!(result.exit_code, exit, "{document}");
+        assert_eq!(document["category"], category, "{document}");
+        let items = document["items"]
+            .as_array()
+            .expect("the supported route reports invariant items");
+        assert_eq!(items.len(), 1, "{document}");
+        let item = &items[0];
+        assert_eq!(item["invariant"]["package"], "example/shop", "{item}");
+        assert_eq!(
+            item["invariant"]["node"], "ix://example/shop/Order/Bounded",
+            "{item}"
+        );
+        assert_eq!(
+            item["result"]["disposition"]["category"], category,
+            "{item}"
+        );
+        assert_eq!(item["path"]["root"]["subject"]["tag"], "object", "{item}");
+        assert!(
+            item["path"]["root"]["subject"]["object_identity"]
+                .as_str()
+                .is_some_and(|identity| !identity.is_empty()),
+            "{item}"
+        );
+        assert_eq!(
+            item["path"]["root"]["observation"], snapshot["identity"],
+            "{item}"
+        );
+        assert_eq!(item["path"]["steps"], json!([]), "{item}");
+    }
+    snapshot["populations"][0]["objects"][0]["fields"]["total"]["integer"] = json!("1");
+    std::fs::write(
+        dir.join("current.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    request["clause"]["selection"]["clause"]["name"] = json!("Bounded");
+    let named = execute(&request);
+    let document = named.value.as_value();
+    eprintln!("named model-invariant outcome: {document}");
+    assert_eq!(named.exit_code, 20, "{document}");
+    let disposition = &document["disposition"];
+    assert_eq!(disposition["stage"], "select", "{document}");
+    assert_eq!(
+        disposition["refusal"]["code"], "missing_declaration",
+        "{document}"
+    );
+    assert_eq!(
+        disposition["refusal"]["cause"], "missing-name",
+        "{document}"
+    );
+    let message = disposition["refusal"]["message"]
+        .as_str()
+        .expect("the refusal explains the selection rule");
+    assert!(message.contains("only unit state clauses"), "{message}");
+    assert!(message.contains("items.value_invariants"), "{message}");
+}
+
+#[test]
 #[trace("FR-026-AC-5", "FR-710-AC-7", "FR-710-AC-14")]
 fn model_unit_file_with_parent_segment_inside_root() {
     const CHILD_REQUEST: &str = "FSL_TEST_MODEL_UNIT_PARENT_REQUEST";
