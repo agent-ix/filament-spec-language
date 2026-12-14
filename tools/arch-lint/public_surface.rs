@@ -3638,6 +3638,7 @@ struct ScopeBindings<'a> {
 
 struct WorkspaceResolver<'a> {
     definitions: BTreeMap<(String, String), Vec<ApiItem>>,
+    impl_owners: BTreeSet<(String, Vec<String>)>,
     modules: BTreeSet<(String, Vec<String>)>,
     exports: BTreeMap<(String, Vec<String>), ScopeBindings<'a>>,
     packages: BTreeMap<&'a str, &'a Package>,
@@ -3669,15 +3670,45 @@ impl<'a> WorkspaceResolver<'a> {
                 scope.named.entry(name.clone()).or_default().push(export);
             }
         }
-        Self {
+        let mut resolver = Self {
             definitions,
+            impl_owners: items
+                .values()
+                .filter(|item| item.resolution && item.key.kind == "method")
+                .map(|item| {
+                    (
+                        item.key.package.clone(),
+                        item.path[..item.path.len() - 1].to_vec(),
+                    )
+                })
+                .collect(),
             modules: modules.clone(),
             exports: by_module,
             packages: packages
                 .iter()
                 .map(|package| (package.name.as_str(), package))
                 .collect(),
+        };
+        let mut associated = Vec::new();
+        for item in items
+            .values()
+            .filter(|item| item.resolution && item.key.kind == "method")
+        {
+            let (name, owner) = item.path.split_last().expect("method has an owner");
+            for target in resolver
+                .resolve(&item.key.package, owner, UseNamespace::Type)
+                .targets
+            {
+                associated.push((
+                    (target.package, format!("{}::{name}", target.path)),
+                    item.clone(),
+                ));
+            }
         }
+        for (lookup, item) in associated {
+            resolver.definitions.entry(lookup).or_default().push(item);
+        }
+        resolver
     }
 
     #[implements("FR-060-AC-11")]
@@ -4140,6 +4171,18 @@ impl Walk for LookupWalk<'_, '_> {
                 let explicit = self.take(count);
                 if explicit.hidden || !explicit.value.targets.is_empty() {
                     self.results.push(explicit);
+                } else if query.3 == UseNamespace::Type
+                    && self.resolver.impl_owners.contains(&(
+                        query.0.clone(),
+                        query.1.iter().cloned().chain([query.2.clone()]).collect(),
+                    ))
+                {
+                    let mut owner = Self::alias(&query);
+                    owner.kind = "type".to_owned();
+                    self.push(ResolvedUse {
+                        targets: BTreeSet::from([owner]),
+                        used: BTreeSet::new(),
+                    });
                 } else {
                     let mut count = 0;
                     if let Some(scope) = self
@@ -4249,7 +4292,19 @@ impl Walk for LookupWalk<'_, '_> {
                             mode,
                         });
                     } else {
-                        let path = normalize_use_path(&export.module, &export.source);
+                        let path =
+                            if export.source.first().is_some_and(|name| {
+                                matches!(name.as_str(), "crate" | "self" | "super")
+                            }) {
+                                normalize_use_path(&export.module, &export.source)
+                            } else {
+                                export
+                                    .module
+                                    .iter()
+                                    .chain(&export.source)
+                                    .cloned()
+                                    .collect()
+                            };
                         children.push(LookupNode::Path {
                             package: export.package.clone(),
                             path,
@@ -4281,11 +4336,9 @@ impl Walk for LookupWalk<'_, '_> {
                 {
                     self.push(target);
                 } else {
-                    let mut relative = export.module;
-                    relative.extend(export.source);
                     children.push(LookupNode::Path {
                         package: export.package,
-                        path: relative,
+                        path: export.source,
                         namespace,
                         mode,
                     });
@@ -4554,6 +4607,61 @@ mod tests {
                 && error.contains("lib.rs")
                 && error.contains("source-file cycle"),
             "cycle names its declaration and file: {error}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_associated_members_follow_canonical_and_opaque_type_owners() {
+        let root = workspace_use_fixture(
+            "fn consume() { provider::Record::new(); provider::Opaque::used(); }",
+            "",
+        );
+        fs::write(root.path().join("provider/src/lib.rs"), "mod defs { pub struct Record; } mod implementation { use crate::defs::Record; impl Record { pub fn new() -> Self { Self } pub fn unused() {} } } pub use defs::Record; macro_rules! opaque { () => { pub struct Opaque; } } opaque!(); impl Opaque { pub fn used() {} pub fn unused() {} }").expect("associated member provider");
+        let scan = scan_public_surface(root.path()).expect("associated member scan");
+        for (path, used) in [
+            ("implementation::Record::new", true),
+            ("implementation::Record::unused", false),
+            ("Opaque::used", true),
+            ("Opaque::unused", false),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "method".into(),
+                path: path.into(),
+            };
+            assert!(scan.items.contains(&key), "method is inventoried: {key}");
+            assert_eq!(
+                !scan.unused.contains_key(&key),
+                used,
+                "only the consumed associated member is used: {key}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_nested_glob_resolves_its_lexical_module_before_the_root() {
+        let root = workspace_use_fixture("pub use provider::facade::Actual;", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "mod wrong { pub struct Unused; } use wrong as payloads; pub mod facade { pub mod payloads { pub struct Actual; } pub use payloads::*; }").expect("lexical glob provider");
+        let scan = scan_public_surface(root.path()).expect("lexical glob scan");
+        let actual = ApiKey {
+            package: "provider".into(),
+            kind: "struct".into(),
+            path: "facade::payloads::Actual".into(),
+        };
+        let unused = ApiKey {
+            package: "provider".into(),
+            kind: "struct".into(),
+            path: "wrong::Unused".into(),
+        };
+        assert!(
+            !scan.unused.contains_key(&actual),
+            "the lexical child supplies the glob member"
+        );
+        assert!(
+            scan.unused.contains_key(&unused),
+            "the unrelated root binding stays unused"
         );
     }
 
