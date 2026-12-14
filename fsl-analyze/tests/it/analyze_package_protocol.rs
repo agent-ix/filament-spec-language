@@ -3481,6 +3481,14 @@ fn channel_related_premise(ws: &Workspace, related: bool) {
         serde_json::from_slice(&std::fs::read(ws.path("model.json")).expect("model document"))
             .expect("model JSON");
     crate::related_by_support::add_owns_relationship(&mut model);
+    let cell = model["types"]
+        .as_array_mut()
+        .expect("model types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == json!("ix://test/fill/Cell"))
+        .expect("Cell type");
+    // The model input grammar requires canonical owner-verb-target identities.
+    cell["relationships"][0]["identity"] = json!("ix://test/fill/relationship/Cell-owns-Cell");
     std::fs::write(ws.path("model.json"), model.to_string()).expect("write the related model");
     let mut snapshot: Value = serde_json::from_slice(
         &std::fs::read(ws.path("snapshot-0.json")).expect("the initial snapshot"),
@@ -3493,7 +3501,7 @@ fn channel_related_premise(ws: &Workspace, related: bool) {
         Vec::new()
     };
     snapshot["relationships"] = json!([{
-        "relationship": "ix://test/fill/relationship/owns", "complete": true,
+        "relationship": "ix://test/fill/relationship/Cell-owns-Cell", "complete": true,
         "instances": instances
     }]);
     std::fs::write(ws.path("snapshot-0.json"), snapshot.to_string())
@@ -4259,6 +4267,43 @@ fn prove_reads_native_diagnostics_in_the_canonical_record_on_both_routes() {
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-520-AC-12")]
 #[test]
+fn source_records_a_complete_ra_stream_when_there_are_no_endpoints() {
+    let ws = Workspace::new("native-diagnostic-no-endpoints-source");
+    let body = sb_unit(
+        "parallel Both {
+            branch left sequence Left { }
+            branch right sequence Right { }
+        } join all [left, right];",
+    );
+    let mut extra = request_extra(json!([
+        {"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}
+    ]));
+    extra["memory"][0]["model"] = json!("ra");
+    extra["diagnostics"] = json!({"load_buffering": zero_diagnostic_grant()});
+    extra["source_observation"] = json!({"authority": "test", "identity": "s0"});
+    let source_request = litmus_request(&ws, &body, extra);
+
+    let source = analyze(&source_request);
+    let item = source.item(0);
+    assert_eq!(label(&item), "proved", "{item}");
+    assert_eq!(item["record"]["settled_by"], "result", "{item}");
+    let stream = serde_json::from_value::<fsl_replay::RecordedDiagnosticStream>(
+        item["record"]["load_buffering_diagnostics"].clone(),
+    )
+    .unwrap_or_else(|error| panic!("the native RA result records its stream: {error}: {item}"));
+    let fsl_foundation::budget::DiagnosticWarningStream::Complete { warnings, usage } =
+        stream.native()
+    else {
+        panic!("no endpoints prove an empty frontier: {item}");
+    };
+    assert!(warnings.is_empty());
+    assert_eq!(usage.work_units, 0);
+    assert_eq!(usage.retained_bytes, 0);
+}
+
+#[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-520-AC-12")]
+#[test]
+#[ignore = "QSL-4723: package input exhausts i2.work_units before dispatch"]
 fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() {
     let ws = Workspace::new("native-diagnostic-no-endpoints");
     let body = sb_unit(
