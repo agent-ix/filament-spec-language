@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 
 /// Why a decoded TLC trace does not replay as the native violation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum ReplayMismatch {
+pub(crate) enum ReplayMismatch {
     /// The source export has no admitted initial observation.
     #[error("the source export has no admitted initial observation")]
     NoInitialObservation,

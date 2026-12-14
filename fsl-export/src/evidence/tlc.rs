@@ -19,7 +19,7 @@ pub(crate) struct InvalidConfig(pub(crate) String);
 
 /// One TLC counterexample state, retaining each admitted variable's value.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TraceState {
+pub(crate) struct TraceState {
     /// One-based state number from TLC's trace.
     pub(crate) number: u64,
     /// Variable names and values in this state.
@@ -29,7 +29,7 @@ pub struct TraceState {
 /// The closed TLC JSON trace after checking all variable names against the
 /// re-derived module's name map.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Trace {
+pub(crate) struct Trace {
     /// Variable names present across the trace.
     pub(crate) variables: Vec<String>,
     /// Decoded counterexample states in trace order.
@@ -41,13 +41,13 @@ pub struct Trace {
 /// A malformed or non-exhaustive TLC trace. This is an observation that
 /// cannot settle a verdict, rather than evidence of a violation.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct InvalidTrace(pub(crate) String);
+pub(crate) struct InvalidTrace(pub(crate) String);
 
 /// Decode TLC's JSON error trace and bind its variables to the re-derived
 /// TLA module. The state values remain JSON until a type-directed native
 /// decoder interprets them.
 #[implements("FR-1022-AC-18")]
-pub fn decode_trace(
+pub(crate) fn decode_trace(
     bytes: &[u8],
     target_text: &str,
     name_map: &[Value],
