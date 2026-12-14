@@ -54,6 +54,7 @@ struct Graph<'g> {
 }
 
 impl<'g> Graph<'g> {
+    #[implements("FR-356-AC-5", "FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
     fn new(nodes: &'g [CheckedSemanticNodeV2], source_map: &'g [CheckedSourceMapEntry]) -> Self {
         let triples = source_map
             .iter()
@@ -73,16 +74,19 @@ impl<'g> Graph<'g> {
         }
     }
 
+    #[implements("FSpec-FR-322-AC-265")]
     fn node(&self, id: &CheckedNodeId) -> Result<&'g CheckedSemanticNodeV2, OrderFault> {
         self.nodes.get(id).copied().ok_or(OrderFault::Dangling)
     }
 
+    #[implements("FSpec-FR-322-AC-260")]
     fn triple(&self, id: &CheckedNodeId) -> Result<Triple<'g>, OrderFault> {
         self.triples.get(id).copied().ok_or(OrderFault::Unlocated)
     }
 
     /// The order of `left` before `right`: by region triple, then by the
     /// member key.
+    #[implements("FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
     fn compare(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Result<Ordering, OrderFault> {
         match self.triple(left)?.cmp(&self.triple(right)?) {
             Ordering::Equal => Ok(self.member_key(left)?.cmp(&self.member_key(right)?)),
@@ -94,6 +98,7 @@ impl<'g> Graph<'g> {
     // Intake proof: conformance_the_clause_member_key_vectors_replay and
     // conformance_the_aggregate_order_vectors_replay.
     #[ix_trace_rs::string_edge]
+    #[implements("FSpec-FR-322-AC-265")]
     fn member_key(&self, id: &CheckedNodeId) -> Result<Vec<Token>, OrderFault> {
         let node = self.node(id)?;
         let form = TimedModelForm::from_wire(&node.semantic_form).ok_or(OrderFault::Malformed)?;
@@ -560,6 +565,7 @@ const CLOCK_PREDICATE: &str = "clock_predicate";
 ///
 /// An [`OrderFault`] when a key cannot be built, or two members of one
 /// aggregate have one key, which is a producer defect.
+#[implements("FSpec-FR-322-AC-260", "FSpec-FR-322-AC-265")]
 pub(crate) fn order_timed_aggregates(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &[CheckedSourceMapEntry],

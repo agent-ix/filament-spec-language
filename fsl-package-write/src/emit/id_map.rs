@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
+use ix_trace_rs::implements;
 
 /// Values by value-equal node id. A repeated id keeps the last value given
 /// for it, as a map collected from the same entries would.
@@ -57,6 +58,7 @@ impl<'a, V> IdMap<'a, V> {
 impl<V: Copy + Ord> IdMap<'_, V> {
     /// Accumulate the minimum separately for each value-equal identity.
     /// The last matching entry then holds the minimum used by `get`.
+    #[implements("FSpec-FR-322-AC-260")]
     pub(in crate::emit) fn with_minimum_values(mut self) -> Self {
         for positions in self.by_digest.values() {
             for (offset, &at) in positions.iter().enumerate() {
