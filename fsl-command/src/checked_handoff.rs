@@ -830,8 +830,8 @@ fn acquire_evidence(
     )
     .map_err(|refused| Error::Unnameable {
         what: format!(
-            "domain package documents: {}: {}",
-            refused.code, refused.detail
+            "domain package documents: {} ({}): {}",
+            refused.code, refused.cause, refused.detail
         ),
     })?;
     let mut evidence = compiled.emitted.evidence().clone();

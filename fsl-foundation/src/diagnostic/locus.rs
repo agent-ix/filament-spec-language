@@ -12,7 +12,6 @@ use core::fmt;
 use core::str::FromStr;
 
 use filament_exact::Location;
-use ix_trace_rs::implements;
 
 use crate::source::provenance::{
     PackageSourceMap, RawSourceRef, SourceRegion, UnresolvedOccurrence,
@@ -46,8 +45,8 @@ pub enum Locus {
 }
 
 /// FSpec FR-461's rendering of a position: a source region as the source's
-/// identity and its byte range, an occurrence as its role and its node's
-/// declared name, an artifact as its pointer, and an input as its caller
+/// identity and its byte range, an occurrence as its role, ordinal and
+/// node id, an artifact as its pointer, and an input as its caller
 /// operand and position.
 impl fmt::Display for Locus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -79,34 +78,18 @@ impl fmt::Display for Locus {
     }
 }
 
-/// An occurrence in words: its role and the declared name of its node, then
-/// the node's package. A node whose path is not all written names (a derived
-/// node) is named by its node id.
-#[implements("FR-255-AC-2")]
+/// An occurrence in words: its role and ordinal, then its node by the node
+/// id's `Display` (package, path and ordinal). The key alone does not tell a
+/// declared node from a derived one (both have all-text paths, FSpec FR-322),
+/// so the node is never presented as a declared name.
 fn write_occurrence(f: &mut fmt::Formatter<'_>, location: &Location) -> fmt::Result {
-    let node = location.node().view();
-    write!(f, "the {} ", location.occurrence().role())?;
-    let written = node
-        .path()
-        .all(|segment| matches!(segment, filament_exact::PathSegmentView::Text(_)));
-    if !written {
-        write!(f, "of node `{}`", location.node())?;
-    } else {
-        f.write_str("of `")?;
-        for (index, segment) in node.path().enumerate() {
-            if let filament_exact::PathSegmentView::Text(text) = segment {
-                if index > 0 {
-                    f.write_str("::")?;
-                }
-                f.write_str(text)?;
-            }
-        }
-        write!(f, "` in package `{}`", node.package())?;
-    }
-    match location.occurrence().ordinal() {
-        0 => Ok(()),
-        ordinal => write!(f, " (occurrence {ordinal})"),
-    }
+    write!(
+        f,
+        "the {} occurrence {} of node `{}`",
+        location.occurrence().role(),
+        location.occurrence().ordinal(),
+        location.node()
+    )
 }
 
 /// Why a [`Locus`] names no source region.
@@ -225,6 +208,57 @@ mod tests {
 
     fn origin(ordinal: u64) -> Origin {
         Origin::new(Role::new("expression"), ordinal)
+    }
+
+    /// QSL-4593: an occurrence locus names its role, its ordinal and its node by
+    /// the node id, with no `Debug` rendering. A declared node, a derived node
+    /// (whose path is all text too), a node that repeats a path at ordinal 1
+    /// and a derived node with an operand node each print distinctly.
+    #[test]
+    fn an_occurrence_locus_names_its_node_by_its_id() {
+        let text = |path: vec::Vec<PathSegment>, ordinal: u64, role: &str, occurrence: u64| {
+            Locus::Occurrence(Location::new(
+                NodeKey::new("p", path, ordinal).unwrap(),
+                Origin::new(Role::new(role), occurrence),
+            ))
+            .to_string()
+        };
+        let point = || PathSegment::Text("Point".into());
+        assert_eq!(
+            text(vec![point()], 0, "declaration", 0),
+            "the declaration occurrence 0 of node `p:[\"Point\",]:0`"
+        );
+        assert_eq!(
+            text(vec![point()], 1, "declaration", 0),
+            "the declaration occurrence 0 of node `p:[\"Point\",]:1`"
+        );
+        assert_eq!(
+            text(
+                vec![
+                    PathSegment::Text("expression".into()),
+                    PathSegment::Text("add".into())
+                ],
+                0,
+                "expression",
+                2
+            ),
+            "the expression occurrence 2 of node `p:[\"expression\",\"add\",]:0`"
+        );
+        let operand = NodeKey::new("p", vec![point()], 0).unwrap();
+        assert_eq!(
+            text(
+                vec![
+                    PathSegment::Text("expression".into()),
+                    PathSegment::Text("field".into()),
+                    PathSegment::Node(operand),
+                ],
+                0,
+                "expression",
+                0
+            ),
+            "the expression occurrence 0 of node \
+             `p:[\"expression\",\"field\",node(p:[\"Point\",]:0),]:0`"
+        );
     }
 
     /// T-5: a region locus is its own region; an occurrence locus resolves

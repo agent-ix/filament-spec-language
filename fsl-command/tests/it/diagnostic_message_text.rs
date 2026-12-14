@@ -440,9 +440,9 @@ mod diagnostic_messages_have_no_debug_text {
         assert_no_debug_text(message, &[]);
     }
 
-    /// The outcome document of `check --markdown` over `document`, run
-    /// through the command's argument route.
-    fn check_markdown(document: &str) -> Value {
+    /// The exit status and outcome document of `check --markdown` over
+    /// `document`, run through the command's argument route.
+    fn check_markdown(document: &str) -> (u8, Value) {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("spec.md"), document).unwrap();
         let path = directory.path().join("request.json");
@@ -453,15 +453,14 @@ mod diagnostic_messages_have_no_debug_text {
         .unwrap();
         let result = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
             .expect("the check runs");
-        result.value.as_value().clone()
+        (result.exit_code, result.value.as_value().clone())
     }
 
     /// Route 4: `check --markdown` names the refused fence's declared names,
     /// and a document over the extraction line limit is refused in words.
     #[test]
-    #[trace("FR-662-AC-4")]
     fn check_markdown_diagnostics() {
-        let fenced = check_markdown(&format!(
+        let (_, fenced) = check_markdown(&format!(
             "# Doc\n\n### CountUp\n```ix:native\n{INDUCTION_HEAD}\
              induction CountUp of AtLeastZero {{ base IsOne; step Next; order Rank; }}\n```\n"
         ));
@@ -475,14 +474,17 @@ mod diagnostic_messages_have_no_debug_text {
         );
         assert_no_debug_text(message, &[]);
 
-        let long = check_markdown(&"\n".repeat(fsl_source::MAX_LINES + 1));
-        assert_eq!(
-            long["diagnostics"][0]["code"], "resource_exhausted",
-            "{long}"
-        );
-        let message = long["diagnostics"][0]["message"]
-            .as_str()
-            .expect("a message");
+        // A document over the extraction line limit: the whole document is
+        // incomplete, with no stage, no items and one diagnostic.
+        let (exit, long) = check_markdown(&"\n".repeat(fsl_source::MAX_LINES + 1));
+        assert_eq!(long["category"], "incomplete", "{long}");
+        assert_eq!(exit, 22, "{long}");
+        assert_eq!(long["last_stage"], Value::Null, "{long}");
+        assert_eq!(long["items"], json!([]), "{long}");
+        let diagnostics = long["diagnostics"].as_array().expect("diagnostics");
+        assert_eq!(diagnostics.len(), 1, "{long}");
+        assert_eq!(diagnostics[0]["code"], "resource_exhausted", "{long}");
+        let message = diagnostics[0]["message"].as_str().expect("a message");
         assert_eq!(
             message,
             "resource_exhausted: original document exceeds the extraction line limit"
@@ -490,31 +492,86 @@ mod diagnostic_messages_have_no_debug_text {
         assert_no_debug_text(message, &[]);
     }
 
-    /// Route 5: the handoff reader's refusal of a sidecar node count names the
-    /// departing axis in words.
+    /// The single diagnostic of `inspect --handoff` over `handoff`.
+    fn inspect_diagnostic(handoff: &Path) -> Value {
+        let document = command::inspect_handoff_with_operand(handoff, "handoff");
+        let outcome: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(outcome["category"], "refusal", "{outcome}");
+        outcome["diagnostics"][0].clone()
+    }
+
+    /// Rewrite `handoff`'s `selection.json` with `edit`.
+    fn edit_selection(handoff: &Path, edit: impl FnOnce(&mut Value)) {
+        let selection = handoff.join("selection.json");
+        let mut changed: Value =
+            serde_json::from_slice(&std::fs::read(&selection).expect("selection")).unwrap();
+        edit(&mut changed);
+        std::fs::write(&selection, serde_json::to_vec(&changed).unwrap()).unwrap();
+    }
+
+    /// A handoff of one temporal clause `Due` over the spine model.
+    fn write_clause_handoff(root: &Path) -> std::path::PathBuf {
+        let source = root.join("due.native");
+        std::fs::write(
+            &source,
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.model.complete/v1\";\n\
+             profile t = \"filament.temporal.event-position.false-extension/v1\";\n\
+             model M = \"acme/orders\";\n\
+             temporal Due using t over (view: M::Widget) clock \"model-steps\" on origin \
+             { always[0,1] true }\n",
+        )
+        .unwrap();
+        let handoff = root.join("handoff");
+        fsl_command::checked_handoff::write(
+            &fsl_command::checked_handoff::CheckedHandoffRequest {
+                emit: fsl_command::package_inputs::Request {
+                    source,
+                    package_name: "due".to_owned(),
+                    models: vec![Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../tests/fixtures/spine-model.semantic-ir.json")],
+                    libraries: Vec::new(),
+                    execution_points: None,
+                    temporal_selections: vec![fsl_command::package_inputs::ClockSelection {
+                        clause: "Due".to_owned(),
+                        clock: filament_contract_model::ClockConfiguration::EventPosition {
+                            sequence_authority: "caller-events".into(),
+                        },
+                    }],
+                    out: None,
+                },
+                corpus: fsl_command::checked_handoff::Corpus::None,
+                native_join: fsl_package::NativeJoinLimits::new(1 << 40, 1 << 28),
+            },
+            &handoff,
+        )
+        .expect("the clause handoff is written");
+        handoff
+    }
+
+    /// Route 5: the handoff reader's refusals name the departing axis, and the
+    /// clause by its authored name when the departure belongs to one.
     #[test]
     #[trace("FR-665-AC-2")]
     fn handoff_reader_refusals() {
         let root = tempfile::tempdir().expect("temporary root");
         let handoff = root.path().join("handoff");
         crate::inspect_handoff_locus::write_handoff(&handoff);
-        let selection = handoff.join("selection.json");
-        let mut changed: Value =
-            serde_json::from_slice(&std::fs::read(&selection).expect("selection")).unwrap();
-        let counts = changed["package"]["node_counts"]
-            .as_object_mut()
-            .expect("selection node counts");
-        let (_, count) = counts.iter_mut().next().expect("a node count");
-        *count = json!(count.as_u64().unwrap() + 1);
-        std::fs::write(&selection, serde_json::to_vec(&changed).unwrap()).unwrap();
-
-        let document = command::inspect_handoff_with_operand(&handoff, "handoff");
-        let outcome: Value = serde_json::from_slice(
-            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
-        )
-        .unwrap();
-        let diagnostic = &outcome["diagnostics"][0];
-        assert_eq!(diagnostic["code"], "handoff-read-back-differs", "{outcome}");
+        edit_selection(&handoff, |selection| {
+            let counts = selection["package"]["node_counts"]
+                .as_object_mut()
+                .expect("selection node counts");
+            let (_, count) = counts.iter_mut().next().expect("a node count");
+            *count = json!(count.as_u64().unwrap() + 1);
+        });
+        let diagnostic = inspect_diagnostic(&handoff);
+        assert_eq!(
+            diagnostic["code"], "handoff-read-back-differs",
+            "{diagnostic}"
+        );
         let message = diagnostic["message"].as_str().expect("a message");
         assert_eq!(
             message,
@@ -523,38 +580,128 @@ mod diagnostic_messages_have_no_debug_text {
         );
         assert_no_debug_text(message, &[]);
 
-        let clause = fsl_command::checked_handoff::SelectionRefusal {
-            axis: fsl_command::checked_handoff::SelectionAxis::ClauseName,
-            clause: Some("Fresh".to_owned()),
-        }
-        .to_string();
+        let root = tempfile::tempdir().expect("temporary root");
+        let handoff = write_clause_handoff(root.path());
+        fsl_command::checked_handoff::verify(&handoff)
+            .expect("the unchanged clause handoff verifies");
+        edit_selection(&handoff, |selection| {
+            selection["clauses"][0]["activation"]["guarded"] = json!(true);
+        });
+        let diagnostic = inspect_diagnostic(&handoff);
         assert_eq!(
-            clause,
-            "the package departs from the selection on clause.name (clause `Fresh`)"
+            diagnostic["code"], "handoff-read-back-differs",
+            "{diagnostic}"
         );
-        assert_no_debug_text(&clause, &[]);
-
-        let incomplete = fsl_package::refusal_text::checked_package_incomplete_text(
-            &filament_contract_model::CheckedPackageIncomplete {
-                limit_kind: filament_contract_model::CheckedPackageLimit::Nodes,
-                limit: 4,
-                consumed: 5,
-                path: None,
-            },
-        );
+        let message = diagnostic["message"].as_str().expect("a message");
         assert_eq!(
-            incomplete,
-            "the package read exhausted its nodes limit (bound 4, consumed 5)"
+            message,
+            "the admitted package differs from the selection: \
+             the package departs from the selection on clause.activation (clause `Due`)"
         );
-        assert_no_debug_text(&incomplete, &[]);
+        assert_no_debug_text(message, &[]);
     }
 
-    /// Route 6: a compile whose package is one byte over `emit.output_bytes`
-    /// names the setting, the bound, the count and the source position in
-    /// words.
+    /// Route 5, the reader outcomes that are not refusals. The handoff reads
+    /// with the reader's default ceilings and the file ceiling equal to its
+    /// byte limit, so no handoff reaches them through `inspect`; their texts
+    /// are checked here, each naming every member of the reader's outcome.
     #[test]
-    #[trace("FR-264-AC-6", "FR-255-AC-2")]
+    fn handoff_reader_incomplete_texts() {
+        use filament_contract_model::{
+            CheckedPackageBudgetIncomplete, CheckedPackageIncomplete, CheckedPackageLimit,
+            CheckedPackagePendingOutcome, CheckedPackageReadExhausted, CheckedPackageRefusalCode,
+            JsonPointer, NativeJoinLocus, NativeJoinLocusSource, PackageReadDeniedCharge,
+            PackageReadResource, PackageReadStage,
+        };
+        use fsl_package::refusal_text;
+
+        let pointer = JsonPointer::parse("/graph/7").expect("a pointer");
+        for (text, expected) in [
+            (
+                refusal_text::checked_package_incomplete_text(&CheckedPackageIncomplete {
+                    limit_kind: CheckedPackageLimit::Nodes,
+                    limit: 4,
+                    consumed: 5,
+                    path: Some(pointer.clone()),
+                }),
+                "the package read exhausted its nodes limit at document member /graph/7 \
+                 (bound 4, consumed 5)",
+            ),
+            (
+                refusal_text::checked_package_incomplete_text(&CheckedPackageIncomplete {
+                    limit_kind: CheckedPackageLimit::Bytes,
+                    limit: 4,
+                    consumed: 5,
+                    path: None,
+                }),
+                "the package read exhausted its bytes limit (bound 4, consumed 5)",
+            ),
+            (
+                refusal_text::checked_package_budget_incomplete_text(
+                    &CheckedPackageBudgetIncomplete {
+                        denied: PackageReadDeniedCharge {
+                            resource: PackageReadResource::ReadStorage,
+                            amount: 64,
+                        },
+                        limit: 100,
+                        consumed: 130,
+                        path: Some(pointer),
+                    },
+                ),
+                "the package read exhausted its read storage budget at document member \
+                 /graph/7 at a charge of 64 (bound 100, consumed 130)",
+            ),
+            (
+                refusal_text::checked_package_read_exhausted_text(&CheckedPackageReadExhausted {
+                    denied: PackageReadDeniedCharge {
+                        resource: PackageReadResource::Work,
+                        amount: 9,
+                    },
+                    configured_bound: 8,
+                    locus: NativeJoinLocus {
+                        source: NativeJoinLocusSource::PackageRead(PackageReadStage::Graph, 3),
+                        form: "graph_node",
+                    },
+                    pending: Some(CheckedPackagePendingOutcome::Refused(
+                        CheckedPackageRefusalCode::MalformedWire,
+                    )),
+                }),
+                "the package read exhausted its work budget (bound 8) at a charge of 9 it \
+                 could not pay, in `graph_node` at the package read's semantic graph stage, \
+                 index 3, while building a `malformed_wire` refusal",
+            ),
+            (
+                refusal_text::checked_package_read_exhausted_text(&CheckedPackageReadExhausted {
+                    denied: PackageReadDeniedCharge {
+                        resource: PackageReadResource::Work,
+                        amount: 9,
+                    },
+                    configured_bound: 8,
+                    locus: NativeJoinLocus {
+                        source: NativeJoinLocusSource::GraphNode(2),
+                        form: "join",
+                    },
+                    pending: Some(CheckedPackagePendingOutcome::Incomplete(
+                        CheckedPackageLimit::Edges,
+                    )),
+                }),
+                "the package read exhausted its work budget (bound 8) at a charge of 9 it \
+                 could not pay, in `join` at semantic graph node 2, while building an \
+                 incomplete outcome at its edges limit",
+            ),
+        ] {
+            assert_eq!(text, expected);
+            assert_no_debug_text(&text, &[]);
+        }
+    }
+
+    /// Route 6: a compile whose package is over `emit.output_bytes` refuses
+    /// `stage_limit_exceeded`/`input-bytes-exceeded`, exit 22, with no
+    /// package, naming the setting, the bound, the count and the locus in
+    /// words; at bound 0 the count is 1.
+    #[test]
     fn emit_output_bytes_limit() {
+        const NODE: &str = r#"test:qsl-4593:["Point",]:0"#;
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(
             directory.path().join("program.native"),
@@ -575,31 +722,37 @@ mod diagnostic_messages_have_no_debug_text {
             .expect("the unit compiles")
             .package_bytes()
             .len() as u64;
-        let limits = std::collections::BTreeMap::from([(
-            fsl_foundation::Setting::EmitOutputBytes,
-            length - 1,
-        )]);
-        let error = command::compile(&command::CompileRequest {
-            limits: Some(RunLimits::default()),
-            overrides: RequestOverrides {
-                limits: Some(&limits),
-                ..RequestOverrides::default()
-            },
-            ..command::CompileRequest::new(&path)
-        })
-        .err()
-        .expect("one byte under the package refuses");
-        let refusal = error.value().expect("a refusal envelope");
-        assert_eq!(refusal["code"], "stage_limit_exceeded", "{refusal}");
-        let message = refusal["message"].as_str().expect("a message");
-        assert_eq!(
-            message,
-            format!(
-                "E4 emit output byte limit {} reached ({length}) at the declaration of `Point` \
-                 in package `test:qsl-4593`; raise it with `--limit emit.output_bytes=<n>`",
-                length - 1
-            )
-        );
-        assert_no_debug_text(message, &[]);
+        for (bound, actual) in [(length - 1, length), (0, 1)] {
+            let limits = std::collections::BTreeMap::from([(
+                fsl_foundation::Setting::EmitOutputBytes,
+                bound,
+            )]);
+            let error = command::compile(&command::CompileRequest {
+                limits: Some(RunLimits::default()),
+                overrides: RequestOverrides {
+                    limits: Some(&limits),
+                    ..RequestOverrides::default()
+                },
+                ..command::CompileRequest::new(&path)
+            })
+            .err()
+            .expect("a bound under the package refuses with no package");
+            assert_eq!(error.category().exit_code(), 22, "{error}");
+            let refusal = error.value().expect("a refusal envelope");
+            assert_eq!(refusal["code"], "stage_limit_exceeded", "{refusal}");
+            assert_eq!(refusal["cause"], "input-bytes-exceeded", "{refusal}");
+            assert_eq!(refusal["stage"], "emit", "{refusal}");
+            assert_eq!(refusal["details"]["path"], "program.native", "{refusal}");
+            let message = refusal["message"].as_str().expect("a message");
+            assert_eq!(
+                message,
+                format!(
+                    "E4 emit output byte limit {bound} reached ({actual}) at the declaration \
+                     occurrence 0 of node `{NODE}`; \
+                     raise it with `--limit emit.output_bytes=<n>`"
+                )
+            );
+            assert_no_debug_text(message, &[NODE]);
+        }
     }
 }
