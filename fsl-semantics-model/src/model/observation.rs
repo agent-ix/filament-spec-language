@@ -3897,7 +3897,7 @@ fn wrong_self_kind() -> AdmissionFailure {
 /// operation `source` names, on `context_view`'s type `context_name`.
 /// `self` is required in the post snapshot only when `post_self` (a
 /// postcondition, SR-750 FND-006).
-#[implements("FR-106-AC-85", "FR-106-AC-86")]
+#[implements("FR-106-AC-85", "FR-106-AC-86", "FR-106-AC-92")]
 #[allow(clippy::too_many_arguments)]
 fn admit_invocation_documents(
     views: &[ModelView],

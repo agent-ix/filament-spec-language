@@ -5696,6 +5696,7 @@ fn slot_name(
 /// their limit source; the caller-metered binding route reaches
 /// [`crate::model::population::check_subsetting`] through `admit_binding`
 /// with its own meter.
+#[implements("FR-106-AC-93")]
 pub(super) fn subsetting_meter(ancestor_steps: u64) -> crate::model::population::AdmissionMeter {
     crate::model::population::AdmissionMeter::new(
         crate::model::population::PopulationAdmissionLimits {

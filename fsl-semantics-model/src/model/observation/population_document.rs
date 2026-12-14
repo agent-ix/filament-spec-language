@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use filament_exact::{FieldValue, Value};
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
+use ix_trace_rs::implements;
 
 use super::{
     admission_record, allocation_failed, fault, refuse, AdmissionFailure, AdmissionRecordExt,
@@ -163,6 +164,7 @@ fn copy(value: &str) -> Result<String, AdmissionFailure> {
 /// equality), a record by every field, a union by its variant and payload, and
 /// a nested collection by its kind and members in order, so `[1, 2]` is not
 /// `[2, 1]` and a sequence is not a bag. A nullary union member is one element.
+#[implements("FR-106-AC-91")]
 pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<String>, AdmissionFailure> {
     let FieldValue::Present(present) = slot else {
         return Ok(Vec::new());
