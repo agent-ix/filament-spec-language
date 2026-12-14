@@ -709,6 +709,7 @@ impl<'a> ModelCheckInput<'a> {
 
 /// Retain the original timed construct and guard at the model-input boundary.
 #[implements("FR-940-AC-80")]
+#[implements("FR-940-AC-67")]
 fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> PendingPackageForm {
     match failure {
         fsl_package_read::BareTimedModelFailure::Stopped(original) => {
