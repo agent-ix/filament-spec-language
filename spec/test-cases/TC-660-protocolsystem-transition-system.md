@@ -45,3 +45,6 @@ Tag the tests `#[trace("TC-660", "FR-215-AC-n")]`.
 - Step 5: eight `event` steps in the stated record order and no refusal when
   the system is built; `RequiresBound` naming the binder, `Wide` and `t`
   before exploring.
+- Step 6: `unsupported` with `unsupported_projection/unbounded-extent` as
+  before, and the payload's `RequiresBound` equal to `model_check`'s, its
+  domains and capacities unchanged.

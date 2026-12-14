@@ -3888,6 +3888,13 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
         panic!("expected a disposition");
     };
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
+    assert_eq!(
+        disposed
+            .diagnostic
+            .as_ref()
+            .map(|diagnostic| diagnostic.code.to_string()),
+        Some("unsupported_projection/unbounded-extent".to_owned())
+    );
     let Some(Payload::Unbounded {
         bound: Some(actual),
         ..
