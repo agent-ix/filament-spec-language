@@ -2418,6 +2418,7 @@ impl ExportCollector<'_> {
         }
     }
 
+    #[implements("FR-060-AC-11")]
     fn relate_signature(&mut self, function: ApiKey, signature: &syn::Signature) {
         for input in &signature.inputs {
             if let syn::FnArg::Typed(argument) = input {
@@ -2545,8 +2546,10 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         self.visit_module(item);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_block(&mut self, _block: &'ast syn::Block) {}
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         if is_public(&item.vis) {
             let function_path = self.item_path(&item.sig.ident.to_string());
@@ -2663,6 +2666,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         syn::visit::visit_item_enum(self, item);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
         if is_public(&item.vis) {
             let type_path = self.item_path(&item.ident.to_string());
@@ -2746,6 +2750,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         syn::visit::visit_item_trait(self, item);
     }
 
+    #[implements("FR-060-AC-11")]
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
         if item.trait_.is_none() {
             let owner = type_path(&item.self_ty).map(|mut path| {
