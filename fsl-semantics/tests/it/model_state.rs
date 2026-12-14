@@ -517,7 +517,7 @@ fn decide(
         &frame,
         &frame_objects(pre),
         &frame_objects(post),
-        |_, pre, post| same(pre, post),
+        |_, pre, post| Ok(same(pre, post)),
         &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
     )
     .map(|delta| (delta.created, delta.deleted))
