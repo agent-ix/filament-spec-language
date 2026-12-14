@@ -607,6 +607,19 @@ fn every_rule_settles_as_one_routed_item() {
     }
 }
 
+/// `items` without each native item's `discharge.run`, the digest of the
+/// request document a run read, which differs between two requests that
+/// state the same items differently.
+fn without_run(items: &Value) -> Value {
+    let mut items = items.clone();
+    for item in items.as_array_mut().expect("items") {
+        if let Some(discharge) = item.get_mut("discharge").and_then(Value::as_object_mut) {
+            assert!(discharge.remove("run").is_some(), "a run digest");
+        }
+    }
+    items
+}
+
 /// FR-1044-AC-3: each selector settles by its own rule, and the request's
 /// other items still run.
 #[trace("FR-1044-AC-3")]
@@ -735,7 +748,11 @@ fn a_caller_may_only_restate_the_derived_premise_keys() {
             .contains(&raw));
         let run = analyze(&path);
         let (plain, run) = (plain.document(), run.document());
-        assert_eq!(plain["items"], run["items"], "{name}");
+        assert_eq!(
+            without_run(&plain["items"]),
+            without_run(&run["items"]),
+            "{name}"
+        );
     }
     // (b) a slot removed, two swapped or one relabelled refuses that item,
     // before any premise item, and the sibling still runs.
@@ -2166,7 +2183,10 @@ fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
         &system(),
         json!([with_premises("SysAGRely", &listed)]),
     ));
-    assert_eq!(restated.document()["items"], plain.document()["items"]);
+    assert_eq!(
+        without_run(&restated.document()["items"]),
+        without_run(&plain.document()["items"])
+    );
     for forged in [
         json!([1]),
         json!([100_000]),
@@ -2356,13 +2376,15 @@ fn assert_scope_answer(item: &Value, reason: &str) {
 
 /// FR-1044-AC-17: a shared-subject edge between subjects of other effective
 /// contracts, and a guarantee of another item kind, are outside AG-1's
-/// scope: each settles `unsupported` at `S4` with no premise item.
+/// scope: each settles `unsupported` at `S4` with no premise item. The
+/// `package` handoff of each request settles the same item.
 #[trace("FR-1044-AC-17", "TC-3307")]
 #[test]
 fn a_composition_outside_the_rule_scope_settles_unsupported_before_its_premises() {
-    let ws = Workspace::new("compose-ac17");
     for (name, reason) in [("SysAGSubj", "subject"), ("SysAGWindow", "item-kind")] {
-        let run = analyze(&scope_request(&ws, json!([composition(name)])));
+        let ws = Workspace::new(&format!("compose-ac17-{reason}"));
+        let path = scope_request(&ws, json!([composition(name)]));
+        let run = analyze(&path);
         let document = run.document();
         let items = document["items"].as_array().expect("items");
         assert_eq!(items.len(), 1, "no premise item: {document}");
@@ -2379,12 +2401,19 @@ fn a_composition_outside_the_rule_scope_settles_unsupported_before_its_premises(
         }
         assert_eq!(document["last_stage"], "S4", "{document}");
         assert_eq!(run.exit, 21, "{document}");
+        let by_package = analyze(&package_handoff(&ws, &path));
+        assert_eq!(by_package.document()["items"], document["items"]);
+        assert_eq!(by_package.exit, run.exit);
     }
 }
 
 /// FR-1044-AC-19: EN-1 refutes `Grows` by a lasso that repeats `inc` at
 /// `value = 0`, which has no closure stutter step and misses no conclusion
-/// fairness, so it is real and `SysAGLive` is refuted with it.
+/// fairness, so it is real and `SysAGLive` is refuted with it. The
+/// refutation is certified by replay, not by its producer: analyze settles
+/// EN-1's `Grows` refuted only after the certificate-check replay
+/// reproduces the lasso it wrote, and the native item carries that
+/// reproduced lasso and replay, with no certification of its own.
 #[trace("FR-1044-AC-19", "TC-3307")]
 #[test]
 fn a_real_liveness_refutation_refutes_the_composition() {
@@ -2395,19 +2424,19 @@ fn a_real_liveness_refutation_refutes_the_composition() {
     assert_eq!(items.len(), 3, "{document}");
     assert_eq!(items[2]["claim_name"], "Grows", "{document}");
     assert_eq!(label(&items[2]), "refuted", "{document}");
+    assert_eq!(items[2]["record"]["backend"], "en-1", "{document}");
+    let replayed = json!({"target": {"state_clause": "Grows"}, "reproduced": true});
+    assert_eq!(items[2]["replay"], replayed, "{document}");
     let item = &items[0];
     assert_eq!(label(item), "refuted", "{document}");
     assert_eq!(item["record"]["backend"], "fsl-composition", "{document}");
+    assert_eq!(item["replay"], replayed, "{document}");
+    assert!(item["record"].get("certification").is_none(), "{document}");
+    assert!(item["certificate"].is_null(), "{document}");
     assert_eq!(
-        item["replay"]["target"]["state_clause"], "Grows",
+        item["counterexample"], items[2]["counterexample"],
         "{document}"
     );
-    for member in ["prefix", "loop"] {
-        assert_eq!(
-            item["counterexample"][member], items[2]["counterexample"][member],
-            "{document}"
-        );
-    }
     let lasso = item["counterexample"]["loop"].as_array().expect("a lasso");
     assert!(
         lasso
@@ -2451,6 +2480,86 @@ fn the_discharge_names_the_run_premises_and_documents() {
         );
         assert!(entry.get("certificate").is_some(), "{document}");
     }
+}
+
+/// The content digest of the canonical RFC 8785 bytes of the request
+/// document at `path`.
+fn request_digest(path: &std::path::Path) -> String {
+    let document: Value =
+        serde_json::from_slice(&std::fs::read(path).expect("the request reads")).expect("JSON");
+    fsl_replay::planner::canonical_digest(&document).expect("a canonical request")
+}
+
+/// FR-1044-AC-18: through the CLI, on the source route and on the `package`
+/// handoff, the native item's `discharge.run` is the content digest of the
+/// canonical bytes of the request document that run read.
+#[trace("FR-1044-AC-18", "TC-3307")]
+#[test]
+fn the_discharge_run_is_the_digest_of_the_request_read() {
+    let ws = Workspace::new("compose-ac18-run");
+    let path = request(&ws, &system(), json!([composition("SysAGRely")]));
+    let handoff = package_handoff(&ws, &path);
+    for (route, request) in [("source", &path), ("package", &handoff)] {
+        let run = analyze(request);
+        let document = run.document();
+        let item = &document["items"][0];
+        assert_native_proved(item);
+        assert_eq!(
+            item["discharge"]["run"],
+            json!({"digest": request_digest(request)}),
+            "{route}: {document}"
+        );
+    }
+    assert_ne!(request_digest(&path), request_digest(&handoff));
+}
+
+/// FR-1044-AC-14: a `package` handoff of `SysAGRely` settles its native
+/// composition under the request's selected certification policy, as the
+/// source route does, and each discharge entry names the subject documents
+/// its premise ran over.
+#[trace("FR-1044-AC-14", "FR-1052-AC-12", "TC-3307")]
+#[test]
+fn the_package_route_settles_under_the_selected_certification_policy() {
+    let ws = Workspace::new("compose-ac14-policy");
+    let path = request(&ws, &system(), json!([composition("SysAGRely")]));
+    let mut source: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the request reads")).expect("JSON");
+    source["request"]["require_certified"] = json!(true);
+    let path = ws.write("analyze.json", source.to_string().as_bytes());
+    let handoff = package_handoff(&ws, &path);
+    let mut package: Value =
+        serde_json::from_slice(&std::fs::read(&handoff).expect("the handoff reads")).expect("JSON");
+    assert_eq!(package["request"]["require_certified"], true, "{package}");
+    package["request"]["require_certified"] = json!(false);
+    let admitting = ws.write("analyze-package-admit.json", package.to_string().as_bytes());
+    let by_source = analyze(&path);
+    let by_package = analyze(&handoff);
+    let source_item = &by_source.document()["items"][0];
+    let package_item = &by_package.document()["items"][0];
+    assert_eq!(label(package_item), "inconclusive", "{package_item}");
+    assert_eq!(
+        package_item["record"]["cause"]["kind"], "proof-not-certified",
+        "{package_item}"
+    );
+    assert_eq!(
+        package_item["record"], source_item["record"],
+        "{package_item}"
+    );
+    assert_eq!(by_package.exit, by_source.exit);
+    let start = std::fs::read(ws.path("start.json")).expect("the snapshot reads");
+    for slot in [0, 1] {
+        let documents = discharge_entry(package_item, slot)["documents"]
+            .as_array()
+            .expect("documents");
+        assert_eq!(documents.len(), 1, "{package_item}");
+        assert_eq!(
+            documents[0]["digest"],
+            fsl_replay::planner::content_digest(&start),
+            "{package_item}"
+        );
+    }
+    // The same handoff that does not require certification proves it.
+    assert_native_proved(&analyze(&admitting).document()["items"][0]);
 }
 
 /// FR-1044-AC-20: `SysCycleAG` with the guarantee-powerset profile selected
