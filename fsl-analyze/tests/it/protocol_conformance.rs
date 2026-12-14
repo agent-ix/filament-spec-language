@@ -558,6 +558,137 @@ protocol Handover using pp over (lock: L::Lock) on origin {
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
 }
 
+/// FR-895-AC-5: a recorded run whose seller hears an order that was never
+/// placed gives the receive's enabledness row `violated`, cause `unexpected`.
+/// No native prefix covers it, so the item is declined `incomplete-input` with
+/// its rows kept, never an internal failure (QSL-4376).
+#[trace("FR-895-AC-5")]
+#[test]
+fn a_receive_with_no_send_is_declined_with_its_rows_kept() {
+    let item = conformance(
+        "gc-unasked-receive",
+        &order_protocol(true),
+        recording_member(),
+        &[(
+            "recording.json",
+            json!({
+                "format": "filament.protocol-recording/1",
+                "identity": crate::recording_fixture::recording_identity(),
+                "protocol": "Flow",
+                "observations": [
+                    {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
+                     "instance": crate::recording_fixture::observation_instance(),
+                     "keys": {"message": "m-1", "delivery": "d-1"}, "record": {"ok": true}},
+                    {"kind": "case", "node": "Flow::Main::Decide::yes", "role": "Seller",
+                     "instance": crate::recording_fixture::observation_instance(), "keys": {}},
+                    {"kind": "finish", "node": "Flow::Done", "role": "Seller",
+                     "instance": crate::recording_fixture::observation_instance(),
+                     "keys": {}, "record": {"zz": true}}
+                ],
+                "local_order": {"Seller": [0, 1, 2]},
+                "correlations": [],
+                "closure": {"state": "closed", "premises": order_premises()}
+            }),
+        )],
+    );
+    assert_eq!(label(&item), "declined", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "incomplete-input", "{item}");
+    let unexpected = obligations(&item).iter().any(|row| {
+        row["obligation"]["kind"] == "enabledness"
+            && row["obligation"]["node"] == "Flow::Main::Got"
+            && row["verdict"] == "violated"
+            && row["cause"] == "unexpected"
+    });
+    assert!(unexpected, "the unasked receive keeps its violated row: {item}");
+}
+
+/// FR-895-AC-5: the lock `protocol-recording-unasked` example, whose holder
+/// hears a request that was never sent, settles with a typed outcome and its
+/// violated rows, never an internal failure (QSL-4376).
+#[trace("FR-895-AC-5")]
+#[test]
+fn the_lock_unasked_recording_settles_with_a_typed_outcome() {
+    const HANDOVER: &str = r#"language "ix:native" edition "1-draft";
+profile pp = "filament.protocol.finite-global/v1";
+model L = "example/lock";
+
+record Request { granted: Boolean; }
+
+protocol Handover using pp over (lock: L::Lock) on origin {
+  role Asker on L::Lock;
+  role Holder on L::Lock;
+  channel Ask from Asker to Holder carries Request
+    ordering unordered delivery exactly-once-premise capacity 4 overflow reject;
+  run sequence Main {
+    send Asked via Ask as (asked: Request) { true };
+    receive Heard via Ask of Asked as (heard: Request) { true };
+  }
+  finish Done as (done: Boolean) { true };
+}
+"#;
+    let ws = Workspace::new("gc-lock-unasked");
+    let instance = crate::recording_fixture::observation_instance();
+    let recording = json!({
+        "format": "filament.protocol-recording/1",
+        "identity": {"authority": "example", "identity": "example:lock/handover-unasked"},
+        "protocol": "Handover",
+        "execution_instance": instance,
+        "observations": [
+            {"kind": "receive", "node": "Handover::Main::Heard", "role": "Holder",
+             "instance": instance, "keys": {"message": "m-1", "delivery": "d-1"},
+             "record": {"granted": true}},
+            {"kind": "finish", "node": "Handover::Done", "role": "Holder",
+             "instance": instance, "keys": {}, "record": {"done": true}}
+        ],
+        "local_order": {"Holder": [0, 1]},
+        "correlations": [],
+        "closure": {"state": "closed",
+                    "premises": [{"kind": "execution", "node": "Handover::Done"}]}
+    });
+    let request = request_over(
+        &ws,
+        HANDOVER,
+        include_bytes!("../fixtures/hidden-choice-source/model/lock.semantic-ir.json"),
+        &[
+            include_bytes!("../fixtures/hidden-choice-source/data/lock-free.json").to_vec(),
+            recording.to_string().into_bytes(),
+        ],
+        json!({"items": [{
+            "claim": "Handover",
+            "kind": "global-conformance",
+            "execution_instance": instance,
+            "recording": {"authority": "example", "identity": "example:lock/handover-unasked"},
+            "assessed_root": {
+                "observation": {"authority": "test", "identity": "selected-origin-claim"},
+                "subject": {
+                    "object_identity": "m",
+                    "tag": "object",
+                    "type": "[{\"node\":\"ix://example/lock/Lock\",\"package\":\"example/lock\"}]",
+                    "universe": "{\"ordinal\":0,\"package\":\"example/lock\",\"path\":[\"model\",\"object_type\",\"ix://example/lock/Lock\"]}"
+                }
+            },
+            "temporal": {"subject": {
+                "initial_states": [{"authority": "example", "identity": "example:lock/lock-free"}],
+                "proof_bounds": [],
+                "protocol": {
+                    "protocol": "Handover",
+                    "over": {"reference": {"population": "ix://example/lock/locks", "key": "m"}},
+                    "roles": {
+                        "Asker": {"type": "model-binding", "selection": "example/lock"},
+                        "Holder": {"type": "model-binding", "selection": "example/lock"}
+                    }
+                },
+                "universes": [{"authority": "example", "identity": "example:lock/lock-free"}]
+            }}
+        }]}),
+    );
+    let run = analyze(&request);
+    let item = run.item(0);
+    assert_ne!(run.exit, 30, "never an internal failure: {item}");
+    assert_eq!(label(&item), "declined", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "incomplete-input", "{item}");
+}
+
 /// FR-990-AC-5: a run stopped by `max_states` leaves its undecided
 /// obligations `pending` and the closure `incomplete`, never `proved`.
 #[trace("TC-2800", "FR-990-AC-5", "FSpec-FR-059-AC-3")]
