@@ -242,7 +242,7 @@ mod determinism {
             .into_iter()
             .map(|item| match item {
                 ProgramBatchItemResult::Call(Ok(mut call)) => {
-                    let document = OutcomeDocument::from_call(&mut call.outcome, None)
+                    let document = OutcomeDocument::from_call(&mut call.outcome.outcome, None)
                         .expect("non-semantic call outcome produces an outcome");
                     super::typed_projection(&document)
                 }
