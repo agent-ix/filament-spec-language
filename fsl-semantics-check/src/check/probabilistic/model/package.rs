@@ -245,6 +245,22 @@ pub fn package_probabilistic_model(
     Ok(model.publish_with(admitted))
 }
 
+/// Resolve an admitted operation binding through the retained model declarations.
+///
+/// # Errors
+/// Returns the existing model/type/operation refusal for an absent declaration.
+#[implements("FR-940-AC-76")]
+pub fn package_probabilistic_operation(
+    state: &StateModel,
+    operations: &OperationTable,
+    declaring: &NodeKey,
+    name: &str,
+) -> Result<ProbabilisticOperation, PackageProbabilisticRefusal> {
+    state
+        .operation(operations, declaring, name)
+        .map(|(operation, _)| operation)
+}
+
 trait PackageProbabilisticStateModel {
     fn probabilistic_draft(
         &self,

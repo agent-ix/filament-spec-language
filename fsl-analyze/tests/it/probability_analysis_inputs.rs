@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Claim-owned probability profiles survive strict source-free admission.
+
+use crate::analyze_cli_support::{
+    analyze, label, package_selection, request_over, Workspace, HANDOFF,
+};
+use ix_trace_rs::trace;
+use serde_json::json;
+
+const LINK: &str = include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
+const MODEL: &[u8] =
+    include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
+const START: &[u8] =
+    include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+
+/// A second bounded temporal selection cannot change the owning claim's
+/// event-position semantics or hide its independently checked certificate.
+#[trace("FR-940-AC-39", "FR-940-AC-58")]
+#[test]
+fn probability_analysis_inputs_keep_the_claim_profile_with_other_profiles_selected() {
+    for (name, body, expected, exit) in [
+        ("Bounded", "probability >= rational(9,10) [ eventually[0,2] holds(m.delivered) ]", "proved", 0),
+        ("Measure", "probability >= rational(9,10) [ steps from holds(true) until holds(m.delivered) within 2 <= 2 ]", "proved", 0),
+        ("FalseMeasure", "probability >= 1 [ steps from holds(true) until holds(m.delivered) within 2 <= 2 ]", "refuted", 10),
+    ] {
+        let ws = Workspace::new(&format!("probability-analysis-input-{name}"));
+        let unit = format!("{LINK}\nprofile ev = \"filament.temporal.event-position.false-extension/v1\";\nprofile tm = \"filament.temporal.timed/v1\";\nprobabilistic {name} using ev on M over (m:M::Msg) under Even on origin {{ {body} }}\n");
+        let path = request_over(&ws, &unit, MODEL, &[START.to_vec()], json!({
+            "items": [{"claim": name, "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]
+        }));
+        let source = analyze(&path);
+        assert_eq!(source.exit, exit, "{name}: {}", source.document());
+        assert_eq!(label(&source.item(0)), expected, "{name}: {}", source.document());
+        if expected == "proved" {
+            assert_eq!(source.item(0)["certificate"]["accepted"], true, "{name}");
+        } else {
+            assert_eq!(source.item(0)["replay"]["reproduced"], true, "{}", source.document());
+        }
+        let request: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let (members, _) = package_selection(&ws, &request["request"]);
+        std::fs::remove_file(ws.path("program.fsl")).unwrap();
+        std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+        let package = analyze(&ws.write("package-only.json", json!({"format": "native-analyze/1", "request": members}).to_string().as_bytes()));
+        assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
+        assert_eq!(package.item(0), source.item(0), "{name}");
+        assert_eq!(package.document()["diagnostics"], source.document()["diagnostics"], "{name}");
+    }
+}
+
+/// The two carried clock positions keep their declared identities when the
+/// clock names have the opposite lexical order.
+#[trace("FR-940-AC-39", "FR-204-AC-2")]
+#[test]
+fn probability_analysis_inputs_read_two_clock_predicate_parts_without_sources() {
+    let ws = Workspace::new("probability-analysis-two-clock");
+    let unit = crate::timed_world::unit_text(
+        "test/timed",
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        r#"
+        dimension Time; unit ms : Time = rational(1,1);
+        time M dense unit ms;
+        pre Send using v on M::Call::send { self.phase = 0 and self.zebra >= 2 ms }
+        post Sent using v on M::Call::send { self.phase = 1 and self.zebra = 0 ms }
+        time invariant Deadline when { self.phase = 0 } { self.zebra <= 2 ms }
+        probabilistic Q using inf on M over (c:M::Call) under every scheduler on origin {
+            expected elapsed until holds(c.zebra >= 1 ms and c.alpha >= 3 ms) <= 3 ms
+        }
+    "#,
+    );
+    let model = crate::timed_world::document(&["zebra", "alpha"], &[("send", &["phase", "zebra"])]);
+    let snapshot = json!({
+        "format":"filament.state.snapshot/v1", "identity":{"authority":"test","identity":"start"},
+        "observation":"current", "model":{"identity":"test/timed"},
+        "anchor":{"kind":"initialization","name":"start"},
+        "populations":[{"population":crate::timed_world::ident("calls"),"complete":true,
+            "objects":[{"key":"c","type":crate::timed_world::ident("Call"),
+                "fields":{"phase":{"integer":"0"},"inflight":{"boolean":false},
+                    "late":{"boolean":false},"retried":{"boolean":false}}}]}]
+    })
+    .to_string()
+    .into_bytes();
+    let path = request_over(
+        &ws,
+        &unit,
+        &model,
+        &[snapshot],
+        json!({
+            "items":[{"claim":"Q","kind":"probabilistic-satisfaction","probabilistic":{"evidence":"exact"}}]
+        }),
+    );
+    let source = analyze(&path);
+    assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+    assert_eq!(source.item(0)["certificate"]["accepted"], true);
+    let request: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let (members, _) = package_selection(&ws, &request["request"]);
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let package = analyze(
+        &ws.write(
+            "package-only.json",
+            json!({"format":"native-analyze/1","request":members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    assert_eq!(package.exit, 0, "{}", package.document());
+    assert_eq!(package.item(0), source.item(0));
+}

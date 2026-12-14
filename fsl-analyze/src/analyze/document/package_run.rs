@@ -630,8 +630,6 @@ fn with_package_settlement<R>(
         .then(|| default_selections(package, &binding, &subject, &limits))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
-    let source_object_probability =
-        source_object_probability_route(package, binding.packages, limits.normalization, items)?;
     let named = if let Some((function, call_items)) = call {
         if call_items.len() != items.len() {
             return Err(AnalyzeDocumentError::Fault.into());
@@ -703,24 +701,7 @@ fn with_package_settlement<R>(
     // items all settle by name settles as the source route's does.
     let mut input = runnable
         .then(|| {
-            if source_object_probability {
-                // Defensive: a source-object probability request is all claims, so
-                // it never selects a composition today.
-                if composition_selected {
-                    PackageModelInput::of_source_objects_with_native_budget(
-                        package,
-                        binding.packages,
-                        limits.normalization,
-                        &mut budget,
-                    )
-                } else {
-                    PackageModelInput::of_source_objects(
-                        package,
-                        binding.packages,
-                        limits.normalization,
-                    )
-                }
-            } else if !protocol_refinements.is_empty() {
+            if !protocol_refinements.is_empty() {
                 PackageModelInput::of_protocol_refinements_cancellable(
                     package,
                     &protocol_refinements,
@@ -729,15 +710,14 @@ fn with_package_settlement<R>(
                     cancel,
                     &mut budget,
                 )
-            } else if composition_selected {
-                PackageModelInput::of_with_native_budget(
+            } else {
+                PackageModelInput::of_cancellable(
                     package,
                     binding.packages,
                     limits.normalization,
-                    &mut budget,
+                    cancel,
+                    Some(&mut budget),
                 )
-            } else {
-                PackageModelInput::of(package, binding.packages, limits.normalization)
             }
         })
         .transpose()
@@ -1354,24 +1334,6 @@ fn with_package_settlement<R>(
                         .collect(),
                 })
             });
-            // EN-6 decides a task set over a task-product input the package
-            // route does not read yet.
-            for item in &negotiated {
-                let zone = matches!(
-                    routes.get(&item.item.request_index),
-                    Some(Route::Schedule(_))
-                ) && item.disposition.target().is_some_and(|backend| {
-                    backend.id().as_str() == crate::zone_check::manifest::BACKEND_ID
-                });
-                if zone {
-                    return Err(PackageRunError::Pending(PendingPackageFamily {
-                        request_index: Some(item.item.request_index),
-                        note: None,
-                        family: PendingFamily::TaskProduct,
-                        node: None,
-                    }));
-                }
-            }
             let work = WorkInputs {
                 engines,
                 admitted,
@@ -1720,6 +1682,7 @@ fn unresolved_reason(refusal: &PendingPackageForm) -> Option<String> {
             "the timed operation at {node:?} has {count} matching postconditions"
         )),
         PendingPackageForm::SourceModel(fault) => Some(fault.to_string()),
+        PendingPackageForm::Task(fault) => Some(fault.to_string()),
         PendingPackageForm::Probabilistic(_) => Some(
             "the package's random parameters and workloads do not rebuild against its model"
                 .to_owned(),
@@ -4772,6 +4735,25 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     |subject| subject.item(item.request_index),
                 )
             }
+            (_, Some(Route::Schedule(_)))
+                if item.kind == Capability::Schedulability
+                    && negotiated.disposition.target().is_some_and(|backend| {
+                        backend.id().as_str() == crate::zone_check::manifest::BACKEND_ID
+                    }) =>
+            {
+                super::super::task_product_item::prepared_item(
+                    super::super::request::simulation(
+                        &self.input.input(),
+                        self.binding,
+                        self.limits,
+                    ),
+                    self.limits.engines,
+                    &item.options,
+                    &item.claim,
+                    item.request_index,
+                )
+                .unwrap_or_else(|| AnalyzeItem::unadapted(item.request_index, item.kind, family))
+            }
             (_, Some(Route::Schedule(route))) if item.kind == Capability::Schedulability => route
                 .item(
                     item.request_index,
@@ -4920,6 +4902,7 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
             PackageRunError::SourceOperationEffect(fault)
         }
         refusal @ (PendingPackageForm::World(_)
+        | PendingPackageForm::Task(_)
         | PendingPackageForm::Model(_)
         | PendingPackageForm::Operations(_)
         | PendingPackageForm::ProbabilisticNodes(_)

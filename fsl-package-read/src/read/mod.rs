@@ -40,6 +40,8 @@ mod clause_root;
 mod hyper_root;
 mod model_correspondence;
 mod schedulability_root;
+mod task_product_input;
+pub use task_product_input::TaskInputRefusal;
 mod state_graph_root;
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;

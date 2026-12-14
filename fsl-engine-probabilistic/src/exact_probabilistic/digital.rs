@@ -1348,6 +1348,7 @@ fn window_members(
 
 /// FR-196's reward descriptor of the window measure's reward, derived here
 /// from the checked subject: `[model, name]` and its unit.
+#[implements("FR-940-AC-39")]
 fn window_reward(
     system: &ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
@@ -1389,14 +1390,25 @@ fn window_reward(
         }
         _ => return Err(fault("a-reward-is-an-integer-or-a-quantity")),
     };
-    let model = system
-        .source_package()
-        .ok_or_else(|| fault("window-subject-has-a-package"))?
-        .checker_record()
-        .model_roots()
-        .find(|(selection, _)| **selection == claim.subject().package)
-        .map(|(_, node)| node)
-        .ok_or_else(|| fault("window-model-is-a-root"))?;
+    let model = if let Some(package) = system.source_package() {
+        package
+            .checker_record()
+            .model_roots()
+            .find(|(selection, _)| **selection == claim.subject().package)
+            .map(|(_, node)| node)
+            .ok_or_else(|| fault("window-model-is-a-root"))?
+    } else {
+        let owner = system.input().package_owner()
+            .ok_or_else(|| fault("window-subject-has-a-package"))?;
+        let package = owner.package();
+        let occurrence = claim.claim().occurrence()
+            .ok_or_else(|| fault("window-claim-has-an-occurrence"))?;
+        let read = package.package().probabilistic_claims().iter()
+            .find(|read| package.node_key(&read.node).as_ref() == Some(occurrence.node()))
+            .ok_or_else(|| fault("window-claim-is-admitted"))?;
+        package.node_key(&read.subject)
+            .ok_or_else(|| fault("window-model-is-a-root"))?
+    };
     let model = fsl_foundation::node_wire::node_key_to_json(&model)
         .map_err(|_| fault("window-model-encodes"))?;
     Ok(Some((json!([model, name.as_str()]), unit)))

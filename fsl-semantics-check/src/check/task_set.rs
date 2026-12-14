@@ -46,6 +46,12 @@ use super::time_units::{TimeScale, TimeUnits};
 mod release;
 pub(super) use release::check_releases;
 
+mod package;
+pub use package::{
+    package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
+    package_task_sets, PackageTaskRefusal,
+};
+
 mod mode_switch;
 pub(super) use mode_switch::check_mode_switches;
 

@@ -60,9 +60,9 @@ use filament_checked::CheckedNode;
 
 mod package;
 pub use package::{
-    package_probabilistic_model, PackageDelay, PackageDelayFamily, PackageLiteral,
-    PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter, PackageReward,
-    PackageSupport, PackageWeight, PackageWorkload,
+    package_probabilistic_model, package_probabilistic_operation, PackageDelay, PackageDelayFamily,
+    PackageLiteral, PackageProbabilistic, PackageProbabilisticRefusal, PackageRandomParameter,
+    PackageReward, PackageSupport, PackageWeight, PackageWorkload,
 };
 
 /// A checked reward: a named integer or quantity expression over an

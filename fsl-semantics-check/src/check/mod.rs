@@ -399,6 +399,7 @@ pub use probabilistic::{
     claim_declaration_location, claim_exact_only, claim_exact_only_form, claim_interval_location,
     claim_over_location, claim_reads, claim_reads_clock, claim_reward_read, declaration_location,
     delay_node_key, formula_member_path, package_claim, package_probabilistic_model,
+    package_probabilistic_operation,
     package_temporal_formula, probabilistic_claim_requirements, probabilistic_declaration_location,
     random_parameter_node_key, reward_node_key, timed_form_member_path, weighting_reward,
     workload_model_node_key, workload_node_key, ClaimMemberPath, ClaimNormalForm, ClaimReadFault,
@@ -417,6 +418,8 @@ pub(crate) use probabilistic::{
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
+    package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
+    package_task_sets, PackageTaskRefusal,
     schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work, TaskSetDeclaration,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -838,6 +841,7 @@ pub use lowering::{
 pub use package_terms::{
     package_aggregate, package_atom_slot, package_clause_operation, package_clock_collection_shape,
     package_copy_generator, package_copy_group, package_duration_window, package_fraction_measure,
+    package_clocked_probabilistic_predicate,
     package_predicate_node, package_probabilistic_predicate, package_protocol_fairness,
 };
 pub use temporal_clause::{

@@ -7093,6 +7093,7 @@ fn scheduler_objective(objective: ProbabilityObjective) -> ProbabilityObjective 
 /// from it (`admit_workload` refuses an enabled operation with no positive
 /// weight before a state is expanded, and this refuses it where a weight is
 /// read).
+#[implements("FR-940-AC-39")]
 fn workload_weight(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -7103,8 +7104,9 @@ fn workload_weight(
         return Err(ProbabilityDocumentError::Unsupported);
     };
     let workload = system
-        .source_package()
-        .and_then(|package| package.checked().probabilistic_model().workload(name))
+        .input()
+        .probabilistic
+        .workload(name)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     let weight = workload
         .operations()
@@ -7258,6 +7260,7 @@ fn weighted_orderings(
 /// positively weighted. The workload resolves a state by its weights, so an
 /// operation without one cannot be dropped from the product: the checker
 /// would see a time-lock or a single choice where the engine sees a race.
+#[implements("FR-940-AC-39")]
 fn admit_workload(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -7268,8 +7271,9 @@ fn admit_workload(
         return Ok(());
     };
     let workload = system
-        .source_package()
-        .and_then(|package| package.checked().probabilistic_model().workload(name))
+        .input()
+        .probabilistic
+        .workload(name)
         .ok_or(ProbabilityDocumentError::Unsupported)?;
     for action in actions {
         let weighted = workload.operations().iter().any(|(weighted, weight)| {

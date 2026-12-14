@@ -10,16 +10,14 @@ use filament_checked::model::probabilistic::{
 };
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
-    BoundDirection, CheckedNodeId, CheckedProbabilisticClaimNode, CheckedSelectionRole,
-    ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent,
-    ProbabilisticExact, ProbabilisticMeasure, ProbabilisticReachTarget, ProbabilisticWeighting,
+    BoundDirection, CheckedNodeId, CheckedProbabilisticClaimNode, ProbabilisticActivation,
+    ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent, ProbabilisticExact,
+    ProbabilisticMeasure, ProbabilisticReachTarget, ProbabilisticWeighting,
 };
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
-use fsl_semantics::check::{
-    package_fraction_measure, package_probabilistic_predicate, PackageProbabilityClaimBody,
-};
+use fsl_semantics::check::{package_fraction_measure, PackageProbabilityClaimBody};
 use ix_trace_rs::implements;
 
 struct Reader<'a, 'p> {
@@ -43,15 +41,19 @@ impl BarePackage<'_> {
             ProbabilisticClaimForm::Probability {
                 event: ProbabilisticEvent::Formula(_),
                 ..
-            } | ProbabilisticClaimForm::Reach {
+            }
+        ) {
+            return Ok(None);
+        }
+        if matches!(
+            &read.form,
+            ProbabilisticClaimForm::Reach {
                 target: ProbabilisticReachTarget::Eventually(_),
                 ..
-            } | ProbabilisticClaimForm::ExpectedElapsed { .. }
-                | ProbabilisticClaimForm::Quantile {
-                    measure: ProbabilisticMeasure::Elapsed { .. },
-                    ..
-                }
-        ) {
+            }
+        ) && (!matches!(read.activation, ProbabilisticActivation::Origin)
+            || read.confidence.is_some())
+        {
             return Ok(None);
         }
         let reader = Reader {
@@ -76,12 +78,31 @@ impl BarePackage<'_> {
                     ProbabilisticReachTarget::Until(left, right) => {
                         ReachTarget::Until(reader.predicate(left)?, reader.predicate(right)?)
                     }
-                    ProbabilisticReachTarget::Eventually(_) => return Ok(None),
+                    ProbabilisticReachTarget::Eventually(predicate) => {
+                        ReachTarget::Eventually(reader.predicate(predicate)?)
+                    }
                 };
                 (
                     ProbForm::Reach {
                         target,
                         bound: reader.bound(bound, None)?,
+                    },
+                    false,
+                )
+            }
+            ProbabilisticClaimForm::ExpectedElapsed { until, bound } => {
+                let (value, unit) = self
+                    .elapsed_bound(&read.subject, bound)
+                    .ok_or_else(|| reader.pending("probabilistic-measure-unit"))?;
+                time_unit = Some(unit);
+                let bound = match bound.direction {
+                    BoundDirection::AtLeast => Bound::AtLeast(value),
+                    BoundDirection::AtMost => Bound::AtMost(value),
+                };
+                (
+                    ProbForm::MeanTime {
+                        bound,
+                        until: reader.predicate(until)?,
                     },
                     false,
                 )
@@ -157,8 +178,7 @@ impl BarePackage<'_> {
             ProbabilisticClaimForm::Probability {
                 event: ProbabilisticEvent::Formula(_),
                 ..
-            }
-            | ProbabilisticClaimForm::ExpectedElapsed { .. } => return Ok(None),
+            } => return Ok(None),
         };
         let profile = if bounded {
             reader.profile(&[
@@ -200,22 +220,8 @@ impl Reader<'_, '_> {
             .package
             .node_key(id)
             .ok_or_else(|| self.pending("probabilistic-predicate"))?;
-        if self
-            .package
-            .reads_a_clock_predicate(self.claim, std::slice::from_ref(&node))?
-        {
-            return Err(self.pending("probabilistic-clock-predicate"));
-        }
-        let projected = self.package.project_probability_predicate_at(
-            self.claim,
-            &node,
-            self.declaration_index,
-        )?;
-        Ok(package_probabilistic_predicate(
-            self.claim.clone(),
-            node,
-            projected.projection().frame_slots(),
-        ))
+        self.package
+            .probability_predicate(self.claim, &node, self.declaration_index)
     }
 
     /// The temporal profile the source chose for this `long_run_fraction`
@@ -238,30 +244,20 @@ impl Reader<'_, '_> {
     #[implements("FR-940-AC-39")]
     #[implements("FR-531-AC-75")]
     fn profile(&self, allowed: &[TemporalProfile]) -> Result<DefinitionRef, BareClauseRefusal> {
-        let mut profiles = self
-            .package
-            .package()
-            .lock()
-            .profile_selections
-            .iter()
-            .filter(|profile| {
-                profile.role == CheckedSelectionRole::TemporalProfile
-                    && profile.definition.authority.as_ref() == "agent-ix"
-                    && allowed
-                        .iter()
-                        .any(|allowed| allowed.identity() == profile.definition.identity.as_ref())
-            });
-        let profile = profiles
-            .next()
+        let profile = self
+            .read
+            .temporal_profile
+            .as_ref()
             .ok_or_else(|| self.pending("probabilistic-measure-profile"))?;
-        if profiles.next().is_some() {
+        if profile.authority.as_ref() != "agent-ix"
+            || !allowed
+                .iter()
+                .any(|allowed| allowed.identity() == profile.identity.as_ref())
+        {
             return Err(self.pending("probabilistic-measure-profile"));
         }
-        DefinitionRef::new(
-            profile.definition.authority.as_ref(),
-            profile.definition.identity.as_ref(),
-        )
-        .map_err(|_| self.pending("probabilistic-measure-profile"))
+        DefinitionRef::new(profile.authority.as_ref(), profile.identity.as_ref())
+            .map_err(|_| self.pending("probabilistic-measure-profile"))
     }
 
     fn rational(&self, numerator: &str, denominator: &str) -> Result<Rational, BareClauseRefusal> {

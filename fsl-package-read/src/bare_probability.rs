@@ -9,8 +9,8 @@ use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::UnaryTemporal;
 use filament_contract_model::{
-    BoundDirection, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedSelectionRole,
-    ClaimForm, ExpressionForm, ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm,
+    BoundDirection, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, ClaimForm,
+    ExpressionForm, ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm,
     ProbabilisticEvent, ProbabilisticExact, ProbabilisticMeasure, ProbabilisticReachTarget,
     ProbabilisticScheduler,
 };
@@ -34,6 +34,7 @@ use crate::reader_protocol_projection::{BareWalker, UnsupportedView};
 use crate::{BarePackage, BareStatePredicate, TimedModelNodes};
 use ix_trace_rs::{implements, string_edge};
 
+mod clock;
 mod projection;
 
 struct ProjectedProbabilityForm {
@@ -76,12 +77,8 @@ impl BarePackage<'_> {
         let predicate = self
             .node_key(leaf)
             .ok_or_else(|| pending("probabilistic-bounded-formula"))?;
-        if self.reads_a_clock_predicate(claim, std::slice::from_ref(&predicate))? {
-            return Err(pending("probabilistic-clock-predicate"));
-        }
         let declaration_index = self.probability_declaration_index(claim)?;
-        let projected =
-            self.project_probability_predicate_at(claim, &predicate, declaration_index)?;
+        let projected = self.probability_predicate(claim, &predicate, declaration_index)?;
         let mut nodes = Vec::with_capacity(uses.len());
         let mut conditions = BTreeMap::new();
         for (index, entry) in uses.iter().enumerate() {
@@ -89,14 +86,7 @@ impl BarePackage<'_> {
                 Some(FormulaOperation::Holds)
                     if entry.operands.is_empty() && index + 1 == uses.len() =>
                 {
-                    conditions.insert(
-                        index,
-                        package_probabilistic_predicate(
-                            claim.clone(),
-                            predicate.clone(),
-                            projected.projection().frame_slots(),
-                        ),
-                    );
+                    conditions.insert(index, projected.clone());
                     PackageFormulaNode::Holds {
                         span: fsl_foundation::Span {
                             start: usize::try_from(row.declaration_region.start)
@@ -141,34 +131,20 @@ impl BarePackage<'_> {
     #[implements("FR-531-AC-74")]
     fn bounded_probability_profile(
         &self,
-        node: &CheckedNodeId,
+        read: &filament_contract_model::CheckedProbabilisticClaimNode,
     ) -> Result<DefinitionRef, BareClauseRefusal> {
         let pending = || BareClauseRefusal::Pending {
             fact: "probabilistic-bounded-profile",
-            node: node.clone(),
+            node: read.node.clone(),
         };
-        let mut profiles = self
-            .package()
-            .lock()
-            .profile_selections
-            .iter()
-            .filter(|row| {
-                row.role == CheckedSelectionRole::TemporalProfile
-                    && row.definition.authority.as_ref() == "agent-ix"
-                    && row.definition.identity.as_ref()
-                        == TemporalProfile::EventPositionFalseExtension.identity()
-            });
-        let Some(profile) = profiles.next() else {
-            return Err(pending());
-        };
-        if profiles.next().is_some() {
+        let profile = read.temporal_profile.as_ref().ok_or_else(pending)?;
+        if profile.authority.as_ref() != "agent-ix"
+            || profile.identity.as_ref() != TemporalProfile::EventPositionFalseExtension.identity()
+        {
             return Err(pending());
         }
-        DefinitionRef::new(
-            profile.definition.authority.as_ref(),
-            profile.definition.identity.as_ref(),
-        )
-        .map_err(|_| pending())
+        DefinitionRef::new(profile.authority.as_ref(), profile.identity.as_ref())
+            .map_err(|_| pending())
     }
 
     fn probability_claim_read(
@@ -295,7 +271,7 @@ impl BarePackage<'_> {
         // FR-407 refuses its use under a bounded profile before admission.
         // No unrelated package profile selection supplies this fact.
         let profile = if bounded_formula.is_some() {
-            self.bounded_probability_profile(&node.node_id)?
+            self.bounded_probability_profile(read)?
         } else {
             let definition =
                 fsl_semantics::check::temporal_profile_definition(TemporalProfile::InfiniteTrace);

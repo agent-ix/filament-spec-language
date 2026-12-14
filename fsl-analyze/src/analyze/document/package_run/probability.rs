@@ -59,20 +59,18 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             stated_limits: Vec::new(),
         };
         let probabilistic_input = decoded.unwrap_or(&default);
-        let probability = match super::super::probabilistic_item(
-            probabilistic_input,
-            EvidenceKind::Exact,
-            false,
-        ) {
-            Ok(settings) => settings,
-            Err(()) => {
-                return Ok(Resolution::Settled(super::super::invalid_value(
-                    index,
-                    name,
-                    "probabilistic",
-                )));
-            }
-        };
+        let probability =
+            match super::super::probabilistic_item(probabilistic_input, EvidenceKind::Exact, false)
+            {
+                Ok(settings) => settings,
+                Err(()) => {
+                    return Ok(Resolution::Settled(super::super::invalid_value(
+                        index,
+                        name,
+                        "probabilistic",
+                    )));
+                }
+            };
         if probability.evidence == EvidenceKind::Statistical {
             return Err(PackageRunError::Pending(super::PendingPackageFamily {
                 request_index: Some(index),
@@ -149,8 +147,7 @@ fn package_probabilistic_input<'a>(
     name: &str,
     selection: &'a ItemSelection,
 ) -> Result<Option<&'a super::super::ProbabilisticSelectionInput>, Resolution<()>> {
-    super::super::decoded_probabilistic_input(index, name, selection)
-        .map_err(Resolution::Settled)
+    super::super::decoded_probabilistic_input(index, name, selection).map_err(Resolution::Settled)
 }
 
 pub(super) fn item<'a>(
@@ -224,14 +221,12 @@ pub(super) fn item<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{
-        AnalyzeLimits, ItemSelection, ResolvedItem, SubjectSelection,
-    };
+    use super::super::super::{AnalyzeLimits, ItemSelection, ResolvedItem, SubjectSelection};
     use super::super::ClaimReads;
     use super::Resolution;
     use crate::analyze::{DeadlineSupply, SubjectBinding};
-    use fsl_semantics::model::observation::DocumentProvision;
     use fsl_foundation::RequestIndex;
+    use fsl_semantics::model::observation::DocumentProvision;
 
     // No trace tag: no declared criterion covers this programmatic-only
     // mismatch between raw and edge-decoded input.
@@ -246,12 +241,9 @@ mod tests {
         )
         .expect("the checked fixture emits");
         let read_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
-        let admitted = fsl_package::admit_checked_package(
-            emission.package().bytes(),
-            &packages,
-            read_limits,
-        )
-        .expect("the emitted fixture admits");
+        let admitted =
+            fsl_package::admit_checked_package(emission.package().bytes(), &packages, read_limits)
+                .expect("the emitted fixture admits");
         let mut budget = read_limits.native_join_limits().budget();
         let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
             .expect("identity rows join");
@@ -311,13 +303,7 @@ mod tests {
             probabilistic: Some(serde_json::json!({"evidence": "exact"})),
             ..ItemSelection::default()
         };
-        let result = reads.probability(
-            RequestIndex::new(2),
-            "P",
-            &declaration,
-            0,
-            &selection,
-        );
+        let result = reads.probability(RequestIndex::new(2), "P", &declaration, 0, &selection);
         let record = match result {
             Ok(Resolution::Settled(ResolvedItem::Settled { record, .. })) => record,
             Ok(Resolution::Settled(_)) => {
@@ -328,6 +314,9 @@ mod tests {
             }
             Err(_) => panic!("raw-only package probability input must settle as a refusal"),
         };
-        assert_eq!(record.value().category(), filament_semantic_value::catalog::Category::Refusal);
+        assert_eq!(
+            record.value().category(),
+            filament_semantic_value::catalog::Category::Refusal
+        );
     }
 }

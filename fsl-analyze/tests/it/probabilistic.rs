@@ -45,6 +45,7 @@ mod long_run_certificate;
 mod long_run_key_admission;
 mod long_run_support;
 mod package_probabilistic_parity;
+mod probability_analysis_inputs;
 mod package_probabilistic_refutation;
 mod package_probabilistic_source;
 mod prob_world;

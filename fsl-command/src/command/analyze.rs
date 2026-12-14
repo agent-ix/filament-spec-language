@@ -696,6 +696,15 @@ fn package_input_refusal(
     use fsl_eval::simulation::model::PendingPackageForm;
     let message = refusal.to_string();
     match refusal {
+        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Native(failure)) => {
+            native_join_cause(fsl_package_base::NativeJoinFailure::Rows(failure))
+        }
+        PendingPackageForm::Task(failure) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::InvalidRuntimeInput,
+            cause: Some("invalid-value".to_owned()),
+            pointer: None,
+            message: failure.to_string(),
+        },
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),

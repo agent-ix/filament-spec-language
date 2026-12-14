@@ -272,7 +272,25 @@ pub(super) fn item<'a>(
     claim: &'a OccurrenceKey,
     index: RequestIndex,
 ) -> Option<AnalyzeItem<'a>> {
-    let task_sets = analysis.package.checked().task_sets();
+    prepared_item(
+        super::request::simulation(&analysis.model, binding, &limits),
+        limits,
+        options,
+        claim,
+        index,
+    )
+}
+
+/// Run the task product over the selected input's original model owners.
+#[implements("FR-940-AC-76")]
+pub(super) fn prepared_item<'a>(
+    simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+    limits: super::AnalyzeLimits,
+    options: &super::ItemOptions,
+    claim: &OccurrenceKey,
+    index: RequestIndex,
+) -> Option<AnalyzeItem<'a>> {
+    let task_sets = simulation.input.task_sets();
     let checked_claim = task_sets.claims().iter().find(|checked| {
         matches!(checked.claim(), ScheduleClaim::Schedulable(_))
             && fsl_semantics::source::schedule_claim_occurrence(checked).as_ref() == Some(claim)
@@ -307,7 +325,7 @@ pub(super) fn item<'a>(
         move |cancel, _engine, _claim, _diagnostic, output_admission| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
-                let simulation = super::request::simulation(&analysis.model, binding, &limits);
+                let simulation = simulation.clone();
                 let Some(replay_subject) = fsl_replay::checked_subject(&simulation, Vec::new())
                 else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
@@ -562,11 +580,8 @@ fn task_counterexample(
     trace.lasso_entry?;
     let states = product.replay_trace_states(trace).ok()?;
     let terminal_stutter_delay = trace.steps.last().and_then(|step| {
-        matches!(
-            &step.transition,
-            TaskProductTransition::TerminalStutter
-        )
-        .then(|| step.delay.clone())
+        matches!(&step.transition, TaskProductTransition::TerminalStutter)
+            .then(|| step.delay.clone())
     });
     let prefix_steps = if terminal_stutter_delay.is_some() {
         trace.steps.get(..trace.steps.len().checked_sub(1)?)?

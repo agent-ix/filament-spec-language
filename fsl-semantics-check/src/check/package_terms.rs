@@ -17,6 +17,7 @@ use filament_checked::model::timed::ClockCollectionShape;
 use filament_exact::{EffectiveId, NodeKey, Rational};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
+use ix_trace_rs::implements;
 
 /// A package predicate: its admitted node and binding view.
 #[must_use]
@@ -54,6 +55,32 @@ pub fn package_probabilistic_predicate(
     slots: usize,
 ) -> CheckedPredicate {
     construct::checked_probabilistic_predicate(None, Some((claim, node)), slots)
+}
+
+/// A package probability predicate whose admitted convex parts retain their
+/// data predicates and checked clock constraints.
+#[must_use]
+#[implements("FR-940-AC-39")]
+pub fn package_clocked_probabilistic_predicate(
+    slots: usize,
+    parts: Vec<(
+        Option<CheckedPredicate>,
+        Vec<super::timed_model::ConstraintEntry>,
+    )>,
+) -> CheckedPredicate {
+    let parts = parts
+        .into_iter()
+        .map(|(data, constraints)| {
+            construct::claim_clock_part(
+                data,
+                constraints
+                    .into_iter()
+                    .map(|entry| entry.constraint)
+                    .collect(),
+            )
+        })
+        .collect();
+    construct::checked_clocked_predicate(slots, parts)
 }
 
 /// A bounded fraction measure read from an admitted package.

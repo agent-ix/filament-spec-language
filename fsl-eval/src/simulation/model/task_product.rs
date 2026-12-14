@@ -397,6 +397,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// [`TaskProductPlanRefusal`] when the source is not dense-time or the
     /// checked task claim and release bindings do not resolve to the source.
     #[implements("FR-249-AC-8")]
+    #[implements("FR-940-AC-76")]
     pub fn new(
         source: TimedSystem<'s, 'a>,
         claim_name: &str,
@@ -1517,6 +1518,7 @@ impl<'a> TaskProductPlan<'a> {
     /// Returns [`TaskProductPlanRefusal`] when the selected model is not
     /// dense-time, the named checked claim or its checked task set is absent,
     /// or a release lacks its canonical operation identity.
+    #[implements("FR-940-AC-76")]
     pub fn new(
         timed: &TimedSystem<'_, 'a>,
         claim_name: &str,
@@ -1524,13 +1526,7 @@ impl<'a> TaskProductPlan<'a> {
         if !matches!(timed.source().source(), TimeSourceKind::Dense) {
             return Err(TaskProductPlanRefusal::RequiresDenseTime);
         }
-        let checked = timed
-            .system()
-            .input()
-            .source_package()
-            .ok_or(TaskProductPlanRefusal::MissingTaskSet)?
-            .checked()
-            .task_sets();
+        let checked = timed.system().input().task_sets();
         let claim = checked
             .claims()
             .iter()

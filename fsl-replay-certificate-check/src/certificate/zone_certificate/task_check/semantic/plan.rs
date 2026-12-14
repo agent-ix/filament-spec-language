@@ -14,7 +14,7 @@ use fsl_eval::simulation::model::{
 };
 
 /// Resolve the authored claim and its model/package-qualified declarations.
-#[implements("FR-249-AC-7")]
+#[implements("FR-249-AC-7", "FR-940-AC-76")]
 pub(in super::super) fn select<'a>(
     timed: &TimedSystem<'_, 'a>,
     authored: &filament_checked::model::task::CheckedScheduleClaim,
@@ -24,12 +24,7 @@ pub(in super::super) fn select<'a>(
     if !matches!(timed.source().source(), TimeSourceKind::Dense) {
         return Err(TaskProductPlanRefusal::RequiresDenseTime.into());
     }
-    let package = timed
-        .system()
-        .input()
-        .source_package()
-        .ok_or(TaskProductPlanRefusal::MissingTaskSet)?;
-    let declarations = package.checked().task_sets();
+    let declarations = timed.system().input().task_sets();
     for candidate in declarations.claims() {
         funding::spend(
             funding,

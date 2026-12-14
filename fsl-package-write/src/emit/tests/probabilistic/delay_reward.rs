@@ -999,16 +999,14 @@ pub(super) fn bounded_probability_projection_uses_its_profile_and_leaves_other_f
             matches!(projected.form, fsl_semantics::check::PackageProbabilityClaimBody::Formula { horizon: actual, .. } if actual == horizon)
         );
         for profiles in [&[][..], &[InfiniteTrace][..]] {
-            let projected = projected_bounded_claim(&body, Some(profiles));
+            let (read, _, _) = read_bounded_claim(&body, Some(profiles));
             assert!(
                 matches!(
-                    projected,
-                    Err(crate::BareClauseRefusal::Pending {
-                        fact: "probabilistic-bounded-profile",
-                        ..
-                    })
+                    read,
+                    Read::Refused(crate::V2ReadRefusal::Envelope { refusal, .. })
+                    if refusal.cause == Some(filament_contract_model::CheckedPackageRefusalCause::OperationLawUnselected)
                 ),
-                "profile selections {profiles:?}: {projected:?}"
+                "the claim profile must be selected: {profiles:?}"
             );
         }
     }
@@ -1053,21 +1051,18 @@ pub(super) fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguo
         matches!(with_unrelated_profile.form, PackageProbabilityClaimBody::Projected { form, .. }
         if matches!(*form, ProbForm::Probability { event: Event::Compare { .. }, .. }))
     );
-    for profiles in [
-        &[][..],
-        &[InfiniteTrace][..],
-        &[EventPositionFalseExtension, Timed][..],
-    ] {
-        let projected = projected_bounded_claim(body, Some(profiles));
+    let with_another_bounded_profile =
+        projected_bounded_claim(body, Some(&[EventPositionFalseExtension, Timed])).unwrap();
+    assert_eq!(with_another_bounded_profile.profile.identity(), EventPositionFalseExtension.identity());
+    for profiles in [&[][..], &[InfiniteTrace][..]] {
+        let (read, _, _) = read_bounded_claim(body, Some(profiles));
         assert!(
             matches!(
-                projected,
-                Err(crate::BareClauseRefusal::Pending {
-                    fact: "probabilistic-measure-profile",
-                    ..
-                })
+                read,
+                Read::Refused(crate::V2ReadRefusal::Envelope { refusal, .. })
+                if refusal.cause == Some(filament_contract_model::CheckedPackageRefusalCause::OperationLawUnselected)
             ),
-            "profile selections {profiles:?}: {projected:?}"
+            "the claim profile must be selected: {profiles:?}"
         );
     }
 }

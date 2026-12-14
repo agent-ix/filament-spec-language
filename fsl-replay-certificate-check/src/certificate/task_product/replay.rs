@@ -7,10 +7,10 @@ use std::any::{Any, TypeId};
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
-use crate::certificate::subject::{CheckedSubject, SubjectPackage};
-use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
+use crate::certificate::subject::CheckedSubject;
 use crate::outcome::counterexample::Spelling;
 use crate::TaskProductTransition;
+use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
 
 /// Why a typed task-product counterexample could not be replayed against its
 /// rebuilt product.
@@ -74,7 +74,7 @@ pub enum TaskProductTraceReplayRefusal {
 /// enabled transition, post-state key and positive-time lasso closure is then
 /// checked by the product's FR-237 replay path.
 #[allow(private_bounds)] // Only FR-364 subject transitions with canonical spelling are accepted.
-#[implements("FR-1051-AC-4", "FR-237-AC-11", "FR-237-AC-12")]
+#[implements("FR-1051-AC-4", "FR-237-AC-11", "FR-237-AC-12", "FR-940-AC-76")]
 pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     subject: &CheckedSubject<'_>,
     claim: &OccurrenceKey,
@@ -94,10 +94,8 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
             pointer: format!("{}/transition/type", step.site.pointer()),
         });
     }
-    let SubjectPackage::Source { package, .. } = subject.package else {
-        return Err(TaskProductTraceReplayRefusal::Claim);
-    };
-    let tasks = package.checked().task_sets();
+    let simulation = crate::certificate::subject::subject_simulation(subject);
+    let tasks = simulation.input.task_sets();
     let checked_claim = tasks
         .claims()
         .iter()
@@ -127,10 +125,8 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     }) {
         return Err(TaskProductTraceReplayRefusal::Claim);
     }
-    let system = fsl_eval::simulation::model::ModelSystem::new(
-        crate::certificate::subject::subject_simulation(subject),
-    )?
-    .with_proof_bounds(&subject.proof_bounds);
+    let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone())?
+        .with_proof_bounds(&subject.proof_bounds);
     let timed = fsl_eval::simulation::model::TimedSystem::in_package_with_max_clocks(
         &system,
         model,

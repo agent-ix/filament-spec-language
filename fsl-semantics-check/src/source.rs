@@ -46,8 +46,12 @@ pub use crate::check::{
     PredicateEntry, ResetEntry, ResetsEntry, TimedModelDraft,
 };
 pub use crate::check::{
-    package_probabilistic_model, PackageClauseRefusal, PackageProbabilistic,
-    PackageProbabilisticRefusal,
+    package_probabilistic_model, package_probabilistic_operation, PackageClauseRefusal,
+    PackageProbabilistic, PackageProbabilisticRefusal,
+};
+pub use crate::check::{
+    package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
+    package_task_sets, PackageTaskRefusal,
 };
 pub use crate::check::{schedule_claim_occurrence, schedule_claim_requirements, task_fixed_work};
 pub use crate::check::{AggregateComparison, AssemblyRefusal, PackageStateGraphForm};

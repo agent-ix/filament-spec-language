@@ -106,3 +106,4 @@ mod zone_search;
 mod zone_support;
 
 use fsl_replay::spine::default_accounting as units_default_accounting;
+mod task_product_inputs;

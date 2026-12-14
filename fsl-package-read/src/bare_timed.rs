@@ -34,6 +34,8 @@ use crate::{
 };
 use ix_trace_rs::implements;
 
+mod probability;
+
 /// Whether a checked parameter's declared name is the receiver, `self`.
 #[ix_trace_rs::string_edge]
 fn is_self_name(name: &str) -> bool {
@@ -395,24 +397,15 @@ impl BarePackage<'_> {
                         }) && clause.observation == observation
                     })
                     .collect::<Vec<_>>();
-                let [(index, clause)] = matching.as_slice() else {
-                    if matching.len() > 1 {
-                        return Err(match observation {
-                            Observation::Pre => BareTimedModelFailure::MultiplePreconditions {
-                                node: anchor.clone(),
-                                count: matching.len(),
-                            },
-                            Observation::Post => BareTimedModelFailure::MultiplePostconditions {
-                                node: anchor.clone(),
-                                count: matching.len(),
-                            },
-                            Observation::Current => {
-                                BareTimedModelFailure::Unread(root.metadata.node_id.clone())
-                            }
-                        });
-                    }
+                // S4 already composes an operation's timed clauses into its
+                // guard/reset nodes. The declaration supplies its context and
+                // display owner; it is not a second composition decision.
+                let Some((index, clause)) = matching.first() else {
                     return Err(bad());
                 };
+                if matching.iter().any(|(_, other)| other.context != clause.context) {
+                    return Err(bad());
+                }
                 let declaration = operation_table
                     .declared_by(frame.declaring.clone())
                     .iter()
