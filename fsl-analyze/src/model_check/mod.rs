@@ -54,10 +54,7 @@ pub(crate) use hyper::check_hyper_capturing_reductions;
 pub mod smt;
 
 mod graph_settlement;
-#[cfg(feature = "test-support")]
 pub use graph_settlement::{settle_state_graph_run, GraphRunSettlementRequest, SettledStateGraphRun, StateGraphPipelineRefusal};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use graph_settlement::{settle_state_graph_run, GraphRunSettlementRequest, StateGraphPipelineRefusal};
 
 
 /// Build a protocol certificate request from the run's plain subject data.
