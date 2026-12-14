@@ -13,6 +13,7 @@ use fsl_analyze::protocol_analysis::recording::{
     recording_assessment_native, RecordingAssessment, RecordingCause, RecordingObligation,
     RecordingRefusal, RecordingVerdict,
 };
+use fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
 use fsl_eval::simulation::model::ReferenceBudget;
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
@@ -144,16 +145,17 @@ fn assess(
     cancel: &Cancel,
     recording: &Value,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
-    assess_in(system, budget, cancel, recording, Some(&selected()))
+    assess_in(system, budget, cancel, recording, Some(&selected()), None)
 }
 
-/// [`assess`] with the selected execution instance `selection`.
+/// [`assess`] with an origin or on-each workflow selection.
 fn assess_in(
     system: &ProtocolSystem<'_, Sc>,
     budget: &ReferenceBudget,
     cancel: &Cancel,
     recording: &Value,
     selection: Option<&WorkflowInstanceKey>,
+    bindings: Option<&RecordingWorkflowBindings>,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
     recording_assessment_native(
         system,
@@ -164,7 +166,7 @@ fn assess_in(
         },
         &Default::default(),
         selection,
-        None,
+        bindings,
         budget,
         cancel,
         NativeJoinLocus {
@@ -774,7 +776,7 @@ fn on_each(observations: Vec<Value>, local_order: Value, correlations: Value) ->
 /// SR-012 FND-002: only a correlated message in the step's own instance
 /// keeps another role's `recommend` step a predecessor.
 #[test]
-#[trace("FR-895-AC-70")]
+#[trace("FR-895-AC-70", "FSpec-FR-737-AC-16")]
 fn only_a_channel_in_the_steps_instance_keeps_a_cross_role_recommendation() {
     with_review(&channel_review(), |route, system, budget, cancel| {
         let at = |kind: &str, node: &str, role: &str, instance: &[u8], extra: Value| {
@@ -813,7 +815,7 @@ fn only_a_channel_in_the_steps_instance_keeps_a_cross_role_recommendation() {
             )
         };
         let assess = |recording: &Value| {
-            assess_in(system, budget, cancel, recording, None)
+            assess_in(system, budget, cancel, recording, None, None)
                 .unwrap_or_else(|error| panic!("{route}: the authored rows must admit: {error}"))
         };
         let unrelated = assess(&recording(b"w-2"));
@@ -851,6 +853,62 @@ fn only_a_channel_in_the_steps_instance_keeps_a_cross_role_recommendation() {
         }
     });
 }
+
+#[test]
+#[trace("FSpec-FR-520-AC-23", "FSpec-FR-737-AC-11", "FSpec-FR-737-AC-16")]
+fn an_absent_observation_key_does_not_hide_contradictory_workflow_bindings() {
+    with_review(&channel_review(), |route, system, budget, cancel| {
+        let initial = system
+            .initial_iter()
+            .next()
+            .unwrap()
+            .expect("initial state");
+        let (mut prefix, state, _) =
+            path_to(system, initial, |step| step.kind() == StepKind::Activate);
+        let activation = prefix.len() - 1;
+        let (path, _, _) = path_to(system, state, |step| step.kind() == StepKind::Recommend);
+        prefix.extend(path);
+        let advise = prefix.len() - 1;
+        let mut recording = on_each(
+            vec![json!({"kind":"recommend", "node": ADVISE, "role":"Buyer",
+                "record":prefix[advise]["transition"]["recommendation"]})],
+            json!({"Buyer":[0]}),
+            json!([]),
+        );
+        recording["lifecycle"] = json!({"initial_state":0, "prefix":prefix,
+            "bindings":[{"observation":0,"transition":advise}],
+            "horizon":{"observations":1,"checkpoint":prefix.len()}});
+        let selected = json!({"authority":"test/workflow","entries":[
+            {"observation":0,"instance":workflow(WORKFLOW),"activation":activation}
+        ]});
+        let assess = |selection: Value| {
+            let bindings = serde_json::from_value(selection).expect("shape-valid carrier");
+            assess_in(system, budget, cancel, &recording, None, Some(&bindings))
+                .expect("raw observation is admitted")
+        };
+        incomplete(route, &assess(selected.clone()), &[ADVISE]);
+
+        let selection_refused = |selection, pointer: &str| {
+            let refused = assess(selection);
+            refused_at(route, &refused, pointer, &[ADVISE]);
+            assert!(refused
+                .native_facts()
+                .unwrap()
+                .evidence_refusal()
+                .unwrap()
+                .is_selection());
+        };
+        let mut foreign = selected.clone();
+        foreign["entries"][0]["instance"]["authority"] = json!("other/workflow");
+        selection_refused(foreign, "/workflow_bindings/entries/0/instance/authority");
+        for invalid in [prefix.len(), advise] {
+            let mut wrong_activation = selected.clone();
+            wrong_activation["entries"][0]["activation"] = json!(invalid);
+            selection_refused(wrong_activation, "/workflow_bindings/entries/0/activation");
+        }
+    });
+}
+
 #[test]
 #[trace("FSpec-FR-737-AC-16")]
 fn recording_whose_recommendation_the_protocol_does_not_offer_there_is_a_mismatch() {

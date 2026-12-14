@@ -369,15 +369,27 @@ fn atomic_candidate(
 /// The binding entry of the first duplicate, in supplied binding order, of
 /// the observations bound to `step`: its second entry.
 #[implements("FSpec-FR-737-AC-17")]
-fn first_duplicate_entry(prepared: &PreparedLifecycle, step: usize) -> Option<usize> {
-    let mut entries: Vec<usize> = prepared
+fn first_duplicate_entry<E>(
+    prepared: &PreparedLifecycle,
+    step: usize,
+    admit_work: impl FnOnce(u128) -> Result<(), E>,
+) -> Result<Option<usize>, E> {
+    admit_work(prepared.by_observation.len() as u128 + 1)?;
+    let mut first = None;
+    let mut second = None;
+    for position in prepared
         .by_observation
         .iter()
         .zip(&prepared.binding_positions)
         .filter_map(|(bound, entry)| entry.filter(|_| *bound == Some(step)))
-        .collect();
-    entries.sort_unstable();
-    entries.get(1).copied()
+    {
+        if first.is_none_or(|minimum| position < minimum) {
+            second = first.replace(position);
+        } else if second.is_none_or(|next| position < next) {
+            second = Some(position);
+        }
+    }
+    Ok(second)
 }
 
 /// Preserve each raw causal edge; equal-step contraction is only a candidate until native roles prove it.
@@ -429,13 +441,13 @@ pub(super) fn preserve_causality(
             // the first duplicate among all its entries, in supplied binding
             // order (FSpec FR-737-AC-17).
             let position = if a == b && left.kind == ObservationKind::Recommend {
-                charge(ChargeKind::Work, prepared.by_observation.len() as u128 + 1)?;
-                first_duplicate_entry(prepared, a).ok_or_else(|| {
-                    RecordingRefusal::fault(
-                        "recording-lifecycle-binding",
-                        "a duplicate binding lost its entries",
-                    )
-                })?
+                first_duplicate_entry(prepared, a, |units| charge(ChargeKind::Work, units))?
+                    .ok_or_else(|| {
+                        RecordingRefusal::fault(
+                            "recording-lifecycle-binding",
+                            "a duplicate binding lost its entries",
+                        )
+                    })?
             } else if a == b {
                 entry(original_left)?.max(entry(original_right)?)
             } else {
@@ -593,9 +605,11 @@ pub(super) fn admit_carrier_with(
     let Some(selected) = selected else {
         return Ok(false);
     };
-    let invalid = |entry: usize, member: &str, charge: &mut MetadataCharge<'_>| {
-        let pair = metadata_index("/workflow_bindings/entries", entry, charge)?;
-        let pointer = metadata_member(&pair, member, charge)?;
+    let invalid = |entry: usize, members: &[&str], charge: &mut MetadataCharge<'_>| {
+        let mut pointer = metadata_index("/workflow_bindings/entries", entry, charge)?;
+        for member in members {
+            pointer = metadata_member(&pointer, member, charge)?;
+        }
         let mut refusal = RecordingRefusal::lifecycle_evidence("invalid-value", pointer);
         refusal.kind = super::RefusalKind::LifecycleSelection;
         Ok::<_, RecordingRefusal>(refusal)
@@ -607,7 +621,7 @@ pub(super) fn admit_carrier_with(
                 .iter()
                 .any(|previous| previous.observation() == binding.observation())
         {
-            return Err(invalid(entry, "observation", charge)?);
+            return Err(invalid(entry, &["observation"], charge)?);
         }
     }
     let mut complete = selected.entries().len() == original_count;
@@ -622,13 +636,7 @@ pub(super) fn admit_carrier_with(
             complete = false;
             continue;
         };
-        // An observation without its own typed key leaves relationship
-        // authority unavailable; no entry binds it by default.
-        let Some(supplied) = observation.instance.as_ref() else {
-            complete = false;
-            continue;
-        };
-        let supplied = Some(supplied);
+        let supplied = observation.instance.as_ref();
         charge(
             ChargeKind::Work,
             (binding.instance().authority().len()
@@ -638,17 +646,21 @@ pub(super) fn admit_carrier_with(
                 as u128
                 + 1,
         )?;
-        if binding.instance().authority() != selected.authority().as_str()
-            || supplied != Some(binding.instance())
-        {
-            return Err(invalid(entry, "instance", charge)?);
+        if binding.instance().authority() != selected.authority().as_str() {
+            return Err(invalid(entry, &["instance", "authority"], charge)?);
         }
+        if supplied.is_some_and(|key| key != binding.instance()) {
+            return Err(invalid(entry, &["instance"], charge)?);
+        }
+        // A missing observation key withholds authority, but the supplied
+        // selection must still agree with the prefix.
+        complete &= supplied.is_some();
         let Some(lifecycle) = lifecycle else {
             complete = false;
             continue;
         };
         if binding.activation() >= lifecycle.steps.len() {
-            return Err(invalid(entry, "activation", charge)?);
+            return Err(invalid(entry, &["activation"], charge)?);
         }
     }
     Ok(complete)
@@ -683,6 +695,25 @@ mod tests {
     #[test]
     fn prepared_handles_storage_charge_is_unchanged() {
         assert_eq!(PREPARED_HANDLES_STORAGE, 1128);
+    }
+
+    #[test]
+    #[trace("FR-895-AC-56", "FSpec-FR-737-AC-17")]
+    fn duplicate_binding_scan_requires_work_before_selecting_the_second_entry() {
+        let mut value = empty();
+        value["lifecycle"] = zero_lifecycle();
+        let mut prepared = prepare_structural(&mut admitted(value), &[], 0)
+            .unwrap()
+            .unwrap();
+        prepared.by_observation = vec![Some(0), Some(0), Some(0), Some(1)];
+        prepared.binding_positions = vec![Some(2), Some(0), Some(1), Some(3)];
+        let denied = first_duplicate_entry(&prepared, 0, |units| Err(units));
+        assert_eq!(denied, Err(5));
+        let admitted = first_duplicate_entry(&prepared, 0, |units| {
+            assert_eq!(units, 5);
+            Ok::<_, ()>(())
+        });
+        assert_eq!(admitted, Ok(Some(1)));
     }
 
     fn admitted(value: Value) -> AdmittedRecording {
@@ -848,7 +879,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-737-AC-11")]
+    #[trace("FSpec-FR-737-AC-11", "FSpec-FR-520-AC-23")]
     fn incremental_carrier_relationships_wait_for_original_observation_scope() {
         let mut value = empty();
         value["observations"] = json!([{"kind":"event","node":"Paid","role":"R",
@@ -869,7 +900,7 @@ mod tests {
         assert!(refused.is_selection());
         assert_eq!(
             refused.pointer(),
-            Some("/workflow_bindings/entries/1/instance")
+            Some("/workflow_bindings/entries/1/instance/authority")
         );
     }
 }
@@ -2133,8 +2164,7 @@ fn inspect_origin<'p, M: MemoryModel>(
                             .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))
                     };
                     let duplicate = if a.kind == ObservationKind::Recommend {
-                        prefix.admit_work(prepared.by_observation.len() as u128 + 1)?;
-                        first_duplicate_entry(prepared, step)
+                        first_duplicate_entry(prepared, step, |units| prefix.admit_work(units))?
                             .ok_or(NativeProtocolPrefixRefusal::Fault("binding position"))?
                     } else {
                         entry(*left)?.max(entry(*right)?)
@@ -2970,6 +3000,7 @@ fn inspect_on_each<M: MemoryModel>(
         Option<usize>,
     )> = Vec::new();
     prefix.reserve_items(&mut lifetimes, selected.entries().len())?;
+    let mut missing_relationship = false;
     for (position, observation) in document.observations.iter().enumerate() {
         prefix.admit_work(selected.entries().len() as u128)?;
         let original = original_indices[position];
@@ -2979,12 +3010,9 @@ fn inspect_on_each<M: MemoryModel>(
             .enumerate()
             .find(|(_, binding)| binding.observation() == original)
         else {
-            return Ok(incomplete());
+            missing_relationship = true;
+            continue;
         };
-        // No typed key of its own: relationship authority is unavailable.
-        if observation.instance.is_none() {
-            return Ok(incomplete());
-        }
         let Some(activation) = prefix.transition(binding.activation()) else {
             return selected_invalid(prefix, entry, "activation");
         };
@@ -2994,18 +3022,41 @@ fn inspect_on_each<M: MemoryModel>(
         let Some(instance) = activation.started_instance() else {
             return selected_invalid(prefix, entry, "activation");
         };
-        let Some(step) = prepared.by_observation[original] else {
-            if fanout_observation_reaches_join(
-                prefix,
-                protocol,
-                document,
-                closure,
-                observation,
-                Some(binding.instance()),
-            )? {
+        for other in selected.entries().iter().take(entry) {
+            prefix.admit_work(original_indices.len() as u128 + 1)?;
+            if !original_indices.contains(&other.observation()) {
                 continue;
             }
-            return Ok(incomplete());
+            prefix.admit_work(
+                (binding.instance().authority().len()
+                    + binding.instance().identity().len()
+                    + other.instance().authority().len()
+                    + other.instance().identity().len()) as u128
+                    + 1,
+            )?;
+            if binding.instance() == other.instance() && binding.activation() != other.activation()
+            {
+                return selected_invalid(prefix, entry, "activation");
+            }
+            if binding.activation() == other.activation() && binding.instance() != other.instance()
+            {
+                return selected_invalid(prefix, entry, "instance");
+            }
+        }
+        let Some(step) = prepared.by_observation[original] else {
+            if observation.instance.is_none()
+                || !fanout_observation_reaches_join(
+                    prefix,
+                    protocol,
+                    document,
+                    closure,
+                    observation,
+                    Some(binding.instance()),
+                )?
+            {
+                missing_relationship = true;
+            }
+            continue;
         };
         if step <= binding.activation() {
             return selected_invalid(prefix, entry, "activation");
@@ -3018,26 +3069,6 @@ fn inspect_on_each<M: MemoryModel>(
             .is_none_or(|thread| thread.instance != instance)
         {
             return selected_invalid(prefix, entry, "activation");
-        }
-        if !matches!(
-            observation.kind,
-            ObservationKind::Event | ObservationKind::Finish
-        ) {
-            // Other action families need their own native lifecycle join
-            // before they can authorize a complete on-each result.
-            return Ok(incomplete());
-        }
-        if !physical_kind(observation.kind, action.kind())
-            || !node_matches(system, prefix, protocol, step, instance, observation)?
-        {
-            return evidence_invalid_at(prefix, "/lifecycle/bindings", entry, "transition");
-        }
-        match record_matches(system, prefix, protocol, step, observation)?.0 {
-            None => return Ok(incomplete()),
-            Some(false) => {
-                return evidence_invalid_at(prefix, "/observations", original, "record");
-            }
-            Some(true) => {}
         }
         for index in binding.activation() + 1..=step {
             prefix.admit_work(1)?;
@@ -3059,6 +3090,32 @@ fn inspect_on_each<M: MemoryModel>(
             {
                 return selected_invalid(prefix, entry, "activation");
             }
+        }
+        // A missing key cannot bind an observation to a workflow by default.
+        // Still check independent activation and lifetime claims for every entry.
+        if observation.instance.is_none()
+            || !matches!(
+                observation.kind,
+                ObservationKind::Event | ObservationKind::Finish
+            )
+        {
+            missing_relationship = true;
+            continue;
+        }
+        if !physical_kind(observation.kind, action.kind())
+            || !node_matches(system, prefix, protocol, step, instance, observation)?
+        {
+            return evidence_invalid_at(prefix, "/lifecycle/bindings", entry, "transition");
+        }
+        match record_matches(system, prefix, protocol, step, observation)?.0 {
+            None => {
+                missing_relationship = true;
+                continue;
+            }
+            Some(false) => {
+                return evidence_invalid_at(prefix, "/observations", original, "record");
+            }
+            Some(true) => {}
         }
         let lifetime = if let Some(lifetime) =
             lifetimes
@@ -3086,30 +3143,9 @@ fn inspect_on_each<M: MemoryModel>(
         } else if lifetime.3.is_some() {
             return selected_invalid(prefix, entry, "activation");
         }
-        for other in selected.entries().iter().take(entry) {
-            prefix.admit_work(original_indices.len() as u128 + 1)?;
-            if !original_indices.contains(&other.observation()) {
-                continue;
-            }
-            prefix.admit_work(
-                (binding.instance().authority().len()
-                    + binding.instance().identity().len()
-                    + other.instance().authority().len()
-                    + other.instance().identity().len()) as u128
-                    + 1,
-            )?;
-            if binding.instance() == other.instance() && binding.activation() != other.activation()
-            {
-                return selected_invalid(prefix, entry, "activation");
-            }
-            if binding.activation() == other.activation() && binding.instance() != other.instance()
-            {
-                return selected_invalid(prefix, entry, "instance");
-            }
-        }
     }
 
-    if lifetimes.is_empty() {
+    if missing_relationship || lifetimes.is_empty() {
         return Ok(incomplete());
     }
     let mut selected_for_prefix = 0usize;
