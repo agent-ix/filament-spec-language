@@ -805,7 +805,7 @@ fn run_selected_package_clause(
     let frame = frame_owner.map(|owner| owner.frame_operation(identity).map_err(|_| refuse_fault())).transpose()?;
     let frame = frame.filter(|frame| package.input().operations.declared_by(frame.declaring.clone()).iter()
         .any(|operation| operation.name() == frame.operation && !operation.effect().is_empty()));
-    use fsl_package_read::AnalysisView;
+    use fsl_package_read::analysis_view::AnalysisView;
     let temporal = bare.clause_names().iter().any(|row| bare.node_key(&row.declaration).as_ref() == Some(identity));
     if package.state_clause_at(identity).is_none() && frame.is_none() && !temporal {
         return Err(refuse("clause", "unknown-member"));
@@ -1504,7 +1504,7 @@ fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
         return Some(clause.name.clone());
     }
     if let Some(package) = system.input().package_owner() {
-        use fsl_package_read::AnalysisView;
+        use fsl_package_read::analysis_view::AnalysisView;
         if let Some(row) = package.package().clause_names().iter()
             .find(|row| package.package().node_key(&row.declaration).as_ref() == Some(identity)) {
             return Some(row.name.to_string());

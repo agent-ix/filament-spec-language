@@ -5,7 +5,7 @@ use super::*;
 
 pub(crate) fn call_prepared_package_function(
     world: &BareWorld,
-    projection: &fsl_package_read::ReaderProtocolProjection,
+    projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
     meter: &mut Meter,
@@ -17,7 +17,7 @@ pub(crate) fn call_prepared_package_function(
 
 pub(super) fn call(
     world: &BareWorld,
-    projection: &fsl_package_read::ReaderProtocolProjection,
+    projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
     meter: &mut Meter,

@@ -3,7 +3,8 @@
 
 use super::*;
 use filament_semantic_value::declaration::TypeEnvironment;
-use fsl_package_read::{AnalysisView, ReaderProtocolProjection};
+use fsl_package_read::analysis_view::AnalysisView;
+use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
 
 enum Owner<'a> {
     Source(&'a fsl_package_base::CheckedPackage),
