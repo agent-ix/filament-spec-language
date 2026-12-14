@@ -164,6 +164,14 @@ item reports it.
 | FR-991-AC-3 | The same counterexample with its last step's transition identity changed is refused, `code()` `invalid_runtime_input`, `cause()` `invalid-value` and `position()` that step's index. With an extra step appended that is enabled at the deadlock state, it returns `ReplayParity`. | Test (TC-2802) |
 | FR-991-AC-4 | FR-895-AC-5's recording, supplied by the caller as the retained recording (assessment declines it and publishes no counterexample), with `trace_position: Some(i)` at the unexpected `Tell` send's actual array index, returns `Reproduced`. With `Some(i)` one earlier it returns `ReplayParity`. FR-895-AC-61's compact/permuted recording controls reproduce at compact array positions 1 and 0 respectively, rejecting original-index or causal-rank substitutions without acquiring original authority from caller metadata. FR-895-AC-60's eligible closed-absence controls reproduce with None only after checking the actual declared missing obligation, checked target and its own closing prerequisites; open absence or refuted-plus-None with different decisive evidence does not reproduce, and actual evaluated readings retain Some(i). Replacing the required deciding_node with a different admitted checked node returns ReplayParity for both Some(i) and eligible None, including same-refuted-label controls; labels and position absence do not substitute for this identity check. A recording naming the undeclared role `Courier` is refused `invalid_runtime_input`, cause `missing-name`. | Test (TC-2803) |
 
+The every-behaviour replay SHALL be performed by the independent checker
+against this checked subject and the actual global-conformance obligation,
+including FR-896's pending exactly-once delivery at Finish. The public
+entry retains its signature and requires no source text. An ordinary
+deadlock selection cannot acquire the global-conformance rule by sharing
+the protocol occurrence. Cancellation and native refusal code, cause and
+position remain those of the original invocation.
+
 ## Dependencies
 
 - [FR-896](FR-896-decide-a-global-conformance-claim-over-the-protocol-system-or-a-recording.md)
