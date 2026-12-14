@@ -452,42 +452,77 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
         let ws = Workspace::new(&format!(
             "missing-contract-binding-{typed}-{population_bound}"
         ));
-        // The sibling reads a separately bound original model, so neither missing
-        // Config binding can affect its implementation-bound postcondition.
-        let unit = std::str::from_utf8(world.source_bytes()).unwrap()
-            .replace("model Config = \"test/config\";", "model Config = \"test/config\";\nmodel Bound = \"test/bound\";\nbound BoundHistory on Bound::config_history [1]")
-            .replace("post Sibling using v on Config::", "post Sibling using v on Bound::")
-            .replace("abstraction A using v {", "abstraction A using v {\ntype Bound::ConfigVersion to \"bound::Version\" { versionNumber to \"number\"; };\npopulation Bound::config_history to \"bound::history\";\noperation Bound::ConfigVersion::attemptUpdate to \"bound::update\" receiver \"self\" ();" );
-        let mut snapshots = world
-            .snapshot_bytes()
-            .map(|(_, bytes)| bytes.clone())
-            .collect::<Vec<_>>();
-        let mut sibling_snapshot: Value = serde_json::from_slice(&snapshots[0]).unwrap();
-        sibling_snapshot["identity"]["identity"] = json!("bound-start");
-        sibling_snapshot["model"]["identity"] = json!("test/bound");
-        sibling_snapshot["populations"][0]["population"] = json!("ix://test/bound/config_history");
-        sibling_snapshot["populations"][0]["objects"][0]["type"] =
-            json!("ix://test/bound/ConfigVersion");
-        snapshots.push(serde_json::to_vec(&sibling_snapshot).unwrap());
+        // Independent declared object/population domains share this one admitted
+        // model, while the sibling retains all three of its real bindings.
+        let unit = std::str::from_utf8(world.source_bytes())
+            .unwrap()
+            .replace(
+                "post Sibling using v on Config::ConfigVersion",
+                "post Sibling using v on Config::SiblingVersion",
+            )
+            .replace(
+                "abstraction A using v {",
+                r#"bound SiblingHistory on Config::siblings [1]
+abstraction A using v {
+type Config::SiblingVersion to "bound::Version" { versionNumber to "number"; };
+population Config::siblings to "bound::history";
+operation Config::SiblingVersion::attemptUpdate to "bound::update" receiver "self" ();"#,
+            );
+        let mut model: Value = serde_json::from_slice(world.document_bytes()).unwrap();
+        let original = model["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["identity"] == "ix://test/config/ConfigVersion")
+            .unwrap();
+        let sibling_type: Value = serde_json::from_str(&original.to_string().replace(
+            "ix://test/config/ConfigVersion",
+            "ix://test/config/SiblingVersion",
+        ))
+        .unwrap();
+        model["types"].as_array_mut().unwrap().push(sibling_type);
+        let mut sibling_population: Value = serde_json::from_str(
+            &model["populations"][0]
+                .to_string()
+                .replace(
+                    "ix://test/config/config_history",
+                    "ix://test/config/siblings",
+                )
+                .replace(
+                    "ix://test/config/ConfigVersion",
+                    "ix://test/config/SiblingVersion",
+                ),
+        )
+        .unwrap();
+        sibling_population["members"] = json!(["ix://test/config/SiblingVersion"]);
+        model["populations"]
+            .as_array_mut()
+            .unwrap()
+            .push(sibling_population);
+        let (_, bytes) = world.snapshot_bytes().next().unwrap();
+        let mut snapshot: Value = serde_json::from_slice(bytes).unwrap();
+        let mut sibling_population = snapshot["populations"][0].clone();
+        sibling_population["population"] = json!("ix://test/config/siblings");
+        sibling_population["objects"][0]["type"] = json!("ix://test/config/SiblingVersion");
+        snapshot["populations"]
+            .as_array_mut()
+            .unwrap()
+            .push(sibling_population);
         let path = request_over(
             &ws,
             &unit,
-            world.document_bytes(),
-            &snapshots,
+            &serde_json::to_vec(&model).unwrap(),
+            &[serde_json::to_vec(&snapshot).unwrap()],
             json!({"items":[{"claim":"Bounded", "kind":"operation-contract"}, {"claim":"Sibling", "kind":"operation-contract"}]}),
         );
-        let sibling_model = crate::graph_world::Model {
-            package: "test/bound",
-            alias: "Bound",
-            ..config_version()
-        };
-        ws.write("bound-model.json", &sibling_model.document());
-        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        request["request"]["models"].as_array_mut().unwrap().push(json!({
-            "format":"semantic-ir/2.0.0", "source":{"file":"bound-model.json", "authority":"test", "identity":"bound-model", "document":"Bound", "formal_revision":1}
-        }));
-        ws.write("analyze.json", request.to_string().as_bytes());
+        let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let source = analyze(&path);
+        assert_eq!(
+            source.document()["items"].as_array().map(Vec::len),
+            Some(2),
+            "the genuine two-object source request settles items: {}",
+            source.document()
+        );
         let (members, _) = package_selection(&ws, &request["request"]);
         std::fs::remove_file(ws.path("program.fsl")).unwrap();
         std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
@@ -500,6 +535,13 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
             ),
         );
         assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert!(
+            package.document()["items"]
+                .as_array()
+                .is_some_and(|items| items.len() == 2),
+            "the source-removed package request settles both items: {}",
+            package.document()
+        );
         for index in 0..2 {
             assert_eq!(
                 package.item(index)["record"],
