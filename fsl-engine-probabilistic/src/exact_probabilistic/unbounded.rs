@@ -1000,6 +1000,7 @@ fn decide_expected_reward_using_budget(
     Ok(result)
 }
 
+#[implements("FR-198-AC-2")]
 fn expected_reward(
     product: &ProbProduct,
     target: &[bool],
@@ -2294,7 +2295,7 @@ pub(super) fn policy_iteration(
     }
 }
 
-#[implements("FR-198-AC-2", "FR-198-AC-4")]
+#[implements("FR-198-AC-2")]
 fn policy_iteration_reward(
     graph: &Graph<'_>,
     fixed: &[Option<Rational>],
