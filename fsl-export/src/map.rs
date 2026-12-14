@@ -1240,9 +1240,8 @@ mod tests {
         ))
         .unwrap();
         fsl_package::test_support::apply_json_patch(&mut wire, &patch).unwrap();
-        let bytes = include_bytes!(
-            "../../tests/fixtures/guard-families-selected-subject.canonical.json"
-        );
+        let bytes =
+            include_bytes!("../../tests/fixtures/guard-families-selected-subject.canonical.json");
         assert_eq!(
             serde_json::from_slice::<Value>(bytes).unwrap(),
             wire,
@@ -1259,70 +1258,88 @@ mod tests {
                 .join("proposals/checked-package-v2/domain-package-acme-guard-families.json"),
         )
         .unwrap();
-        let clauses = package_clauses(&admitted).unwrap();
-        let names = vec!["GroupedSubject".to_owned()];
-        let selection = MapSelection::new(target, &names, &[], false);
-        let mapped = map_package(
-            &admitted,
-            "guard-families",
-            &clauses,
-            &[document],
-            None,
-            &selection,
-            &crate::ExportRequestLimits::default().effective(),
-        )
-        .unwrap();
-        let Mapped::Assembled {
-            text,
-            unlowered: Some(unlowered),
-            records,
-            ..
-        } = mapped
-        else {
-            panic!("{} must expose a typed unsupported family", target.family())
-        };
-        assert_eq!(unlowered.construct, "timed_model/clock_guard/families");
-        assert!(unlowered.detail.contains("selected-slot union"));
-        assert_eq!(unlowered.obligation, "GroupedSubject");
-        assert!(!unlowered.fault);
-        let actual = &admitted.resolved_graph().nodes[94].node_id;
+        let nodes = &admitted.resolved_graph().nodes;
+        assert_eq!(nodes[27].semantic_type, nodes[65].semantic_type);
+        assert_ne!(nodes[99].semantic_type, nodes[27].semantic_type);
+        assert_eq!(nodes[99].semantic_type, nodes[98].node_id);
         assert_eq!(
-            unlowered.node,
-            fsl_replay::shared_wire::node_id_text::node_text(actual).unwrap()
+            serde_json::to_value(&nodes[98].body).unwrap()["members"][0]["target"],
+            serde_json::to_value(&nodes[97].node_id).unwrap()
         );
-        let mut locus = serde_json::to_value(
-            &admitted
-                .source_map()
+        assert_eq!(
+            serde_json::to_value(&nodes[97].node_id).unwrap()["path"][2],
+            "ix://acme/orders/Gadget"
+        );
+        let mapped_for = |package: &CheckedPackageV2, name: &str| {
+            let clauses = package_clauses(package).unwrap();
+            let names = vec![name.to_owned()];
+            let selection = MapSelection::new(target, &names, &[], false);
+            map_package(
+                package,
+                "guard-families",
+                &clauses,
+                std::slice::from_ref(&document),
+                None,
+                &selection,
+                &crate::ExportRequestLimits::default().effective(),
+            )
+            .unwrap()
+        };
+        for name in ["GroupedSubject", "Clause0"] {
+            let mapped = mapped_for(&admitted, name);
+            let Mapped::Assembled {
+                text,
+                unlowered: Some(unlowered),
+                records,
+                ..
+            } = mapped
+            else {
+                panic!("{} must expose a typed unsupported family", target.family())
+            };
+            assert_eq!(unlowered.construct, "timed_model/clock_guard/families");
+            assert!(unlowered.detail.contains("selected-slot union"));
+            assert_eq!(unlowered.obligation, name);
+            assert!(!unlowered.fault);
+            let actual = &admitted.resolved_graph().nodes[94].node_id;
+            assert_eq!(
+                unlowered.node,
+                fsl_replay::shared_wire::node_id_text::node_text(actual).unwrap()
+            );
+            let mut locus = serde_json::to_value(
+                &admitted
+                    .source_map()
+                    .iter()
+                    .find(|row| row.node_id == *actual)
+                    .unwrap()
+                    .regions[0],
+            )
+            .unwrap();
+            locus["kind"] = json!("region");
+            assert_eq!(unlowered.locus, locus);
+            assert!(text.is_empty(), "no partial target source");
+            assert!(records
                 .iter()
-                .find(|row| row.node_id == *actual)
-                .unwrap()
-                .regions[0],
+                .all(|record| record.disposition != Disposition::Preserved));
+        }
+        let legacy = fsl_package::test_support::admitted_fixture_bytes(
+            "fixtures/positive-guard-families.json",
+            include_bytes!("../../tests/fixtures/guard-families-legacy.canonical.json"),
         )
         .unwrap();
-        locus["kind"] = json!("region");
-        assert_eq!(unlowered.locus, locus);
-        assert!(text.is_empty(), "no partial target source");
-        assert!(records
+        assert!(fsl_package::TimedModelNodes::from_admitted(&legacy)
+            .unwrap()
             .iter()
-            .all(|record| record.disposition != Disposition::Preserved));
-        let unrelated = vec!["Clause0".to_owned()];
-        let selection = MapSelection::new(target, &unrelated, &[], false);
-        let document = std::fs::read(
-            directory
-                .path()
-                .join("proposals/checked-package-v2/domain-package-acme-guard-families.json"),
-        )
-        .unwrap();
-        let mapped = map_package(
-            &admitted,
-            "guard-families",
-            &clauses,
-            &[document],
-            None,
-            &selection,
-            &crate::ExportRequestLimits::default().effective(),
-        )
-        .unwrap();
+            .flat_map(|model| &model.guards)
+            .all(|guard| guard.parts.iter().all(|part| part.families.is_empty())));
+        assert!(legacy
+            .resolved_graph()
+            .nodes
+            .iter()
+            .any(|node| node.node_id == nodes[97].node_id));
+        let with_family = mapped_for(&admitted, "UnrelatedSubject");
+        let without_family = mapped_for(&legacy, "UnrelatedSubject");
+        assert_same_family_mapping(&with_family, &without_family);
+        let mapped = mapped_for(&legacy, "Clause0");
         let Mapped::Assembled {
             unlowered: Some(unrelated),
             ..
@@ -1340,6 +1357,56 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    fn assert_same_family_mapping(left: &Mapped, right: &Mapped) {
+        let (
+            Mapped::Assembled {
+                text: lt,
+                name_map: ln,
+                records: lr,
+                unlowered: Some(lu),
+                work: lw,
+                regions_written: lg,
+            },
+            Mapped::Assembled {
+                text: rt,
+                name_map: rn,
+                records: rr,
+                unlowered: Some(ru),
+                work: rw,
+                regions_written: rg,
+            },
+        ) = (left, right)
+        else {
+            panic!("both selected subjects retain their full unsupported outcome")
+        };
+        assert_eq!(lt, rt);
+        assert_eq!(ln, rn);
+        assert_eq!(lr, rr);
+        assert_eq!(lw, rw);
+        assert_eq!(lg, rg);
+        assert_eq!(
+            (
+                &lu.obligation,
+                &lu.construct,
+                &lu.detail,
+                &lu.node,
+                &lu.locus,
+                lu.fault
+            ),
+            (
+                &ru.obligation,
+                &ru.construct,
+                &ru.detail,
+                &ru.node,
+                &ru.locus,
+                ru.fault
+            )
+        );
+        assert_eq!(lu.obligation, "UnrelatedSubject");
+        assert_eq!(lu.construct, "value/parameter");
+        assert!(lu.detail.contains("no object type"));
     }
 
     #[test]

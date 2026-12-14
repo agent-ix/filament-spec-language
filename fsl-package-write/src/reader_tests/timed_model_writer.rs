@@ -80,6 +80,11 @@ fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
         written.package().bytes(),
     )
     .unwrap();
+    let original_wire: Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/fixtures/guard-families-witness.canonical.json"
+    ))
+    .unwrap();
+    let written_wire: Value = serde_json::from_slice(written.package().bytes()).unwrap();
     assert_eq!(
         crate::read::TimedModelNodes::from_admitted(&reread).unwrap(),
         models
@@ -128,6 +133,31 @@ fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
             serde_json::to_vec(source).unwrap(),
             serde_json::to_vec(output).unwrap(),
             "legacy node bytes unchanged"
+        );
+        let source_index = original
+            .resolved_graph()
+            .nodes
+            .iter()
+            .position(|node| node.node_id == guard.metadata.node_id)
+            .unwrap();
+        let output_index = reread
+            .resolved_graph()
+            .nodes
+            .iter()
+            .position(|node| node.node_id == guard.metadata.node_id)
+            .unwrap();
+        for field in ["body", "node_id"] {
+            assert_eq!(
+                serde_json::to_vec(&original_wire["semantic_graph"]["nodes"][source_index][field])
+                    .unwrap(),
+                serde_json::to_vec(&written_wire["semantic_graph"]["nodes"][output_index][field])
+                    .unwrap(),
+                "legacy wire {field} bytes unchanged"
+            );
+        }
+        assert_eq!(
+            original_wire["semantic_graph"]["operand_rows"][source_index],
+            written_wire["semantic_graph"]["operand_rows"][output_index]
         );
         legacy += 1;
     }
