@@ -307,7 +307,7 @@ pub(super) fn prepared_item<'a>(
                     Some(DeclarationFamily::RealTime),
                     Mode::Bounded,
                     crate::zone_check::manifest::BACKEND_ID,
-                    move |_, _, _, _, _| EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    move |_, _, _, _, _| Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                 ))
             }
         };
@@ -332,7 +332,9 @@ pub(super) fn prepared_item<'a>(
                     Mode::Bounded,
                     crate::zone_check::manifest::BACKEND_ID,
                     move |_, _, _, _, _| {
-                        EngineReport::Refused(super::items::preparation_refusal(&original))
+                        Ok(EngineReport::Refused(super::items::preparation_refusal(
+                            &original,
+                        )))
                     },
                 ))
             }
