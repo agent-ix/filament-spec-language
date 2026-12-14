@@ -121,12 +121,12 @@ fn the_handoff_native_join_storage_member_bounds_its_budget() {
     );
 }
 
-/// FINDING (observed behaviour): on a handoff compile the `--limit`
-/// `i2.native_join_storage` never reaches the handoff's `NativeJoinBudget`
-/// (only the request member does), and `--limit i2.work_units` bounds the
-/// compile's own intake reader instead, refusing at stage `intake`.
+/// Reproduces a listed QSL-4646 finding, not AC-66 evidence: on a handoff
+/// compile `--limit i2.native_join_storage=1` never reaches the handoff's
+/// `NativeJoinBudget` (only the request member configures it), and
+/// `--limit i2.work_units=1` bounds the compile's own intake reader instead,
+/// refusing at stage `intake`. A fix to the handoff turns this test red.
 #[test]
-#[trace("FR-255-AC-66")]
 fn a_limit_override_does_not_reach_the_handoff_native_join_budget() {
     let storage = BTreeMap::from([(Setting::I2NativeJoinStorage, 1_u64)]);
     handoff_compile(WIDE, WIDE, &storage).expect("the storage override is not read by the handoff");

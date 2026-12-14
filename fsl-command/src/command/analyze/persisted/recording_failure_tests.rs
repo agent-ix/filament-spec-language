@@ -500,22 +500,24 @@ fn genuine_source_and_package_partial_ok_accounting_cannot_use_err_omission() {
     }
 }
 
-/// What one package-route recording run does under a caller I2 bound.
-enum NativeProbe {
-    /// The run stopped before the recording result could be read.
-    Stopped,
+/// What one package-route recording run does under a caller
+/// `i2.native_join_storage` bound.
+#[derive(Debug)]
+enum StorageProbe {
+    /// The original computation did not recover the recorded instance.
+    Stopped(String),
     /// The original result read back within the bound.
     Read,
     /// The read-back was refused; the legacy view's details.
     Denied(Value),
 }
 
-fn native_probe(setting: fsl_foundation::Setting, bound: u64) -> NativeProbe {
+fn storage_probe(bound: u64) -> StorageProbe {
     let directory = fixture("package");
     let mut caller = caller_limits();
     assert!(fsl_foundation::SettingLimits::set_bound(
         &mut caller,
-        setting,
+        fsl_foundation::Setting::I2NativeJoinStorage,
         bound
     ));
     command::with_analyze_execution(
@@ -528,63 +530,61 @@ fn native_probe(setting: fsl_foundation::Setting, bound: u64) -> NativeProbe {
         &Cancel::new(),
         |execution| {
             let (reader, compute) = execution.into_parts();
-            let Ok(fresh) = compute.execute() else {
-                return NativeProbe::Stopped;
+            let fresh = match compute.execute() {
+                Ok(fresh) => fresh,
+                Err(error) => return StorageProbe::Stopped(format!("{error:?}")),
             };
-            if fresh.value.as_value()["items"][0]["instance_recovery"][0]["outcome"] != "recovered"
-            {
-                return NativeProbe::Stopped;
+            let recovered = &fresh.value.as_value()["items"][0]["instance_recovery"][0];
+            if recovered["outcome"] != "recovered" {
+                return StorageProbe::Stopped(recovered.to_string());
             }
             let bytes = fresh.value.to_bytes().unwrap();
             match reader.read_recording_result(&bytes, READ_LIMITS) {
-                Ok(_) => NativeProbe::Read,
+                Ok(_) => StorageProbe::Read,
                 Err(error) => {
                     let failure = reader.recording_result_error(error);
                     let legacy = command::output::error(&failure, false).unwrap();
-                    NativeProbe::Denied(legacy["details"].clone())
+                    StorageProbe::Denied(legacy["details"].clone())
                 }
             }
         },
     )
-    .unwrap_or(NativeProbe::Stopped)
+    .unwrap_or_else(|error| StorageProbe::Stopped(format!("{error:?}")))
 }
 
-/// FR-255-AC-67: a package-route recording run does native-join work before
-/// its result is read back. With the caller's I2 bound one unit below what
-/// the run and the read need, the read is refused and its details report the
-/// non-zero consumed count of the run's `NativeJoinBudget`.
+/// FR-255-AC-67: a package-route recording reads its original result back
+/// at the measured `i2.native_join_storage` need. One unit below it, the
+/// computation still recovers the instance and the read-back's native-join
+/// storage charge is refused, reporting the setting, the configured bound
+/// and the non-zero consumed storage count of the run's `NativeJoinBudget`.
 #[test]
 #[trace("FR-255-AC-67")]
-fn a_recording_read_refusal_reports_the_native_join_budget_consumed_count() {
-    let mut denied = 0;
-    for setting in [
-        fsl_foundation::Setting::I2WorkUnits,
-        fsl_foundation::Setting::I2NativeJoinStorage,
-    ] {
-        assert!(matches!(native_probe(setting, 1 << 40), NativeProbe::Read));
-        let (mut low, mut high) = (0_u64, 1_u64 << 40);
-        while high - low > 1 {
-            let middle = low + (high - low) / 2;
-            if matches!(native_probe(setting, middle), NativeProbe::Read) {
-                high = middle;
-            } else {
-                low = middle;
-            }
-        }
-        match native_probe(setting, high - 1) {
-            NativeProbe::Denied(details) => {
-                denied += 1;
-                assert_eq!(details["setting"], setting.name(), "{details}");
-                assert_eq!(details["bound"], (high - 1).to_string(), "{details}");
-                let consumed: u64 = details["consumed"]
-                    .as_str()
-                    .and_then(|text| text.parse().ok())
-                    .unwrap_or_else(|| panic!("a consumed count: {details}"));
-                assert!(consumed > 0, "{details}");
-            }
-            NativeProbe::Stopped => {}
-            NativeProbe::Read => panic!("{}: one below the need reads", setting.name()),
+fn a_recording_storage_refusal_reports_the_native_join_budget_consumed_storage() {
+    let storage = fsl_foundation::Setting::I2NativeJoinStorage;
+    let (mut low, mut high) = (0_u64, 1_u64 << 40);
+    assert!(matches!(storage_probe(high), StorageProbe::Read));
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if matches!(storage_probe(middle), StorageProbe::Read) {
+            high = middle;
+        } else {
+            low = middle;
         }
     }
-    assert!(denied > 0, "a read-back denial reports the consumed count");
+    let need = high;
+    assert!(matches!(storage_probe(need), StorageProbe::Read), "{need}");
+    let StorageProbe::Denied(details) = storage_probe(need - 1) else {
+        panic!(
+            "one below the read-back need {need}, the read-back refuses: {:?}",
+            storage_probe(need - 1)
+        );
+    };
+    assert_eq!(details["setting"], storage.name(), "{details}");
+    assert_eq!(details["bound"], (need - 1).to_string(), "{details}");
+    let consumed: u64 = details["consumed"]
+        .as_str()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or_else(|| panic!("a consumed storage count: {details}"));
+    assert!(consumed > 0, "{details}");
+    assert!(consumed <= need - 1, "{details}");
 }

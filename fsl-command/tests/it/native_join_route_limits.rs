@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 #[allow(dead_code, reason = "this module uses only the analyze fixtures")]
 mod analyze_support;
 
+const WIDE: u64 = 1 << 40;
 const SETTINGS: [Setting; 2] = [Setting::I2WorkUnits, Setting::I2NativeJoinStorage];
 
 const SQ: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -79,9 +80,24 @@ fn run_under(request: &Path, setting: Setting, bound: u64) -> Result<(u8, Value)
     .map_err(|error| error.value().expect("a refusal envelope").clone())
 }
 
-/// FR-255-AC-66: on the synthesis route each setting bounds the native-join
-/// allowance: the need passes, one below it is refused with the denied native
-/// charge and the `LimitExceeded` of that setting at the bound.
+/// The refusal of `request` under the caller limit `setting=bound`.
+fn run_error_under(request: &Path, setting: Setting, bound: u64) -> Option<Box<command::RunError>> {
+    let limits = BTreeMap::from([(setting, bound)]);
+    command::run(&RunRequest {
+        overrides: RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+        ..RunRequest::new(request, &crate::negotiation::Fr290)
+    })
+    .err()
+}
+
+/// FR-255-AC-66: on the synthesis route each setting bounds the native join of
+/// the checked-package admission. The measured need passes; one unit below it
+/// is refused by that admission, as the typed `ClauseRequest` of the
+/// `synthesis` member (not the reader's `PackageReadLimit`, which carries a
+/// limit).
 #[trace("FR-255-AC-66")]
 #[test]
 fn the_callers_i2_limits_bound_the_native_join_budget_of_synthesis() {
@@ -91,54 +107,111 @@ fn the_callers_i2_limits_bound_the_native_join_budget_of_synthesis() {
         PICK,
         ("synthesis", json!({"declaration": "Pick"})),
     );
-    for (setting, spelling, charge) in [
-        (Setting::I2WorkUnits, "I2WorkUnits", "kind: Work"),
-        (
-            Setting::I2NativeJoinStorage,
-            "I2NativeJoinStorage",
-            "kind: Storage",
-        ),
-    ] {
+    for setting in SETTINGS {
         let passes = |bound| {
             run_under(&request, setting, bound).is_ok_and(|(exit, document)| {
                 exit == 0 && document["synthesis"]["status"] == "candidate"
             })
         };
         let need = smallest_sufficient(1 << 40, passes);
+        assert!(need > 0, "{} bounds the route", setting.name());
+        let short = run_error_under(&request, setting, need - 1).expect("one below the need");
+        let command::RunCause::ClauseRequest { member, reason } = &short.cause else {
+            panic!("{}: {:?}", setting.name(), short.cause);
+        };
+        assert_eq!(member, "synthesis");
         assert!(
-            need > 0 && !passes(need - 1),
-            "{} bounds the route",
-            setting.name()
+            reason.starts_with("/request/synthesis: package admission:"),
+            "{reason}"
         );
-        let refusal = run_under(&request, setting, need - 1).expect_err("one below the need");
-        let text = refusal.to_string();
+        let envelope = short.value().expect("a refusal envelope").clone();
+        assert_eq!(envelope["code"], "invalid-request", "{envelope}");
+        assert_eq!(envelope["stage"], "request", "{envelope}");
+    }
+}
+
+/// FINDING (observed): the synthesis native-join denial is public as
+/// `invalid-request` at stage `request` with empty `details`; the denied
+/// setting and its bound survive only as Debug text inside the
+/// `ClauseRequest` reason (`fsl-command/src/command/synthesis.rs`, the
+/// `admit_checked_package_with_catalog` failure with no `limit`), never as a
+/// field. Not AC-66 evidence.
+#[test]
+fn the_synthesis_denial_names_its_setting_and_bound_only_in_text() {
+    let directory = tempfile::tempdir().unwrap();
+    let request = write_run_request(
+        directory.path(),
+        PICK,
+        ("synthesis", json!({"declaration": "Pick"})),
+    );
+    for (setting, spelling) in [
+        (Setting::I2WorkUnits, "I2WorkUnits"),
+        (Setting::I2NativeJoinStorage, "I2NativeJoinStorage"),
+    ] {
+        let need = smallest_sufficient(1 << 40, |bound| {
+            run_under(&request, setting, bound).is_ok_and(|(exit, _)| exit == 0)
+        });
+        let short = run_error_under(&request, setting, need - 1).expect("one below the need");
+        let envelope = short.value().expect("a refusal envelope").clone();
+        assert_eq!(envelope["details"], json!({}), "{envelope}");
+        let command::RunCause::ClauseRequest { reason, .. } = &short.cause else {
+            panic!("{:?}", short.cause);
+        };
         assert!(
-            text.contains("NativeJoinDeniedCharge")
-                && text.contains(charge)
-                && text.contains(&format!(
-                    "LimitExceeded {{ setting: {spelling}, configured_bound: {}",
-                    need - 1
-                )),
-            "one below the need of {need} is a native-join denial of {}: {text}",
-            setting.name()
+            reason.contains(&format!(
+                "setting: {spelling}, configured_bound: {}",
+                need - 1
+            )),
+            "{reason}"
         );
     }
 }
 
-/// FR-255-AC-66, observed: the settle route of a dependency-free `call` with
-/// requirement claims charges neither setting, so both limits pass at 0.
-#[trace("FR-255-AC-66")]
+/// The strict reads one `run` of `request` starts.
+fn strict_reads(request: &Path, setting: Setting, bound: u64) -> (usize, (u8, Value)) {
+    let before = fsl_package::test_support::strict_read_count();
+    let outcome = run_under(request, setting, bound).expect("the run settles");
+    (
+        fsl_package::test_support::strict_read_count() - before,
+        outcome,
+    )
+}
+
+/// FINDING (observed): the `run` call settle route never sees the caller's
+/// native-join limits. A dependency-free `call` with requirement claims
+/// settles over the admitted read-back (one strict read; the same call
+/// without `requirements` starts none) and passes at 0 and at the wide bound
+/// of both settings. The cause is
+/// `fsl-command/src/command/overrides.rs` `analyze_limits`, which copies the
+/// caller's settings into `observation`, `normalization`, `emit` and
+/// `expansion` only, so `settle_call`'s `limits.read.native_join_budget()`
+/// (`settle.rs`) is the published default. Not AC-66 evidence.
 #[test]
-fn the_settle_route_of_a_dependency_free_call_charges_no_native_join_allowance() {
+fn the_run_settle_route_native_join_budget_ignores_the_callers_i2_limits() {
     let directory = tempfile::tempdir().unwrap();
+    let call = json!({"function": "sq",
+        "arguments": [{"parameter": "x", "value": {"type":"integer","value":"3"}}]});
+    let plain = write_run_request(directory.path(), SQ, ("call", call));
+    let (reads, (exit, document)) = strict_reads(&plain, Setting::I2WorkUnits, 0);
+    assert_eq!((reads, exit), (0, 0), "no requirements: no admitted read");
+    assert!(document["requirements"].is_null(), "{document}");
+
     let call = json!({"function": "sq",
         "arguments": [{"parameter": "x", "value": {"type":"integer","value":"3"}}],
         "requirements": {}});
     let request = write_run_request(directory.path(), SQ, ("call", call));
     for setting in SETTINGS {
-        let (exit, document) = run_under(&request, setting, 0).expect("passes at a zero bound");
-        assert_eq!(exit, 0, "{}: {document}", setting.name());
-        assert_eq!(document["requirements"].as_array().map(Vec::len), Some(3));
+        for bound in [0, WIDE] {
+            let (reads, (exit, document)) = strict_reads(&request, setting, bound);
+            assert_eq!(
+                reads,
+                1,
+                "{}={bound}: the admitted read-back",
+                setting.name()
+            );
+            assert_eq!(exit, 0, "{}={bound}: {document}", setting.name());
+            assert_eq!(document["requirements"].as_array().map(Vec::len), Some(3));
+        }
     }
 }
 
@@ -172,12 +245,14 @@ fn analyze_under(request: &Path, setting: Setting, bound: u64) -> (u8, Value) {
     }
 }
 
-/// FR-255-AC-66, observed: a source-route analyze `simulation` item passes at
-/// the measured `i2.work_units` need and is refused one below it at stage S4,
-/// while `i2.native_join_storage` charges nothing on this route.
-#[trace("FR-255-AC-66")]
+/// FINDING (observed): a source-route `analyze` `simulation` item (an
+/// admitted family) passes at the measured `i2.work_units` need and is refused
+/// one below it at S4 by the compiled-package admission, `resource_exhausted`
+/// with no setting, bound or detail; `i2.native_join_storage` passes at 0 and
+/// at the wide bound, so no bound reaches the native join of
+/// `settle_over_admitted_package`. Not AC-66 evidence.
 #[test]
-fn the_analyze_route_charges_i2_work_units_at_package_admission_and_no_storage() {
+fn the_source_analyze_route_native_join_budget_is_not_reached_by_either_setting() {
     let directory = tempfile::tempdir().unwrap();
     let request = analyze_support::analyze_request_with_model(
         directory.path(),
@@ -196,12 +271,13 @@ fn the_analyze_route_charges_i2_work_units_at_package_admission_and_no_storage()
     let (exit, refusal) = analyze_under(&request, Setting::I2WorkUnits, need - 1);
     assert_ne!(exit, 0, "{refusal}");
     assert_eq!(refusal["last_stage"], "S4", "{refusal}");
-    assert_eq!(
-        refusal["diagnostics"][0]["code"], "resource_exhausted",
-        "{refusal}"
-    );
-    assert!(
-        settles(Setting::I2NativeJoinStorage, 0),
-        "storage is not charged"
-    );
+    let diagnostic = &refusal["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "resource_exhausted", "{refusal}");
+    assert_eq!(diagnostic["details"], Value::Null, "{refusal}");
+    for bound in [0, 1 << 20, 1 << 40] {
+        assert!(
+            settles(Setting::I2NativeJoinStorage, bound),
+            "storage {bound} is not charged"
+        );
+    }
 }
