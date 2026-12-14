@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 impl UnavailableSourceModels<'_> {
     /// Validate and retain the complete original timed projection once.
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     pub fn prepare_timed_models(
         &mut self,
         preparation: &mut InputPreparation<'_>,
@@ -20,11 +21,13 @@ impl UnavailableSourceModels<'_> {
     }
 
     /// The complete shape-validated cache, including unavailable source roots.
+    #[implements("FR-940-AC-77")]
     pub fn timed_model_nodes(&self) -> &[TimedModelNodes] {
         &self.timed_nodes
     }
 
     /// Project dense tables while retaining only this package's original source faults.
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     pub fn direct_dense_tables(
         &self,
         state: &StateModel,
@@ -51,6 +54,7 @@ impl UnavailableSourceModels<'_> {
         )
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     pub(crate) fn timed_root_unavailable(
         &self,
         root: &TimedModelNodes,
@@ -81,6 +85,7 @@ impl UnavailableSourceModels<'_> {
         Ok(false)
     }
 
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     pub(crate) fn consume_timed_root(
         &self,
         root: &TimedModelNodes,

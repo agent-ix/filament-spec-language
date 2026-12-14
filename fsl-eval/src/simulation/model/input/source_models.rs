@@ -6,6 +6,7 @@ pub(super) use fsl_package_read::source_model_availability::UnavailableSourceMod
 use fsl_package_read::source_model_read::SourceModelInputReadError;
 
 impl From<SourceModelInputReadError> for PendingPackageForm {
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn from(original: SourceModelInputReadError) -> Self {
         match original {
             SourceModelInputReadError::Source(fault) => Self::SourceModel(fault),
@@ -14,6 +15,7 @@ impl From<SourceModelInputReadError> for PendingPackageForm {
     }
 }
 
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 pub(super) fn dense_failure(
     original: fsl_package_read::BareTimedModelFailure,
 ) -> PendingPackageForm {
