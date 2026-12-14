@@ -1387,6 +1387,119 @@ fn canonical_relationship_selection_uses_its_protocol_unit_and_source_role() {
     }
 }
 
+#[test]
+#[trace("FR-056-AC-76", "FR-218-AC-14")]
+fn canonical_relationship_name_is_independent_of_roles_and_hyphenated_boundaries() {
+    let declarations = "object Cell { relationship owns: Item [0, 2] inverse ownedBy [0, 2]; }\n\
+        object Item {}\nobject View {}";
+    for (owner, target, name, selectable) in [
+        ("Cell", "Item", "owns", true),
+        ("Cell-A", "Item-B", "owns", true),
+        ("Cell-A", "Item-B", "owns-extra", false),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = relationship_export_request(directory.path(), declarations, "semantic-ir/2.0.0");
+        let document_path = directory.path().join("model.json");
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&document_path).unwrap()).unwrap();
+        let owner_key = format!("ix://test/relationship-export/{owner}");
+        let target_key = format!("ix://test/relationship-export/{target}");
+        let canonical =
+            format!("ix://test/relationship-export/relationship/{owner}-{name}-{target}");
+        for declaration in document["types"].as_array_mut().unwrap() {
+            if declaration["identity"] == "ix://test/relationship-export/Cell" {
+                declaration["identity"] = json!(owner_key);
+                let relationship = &mut declaration["relationships"][0];
+                relationship["identity"] = json!(canonical);
+                relationship["sourceEnd"]["type"] = json!(owner_key);
+                relationship["sourceEnd"]["role"] = json!("owner");
+                relationship["targetEnd"]["type"] = json!(target_key);
+                relationship["targetEnd"]["role"] = json!("owned");
+            } else if declaration["identity"] == "ix://test/relationship-export/Item" {
+                declaration["identity"] = json!(target_key);
+            }
+        }
+        let bytes = serde_json::to_vec(&document).unwrap();
+        std::fs::write(document_path, &bytes).unwrap();
+        let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+        let (_, admitted) = fsl_semantics::model::intake::admit(
+            "test/relationship-export",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect("independent navigation roles and the complete canonical boundaries admit");
+        let records =
+            fsl_semantics::model::intake::read_records("test/relationship-export", &admitted)
+                .unwrap();
+        let relationship =
+            records
+                .iter()
+                .find_map(|record| match record {
+                    fsl_semantics::model::domain_package::DomainPackageRecord::Relationship(
+                        record,
+                    ) if record.key.node == canonical => Some(record),
+                    _ => None,
+                })
+                .unwrap();
+        assert_eq!(relationship.source.type_identity.node, owner_key);
+        assert_eq!(relationship.target.type_identity.node, target_key);
+        assert_eq!(relationship.source.role.as_deref(), Some("owner"));
+        assert_eq!(relationship.target.role.as_deref(), Some("owned"));
+
+        for (written, succeeds) in [
+            ("owns", selectable),
+            ("owner", false),
+            ("owned", false),
+            ("owns_extra", false),
+            ("nothing", false),
+        ] {
+            let program = RELATIONSHIP_PROTOCOL
+                .replace("M::Cell", "M::View")
+                .replace("M::owns", &format!("M::{written}"));
+            std::fs::write(directory.path().join("protocol.fsl"), &program).unwrap();
+            match command::compile(&command::CompileRequest::new(&path)) {
+                Ok(compiled) => {
+                    assert!(succeeds, "{canonical} must not export {written}");
+                    let package: Value = serde_json::from_slice(compiled.package_bytes()).unwrap();
+                    assert!(package["semantic_graph"]["nodes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|node| node["semantic_form"] == "relationship"
+                            && node["owner"]["node"] == canonical));
+                }
+                Err(error) => {
+                    let outcome: Value = serde_json::from_slice(
+                        &fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(Operation::Package),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    assert!(!succeeds, "{canonical} must export {written}: {outcome}");
+                    let [diagnostic] = outcome["diagnostics"].as_array().unwrap().as_slice() else {
+                        panic!("one unknown source name: {outcome}");
+                    };
+                    assert_eq!(outcome["last_stage"], "S3", "{outcome}");
+                    assert_eq!(diagnostic["code"], "missing_declaration", "{outcome}");
+                    assert_eq!(diagnostic["cause"], "missing-name", "{outcome}");
+                    assert_eq!(
+                        diagnostic["locus"]["source"]["identity"], "test:protocol.fsl",
+                        "{outcome}"
+                    );
+                    let start = program.find(&format!("M::{written}")).unwrap();
+                    assert_eq!(diagnostic["locus"]["start"], start, "{outcome}");
+                    assert_eq!(
+                        diagnostic["locus"]["end"],
+                        start + "M::".len() + written.len(),
+                        "{outcome}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The public command follows the channel-send `related by` recipe in
 /// `fsl-analyze`'s `package_channel_send_related_premises_enforce_source_package_parity`.
 #[test]
