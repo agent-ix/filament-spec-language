@@ -33,6 +33,7 @@ use crate::model::population::{MemberFieldValues, PopulationDocument, Population
 /// An invariant fault if the population, member order, selected view or field
 /// correspondence does not match the admitted snapshot; allocation refusal if
 /// retained storage cannot be reserved.
+#[implements("FR-106-AC-91", "FR-106-AC-93")]
 pub fn admitted_population_document(
     view: &EffectiveView,
     types: &TypeEnvironment,
@@ -153,6 +154,7 @@ fn copy(value: &str) -> Result<String, AdmissionFailure> {
     Ok(retained)
 }
 
+#[implements("FR-106-AC-91")]
 fn retain_field_values(
     field: filament_checked::key::DeclarationKey,
     slot: &FieldValue,

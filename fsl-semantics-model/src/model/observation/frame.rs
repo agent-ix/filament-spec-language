@@ -14,6 +14,7 @@
 //! refusal.
 
 use super::AdmissionRecordExt;
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_exact::{EffectiveId, ObjectReference, ValueType};
@@ -283,6 +284,7 @@ type AdmittedDelta = (Vec<ObjectReference>, Vec<ObjectReference>);
 /// post snapshot, then any population only `declared_created`/
 /// `declared_deleted` names (so 11.4 still checks it). A population missing
 /// from one side is an empty document there. Stops at the first finding.
+#[implements("FR-106-AC-40")]
 fn run<'a>(
     context: &FrameContext<'a>,
     binding: &FrameBinding<'_>,
@@ -440,6 +442,7 @@ pub(super) fn enforce(
 /// both machines; a changed field the operation's frame does not grant in
 /// `modifies` refuses naming the machine and the field. A context needs no
 /// `creates` or `deletes` grant and has no entry in `created` or `deleted`.
+#[implements("FR-106-AC-46")]
 pub(super) fn enforce_contexts<'a>(
     context: &FrameContext<'a>,
     machine: EffectiveId,

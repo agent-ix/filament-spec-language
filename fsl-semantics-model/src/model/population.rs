@@ -614,6 +614,7 @@ pub struct LookupKey {
 /// `member` declares no values for it. Shared by [`admit_binding`]'s
 /// `binding.subset-value` check and [`enforce_frame`]'s field-write check —
 /// both read exactly this same `PopulationMember.field_values` shape.
+#[implements("FR-106-AC-91")]
 fn values_of<'a>(member: &'a PopulationMember, field: &DeclarationKey) -> &'a [Value] {
     member
         .field_values
@@ -832,6 +833,7 @@ pub fn admit_binding(
 /// [`InvocationContext`] rather than its constituent fields: that type
 /// already exists to bundle exactly this admission surface for
 /// [`admit_invocation`]'s own two calls.
+#[implements("FR-106-AC-91", "FR-106-AC-93")]
 fn admit_binding_as(
     context: InvocationContext<'_>,
     document: &PopulationDocument,
@@ -1085,7 +1087,7 @@ fn admit_binding_as(
 /// (both routes retain admitted values and use the kernel's
 /// `planned_equality`). [`admit_binding`] and snapshot admission both call this
 /// one definition, so the charge order is shared.
-#[implements("FR-151-AC-10", "FR-106-AC-91")]
+#[implements("FR-151-AC-10", "FR-106-AC-91", "FR-106-AC-93")]
 pub(crate) fn check_subsetting<'v, E: 'v, Failure>(
     domain_package: &crate::model::domain_package::DomainPackage,
     index: &ModelIndex,
@@ -1442,6 +1444,7 @@ fn field_ordered(index: &ModelIndex, field: &DeclarationKey) -> bool {
 /// (order-insensitive, duplicate-count-sensitive) otherwise. A `Set` field's
 /// values are already unique by construction, so multiset equality reduces
 /// to set equality for it without a separate case.
+#[implements("FSpec-FR-046-AC-3")]
 fn field_values_equal(
     index: &ModelIndex,
     field: &DeclarationKey,
@@ -1629,6 +1632,7 @@ fn delete_granted(
 /// one -- FR-151's effect vocabulary grants `modifies`, `creates` and
 /// `deletes` only, and FR-143 treats the most-specific type as part of a
 /// reference's identity, never a mutable attribute.
+#[implements("FSpec-FR-046-AC-3")]
 pub fn decide_frame<V, E>(
     frame: &FrameDecision<'_>,
     pre: &[FrameObject<'_, V>],
@@ -1766,6 +1770,7 @@ enum BindingFrameFailure {
     Fault(InternalFault),
 }
 
+#[implements("FSpec-FR-046-AC-3")]
 fn enforce_frame(
     pre: &PopulationBinding,
     pre_document: &PopulationDocument,
@@ -1811,6 +1816,7 @@ fn enforce_frame(
 }
 
 /// `document`'s members as [`decide_frame`] reads them, in document order.
+#[implements("FSpec-FR-046-AC-3")]
 fn frame_objects(document: &PopulationDocument) -> Vec<FrameObject<'_, &[Value]>> {
     document
         .members

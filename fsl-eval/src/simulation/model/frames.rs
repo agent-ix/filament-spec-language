@@ -2705,6 +2705,7 @@ impl Run<'_, '_, '_> {
     }
 
     /// The frame decision for `population` from `before` to `after`.
+    #[implements("FR-120-AC-3")]
     fn decide_population(
         &self,
         population: &DeclarationKey,
