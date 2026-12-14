@@ -464,6 +464,30 @@ fn constrained_counter(name: &str, items: Value) -> crate::analyze_cli_support::
     ))
 }
 
+/// The item's accounting records the selected constraint `Wide` by the
+/// canonical node key of its `constraint` state clause: the key the checked
+/// request admitted for the name, and not `Low`'s.
+fn assert_records_wide(item: &Value) {
+    let recorded = &item["accounting"]["constraint"];
+    let admitted = &item["request"]["reductions"]["constraint"];
+    assert_eq!(recorded, admitted, "{item}");
+    assert_eq!(recorded["package"], "analyze-unit", "{item}");
+    assert_eq!(
+        recorded["path"].as_array().and_then(|path| path.get(..3)),
+        Some(&[json!("state"), json!("state_clause"), json!("constraint")][..]),
+        "{item}"
+    );
+    let low = constrained_counter(
+        "red-constraint-low-key",
+        json!([{"claim": "Bounded", "reductions": {"constraint": "Low"}}]),
+    )
+    .item(0);
+    assert_ne!(
+        recorded, &low["request"]["reductions"]["constraint"],
+        "{item} {low}"
+    );
+}
+
 /// FR-623-AC-6: a liveness proof under a constraint that cuts nothing is
 /// `exhaustive` and `certified`, because the core's component checker
 /// accepted its certificate over the unconstrained transition relation; the
@@ -481,7 +505,8 @@ fn state_constraint_proof_certification_matches_fr623() {
     assert_eq!(item["record"]["certification"], "certified", "{item}");
     assert_eq!(item["certificate"]["checker"], "scc-ranking", "{item}");
     assert_eq!(item["certificate"]["accepted"], true, "{item}");
-    assert!(item["accounting"]["constraint"].is_object(), "{item}");
+    assert_eq!(run.exit, 0, "{item}");
+    assert_records_wide(&item);
 }
 
 /// FR-623-AC-6: the same liveness claim under a constraint that cuts a
@@ -500,6 +525,7 @@ fn a_cutting_constraint_settles_constraint_reached_not_a_proof() {
         "{item}"
     );
     assert!(item["record"].get("certification").is_none(), "{item}");
+    assert_eq!(run.exit, 22, "{item}");
 }
 
 /// FR-623-AC-6: a safety proof under the constraint that cuts nothing is
@@ -515,5 +541,6 @@ fn a_constraint_only_safety_proof_stays_uncertified() {
     assert_eq!(label(&item), "proved", "{item}");
     assert_eq!(item["record"]["basis"]["type"], "exhaustive", "{item}");
     assert_eq!(item["record"]["certification"], "uncertified", "{item}");
-    assert!(item["accounting"]["constraint"].is_object(), "{item}");
+    assert_eq!(run.exit, 0, "{item}");
+    assert_records_wide(&item);
 }
