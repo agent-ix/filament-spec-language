@@ -491,6 +491,7 @@ fn claim_for(node: Option<&CheckedTemporalClauseNode>, claim: &OccurrenceKey) ->
 /// the item needing it then reports that original typed refusal (FR-621
 /// "unavailable graph"); any other refusal is the replay's fault.
 #[implements("FR-621-AC-31")]
+#[implements("FR-255-AC-1")]
 pub(super) fn replay_emission(
     inputs: &ReplayInputs<'_, '_>,
     unavailable: &UnavailableEmission,

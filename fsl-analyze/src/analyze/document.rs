@@ -6683,6 +6683,7 @@ fn unavailable_graph_record(
 /// code decides its category, and its diagnostic keeps the stop's typed
 /// cause and reason.
 #[implements("FR-621-AC-30", "FR-621-AC-31")]
+#[implements("FR-255-AC-1")]
 pub(super) fn unavailable_graph_terminal(
     index: RequestIndex,
     cause: &super::GraphUnavailable,

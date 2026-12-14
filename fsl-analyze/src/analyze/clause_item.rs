@@ -763,6 +763,7 @@ pub(super) type UnavailableEmission =
 /// clock selection is kept in `unavailable`: the item then settles the FR-621
 /// unavailable-graph disposition with that original refusal. Any other
 /// refusal is the replay's fault.
+#[implements("FR-255-AC-1")]
 #[implements("FR-621-AC-31")]
 pub(super) fn emission_fault(
     refusal: fsl_package_base::EmitRefusal,
@@ -782,6 +783,7 @@ pub(super) fn emission_fault(
 
 /// `provision` when its root emission is complete; otherwise the replay's
 /// fault, keeping the emitter's typed refusal as [`emission_fault`] does.
+#[implements("FR-255-AC-1")]
 #[implements("FR-621-AC-31")]
 pub(super) fn complete_provision(
     provision: Result<fsl_package_base::PackageProvision, fsl_package::ImportViewRefusal>,
