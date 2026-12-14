@@ -39,6 +39,7 @@ fn terminal<'a>(types: &'a [Value], reference: &'a str) -> (&'a str, Option<&'a 
 
 #[implements("FSpec-FR-154-AC-40", "FSpec-FR-154-AC-41")]
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-154-AC-53")]
 fn validate_inner(
     package: &str,
     types: &[Value],
@@ -207,6 +208,7 @@ fn admitted_option(reader: &TypeNodeReader<'_>, reference: &str) -> Option<()> {
 
 #[implements("FSpec-FR-154-AC-41")]
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-154-AC-3")]
 pub(super) fn validate_constraints(
     reader: &TypeNodeReader<'_>,
     node: &Value,
@@ -298,6 +300,7 @@ fn validate_presence(
 #[implements("FSpec-FR-154-AC-40", "FR-056-AC-65")]
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-154-AC-41")]
+#[implements("FSpec-FR-154-AC-3")]
 pub(super) fn validate_members(
     reader: &TypeNodeReader<'_>,
     node: &Value,

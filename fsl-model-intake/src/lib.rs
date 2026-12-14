@@ -667,6 +667,7 @@ fn located_span(
 )]
 #[implements("FSpec-FR-154-AC-41")]
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-65")]
 fn fcd_refusal(
     document: &agent_ix_semantic_ir::json::Json,
     diagnostic: &agent_ix_semantic_ir::diag::Located,

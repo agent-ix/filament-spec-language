@@ -1181,6 +1181,7 @@ fn refuse_repeated_operation_name(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-056-AC-65")]
 fn read_operation_parameter(
     package: &str,
     owner: &NodeCtx<'_>,
@@ -1364,6 +1365,7 @@ fn frame_entries(
 }
 
 #[implements("FR-103-AC-13", "FR-512-AC-7", "FR-512-AC-15")]
+#[implements("FR-056-AC-65")]
 pub(super) fn read_operation_member(
     package: &str,
     owner_identity: &str,
