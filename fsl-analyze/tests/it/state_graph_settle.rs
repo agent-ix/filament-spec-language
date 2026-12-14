@@ -1789,7 +1789,7 @@ fn undefined_and_altered_count_certificates_never_settle_proved() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let world = config_replayable_kernel_world("", DIVIDES, AB, &[vec![0, 0]]);
+    let world = config_kernel_world(DIVIDES, &[(0, 0)]);
     let states = reachable(&world, AB).0;
     let va = |state: &ModelSimState| world.value(state, "a", "versionNumber");
     let ranks: BTreeMap<StateKey, u32> = states
@@ -2942,7 +2942,7 @@ fn an_undefined_target_settles_refuted_with_its_site() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let world = config_kernel_world(DIVIDES, &[(0, 0)]);
+    let world = config_replayable_kernel_world("", DIVIDES, AB, &[vec![0, 0]]);
     let mut result = run(
         world.request(AB, vec![world.item("Divides")], no_samples()),
         &mut graph_output_owner,
