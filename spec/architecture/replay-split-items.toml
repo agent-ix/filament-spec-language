@@ -1731,14 +1731,6 @@ item = "fsl_replay_spine::spine::native_result::wire::text_fields"
 widened = "fsl-replay-clause"
 
 [[item]]
-item = "fsl_replay_spine::spine::progress::ProgressLedgerEntryExt"
-widened = "fsl-replay-clause"
-
-[[item]]
-item = "fsl_replay_spine::spine::progress::ProgressLedgerExt"
-widened = "fsl-replay-clause"
-
-[[item]]
 item = "fsl_replay_spine::spine::progress::Refusal"
 widened = "fsl-replay-clause"
 

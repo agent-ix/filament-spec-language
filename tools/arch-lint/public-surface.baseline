@@ -5064,7 +5064,6 @@ baseline	fsl-eval	method	temporal::covered::CoveredList::is_empty
 baseline	fsl-eval	method	temporal::covered::CoveredList::iter
 baseline	fsl-eval	method	temporal::covered::CoveredList::len
 baseline	fsl-eval	method	temporal::covered::CoveredList::new
-baseline	fsl-eval	method	temporal::covered::CoveredList::shares
 baseline	fsl-eval	method	temporal::evidence::activation::ActivationInput::contradiction
 baseline	fsl-eval	method	temporal::evidence::activation::ActivationInput::surplus
 baseline	fsl-eval	method	temporal::evidence::activation::ClauseShape::activation
@@ -5209,12 +5208,9 @@ baseline	fsl-eval	method	temporal::finite_window::trace::TimestampedTrace::trunc
 baseline	fsl-eval	method	temporal::finite_window::trace::TimestampedTrace::with_lateness
 baseline	fsl-eval	method	temporal::input::TemporalTrace::admit
 baseline	fsl-eval	method	temporal::input::TemporalTrace::locate
-baseline	fsl-eval	method	temporal::ledger::LedgerEntry::assertion
 baseline	fsl-eval	method	temporal::ledger::LedgerEntry::covered
-baseline	fsl-eval	method	temporal::ledger::ProgressLedger::admit
 baseline	fsl-eval	method	temporal::ledger::ProgressLedger::is_empty
 baseline	fsl-eval	method	temporal::ledger::ProgressLedger::len
-baseline	fsl-eval	method	temporal::ledger::ProgressLedger::new
 baseline	fsl-eval	method	temporal::observed::CarriedWindow::evaluate
 baseline	fsl-eval	method	temporal::observed::CarriedWindow::held
 baseline	fsl-eval	method	temporal::observed_window::ObservedWindowSource::new
@@ -9505,10 +9501,6 @@ baseline	fsl-replay-base	method	reference_codec::output::ReferenceScope::retain_
 baseline	fsl-replay-base	method	reference_codec::output::ReferenceScope::retain_transition
 baseline	fsl-replay-base	method	reference_codec::resource_tests::Budget::new
 baseline	fsl-replay-base	method	reference_codec::tests::Budget::new
-baseline	fsl-replay-base	method	refinement::failure::vocabulary::ProtocolPathRef::endpoint
-baseline	fsl-replay-base	method	refinement::failure::vocabulary::ProtocolPathRef::endpoint_key
-baseline	fsl-replay-base	method	refinement::failure::vocabulary::ProtocolPathRef::first_transition
-baseline	fsl-replay-base	method	refinement::failure::vocabulary::ProtocolPathRef::to_trace
 baseline	fsl-replay-base	method	refinement::history::vocabulary::HistoryValues::iter
 baseline	fsl-replay-base	method	refinement::package::vocabulary::PackageRefinementRefusal::pending_fact
 baseline	fsl-replay-base	method	refinement::protocol_system::vocabulary::AbstractProtocolSystem::protocol_name

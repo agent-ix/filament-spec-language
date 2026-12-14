@@ -22,11 +22,13 @@ use serde_json::value::RawValue;
 
 use super::{
     sample_position, ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection,
-    ClauseRunSource, DependencyInput, LateInputs, OperationName, OverObject, ProgressLedger,
+    ClauseRunSource, DependencyInput, LateInputs, OperationName, OverObject,
     ProgressLowerBoundary, RunRelation,
     SpineLimits, TimedObservation, TimestampedCover, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceBinding, TraceInput,
+    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceInput,
 };
+use fsl_eval::temporal::evidence::TraceBinding;
+use fsl_eval::temporal::ProgressLedger;
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 
 /// A selected observation whose bytes and document identity were admitted by
@@ -1875,8 +1877,8 @@ fn lower_boundary(wire: LowerBoundaryWire) -> ProgressLowerBoundary {
 
 fn trace_binding(wire: BindingWire) -> TraceBinding {
     TraceBinding {
-        profile: wire.profile,
-        clock_name: wire.clock,
+        profile: wire.profile.into(),
+        clock_name: wire.clock.into(),
         parameters: wire.parameters,
     }
 }

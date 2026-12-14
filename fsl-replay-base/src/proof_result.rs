@@ -860,15 +860,25 @@ pub enum NotStochasticState {
 }
 
 /// One wire failure in FR-220's `WeakAccessShape.failures` list.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 pub struct WeakAccessFailure {
     /// The node's static declaration path.
     pub site: String,
     /// The canonical transition identity; none for a node reader or join
     /// policy.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub transition: Option<String>,
-    /// The canonical JSON text of the shape.
+    /// The canonical JSON text of the shape, written as the JSON value it
+    /// spells; text that is not JSON fails the serialization.
+    #[serde(serialize_with = "raw_json")]
     pub shape: String,
+}
+
+#[implements("FR-621-AC-43")]
+fn raw_json<S: serde::Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    serde_json::value::RawValue::from_string(text.to_owned())
+        .map_err(serde::ser::Error::custom)?
+        .serialize(serializer)
 }
 
 /// FR-235 V-8: an item the request writer disposed `Unsupported` settles
@@ -1369,7 +1379,7 @@ pub enum InconclusiveCause {
     /// ADR-036 PA-20 (FSL FR-573): a protocol analysis that settled
     /// `inconclusive` for a cause other than its horizon, which settles
     /// `bound-reached`.
-    ProtocolAnalysis(crate::protocol_analysis::InconclusiveCause),
+    ProtocolAnalysis(protocol_causes::InconclusiveCause),
 }
 
 /// The `result` of a `premise-unproved` cause (FSpec FR-331): the premise's

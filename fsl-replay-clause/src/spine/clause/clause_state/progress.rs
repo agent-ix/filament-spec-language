@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen};
 use crate::spine::clause::temporal::{admit_progress, sample_fingerprint_with};
-use fsl_replay_spine::spine::progress::{LedgerBinding, ObservedPosition, ProgressAssertion, ProgressLedger};
+use fsl_eval::temporal::ProgressLedger;
+use fsl_replay_spine::spine::progress::{LedgerBinding, ObservedPosition, ProgressAssertion};
 use fsl_replay_spine::spine::trace_input::{
     document_identity, indexed_sample, sample_index, TimestampedOrderKey,
 };
@@ -98,7 +99,7 @@ impl ClauseProgress {
                 // Snapshot identities keep their distinct stamps.
                 .map(|position| {
                     let stamp = position.fingerprint.is_none().then_some(position.stamp);
-                    (position.identity, stamp)
+                    (position.identity.clone(), stamp)
                 })
                 .collect::<BTreeSet<_>>()
                 .len()

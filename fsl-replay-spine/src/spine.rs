@@ -285,9 +285,7 @@ pub use evidence_ledger::{
 pub mod ledger_wire;
 pub use ledger_wire::{read_ledger, write_ledger};
 pub mod progress;
-pub use progress::{
-    ProgressLedger, ProgressLedgerEntry, ProgressLimitReached, ProgressLowerBoundary, ProgressValue,
-};
+pub use progress::{ProgressLimitReached, ProgressLowerBoundary};
 pub mod native_failure;
 pub use native_failure::{IdentityEncodingRefusal, NativeConstructionFailure};
 pub mod temporal_verdict;
@@ -299,7 +297,7 @@ pub mod trace_input;
 pub use trace_input::{
     sample_position, LateInputs, OverObject, TimedObservation, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
-    TraceBinding, TraceInput,
+    TraceInput,
 };
 
 pub mod refinement;

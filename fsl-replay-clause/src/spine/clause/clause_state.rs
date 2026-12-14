@@ -71,12 +71,14 @@ use super::{
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, ConsequentSourceEvents, TemporalVerdict,
 };
 use fsl_replay_spine::spine::progress::{
-    ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressLedger, ProgressLowerBoundary,
+    ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressLowerBoundary,
 };
+use fsl_eval::temporal::evidence::TraceBinding;
+use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::trace_input::{
     indexed_sample, sample_index, LateInputs, OverObject, TimedObservation, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
-    TraceBinding, TraceInput,
+    TraceInput,
 };
 
 /// The format member of [`ClauseState::to_bytes`].
@@ -2201,8 +2203,8 @@ impl<'a> ClauseState<'a> {
                     .ok_or_else(|| refusal::fault("closed-trace-clause-has-a-clock-row"))?
             }
             None => TraceBinding {
-                profile: clause.profile().identity().to_owned(),
-                clock_name: clause.clock().to_owned(),
+                profile: clause.profile().identity().into(),
+                clock_name: clause.clock().into(),
                 parameters: fsl_package::ClockConfiguration::EventPosition {
                     sequence_authority: clause.clock().into(),
                 },
