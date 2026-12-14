@@ -4,7 +4,8 @@
 //! `fsl-composition`, after its premise items and from their records, by
 //! FSpec FR-176 rule AG-1, through the planner's [`settle_native`].
 //!
-//! Resolution has already answered the cycle and scope steps; the planner
+//! Resolution has already answered the cycle step and the scope step over the
+//! declaration alone; the planner answers the extent bounds and
 //! makes the interface-mismatch, real-refutation and premise decisions. The
 //! item's record carries no FSpec FR-243 basis member: its witness is the
 //! `discharge` record written beside it, or the counterexample.
@@ -13,7 +14,7 @@ use std::collections::BTreeMap;
 
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::planner::{
-    read_premise_item, settle_native, DocumentDigest, NativePremise, PlannerCause,
+    read_premise_item, scope_of, settle_native, DocumentDigest, NativePremise, PlannerCause,
     PlannerDeclaration, PlannerResult, PlannerValue, RunBinding, SlotValue,
     NATIVE_COMPOSITION_BACKEND,
 };
@@ -25,7 +26,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
-use super::composition_item::Guarantee;
+use super::composition_item::{self, Guarantee};
 use super::{AnalyzeDocumentError, Echo};
 use crate::analyze::{Counterexample, ItemCounterexample};
 
@@ -39,15 +40,24 @@ pub(super) struct NativePlan {
     premises: Vec<Guarantee>,
     /// The run's certification requirement (FR-1052).
     policy: CertificationPolicy,
+    /// Each slot's guarantee as `Component::Clause`, which a scope answer
+    /// names.
+    names: Vec<Option<String>>,
 }
 
 impl NativePlan {
-    /// The plan of `declaration` over the subject `documents`; the premise
-    /// items and the policy are bound later in the run.
-    pub(super) fn new(declaration: PlannerDeclaration, documents: Vec<DocumentDigest>) -> Self {
+    /// The plan of `declaration` over the subject `documents`, whose slots'
+    /// guarantees are `names`; the premise items and the policy are bound
+    /// later in the run.
+    pub(super) fn new(
+        declaration: PlannerDeclaration,
+        documents: Vec<DocumentDigest>,
+        names: Vec<Option<String>>,
+    ) -> Self {
         Self {
             declaration,
             documents,
+            names,
             premises: Vec::new(),
             policy: CertificationPolicy::default(),
         }
@@ -77,6 +87,7 @@ pub(super) fn bind_policies(
 }
 
 /// What the writer adds to a native composition item beside its record.
+#[derive(Default)]
 pub(super) struct NativeMembers {
     /// `discharge` and `conditional_on`, as the item carries them.
     pub members: Map<String, Value>,
@@ -165,6 +176,10 @@ pub(super) fn settle_natives(
             );
             positions.insert(slot, position);
         }
+        let bounds: BTreeMap<usize, Vec<Value>> = premises
+            .iter()
+            .map(|(slot, premise)| (*slot, premise.bounds.clone()))
+            .collect();
         let run = RunBinding {
             run: String::new(),
             documents: plan.documents.clone(),
@@ -176,8 +191,19 @@ pub(super) fn settle_natives(
             let position = positions.get(&slot).ok_or(AnalyzeDocumentError::Fault)?;
             records[*position] = record;
         }
-        let deciding = deciding_record(&result, &plan.premises, records);
-        let (record, members) = native_record(*index, &result, deciding, counterexamples, echoes)?;
+        let answer = scope_answered(result.value, result.cause.as_deref())
+            .then(|| scope_of(&plan.declaration, &|slot| bounds.get(&slot).cloned()))
+            .flatten();
+        let (record, members) = match answer {
+            Some(answer) => (
+                composition_item::out_of_scope(*index, &plan.names, answer),
+                NativeMembers::default(),
+            ),
+            None => {
+                let deciding = deciding_record(&result, &plan.premises, records);
+                native_record(*index, &result, deciding, counterexamples, echoes)?
+            }
+        };
         let position = position_of(records, *index).ok_or(AnalyzeDocumentError::Fault)?;
         records[position] = record;
         written.insert(*index, members);
@@ -278,6 +304,25 @@ fn counterexample_entry(
         "backend": found.backend.as_str(),
         "counterexample": wire,
     }))
+}
+
+/// Whether the planner settled the composition `unsupported` by a
+/// diagnostic, as it answers a composition outside rule AG-1 (FSpec FR-176
+/// "Scope"). Only the planner sees the premise items' extent bounds, so a
+/// bounded peer proved over other bounds is answered after the premises
+/// ran: the item then carries the disposition record resolution writes for
+/// a scope answer, naming the deciding edge, and the premise records stay as
+/// they settled.
+#[implements("FR-1044-AC-17", "FSpec-FR-176-AC-9")]
+fn scope_answered(value: PlannerValue, cause: Option<&PlannerCause>) -> bool {
+    value == PlannerValue::Unsupported
+        && matches!(
+            cause,
+            Some(PlannerCause::Unsupported {
+                diagnostic: Some(_),
+                ..
+            })
+        )
 }
 
 /// The premise record of the first slot, in slot order, that neither proved
@@ -586,5 +631,63 @@ mod tests {
         );
         assert_eq!(items[1]["discharge"]["run"], json!(null));
         assert!(bind_run_digest(&mut items, b"not json").is_err());
+    }
+
+    /// FR-1044-AC-17: a composition the planner settles `unsupported` by a
+    /// diagnostic, after its premises ran, carries the scope answer's
+    /// disposition record naming the deciding edge; any other planner
+    /// outcome keeps its own record.
+    #[trace("TC-3307", "FR-1044-AC-17", "FSpec-FR-176-AC-9")]
+    #[test]
+    fn a_planner_scope_answer_writes_the_edge_disposition_record() {
+        use fsl_foundation::RequestIndex;
+        use fsl_replay::planner::{PlannerCause, PlannerValue, ScopeAnswer, ScopeReason};
+        use fsl_replay::{TerminalValue, UnavailabilityCause};
+
+        use super::super::composition_item::out_of_scope;
+        use super::scope_answered;
+
+        let unsupported = |diagnostic| PlannerCause::Unsupported {
+            cause: UnavailabilityCause::Disposition,
+            diagnostic,
+        };
+        let diagnosed = unsupported(Some(json!({"code": "unsupported_projection"})));
+        assert!(scope_answered(PlannerValue::Unsupported, Some(&diagnosed)));
+        assert!(!scope_answered(
+            PlannerValue::Unsupported,
+            Some(&unsupported(None))
+        ));
+        assert!(!scope_answered(PlannerValue::Unsupported, None));
+        assert!(!scope_answered(PlannerValue::Inconclusive, Some(&diagnosed)));
+
+        let names = [
+            Some("PA::Bounded".to_owned()),
+            Some("PC::Capped".to_owned()),
+            None,
+        ];
+        let answer = ScopeAnswer {
+            slot: 2,
+            reason: ScopeReason::Extent,
+            guarantee: 1,
+            peer: Some(0),
+        };
+        let record = out_of_scope(RequestIndex::new(4), &names, answer);
+        assert!(matches!(
+            record.value(),
+            TerminalValue::Unsupported(UnavailabilityCause::Disposition)
+        ));
+        assert!(record.settled_by_disposition());
+        let code = record.diagnostic().expect("a diagnostic");
+        assert_eq!(
+            (code.code(), code.cause()),
+            ("unsupported_projection", "unsupported-requested-capability")
+        );
+        let detail = record.disposition_detail().expect("a detail");
+        assert_eq!(detail["kind"], "composition");
+        assert_eq!(detail["form"], "assume-guarantee");
+        assert_eq!(detail["slot"], 2);
+        assert_eq!(detail["reason"], "extent");
+        assert_eq!(detail["edge"], json!(["PC::Capped", "PA::Bounded"]));
+        assert!(detail.get("guarantee").is_none());
     }
 }

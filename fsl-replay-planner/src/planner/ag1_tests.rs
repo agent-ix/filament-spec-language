@@ -183,6 +183,7 @@ fn the_documents_member_is_required_ordered_digested_and_complete() {
 }
 
 #[trace("FSpec-TC-2125", "FSpec-FR-492-AC-26")]
+#[trace("FR-1044-AC-19", "FSpec-TC-2124", "FSpec-FR-489-AC-15")]
 #[test]
 fn a_proved_record_carries_the_run_members_and_stays_uncertified() {
     let (declaration, request) = assumed();
@@ -210,6 +211,13 @@ fn a_proved_record_carries_the_run_members_and_stays_uncertified() {
         component["premise"]["request_index"],
         json!(COMPONENT_PRODUCER)
     );
+    // The producer's premise result is `certified`, but an FSpec FR-492
+    // premise result carries no certificate bytes, so the planner's entry is
+    // `null`; the native route writes the digest of its premise item's
+    // certificate there instead.
+    let premise_result = &request["slots"][COMPONENT_PRODUCER]["result"]["result"];
+    assert_eq!(premise_result["certification"], "certified");
+    assert!(premise_result.get("certificate").is_none());
     assert_eq!(component["certificate"], Value::Null);
     // The liveness premise names the producer's own slot.
     assert_eq!(
@@ -412,6 +420,12 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
     assert_eq!(wire["discharge"]["run"]["digest"], json!(run.run));
     let premise = &wire["discharge"]["discharges"][COMPONENT_PRODUCER]["premise"];
     assert_eq!(premise["request_index"], json!(6));
+    // The planner digests no certificate: the analyze run binds each entry's
+    // `certificate` from the premise item it writes.
+    assert_eq!(
+        wire["discharge"]["discharges"][COMPONENT_PRODUCER]["certificate"],
+        Value::Null
+    );
     let liveness = wire["discharge"]["discharges"]
         .as_array()
         .and_then(|entries| {

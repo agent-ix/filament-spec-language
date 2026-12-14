@@ -2451,7 +2451,7 @@ fn a_real_liveness_refutation_refutes_the_composition() {
 /// FR-1044-AC-18: the native item's `discharge` carries the run's request
 /// member, AG-1's order, empty fairness and environment, and per component
 /// entry its premise item, subject documents and certificate.
-#[trace("FR-1044-AC-18", "TC-3307")]
+#[trace("FR-1044-AC-18", "FR-1044-AC-19", "TC-3307")]
 #[test]
 fn the_discharge_names_the_run_premises_and_documents() {
     let ws = Workspace::new("compose-ac18");
@@ -2478,7 +2478,9 @@ fn the_discharge_names_the_run_premises_and_documents() {
             fsl_replay::planner::content_digest(&start),
             "{document}"
         );
-        // The digest of the certificate EN-1's proved premise item carries.
+        // The digest of the certificate EN-1's proved premise item carries,
+        // where the planner's FR-492 entry is `null`: that route's premise
+        // result carries no certificate bytes.
         let certificate = &document["items"][premise]["certificate"];
         assert!(certificate.is_object(), "{document}");
         assert_eq!(

@@ -733,7 +733,7 @@ pub(super) fn select<F: CompositionFront>(
     if let Some(answer) = scope_of(declaration, &|_| None) {
         return settled(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
-            record: Box::new(out_of_scope(index, slots, answer)),
+            record: Box::new(out_of_scope(index, &clause_names(slots), answer)),
         });
     }
     let mut item = routed(front, index, selection, facts, listed);
@@ -744,6 +744,7 @@ pub(super) fn select<F: CompositionFront>(
         claim.native = Some(Box::new(super::composition_native::NativePlan::new(
             (**declaration).clone(),
             front.documents(),
+            clause_names(slots),
         )));
     }
     Selected {
@@ -758,13 +759,12 @@ pub(super) fn select<F: CompositionFront>(
 /// and the guarantee (`item-kind`) or edge (`subject`, `extent`) it is about
 /// as `Component::Clause`.
 #[implements("FR-1044-AC-17", "FSpec-FR-176-AC-9")]
-fn out_of_scope(index: RequestIndex, slots: &[SlotFacts], answer: ScopeAnswer) -> TerminalRecord {
-    let named = |at: usize| {
-        slots
-            .get(at)
-            .and_then(|slot| slot.guarantee.as_ref())
-            .map(|clause| format!("{}::{}", clause.component, clause.name))
-    };
+pub(super) fn out_of_scope(
+    index: RequestIndex,
+    names: &[Option<String>],
+    answer: ScopeAnswer,
+) -> TerminalRecord {
+    let named = |at: usize| names.get(at).cloned().flatten();
     let mut detail = Map::new();
     detail.insert(
         "kind".to_owned(),
@@ -789,6 +789,19 @@ fn out_of_scope(index: RequestIndex, slots: &[SlotFacts], answer: ScopeAnswer) -
         fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
         detail,
     )
+}
+
+/// Each slot's guarantee as `Component::Clause`; `None` for a slot of
+/// another role.
+fn clause_names(slots: &[SlotFacts]) -> Vec<Option<String>> {
+    slots
+        .iter()
+        .map(|slot| {
+            slot.guarantee
+                .as_ref()
+                .map(|clause| format!("{}::{}", clause.component, clause.name))
+        })
+        .collect()
 }
 
 /// The derived slot list a request's `premises` member spells, as

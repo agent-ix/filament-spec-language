@@ -107,7 +107,9 @@ analyze item; the native composition backend reads the analyze run's own
 premise records and never an FR-492 request; both decide by one rule, so the
 same premise records, documents and declaration give the same label, cause,
 certification, counterexample or mismatch, and discharge record on both
-(other than `run` and the planner's `by.guarantee`). S3 also refuses, by FSpec FR-491 static
+(other than `run`, the planner's `by.guarantee` and each component entry's
+`certificate`, which the planner writes `null` because an FSpec FR-492 premise
+result carries no certificate bytes). S3 also refuses, by FSpec FR-491 static
 check 2, a declaration with no `guarantee` member
 (`invalid_model_binding`/`malformed-declaration`) and one with a duplicated
 `guarantee` (`invalid_model_binding`/`conflicting-binding`, naming both).
