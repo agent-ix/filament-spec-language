@@ -6,10 +6,33 @@ mod tests {
 
     use super::*;
 
+    /// FR-090-AC-27 with FSpec FR-331-AC-87: both expression routes keep the
+    /// family's code, cause and occurrence index, and retain the original
+    /// cause unprojected until its owner funds the field projection, which
+    /// then yields the cause's own (empty) field set.
     #[trace("FR-090-AC-27", "FR-1048-AC-4")]
-    #[ignore = "QSL-4365"]
+    #[trace("FSpec-FR-331-AC-87")]
     #[test]
     fn loop_proof_values_preserve_the_semantic_incomplete_snapshot() {
+        use fsl_foundation::semantic_incomplete::IncompleteFields;
+
+        fn project_owned(
+            mut snapshot: crate::semantic_incomplete::SemanticIncomplete,
+        ) -> crate::semantic_incomplete::SemanticIncomplete {
+            assert!(matches!(snapshot.fields, IncompleteFields::Unprojected));
+            assert!(snapshot.source.is_some(), "the original cause is retained");
+            let mut requests = 0_usize;
+            snapshot
+                .project_fields(&mut |_| {
+                    requests += 1;
+                    Ok::<(), std::convert::Infallible>(())
+                })
+                .expect("the owner funds the cause's projection");
+            assert!(matches!(snapshot.fields, IncompleteFields::Projected(None)));
+            assert!(snapshot.source_value_path().is_none());
+            snapshot
+        }
+
         let cause = filament_semantic_value::incomplete::UnavailableObservation::new(7);
         let result = loop_value_outcome(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
             Box::new(cause),
@@ -17,15 +40,12 @@ mod tests {
         let Err(ProtocolLoopProofFailure::FamilyIncomplete(actual)) = result else {
             panic!("the shared source/package conversion preserves the family incomplete")
         };
+        let actual = std::sync::Arc::into_inner(actual).expect("the failure owns its snapshot");
         assert_eq!(actual.code, "unavailable_observation");
         assert_eq!(actual.cause, "missing-required-valuation");
-        assert!(matches!(
-            actual.fields,
-            fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None)
-        ));
         assert_eq!(actual.occurrence_index, Some(7));
         assert!(actual.value_path.is_none());
-        assert!(actual.source.is_none());
+        let actual = project_owned(actual);
 
         let value = value_outcome(filament_eval::Evaluation {
             outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
@@ -44,10 +64,8 @@ mod tests {
         assert_eq!(value.code, actual.code);
         assert_eq!(value.cause, actual.cause);
         assert_eq!(value.occurrence_index, actual.occurrence_index);
-        assert!(matches!(
-            value.fields,
-            fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None)
-        ));
+        let value = project_owned(*value);
+        assert_eq!(value.fields, actual.fields);
     }
 
     /// The same root fault is reported within budget and never constructed

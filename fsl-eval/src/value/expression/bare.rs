@@ -3281,7 +3281,6 @@ mod tests {
     /// can forward its typed owner value, but absent P never authorizes ref.
     #[trace("FR-390-AC-23", "FR-230-AC-71", "TC-3084")]
     #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
-    #[ignore = "QSL-4365"]
     #[test]
     fn generated_owner_without_population_keeps_public_admission_strict_and_clock_closed() {
         for clock_field in [false, true] {
@@ -3510,6 +3509,12 @@ mod tests {
         use fsl_semantics::model::object_environment::{ReferenceOccurrence, ReferenceOrigins};
 
         let protocol = source.checked().protocol("Owners").expect("protocol");
+        // FR-226-AC-16: positive and body-level controls run under a sufficient
+        // diagnostic allowance. Since QSL-3899 a native frame retains its setup
+        // (unbound slots and the clock declaration table) and its body storage
+        // against `analysis.retained_bytes` before completing, so a zero grant
+        // is no longer sufficient. Only the bound under test varies.
+        const RETAINED: u64 = 100_000;
         let frame_for = |names: &[String], origins: &ReferenceOrigins, plain: Option<&Value>| {
             let mut frame = Vec::new();
             let mut roots = Vec::new();
@@ -3682,7 +3687,7 @@ mod tests {
             )
             .expect("ordinary source evaluator");
             let source_owner = fsl_foundation::budget::DiagnosticBudget::new(
-                0,
+                RETAINED,
                 UNLIMITED,
                 &filament_exact::Cancel::new(),
             );
@@ -3697,7 +3702,7 @@ mod tests {
             )
             .expect("source native data");
             let package_owner = fsl_foundation::budget::DiagnosticBudget::new(
-                0,
+                RETAINED,
                 UNLIMITED,
                 &filament_exact::Cancel::new(),
             );
@@ -3727,14 +3732,24 @@ mod tests {
             assert!(matches!(&package_value, Value::Reference(actual) if *actual == owner));
             assert_eq!(origins.population(), seeded.then_some(&population));
             assert_eq!(package_origins.population(), origins.population());
+            let ordinary_work = ordinary_meter.consumed(filament_exact::LimitKind::WorkUnits);
             assert_eq!(
-                source_owner.usage().work_units,
-                package_owner.usage().work_units
-            );
-            assert_eq!(
-                source_owner.usage().work_units,
-                ordinary_meter.consumed(filament_exact::LimitKind::WorkUnits),
+                package_owner.usage().work_units,
+                ordinary_work,
                 "preserving native origins changes no ordinary work"
+            );
+            // FR-226-AC-13: the source diagnostic route also admits its native
+            // allocations to the diagnostic owner (QSL-3899): its frame setup
+            // and body storage as retained bytes and allocation work on top of
+            // the ordinary work. The package adapter above has no allocation
+            // accounting, so only the ordinary work is compared across routes.
+            assert!(source_owner.usage().work_units >= ordinary_work);
+            assert!(
+                source_owner.usage().retained_bytes
+                    >= u64::try_from(std::mem::size_of::<
+                        fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+                    >())
+                    .expect("fits")
             );
             if let Some(cause) = &clock_refusal {
                 let capture = &protocol.obligations().captures()[1];
@@ -3746,7 +3761,7 @@ mod tests {
                     SessionLimits::default(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                     &fsl_foundation::budget::DiagnosticBudget::new(
-                        0,
+                        RETAINED,
                         UNLIMITED,
                         &filament_exact::Cancel::new(),
                     ),
@@ -3758,7 +3773,7 @@ mod tests {
                     &supplied,
                     SessionLimits::default(),
                     &fsl_foundation::budget::DiagnosticBudget::new(
-                        0,
+                        RETAINED,
                         UNLIMITED,
                         &filament_exact::Cancel::new(),
                     ),
@@ -3766,16 +3781,19 @@ mod tests {
                 .expect("package native refusal");
                 let mut sites = Vec::new();
                 for stop in [source_stop, package_stop] {
-                    let DiagnosticEvaluation::Stopped {
-                        cause: DiagnosticStop::FamilyRefused { code, fields },
+                    let shown = format!("{stop:?}");
+                    // QSL-3899: the diagnostic route returns the family's original
+                    // refusal box by move, not a projected catalog pair.
+                    let DiagnosticEvaluation::FamilyRefused {
+                        cause: actual,
                         location,
                         locus,
                     } = stop
                     else {
-                        panic!("the original family refusal remains distinct");
+                        panic!("the original family refusal remains distinct: {shown}");
                     };
-                    assert_eq!(code, cause.catalog_code());
-                    assert_eq!(fields, cause.catalog_fields());
+                    assert_eq!(actual.catalog_code(), cause.catalog_code());
+                    assert_eq!(actual.catalog_fields(), cause.catalog_fields());
                     assert!(location.is_some() && locus.is_some());
                     sites.push((location, locus));
                 }
@@ -3820,7 +3838,7 @@ mod tests {
             session,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &fsl_foundation::budget::DiagnosticBudget::new(
-                0,
+                RETAINED,
                 UNLIMITED,
                 &filament_exact::Cancel::new(),
             ),
@@ -3832,7 +3850,7 @@ mod tests {
             &supply,
             session,
             &fsl_foundation::budget::DiagnosticBudget::new(
-                0,
+                RETAINED,
                 UNLIMITED,
                 &filament_exact::Cancel::new(),
             ),
