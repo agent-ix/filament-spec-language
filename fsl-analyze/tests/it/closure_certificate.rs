@@ -2615,11 +2615,14 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     .expect("one reduced product certificate");
     let settled_forged = settle_hyper_check_with_source(
         outcome,
-        fsl_replay::HyperSettlementRequest {
+        &fsl_replay::HyperSettlementRequest {
             replay: {
                 let mut replay = world.replay_request(&cancel);
                 replay.subject = request.subject.clone();
                 replay.meter = request.meter;
+                replay.identity = limits.identity;
+                replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
+                replay.max_witness_set = limits.max_witness_set;
                 replay
             },
             limits: limits.clone(),
@@ -2654,11 +2657,14 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     };
     let settled_tight = settle_hyper_check_with_source(
         outcome,
-        fsl_replay::HyperSettlementRequest {
+        &fsl_replay::HyperSettlementRequest {
             replay: {
                 let mut replay = world.replay_request(&cancel);
                 replay.subject = request.subject.clone();
                 replay.meter = request.meter;
+                replay.identity = tight.identity;
+                replay.max_states = u64::try_from(tight.limits.max_states).unwrap();
+                replay.max_witness_set = tight.max_witness_set;
                 replay
             },
             limits: tight.clone(),

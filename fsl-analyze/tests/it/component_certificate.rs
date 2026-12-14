@@ -538,11 +538,14 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
     };
     let record = settle_hyper_check(
         forged,
-        fsl_replay::HyperSettlementRequest {
+        &fsl_replay::HyperSettlementRequest {
             replay: {
                 let mut replay = world.replay_request(&cancel);
                 replay.subject = request.subject.clone();
                 replay.meter = request.meter;
+                replay.identity = limits.identity;
+                replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
+                replay.max_witness_set = limits.max_witness_set;
                 replay
             },
             limits: limits.clone(),
