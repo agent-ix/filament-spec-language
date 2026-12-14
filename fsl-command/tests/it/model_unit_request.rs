@@ -1830,32 +1830,46 @@ fn model_unit_operation_bounded_int_parameter() {
             "{disposition}"
         );
     }
-    for (name, inline) in [
-        ("OrderSetParameterN", model.find("Int[0,9]").unwrap()),
-        ("OrderGetResult", model.rfind("Int[0,9]").unwrap()),
-    ] {
-        let collision = format!("{model}\nobject {name} {{}}\n");
-        let parsed = fsl_forms::cst::parse(
-            &parser,
-            SourceIdentity::new("agent-ix", "test:shop.fsl"),
-            "shop.fsl",
-            collision.as_bytes(),
-            fsl_cst::SyntaxLimits::default(),
-        )
-        .unwrap();
-        let errors = fsl_model_intake::compile_model_unit_with_causes(
-            &parsed,
-            ModelNormalizationLimits::default(),
-        )
-        .expect_err("generated types cannot collide with authored declarations");
-        assert_eq!(errors[0].code, CompleteCode::AmbiguousDeclaration);
-        assert_eq!(errors[0].cause(), CompleteCause::AmbiguousName);
-        assert_eq!(
-            errors[0].byte_span(),
-            Some(fsl_foundation::Span {
-                start: inline,
-                end: inline + "Int[0,9]".len()
-            })
-        );
+    for (name, parameter) in [("OrderSetParameterN", true), ("OrderGetResult", false)] {
+        for declaration in [
+            format!("object {name} {{}}"),
+            format!("population {name}: Order;"),
+        ] {
+            for before in [true, false] {
+                let collision = if before {
+                    model.replacen("object Order", &format!("{declaration}\nobject Order"), 1)
+                } else {
+                    format!("{model}\n{declaration}\n")
+                };
+                let inline = if parameter {
+                    collision.find("Int[0,9]").unwrap()
+                } else {
+                    collision.rfind("Int[0,9]").unwrap()
+                };
+                let parsed = fsl_forms::cst::parse(
+                    &parser,
+                    SourceIdentity::new("agent-ix", "test:shop.fsl"),
+                    "shop.fsl",
+                    collision.as_bytes(),
+                    fsl_cst::SyntaxLimits::default(),
+                )
+                .unwrap();
+                let errors = fsl_model_intake::compile_model_unit_with_causes(
+                    &parsed,
+                    ModelNormalizationLimits::default(),
+                )
+                .expect_err("generated types cannot collide with authored declarations");
+                assert_eq!(errors.len(), 1, "{errors:?}");
+                assert_eq!(errors[0].code, CompleteCode::AmbiguousDeclaration);
+                assert_eq!(errors[0].cause(), CompleteCause::AmbiguousName);
+                assert_eq!(
+                    errors[0].byte_span(),
+                    Some(fsl_foundation::Span {
+                        start: inline,
+                        end: inline + "Int[0,9]".len()
+                    })
+                );
+            }
+        }
     }
 }

@@ -942,7 +942,8 @@ pub fn compile_model_unit_with_causes(
     }
     has_value_type |= !inline_integers.is_empty();
     for (name, span) in inline_integers {
-        if !declaration_names.insert(name.clone()) {
+        let node = format!("ix://{identity}/{name}");
+        if population_names.contains(&node) || !declaration_names.insert(name.clone()) {
             return Err(vec![diagnostic(
                 parsed,
                 CompleteCode::AmbiguousDeclaration,
@@ -951,7 +952,6 @@ pub fn compile_model_unit_with_causes(
                 format!("constrained inline type {name} collides with another declaration"),
             )]);
         }
-        let node = format!("ix://{identity}/{name}");
         let mut definitions = types.iter().filter(|definition| {
             definition.get("identity").and_then(Value::as_str) == Some(node.as_str())
         });
