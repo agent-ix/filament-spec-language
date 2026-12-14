@@ -3662,6 +3662,11 @@ pub(crate) enum Refusal {
     /// provider item could not be emitted, so no request was sent (FSpec
     /// FR-331-AC-33).
     NotEmitted,
+    /// FR-621: the item needs a package emission the emitter refused with
+    /// its own typed catalog cause (a missing temporal clock selection), so
+    /// the item settles the unavailable-graph disposition carrying that
+    /// original refusal.
+    UnavailableEmission(Box<fsl_package_base::EmitRefusal>),
 }
 
 impl Refusal {
@@ -6728,6 +6733,15 @@ fn settle(
                         None,
                     )
                 }
+                Refusal::UnavailableEmission(refusal) => record(
+                    terminal_by(|| {
+                        document::unavailable_graph_terminal(
+                            index,
+                            &GraphUnavailable::EmitRefused(refusal),
+                        )
+                    }),
+                    None,
+                ),
                 Refusal::NotEmitted => {
                     let diagnostic = DispositionDiagnostic {
                         code: CatalogCode::new(
