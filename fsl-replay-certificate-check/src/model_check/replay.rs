@@ -433,6 +433,16 @@ pub(crate) fn package_model_input<'p>(
     )
     .map_err(|failure| match failure {
         PendingPackageForm::Model(original) => ReplayRefusal::Admission(original),
+        PendingPackageForm::Operations(original)
+            if original.errors().first().is_some_and(|error| {
+                error.cause.catalog_code().code() == Code::Cancelled.as_str()
+            }) =>
+        {
+            match cancel.tripped() {
+                Some(cause) => ReplayRefusal::Cancelled(cause),
+                None => fault("package-route-input"),
+            }
+        }
         PendingPackageForm::World(BareSelectionFailure::NativeJoin(original))
         | PendingPackageForm::Reward(BareSelectionFailure::NativeJoin(original)) => {
             match guard.as_deref() {
