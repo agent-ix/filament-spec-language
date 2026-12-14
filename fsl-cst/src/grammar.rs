@@ -2168,6 +2168,7 @@ fn temporal(g: &mut Grammar) {
         s(vec![
             literal("time"),
             ident(),
+            opt(s(vec![x("::"), member()])),
             c(vec![
                 literal("dense"),
                 s(vec![

@@ -40,7 +40,6 @@ use crate::model::domain_package::{
 };
 use crate::model::key::{model_declaration_key, record_form, record_node_key};
 use crate::model::normalize::EffectiveView;
-use fsl_semantics_model::model::state::ModelDeclarationTable;
 use crate::model::variant_declaration::VariantTypeDeclaration;
 use crate::value::nominal_payload::{
     DimensionEquivalencePayload, DimensionPayload, NominalPayload, UnitPayload,
@@ -52,6 +51,7 @@ use filament_semantic_value::quantity::QuantityUnit;
 use filament_semantic_value::unit::{NominalDeclaration, NominalUnitForm};
 use fsl_forms::{DeclaredClauseKind, NameForm};
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
+use fsl_semantics_model::model::state::ModelDeclarationTable;
 use ix_trace_rs::implements;
 
 /// One clock place of an object type of the package (FR-230 "Places",
@@ -1734,8 +1734,37 @@ impl AdmittedModel {
             .map(|(id, key)| (key, id.clone()))
     }
 
+    /// Match the unit's type binding against this selection's object rows.
+    /// Equal final name segments across packages do not confer membership.
+    pub(crate) fn qualified_time_node(
+        &self,
+        owner: &fsl_forms::DeclaredName,
+        binding: Option<&EffectiveId>,
+    ) -> Result<NodeKey, crate::check::TemporalCause> {
+        use crate::check::TemporalCause;
+        let invalid = || TemporalCause::InvalidTimeOwner {
+            name: owner.name.clone(),
+            span: owner.span,
+        };
+        let declaration = binding
+            .and_then(|id| self.declarations.types.get(id))
+            .ok_or_else(invalid)?;
+        let mut candidates = self
+            .object_types()
+            .filter(|(key, _)| *key == declaration)
+            .filter_map(|(key, _)| self.model_node_key(key));
+        let node = candidates.next().ok_or_else(invalid)?;
+        if candidates.next().is_some() {
+            return Err(TemporalCause::AmbiguousTimedModel {
+                name: owner.name.clone(),
+                span: owner.span,
+            });
+        }
+        Ok(node)
+    }
+
     /// Every semantic object-type model node in this selected package, in
-    /// declaration-key order. FR-230 resolves a time-source alias only when
+    /// declaration-key order. FR-230 resolves a bare time-source alias only when
     /// this package names exactly one such node.
     pub(crate) fn object_type_model_node_keys(&self) -> Vec<NodeKey> {
         self.declarations

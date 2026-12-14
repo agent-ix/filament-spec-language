@@ -23,8 +23,8 @@
 //! [`TimedModelDraft`] for each dense time source.
 //!
 //! The predicate of a time invariant and of `urgent when` reads the model's
-//! state object as `self`, as a `terminal when` predicate does (FR-124): the
-//! one object type the model's populations range over.
+//! state object as `self`. An explicit owner selects that type without
+//! narrowing the populations visible to the predicate.
 
 use crate::check::Edge;
 use filament_checked::construct;
@@ -3828,23 +3828,47 @@ fn read_clause(
 /// or `urgent when` predicate reads as `self`.
 fn state_object(
     model: &AdmittedModel,
-    models: &[AdmittedModel],
-    types: &TypeEnvironment,
+    inputs: &Inputs<'_>,
     span: Span,
 ) -> Result<(EffectiveId, Option<PopulationDomain>), TemporalCause> {
-    let objects: Vec<EffectiveId> = model.population_objects().into_iter().collect();
+    // A source-object spelling names only the root. A selected model
+    // binds self to the root's declaration, keeping all other populations
+    // available to named reads and operation contexts.
+    let objects: Vec<EffectiveId> = if model.source_identity().is_some() {
+        model.population_objects().into_iter().collect()
+    } else {
+        let source = inputs
+            .time_sources
+            .iter()
+            .find(|source| source.times(model))
+            .ok_or(TemporalCause::TimedStateObject {
+                ambiguous: false,
+                span,
+            })?;
+        model
+            .object_types()
+            .filter(|(key, _)| model.model_node_key(key).as_ref() == Some(&source.model_node))
+            .map(|(_, id)| id)
+            .collect()
+    };
     let [context] = objects.as_slice() else {
         return Err(TemporalCause::TimedStateObject {
             ambiguous: !objects.is_empty(),
             span,
         });
     };
-    let population = population_of(models, context.clone(), types).map_err(|_| {
+    let population = population_of(inputs.models, context.clone(), inputs.types).map_err(|_| {
         TemporalCause::TimedStateObject {
             ambiguous: true,
             span,
         }
     })?;
+    if population.is_none() {
+        return Err(TemporalCause::TimedStateObject {
+            ambiguous: false,
+            span,
+        });
+    }
     Ok((context.clone(), population))
 }
 
@@ -4308,16 +4332,11 @@ fn timed_declaration_owner(
                                     .eq(names.iter().copied())
                             });
                             clock_path
-                                || state_object(
-                                    model,
-                                    inputs.models,
-                                    inputs.types,
-                                    declaration_span,
-                                )
-                                .ok()
-                                .is_some_and(|(context, _)| {
-                                    model_declares_field_path(inputs.types, &context, &names)
-                                })
+                                || state_object(model, inputs, declaration_span)
+                                    .ok()
+                                    .is_some_and(|(context, _)| {
+                                        model_declares_field_path(inputs.types, &context, &names)
+                                    })
                         })
                         .map(|(candidate, _)| (*candidate).to_owned())
                         .collect::<Vec<_>>();
@@ -4696,7 +4715,7 @@ fn prepare_models(
                 TimedDeclaration::Urgent(form) => form.span,
                 TimedDeclaration::TimeSource { .. } | TimedDeclaration::ClockType(_) => continue,
             };
-            let state = || state_object(model, inputs.models, inputs.types, span);
+            let state = || state_object(model, inputs, span);
             match form {
                 TimedDeclaration::TimeInvariant(form) => {
                     let (context, population) = state().map_err(timed)?;

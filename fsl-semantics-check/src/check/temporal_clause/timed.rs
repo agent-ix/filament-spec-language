@@ -66,7 +66,7 @@ pub struct ModelTimeSource {
     /// The source unit that declares the `time` declaration, `None` for a
     /// package of one unit.
     pub declared_in: Option<fsl_foundation::source::provenance::RawSourceRef>,
-    /// The model node of the selected package's one object type, the state
+    /// The model node of the selected package's explicit or sole object type, the state
     /// object: the timed root's and every clock place's `model` (FSpec FR-322
     /// "Timed-model nodes", FR-415-AC-17).
     pub model_node: filament_exact::NodeKey,

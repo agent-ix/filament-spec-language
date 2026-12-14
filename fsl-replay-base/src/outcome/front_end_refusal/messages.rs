@@ -1623,6 +1623,7 @@ fn check_message_temporal(message: String, cause: &CheckCause) -> String {
         cause @ (TemporalCause::TimedFacetRequired { .. }
         | TemporalCause::DuplicateTimeSource { .. }
         | TemporalCause::MissingTimedModel { .. }
+        | TemporalCause::InvalidTimeOwner { .. }
         | TemporalCause::AmbiguousTimedModel { .. }
         | TemporalCause::UrgencyWithoutTimeSource { .. }
         | TemporalCause::TimeInvariantWithoutTimeSource { .. }
@@ -1671,7 +1672,10 @@ fn check_message_timed_model(message: String, cause: &TemporalCause) -> String {
             format!("{message}: model `{model}` already has a time source")
         }
         TemporalCause::MissingTimedModel { name, .. } => {
-            format!("{message}: the time source names no admitted model `{name}`")
+            format!("{message}: the time source cannot resolve `{name}`")
+        }
+        TemporalCause::InvalidTimeOwner { name, .. } => {
+            format!("{message}: `{name}` is not an object type of the selected model")
         }
         TemporalCause::AmbiguousTimedModel { name, .. } => {
             format!("{message}: the time source names more than one admitted model `{name}`")

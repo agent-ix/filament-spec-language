@@ -221,17 +221,16 @@ fn admit_time_source<'a>(
     // FR-480 "Selections and imports": the model the
     // time source's own unit binds its alias to.
     let alias = source.model.name.as_str();
+    let unit = declarations.source_owners.get(owner);
     let timed = declarations
         .model_spellings
-        .model(
-            &declarations.models,
-            declarations.source_owners.get(owner),
-            alias,
-        )
+        .model(&declarations.models, unit, alias)
         .or_else(|| {
+            if source.owner.is_some() {
+                return None;
+            }
             declarations.models.iter().find(|model| {
-                model.visible_in(declarations.source_owners.get(owner))
-                    && model.source_object_time_node(alias).is_some()
+                model.visible_in(unit) && model.source_object_time_node(alias).is_some()
             })
         });
     // FR-230: at most one `time` member per state model, so
@@ -252,36 +251,37 @@ fn admit_time_source<'a>(
         });
     }
     seen_time_sources.insert(key, source.span);
-    let Some(model) = timed else {
-        return Err(SemanticCheckRefusal {
-            location: owned_location(owner),
-            cause: Box::new(CheckCause::Temporal(Edge::new(
-                TemporalCause::MissingTimedModel {
+    let refuse = |cause| owned(owner, CheckCause::Temporal(Edge::new(cause)));
+    let missing = |segment: &fsl_forms::DeclaredName| {
+        refuse(TemporalCause::MissingTimedModel {
+            name: segment.name.clone(),
+            span: segment.span,
+        })
+    };
+    let model = timed.ok_or_else(|| missing(&source.model))?;
+    let model_node = if let Some(member) = &source.owner {
+        let qualified = format!("{alias}::{}", member.name);
+        let crate::check::model_spelling::Spelled::Model(Some(binding)) =
+            declarations.model_spellings.spelled(unit, &qualified)
+        else {
+            return Err(missing(member));
+        };
+        model
+            .qualified_time_node(member, binding.object.as_ref())
+            .map_err(refuse)?
+    } else if let Some(node) = model.source_object_time_node(alias) {
+        node
+    } else {
+        match model.object_type_model_node_keys().as_slice() {
+            [] => return Err(missing(&source.model)),
+            [node] => node.clone(),
+            _ => {
+                return Err(refuse(TemporalCause::AmbiguousTimedModel {
                     name: source.model.name.clone(),
                     span: source.model.span,
-                },
-            ))),
-        });
-    };
-    let model_nodes = model
-        .source_object_time_node(alias)
-        .map_or_else(|| model.object_type_model_node_keys(), |node| vec![node]);
-    let [model_node] = model_nodes.as_slice() else {
-        let cause = if model_nodes.is_empty() {
-            TemporalCause::MissingTimedModel {
-                name: source.model.name.clone(),
-                span: source.model.span,
+                }))
             }
-        } else {
-            TemporalCause::AmbiguousTimedModel {
-                name: source.model.name.clone(),
-                span: source.model.span,
-            }
-        };
-        return Err(SemanticCheckRefusal {
-            location: owned_location(owner),
-            cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
-        });
+        }
     };
     let target = match units.target(&source.unit.name) {
         Ok(Some(target)) => target,
@@ -325,6 +325,19 @@ fn admit_time_source<'a>(
                 &target,
                 limits,
             )?;
+            if source.owner.is_some()
+                && model
+                    .operation_anchor_declaration(resolved)
+                    .and_then(|(id, _)| model.type_key(id))
+                    .and_then(|key| model.model_node_key(key))
+                    .as_ref()
+                    != Some(&model_node)
+            {
+                return Err(refuse(TemporalCause::MissingTickOperation {
+                    name: operation.name.clone(),
+                    span: operation.span,
+                }));
+            }
             tick_operation_key = Some(resolved.clone());
             tick_operation_span = Some(operation.span);
             TimeSourceKind::Tick {
@@ -337,7 +350,7 @@ fn admit_time_source<'a>(
         model: source.model.name.clone(),
         span: source.span,
         declared_in: declarations.source_owners.get(owner).cloned(),
-        model_node: model_node.clone(),
+        model_node,
         tick_operation_key,
         tick_operation_span,
         tick_operation_anchor: None,
