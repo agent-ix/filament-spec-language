@@ -108,7 +108,7 @@ fn model_test(clause: &str) -> Value {
 
 fn plan_request() -> Value {
     json!({"verification_plan":{"plan":"Release","initial":"initial.json",
-        "seed":7,"max_trace_length":8}})
+        "seed":7,"max_trace_length":8}, "requirements":{"backend":fsl_route::tie::EN1}})
 }
 
 /// Obtain the source emitter's actual document, not a hand-authored plan.
