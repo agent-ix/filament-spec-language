@@ -6,6 +6,237 @@ use filament_exact::{CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter
 use fsl_replay::outcome::TaskProductTraceReplayRefusal as Refused;
 use fsl_replay::{TaskReplayResourceRefusal, TaskReplayResources};
 
+fn finite_payload(
+    product: &TaskProductSystem<'_, '_>,
+    trace: &TaskProductTrace,
+) -> TemporalCounterexample<TaskProductTransition> {
+    let states = product
+        .replay_trace_states(trace)
+        .expect("native finite prefix");
+    TemporalCounterexample {
+        initial_state: trace.initial_state,
+        prefix: trace
+            .steps
+            .iter()
+            .zip(states.iter().skip(1))
+            .map(|(step, state)| ModelStep {
+                transition: step.transition.clone(),
+                post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
+                    product.state_key(state).unwrap(),
+                ),
+                delay: Some(step.delay.clone()),
+            })
+            .collect(),
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: CounterexampleKind::Formula,
+        lasso: None,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    }
+}
+
+pub(super) fn replay_finite(
+    world: &crate::timed_world::World,
+    product: &TaskProductSystem<'_, '_>,
+    trace: &TaskProductTrace,
+) -> u64 {
+    let payload = finite_payload(product, trace);
+    let (subject, claim) = replay_inputs(world);
+    let cancel = filament_exact::Cancel::new();
+    let mut limits = world.request().meter;
+    limits.work_units = 1_000_000;
+    let mut meter = Meter::new(limits).with_cancel(cancel.clone());
+    fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &payload,
+        &mut TaskReplayResources {
+            accounting: &mut meter,
+            identity: product.source().system().identity_limits(),
+            cancel: &cancel,
+        },
+    )
+    .expect("independent replay accepts every native finite post-state");
+    meter.consumed(LimitKind::WorkUnits)
+}
+
+#[trace("FR-237-AC-16")]
+#[test]
+fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
+    let world = world(
+        &document(&[], &[("first", &["phase"]), ("second", &["phase"])]),
+        "",
+        &format!(
+            "{DENSE}\
+         pre First using v on M::Call::first {{ self.phase = 0 }}\n\
+         post FirstDone using v on M::Call::first {{ self.phase = 1 }}\n\
+         pre Second using v on M::Call::second {{ self.phase = 1 }}\n\
+         post SecondDone using v on M::Call::second {{ self.phase = 0 }}\n\
+         taskset Pair {{ task a periodic 4 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
+         release Pair.a on M::Call::first;\nrelease Pair.a on M::Call::second;\n\
+         schedulable PairFp on Pair under fixed_priority;\n"
+        ),
+    );
+    let system = world.system();
+    let product =
+        TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "PairFp").unwrap();
+    let mut state = product.initial().unwrap().remove(0);
+    let mut trace = TaskProductTrace {
+        initial_state: 0,
+        steps: Vec::new(),
+        lasso_entry: None,
+    };
+    let mut costs = Vec::new();
+    let mut releases = Vec::new();
+    for cycle in 0..8 {
+        let delay = crate::zone_support::exact(if cycle == 0 { 0 } else { 3 }, 1);
+        state = product.delay(&state, &delay).unwrap().unwrap();
+        let activation = product
+            .source_steps(&state)
+            .unwrap()
+            .into_iter()
+            .find(|step| !step.activations.is_empty())
+            .unwrap();
+        assert_eq!(activation.activations.len(), 1);
+        assert_eq!(activation.activations[0].generation, cycle);
+        assert_eq!(activation.activations[0].slot, 0);
+        releases.push(activation.activations[0].release.clone());
+        trace.steps.push(TaskProductTraceStep {
+            delay,
+            transition: activation.transitions().remove(0),
+        });
+        state = activation.state;
+        let dispatch = product.scheduler_steps(&state).remove(0);
+        assert_eq!(dispatch.identity.action, TaskTransitionAction::Dispatch);
+        trace.steps.push(TaskProductTraceStep {
+            delay: crate::zone_support::exact(0, 1),
+            transition: dispatch.transition(),
+        });
+        state = product
+            .delay(&dispatch.state, &crate::zone_support::exact(1, 1))
+            .unwrap()
+            .unwrap();
+        let complete = product.scheduler_steps(&state).remove(0);
+        assert_eq!(complete.identity.action, TaskTransitionAction::Complete);
+        trace.steps.push(TaskProductTraceStep {
+            delay: crate::zone_support::exact(1, 1),
+            transition: complete.transition(),
+        });
+        state = complete.state;
+        assert!(state.jobs().is_empty());
+        if [1, 3, 7].contains(&cycle) {
+            costs.push(replay_finite(&world, &product, &trace));
+        }
+    }
+    assert_ne!(
+        releases[0], releases[1],
+        "slot reuse changes its native release encoding"
+    );
+    assert_eq!(releases[0], releases[2]);
+    assert!(costs[0] < costs[1] && costs[1] < costs[2], "{costs:?}");
+    assert!(costs[2] <= 4 * costs[0], "eight periods require at most four times the work of two, including original setup: {costs:?}");
+
+    let mut payload = finite_payload(&product, &trace);
+    let last = payload.prefix.last_mut().unwrap();
+    let mut bytes = last.post_state.as_bytes().to_vec();
+    bytes[0] ^= 1;
+    last.post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
+    let (subject, claim) = replay_inputs(&world);
+    let cancel = filament_exact::Cancel::new();
+    let mut limits = world.request().meter;
+    limits.work_units = costs[2] - 1;
+    let mut meter = Meter::new(limits).with_cancel(cancel.clone());
+    let result = fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &payload,
+        &mut TaskReplayResources {
+            accounting: &mut meter,
+            identity: system.identity_limits(),
+            cancel: &cancel,
+        },
+    );
+    assert!(
+        matches!(
+            result,
+            Err(Refused::Resources(TaskReplayResourceRefusal::Accounting(_)))
+        ),
+        "native comparison/diagnostic admission wins over a mismatch: {result:?}"
+    );
+}
+
+#[trace("FR-237-AC-16")]
+#[test]
+fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
+    let world = world(
+        &document(&[], &[("first", &["phase"]), ("later", &["phase"])]),
+        "",
+        &format!(
+            "{DENSE}\
+         post First using v on M::Call::first {{ self.phase = 1 }}\n\
+         post Later using v on M::Call::later {{ self.phase = 2 }}\n\
+         taskset Pair {{ task a sporadic 10 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 1 lo; \
+         task b sporadic 10 ms deadline 3 ms bcet 1 ms wcet 1 ms priority 2 lo jitter 1 ms; }}\n\
+         release Pair.a on M::Call::first;\nrelease Pair.b on M::Call::later;\n\
+         schedulable PairFp on Pair under fixed_priority;\n"
+        ),
+    );
+    let system = world.system();
+    let product =
+        TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "PairFp").unwrap();
+    let initial = product.initial().unwrap().remove(0);
+    let candidates = product.source_steps(&initial).unwrap();
+    let first = candidates
+        .iter()
+        .position(|step| step.activations.iter().any(|task| task.task == "a"))
+        .unwrap();
+    let later = candidates
+        .iter()
+        .position(|step| step.activations.iter().any(|task| task.task == "b"))
+        .unwrap();
+    assert!(
+        first < later,
+        "the valid selected candidate precedes the unresolved candidate"
+    );
+    let trace = TaskProductTrace {
+        initial_state: 0,
+        lasso_entry: None,
+        steps: vec![TaskProductTraceStep {
+            delay: crate::zone_support::exact(0, 1),
+            transition: candidates[first].transitions().remove(0),
+        }],
+    };
+    let payload = finite_payload(&product, &trace);
+    let (subject, claim) = replay_inputs(&world);
+    let cancel = filament_exact::Cancel::new();
+    let mut meter = Meter::new(world.request().meter).with_cancel(cancel.clone());
+    let result = fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &payload,
+        &mut TaskReplayResources {
+            accounting: &mut meter,
+            identity: system.identity_limits(),
+            cancel: &cancel,
+        },
+    );
+    assert!(
+        matches!(
+            result,
+            Err(Refused::Product(
+                fsl_eval::simulation::model::TaskProductReplayRefusal::UnresolvedChoice
+            ))
+        ),
+        "{result:?}"
+    );
+}
+
 #[trace("FR-237-AC-16")]
 #[test]
 fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
