@@ -21,8 +21,11 @@ fn read_action(
         filament_canonical::Limits::new(limits.bytes),
         true,
     )
-    .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?
-    .into_model();
+    .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
+    if canonical(&transition, limits.bytes)? != bytes {
+        return Err(ProbabilityDocumentError::Noncanonical);
+    }
+    let transition = transition.into_model();
     // FR-181's URI remains a name until the checker restores it against the
     // checked subject. It is never compared directly with an enabled Schedule.
     let bytes = transition

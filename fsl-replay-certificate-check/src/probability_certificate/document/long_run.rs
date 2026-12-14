@@ -414,7 +414,7 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
         };
         let zero_weight = component
             .zero_weight
-            .map(|pair| read_class_pair(pair, cx))
+            .map(|pair| zero_weight::read_pair(pair, cx))
             .transpose()?;
         if zero_weight.is_some()
             && (weight.is_none() || optimization == LongRunOptimization::Workload)
@@ -497,44 +497,6 @@ fn admit_members(
         }
     }
     Ok(())
-}
-
-#[implements("FR-201-AC-92")]
-fn read_class_pair(
-    pair: WireClassPair,
-    cx: &mut Context<'_>,
-) -> Result<LongRunClassPair, ProbabilityDocumentError> {
-    let value = ratio(pair.value, cx.limits.scalar_bits, &mut cx.meter, cx.cancel)?;
-    let gain = ratio_checked(
-        pair.gain,
-        cx.limits.scalar_bits,
-        &mut cx.meter,
-        cx.cancel,
-        false,
-    )?;
-    let bias = read_rows(pair.bias, false, cx)?;
-    let mut policy: Vec<LongRunPolicyRow> = Vec::new();
-    for row in pair
-        .policy
-        .ok_or(ProbabilityDocumentError::MalformedMember("policy"))?
-    {
-        cx.work(1)?;
-        let state = decode_key(&row.state, cx.limits)?;
-        if policy.last().is_some_and(|last| last.state >= state) {
-            return Err(ProbabilityDocumentError::MalformedMember("policy"));
-        }
-        policy.push(LongRunPolicyRow {
-            state,
-            choice: parse_long_run_policy_choice(row.choice.get(), cx)?,
-        });
-    }
-    cx.rows(policy.len())?;
-    Ok(LongRunClassPair {
-        value,
-        gain,
-        bias,
-        policy,
-    })
 }
 
 fn read_rows(
