@@ -2319,7 +2319,7 @@ fn r06_subsetting_violation_refuses_after_the_charged_subset_value() {
 /// comparison, so the result is `Incomplete`, not a refusal; four units reach
 /// the comparison and refuse `subsetting-violation`.
 #[test]
-#[trace("FR-151-AC-10", "FR-106-AC-91", "FR-106-AC-93")]
+#[trace("FR-151-AC-10", "FR-106-AC-93")]
 fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficient_one() {
     let domain_package = r06_bundle();
     let view = view_of(&domain_package);

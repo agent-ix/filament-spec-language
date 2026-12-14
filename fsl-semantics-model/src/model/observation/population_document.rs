@@ -157,36 +157,142 @@ fn copy(value: &str) -> Result<String, AdmissionFailure> {
 
 /// The elements FR-151's subsetting check compares for one field slot, in the
 /// slot's declared order: an option contributes its payload and a collection
-/// each of its elements, and every other value is one whole element. An
-/// object reference is compared by its object, and any other element by its
-/// whole typed value (a record's every field, a union's variant and payload,
-/// a scalar), so `Pair(a: 1, b: 2)` and `Pair(a: 2, b: 1)` differ and a
-/// nullary union member is one element. A reference and another value never
-/// compare equal.
+/// each of its elements, and no element is expanded further. An element is
+/// compared as one whole typed value, by [`element_key`]: an object reference
+/// by its object, a Decimal by its mathematical value (FR-106's Decimal
+/// equality), a record by every field, a union by its variant and payload, and
+/// a nested collection by its kind and members in order, so `[1, 2]` is not
+/// `[2, 1]` and a sequence is not a bag. A nullary union member is one element.
 pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<String>, AdmissionFailure> {
-    let FieldValue::Present(value) = slot else {
+    let FieldValue::Present(present) = slot else {
         return Ok(Vec::new());
     };
-    let mut elements = Vec::new();
-    let mut pending = vec![value];
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::Option(option) => pending.extend(option.payload()),
-            Value::Collection(collection) => pending.extend(collection.elements().iter().rev()),
-            element => {
-                let rendered = match element {
-                    Value::Reference(reference) => format!("ref:{}", reference.object().as_str()),
-                    other => format!("value:{other:?}"),
-                };
-                elements
-                    .try_reserve(1)
-                    .map_err(|_| allocation_failed(std::mem::size_of::<String>()))?;
-                elements.push(rendered);
-            }
+    let mut value = present;
+    while let Value::Option(option) = value {
+        match option.payload() {
+            Some(payload) => value = payload,
+            None => return Ok(Vec::new()),
         }
+    }
+    let members = match value {
+        Value::Collection(collection) => collection.elements(),
+        single => std::slice::from_ref(single),
+    };
+    let mut elements = Vec::new();
+    elements.try_reserve(members.len()).map_err(|_| {
+        allocation_failed(members.len().saturating_mul(std::mem::size_of::<String>()))
+    })?;
+    for member in members {
+        elements.push(element_key(member)?);
     }
     Ok(elements)
 }
+
+/// One element's equality key: two elements are equal exactly when their keys
+/// are. Leaves print through their own `Debug`, which keeps float bit identity;
+/// a Decimal prints its normalized representation, so `150` at scale 2 and
+/// `15` at scale 1 share a key.
+fn element_key(element: &Value) -> Result<String, AdmissionFailure> {
+    use std::fmt::Write;
+
+    enum Step<'a> {
+        Value(&'a Value),
+        Text(&'static str),
+    }
+    let mut key = String::new();
+    let mut pending = vec![Step::Value(element)];
+    let write = |key: &mut String, args: std::fmt::Arguments<'_>| {
+        key.write_fmt(args)
+            .map_err(|_| allocation_failed(key.len()))
+    };
+    while let Some(step) = pending.pop() {
+        let value = match step {
+            Step::Text(text) => {
+                key.push_str(text);
+                continue;
+            }
+            Step::Value(value) => value,
+        };
+        let mut children: Vec<Step<'_>> = Vec::new();
+        match value {
+            Value::Reference(reference) => {
+                write(
+                    &mut key,
+                    format_args!("ref:{}", reference.object().as_str()),
+                )?;
+            }
+            Value::Decimal(decimal) => {
+                write(&mut key, format_args!("decimal:{:?}", decimal.normalized()))?;
+            }
+            Value::Option(option) => match option.payload() {
+                None => key.push_str("none"),
+                Some(payload) => {
+                    key.push_str("some(");
+                    children.push(Step::Value(payload));
+                    children.push(Step::Text(")"));
+                }
+            },
+            Value::Collection(collection) => {
+                write(
+                    &mut key,
+                    format_args!("{:?}[", collection.collection_type().kind()),
+                )?;
+                for member in collection.elements() {
+                    children.push(Step::Value(member));
+                    children.push(Step::Text(","));
+                }
+                children.push(Step::Text("]"));
+            }
+            Value::Composite(composite) => {
+                key.push('(');
+                for slot in composite.slots() {
+                    match slot {
+                        FieldValue::Present(field) => children.push(Step::Value(field)),
+                        FieldValue::Absent => children.push(Step::Text("absent")),
+                        FieldValue::Null => children.push(Step::Text("null")),
+                    }
+                    children.push(Step::Text(","));
+                }
+                children.push(Step::Text(")"));
+            }
+            Value::Union(union) => {
+                write(&mut key, format_args!("{}(", union.member().identifier()))?;
+                for payload in union.payload() {
+                    children.push(Step::Value(payload));
+                    children.push(Step::Text(","));
+                }
+                children.push(Step::Text(")"));
+            }
+            Value::Map(map) => {
+                key.push_str("map{");
+                // A map is equal in any entry order: the canonical key order.
+                let mut entries: Vec<&(Value, Value)> = map.entries().iter().collect();
+                let mut incomparable = false;
+                entries.sort_by(|(left, _), (right, _)| match map_key_order(left, right) {
+                    Some(ordering) => ordering,
+                    None => {
+                        incomparable = true;
+                        Ordering::Equal
+                    }
+                });
+                if incomparable {
+                    return Err(unsupported_map());
+                }
+                for (name, entry) in entries {
+                    children.push(Step::Value(name));
+                    children.push(Step::Text("=>"));
+                    children.push(Step::Value(entry));
+                    children.push(Step::Text(","));
+                }
+                children.push(Step::Text("}"));
+            }
+            other => write(&mut key, format_args!("{other:?}"))?,
+        }
+        pending.extend(children.into_iter().rev());
+    }
+    Ok(key)
+}
+
 /// Map references in the same canonical order used for population documents.
 pub(super) fn map_references<T>(
     value: &Value,
@@ -324,8 +430,63 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
-    use super::{copy, map_references};
+    use super::{copy, map_references, subset_elements};
+    use filament_exact::{from_admitted, CollectionKind, CollectionType};
     use filament_exact::{FieldValue, Value};
+
+    fn decimal(coefficient: i64, scale: u32) -> Value {
+        Value::Decimal(Decimal::new(Integer::from(coefficient), scale))
+    }
+
+    fn integers(values: &[i64]) -> Value {
+        from_admitted(
+            CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+            values
+                .iter()
+                .map(|value| Value::Integer(Integer::from(*value)))
+                .collect(),
+        )
+    }
+
+    fn elements(value: Value) -> Vec<String> {
+        subset_elements(&FieldValue::Present(value)).expect("elements render")
+    }
+
+    /// FR-106-AC-91: equal Decimals in different representations share one
+    /// element key; unequal Decimals do not.
+    #[test]
+    #[trace("FR-106-AC-91")]
+    fn decimal_elements_are_keyed_by_mathematical_value() {
+        let kind = CollectionType::new(CollectionKind::Sequence, ValueType::String, None);
+        let held = |values: Vec<Value>| elements(from_admitted(kind.clone(), values));
+        assert_eq!(held(vec![decimal(150, 2)]), held(vec![decimal(15, 1)]));
+        assert_ne!(held(vec![decimal(150, 2)]), held(vec![decimal(16, 1)]));
+    }
+
+    /// FR-106-AC-91: a nested collection is one element, compared whole and in
+    /// order, and a collection of another kind is a different value.
+    #[test]
+    #[trace("FR-106-AC-91", "FR-106-AC-53")]
+    fn a_nested_collection_is_one_whole_ordered_element() {
+        let bag_of = |inner: Value| {
+            elements(from_admitted(
+                CollectionType::new(CollectionKind::Bag, ValueType::String, None),
+                vec![inner],
+            ))
+        };
+        let forward = bag_of(integers(&[1, 2]));
+        assert_eq!(forward.len(), 1, "a nested sequence is one element");
+        assert_eq!(forward, bag_of(integers(&[1, 2])));
+        assert_ne!(forward, bag_of(integers(&[2, 1])));
+        let held_bag = from_admitted(
+            CollectionType::new(CollectionKind::Bag, ValueType::Integer, None),
+            vec![
+                Value::Integer(Integer::from(2_i64)),
+                Value::Integer(Integer::from(1_i64)),
+            ],
+        );
+        assert_ne!(forward, bag_of(held_bag));
+    }
 
     fn reference(name: &str, universe: &UniverseId, object_type: &EffectiveId) -> Value {
         Value::Reference(ObjectReference::new(
