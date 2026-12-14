@@ -3350,6 +3350,9 @@ impl<'a> WorkspaceResolver<'a> {
         }
         let mut by_module = BTreeMap::<_, Vec<_>>::new();
         for export in exports {
+            for length in 0..=export.module.len() {
+                modules.insert((export.package.clone(), export.module[..length].to_vec()));
+            }
             by_module
                 .entry((export.package.clone(), export.module.clone()))
                 .or_default()
