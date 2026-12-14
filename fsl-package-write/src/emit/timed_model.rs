@@ -612,3 +612,33 @@ fn integer_literal(types: &TimedLiteralTypes, value: u64) -> Result<CheckedTerm,
         .ok_or(TimedModelError::TimedModelNeedsAnIntegerLiteralTypeToWriteThisClockPath)?;
     Ok(CheckedTerm::literal_integer(type_id.clone(), value))
 }
+
+#[cfg(test)]
+mod family_tests {
+    use super::*;
+    use fsl_package_read::{CheckedGuardFamily, CheckedGuardPart};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-356-AC-8", "FR-356-AC-11")]
+    fn guard_families_deep_writer_and_identity_use_heap_walks() {
+        std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
+            let node = CheckedNodeId { package: "p".into(), path: vec![filament_contract_model::CheckedNodePathSegment::Name("n".into())], ordinal: 0 };
+            let make = |families| CheckedGuardPart { predicate: node.clone(), binders: Vec::new(), quantifier: None, families, constraints: Vec::new() };
+            let mut part = make(Vec::new());
+            for _ in 0..10_000 {
+                part = make(vec![CheckedGuardFamily { domain: node.clone(), binders: vec![node.clone()], quantifier: CheckedGuardQuantifier::Each, parts: vec![part] }]);
+            }
+            let types = TimedLiteralTypes { text: node.clone(), integer: None };
+            let parts = write_guard_parts(&[part], &types);
+            let body = aggregate_term(vec![binding_term("operation", reference_term(&node)), binding_term("parts", aggregate_term(parts))]);
+            let ids = StructuralIds::default();
+            let mut keys = ids.key_reader();
+            let mut operands = Vec::new();
+            assert!(super::super::scoped_guard_operands(&mut keys, &body, &mut operands).unwrap());
+            assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_family")).count(), 10_000);
+            assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_part")).count(), 10_000);
+            drop(body);
+        }).unwrap().join().unwrap();
+    }
+}

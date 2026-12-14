@@ -19,6 +19,54 @@ const TICK_TIMED_MODEL_NODES: &str = "fixtures/positive-tick-timed-model-nodes.j
 
 #[test]
 #[trace("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
+fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
+    use fsl_package_read::internal::test_support::reader_fixtures::{
+        admitted_fixture_bytes, apply_json_patch,
+    };
+    let (_fspec, directory) = fspec_v2_fixtures();
+    let base = read_fixture(&directory.join("positive-guard-families.json"));
+    let vectors = read_fixture(
+        &directory
+            .parent()
+            .unwrap()
+            .join("guard-family-vectors.json"),
+    );
+    let mut qualified = 0;
+    for case in vectors["reader_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|case| case["expected"] == "admitted" && case["subject"] != "each")
+    {
+        let mut raw = base.clone();
+        apply_json_patch(&mut raw, &case["patch"]).unwrap();
+        let admitted = admitted_fixture_bytes(
+            "fixtures/positive-guard-families.json",
+            &serde_json::to_vec(&raw).unwrap(),
+        )
+        .unwrap();
+        let models = crate::read::TimedModelNodes::from_admitted(&admitted).unwrap();
+        let written =
+            crate::emit::emit_timed_models(&admitted, &models, crate::EmitLimits::fixture())
+                .unwrap();
+        let reread = admitted_fixture_bytes(
+            "fixtures/positive-guard-families.json",
+            written.package().bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            crate::read::TimedModelNodes::from_admitted(&reread).unwrap(),
+            models,
+            "{} retains every scope, prefix, own constraint and node ID",
+            case["id"]
+        );
+        qualified += 1;
+    }
+    assert_eq!(qualified, 9);
+}
+
+#[test]
+#[trace("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
     use fsl_package_read::internal::test_support::reader_fixtures::{
         admitted_fixture_bytes, admitted_guard_family_witness,

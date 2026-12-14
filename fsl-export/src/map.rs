@@ -746,13 +746,17 @@ pub fn map_package(
                         .map(|(_, root, _)| *root)
                 });
                 let fault = refusal.construct == "checked package";
-                unlowered = Some(graph.unlowered(
-                    &obligation,
-                    at.unwrap_or_default(),
-                    refusal.node.is_none().then_some(refusal.construct.as_str()),
-                    &refusal.detail,
-                    fault,
-                )?);
+                unlowered = Some(
+                    graph.unlowered(
+                        &obligation,
+                        at.unwrap_or_default(),
+                        (refusal.node.is_none()
+                            || refusal.construct == "timed_model/clock_guard/families")
+                            .then_some(refusal.construct.as_str()),
+                        &refusal.detail,
+                        fault,
+                    )?,
+                );
             }
         }
     }
@@ -1218,6 +1222,128 @@ fn validate_protocol_bindings(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    fn guard_family_refusal(target: Target) {
+        let directory = fsl_package::test_support::fspec_directory().unwrap();
+        let mut wire: Value = serde_json::from_slice(
+            &std::fs::read(
+                directory
+                    .path()
+                    .join("proposals/checked-package-v2/fixtures/positive-guard-families.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let patch: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/guard-families-selected-subject-patch.json"
+        ))
+        .unwrap();
+        fsl_package::test_support::apply_json_patch(&mut wire, &patch).unwrap();
+        let admitted = fsl_package::test_support::admitted_fixture_bytes(
+            "fixtures/positive-guard-families.json",
+            &serde_json::to_vec(&wire).unwrap(),
+        )
+        .unwrap();
+        let document = std::fs::read(
+            directory
+                .path()
+                .join("proposals/checked-package-v2/domain-package-acme-guard-families.json"),
+        )
+        .unwrap();
+        let clauses = package_clauses(&admitted).unwrap();
+        let names = vec!["GroupedSubject".to_owned()];
+        let selection = MapSelection::new(target, &names, &[], false);
+        let mapped = map_package(
+            &admitted,
+            "guard-families",
+            &clauses,
+            &[document],
+            None,
+            &selection,
+            &crate::ExportRequestLimits::default().effective(),
+        )
+        .unwrap();
+        let Mapped::Assembled {
+            text,
+            unlowered: Some(unlowered),
+            records,
+            ..
+        } = mapped
+        else {
+            panic!("{} must expose a typed unsupported family", target.family())
+        };
+        assert_eq!(unlowered.construct, "timed_model/clock_guard/families");
+        assert!(unlowered.detail.contains("selected-slot union"));
+        assert_eq!(unlowered.obligation, "GroupedSubject");
+        assert!(!unlowered.fault);
+        let actual = &admitted.resolved_graph().nodes[94].node_id;
+        assert_eq!(
+            unlowered.node,
+            fsl_replay::shared_wire::node_id_text::node_text(actual).unwrap()
+        );
+        let mut locus = serde_json::to_value(
+            &admitted
+                .source_map()
+                .iter()
+                .find(|row| row.node_id == *actual)
+                .unwrap()
+                .regions[0],
+        )
+        .unwrap();
+        locus["kind"] = json!("region");
+        assert_eq!(unlowered.locus, locus);
+        assert!(text.is_empty(), "no partial target source");
+        assert!(records
+            .iter()
+            .all(|record| record.disposition != Disposition::Preserved));
+        let unrelated = vec!["Clause0".to_owned()];
+        let selection = MapSelection::new(target, &unrelated, &[], false);
+        let document = std::fs::read(
+            directory
+                .path()
+                .join("proposals/checked-package-v2/domain-package-acme-guard-families.json"),
+        )
+        .unwrap();
+        let mapped = map_package(
+            &admitted,
+            "guard-families",
+            &clauses,
+            &[document],
+            None,
+            &selection,
+            &crate::ExportRequestLimits::default().effective(),
+        )
+        .unwrap();
+        let Mapped::Assembled {
+            unlowered: Some(unrelated),
+            ..
+        } = mapped
+        else {
+            panic!("unrelated subject keeps its previous unsupported shape")
+        };
+        assert_eq!(unrelated.obligation, "Clause0");
+        assert_eq!(unrelated.construct, "value/parameter");
+        assert!(unrelated.detail.contains("no object type"));
+        assert_eq!(
+            unrelated.node,
+            fsl_replay::shared_wire::node_id_text::node_text(
+                &admitted.resolved_graph().nodes[27].node_id
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-813-AC-24")]
+    fn guard_families_tla_consumer_names_the_guard_and_construct() {
+        guard_family_refusal(Target::Tla);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-813-AC-24")]
+    fn guard_families_lean_consumer_names_the_guard_and_construct() {
+        guard_family_refusal(Target::Lean);
+    }
 
     fn node(name: &str) -> CheckedNodeId {
         CheckedNodeId {

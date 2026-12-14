@@ -43,6 +43,9 @@ fn is_self_name(name: &str) -> bool {
 /// Why one admitted dense timed model cannot be reconstructed.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum BareTimedModelFailure {
+    /// A scoped guard family needs selected-slot union evaluation.
+    #[error("timed guard families at {0:?} are not directly readable")]
+    GuardFamilies(CheckedNodeId),
     /// The node is not in the directly supported dense timed subset.
     #[error("timed model form at {0:?} is not directly readable")]
     Unread(CheckedNodeId),
@@ -213,6 +216,15 @@ impl BarePackage<'_> {
         };
         let failure = || BareTimedModelFailure::Unread((*first).clone());
         let roots = TimedModelNodes::from_admitted(self.package()).map_err(|_| failure())?;
+        if let Some(guard) = roots
+            .iter()
+            .flat_map(|root| &root.guards)
+            .find(|guard| guard.parts.iter().any(|part| !part.families.is_empty()))
+        {
+            return Err(BareTimedModelFailure::GuardFamilies(
+                guard.metadata.node_id.clone(),
+            ));
+        }
         let declarations = self.clock_declarations().map_err(|_| failure())?;
         let state_clauses = self.state_clause_declarations().map_err(|_| failure())?;
         let operation_table = state

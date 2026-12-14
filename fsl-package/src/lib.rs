@@ -172,8 +172,8 @@ pub use fsl_package_read::source_read::{
 pub use fsl_package_read::{
     checked_package_refusal_code, hyper_roots, resolve_hyper_root, resolve_schedulability_root,
     resolve_state_graph_root, schedulability_roots, state_graph_roots, AdmittedPackages,
-    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart, CheckedGuardQuantifier,
-    CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClauseRootUnresolved,
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
+    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClauseRootUnresolved,
     ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, HyperRoot,
     HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep, SchedulabilityRoot,
     SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode, TimedLiteralTypes,
@@ -264,7 +264,9 @@ pub use fsl_package_write::checked_node_id_of;
 #[cfg(all(feature = "std", feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support {
-    pub use fsl_package_read::internal::test_support::reader_fixtures::{admitted_guard_family_witness, fspec_directory};
+    pub use fsl_package_read::internal::test_support::reader_fixtures::{
+        admitted_fixture_bytes, admitted_guard_family_witness, apply_json_patch, fspec_directory,
+    };
     pub use fsl_package_read::read_import_view;
     pub use fsl_package_write::test_support::*;
 }

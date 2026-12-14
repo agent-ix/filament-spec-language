@@ -4,6 +4,26 @@ mod tests {
     use super::{receiver_slots, ClauseBinder};
     use ix_trace_rs::trace;
 
+    #[test]
+    #[trace("FSpec-FR-415-AC-33", "FR-940-AC-39")]
+    fn guard_families_package_pending_retains_construct_and_guard() {
+        let admitted = fsl_package::test_support::admitted_guard_family_witness().unwrap();
+        let model = fsl_semantics::model::state::StateModel::from_views(
+            Vec::new(),
+            &filament_semantic_value::declaration::TypeEnvironment::default(),
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        );
+        let failure = fsl_package::BarePackage::new(&admitted)
+            .direct_dense_tables(&model)
+            .unwrap_err();
+        let pending = super::super::pending_timed_model(failure);
+        let super::super::PendingPackageForm::Form { form, node } = pending else {
+            panic!("family-specific pending result")
+        };
+        assert_eq!(form.name(), "timed-guard-families");
+        assert_eq!(node, admitted.resolved_graph().nodes[94].node_id);
+    }
+
     fn owner_fixture(
         profiles: &str,
         extra: &str,

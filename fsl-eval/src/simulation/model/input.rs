@@ -696,6 +696,26 @@ impl<'a> ModelCheckInput<'a> {
     }
 }
 
+/// Retain the original timed construct and guard at the model-input boundary.
+fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> PendingPackageForm {
+    match failure {
+        fsl_package_read::BareTimedModelFailure::GuardFamilies(node) => PendingPackageForm::Form {
+            form: UnreadModelForm::TimedGuardFamilies,
+            node,
+        },
+        fsl_package_read::BareTimedModelFailure::Unread(node) => PendingPackageForm::Form {
+            form: UnreadModelForm::TimedModel,
+            node,
+        },
+        fsl_package_read::BareTimedModelFailure::MultiplePreconditions { node, count } => {
+            PendingPackageForm::MultipleTimedPreconditions { node, count }
+        }
+        fsl_package_read::BareTimedModelFailure::MultiplePostconditions { node, count } => {
+            PendingPackageForm::MultipleTimedPostconditions { node, count }
+        }
+    }
+}
+
 /// Why the package route built no model-check input (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingPackageForm {
@@ -1466,18 +1486,7 @@ impl<'p> PackageModelInput<'p> {
         } else {
             package
                 .direct_dense_tables(&model)
-                .map_err(|failure| match failure {
-                    fsl_package_read::BareTimedModelFailure::Unread(node) => PendingPackageForm::Form {
-                        form: UnreadModelForm::TimedModel,
-                        node,
-                    },
-                    fsl_package_read::BareTimedModelFailure::MultiplePreconditions { node, count } => {
-                        PendingPackageForm::MultipleTimedPreconditions { node, count }
-                    }
-                    fsl_package_read::BareTimedModelFailure::MultiplePostconditions { node, count } => {
-                        PendingPackageForm::MultipleTimedPostconditions { node, count }
-                    }
-                })
+                .map_err(pending_timed_model)
                 .map(|(tables, sources)| {
                     (
                         tables.into_iter().map(|(model, _facts)| model).collect(),

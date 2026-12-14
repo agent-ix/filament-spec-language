@@ -341,7 +341,8 @@ fn published(path: &str) -> Option<Vec<u8>> {
         .find_map(|(published_path, bytes)| (published_path == path).then(|| bytes.to_vec()))
 }
 
-fn apply_json_patch(document: &mut Value, patch: &Value) -> Result<(), FixtureSupportError> {
+/// Apply the explicit operations of an authored fixture patch.
+pub fn apply_json_patch(document: &mut Value, patch: &Value) -> Result<(), FixtureSupportError> {
     let operations = patch.as_array().ok_or(FixtureSupportError::InvalidPatch)?;
     for operation in operations {
         let path = operation

@@ -1488,6 +1488,13 @@ pub(super) fn lower(
             .entry(clause.context.clone())
             .or_insert_with(|| (clause.context_node, name.clone()));
     }
+    // Check the selected subject before reading its object/clock subset.
+    for (context_node, owner) in contexts.values() {
+        refuse_guard_families(graph, &timed_models, *context_node).map_err(|mut refusal| {
+            refusal.obligation = Some(owner.clone());
+            refusal
+        })?;
+    }
     let mut objects = Vec::new();
     for (id, (node, owner)) in &contexts {
         let attribute = |mut refusal: Refusal| {
@@ -1718,6 +1725,31 @@ pub(super) fn lower(
         }
     };
     assemble(graph, target, module, &objects, &extra, definitions)
+}
+
+fn refuse_guard_families(
+    graph: &Graph<'_>,
+    models: &[fsl_package::TimedModelNodes],
+    context: usize,
+) -> Lower<()> {
+    if let Some(guard) = models
+        .iter()
+        .filter(|model| model.model == graph.node(context).node_id)
+        .flat_map(|model| &model.guards)
+        .find(|guard| guard.parts.iter().any(|part| !part.families.is_empty()))
+    {
+        return defer_at(
+            graph.position(&guard.metadata.node_id).ok_or_else(|| {
+                refusal(
+                    "checked package",
+                    "a guard is absent from its admitted graph",
+                )
+            })?,
+            "timed_model/clock_guard/families",
+            "scoped timed guard families require selected-slot union evaluation",
+        );
+    }
+    Ok(())
 }
 
 // ---- Snapshot ------------------------------------------------------------

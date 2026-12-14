@@ -6903,7 +6903,11 @@ fn timed_model_node_id(
     let ordinal =
         fsl_semantics::check::timed_node_ordinal(node.semantic_form.as_ref(), node.node_id.ordinal);
     let mut operands = Vec::new();
-    timed_body_operands(keys, &node.body, &mut operands)?;
+    if node.semantic_form.as_ref() != "clock_guard"
+        || !scoped_guard_operands(keys, &node.body, &mut operands)?
+    {
+        timed_body_operands(keys, &node.body, &mut operands)?;
+    }
     let key = fsl_semantics::check::derived_node_key(
         package,
         NodeTag::TimedModel,
@@ -6913,6 +6917,163 @@ fn timed_model_node_id(
     )
     .map_err(encoding)?;
     Ok(node_id(ids, key))
+}
+
+/// The guard-only recursive suffix leaves legacy guard identities untouched.
+fn scoped_guard_operands(
+    keys: &mut StructuralKeys,
+    body: &CheckedTerm,
+    operands: &mut Vec<PathSegment>,
+) -> Result<bool, EmitRefusal> {
+    const BAD: EmitRefusal = fsl_package_base::EmitRefusal::TimedModelWriterInvariant(
+        "scoped guard identity has a term outside its closed grammar",
+    );
+    fn members(term: &CheckedTerm) -> Result<&[CheckedTerm], EmitRefusal> {
+        match term {
+            CheckedTerm::Aggregate { members, .. } => Ok(members),
+            _ => Err(BAD),
+        }
+    }
+    fn optional<'a>(term: &'a CheckedTerm, name: &str) -> Option<&'a CheckedTerm> {
+        members(term).ok()?.iter().find_map(|term| match term {
+            CheckedTerm::Binding {
+                name: held, value, ..
+            } if held.as_ref() == name => Some(value.as_ref()),
+            _ => None,
+        })
+    }
+    fn bound<'a>(term: &'a CheckedTerm, name: &str) -> Result<&'a CheckedTerm, EmitRefusal> {
+        optional(term, name).ok_or(BAD)
+    }
+    fn operand(keys: &mut StructuralKeys, term: &CheckedTerm) -> Result<PathSegment, EmitRefusal> {
+        let CheckedTerm::Reference { target } = term else {
+            return Err(BAD);
+        };
+        Ok(PathSegment::Node(admitted_key(keys, target)?))
+    }
+    fn text(term: &CheckedTerm) -> Result<&str, EmitRefusal> {
+        let CheckedTerm::Literal { value, .. } = term else {
+            return Err(BAD);
+        };
+        value.as_str().ok_or(BAD)
+    }
+    fn word(value: impl ToString) -> PathSegment {
+        PathSegment::Text(value.to_string())
+    }
+
+    let parts = members(bound(body, "parts")?)?;
+    if !parts
+        .iter()
+        .any(|part| optional(part, "families").is_some())
+    {
+        return Ok(false);
+    }
+    operands.extend([
+        word("operation"),
+        operand(keys, bound(body, "operation")?)?,
+        word("parts"),
+    ]);
+    for part in parts {
+        operands.extend([word("predicate"), operand(keys, bound(part, "predicate")?)?]);
+        for constraint in members(part)?
+            .iter()
+            .filter(|term| matches!(term, CheckedTerm::Reference { .. }))
+        {
+            operands.push(operand(keys, constraint)?);
+        }
+    }
+    if let Some(anchor) = optional(body, "point_anchor") {
+        operands.extend([word("point_anchor"), operand(keys, anchor)?]);
+    }
+    for (index, part) in parts.iter().enumerate() {
+        if let Some(quantifier) = optional(part, "quantifier") {
+            operands.extend([word("quantifier"), word(index), word(text(quantifier)?)]);
+        }
+    }
+    operands.push(word("families"));
+    enum Step<'a> {
+        Outer(usize, &'a CheckedTerm),
+        Family(usize, &'a CheckedTerm),
+        Child(usize, &'a CheckedTerm),
+        EndPart,
+        EndFamily,
+    }
+    let mut pending: Vec<_> = parts
+        .iter()
+        .enumerate()
+        .rev()
+        .filter_map(|(index, part)| {
+            optional(part, "families").map(|families| Step::Outer(index, families))
+        })
+        .collect();
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::EndPart => operands.push(word("end_part")),
+            Step::EndFamily => operands.push(word("end_family")),
+            Step::Outer(index, families) => {
+                operands.extend([word("part"), word(index)]);
+                pending.extend(
+                    members(families)?
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .map(|(index, family)| Step::Family(index, family)),
+                );
+            }
+            Step::Family(index, family) => {
+                operands.extend([
+                    word("family"),
+                    word(index),
+                    word("domain"),
+                    operand(keys, bound(family, "domain")?)?,
+                    word("binders"),
+                ]);
+                for binder in members(bound(family, "binders")?)? {
+                    operands.push(operand(keys, binder)?);
+                }
+                operands.extend([
+                    word("quantifier"),
+                    word(text(bound(family, "quantifier")?)?),
+                    word("parts"),
+                ]);
+                pending.push(Step::EndFamily);
+                pending.extend(
+                    members(bound(family, "parts")?)?
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .map(|(index, part)| Step::Child(index, part)),
+                );
+            }
+            Step::Child(index, part) => {
+                operands.extend([
+                    word("part"),
+                    word(index),
+                    word("predicate"),
+                    operand(keys, bound(part, "predicate")?)?,
+                    word("constraints"),
+                ]);
+                for constraint in members(part)?
+                    .iter()
+                    .filter(|term| matches!(term, CheckedTerm::Reference { .. }))
+                {
+                    operands.push(operand(keys, constraint)?);
+                }
+                pending.push(Step::EndPart);
+                if let Some(families) = optional(part, "families") {
+                    operands.push(word("families"));
+                    pending.extend(
+                        members(families)?
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .map(|(index, family)| Step::Family(index, family)),
+                    );
+                }
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// Append the literal values, binding names and reference identities of a
