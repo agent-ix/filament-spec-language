@@ -3,6 +3,20 @@ use super::*;
 use crate::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 
 #[test]
+#[trace("FR-621-AC-43")]
+fn weak_access_failure_writes_raw_shape_and_omits_absent_transition() {
+    let failure = WeakAccessFailure {
+        site: "SB::reader".to_owned(),
+        transition: None,
+        shape: r#"{"reads":["x","y"]}"#.to_owned(),
+    };
+    assert_eq!(
+        serde_json::to_string(&failure).expect("the shape is valid JSON"),
+        r#"{"site":"SB::reader","shape":{"reads":["x","y"]}}"#
+    );
+}
+
+#[test]
 #[ix_trace_rs::trace("FR-630-AC-14")]
 fn retained_refinement_parity_rejects_other_original_settlements() {
     use crate::proof_result::refinement_values::RefinementTraceSettlement;
