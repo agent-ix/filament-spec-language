@@ -162,3 +162,14 @@ pub(crate) fn synthesis_site_declaration(site: &str) -> Option<&str> {
     let (index, name) = site.strip_prefix("synthesis ")?.split_once(' ')?;
     (index.parse::<usize>().is_ok() && !name.contains(' ')).then_some(name)
 }
+
+/// The declared name of the `synthesis` whose root, `satisfies` or
+/// `objective` site is `site`; `None` for any other origin name.
+#[ix_trace_rs::string_edge]
+pub(crate) fn synthesis_owner_declaration(site: &str) -> Option<&str> {
+    let root = site
+        .strip_suffix(" satisfies")
+        .or_else(|| site.strip_suffix(" objective"))
+        .unwrap_or(site);
+    synthesis_site_declaration(root)
+}

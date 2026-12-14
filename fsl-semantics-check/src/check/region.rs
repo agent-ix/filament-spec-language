@@ -116,11 +116,6 @@ fn resolve<'s, 'd>(
         sites,
         synthesized,
     } = declared;
-    let Document {
-        source_owners,
-        function_sources,
-        ..
-    } = document;
     let span = match &location.origin {
         // A function synthesized for dispatch has no form spans: every
         // occurrence in it is located at the declaration it came from.
@@ -150,26 +145,38 @@ fn resolve<'s, 'd>(
         | Origin::ModelOperationClause { .. }
         | Origin::Expression => return None,
     };
-    let source = match &location.origin {
-        Origin::Body { index, .. } | Origin::Measure { index, .. } => {
-            function_source(function_sources, document.source, *index)?
-        }
-        Origin::StateClause { index, .. } => {
-            state_clause_source(source_owners, *index).unwrap_or(document.source)
-        }
-        Origin::TypeDeclaration { name } => source_owners
-            .get(name)
-            .or_else(|| {
-                nominal_declaration_name(name)
-                    .and_then(|declaration| source_owners.get(declaration))
-            })
-            .unwrap_or(document.source),
-        _ => document.source,
-    };
+    let source = origin_source(&document, &location.origin)?;
     let embedding = (source == document.source)
         .then_some(document.embedding)
         .flatten();
     region_ref(source, embedding, span)
+}
+
+/// The unit `origin` was read from: a function's recorded source, the unit
+/// that owns a state clause or declared name, or that declares the `verify`
+/// plan or `synthesis` a site key names, else the primary unit. `None` for
+/// a function recorded with no source.
+#[implements("FR-096-AC-1")]
+fn origin_source<'d>(document: &Document<'d>, origin: &Origin) -> Option<&'d RawSourceRef> {
+    let owners = document.source_owners;
+    Some(match origin {
+        Origin::Body { index, .. } | Origin::Measure { index, .. } => {
+            function_source(document.function_sources, document.source, *index)?
+        }
+        Origin::StateClause { index, .. } => {
+            state_clause_source(owners, *index).unwrap_or(document.source)
+        }
+        Origin::TypeDeclaration { name } => owners
+            .get(name)
+            .or_else(|| {
+                nominal_declaration_name(name)
+                    .or_else(|| super::verification_plan_site_declaration(name))
+                    .or_else(|| super::lowering::synthesis_owner_declaration(name))
+                    .and_then(|declaration| owners.get(declaration))
+            })
+            .unwrap_or(document.source),
+        _ => document.source,
+    })
 }
 
 #[implements("FR-107-AC-23")]
@@ -351,12 +358,26 @@ impl DeclarationRegions {
         region(&self.source, self.embedding.as_deref(), span)
     }
 
-    #[implements("FR-105-AC-21")]
+    /// `span` as a region of the unit `location` was read from: a kept
+    /// operation clause's original text, else the unit that owns `location`'s
+    /// origin (QSL-4609), not the primary unit.
+    #[implements("FR-105-AC-21", "FR-096-AC-1")]
     fn location_span(&self, location: &Location, span: Span) -> Option<SourceRegion> {
         if matches!(location.origin, Origin::ModelOperationClause { .. }) {
             imported_region(self.operation_clauses.iter(), location, |_, _| Some(span))
         } else {
-            self.at_span(span)
+            let source = origin_source(&self.document(), &location.origin)?;
+            self.span_region_in(source, span)
+        }
+    }
+
+    /// The primary unit, its embedding and the units that own declarations.
+    fn document(&self) -> Document<'_> {
+        Document {
+            source: &self.source,
+            embedding: self.embedding.as_deref(),
+            source_owners: &self.source_owners,
+            function_sources: &self.function_sources,
         }
     }
 
@@ -389,12 +410,7 @@ impl DeclarationRegions {
         }
         resolve(
             span_at,
-            Document {
-                source: &self.source,
-                embedding: self.embedding.as_deref(),
-                source_owners: &self.source_owners,
-                function_sources: &self.function_sources,
-            },
+            self.document(),
             |index| self.spans.get(index)?.as_ref(),
             |index| self.clause_spans.get(index),
             DeclaredSpans {
@@ -441,8 +457,10 @@ impl DeclarationRegions {
     /// expression tree for a `Location` path to walk. A `/` operand type
     /// mismatch uses its retained operator token, except for carried quantities
     /// whose refusal names the whole expression (FR-497). A verification-plan
-    /// refusal is located at the token its cause names (FR-753-AC-2); other
-    /// refusals use the expression their `location` names.
+    /// refusal is located at the token its cause names (FR-753-AC-2). A span a
+    /// cause carries resolves under the unit that owns its `location`'s
+    /// origin, not the primary unit (QSL-4609); other refusals use the
+    /// expression their `location` names.
     #[implements("FR-495-AC-6", "FR-495-AC-9", "FR-497-AC-2", "FR-753-AC-2")]
     #[implements("FR-105-AC-21")]
     pub fn refusal_region(&self, refusal: &SemanticCheckRefusal) -> Option<SourceRegion> {

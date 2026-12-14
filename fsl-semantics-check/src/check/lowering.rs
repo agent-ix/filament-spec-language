@@ -144,8 +144,8 @@ pub(crate) use state::{
 pub(crate) use state_graph::{LoweredStateGraphClaim, StateGraphClaimInput};
 pub(crate) use state_transition::TransitionClause;
 pub(crate) use synthesis::{
-    synthesis_location, synthesis_objective_location, synthesis_satisfies_location,
-    synthesis_site_declaration,
+    synthesis_location, synthesis_objective_location, synthesis_owner_declaration,
+    synthesis_satisfies_location, synthesis_site_declaration,
 };
 pub(crate) use temporal::{
     temporal_location, temporal_site, AggregatePart, LoweredTemporalClause, TemporalClauseInput,
