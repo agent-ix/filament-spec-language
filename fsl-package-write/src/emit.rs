@@ -5779,6 +5779,25 @@ fn claims_by_node(
     Ok(by_node)
 }
 
+/// Select the model identity from the authenticated declaring node's owner.
+#[implements("FSpec-FR-322-AC-300")]
+fn schedulability_binding_model_identity<'a>(
+    graph: &'a SourceCheckedGraph,
+    declaring: &NodeKey,
+) -> Result<&'a str, EmitRefusal> {
+    let owner = graph
+        .semantic_graph()
+        .node(declaring.clone())
+        .and_then(SemanticNode::owner)
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+    match owner {
+        Owner::Source(subject) => Ok(subject.identity()),
+        Owner::Model(subject) => Ok(subject.identity()),
+        Owner::ModelRoot(_) => Err(fsl_package_base::EmitRefusal::SourceMapInvariant),
+    }
+}
+
+#[implements("FSpec-FR-322-AC-300", "FSpec-FR-322-AC-529", "FSpec-FR-322-AC-530")]
 fn append_schedulability_claims(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,
@@ -5956,7 +5975,6 @@ fn append_schedulability_claims(
                         .filter(|release| release.task_set() == claim.task_set())
                         .map(|release| {
                             let operation = release.operation();
-                            let selected_model_identity = operation.key().package.as_str();
                             let declaring_key = operation
                                 .declaring_key()
                                 .and_then(|key| {
@@ -5966,6 +5984,8 @@ fn append_schedulability_claims(
                                     )
                                 })
                                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+                            let selected_model_identity =
+                                schedulability_binding_model_identity(graph, &declaring_key)?;
                             Ok(
                                 filament_contract_model::CheckedSchedulabilityReleaseBinding {
                                     task_name: release.task().into(),
@@ -6007,7 +6027,6 @@ fn append_schedulability_claims(
                         .filter(|mode| mode.task_set() == claim.task_set())
                         .map(|mode| {
                             let operation = mode.operation();
-                            let selected_model_identity = operation.key().package.as_str();
                             let declaring_key = operation
                                 .declaring_key()
                                 .and_then(|key| {
@@ -6017,6 +6036,8 @@ fn append_schedulability_claims(
                                     )
                                 })
                                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+                            let selected_model_identity =
+                                schedulability_binding_model_identity(graph, &declaring_key)?;
                             Ok(
                                 filament_contract_model::CheckedSchedulabilityModeSwitchBinding {
                                     selected_model_identity: selected_model_identity.into(),
