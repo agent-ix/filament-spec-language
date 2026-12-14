@@ -15,6 +15,7 @@ fn with_protocol(
         &CheckedPackageV2,
         &fsl_package::BarePackage<'_>,
         &fsl_semantics::model::intake::ModelPackageInput,
+        &[u8],
     ),
 ) {
     let documents = crate::litmus::Documents::new();
@@ -48,7 +49,12 @@ fn with_protocol(
             &mut supply_budget,
         )
         .expect("the original supply admits before input preparation");
-    check(&admitted, &bare, &documents.packages);
+    check(
+        &admitted,
+        &bare,
+        &documents.packages,
+        emission.package().bytes(),
+    );
 }
 
 type Boundary = (NativeJoinCharge, NativeJoinDeniedCharge, NativeJoinLocus);
@@ -126,12 +132,19 @@ fn run(
 #[test]
 #[trace("FR-255-AC-18", "FR-255-AC-19", "FR-255-AC-66")]
 fn small_protocol_input_graph_keeps_its_exact_original_native_charge() {
-    with_protocol(|package, _, _| {
+    with_protocol(|package, _, _, _| {
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
         prior(&mut original);
         let (result, work, storage) = run(package, &mut original, &Cancel::new());
         let graph = result.expect("the complete original graph is funded");
         let need = original.consumed();
+        assert_eq!(
+            need,
+            NativeJoinCharge {
+                work: 353_352,
+                storage: 45_110
+            }
+        );
         eprintln!(
             "small protocol input graph: nodes={}, work={}, storage={}, prior_work=7",
             graph.keys().len(),
@@ -196,7 +209,7 @@ fn small_protocol_input_graph_keeps_its_exact_original_native_charge() {
 #[test]
 #[trace("FR-255-AC-66", "FR-940-AC-67")]
 fn small_protocol_input_graph_preserves_original_cancellation_before_work() {
-    with_protocol(|package, _, _| {
+    with_protocol(|package, _, _, _| {
         let cancel = Cancel::new();
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
         prior(&mut original);
@@ -221,7 +234,7 @@ fn small_protocol_input_graph_preserves_original_cancellation_before_work() {
 #[test]
 #[trace("FR-255-AC-66")]
 fn small_protocol_complete_input_uses_one_original_native_allowance() {
-    with_protocol(|package, bare, packages| {
+    with_protocol(|package, bare, packages, _| {
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
         prior(&mut original);
         let input = fsl_eval::simulation::model::PackageModelInput::of_item_inputs_cancellable(
@@ -242,5 +255,58 @@ fn small_protocol_complete_input_uses_one_original_native_allowance() {
             need.work,
             need.storage
         );
+    });
+}
+
+#[test]
+#[trace("FR-255-AC-66")]
+fn small_protocol_admission_and_input_keep_the_same_original_native_allowance() {
+    with_protocol(|package, supplied, packages, bytes| {
+        let supply = supplied.supply().expect("original authenticated supply");
+        let identity_bytes = supply.identities.to_bytes(package).unwrap();
+        let equality_bytes = supply.equality.unwrap().to_bytes(package).unwrap();
+        let limits = fsl_package::V2ReadLimits::fixture();
+        let mut original = limits.native_join_budget();
+        prior(&mut original);
+        let admitted = fsl_package::admit_checked_package_with_budget(
+            bytes,
+            packages,
+            &Default::default(),
+            limits,
+            &mut original,
+        )
+        .expect("the original strict read is funded");
+        let read = original.consumed();
+        let identities =
+            fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, &mut original)
+                .expect("the original identity file is funded");
+        let files = original.consumed();
+        let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted).unwrap();
+        let bare = fsl_package::BarePackage::new(&admitted)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut original,
+            )
+            .expect("the original supply join is funded");
+        let joined = original.consumed();
+        let input = fsl_eval::simulation::model::PackageModelInput::of_item_inputs_cancellable(
+            &bare,
+            None,
+            &[],
+            packages,
+            Default::default(),
+            &Cancel::new(),
+            &mut original,
+        )
+        .expect("the complete original input is funded on the same ledger");
+        assert!(input.input().source_package().is_none());
+        let complete = original.consumed();
+        assert!(
+            read.work <= files.work && files.work <= joined.work && joined.work <= complete.work
+        );
+        eprintln!("small protocol cumulative native work: strict={}, identity_file={}, joined={}, complete={}, storage={}, prior_work=7", read.work, files.work, joined.work, complete.work, complete.storage);
     });
 }
