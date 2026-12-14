@@ -3887,6 +3887,15 @@ fn supplied_transfer_pairs_bind_result_index_and_kind_before_admission() {
     let (exit, value) = transfer_run_over(&[("refinement_transfer", matching.clone())], true, true);
     assert_eq!(exit, 0, "matching complete AC-3 pairs still admit: {value}");
     assert_eq!(transfer(&value, "PrevSafe")["certification"], "uncertified", "{value}");
+    for forbidden in ["origin", "record", "key"] {
+        let mut request = matching.clone();
+        request["premises"]["claims"]["PrevSafe"][forbidden] = json!(true);
+        let (exit, value) = transfer_run_over(&[("refinement_transfer", request)], true, true);
+        assert_eq!(exit, 20, "an unchecked {forbidden} cannot issue supplied origin: {value}");
+        names(&value, "admit");
+        names(&value, "unknown-member");
+        assert!(value.get("refinement_transfer").is_none(), "{value}");
+    }
     for slot in ["/premises/refinement", "/premises/claims/PrevSafe"] {
         for (member, changed) in [("request_index", json!(1)), ("kind", json!("value-validity"))] {
             let mut request = matching.clone();

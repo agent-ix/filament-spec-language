@@ -82,6 +82,10 @@ pub fn read_supplied_transfer_premise(
     value: &Value,
 ) -> Result<SuppliedTransferPremise, RequestRefusal> {
     let members = super::super::json::object(value, "")?;
+    super::super::json::check_members(members, "", &["request", "result"], &["counterexamples"])?;
+    if let Some(counterexamples) = members.get("counterexamples") {
+        super::super::json::object(counterexamples, "/counterexamples")?;
+    }
     let request = super::super::json::require(members, "request", "")?;
     let item = read_premise_item(request).map_err(|fault| fault.under("/request"))?;
     let result = super::super::json::require(members, "result", "")?;
