@@ -646,7 +646,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     };
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().meter).with_cancel(replay_cancel.clone());
+    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
@@ -1393,7 +1393,7 @@ fn refusal_pointer(
 ) -> (String, String, String) {
     let (subject, claim) = replay_inputs(world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().meter).with_cancel(replay_cancel.clone());
+    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
@@ -1499,7 +1499,7 @@ fn tampered_task_steps_refuse_at_their_member() {
         .all(|step| step.transition != TaskProductTransition::TerminalStutter));
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().meter).with_cancel(replay_cancel.clone());
+    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
