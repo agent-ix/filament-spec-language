@@ -24,7 +24,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::UniverseId;
 use filament_semantic_value::catalog::{render_identity, CatalogCode};
 use fsl_foundation::diagnostic::{JsonPointer, ALLOCATION_FAILED};
-use fsl_foundation::source::LocatedSpan;
+use fsl_foundation::source::SourceCoordinates;
 
 /// A parameter's type as the parameter type axis compares it (FSpec FR-322
 /// step 4, less the multiplicity its own axis judges): `Option<value_type>`
@@ -71,7 +71,7 @@ pub struct SignatureSite {
     /// The operation's source artifact.
     pub artifact: Option<String>,
     /// The operation's source position.
-    pub span: Option<LocatedSpan>,
+    pub span: Option<SourceCoordinates>,
 }
 
 /// The declaration kind a [`MemberPath`] is rooted at, as FSpec's
@@ -830,12 +830,9 @@ pub enum ModelRefusalCause {
         artifact: Option<String>,
         /// The node's source position, mapped from FCD's `origin.source`
         /// (`startLine`/`startColumn`, one-based) into
-        /// [`fsl_foundation::source::LocatedSpan`]'s own `{start, end}` shape. FCD's
-        /// wire carries a start position only, no byte offset and no end
-        /// position, so both ends of the mapped span are that same point
-        /// and its byte offset is `0` -- a placeholder FSL does not treat
-        /// as meaningful. `None` under the same conditions as `artifact`.
-        span: Option<LocatedSpan>,
+        /// [`SourceCoordinates`]'s byte-free `{start, end}` shape. A missing
+        /// complete end repeats the start; generated origins carry no coordinates.
+        span: Option<SourceCoordinates>,
         /// The member the node is malformed at, as FR-208 and the TC-235 rows
         /// name it (`TypeDefinition.occurrenceField`).
         member: MemberPath,
@@ -851,7 +848,7 @@ pub enum ModelRefusalCause {
         /// The node's source artifact, when its origin is a source.
         artifact: Option<String>,
         /// The node's source position, when its origin is a source.
-        span: Option<LocatedSpan>,
+        span: Option<SourceCoordinates>,
         /// The member the meaning is unpreserved at.
         member: MemberPath,
     },
@@ -900,7 +897,7 @@ pub enum ModelRefusalCause {
         artifact: Option<String>,
         /// The operation's source position, as
         /// [`Self::IntakeMalformedDeclaration`]'s own field.
-        span: Option<LocatedSpan>,
+        span: Option<SourceCoordinates>,
         /// The frame entry identity string that resolved to nothing.
         entry: String,
     },
@@ -919,7 +916,7 @@ pub enum ModelRefusalCause {
         artifact: Option<String>,
         /// The operation's source position, as
         /// [`Self::IntakeMalformedDeclaration`]'s own field.
-        span: Option<LocatedSpan>,
+        span: Option<SourceCoordinates>,
         /// The frame entry identity string that names a declaration of the
         /// wrong meaning for its member.
         entry: String,
@@ -1653,7 +1650,7 @@ pub mod fixtures {
     use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use filament_checked::key::DeclarationKey;
     use filament_exact::UniverseId;
-    use fsl_foundation::source::{LocatedSpan, Position};
+    use fsl_foundation::source::SourceCoordinates;
 
     fn key(identity: &str) -> DeclarationKey {
         DeclarationKey {
@@ -1907,16 +1904,14 @@ pub mod fixtures {
         IntakeMalformedDeclaration => ModelRefusalCause::IntakeMalformedDeclaration {
             node: String::new(),
             artifact: Some(String::new()),
-            span: Some(LocatedSpan {
-                start: Position {
-                    byte: 0,
-                    line: 1,
-                    column: 1,
+            span: Some(SourceCoordinates {
+                start: fsl_foundation::SourcePoint {
+                    line: core::num::NonZeroU64::MIN,
+                    column: core::num::NonZeroU64::MIN,
                 },
-                end: Position {
-                    byte: 0,
-                    line: 1,
-                    column: 1,
+                end: fsl_foundation::SourcePoint {
+                    line: core::num::NonZeroU64::MIN,
+                    column: core::num::NonZeroU64::MIN,
                 },
             }),
             member: super::MemberPath::type_definition(),
@@ -1932,16 +1927,14 @@ pub mod fixtures {
         FrameEntryMissing => ModelRefusalCause::FrameEntryMissing {
             node: String::new(),
             artifact: Some(String::new()),
-            span: Some(LocatedSpan {
-                start: Position {
-                    byte: 0,
-                    line: 1,
-                    column: 1,
+            span: Some(SourceCoordinates {
+                start: fsl_foundation::SourcePoint {
+                    line: core::num::NonZeroU64::MIN,
+                    column: core::num::NonZeroU64::MIN,
                 },
-                end: Position {
-                    byte: 0,
-                    line: 1,
-                    column: 1,
+                end: fsl_foundation::SourcePoint {
+                    line: core::num::NonZeroU64::MIN,
+                    column: core::num::NonZeroU64::MIN,
                 },
             }),
             entry: String::new(),
@@ -1950,16 +1943,14 @@ pub mod fixtures {
             member: super::MemberPath::type_definition(),
             node: String::new(),
             artifact: Some(String::new()),
-            span: Some(LocatedSpan {
-                start: Position {
-                    byte: 0,
-                    line: 1,
-                    column: 1,
+            span: Some(SourceCoordinates {
+                start: fsl_foundation::SourcePoint {
+                    line: core::num::NonZeroU64::MIN,
+                    column: core::num::NonZeroU64::MIN,
                 },
-                end: Position {
-                    byte: 0,
-                    line: 1,
-                    column: 1,
+                end: fsl_foundation::SourcePoint {
+                    line: core::num::NonZeroU64::MIN,
+                    column: core::num::NonZeroU64::MIN,
                 },
             }),
             entry: String::new(),

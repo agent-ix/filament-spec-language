@@ -97,6 +97,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         &mut execution_only,
         &cancel,
     )
+    .map(|executed| executed.evaluation)
     .expect("genuine interpreter execution");
     let admitted = membership_only.admission_spent();
     let executed = execution_only.admission_spent();
@@ -113,6 +114,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         &mut execution_only,
         &cancel,
     )
+    .map(|executed| executed.evaluation)
     .expect("execution alone fits the same admission ceiling");
     let mut combined = SuppliedRun::new(limits, cancel.clone()).unwrap();
     let mut admission = super::SuppliedReferenceAdmission::new(&mut combined, 0, 0);
@@ -139,6 +141,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         &mut combined,
         &cancel,
     )
+    .map(|executed| executed.evaluation)
     .expect_err("boundary admission and execution exceed the unchanged cumulative ceiling");
     let filament_eval::CallFailure::Supplied(stop) = failure else {
         panic!("typed supplied stop: {failure:?}")
@@ -176,7 +179,6 @@ fn canonical_run_catalog_preserves_normalization_work_denial() {
     );
     assert!(denial.next_charge > 0);
 }
-
 
 /// Review FND-003: zero conversion allowance stops before collection staging.
 #[test]

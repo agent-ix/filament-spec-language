@@ -244,7 +244,12 @@ fn run_unit(
     let selected = admit_unit(&built.selections().models, packages, limits)
         .expect("normalization fits before the conformance stage")
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_text(&qsl3309_parser_context, text, fsl_cst::SyntaxLimits::default())
+            fsl_forms::parse_clause_form(
+                &qsl3309_parser_context,
+                text,
+                fsl_cst::SyntaxLimits::default(),
+                &filament_exact::Cancel::new(),
+            )
         })
         .expect("kept clauses parse");
     assert_eq!(

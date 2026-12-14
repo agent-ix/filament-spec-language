@@ -2,8 +2,8 @@
 //! FR-651: read several independent selections through the public run command.
 
 use super::{
-    output::NativeResult, prepare_run_bytes, RequestOverrides, Result, RunCause, RunError,
-    RunLimits, RunResult,
+    output::NativeResult, prepare_run_bytes_with_sources, RequestOverrides, Result, RunCause,
+    RunError, RunLimits, RunResult,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -60,7 +60,7 @@ fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> 
     }
 }
 
-#[implements("FR-1039-AC-16", "FR-1039-AC-21")]
+#[implements("FR-1039-AC-16", "FR-1039-AC-21", "FR-100-AC-27", "FR-296-AC-5")]
 #[ix_trace_rs::string_edge]
 pub(super) fn run_bytes(
     directory: &Path,
@@ -68,6 +68,8 @@ pub(super) fn run_bytes(
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
     settle: &super::settle::Settle<'_>,
+    execution_backend: Option<filament_eval::ExecutionBackendChoice>,
+    admitted_sources: &mut crate::Sources,
 ) -> Result<Option<RunResult>> {
     let mut request: Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
     let Some(body) = request.get_mut("request").and_then(Value::as_object_mut) else {
@@ -76,6 +78,7 @@ pub(super) fn run_bytes(
     let Some(items) = body.remove("items") else {
         return Ok(None);
     };
+    super::require_interpreter(execution_backend)?;
     if body.contains_key("call") || body.contains_key("clause") {
         return Err(refused(
             "items",
@@ -439,11 +442,12 @@ pub(super) fn run_bytes(
                 }
             }
         } else {
-            match prepare_run_bytes(
+            match prepare_run_bytes_with_sources(
                 directory,
                 &single_bytes,
                 limits.dependent_bytes,
                 overrides,
+                admitted_sources,
                 Some(&admission),
             ) {
                 Ok(super::PreparedRun::Clause(request)) => {
@@ -612,32 +616,27 @@ pub(super) fn run_bytes(
                     "items.selections",
                     "selections did not share one compilation",
                 ),
-                fsl_replay::spine::ProgramBatchRefusal::Compile(report) => match report.disposition
-                {
-                    fsl_replay::spine::ClauseDisposition::Compile(ref refusal)
-                        if refusal.stage() == fsl_replay::spine::SpineStage::Source
-                            || refusal.code() == fsl_foundation::Code::StageLimitExceeded =>
-                    {
-                        let refusal = report
+                // FR-651: the one compile's refusal is the whole request's,
+                // at its refusing stage, as a single run reports it.
+                fsl_replay::spine::ProgramBatchRefusal::Compile(report) => {
+                    match report.disposition {
+                        fsl_replay::spine::ClauseDisposition::Compile(_) => report
                             .disposition
                             .into_compile_refusal()
-                            .expect("the matched disposition is a direct compile refusal");
-                        if let Some((source, path)) = batch_source {
-                            RunCause::Spine(Box::new(super::SpineFailure {
-                                source,
-                                path,
-                                span: None,
-                                refusal,
-                            }))
-                        } else {
-                            refused("items.selections", "source compilation refused")
-                        }
+                            .map_or(RunCause::ItemsFault, |refusal| {
+                                located_compile_refusal(refusal, admitted_sources, batch_source)
+                            }),
+                        fsl_replay::spine::ClauseDisposition::EvaluateFault(_) => report
+                            .disposition
+                            .into_evaluation_fault()
+                            .map_or(RunCause::ItemsFault, |fault| {
+                                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                                    fault,
+                                )))
+                            }),
+                        _ => RunCause::ItemsFault,
                     }
-                    disposition => refused(
-                        "items.selections",
-                        format!("shared program compilation refused: {disposition:?}"),
-                    ),
-                },
+                }
             },
         )?;
         if batch.items.len() != batch_slots.len() {
@@ -663,6 +662,7 @@ pub(super) fn run_bytes(
                     None,
                 ) => ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
                     |batch_call| {
+                        let batch_call: fsl_replay::spine::ProgramBatchCallOutcome = *batch_call;
                         let settled = match (call_output.requirements, batch_call.requirements) {
                             (Some(selection), Some(requirements)) => {
                                 Some(super::settle::settle_call(
@@ -688,10 +688,12 @@ pub(super) fn run_bytes(
                             (None, None) => None,
                             _ => return Err(RunCause::ItemsFault),
                         };
+                        let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
                         super::output::spine_run_result_for_source(
                             &call_output.source,
                             &call_output.function,
-                            batch_call.outcome,
+                            execution.outcome,
+                            execution.backend,
                             settled,
                             Some(call_output.output_admission),
                         )
@@ -1401,6 +1403,35 @@ fn source_from_request(request: &Value) -> Value {
         "identity": source.get("identity"),
         "path": source.get("file"),
     })
+}
+
+/// The shared program's compile refusal, located over the admitted source
+/// its region is in, as a single run locates it (FR-100 mirrors FR-027).
+fn located_compile_refusal(
+    refusal: fsl_replay::spine::CompileRefusal,
+    sources: &crate::Sources,
+    program: Option<(fsl_foundation::SourceIdentity, String)>,
+) -> RunCause {
+    let located = refusal.region().and_then(|region| {
+        sources
+            .as_slice()
+            .iter()
+            .find(|source| source.reference() == region.source())
+    });
+    let (source, path) = match (located, program) {
+        (Some(located), _) => (located.identity().clone(), located.path().to_owned()),
+        (None, Some(program)) => program,
+        (None, None) => return RunCause::ItemsFault,
+    };
+    let span = located
+        .zip(refusal.region())
+        .and_then(|(located, region)| located.render(region));
+    RunCause::Spine(Box::new(super::SpineFailure {
+        source,
+        path,
+        span,
+        refusal,
+    }))
 }
 
 fn refused(member: &str, reason: impl Into<String>) -> RunCause {

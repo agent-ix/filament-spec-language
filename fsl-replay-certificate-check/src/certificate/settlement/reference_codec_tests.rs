@@ -93,6 +93,7 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         &PrepareLimits::default(),
         &cancel,
     )
+    .map(|execution| execution.outcome)
     .expect("direct checked function execution");
     let crate::spine::CallOutcome::Completed(crate::spine::CallValue::Reference(result)) = outcome
     else {

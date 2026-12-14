@@ -21,7 +21,7 @@ pub(super) struct TimeSourceNodeRequest<'a> {
     pub(super) source_map: &'a mut Vec<CheckedSourceMapEntry>,
 }
 
-#[implements("FSpec-FR-322-AC-137")]
+#[implements("FR-093-CON-2", "FSpec-FR-322-AC-120")]
 pub(super) fn append_time_source_nodes(
     request: TimeSourceNodeRequest<'_>,
 ) -> Result<(), EmitRefusal> {
@@ -50,11 +50,7 @@ pub(super) fn append_time_source_nodes(
             .map(|key| node_id(ids, key))
             .map_err(encoding)
         };
-        // Two units may bind one alias to two packages, each timing its own
-        // model: the roots share one declared name, so the ordinal among
-        // the sources of that alias tells them apart. The first (and, with
-        // one package, the only) root keeps ordinal 0.
-        let root_id = time_source_root_id(ids, graph, index, source)?;
+        let root_id = time_source_root_id(ids, graph, index)?;
         let unit_source = source
             .declared_in
             .clone()
@@ -310,23 +306,4 @@ pub(super) fn append_time_source_nodes(
         }
     }
     Ok(())
-}
-
-fn time_source_root_id(
-    ids: &StructuralIds,
-    graph: &SourceCheckedGraph,
-    index: usize,
-    source: &fsl_semantics::check::ModelTimeSource,
-) -> Result<CheckedNodeId, EmitRefusal> {
-    let root_ordinal = graph.time_sources()[..index]
-        .iter()
-        .filter(|earlier| earlier.model == source.model)
-        .count() as u64;
-    fsl_semantics::check::structural_node_key(
-        graph.checked().package_name(),
-        vec![PathSegment::Text(format!("timed-pending-root-{index}"))],
-        root_ordinal,
-    )
-    .map(|key| node_id(ids, key))
-    .map_err(encoding)
 }

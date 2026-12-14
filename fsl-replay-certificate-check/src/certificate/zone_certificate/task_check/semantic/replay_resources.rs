@@ -31,16 +31,20 @@ pub(in super::super) enum Diagnostic<'a> {
 }
 
 impl Scope<'_, '_> {
-    #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
-    pub(in super::super) fn replay(
+    /// Retain algorithm storage with the same native funding used by replay.
+    #[implements("FR-237-AC-16")]
+    pub(crate) fn push_task_replay_value<T>(
         &self,
-        source: &TimedSystem<'_, '_>,
-        claim: &filament_checked::model::task::CheckedScheduleClaim,
-        trace: &fsl_eval::simulation::model::TaskProductTrace,
-        post_keys: &[&StateKey],
+        target: &mut Vec<T>,
+        value: T,
     ) -> Result<(), TaskProductTraceReplayRefusal> {
+        super::funding::push(self, target, value).map_err(|stop| self.task_replay_stop(stop))
+    }
+
+    #[implements("FR-237-AC-16")]
+    fn task_replay_stop(&self, stop: super::funding::Stop) -> TaskProductTraceReplayRefusal {
         use TaskProductTraceReplayRefusal as Refused;
-        let plan = super::plan::select(source, claim, self).map_err(|stop| match stop {
+        match stop {
             super::funding::Stop::Plan(error) => Refused::Plan(error),
             super::funding::Stop::Automaton(error) => Refused::Lowering(error),
             super::funding::Stop::Key(error) => Refused::TaskKey(error),
@@ -48,7 +52,43 @@ impl Scope<'_, '_> {
             super::funding::Stop::Allocation => {
                 Refused::Resources(TaskReplayResourceRefusal::Allocation)
             }
-        })?;
+        }
+    }
+
+    /// Admit the native storage of one supplied task step before cloning it.
+    #[implements("FR-237-AC-16")]
+    pub(crate) fn copy_task_transition(
+        &self,
+        transition: &TaskProductTransition,
+    ) -> Result<TaskProductTransition, TaskReplayResourceRefusal> {
+        self.task_diagnostic(Diagnostic::Step(transition))?;
+        match transition {
+            TaskProductTransition::Source(source) => {
+                self.canonical_text(source)?;
+            }
+            TaskProductTransition::Task(task) => {
+                if let Some(source) = &task.source_transition {
+                    self.canonical_text(source)?;
+                }
+                self.canonical_text(&task.release)?;
+            }
+            TaskProductTransition::TerminalStutter => {}
+        }
+        Ok(transition.clone())
+    }
+
+    #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
+    #[implements("FR-249-AC-18")]
+    pub(crate) fn replay(
+        &self,
+        source: &TimedSystem<'_, '_>,
+        claim: &filament_checked::model::task::CheckedScheduleClaim,
+        trace: &fsl_eval::simulation::model::TaskProductTrace,
+        post_keys: &[&StateKey],
+    ) -> Result<(), TaskProductTraceReplayRefusal> {
+        use TaskProductTraceReplayRefusal as Refused;
+        let plan =
+            super::plan::select(source, claim, self).map_err(|stop| self.task_replay_stop(stop))?;
         let ceilings = self.source_ceilings(source).map_err(Refused::Resources)?;
         super::replay::replay(source, &plan, &ceilings, trace, post_keys, self).map_err(|error| {
             match error {

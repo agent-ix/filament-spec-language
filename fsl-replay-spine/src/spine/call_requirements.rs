@@ -63,7 +63,6 @@ pub struct CallRequirements {
 }
 
 impl CallRequirements {
-
     /// The genuine clock selections retained by this call's compilation.
     #[implements("FR-621-AC-31")]
     pub fn temporal_selections(&self) -> &[fsl_package_base::TemporalClockSelection] {
@@ -158,10 +157,16 @@ fn same_value(left: &Value, right: &Value) -> bool {
 pub struct RunWithRequirements {
     package_name: LibraryName,
     outcome: CallOutcome,
+    backend: Option<filament_eval::ExecutionBackendChoice>,
     requirements: CallRequirements,
 }
 
 impl RunWithRequirements {
+    /// The engine actually entered, absent for a pre-evaluation admission result.
+    #[implements("FR-100-AC-27")]
+    pub fn backend(&self) -> Option<filament_eval::ExecutionBackendChoice> {
+        self.backend
+    }
     /// The compiled package's library name: the identity of the source unit
     /// the run compiled.
     pub fn package_name(&self) -> &LibraryName {
@@ -202,7 +207,7 @@ impl RunWithRequirements {
 /// members. A `value-validity` record with no owner, or one whose owner names
 /// no function of the package, is a `RunRefusal::Fault` of stage `spine-run`
 /// and invariant `requirement-owner-known`.
-#[implements("FR-621-AC-31")]
+#[implements("FR-621-AC-31", "FR-100-AC-27")]
 pub fn run_with_requirements<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
     read: impl FnOnce(&crate::spine::CheckedUnit, &CallRequirements) -> T,
@@ -225,7 +230,8 @@ pub fn run_with_requirements<W: super::SourceWriter, T>(
     Ok((
         RunWithRequirements {
             package_name: library_name,
-            outcome,
+            backend: outcome.backend,
+            outcome: outcome.outcome,
             requirements,
         },
         read,

@@ -123,6 +123,10 @@ struct RoundingPrepared<'p>(fsl_eval::execution::InterpreterPrepared<'p>);
 
 #[cfg(feature = "test-support")]
 impl fsl_eval::execution::ExecutionBackend for RoundingBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = RoundingPrepared<'p>;
 
     fn prepare<'p>(
@@ -140,6 +144,26 @@ impl fsl_eval::execution::ExecutionBackend for RoundingBackend {
 
 #[cfg(feature = "test-support")]
 impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
+    fn evaluate_expression(
+        &self,
+        expression: &filament_checked::model::expression::ExpressionRecord,
+        arguments: &[filament_exact::Value],
+        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        limits: &fsl_eval::execution::CallLimits,
+        meter: &mut filament_exact::Meter,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
+        fsl_eval::execution::PreparedEntries::evaluate_expression(
+            &self.0,
+            expression,
+            arguments,
+            environment,
+            limits,
+            meter,
+            cancel,
+        )
+    }
+
     fn unsupported(
         &self,
     ) -> &[(
@@ -362,6 +386,10 @@ struct CountingBackend {
 
 #[cfg(feature = "test-support")]
 impl fsl_eval::execution::ExecutionBackend for CountingBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = fsl_eval::execution::InterpreterPrepared<'p>;
 
     fn prepare<'p>(
@@ -1377,5 +1405,77 @@ fn native_request_parity_orders_arguments_excludes_clauses_and_reports_bad_input
                 .all(|case| case.cause == UnbuildableCause::UnsafePath("unit.native".to_owned())),
             "{report:?}"
         );
+    }
+}
+
+mod backend_reports {
+    use filament_eval::ExecutionBackendChoice;
+    use fsl_command::command::{self, RunExecution, RunRequest};
+    use fsl_eval::execution::SuppliedBackends;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    struct NoWitnessNegotiation;
+    impl fsl_analyze::analyze::document::Negotiate for NoWitnessNegotiation {
+        fn negotiate(
+            &self,
+            _item: &fsl_analyze::analyze::ClaimItem,
+            _candidates: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ) {
+            panic!("plain function calls do not negotiate witness items")
+        }
+    }
+
+    #[trace("FR-100-AC-27", "FR-279-AC-7", "FR-295-AC-4", "FR-296-AC-4")]
+    #[test]
+    fn linked_jit_identity_survives_plain_and_requirement_calls() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("unit.native"),
+        "language \"ix:native\" edition \"1-draft\"; profile v = \"filament.value.complete/v1\"; function seven using v(): Integer pure { 7 }").unwrap();
+        let path = directory.path().join("run.json");
+        let backends = SuppliedBackends {
+            jit: Some(&fsl_jit::Jit),
+            aot: None,
+        };
+        for requirements in [None, Some(json!({}))] {
+            let mut call = json!({"function":"seven", "arguments":[]});
+            if let Some(requirements) = requirements {
+                call["requirements"] = requirements;
+            }
+            std::fs::write(&path, serde_json::to_vec(&json!({"format":"native-run/1", "request": {
+            "models":[], "program":{"source":{"file":"unit.native", "authority":"backend-contract", "identity":"unit", "document":"Contract", "formal_revision":1}}, "call":call,
+        }})).unwrap()).unwrap();
+            let run = |backend| {
+                command::run(&RunRequest {
+                    execution: Some(RunExecution {
+                        backend,
+                        implementations: &backends,
+                    }),
+                    ..RunRequest::new(&path, &NoWitnessNegotiation)
+                })
+                .expect("the supplied backend runs")
+            };
+            let interpreted = run(ExecutionBackendChoice::Interpreter);
+            let supplied = run(ExecutionBackendChoice::Jit);
+            assert_eq!(interpreted.value.as_value()["backend"], "interpreter");
+            assert_eq!(supplied.value.as_value()["backend"], "jit");
+            assert_eq!(
+                fsl_command::outcome_format::outcome_document_bytes(
+                    interpreted.outcome.as_ref().unwrap()
+                )
+                .unwrap(),
+                fsl_command::outcome_format::outcome_document_bytes(
+                    supplied.outcome.as_ref().unwrap()
+                )
+                .unwrap()
+            );
+            assert_eq!(
+                interpreted.value.as_value()["outcome"],
+                supplied.value.as_value()["outcome"]
+            );
+        }
     }
 }

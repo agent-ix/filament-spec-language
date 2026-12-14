@@ -12745,12 +12745,7 @@ baseline	fsl-semantics-model	field	model::domain_package::PackageUnitRecord::nam
 baseline	fsl-semantics-model	field	model::domain_package::PackageUnitRecord::offset
 baseline	fsl-semantics-model	field	model::domain_package::PackageUnitRecord::scale
 baseline	fsl-semantics-model	field	model::domain_package::PackageUnitRecord::target
-baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::artifact
 baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::expression
-baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::kind
-baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::operation
-baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::position
-baseline	fsl-semantics-model	field	model::domain_package::ParsedOperationClause::span
 baseline	fsl-semantics-model	field	model::domain_package::ParsedTypeInvariant::clause
 baseline	fsl-semantics-model	field	model::domain_package::ParsedTypeInvariant::expression
 baseline	fsl-semantics-model	field	model::domain_package::ParsedTypeInvariant::owner

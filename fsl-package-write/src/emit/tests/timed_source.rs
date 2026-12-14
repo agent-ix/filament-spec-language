@@ -44,6 +44,85 @@ pub(super) fn package_units_document() -> Vec<u8> {
     crate::emit::tests::wire_bytes(&document).expect("the fixture stays JSON")
 }
 
+fn admitted_timed_root_fixture() -> (
+    std::sync::Arc<filament_contract_model::CheckedPackageV2>,
+    Vec<TimedModelNodes>,
+    CheckedPackageEvidence,
+) {
+    let document = super::clock_places::clocked_document_with(false);
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let unit = super::clock_places::clocked_unit("");
+    let graph = assemble_with_models(unit.as_bytes(), &packages)
+        .expect("the timed root fixture assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the timed root fixture checks: {refusals:?}"));
+    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the fixture emits");
+    let mut evidence = read_evidence(&emission);
+    evidence
+        .insert_domain_package_document(package_identity(&document), document)
+        .expect("the fixture supplies its selected model document");
+    let base = read_checked_package_v2(
+        emission.package().bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .expect("the fixture is admitted")
+    .into_value()
+    .admitted;
+    let typed = TimedModelNodes::from_admitted(&base).expect("the admitted timed root projects");
+    assert_eq!(typed.len(), 1);
+    (base, typed, evidence)
+}
+
+#[trace("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120")]
+#[test]
+fn public_timed_root_rejects_a_changed_declaration_under_the_admitted_id() {
+    let (base, mut typed, _) = admitted_timed_root_fixture();
+    let root = &mut typed[0];
+    let admitted_id = root.metadata.node_id.clone();
+    let declaration = root.metadata.declaration.as_mut().expect("a declared root");
+    assert_eq!(
+        declaration
+            .qualified_name
+            .iter()
+            .map(|part| part.as_ref())
+            .collect::<Vec<_>>(),
+        ["Config", "Timed"]
+    );
+    declaration.qualified_name[0] = "Other".into();
+    assert_eq!(root.metadata.node_id, admitted_id);
+    match crate::emit::emit_timed_models(&base, &typed, crate::EmitLimits::fixture()) {
+        Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch) => {}
+        Err(other) => {
+            panic!("a changed nominal root must have the typed mismatch refusal: {other:?}")
+        }
+        Ok(_) => panic!("a changed declaration under an admitted root ID must be refused"),
+    }
+}
+
+#[trace("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120")]
+#[test]
+fn public_timed_root_preserves_an_unchanged_admitted_typed_round_trip() {
+    let (base, typed, evidence) = admitted_timed_root_fixture();
+    let emission = crate::emit::emit_timed_models(&base, &typed, crate::EmitLimits::fixture())
+        .expect("the unchanged admitted timed model emits");
+    let reread = read_checked_package_v2(
+        emission.package().bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .expect("the unchanged timed model is admitted again")
+    .into_value()
+    .admitted;
+    assert_eq!(TimedModelNodes::from_admitted(&reread).unwrap(), typed);
+}
+
 #[trace("FR-230-AC-32", "FR-230-AC-38")]
 #[test]
 fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {

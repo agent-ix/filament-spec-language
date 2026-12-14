@@ -13,7 +13,6 @@ use fsl_semantics_value::value;
 
 pub mod check;
 pub mod family;
-mod fault;
 pub mod source;
 
 #[cfg(test)]

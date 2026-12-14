@@ -169,7 +169,12 @@ pub(crate) fn declarations(
     let models = match clauses {
         OperationClauses::Parsed => models
             .with_parsed_operation_clauses(|text| {
-                fsl_forms::parse_clause_text(&context, text, fsl_cst::SyntaxLimits::default())
+                fsl_forms::parse_clause_form(
+                    &context,
+                    text,
+                    fsl_cst::SyntaxLimits::default(),
+                    &filament_exact::Cancel::new(),
+                )
             })
             .map_err(|refusal| UnitFailure::OperationClauses(format!("{refusal:?}")))?,
         OperationClauses::Unparsed => models,

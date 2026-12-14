@@ -44,6 +44,8 @@ pub use matrix::{
     OutcomeKind, PluginSettlement, PopulationInput, ProveInput, RequestParameters, SubjectInput,
     Verb, WorkingDirectory,
 };
+#[cfg(feature = "test-support")]
+pub use parity::backend_conformance;
 pub use parity::{
     run_parity, BackendEntry, BackendReport, Finding, FindingKind, NativeOutcomeReport,
     ParityInputs, ParityLimits, ParityMember, ParityRefusal, ParityReport, SourceFile,
