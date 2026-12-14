@@ -486,6 +486,84 @@ fn flow() -> String {
 }
 
 #[test]
+#[trace("FR-895-AC-30", "FR-895-AC-31", "FR-895-AC-35", "FR-895-AC-36")]
+fn admitted_package_predicate_joins_preserve_branch_premises_and_losing_branches() {
+    for (expression, observations, wanted) in [
+        (
+            "left and right",
+            vec!["L", "R", "Placed"],
+            RecordingVerdict::Satisfied,
+        ),
+        (
+            "left",
+            vec!["L", "Placed", "R"],
+            RecordingVerdict::Satisfied,
+        ),
+        (
+            "left and not left",
+            vec!["L", "Placed"],
+            RecordingVerdict::Violated,
+        ),
+    ] {
+        let body = flow().replace(
+            "run sequence Main {",
+            concat!(
+                "run sequence Main { parallel Both memory sc { ",
+                "branch left sequence Left { event L by Buyer as (l: Ack) { true }; } ",
+                "branch right sequence Right { event R by Buyer as (r: Ack) { true }; } ",
+                "} join predicate(joined) [right, left] outstanding cancel;"
+            ),
+        );
+        let body = format!("function joined using v(left: Boolean, right: Boolean): Boolean pure {{ {expression} }}\n{body}");
+        let observations = observations.iter().map(|name| match *name {
+            "Placed" => json!({"kind":"send", "node":"Flow::Main::Placed", "role":"Buyer",
+                "instance":workflow_key(), "keys":{"message":"m", "delivery":"d"}, "record":{"ok":true}}),
+            name => {
+                let branch = if name == "L" { "left::Left" } else { "right::Right" };
+                json!({"kind":"event", "node":format!("Flow::Main::Both::{branch}::{name}"),
+                    "role":"Buyer", "instance":workflow_key(), "keys":{}, "record":{"ok":true}})
+            }
+        }).collect::<Vec<_>>();
+        let recording = json!({
+            "format":"filament.protocol-recording/1", "protocol":"Flow", "execution_instance":workflow_key(),
+            "local_order":{"Buyer":(0..observations.len()).collect::<Vec<_>>()},
+            "observations":observations, "correlations":[],
+            "closure":{"state":"closed", "premises":[
+                {"kind":"execution", "node":"Flow::Done"},
+                {"kind":"branch", "node":"Flow::Main::Both::left"},
+                {"kind":"branch", "node":"Flow::Main::Both::right"},
+                {"kind":"branch", "node":"Flow::Main::Decide::no"},
+                {"kind":"branch", "node":"Flow::Main::Decide::yes"}
+            ]}
+        });
+        both(&body, "Flow", &recording, |assessment| {
+            let placed = assessment
+                .obligations
+                .iter()
+                .find(|row| {
+                    row.obligation.kind == "enabledness"
+                        && row.obligation.node.as_deref() == Some("Flow::Main::Placed")
+                })
+                .expect("the actual send has an enabledness obligation");
+            assert_eq!(placed.verdict, wanted, "{expression}");
+            if expression == "left" {
+                let losing = assessment
+                    .obligations
+                    .iter()
+                    .find(|row| {
+                        row.obligation.kind == "enabledness"
+                            && row.obligation.node.as_deref()
+                                == Some("Flow::Main::Both::right::Right::R")
+                    })
+                    .expect("the losing branch is retained");
+                assert_eq!(losing.verdict, RecordingVerdict::Violated);
+                assert_eq!(losing.cause, Some(RecordingCause::Unexpected));
+            }
+        });
+    }
+}
+
+#[test]
 #[trace("FR-895-AC-1", "FSpec-FR-059-AC-14")]
 fn admitted_package_duplicate_delivery_retains_distinct_delivery_keys() {
     both(

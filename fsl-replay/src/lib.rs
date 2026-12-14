@@ -784,7 +784,7 @@ pub mod spine {
         write_ledger, AdmittedModels, AdmittedUnitList, AnchorWire, ArgumentDefect, AtomReading,
         AvailabilityState, BindIdentityCause, BindOutcome, BindRefusal, BindingWire, BoundOperand,
         BoundScalarOperands, BuildProvenance, Call, CallArgument, CallIncomplete, CallLocation,
-        CallLocus, CallLocusRecord, CallOrigin, CallOutcome, CallRefusal, CallSnapshot, CallValue,
+        CallLocus, CallLocusRecord, CallOrigin, CallExecution, CallOutcome, CallRefusal, CallSnapshot, CallValue,
         CanonicalValueReadError, CheckRefusals, CheckSubject, CheckedUnit, CheckingLimits,
         Classification, ClauseArgument, ClauseArgumentValue, ClauseArgumentWire, ClauseRef,
         ClauseRequestParts, ClauseRunRecord, ClauseRunRequest, ClauseRunSelection,
@@ -1075,6 +1075,10 @@ pub use certificate::subject::{
     checked_subject, subject_binding, subject_run_limits, CheckedProductSubject, CheckedSubject,
     ModelTraceSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     TimedReplay,
+};
+pub use fsl_replay_base::proof_result::subject_universes::{
+    bind_universes, check_universes, unique_source_population, AmbiguousUniversePopulation,
+    SubjectDocuments, UniverseSelectionRefusal,
 };
 pub use certificate::task_product::wire::{
     task_product_from_wire, task_product_from_wire_with_references, task_product_to_wire,

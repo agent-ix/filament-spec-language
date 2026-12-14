@@ -189,6 +189,7 @@ impl<'de> Deserialize<'de> for Step<'_> {
 #[cfg(test)]
 mod tests {
     use super::AdmissionPath;
+    use alloc::string::ToString;
     use alloc::vec;
     use filament_semantic_value::admission::PathStep;
     use ix_trace_rs::trace;

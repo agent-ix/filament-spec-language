@@ -716,6 +716,7 @@ impl World {
                 read: None,
             },
             binding: fsl_replay::SubjectBinding {
+                universe_selectors: Vec::new(),
                 packages: simulation.packages,
                 snapshots: simulation.snapshots,
                 initial: simulation.initial,

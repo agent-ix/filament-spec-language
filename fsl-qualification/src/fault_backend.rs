@@ -26,6 +26,10 @@ pub struct FaultInjectingBackend;
 pub struct FaultInjectingPrepared;
 
 impl ExecutionBackend for FaultInjectingBackend {
+    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
+        filament_eval::ExecutionBackendChoice::Jit
+    }
+
     type Prepared<'p> = FaultInjectingPrepared;
 
     fn prepare<'p>(

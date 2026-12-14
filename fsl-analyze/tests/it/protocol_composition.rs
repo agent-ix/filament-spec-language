@@ -798,6 +798,7 @@ fn kernel_replay_items_without(
             selections: &[],
             package: &package,
             binding: SubjectBinding {
+                universe_selectors: Vec::new(),
                 packages: &documents.packages,
                 snapshots: &documents.snapshots,
                 initial: vec![documents.initial.clone()],

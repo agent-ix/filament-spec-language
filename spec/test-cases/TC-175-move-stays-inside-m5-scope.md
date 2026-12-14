@@ -33,12 +33,8 @@ reasons in full.
 
 Verify that `check`'s shipped (non-`#[cfg(test)]`) imports stay inside
 FR-068-AC-6's module-level layer rule. `check` may import any item of a
-permitted module: `filament_exact`, `filament_semantic_value`, `fsl_foundation`, `forms`, `check`,
-`family` and `fault` (the core-layer fault-construction leaf, QSL-4187; its own
-imports are scanned too), `model` and `value::model_query`, `library`, the §6.2
-`semantic_value` modules (`value::definition`, `value::enumeration`,
-`value::unit`, `value::semantic_node`, `value::environment_stage`,
-`value::member`). There
+module on FR-068-AC-6's permitted list, which is the only statement of that
+list; `fault`'s own imports are scanned too. There
 is no `value` K-copy module; `check` reaches every kernel item through
 `filament_exact`. Every `value` import names its submodule. The later-layer
 modules (`fsl-package`, `package`, `value::expression`, `route`,

@@ -1217,6 +1217,16 @@ pub enum RunCause {
         /// Why it is refused.
         reason: String,
     },
+    /// FSpec FR-833: a `native-prove/1` request member is unknown,
+    /// forbidden, mistyped or inconsistent. Prove shares the analyze
+    /// reader; this is its refusal under the prove request's own name.
+    #[error("invalid prove request member {member}: {reason}")]
+    ProveRequest {
+        /// The member at fault.
+        member: String,
+        /// Why it is refused.
+        reason: String,
+    },
     /// FSL FR-1033: a `memory` entry names no outermost `parallel` of a
     /// protocol of the package, or two entries name one
     /// (`invalid_runtime_input`/`invalid-value`).
@@ -1577,7 +1587,7 @@ impl RunCause {
             Self::SpineRun(refusal) => refusal.code(),
             Self::UnknownRequirementClaim { .. } => Code::MissingDeclaration,
             Self::TemporalCorrection(_) => Code::InvalidRuntimeInput,
-            Self::AnalyzeRequest { .. } => Code::InvalidRequest,
+            Self::AnalyzeRequest { .. } | Self::ProveRequest { .. } => Code::InvalidRequest,
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
             Self::AnalyzeComposition(refusal) => match refusal.as_ref() {
@@ -2472,6 +2482,7 @@ impl RunError {
             | RunCause::UnknownExtensionCapability(_)
             | RunCause::CompleteRunSelection(_)
             | RunCause::AnalyzeRequest { .. }
+            | RunCause::ProveRequest { .. }
             | RunCause::AnalyzeUniverse(_)
             | RunCause::AnalyzeEmission(_)
             | RunCause::PlanOutputAdmission(_)
@@ -2615,7 +2626,8 @@ impl RunError {
                 maximum,
             }) => {
                 format!(
-                    "selected files limit {maximum} exceeded: {category:?} requested {requested}, remaining {remaining}"
+                    "selected files limit {maximum} exceeded: {} requested {requested}, remaining {remaining}",
+                    category.as_str()
                 )
             }
             _ => self.to_string(),
@@ -2983,6 +2995,7 @@ struct Settlement<'a> {
 
 #[implements("FR-961-AC-7")]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
+#[implements("FR-296-AC-5")]
 fn run_configured(
     path: &Path,
     limits: RunLimits,
@@ -3064,9 +3077,14 @@ fn run_configured(
                     plan_fault,
                 )? {
                     Ok((Some(result), engines))
-                } else if let Some(result) =
-                    items::run_bytes(directory, bytes, limits, overrides, &settle)?
-                {
+                } else if let Some(result) = items::run_bytes(
+                    directory,
+                    bytes,
+                    limits,
+                    overrides,
+                    &settle,
+                    execution_backend,
+                )? {
                     Ok((Some(result), engines))
                 } else {
                     #[cfg(feature = "filament-extraction")]
@@ -3075,6 +3093,7 @@ fn run_configured(
                         bytes,
                         limits.dependent_bytes,
                         overrides,
+                        execution_backend,
                     )? {
                         return Ok((Some(result), engines));
                     }
@@ -3097,11 +3116,13 @@ fn run_configured(
 }
 
 #[cfg(feature = "filament-extraction")]
+#[implements("FR-296-AC-5")]
 fn run_extracted_clause_bytes(
     directory: &Path,
     bytes: &[u8],
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
+    execution_backend: Option<fsl_replay::ExecutionBackendChoice>,
 ) -> Result<Option<RunResult>> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
     if !value
@@ -3112,6 +3133,7 @@ fn run_extracted_clause_bytes(
     }
     let request =
         read_clause_run_request_bytes(directory, bytes, Some(dependent_bytes), overrides)?;
+    require_interpreter(execution_backend)?;
     let (extraction, map) = extraction_record(&request.source, &value)?;
     let selection = request.selection.clone();
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
@@ -6693,13 +6715,32 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
     })
 }
 
-#[implements("FR-296-AC-4")]
+/// Admit only the backend this command route can execute.
+#[implements("FR-296-AC-5")]
+fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -> Result<()> {
+    if let Some(backend) = backend
+        .filter(|backend| *backend != filament_eval::ExecutionBackendChoice::Interpreter)
+    {
+        return Err(RunCause::SpineRun(Box::new(
+            fsl_replay::spine::RunRefusal::Unsupported(filament_eval::UnsupportedEntry {
+                backend,
+                cause: filament_eval::UnsupportedCause::NotSupplied,
+            }),
+        )));
+    }
+    Ok(())
+}
+
+#[implements("FR-296-AC-4", "FR-296-AC-5", "FR-100-AC-27")]
 fn execute_prepared(
     prepared: PreparedRun,
     settle: &settle::Settle<'_>,
     execution_backend: Option<fsl_replay::ExecutionBackendChoice>,
     execution_backends: Option<&fsl_eval::execution::SuppliedBackends<'_>>,
 ) -> Result<RunResult> {
+    if matches!(prepared, PreparedRun::Package(_) | PreparedRun::Clause(_)) {
+        require_interpreter(execution_backend)?;
+    }
     let prepared = match prepared {
         PreparedRun::Function(prepared) => prepared,
         PreparedRun::TlLowering(prepared) => return execute_lowering(*prepared),
@@ -6772,6 +6813,10 @@ fn execute_prepared(
     let prepare_limits = fsl_eval::execution::PrepareLimits::default();
     let request = || fsl_replay::spine::RunRequest {
         integer_division: prepared.integer_division,
+        execution: execution_backends.map(|backends| fsl_replay::backends::ExecutionSupply {
+            backends,
+            prepare: &prepare_limits,
+        }),
         profile_catalog: Some(fsl_replay::spine::ProfileCatalogInput {
             catalog: &prepared.extension_catalog,
             limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
@@ -6794,18 +6839,12 @@ fn execute_prepared(
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
-        let outcome = fsl_replay::spine::run(fsl_replay::spine::RunRequest {
-            execution: execution_backends.map(|backends| fsl_replay::backends::ExecutionSupply {
-                backends,
-                prepare: &prepare_limits,
-            }),
-            ..request()
-        })
-        .map_err(compile_failure)?;
+        let outcome = fsl_replay::spine::run(request()).map_err(compile_failure)?;
         let mut result = output::spine_run_result(
             source,
             &prepared.call.function,
-            outcome,
+            outcome.outcome,
+            outcome.backend,
             None,
             Some(fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
@@ -6847,11 +6886,13 @@ fn execute_prepared(
         )
     })
     .map_err(compile_failure)?;
+    let backend = ran.backend();
     let (outcome, _) = ran.into_parts();
     let mut result = output::spine_run_result(
         source,
         &prepared.call.function,
         outcome,
+        backend,
         Some(settled?),
         Some(fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {

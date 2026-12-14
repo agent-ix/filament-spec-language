@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-026: construct typed JSON views of native outcomes and actual provenance.
 
+mod run_report;
 mod types;
 
 use super::{IntakeLimitKind, RunCause, RunError, RunResult};
@@ -15,7 +16,10 @@ use serde_json::Value;
 /// Construction stays inside the output adapter; callers can inspect or serialize it.
 #[derive(Debug, serde::Serialize)]
 #[serde(transparent)]
-pub struct NativeResult(NativeResultDocument, #[serde(skip)] Option<std::rc::Rc<()>>);
+pub struct NativeResult(
+    NativeResultDocument,
+    #[serde(skip)] Option<std::rc::Rc<()>>,
+);
 
 /// Storage allocated under the original read owner before computation begins.
 /// Its unique preparation handle cannot be cloned or publicly constructed.
@@ -252,7 +256,10 @@ impl NativeResult {
         document: std::rc::Rc<OriginalAnalyzeDocument>,
         session: std::rc::Rc<()>,
     ) -> Self {
-        Self(NativeResultDocument::Original(document), Some(session))
+        Self(
+            NativeResultDocument::Original(document),
+            Some(session),
+        )
     }
 
     #[implements("FR-621-AC-42")]
@@ -640,6 +647,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::CompleteRunSelection(_)
         | RunCause::EmptyCompileProgram
         | RunCause::AnalyzeRequest { .. }
+        | RunCause::ProveRequest { .. }
         | RunCause::AnalyzeMemory { .. }
         | RunCause::AnalyzeUniverse(_)
         | RunCause::AnalyzeNotYetImplemented { .. }
@@ -1444,10 +1452,12 @@ fn spine_locus(locus: fsl_replay::spine::CallLocus) -> types::SpineLocus {
 
 /// FR-100: render `spine-run-result/1`, the outcome mapping's stdout
 /// document and FR-301 exit status, from `fsl_replay::spine::run`'s result.
+#[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result(
     source: &FormalSource,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
+    backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
@@ -1455,25 +1465,29 @@ pub(super) fn spine_run_result(
         source.source(),
         function,
         outcome,
+        backend,
         settled,
         output_admission,
     )
 }
 
+#[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_source(
     source: &fsl_foundation::Source,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
+    backend: Option<filament_eval::ExecutionBackendChoice>,
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
-    let mut result = spine_run_document(
+    let mut result = run_report::spine_run_document(
         RunEcho::Source(types::RunSource {
             identity: source.identity(),
             path: source.path(),
         }),
         function,
         outcome,
+        backend,
         settled,
         output_admission.as_mut(),
     )?;
@@ -1484,21 +1498,24 @@ pub(super) fn spine_run_result_for_source(
 /// FR-1039 "Outputs": the run result of a call over a selected checked
 /// package, equal to the source route's with the request's `package`
 /// selection echoed where a source run names its program.
+#[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package(
     package: &serde_json::Value,
     function: &str,
     outcome: fsl_replay::spine::CallOutcome,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
-    spine_run_document(
+    run_report::spine_run_document(
         RunEcho::Package(package),
         function,
         outcome,
+        None,
         None,
         output_admission.as_mut(),
     )
 }
 
+#[implements("FR-100-AC-27")]
 pub(super) fn spine_run_result_for_package_with_items(
     package: &serde_json::Value,
     function: &str,
@@ -1506,10 +1523,11 @@ pub(super) fn spine_run_result_for_package_with_items(
     settled: Option<fsl_analyze::analyze::document::SettledRun>,
     mut output_admission: Option<fsl_foundation::budget::OutputAdmission>,
 ) -> super::Result<RunResult> {
-    spine_run_document(
+    run_report::spine_run_document(
         RunEcho::Package(package),
         function,
         outcome,
+        Some(filament_eval::ExecutionBackendChoice::Interpreter),
         settled,
         output_admission.as_mut(),
     )
@@ -1519,153 +1537,6 @@ pub(super) fn spine_run_result_for_package_with_items(
 enum RunEcho<'a> {
     Source(types::RunSource<'a>),
     Package(&'a serde_json::Value),
-}
-
-fn spine_run_document(
-    echo: RunEcho<'_>,
-    function: &str,
-    mut outcome: fsl_replay::spine::CallOutcome,
-    settled: Option<fsl_analyze::analyze::document::SettledRun>,
-    mut output_admission: Option<&mut fsl_foundation::budget::OutputAdmission>,
-) -> super::Result<RunResult> {
-    use fsl_replay::spine::{CallOutcome, CallRefusal};
-    let call_category = outcome.category();
-    let lifecycle =
-        fsl_replay::OutcomeDocument::from_call(&mut outcome, output_admission.as_deref_mut())
-            .map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
-    // FR-963: the run's category is the most severe of the call's and
-    // every settled item's, the call's on a tie.
-    let category = settled.as_ref().map_or(call_category, |settled| {
-        let categories: Vec<filament_semantic_value::catalog::Category> =
-            std::iter::once(call_category)
-                .chain(
-                    settled
-                        .records
-                        .iter()
-                        .map(|record| record.value().category()),
-                )
-                .collect();
-        filament_semantic_value::catalog::Category::most_severe(
-            categories.iter().map(|category| category.exit_code()),
-        )
-        .and_then(|worst| {
-            categories
-                .iter()
-                .copied()
-                .find(|category| category.exit_code() == worst)
-        })
-        .unwrap_or(call_category)
-    });
-    let exit_code = category.exit_code();
-    let (lifecycle, requirements, registry, results) = match settled {
-        None => (lifecycle, None, None, None),
-        Some(settled) => {
-            let registry = serde_json::Value::Array(
-                settled
-                    .registry
-                    .iter()
-                    .map(fsl_analyze::analyze::document::RegistryEntry::wire)
-                    .collect(),
-            );
-            (
-                lifecycle.with_requirement_items(category, settled.items.clone(), registry.clone()),
-                Some(settled.items),
-                Some(registry),
-                Some(super::RequirementResults {
-                    records: settled.records,
-                    counterexamples: settled.counterexamples,
-                    registry: settled.registry,
-                }),
-            )
-        }
-    };
-    let outcome = match outcome {
-        CallOutcome::Completed(value) => types::SpineOutcome::Completed {
-            value: value.form(),
-        },
-        CallOutcome::Refused(CallRefusal::Record {
-            code,
-            fields,
-            locus,
-            location,
-        }) => types::SpineOutcome::Refused {
-            code: code.code(),
-            cause: code.cause(),
-            fields: Some(fields),
-            locus: locus.map(spine_locus),
-            location: location.as_ref().map(spine_location),
-        },
-        CallOutcome::Refused(CallRefusal::Family { code, location }) => {
-            types::SpineOutcome::Refused {
-                code: code.code(),
-                cause: code.cause(),
-                fields: None,
-                locus: None,
-                location: location.as_ref().map(spine_location),
-            }
-        }
-        CallOutcome::Undefined { reason, .. } => types::SpineOutcome::Undefined { reason },
-        CallOutcome::Incomplete(incomplete) => {
-            let (limit, value, setting) = fsl_replay::AccountingLimits::reached(&incomplete.record);
-            types::SpineOutcome::Incomplete {
-                limit,
-                value: value.to_string(),
-                setting,
-            }
-        }
-        CallOutcome::FamilyIncomplete(cause) => {
-            let fields = cause
-                .projected_fields()
-                .map_err(|state| {
-                    RunCause::clause_output(NativeRunResultError::IncompleteProjection(state))
-                })?
-                .map(|fields| {
-                    let owner = output_admission
-                        .as_deref_mut()
-                        .ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
-                    fsl_replay::projected_fields_json(fields, owner)
-                })
-                .transpose()
-                .map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
-            let value_path = cause
-                .source_value_path()
-                .map(|path| fsl_replay::runtime_value_path_json(path, output_admission))
-                .transpose()
-                .map_err(NativeRunResultError::Witness)
-                .map_err(super::RunCause::clause_output)?;
-            types::SpineOutcome::FamilyIncomplete {
-                code: cause.code.clone(),
-                cause: cause.cause.clone(),
-                fields,
-                occurrence_index: cause.occurrence_index,
-                value_path,
-            }
-        }
-        CallOutcome::RelationshipIncomplete(reasons) => types::SpineOutcome::IncompleteReasons {
-            reasons: reasons.clone(),
-        },
-        CallOutcome::RelationshipLimit(limit) => types::SpineOutcome::IncompleteLimit { limit },
-    };
-    let (source, package) = match echo {
-        RunEcho::Source(source) => (Some(source), None),
-        RunEcho::Package(package) => (None, Some(package)),
-    };
-    let document = types::SpineRunReport {
-        format: types::Format::SpineRunResult,
-        source,
-        package,
-        function,
-        outcome,
-        requirements,
-        registry,
-    };
-    Ok(RunResult {
-        exit_code,
-        value: NativeResult::ordinary(serde_json::to_value(document).map_err(RunCause::Output)?),
-        outcome: Some(lifecycle),
-        requirements: results,
-        sources: crate::Sources::default(),
-    })
 }
 
 /// FR-640: the clock-selection refusal `refusal` carries, the program's own
@@ -1963,6 +1834,7 @@ mod tests {
                 reason,
                 location: None,
             },
+            Some(filament_eval::ExecutionBackendChoice::Interpreter),
             None,
             None,
         )
@@ -1978,6 +1850,7 @@ mod tests {
                     "path": "program.native",
                 },
                 "function": "seven",
+                "backend": "interpreter",
                 "outcome": {"kind": "undefined", "reason": reason},
             }),
             "{reason}"
@@ -2025,7 +1898,15 @@ mod tests {
     }
 
     fn render(outcome: CallOutcome) -> RunResult {
-        spine_run_result(&formal_source(), "seven", outcome, None, None).unwrap()
+        spine_run_result(
+            &formal_source(),
+            "seven",
+            outcome,
+            Some(filament_eval::ExecutionBackendChoice::Interpreter),
+            None,
+            None,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -2266,8 +2147,15 @@ mod tests {
                 source: Some(Box::new(DynamicFields)),
             },
         );
-        let result = spine_run_result(&formal_source(), "seven", outcome, None, Some(owner))
-            .expect("the declared observation owner admits the original source projection");
+        let result = spine_run_result(
+            &formal_source(),
+            "seven",
+            outcome,
+            Some(filament_eval::ExecutionBackendChoice::Interpreter),
+            None,
+            Some(owner),
+        )
+        .expect("the declared observation owner admits the original source projection");
         assert_eq!(
             result.value.as_value()["outcome"],
             serde_json::json!({
@@ -2569,6 +2457,7 @@ mod tests {
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
                 &filament_exact::Cancel::new(),
             ))
+            .map(|execution| execution.outcome)
             .expect_err("the unknown edition refuses during recompile") else {
                 panic!("unknown edition returns a compile refusal");
             };

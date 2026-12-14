@@ -22,6 +22,7 @@ use alloc::collections::BTreeMap;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
+use core::mem::replace;
 use hashbrown::HashMap;
 use ix_trace_rs::implements;
 
@@ -316,7 +317,7 @@ impl NodeOccurrences {
         match self {
             Self::One(first) if first.0.origin() == mapped.0.origin() => Err(mapped),
             Self::One(_) => {
-                let first = match std::mem::replace(self, Self::Many(BTreeMap::new())) {
+                let first = match replace(self, Self::Many(BTreeMap::new())) {
                     Self::One(first) => first,
                     Self::Many(_) => return Err(mapped),
                 };

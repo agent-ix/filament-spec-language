@@ -123,7 +123,8 @@ pub(super) fn no_std_all_instances_over_recorded_population() -> Result<Evaluati
             &mut meter,
             &mut run,
             &cancel,
-        )?;
+        )
+        .map(|executed| executed.evaluation)?;
         let expected_order = vec![
             object_reference(&scenario.universe, &scenario.a, "a1"),
             object_reference(&scenario.universe, &scenario.a, "a2"),
@@ -222,7 +223,9 @@ pub(super) fn no_std_unrecorded_population_is_wrong_value_kind() -> Result<(), C
         &mut Meter::new(SCALAR_UNLIMITED),
         &mut run,
         &filament_exact::Cancel::new(),
-    ) {
+    )
+    .map(|executed| executed.evaluation)
+    {
         Err(CallFailure::Input(InputRefusal::WrongValueKind { parameter: 0 })) => Ok(()),
         Err(error) => Err(error),
         Ok(evaluation) => panic!("unrecorded population was accepted: {evaluation:?}"),
@@ -872,6 +875,7 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
             &mut supplied_run,
             &filament_exact::Cancel::new(),
         )
+        .map(|executed| executed.evaluation)
         .expect("checked expression enters through execute");
 
         let mut meter = Meter::new(SCALAR_UNLIMITED);
@@ -939,7 +943,8 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &mut Meter::new(SCALAR_UNLIMITED).with_cancel(cancel.clone()),
         &mut supplied_run,
         &cancel,
-    );
+    )
+    .map(|executed| executed.evaluation);
     assert!(
         matches!(
             &cancelled,
@@ -977,7 +982,8 @@ fn checked_expression_is_an_execute_entry_for_both_check_origins() {
         &mut Meter::new(SCALAR_UNLIMITED),
         &mut supplied_run,
         &filament_exact::Cancel::new(),
-    );
+    )
+    .map(|executed| executed.evaluation);
     let Err(CallFailure::Fault(fault)) = result else {
         panic!("pre(allInstances) outside its value family faults: {result:?}");
     };

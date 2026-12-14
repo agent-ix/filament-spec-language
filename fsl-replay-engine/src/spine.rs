@@ -4,7 +4,6 @@
 pub mod protocol_premises;
 pub mod protocol_structure;
 
-use ix_trace_rs::implements;
 use filament_contract_model::CheckedPackageEvidence;
 use filament_exact::Cancel;
 #[cfg(feature = "filament-extraction")]
@@ -16,10 +15,9 @@ use fsl_replay_spine::spine::{
     self,
     call_requirements::{CallRequirements, RunWithRequirements},
     call_site::{CallSite, CallSiteRefusal, CallSiteSelection, CallSiteUnit},
-    AdmittedModels, AdmittedUnitList, CallOutcome, CheckSubject, CheckedUnit, CompileRefusal,
-    DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParsedUnitSource,
-    ProfileCatalogInput, ProfileCheckFailure, RequestClocks, RunRefusal, RunRequest,
-    UnitCheckOptions,
+    AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, CompileRefusal, DependencyInput,
+    EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParsedUnitSource, ProfileCatalogInput,
+    ProfileCheckFailure, RequestClocks, RunRefusal, RunRequest, UnitCheckOptions,
 };
 #[cfg(feature = "filament-extraction")]
 use fsl_replay_spine::spine::{
@@ -27,6 +25,7 @@ use fsl_replay_spine::spine::{
     NativeFenceReport, NativeFenceRequest,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
+use ix_trace_rs::implements;
 
 /// Run [`spine::check`] with the package writer.
 pub fn check<'a>(
@@ -48,7 +47,13 @@ pub fn bind_scalar_operands(
     cancel: &Cancel,
 ) -> Result<spine::BindOutcome, Box<RunRefusal>> {
     spine::bind_scalar_operands::<UseEmissionBudget>(
-        admitted, models, checked, call, occurrence, environment, cancel,
+        admitted,
+        models,
+        checked,
+        call,
+        occurrence,
+        environment,
+        cancel,
     )
 }
 
@@ -57,13 +62,18 @@ pub fn bind_scalar_operands(
 pub fn check_clause(
     subject: CheckSubject<'_>,
     options: UnitCheckOptions<'_>,
-    function_modes: Option<&std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>>,
+    function_modes: Option<
+        &std::collections::BTreeMap<String, filament_semantic_value::checking::CheckMode>,
+    >,
 ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
     use spine::lifecycle::{check_controlled, CheckControls};
     check_controlled::<UseEmissionBudget>(
         subject,
         options,
-        CheckControls { function_modes, ..CheckControls::default() },
+        CheckControls {
+            function_modes,
+            ..CheckControls::default()
+        },
     )
 }
 
@@ -150,11 +160,13 @@ pub fn admission_evidence(
 }
 
 /// Run [`spine::run`] with the package writer.
-pub fn run(request: RunRequest<'_>) -> Result<CallOutcome, Box<RunRefusal>> {
+#[implements("FR-100-AC-27")]
+pub fn run(request: RunRequest<'_>) -> Result<spine::CallExecution, Box<RunRefusal>> {
     spine::run::<UseEmissionBudget>(request)
 }
 
 /// Run [`spine::call_requirements::run_with_requirements`] with the package writer.
+#[implements("FR-100-AC-27")]
 pub fn run_with_requirements<T>(
     request: RunRequest<'_>,
     read: impl FnOnce(&CheckedUnit, &CallRequirements) -> T,
@@ -204,9 +216,10 @@ pub fn check_native_fences(
 }
 
 /// Read the replay context from the same fixed-writer operation as the call.
+#[implements("FR-100-AC-27")]
 pub fn run_reading<T>(
     request: RunRequest<'_>,
     read: impl FnOnce(&CheckedUnit, &EmittedUnit, &AdmittedModels) -> Result<T, Box<RunRefusal>>,
-) -> Result<(CallOutcome, T), Box<RunRefusal>> {
+) -> Result<(spine::CallExecution, T), Box<RunRefusal>> {
     spine::call::run_reading::<UseEmissionBudget, _>(request, read)
 }

@@ -530,7 +530,7 @@ fn field_refusal(pointer: &str, cause: PackageMemberCause) -> ReplayRequestRefus
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReplayPackageAdmissionRefusal {
     /// The native reader rejected the whole package, retaining all native data.
-    #[error("replay package refused at {pointer}: {refusal}", pointer = package_pointer(.refusal.loci.first().and_then(|locus| locus.path.as_ref()).map(|path| path.as_str())), refusal = .refusal)]
+    #[error("replay package refused at {pointer}: {reason}", pointer = package_pointer(.refusal.loci.first().and_then(|locus| locus.path.as_ref()).map(|path| path.as_str())), reason = fsl_package_read::refusal_text::checked_package_refusal_text(.refusal, .cause.as_deref()))]
     Refused {
         /// The complete native refusal.
         refusal: Box<CheckedPackageRefusal>,
@@ -538,13 +538,13 @@ pub enum ReplayPackageAdmissionRefusal {
         cause: Option<Box<str>>,
     },
     /// The native cause no longer has its published unit-variant wire shape.
-    #[error("native checked-package cause is not its catalogued string: {refusal:?}")]
+    #[error("native checked-package cause is not its catalogued string: {reason}", reason = fsl_package_read::refusal_text::checked_package_refusal_text(.refusal, None))]
     Catalog {
         /// The original refusal, never replaced by a fabricated native failure.
         refusal: Box<CheckedPackageRefusal>,
     },
     /// The native reader exhausted a caller-selected package-read ceiling.
-    #[error("replay package read exhausted {:?} at {} (bound {}, consumed {})", .0.limit_kind, package_pointer(.0.path.as_ref().map(|path| path.as_str())), .0.limit, .0.consumed)]
+    #[error("replay package read exhausted its {} limit at {} (bound {}, consumed {})", fsl_package_read::refusal_text::checked_package_limit_text(.0.limit_kind), package_pointer(.0.path.as_ref().map(|path| path.as_str())), .0.limit, .0.consumed)]
     Incomplete(CheckedPackageIncomplete),
     /// The native reader's operation catalog is unreadable; nothing was judged.
     #[error("replay package reader catalog unavailable: {0}")]
@@ -552,8 +552,8 @@ pub enum ReplayPackageAdmissionRefusal {
     /// The host refused an allocation the read had admitted: a tool fault, not a
     /// judgement of the package.
     #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
+        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
+        fsl_package_read::refusal_text::package_read_stage_text(.0.stage),
         .0.requested,
         .0.consumed
     )]

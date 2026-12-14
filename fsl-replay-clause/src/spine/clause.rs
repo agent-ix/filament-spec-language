@@ -2009,8 +2009,8 @@ pub enum ProgramBatchItemResult {
 /// One call result and, when requested, its requirement items from the same
 /// checked package.
 pub struct ProgramBatchCallOutcome {
-    /// The per-item call outcome.
-    pub outcome: CallOutcome,
+    /// The per-item call execution, retaining its actual backend identity.
+    pub outcome: fsl_replay_spine::spine::CallExecution,
     /// FR-395 requirement items available for command-layer settlement.
     pub requirements: Option<fsl_replay_spine::spine::call_requirements::CallRequirements>,
 }
@@ -2252,7 +2252,7 @@ pub fn run_program_batch(
     run_program_batch_with_compile(compilation, selections, compile_program_context)
 }
 
-#[implements("FR-621-AC-31")]
+#[implements("FR-621-AC-31", "FR-100-AC-27")]
 fn run_program_batch_with_compile(
     compilation: ProgramCompilationRequest,
     selections: Vec<ProgramBatchSelection>,
@@ -3846,7 +3846,7 @@ fn select_function_claim<'checked>(
             RunRefusal::MissingDeclaration { function } => {
                 ClauseDisposition::MissingName { name: function }
             }
-            RunRefusal::UnsupportedResult { function } => {
+            RunRefusal::UnsupportedResult { function, .. } => {
                 let callable = package.checked().functions().callable(&function);
                 let declared = callable
                     .as_ref()

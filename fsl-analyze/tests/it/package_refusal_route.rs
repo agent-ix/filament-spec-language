@@ -29,6 +29,7 @@ fn a_package_the_reader_refuses_settles_the_model_check_route_as_its_own_refusal
     let supplied = ModelPackageInput::new();
     let request = AnalyzeRequest {
         binding: SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &supplied,
             snapshots: &documents.snapshots,
             initial,
@@ -128,6 +129,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         limits.normalization.work_units = 0;
         let binding = SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &supplied,
             snapshots: &documents.snapshots,
             initial,

@@ -4,13 +4,21 @@
 //! One explicit owner spans the caller's whole diagnostic request; clones
 //! share its allowance. Sibling codecs use the admitted provider encoding.
 
-use super::{Budget, BudgetStop};
+#[cfg(target_has_atomic = "64")]
+use super::Budget;
+#[cfg(target_has_atomic = "64")]
+use super::BudgetStop;
 use crate::diagnostic::LoadBufferingWarning;
+#[cfg(target_has_atomic = "64")]
 use crate::setting::{Setting, SettingLimits};
+#[cfg(target_has_atomic = "64")]
 use alloc::sync::{Arc, Weak};
+#[cfg(target_has_atomic = "64")]
 use alloc::vec;
 use alloc::vec::Vec;
-use filament_exact::{Cancel, CancelCause, Charge, Meter, ScalarLimits};
+use filament_exact::{Cancel, CancelCause};
+#[cfg(target_has_atomic = "64")]
+use filament_exact::{Charge, Meter, ScalarLimits};
 use ix_trace_rs::implements;
 
 mod grant;
@@ -101,17 +109,20 @@ impl VerdictCancellation {
 /// verdict allowance. Cancellation from the request is observed without polling
 /// or tripping its token. Diagnostic-local cancellation changes only this owner.
 #[derive(Clone, Debug)]
+#[cfg(target_has_atomic = "64")]
 pub struct DiagnosticBudget {
     budget: Budget,
     cancel: Arc<Cancel>,
 }
 
 /// A kernel meter retaining its diagnostic owner, including cancellation links.
+#[cfg(target_has_atomic = "64")]
 pub struct DiagnosticMeter {
     meter: Meter,
     owner: DiagnosticBudget,
 }
 
+#[cfg(target_has_atomic = "64")]
 impl core::ops::Deref for DiagnosticMeter {
     type Target = Meter;
 
@@ -120,12 +131,14 @@ impl core::ops::Deref for DiagnosticMeter {
     }
 }
 
+#[cfg(target_has_atomic = "64")]
 impl core::ops::DerefMut for DiagnosticMeter {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.meter
     }
 }
 
+#[cfg(target_has_atomic = "64")]
 impl DiagnosticMeter {
     /// Forward an already recorded signal to this owner without polling or
     /// adopting the signal's accounting/cancellation state.
@@ -142,8 +155,10 @@ impl DiagnosticMeter {
     }
 }
 
+#[cfg(target_has_atomic = "64")]
 struct RetainedGrant(u64);
 
+#[cfg(target_has_atomic = "64")]
 impl SettingLimits for RetainedGrant {
     fn bounds(&self) -> Vec<(Setting, u64)> {
         vec![(Setting::AnalysisRetainedBytes, self.0)]
@@ -158,6 +173,7 @@ impl SettingLimits for RetainedGrant {
     }
 }
 
+#[cfg(target_has_atomic = "64")]
 impl DiagnosticBudget {
     /// Whether both handles belong to the same original diagnostic owner.
     ///
@@ -297,7 +313,7 @@ impl DiagnosticBudget {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_has_atomic = "64"))]
 mod tests {
     use super::{DiagnosticBudget, DiagnosticUsage, VerdictCancellation};
     use crate::budget::{Budget, BudgetStop};

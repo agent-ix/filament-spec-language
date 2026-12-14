@@ -181,6 +181,8 @@ pub(crate) struct Policy {
     pub(crate) producer_types: &'static [&'static str],
     /// Each check entry with the routes it serves.
     pub(crate) check_entries: &'static [(&'static str, &'static [&'static str])],
+    /// Settlement boundaries with checked inputs, separate from certificate routes.
+    pub(crate) settlement_entries: &'static [&'static str],
     /// Each codec function with its codec class.
     pub(crate) codec: &'static [(&'static str, &'static str)],
     pub(crate) codec_classes: &'static [&'static str],
@@ -192,7 +194,7 @@ pub(crate) struct Policy {
     /// Canonical owners of rules served through split source/package entries.
     pub(crate) route_rules: &'static [RouteRule],
     /// Settlement functions whose existence and class must remain visible.
-    pub(crate) settlement_entries: &'static [&'static str],
+    pub(crate) settlement_decisions: &'static [&'static str],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -316,7 +318,9 @@ impl Check<'_> {
             let target = &self.index.targets[self.index.modules[module].target];
             let file = self.index.file_of(module);
             if owners == [Class::Checker]
-                && classes.producer_launchers.contains(&(target.ident.as_str(), file))
+                && classes
+                    .producer_launchers
+                    .contains(&(target.ident.as_str(), file))
             {
                 owners = vec![Class::Producer];
             }
@@ -582,6 +586,17 @@ impl Check<'_> {
                 }
             }
         }
+        for path in policy.settlement_entries {
+            if !found(path).iter().any(|item| {
+                item.public
+                    && item.kind == Kind::Function
+                    && self.item_class(item) == Some(Class::Settling)
+            }) {
+                errors.push(format!(
+                    "settlement entry {path}: not a public function of settling code"
+                ));
+            }
+        }
         for route in policy.routes {
             let served = policy
                 .check_entries
@@ -779,7 +794,13 @@ impl Check<'_> {
     #[implements("FR-1051-AC-4")]
     fn objects(&self) -> Vec<(String, String, String)> {
         let mut found = Vec::new();
-        for (path, _) in self.policy.check_entries {
+        for path in self
+            .policy
+            .check_entries
+            .iter()
+            .map(|(path, _)| path)
+            .chain(self.policy.settlement_entries.iter())
+        {
             for value in self.index.values.iter().filter(|v| v.item.path == *path) {
                 let Some(signature) = &value.signature else {
                     continue;
@@ -843,7 +864,7 @@ impl Check<'_> {
             errors: self.class_errors(),
             ..Outcome::default()
         };
-        for path in self.policy.settlement_entries {
+        for path in self.policy.settlement_decisions {
             let entries: Vec<_> = self
                 .index
                 .values
@@ -1174,6 +1195,7 @@ impl<'a> filament_walk::Walk for TakenWalk<'a, '_> {
     type Frame = TakenFrame;
     type Stop = std::convert::Infallible;
 
+    #[implements("FR-1051-AC-4")]
     fn enter(
         &mut self,
         node: TakenNode<'a>,
@@ -1232,6 +1254,15 @@ impl<'a> filament_walk::Walk for TakenWalk<'a, '_> {
                                 );
                                 return ControlFlow::Continue(TakenFrame::Expanding(name));
                             }
+                        }
+                        let resolved =
+                            check
+                                .index
+                                .resolve_path(module, &path.path, self.walk.self_type);
+                        if matches!(resolved, Resolved::External(ref name)
+                            if matches!(name.as_str(), "std::marker::PhantomData" | "core::marker::PhantomData"))
+                        {
+                            return ControlFlow::Continue(TakenFrame::Done);
                         }
                         Check::arguments(&last.arguments, module, &at, children);
                         children.push(TakenNode::Resolve(path, module, at));

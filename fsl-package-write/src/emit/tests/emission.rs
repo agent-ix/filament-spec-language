@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// Compare a fresh ordinary emission with bytes from the preceding implementation.
+/// A timed fixture exercises both internal time-source append helpers.
+pub(super) fn assert_checked_owner_bytes(package: &CheckedPackage, expected: &[u8]) {
+    assert!(!crate::has_original_source_operation(package));
+    assert!(crate::remembered_emission(package).is_none());
+    let emission = crate::emit(package, &crate::EmitRequest::new(ceiling()))
+        .expect("the ordinary entry emits");
+    assert_eq!(emission.package().bytes(), expected);
+}
+
 /// The entry with the fixture ceiling the caller must state. A package that
 /// carries its original prepared owner emits through that explicit operation.
 pub(super) fn emit_checked(package: &CheckedPackage) -> Result<Emission, EmitRefusal> {

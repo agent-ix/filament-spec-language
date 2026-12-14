@@ -11,6 +11,7 @@ mod family_projection_tests;
 
 use ix_trace_rs::implements;
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
@@ -1014,7 +1015,9 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
                 true,
             )
         }
-        DiagnosticStop::ProjectedFamilyIncomplete { code, value_path, .. } => {
+        DiagnosticStop::ProjectedFamilyIncomplete {
+            code, value_path, ..
+        } => {
             code.code() == "unavailable_observation"
                 && code.cause() == "missing-required-valuation"
                 && value_path.validate_semantic_incomplete().is_ok()
@@ -1719,7 +1722,9 @@ fn native_payload_bytes<E>(
         | DiagnosticStop::TransitionIdentity(_)
         | DiagnosticStop::SizeOverflow
         | DiagnosticStop::NativeLimit(_) => 0,
-        DiagnosticStop::Budget(BudgetStop::Accounting(record)) => integer_bytes(&record.next_charge),
+        DiagnosticStop::Budget(BudgetStop::Accounting(record)) => {
+            integer_bytes(&record.next_charge)
+        }
         DiagnosticStop::KernelAccounting { record, .. } => integer_bytes(&record.next_charge),
         DiagnosticStop::Refused(record) => text_fields_bytes(
             record

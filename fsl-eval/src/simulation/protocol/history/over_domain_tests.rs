@@ -81,9 +81,25 @@ pub(super) fn fixture_source_with_models_and_subjects(
         &'package ProtocolSubject<'package>,
     ),
 ) {
+    fixture_source_with_models_and_check_mode(text, models, CheckMode::Linked, run);
+}
+
+/// Explicit Kernel function checking retains native undefined-reading fixtures.
+pub(super) fn fixture_source_with_models_and_check_mode(
+    text: &str,
+    models: &fsl_semantics::model::intake::ModelPackageInput,
+    mode: CheckMode,
+    run: impl for<'source, 'package> FnOnce(
+        ProtocolSystem<'source, Sc>,
+        ProtocolSystem<'package, Sc>,
+        &'source ProtocolSubject<'source>,
+        &'package ProtocolSubject<'package>,
+    ),
+) {
     fixture_source_using_snapshot(
         text,
         models,
+        mode,
         || {
             serde_json::to_vec(&serde_json::json!({
         "format": "filament.state.snapshot/v1",
@@ -117,6 +133,7 @@ pub(super) fn fixture_source_with_models_snapshot_and_universes(
     fixture_source_using_snapshot(
         text,
         models,
+        CheckMode::Linked,
         || snapshot.to_vec(),
         move |_| universes,
         |source, bare, _, _| run(source, bare),
@@ -126,6 +143,7 @@ pub(super) fn fixture_source_with_models_snapshot_and_universes(
 fn fixture_source_using_snapshot(
     text: &str,
     models: &fsl_semantics::model::intake::ModelPackageInput,
+    mode: CheckMode,
     snapshot: impl FnOnce() -> Vec<u8>,
     universes: impl FnOnce(&filament_checked::key::DeclarationKey) -> Vec<PopulationUniverse>,
     run: impl for<'source, 'package> FnOnce(
@@ -162,7 +180,7 @@ fn fixture_source_using_snapshot(
         )
         .expect("actual declarations")
         .check(
-            CheckMode::Linked,
+            mode,
             CheckingLimits::default(),
             &crate::value::S6aRewardEvaluator,
         )

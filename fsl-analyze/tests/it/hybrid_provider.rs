@@ -93,6 +93,7 @@ fn world_of(unit_text: &str) -> World {
 impl World {
     fn binding(&self) -> SubjectBinding<'_> {
         SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &self.documents.packages,
             snapshots: &self.documents.snapshots,
             initial: Vec::new(),
