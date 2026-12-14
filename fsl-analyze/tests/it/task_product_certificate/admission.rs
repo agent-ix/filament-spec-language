@@ -172,3 +172,58 @@ fn a_complete_product_certificate_accepts_same_identity_release_aliases() {
         );
     }
 }
+
+#[trace("FR-249-AC-6", "FR-249-AC-7", "FR-249-AC-18")]
+#[test]
+fn a_wrong_model_no_release_producer_certificate_is_refused_at_checker_admission() {
+    let doc = document(&[], &[("fire", &["phase"])]);
+    let other = crate::timed_world::renamed_package(&doc, "test/other");
+    let time = DENSE.replace("time M dense unit ms;", "time N dense unit ms;");
+    let world = crate::timed_world::world_built_with_packages(
+        &doc,
+        &[&other],
+        TIMED,
+        &format!(
+            "model N = \"test/other\";\n{time}\
+         taskset S {{ task a periodic 1 ms deadline 1 ms bcet 2 ms wcet 2 ms priority 1 lo; }}\n\
+         release S.a on M::Call::fire;\n\
+         post Fire using v on M::Call::fire {{ self.phase = pre(self.phase) }}\n\
+         schedulable SFp on S under fixed_priority;\n"
+        ),
+    );
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "N").expect("the selected foreign model has dense time");
+    let product =
+        TaskProductSystem::new(timed, "SFp").expect("the producer accepts its selected model");
+    let occurrence =
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "SFp")).unwrap();
+    let stored = fsl_analyze::zone_check::no_release_task_product_certificate(
+        &product,
+        occurrence,
+        fsl_analyze::zone_check::ZoneCheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the public producer closes its selected source")
+    .expect("its alias filter produces a no-release certificate");
+    let certificate = checked(stored);
+    let result = check_zone_certificate(
+        ZoneCertificateRequest {
+            subject: fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap(),
+            package_provision: Ok(None),
+            model: "N",
+            max_clocks: DEFAULT_MAX_CLOCKS,
+            item: CertifiedItem::Schedulability {
+                claim: claim_of(&world, "SFp"),
+            },
+        },
+        &certificate.obligation,
+        &certificate,
+        CertificateCheckLimits::default(),
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(result, Err(ZoneCertificateRefusal::TaskProductPlan(ref error))
+        if matches!(error.as_ref(), fsl_eval::simulation::model::TaskProductPlanRefusal::UnknownTimedOperation)),
+        "the independent checker cannot inherit the producer's erased release: {result:?}"
+    );
+}
