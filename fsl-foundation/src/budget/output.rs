@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Request-owned work and canonical output-byte admission.
 
+use core::mem::size_of;
 use ix_trace_rs::implements;
 
 /// The finite limits of one request's output owner.
@@ -127,7 +128,7 @@ impl OutputAdmission {
                 initialized_limbs32,
                 ..
             } => initialized_limbs32
-                .checked_mul(std::mem::size_of::<u32>())
+                .checked_mul(size_of::<u32>())
                 .ok_or(OutputAdmissionFailure::OutputBytes {
                     limit: self.limits.output_bytes,
                     consumed: self.retained_output_bytes,
