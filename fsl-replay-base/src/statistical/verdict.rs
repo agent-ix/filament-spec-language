@@ -11,6 +11,7 @@ use ix_trace_rs::implements;
 use super::claim::{Coverage, MeasureValue, StatisticalMethod, VerdictBound};
 use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::model_check::bound::verdict::{Decision, SampledUndefined};
+use crate::shared_wire::encoded_bytes;
 
 /// A claim's confidence parameters (ADR-024 PF-10): the error bounds `α`
 /// and `β` and the indifference half-width `ι`, each in `(0, 1)`.
@@ -303,23 +304,6 @@ fn in_unit_open(value: &Rational) -> bool {
     let zero = Rational::from_integer(Integer::zero());
     let one = Rational::from_integer(Integer::one());
     *value > zero && *value < one
-}
-
-/// The length of `value`'s JSON encoding, counted without building it.
-fn encoded_bytes(value: &serde_json::Value) -> usize {
-    struct Count(usize);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 = self.0.saturating_add(bytes.len());
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut count = Count(0);
-    // The sink admits every write and a `Value`'s keys are strings.
-    serde_json::to_writer(&mut count, value).map_or(usize::MAX, |()| count.0)
 }
 
 /// Why three rationals are not a claim's confidence parameters: the one

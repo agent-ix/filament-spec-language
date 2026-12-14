@@ -117,10 +117,16 @@ count.
 - **Systems.** Replay SHALL build the concrete `ModelSystem` and the abstract system from the counterexample's subjects and pass both to `check_initial` and `check_step` (FR-141).
 - **Prefix.** For a safety failure it SHALL run `check_step` (or
   `check_initial` for `InitialNotAbstract`) at each position and stop at
-  the first failure. A failure equal in kind and position to the recorded
-  one SHALL settle `reproduced-with-evaluated-witness`. A failure of a
-  different kind or at a different position, or no failure, SHALL settle
-  `inconclusive`, `ReplayParity`.
+  the first failure. An equal failure and matching witness SHALL settle
+  `reproduced-with-evaluated-witness`. A different failure SHALL settle
+  `inconclusive`, `ReplayParity`, with FR-072's `Failure` pair. Comparing
+  undefined evaluations includes the row or clause, position, state key,
+  locus, guarded transition, time and catalogued reason. A replay that
+  finds no failure keeps `Verdicts` with replayed success. An equal
+  failure with a different witness keeps `Verdicts` with replayed violation.
+  For protocol relations, any qualifying recorded label and either
+  recorded relation kind that holds first suffice. Otherwise replay
+  reports the first actual failure in FSpec FR-379 order.
 - **Lasso.** For `Divergence` or `AbstractUnfair` it SHALL recompute history
   values and candidate sets over the prefix and one pass of the loop, and
   refuse `invalid_runtime_input`/`invalid-value` when those at the loop's
@@ -176,6 +182,7 @@ count.
 | FR-145-AC-7 | FR-148's strengthened-assumption paired lasso reproduces `ProtocolAssumptionNotEstablished{reason: strengthened}` only when both paths close in the paired product, every specification assumption holds and the named implementation assumption fails; replay keeps the item inconclusive. A `relation-undetermined` result with no violating paired lasso reproduces only when the exact identities, finite paired prefixes and `ContractUndetermined` fairness-predicate locus agree. A changed identity, path, reason or locus settles `inconclusive`, `ReplayParity`. | Test (TC-553) |
 | FR-145-AC-8 | A replayed `Undefined` result reproduces only when its recorded position, row, locus and cause all equal the evaluator's first matching undefined result; changing any one of those fields settles `inconclusive` with `ReplayParity`. | Test |
 | FR-145-AC-9 | Ordinary, timed and free-delay refinement requests borrow the original caller Cancel. Pre-cancellation and cancellation during replay or endpoint components preserve Requested/Deadline as the typed replay refusal with no mapped evidence; automatic readmission uses the invocation handle. The corresponding uncancelled honest and forged witnesses retain their previous results. | Test |
+| FR-145-AC-10 | A timed or untimed replay that finds a different failure records both failures, including a changed position, rejection cause, undefined site, violated fairness constraint, lasso kind or an earlier failing step. Equal failures never form a pair. No failure, no value, cancellation and a reached limit keep their respective verdict disagreement, no-value cause, refusal and stop. | Test |
 
 ## Dependencies
 

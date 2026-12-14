@@ -121,6 +121,16 @@ type for consumers such as #217's function-application exemplar.
   the fixed O-16-category-to-verdict map) SHALL settle `inconclusive` with a
   typed cause, with no public API path on the result type that constructs
   an agreement result from disagreeing verdicts.
+- A refinement replay that completes with a different failure SHALL settle
+  `inconclusive` with `Failure{expected, recomputed}`. The recorded and
+  recomputed failures each carry their own undefined evaluation exactly
+  for `undefined` and `undefined-contract`. The closed failure kinds,
+  canonical counts, member sets and comparison follow FSpec FR-323
+  "Refinement failure disagreement". A mapping locus carries `kind`
+  `mapping`, the mapping `row` and an `object` (null or its `population`
+  declaration and `key`). A contract locus carries `kind` `contract` and
+  the `clause` name. Each `where.position` must equal its failure's
+  `position`. A failure pair carries no verdicts.
 - A function, frame or state-clause arm result's evaluated value, and a
   `Witness`-arm result's FSpec FR-351 record with it, SHALL be absent when
   the replay completed no value (a `refused`, `incomplete` or `undefined`
@@ -165,6 +175,7 @@ type for consumers such as #217's function-application exemplar.
 | FR-072-AC-5 | A result whose encoded size exceeds the configured reader bound refuses, and no truncated or partially-populated result is returned. | Test (TC-191) |
 | FR-072-AC-6 | The observed-temporal result constructor preserves the decoded packet position and typed temporal outcome; FR-331's undefined evaluation at the same position, source locus and cause settles `reproduced-with-evaluated-witness`, while one at another position settles `inconclusive` with `ReplayParity`. `Holds`, `Violated`, `Undefined`, `InsufficientData`, `Pending` and incomplete values retain the O-16 category and typed fields assigned by FR-327/328/329, with FSpec FR-323's closed `observed_temporal` encoding. | Test (TC-847) |
 | FR-072-AC-7 | A `ProtocolAssumption` replay whose strengthening witness or no-lasso `relation-undetermined` prefixes and `ContractUndetermined` locus reproduce returns the distinct arm result with arm settlement `reproduced-with-evaluated-witness` and O-16 category `inconclusive`; a changed identity, prefix, reason or locus returns `inconclusive` with `ReplayParity`. Neither result is convertible to a `Witness`-arm or backend-evidence result. | Test (TC-553) |
+| FR-072-AC-8 | The failure codec round-trips a lasso pair and two rejections of the same step with different causes. It refuses equal failures, extra or missing members, unknown kinds, members of another kind, verdicts on a failure pair and noncanonical or overflowing counts. | Test |
 
 ## Dependencies
 

@@ -1586,6 +1586,34 @@ pub trait Spelling: SubjectTransition {
     }
 }
 
+use crate::certificate::simulation::vocabulary::{ConcreteFairness, ConcreteTransition};
+
+impl Spelling for ConcreteTransition {
+    #[implements("FR-630-AC-14")]
+    fn transition(&self) -> Result<Json, CounterexampleWireError> {
+        match self {
+            Self::Model(step) => step.transition(),
+            Self::Protocol(step) => Spelling::transition(step),
+        }
+    }
+
+    #[implements("FR-630-AC-14")]
+    fn send_record(&self) -> Result<Option<Json>, CounterexampleWireError> {
+        match self {
+            Self::Model(step) => Spelling::send_record(step),
+            Self::Protocol(step) => Spelling::send_record(step),
+        }
+    }
+
+    #[implements("FR-144-AC-12")]
+    fn fairness(member: &ConcreteFairness) -> Result<Json, CounterexampleWireError> {
+        match member {
+            ConcreteFairness::Model(row) => ModelTransition::fairness(row),
+            ConcreteFairness::Protocol(row) => ProtocolTransition::fairness(row),
+        }
+    }
+}
+
 impl Spelling for ModelTransition {
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
         task_source_transition_wire(self)
@@ -1750,7 +1778,7 @@ fn race(race: &Race) -> Result<Json, CounterexampleWireError> {
 
 /// The mapping row an `Undefined` failure names (FSpec FR-379): its kind and
 /// the declarations that identify it, as one string.
-fn mapping_row(
+pub(crate) fn mapping_row(
     row: &crate::model_check::counterexample::MappingRowRef,
 ) -> Result<String, CounterexampleWireError> {
     use crate::model_check::counterexample::{MappingRowRef, StepArgument};
@@ -2073,8 +2101,8 @@ pub fn write_temporal<T: Spelling>(
 /// [`CounterexampleWireError`] for a member FR-364's table does not spell, a
 /// terminal stutter at an initial state, an `over` binding given no
 /// reference, or an undefined evaluation given no claim.
-pub fn temporal_wire(
-    counterexample: &TemporalCounterexample,
+pub fn temporal_wire<T: Spelling>(
+    counterexample: &TemporalCounterexample<T>,
     over: Option<&ObjectReference>,
     claim: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {

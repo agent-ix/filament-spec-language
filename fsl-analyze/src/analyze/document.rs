@@ -7003,13 +7003,13 @@ fn smt_cross_check_disagreement_note(record: &TerminalRecord) -> Option<Value> {
 /// (over a model or a protocol subject, and a probabilistic one) and an
 /// operation contract's violated state clause name their clause by
 /// `state_clause`, and a value-validity assignment names the function its
-/// parameters belong to by `function`. The in-process engines produce no
-/// protocol-refinement counterexample, so FR-071's `protocol_refinement`
-/// target has no variant to come from here.
+/// parameters belong to by `function`. A refinement uses its selected declaration.
+#[implements("FR-630-AC-14")]
 fn replay_target(found: &super::ItemCounterexample, name: &str) -> Option<Value> {
     let qualified = name.split("::").collect::<Vec<_>>().join(".");
     Some(match &found.counterexample {
         super::Counterexample::Assignments(_) => json!({"function": qualified}),
+        super::Counterexample::Refinement(_) => json!({"refinement": name}),
         super::Counterexample::Temporal { .. }
         | super::Counterexample::Hyper(_)
         | super::Counterexample::Protocol { .. }

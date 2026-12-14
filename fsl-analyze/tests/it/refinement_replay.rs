@@ -17,12 +17,12 @@ use fsl_package::CheckedPackage;
 use fsl_replay::refinement::{abstract_classes, open_systems};
 use fsl_replay::{
     replay_refinement_trace, settle_refinement, settle_refinement_refusal,
-    settle_refinement_safety, Certification, ClosureRule, ClosureStutter, CounterexampleKind,
-    Execution, IncompleteCause, InconclusiveCause, Lasso, LivenessHalf, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelStep, ModelTraceRefusal,
-    ProofBasis, ReachedLimit, RefinementFailure, RefinementOutcome, RefinementRecord,
-    RefinementTraceSettlement, ReplayRefusal, ResultLabel, RunStats, SafetyOutcome,
-    SafetyUndecided, SettlementBasis, SimulationCertificateRequest, StepSite,
+    settle_refinement_safety, Certification, ClosureRule, ClosureStutter, ConcreteTransition,
+    CounterexampleKind, Execution, IncompleteCause, InconclusiveCause, Lasso, LivenessHalf,
+    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelStep,
+    ModelTraceRefusal, ProofBasis, ReachedLimit, RefinementFailure, RefinementOutcome,
+    RefinementRecord, RefinementTraceSettlement, ReplayRefusal, ResultLabel, RunStats,
+    SafetyOutcome, SafetyUndecided, SettlementBasis, SimulationCertificateRequest, StepSite,
     TemporalCounterexample, TerminalValue, UnavailabilityCause, UndecidedCause,
 };
 use fsl_semantics::model::observation::DocumentRef;
@@ -97,6 +97,7 @@ fn outcome(subject: &Subject<'_>) -> RefinementOutcome {
             },
             abstract_package: subject.package,
             abstract_initial: subject.abstract_initials.clone().into(),
+            concrete_protocol_binding: None,
             abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
@@ -107,14 +108,14 @@ fn outcome(subject: &Subject<'_>) -> RefinementOutcome {
     .expect("the refinement is checked")
 }
 
-fn counterexample(outcome: SafetyOutcome) -> TemporalCounterexample {
+fn counterexample(outcome: SafetyOutcome) -> TemporalCounterexample<ConcreteTransition> {
     let SafetyOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the refinement is violated: {outcome:?}");
     };
     *counterexample
 }
 
-fn counterexample_ref(outcome: &SafetyOutcome) -> &TemporalCounterexample {
+fn counterexample_ref(outcome: &SafetyOutcome) -> &TemporalCounterexample<ConcreteTransition> {
     let SafetyOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the refinement is violated: {outcome:?}");
     };
@@ -123,13 +124,12 @@ fn counterexample_ref(outcome: &SafetyOutcome) -> &TemporalCounterexample {
 
 fn replay(
     subject: &Subject<'_>,
-    payload: &TemporalCounterexample,
+    payload: &TemporalCounterexample<ConcreteTransition>,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
             cancel: &filament_exact::Cancel::new(),
             subject: certified(subject),
-            abstract_protocol_binding: None,
             limits: ModelCheckLimits::default(),
             retained: None,
         },
@@ -137,7 +137,7 @@ fn replay(
     )
 }
 
-fn settle(subject: &Subject<'_>, outcome: SafetyOutcome) -> ModelCheckRecord {
+fn settle(subject: &Subject<'_>, outcome: SafetyOutcome) -> ModelCheckRecord<ConcreteTransition> {
     let limits = ModelCheckLimits::default();
     let analyze_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
@@ -159,6 +159,8 @@ fn certified<'w>(subject: &Subject<'w>) -> SimulationCertificateRequest<'w> {
             .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(&subject.refinement).to_owned(),
         abstract_initial: subject.abstract_initials.clone().into(),
+        concrete_protocol_binding: None,
+        abstract_protocol_binding: None,
     }
 }
 
@@ -251,7 +253,7 @@ fn the_initial_and_stutter_counterexamples_replay() {
 /// TC-550 step 3): the lost-update counterexample with its
 /// recorded failure changed to position 3 settles `inconclusive`,
 /// `ReplayParity`.
-#[trace("TC-550")]
+#[trace("TC-550", "FR-145-AC-10")]
 #[test]
 fn a_failure_recorded_at_another_position_disagrees() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
@@ -270,7 +272,9 @@ fn a_failure_recorded_at_another_position_disagrees() {
     });
     assert!(matches!(
         replay(&subject, &payload).expect("the trace replays"),
-        RefinementTraceSettlement::Inconclusive(_)
+        RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure {
+            expected, recomputed
+        }) if expected.failure.position() == Some(3) && recomputed.failure.position() == Some(4)
     ));
 }
 
@@ -409,9 +413,8 @@ fn an_undefined_step_row_argument_settles_refuted_once_it_replays() {
 /// changed settles `inconclusive`, `ReplayParity`, never `refuted`; one with
 /// an `initial` index its subject does not have settles `inconclusive`,
 /// `ReplayRefused`.
-#[trace("TC-549", "FR-144-AC-4")]
+#[trace("TC-549", "FR-144-AC-4", "FR-145-AC-10")]
 #[test]
-#[ignore = "QSL-4351"]
 fn a_counterexample_that_replay_does_not_reproduce_never_settles_refuted() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
     let subject = cas(&world);
@@ -434,7 +437,10 @@ fn a_counterexample_that_replay_does_not_reproduce_never_settles_refuted() {
     );
     assert!(matches!(
         &record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+        TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(source))
+            if matches!(source.cause(), fsl_replay::DisagreementCause::Failure { expected, recomputed }
+                if expected.failure == (RefinementFailure::NoAbstractMatch { position: 4 })
+                    && Some(&recomputed.failure) == payload.refinement.as_ref())
     ));
     assert_eq!(record.label, ResultLabel::Inconclusive);
 
@@ -496,8 +502,68 @@ fn settle_item(subject: &Subject<'_>, outcome: RefinementOutcome) -> RefinementR
     .expect("the fixture native construction succeeds")
 }
 
+#[test]
+#[trace("FR-144-AC-12", "FR-145-AC-10", "FR-630-AC-14")]
+fn protocol_refinement_replay_disagreement_retains_target_assumptions_and_failures() {
+    use crate::refinement_certificate::{protocol_outcome, protocol_request, protocol_world};
+    let world = protocol_world("1");
+    let mut safety = protocol_outcome(&world);
+    let SafetyOutcome::Violated { counterexample, .. } = &mut safety else {
+        panic!("a mapped value of one differs from the abstract initial zero");
+    };
+    let actual = RefinementFailure::InitialNotAbstract { initial: 0 };
+    assert_eq!(counterexample.refinement.as_ref(), Some(&actual));
+    let fairness = counterexample.fairness.clone();
+    let claimed = RefinementFailure::StutterChanged { position: 1 };
+    counterexample.refinement = Some(claimed.clone());
+    let request = fsl_replay::RefinementReplayRequest {
+        cancel: &Cancel::new(),
+        subject: protocol_request(&world),
+        limits: ModelCheckLimits::default(),
+        retained: None,
+    };
+    let mut owner = crate::analyze_cli_support::output_admission_for_limits(
+        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+    );
+    let record = settle_refinement(
+        RefinementOutcome {
+            safety,
+            liveness: None,
+        },
+        &request.limits,
+        &request.subject,
+        &mut owner,
+        request.cancel,
+        |payload| replay_refinement_trace(&request, payload),
+    )
+    .expect("the original settlement is retained");
+    assert_eq!(record.record.label, ResultLabel::Inconclusive);
+    assert!(record.record.counterexample.is_none());
+    let retained = record.replay_settlement.expect("an actual replay");
+    assert_eq!(retained.fairness, fairness);
+    let RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure {
+        expected,
+        recomputed,
+    }) = retained.borrowed_settlement()
+    else {
+        panic!("the two different failures must be retained");
+    };
+    assert_eq!(expected.failure, claimed);
+    assert_eq!(recomputed.failure, actual);
+    let projected = fsl_replay::outcome::RefinementReplayOutput::from_settlement(
+        &request.subject.refinement,
+        retained.borrowed_settlement(),
+    )
+    .unwrap()
+    .replay_row()
+    .unwrap();
+    assert_eq!(projected["target"]["refinement"], "TransferRefinesCounter");
+    assert_eq!(projected["disagreement"]["expected"]["position"], "1");
+    assert_eq!(projected["disagreement"]["recomputed"]["initial"], "0");
+}
+
 /// The lasso the liveness half of `outcome` refutes with.
-fn lasso(outcome: RefinementOutcome) -> TemporalCounterexample {
+fn lasso(outcome: RefinementOutcome) -> TemporalCounterexample<ConcreteTransition> {
     let Some(LivenessHalf::Checked(ModelCheckOutcome::Violated { counterexample, .. })) =
         outcome.liveness
     else {
@@ -556,9 +622,8 @@ fn the_divergence_terminal_stutter_and_pair_lassos_replay() {
 /// liveness kind settles `inconclusive` (`ReplayParity` once settled), and
 /// the divergence lasso replayed against `CasRefinesCounter`'s `F_C` is
 /// refused as unfair, since `beginA` is enabled at its state and never taken.
-#[trace("TC-550", "FR-145-AC-3")]
+#[trace("TC-550", "FR-145-AC-3", "FR-145-AC-10")]
 #[test]
-#[ignore = "QSL-4351"]
 fn a_lasso_of_another_kind_disagrees_and_an_unfair_lasso_is_refused() {
     let world = World::new(&divergence_refinement());
     let subject = cas(&world);
@@ -576,7 +641,10 @@ fn a_lasso_of_another_kind_disagrees_and_an_unfair_lasso_is_refused() {
     });
     assert!(matches!(
         replay(&subject, &unfair),
-        Ok(RefinementTraceSettlement::Inconclusive(_))
+        Ok(RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure {
+            expected, recomputed
+        })) if Some(&expected.failure) == unfair.refinement.as_ref()
+            && Some(&recomputed.failure) == payload.refinement.as_ref()
     ));
     let settled = settle_item(
         &subject,
@@ -590,15 +658,15 @@ fn a_lasso_of_another_kind_disagrees_and_an_unfair_lasso_is_refused() {
     );
     assert!(matches!(
         &settled.record.value,
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+        TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(_))
     ));
     assert!(matches!(
         (settled.liveness(), &settled.record.value),
         (
             Some(TerminalValue::Inconclusive(
-                InconclusiveCause::ReplayParity(_)
+                InconclusiveCause::RetainedRefinementReplayParity(_)
             )),
-            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+            TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(_))
         )
     ));
 
@@ -630,7 +698,7 @@ fn a_lasso_of_another_kind_disagrees_and_an_unfair_lasso_is_refused() {
 /// Spec::Register::write` of FR-145-AC-4: the stem and the loop are both
 /// `write(r, 1)`, so the loop returns to its entry concrete state with `last`
 /// 0 at the entry and 1 at its end.
-fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample {
+fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample<ConcreteTransition> {
     use fsl_eval::simulation::TransitionSystem;
 
     let system = world.concrete_system(AUX_UNLIMITED);
@@ -658,7 +726,7 @@ fn drifting_lasso(world: &AuxWorld<'_>) -> TemporalCounterexample {
             })
             .expect("write(r, 1)");
         prefix.push(ModelStep {
-            transition,
+            transition: ConcreteTransition::Model(transition),
             post_state: system
                 .state_key(
                     &next,
@@ -1160,7 +1228,7 @@ fn a_single_initial_valuation_names_fire2_as_the_first_violated_constraint() {
 
 /// The steps of `operations`, each the first successor of the state before
 /// it whose transition is of that operation's text.
-fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep> {
+fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep<ConcreteTransition>> {
     let mut state = system
         .initial_states()
         .expect("the fixture native initial domain constructs")[0]
@@ -1175,7 +1243,7 @@ fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep> {
             .find(|(transition, _)| transition.operation() == operation)
             .unwrap_or_else(|| panic!("{operation} is enabled"));
         steps.push(ModelStep {
-            transition,
+            transition: ConcreteTransition::Model(transition),
             post_state: system
                 .state_key(
                     &next,
@@ -1193,11 +1261,11 @@ fn walk(system: &ModelSystem<'_>, operations: &[String]) -> Vec<ModelStep> {
 
 /// A lasso over `steps` that re-enters at `entry`, recording `failure`.
 fn handmade(
-    steps: Vec<ModelStep>,
+    steps: Vec<ModelStep<ConcreteTransition>>,
     entry: usize,
     terminal_stutter: bool,
     failure: RefinementFailure,
-) -> TemporalCounterexample {
+) -> TemporalCounterexample<ConcreteTransition> {
     TemporalCounterexample {
         initial_state: 0,
         prefix: steps,

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public refinement replay facts from the actual typed replay settlement.
 
+use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+use fsl_replay_base::result::terminal_data::ReachedLimit;
+use fsl_replay_base::result::wire::CauseFamily;
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::result::DisagreementCause;
-use fsl_replay_base::result::terminal_data::ReachedLimit;
-use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 /// The replay target retained by a native refinement result.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -52,13 +54,22 @@ impl RefinementReplayOutput {
     ///
     /// # Errors
     /// Returns the shared cause refusal or an unknown/inconsistent limit tuple.
-    #[implements("FR-630-AC-14")]
+    #[implements("FR-630-AC-14", "FR-630-AC-15")]
     pub fn validate_shape(&self) -> Result<(), CauseCodecError> {
+        let target = match self {
+            Self::ReproducedWithEvaluatedWitness { target }
+            | Self::Inconclusive { target, .. }
+            | Self::Stopped { target, .. } => target,
+        };
+        if target.refinement.is_empty() {
+            return Err(CauseCodecError::Shape("/target/refinement"));
+        }
         match self {
             Self::ReproducedWithEvaluatedWitness { .. } => Ok(()),
-            Self::Inconclusive { cause, .. } => {
-                DisagreementCause::validate_json_shape(&serde_json::to_string(cause)?)
-            }
+            Self::Inconclusive { cause, .. } => DisagreementCause::validate_json_shape_for(
+                &serde_json::to_string(cause)?,
+                CauseFamily::Refinement,
+            ),
             Self::Stopped {
                 limit,
                 value,
@@ -74,7 +85,7 @@ impl RefinementReplayOutput {
     ///
     /// # Errors
     /// Preserves the existing disagreement-cause codec refusal.
-    #[implements("FR-630-AC-14")]
+    #[implements("FR-630-AC-14", "FR-630-AC-15")]
     pub fn from_settlement(
         refinement: &str,
         settlement: &RefinementTraceSettlement,
@@ -82,7 +93,7 @@ impl RefinementReplayOutput {
         let target = RefinementReplayTarget {
             refinement: refinement.to_owned(),
         };
-        Ok(match settlement {
+        let output = match settlement {
             RefinementTraceSettlement::Reproduced { .. } => {
                 Self::ReproducedWithEvaluatedWitness { target }
             }
@@ -96,23 +107,299 @@ impl RefinementReplayOutput {
                 value: reached.value,
                 setting: reached.limit.setting().to_owned(),
             },
+        };
+        output.validate_shape()?;
+        Ok(output)
+    }
+
+    /// Project this native result to the FSpec FR-323 refinement arm.
+    ///
+    /// # Errors
+    /// Rejects a cause or limit outside the refinement vocabulary.
+    #[implements("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+    pub fn replay_row(&self) -> Result<Value, CauseCodecError> {
+        self.validate_shape()?;
+        Ok(match self {
+            Self::ReproducedWithEvaluatedWitness { target } => json!({
+                "arm":"refinement", "target":target,
+                "settlement":"reproduced-with-evaluated-witness", "category":"success"
+            }),
+            Self::Inconclusive { target, cause } => json!({
+                "arm":"refinement", "target":target, "settlement":"inconclusive",
+                "category":"inconclusive", "disagreement":rename(cause.clone(), "cause", "kind")?
+            }),
+            Self::Stopped {
+                target,
+                limit,
+                value,
+                setting,
+            } => json!({
+                "arm":"refinement", "target":target, "settlement":"incomplete",
+                "category":"incomplete", "limit":{"limit":limit, "value":value.to_string(), "setting":setting}
+            }),
         })
     }
+
+    /// Read only the refinement arm, preserving its exact native disagreement.
+    ///
+    /// # Errors
+    /// Rejects unknown or contradictory members, including equal failures.
+    #[implements("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+    pub fn read_row(row: &Value) -> Result<Self, CauseCodecError> {
+        let invalid = || CauseCodecError::Shape("refinement result");
+        let target: RefinementReplayTarget = serde_json::from_value(row["target"].clone())?;
+        let output = match row["settlement"].as_str() {
+            Some("reproduced-with-evaluated-witness") => {
+                Self::ReproducedWithEvaluatedWitness { target }
+            }
+            Some("inconclusive") => Self::Inconclusive {
+                target,
+                cause: rename(row["disagreement"].clone(), "kind", "cause")?,
+            },
+            Some("incomplete") => {
+                let limit = &row["limit"];
+                Self::Stopped {
+                    target,
+                    limit: limit["limit"].as_str().ok_or_else(invalid)?.to_owned(),
+                    value: limit["value"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or_else(invalid)?,
+                    setting: limit["setting"].as_str().ok_or_else(invalid)?.to_owned(),
+                }
+            }
+            _ => return Err(invalid()),
+        };
+        if output.replay_row()? != *row {
+            return Err(invalid());
+        }
+        Ok(output)
+    }
+}
+
+#[implements("FR-630-AC-15")]
+fn rename(mut cause: Value, from: &str, to: &str) -> Result<Value, CauseCodecError> {
+    let malformed = || CauseCodecError::Shape("/disagreement");
+    let fields = cause.as_object_mut().ok_or_else(malformed)?;
+    let tag = fields.remove(from).ok_or_else(malformed)?;
+    if fields.insert(to.to_owned(), tag).is_some() {
+        return Err(malformed());
+    }
+    Ok(cause)
+}
+
+/// Apply the arm restriction before a row is admitted into the outcome.
+#[implements("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+pub(super) fn validate_row(row: &Value) -> Result<(), CauseCodecError> {
+    if row["arm"] == "refinement" {
+        return RefinementReplayOutput::read_row(row).map(drop);
+    }
+    let disagreement = &row["disagreement"];
+    if disagreement["kind"] == "failure" || disagreement["cause"] == "failure" {
+        return Err(CauseCodecError::Shape("/disagreement"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_exact::{Integer, Rational, Undefined};
+    use filament_semantic_value::model_transition::ModelTransition;
+    use fsl_eval::temporal::UndefinedCause;
+    use fsl_replay_base::model_check::counterexample::{
+        MappingRowRef, MappingSite, RefinementFailure, TimedPoint, UndefinedEvaluation,
+        UndefinedLocus, UndefinedSite,
+    };
+    use fsl_replay_base::result::FailureEvidence;
     use ix_trace_rs::trace;
+
+    fn mapping() -> FailureEvidence {
+        let row = MappingRowRef::Object {
+            concrete_type: filament_checked::key::DeclarationKey {
+                package: "unit".into(),
+                node: "T".into(),
+            },
+        };
+        FailureEvidence {
+            failure: RefinementFailure::Undefined {
+                position: 2,
+                row: row.clone(),
+            },
+            evaluation: Some(UndefinedEvaluation {
+                site: UndefinedSite {
+                    position: 2,
+                    state_key: b"state1".to_vec().into(),
+                    locus: UndefinedLocus::Mapping(Box::new(MappingSite { row, object: None })),
+                    transition: None,
+                    time: None,
+                },
+                cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
+            }),
+        }
+    }
+
+    fn written(
+        expected: FailureEvidence,
+        recomputed: FailureEvidence,
+    ) -> Result<Value, CauseCodecError> {
+        let settlement = RefinementTraceSettlement::Inconclusive(DisagreementCause::Failure {
+            expected: Box::new(expected),
+            recomputed: Box::new(recomputed),
+        });
+        let output = RefinementReplayOutput::from_settlement("HandoverRefinesLock", &settlement)?;
+        let row = output.replay_row()?;
+        assert_eq!(row["target"], json!({"refinement":"HandoverRefinesLock"}));
+        assert_eq!(row["disagreement"]["kind"], "failure");
+        assert_eq!(row["category"], "inconclusive");
+        assert_eq!(RefinementReplayOutput::read_row(&row)?, output);
+        Ok(row)
+    }
+
+    #[test]
+    #[trace("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+    fn failure_pair_changed_reason_only() {
+        let mut other = mapping();
+        other.evaluation.as_mut().unwrap().cause = UndefinedCause::Kernel(Undefined::NoElement);
+        let row = written(mapping(), other).unwrap();
+        assert_eq!(
+            row["disagreement"]["expected"]["reason"],
+            "division-by-zero"
+        );
+        assert_eq!(row["disagreement"]["recomputed"]["reason"], "no-element");
+    }
+
+    #[test]
+    #[trace("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+    fn failure_pair_changed_state_key_only() {
+        let mut other = mapping();
+        other.evaluation.as_mut().unwrap().site.state_key = b"state2".to_vec().into();
+        let row = written(mapping(), other).unwrap();
+        assert_eq!(
+            row["disagreement"]["expected"]["where"]["state_key"],
+            "c3RhdGUx"
+        );
+        assert_eq!(
+            row["disagreement"]["recomputed"]["where"]["state_key"],
+            "c3RhdGUy"
+        );
+    }
+
+    #[test]
+    #[trace("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+    fn failure_pair_changed_time_only() {
+        let timed = |stamp: i64| {
+            let mut value = mapping();
+            value.evaluation.as_mut().unwrap().site.time = Some(Box::new(TimedPoint {
+                stamp: Rational::new(Integer::from(stamp), Integer::from(2)).unwrap(),
+                clocks: vec![],
+            }));
+            value
+        };
+        let row = written(timed(1), timed(3)).unwrap();
+        assert_eq!(
+            row["disagreement"]["recomputed"]["where"]["time"]["stamp"],
+            json!({"numerator":"3","denominator":"2"})
+        );
+    }
+
+    #[test]
+    #[trace("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+    fn failure_pair_changed_guarded_transition_only() {
+        let guarded = |name: &str| {
+            let mut value = mapping();
+            value.failure = RefinementFailure::UndefinedContract {
+                position: 2,
+                clause: "guard".into(),
+            };
+            let site = &mut value.evaluation.as_mut().unwrap().site;
+            site.locus = UndefinedLocus::Contract("guard".into());
+            site.transition = Some(
+                ModelTransition::new(
+                    json!(name).to_string(),
+                    None,
+                    vec![],
+                    filament_canonical::Limits::new(u64::MAX),
+                )
+                .unwrap(),
+            );
+            value
+        };
+        let row = written(guarded("open"), guarded("close")).unwrap();
+        assert_eq!(
+            row["disagreement"]["recomputed"]["where"]["transition"]["operation"],
+            "close"
+        );
+    }
+
+    #[test]
+    #[trace("FR-630-AC-15", "FSpec-FR-323-AC-53")]
+    fn failure_pair_refuses_equal_evaluations() {
+        assert!(written(mapping(), mapping()).is_err());
+        let mut other = mapping();
+        other.evaluation.as_mut().unwrap().cause = UndefinedCause::Kernel(Undefined::NoElement);
+        let row = written(mapping(), other).unwrap();
+        for (side, pointer) in [
+            ("expected", "/disagreement/expected/where/position"),
+            ("recomputed", "/disagreement/recomputed/where/position"),
+        ] {
+            let mut wrong = row.clone();
+            wrong["disagreement"][side]["where"]["position"] = json!("3");
+            assert!(
+                matches!(validate_row(&wrong), Err(CauseCodecError::Shape(path)) if path == pointer)
+            );
+        }
+        let mut equal = row.clone();
+        equal["disagreement"]["recomputed"] = equal["disagreement"]["expected"].clone();
+        assert!(validate_row(&equal).is_err());
+        let mut missing = row.clone();
+        missing["disagreement"]["expected"]["where"]
+            .as_object_mut()
+            .unwrap()
+            .remove("state_key");
+        assert!(validate_row(&missing).is_err());
+        for field in ["extra", "transition"] {
+            let mut extra = row.clone();
+            extra["disagreement"]["expected"]["where"][field] =
+                json!({"type":"transition","operation":"open","receiver":null,"arguments":[]});
+            assert!(validate_row(&extra).is_err());
+        }
+        for disagreement in [
+            json!({"kind":"witness","proved":"success","replayed":"violation","failure":{"failure":"mismatch"}}),
+            json!({"kind":"hybrid-trace","disagreement":{}}),
+        ] {
+            let mut wrong = row.clone();
+            wrong["disagreement"] = disagreement;
+            assert!(validate_row(&wrong).is_err());
+        }
+        for family in [
+            "witness",
+            "input",
+            "model-graph",
+            "hybrid",
+            "protocol-analysis",
+        ] {
+            let mut wrong = row.clone();
+            wrong["arm"] = json!(family);
+            assert!(validate_row(&wrong).is_err());
+        }
+    }
 
     #[test]
     #[trace("FR-630-AC-14", "FSpec-FR-379-AC-15")]
     fn actual_replay_stop_retains_its_limit_and_refinement_target() {
-        let settlement = fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement::Stopped(fsl_replay_base::result::terminal_data::ReachedLimit {
-            limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
-            value: 17,
-        });
+        let settlement =
+            fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement::Stopped(
+                fsl_replay_base::result::terminal_data::ReachedLimit {
+                    limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
+                    value: 17,
+                },
+            );
         let output = RefinementReplayOutput::from_settlement("CasTwice", &settlement).unwrap();
+        let row = output.replay_row().unwrap();
+        assert_eq!(row["limit"]["value"], "17");
+        assert_eq!(row["settlement"], "incomplete");
+        assert_eq!(RefinementReplayOutput::read_row(&row).unwrap(), output);
         output
             .validate_shape()
             .expect("the actual limit tuple is admitted");
@@ -121,7 +408,10 @@ mod tests {
         assert_eq!(wire["target"]["refinement"], "CasTwice");
         assert_eq!(wire["limit"], "max_states");
         assert_eq!(wire["value"], 17);
-        assert_eq!(wire["setting"], fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates.setting());
+        assert_eq!(
+            wire["setting"],
+            fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates.setting()
+        );
         assert_eq!(
             serde_json::from_value::<RefinementReplayOutput>(wire.clone()).unwrap(),
             output
@@ -130,7 +420,9 @@ mod tests {
         contradicting["setting"] = serde_json::json!("model_check.max_transitions");
         let wrong: RefinementReplayOutput = serde_json::from_value(contradicting.clone()).unwrap();
         assert!(wrong.validate_shape().is_err());
-        contradicting["setting"] = serde_json::json!(fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates.setting());
+        contradicting["setting"] = serde_json::json!(
+            fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates.setting()
+        );
         contradicting["status"] = serde_json::json!("reproduced-with-evaluated-witness");
         assert!(serde_json::from_value::<RefinementReplayOutput>(contradicting).is_err());
     }
