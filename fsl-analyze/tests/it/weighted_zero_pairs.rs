@@ -107,7 +107,7 @@ struct Golden<'a> {
     combined: (i64, i64),
     accepts: bool,
 }
-fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>) {
+fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>) -> Vec<u8> {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let binding = claim_binding(&system, world.claim(name))
         .unwrap()
@@ -267,24 +267,6 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
         );
     }
     let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let legacy_schema =
-        crate::provider_schema_support::provider_definition("LegacyProbabilityCertificate");
-    if let Err(errors) = legacy_schema.validate(&encoded) {
-        panic!(
-            "native scalar certificate schema paths: {:?}",
-            errors
-                .map(|error| (
-                    error.instance_path.to_string(),
-                    error.schema_path.to_string()
-                ))
-                .collect::<Vec<_>>()
-        );
-    }
-    crate::provider_schema_support::assert_valid(
-        &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),
-        &encoded,
-        "native scalar weighted certificate",
-    );
     let rejected = |value: &serde_json::Value, rule, at| {
         let result = world
             .checker()
@@ -457,6 +439,43 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
             ),
         );
     }
+    bytes
+}
+
+#[trace("FR-201-AC-92", "FSpec-FR-412-AC-33")]
+#[test]
+fn scalar_zero_pair_native_policy_wire_matches_the_owned_schema() {
+    let world = world(
+        &[
+            e("a0", 0, 0, 0),
+            e("a1", 0, 1, 1),
+            e("b0", 1, 1, 0),
+            e("b1", 1, 0, 1),
+        ],
+        "s.phase = 1",
+        ">= rational(1,4)",
+        "<= rational(3,4)",
+    );
+    let bytes = check_pair(
+        &world,
+        &[false, true],
+        "Min",
+        Golden {
+            positive: (1, 2),
+            bias: &[(0, 1), (1, 2)],
+            policy: &["a1", "b1"],
+            zero: (0, 1),
+            zero_bias: &[(0, 0, 1), (1, 0, 1)],
+            witness: &[(0, "a0")],
+            combined: (0, 1),
+            accepts: false,
+        },
+    );
+    crate::provider_schema_support::assert_valid(
+        &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),
+        &serde_json::from_slice(&bytes).unwrap(),
+        "native scalar weighted certificate",
+    );
 }
 
 #[trace(

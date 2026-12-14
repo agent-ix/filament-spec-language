@@ -154,6 +154,10 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         .iter()
         .find(|action| action.identity.operation.contains("stay_b"))
         .unwrap();
+    let action_to_a = actions_b
+        .iter()
+        .find(|action| action.identity.operation.contains("to_a"))
+        .unwrap();
 
     let component = &mut forged.certificate.components[0];
     component.value = ratio(0, 1);
@@ -181,6 +185,31 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
     row_b.choice = LongRunPolicyChoice::Deterministic(ProductAction::Identity(
         Schedule::of(&system, &action_b.identity).unwrap(),
     ));
+    // Supply a correct independent zero pair, so this control reaches the
+    // combination of the zero optimum with the incorrect primary value.
+    let zero = component.zero_weight.as_mut().unwrap();
+    zero.value = ratio(1, 1);
+    zero.gain = ratio(0, 1);
+    for row in &mut zero.bias {
+        row.value = if row.state == a_key {
+            ratio(0, 1)
+        } else {
+            ratio(-1, 1)
+        };
+    }
+    for row in &mut zero.policy {
+        row.choice = LongRunPolicyChoice::Deterministic(ProductAction::Identity(
+            Schedule::of(
+                &system,
+                if row.state == a_key {
+                    &action_a.identity
+                } else {
+                    &action_to_a.identity
+                },
+            )
+            .unwrap(),
+        ));
+    }
 
     let encoded =
         write_weighted_long_run_probability_certificate(&forged, limits(), &Cancel::new())
