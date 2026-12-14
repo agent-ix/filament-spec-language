@@ -66,30 +66,32 @@ pub(super) fn settle(
     outcome: ClosedFormOutcome,
     cancel: &Cancel,
 ) -> ClosedFormSettlement {
-    let kind = match &outcome {
-        ClosedFormOutcome::Stopped(_) | ClosedFormOutcome::StoppedShared(_) => None,
-        ClosedFormOutcome::Schedulable(_) => Some(Claim::Schedulable),
-        ClosedFormOutcome::Miss(_) => Some(Claim::Miss),
-        ClosedFormOutcome::SufficientTestFailed(_) => Some(Claim::SufficientTestFailed),
-    };
-    let Some(kind) = kind else {
-        let value = match outcome {
-            ClosedFormOutcome::Stopped(cause) => TerminalValue::Incomplete(cause),
-            ClosedFormOutcome::StoppedShared(cause) => TerminalValue::IncompleteShared(cause),
-            _ => unreachable!("only stops carry no claimed verdict"),
-        };
-        return ClosedFormSettlement {
-            value,
-            outcome: None,
-            check: None,
-            claim,
-        };
+    let kind = match outcome {
+        ClosedFormOutcome::Stopped(cause) => {
+            return stopped(TerminalValue::Incomplete(cause), claim);
+        }
+        ClosedFormOutcome::StoppedShared(cause) => {
+            return stopped(TerminalValue::IncompleteShared(cause), claim);
+        }
+        ClosedFormOutcome::Schedulable(_) => Claim::Schedulable,
+        ClosedFormOutcome::Miss(_) => Claim::Miss,
+        ClosedFormOutcome::SufficientTestFailed(_) => Claim::SufficientTestFailed,
     };
     let (value, check) = check_claim(subject, &outcome, kind, cancel);
     ClosedFormSettlement {
         value,
         outcome: Some(outcome),
         check: Some(check),
+        claim,
+    }
+}
+
+/// The settlement of a stop: it holds no evidence, so nothing is checked.
+fn stopped(value: TerminalValue, claim: OccurrenceKey) -> ClosedFormSettlement {
+    ClosedFormSettlement {
+        value,
+        outcome: None,
+        check: None,
         claim,
     }
 }

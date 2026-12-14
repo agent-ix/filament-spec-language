@@ -277,3 +277,126 @@ fn check_priorities(task_set: &TaskSet) -> Result<(), TaskSetRefusal> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::Integer;
+    use ix_trace_rs::trace;
+
+    fn n(value: i64) -> Rational {
+        Rational::from_integer(Integer::from(value))
+    }
+
+    fn id(name: &str) -> Identifier {
+        Identifier::new(name).expect("an identifier")
+    }
+
+    fn set_name() -> QualifiedName {
+        QualifiedName::new(vec![id("Set")]).expect("one segment")
+    }
+
+    fn task(name: &str, wcet: i64, period: i64, priority: Option<u64>) -> ClosedFormTask {
+        ClosedFormTask {
+            name: id(name),
+            arrival: Arrival::Periodic { period: n(period) },
+            deadline: n(period),
+            wcet: Wcet::Single(n(wcet)),
+            priority,
+            criticality: Criticality::Lo,
+            jitter: n(0),
+            blocking: n(0),
+        }
+    }
+
+    const FIXED: ClosedFormScheduleClaim =
+        ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority);
+
+    #[trace("FR-246-AC-2")]
+    #[test]
+    fn an_empty_task_set_is_refused() {
+        assert!(matches!(
+            admit_task_set(set_name(), Vec::new()),
+            Err(TaskSetRefusal::Empty { .. })
+        ));
+    }
+
+    #[trace("FR-246-AC-2")]
+    #[test]
+    fn a_duplicate_task_is_refused() {
+        let tasks = vec![task("a", 1, 4, Some(1)), task("a", 1, 6, Some(2))];
+        assert!(matches!(
+            admit_task_set(set_name(), tasks),
+            Err(TaskSetRefusal::DuplicateTask { .. })
+        ));
+    }
+
+    #[trace("FR-246-AC-2")]
+    #[test]
+    fn a_non_positive_time_is_refused() {
+        let zero_period = vec![task("a", 1, 0, Some(1))];
+        assert!(matches!(
+            admit_task_set(set_name(), zero_period),
+            Err(TaskSetRefusal::NotPositive {
+                member: TimeMember::Period,
+                ..
+            })
+        ));
+        let zero_wcet = vec![task("a", 0, 4, Some(1))];
+        assert!(matches!(
+            admit_task_set(set_name(), zero_wcet),
+            Err(TaskSetRefusal::NotPositive {
+                member: TimeMember::Wcet,
+                ..
+            })
+        ));
+    }
+
+    #[trace("FR-246-AC-2")]
+    #[test]
+    fn a_fixed_priority_claim_needs_distinct_stated_priorities() {
+        let missing = admit_task_set(
+            set_name(),
+            vec![task("a", 1, 4, Some(1)), task("b", 1, 6, None)],
+        )
+        .expect("the set itself is admitted");
+        assert!(matches!(
+            admit_schedule_subject(missing, FIXED),
+            Err(TaskSetRefusal::MissingPriority { .. })
+        ));
+        let clash = admit_task_set(
+            set_name(),
+            vec![task("a", 1, 4, Some(1)), task("b", 1, 6, Some(1))],
+        )
+        .expect("the set itself is admitted");
+        assert!(matches!(
+            admit_schedule_subject(clash, FIXED),
+            Err(TaskSetRefusal::PriorityClash { priority: 1, .. })
+        ));
+    }
+
+    #[trace("FR-246-AC-2")]
+    #[test]
+    fn a_response_claim_names_a_task_of_the_set() {
+        let set = admit_task_set(set_name(), vec![task("a", 1, 4, Some(1))])
+            .expect("an admitted task set");
+        assert!(matches!(
+            admit_schedule_subject(
+                set.clone(),
+                ClosedFormScheduleClaim::Response {
+                    task: id("ghost"),
+                    bound: n(4),
+                }
+            ),
+            Err(TaskSetRefusal::UnknownTask { .. })
+        ));
+        assert!(admit_schedule_subject(
+            set,
+            ClosedFormScheduleClaim::Response {
+                task: id("a"),
+                bound: n(4),
+            }
+        )
+        .is_ok());
+    }
+}
