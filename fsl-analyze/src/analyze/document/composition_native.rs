@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-1044 "Native assume-guarantee settlement": an acyclic
+//! `assume-guarantee` composition item is settled by the in-process backend
+//! `fsl-composition`, after its premise items and from their records, by
+//! FSpec FR-176 rule AG-1, through the planner's [`settle_native`].
+//!
+//! Resolution has already answered the cycle and scope steps; the planner
+//! makes the interface-mismatch, real-refutation and premise decisions. The
+//! item's record carries no FSpec FR-243 basis member: its witness is the
+//! `discharge` record written beside it, or the counterexample.
+
+use std::collections::BTreeMap;
+
+use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay::planner::{
+    read_premise_item, settle_native, DocumentDigest, NativePremise, PlannerCause,
+    PlannerDeclaration, PlannerResult, PlannerValue, RunBinding, SlotValue,
+    NATIVE_COMPOSITION_BACKEND,
+};
+use fsl_replay::{
+    CertificationPolicy, InconclusiveCause, IncompleteCause, ItemLabel, TerminalRecord,
+    TerminalValue,
+};
+
+use ix_trace_rs::implements;
+use serde_json::{json, Map, Value};
+
+use super::composition_item::Guarantee;
+use super::{AnalyzeDocumentError, Echo};
+use crate::analyze::{Counterexample, ItemCounterexample};
+
+/// What the native settlement of one composition item reads.
+pub(super) struct NativePlan {
+    /// The checked declaration's planner declaration.
+    declaration: PlannerDeclaration,
+    /// The content digests of the default subject's documents.
+    documents: Vec<DocumentDigest>,
+    /// Each `component-guarantee` slot and the premise item that fills it.
+    premises: Vec<Guarantee>,
+    /// The run's certification requirement (FR-1052).
+    policy: CertificationPolicy,
+}
+
+impl NativePlan {
+    /// The plan of `declaration` over the subject `documents`; the premise
+    /// items and the policy are bound later in the run.
+    pub(super) fn new(declaration: PlannerDeclaration, documents: Vec<DocumentDigest>) -> Self {
+        Self {
+            declaration,
+            documents,
+            premises: Vec::new(),
+            policy: CertificationPolicy::default(),
+        }
+    }
+
+    /// Bind the premise items, as `premise_items` numbered them.
+    pub(super) fn bind_premises(&mut self, premises: Vec<Guarantee>) {
+        self.premises = premises;
+    }
+
+    /// Bind the run's certification requirement.
+    pub(super) fn bind_policy(&mut self, policy: CertificationPolicy) {
+        self.policy = policy;
+    }
+}
+
+/// What the writer adds to a native composition item beside its record.
+pub(super) struct NativeMembers {
+    /// `discharge` and `conditional_on`, as the item carries them.
+    pub members: Map<String, Value>,
+    /// The claim name of the component guarantee whose counterexample the
+    /// item carries: its `replay` target.
+    pub replay: Option<String>,
+    /// Whether the record is a `proved` one whose basis member the writer
+    /// drops: its witness is the discharge record.
+    pub without_basis: bool,
+    /// The payload members of a planner-only cause, which the FR-621
+    /// record writer leaves to the planner result.
+    pub cause: Map<String, Value>,
+}
+
+impl NativeMembers {
+    /// Write the members into the FR-621 `item`.
+    #[implements("FR-1044-AC-2", "FR-1044-AC-18")]
+    pub(super) fn write(&self, item: &mut Value) {
+        if self.without_basis {
+            if let Some(record) = item.get_mut("record").and_then(Value::as_object_mut) {
+                record.remove("basis");
+            }
+        }
+        if let Some(cause) = item
+            .pointer_mut("/record/cause")
+            .and_then(Value::as_object_mut)
+        {
+            cause.extend(self.cause.clone());
+        }
+        if let Some(members) = item.as_object_mut() {
+            members.extend(self.members.clone());
+        }
+    }
+}
+
+/// Settle every native composition item of `echoes` in `records`, replacing
+/// its placeholder, and return what the writer adds beside each. A premise
+/// item's record is read and put back unchanged; a refuted composition's
+/// counterexample is the deciding premise item's, written again at the
+/// composition's index.
+///
+/// # Errors
+///
+/// [`AnalyzeDocumentError::Fault`] when a composition's record is missing or
+/// the planner refuses its own declaration.
+#[implements("FR-1044-AC-2", "FR-1044-AC-9", "FR-1044-AC-19", "FSpec-FR-489-AC-15")]
+pub(super) fn settle_natives(
+    records: &mut [TerminalRecord],
+    counterexamples: &mut Vec<ItemCounterexample>,
+    echoes: &BTreeMap<RequestIndex, Echo>,
+) -> Result<BTreeMap<RequestIndex, NativeMembers>, AnalyzeDocumentError> {
+    let mut written = BTreeMap::new();
+    for (index, echo) in echoes {
+        let Some(plan) = echo.native.as_deref() else {
+            continue;
+        };
+        let mut premises = BTreeMap::new();
+        let mut positions = BTreeMap::new();
+        for guarantee in &plan.premises {
+            let slot = usize::try_from(guarantee.premise).map_err(|_| AnalyzeDocumentError::Fault)?;
+            let Some(position) = position_of(records, guarantee.item) else {
+                continue;
+            };
+            let record = std::mem::replace(&mut records[position], placeholder(guarantee.item));
+            let subject = echoes
+                .get(&guarantee.item)
+                .and_then(|echo| read_premise_item(&echo.request).ok())
+                .and_then(|premise| premise.key.temporal)
+                .map(|temporal| temporal.subject);
+            premises.insert(
+                slot,
+                NativePremise {
+                    request_index: u64::try_from(guarantee.item.get())
+                        .map_err(|_| AnalyzeDocumentError::Fault)?,
+                    record,
+                    certificate: None,
+                    counterexamples: counterexample_entry(counterexamples, guarantee.item),
+                    subject,
+                },
+            );
+            positions.insert(slot, position);
+        }
+        let run = RunBinding {
+            run: String::new(),
+            documents: plan.documents.clone(),
+        };
+        let (result, returned) =
+            settle_native(plan.declaration.clone(), premises, run, plan.policy)
+                .map_err(|_| AnalyzeDocumentError::Fault)?;
+        for (slot, record) in returned {
+            let position = positions.get(&slot).ok_or(AnalyzeDocumentError::Fault)?;
+            records[*position] = record;
+        }
+        let deciding = deciding_record(&result, &plan.premises, records);
+        let (record, members) = native_record(*index, &result, deciding, counterexamples, echoes)?;
+        let position = position_of(records, *index).ok_or(AnalyzeDocumentError::Fault)?;
+        records[position] = record;
+        written.insert(*index, members);
+    }
+    Ok(written)
+}
+
+fn position_of(records: &[TerminalRecord], index: RequestIndex) -> Option<usize> {
+    records
+        .iter()
+        .position(|record| record.request_index() == index)
+}
+
+/// The record a native composition item holds until its premise items have
+/// settled: a broken invariant if the run never replaces it.
+pub(super) fn placeholder(index: RequestIndex) -> TerminalRecord {
+    TerminalRecord::disposition_failed(
+        index,
+        filament_semantic_value::catalog::InternalFault::new(
+            "composition-native",
+            "settled-after-premises",
+        )
+        .catalog_code(),
+    )
+}
+
+/// The FSpec FR-331 `counterexamples` entry of the premise item at `index`,
+/// for a replayed temporal counterexample over the model subject: the only
+/// counterexample the real-counterexample test reads.
+fn counterexample_entry(counterexamples: &[ItemCounterexample], index: RequestIndex) -> Option<Value> {
+    let found = counterexamples
+        .iter()
+        .find(|found| found.request_index == index)?;
+    if !matches!(found.counterexample, Counterexample::Temporal { .. }) {
+        return None;
+    }
+    let wire = found.wire.as_ref().ok()?;
+    if wire.get("counterexample").is_some() {
+        return Some(wire.clone());
+    }
+    Some(json!({
+        "request_index": index.get(),
+        "backend": found.backend.as_str(),
+        "counterexample": wire,
+    }))
+}
+
+/// The premise record of the first slot, in slot order, that neither proved
+/// nor was supplied, when the composition settled `unsupported` or
+/// `incomplete` from it.
+fn deciding_record<'r>(
+    result: &PlannerResult,
+    premises: &[Guarantee],
+    records: &'r [TerminalRecord],
+) -> Option<&'r TerminalRecord> {
+    if !matches!(
+        result.value,
+        PlannerValue::Unsupported | PlannerValue::Incomplete
+    ) {
+        return None;
+    }
+    let slot = result.slots.iter().find(|outcome| {
+        !matches!(
+            outcome.value,
+            SlotValue::Label(ItemLabel::Proved) | SlotValue::Supplied
+        )
+    })?;
+    let premise = premises
+        .iter()
+        .find(|guarantee| usize::try_from(guarantee.premise).ok() == Some(slot.slot))?;
+    records
+        .iter()
+        .find(|record| record.request_index() == premise.item)
+}
+
+/// The composition's own record and the members written beside it.
+fn native_record(
+    index: RequestIndex,
+    result: &PlannerResult,
+    deciding: Option<&TerminalRecord>,
+    counterexamples: &mut Vec<ItemCounterexample>,
+    echoes: &BTreeMap<RequestIndex, Echo>,
+) -> Result<(TerminalRecord, NativeMembers), AnalyzeDocumentError> {
+    let backend = BackendId::new(NATIVE_COMPOSITION_BACKEND);
+    let mut members = NativeMembers {
+        members: Map::new(),
+        replay: None,
+        without_basis: false,
+        cause: Map::new(),
+    };
+    if let Some(mismatch) = &result.mismatch {
+        // A declared interface mismatch is built, not replayed, and carries
+        // no discharge record.
+        counterexamples.push(ItemCounterexample {
+            request_index: index,
+            backend: backend.clone(),
+            counterexample: Counterexample::InterfaceMismatch(Box::new(mismatch.clone())),
+            wire: mismatch
+                .to_wire()
+                .map(|wire| {
+                    json!({
+                        "request_index": index.get(),
+                        "backend": NATIVE_COMPOSITION_BACKEND,
+                        "counterexample": wire,
+                    })
+                })
+                .map_err(|_| fsl_replay::CounterexampleWireError::Unspelled("interface mismatch")),
+        });
+        return Ok((
+            TerminalRecord::refuted_by_interface_mismatch(index, backend),
+            members,
+        ));
+    }
+    let wire = result.to_wire().map_err(|_| AnalyzeDocumentError::Fault)?;
+    for member in ["discharge", "conditional_on"] {
+        if let Some(value) = wire.get(member) {
+            let mut value = value.clone();
+            if member == "discharge" {
+                // The analyze request's digest is bound after the run.
+                value["run"] = Value::Null;
+            }
+            members.members.insert(member.to_owned(), value);
+        }
+    }
+    let record = match result.value {
+        PlannerValue::Proved => {
+            members.without_basis = true;
+            let certification = result
+                .certification
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            TerminalRecord::proved_by_provider(index, backend, certification)
+        }
+        PlannerValue::Refuted => {
+            let premise = result
+                .counterexamples
+                .as_ref()
+                .and_then(|entry| entry.get("request_index"))
+                .and_then(Value::as_u64)
+                .and_then(|at| usize::try_from(at).ok())
+                .map(RequestIndex::new)
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            let found = counterexamples
+                .iter()
+                .find(|found| found.request_index == premise)
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            let Counterexample::Temporal {
+                counterexample,
+                over,
+            } = &found.counterexample
+            else {
+                return Err(AnalyzeDocumentError::Fault);
+            };
+            let copy = ItemCounterexample {
+                request_index: index,
+                backend: found.backend.clone(),
+                counterexample: Counterexample::Temporal {
+                    counterexample: counterexample.clone(),
+                    over: over.clone(),
+                },
+                wire: found.wire.clone().map(|mut wire| {
+                    if let Some(at) = wire.get_mut("request_index") {
+                        *at = json!(index.get());
+                    }
+                    wire
+                }),
+            };
+            counterexamples.push(copy);
+            members.replay = echoes.get(&premise).map(|echo| echo.claim_name.clone());
+            TerminalRecord::refuted_by_component(index, backend)
+        }
+        PlannerValue::Inconclusive => {
+            if let Some(cause) = wire.get("cause").and_then(Value::as_object) {
+                members.cause.extend(
+                    cause
+                        .iter()
+                        .filter(|(name, _)| matches!(name.as_str(), "premise" | "result"))
+                        .map(|(name, value)| (name.clone(), value.clone())),
+                );
+            }
+            let cause = match result.cause.as_deref() {
+                Some(PlannerCause::Inconclusive(cause)) => copy_inconclusive(cause),
+                _ => None,
+            }
+            .ok_or(AnalyzeDocumentError::Fault)?;
+            TerminalRecord::inconclusive(index, backend, cause)
+        }
+        PlannerValue::Unsupported | PlannerValue::Incomplete => {
+            kept_cause(index, backend, deciding)
+        }
+    };
+    Ok((record, members))
+}
+
+/// A planner-decided inconclusive cause, which the composition's record
+/// carries as its own.
+fn copy_inconclusive(cause: &InconclusiveCause) -> Option<InconclusiveCause> {
+    match cause {
+        InconclusiveCause::PremiseUnproved { premise, result } => {
+            Some(InconclusiveCause::PremiseUnproved {
+                premise: *premise,
+                result: result.clone(),
+            })
+        }
+        InconclusiveCause::ProofNotCertified {
+            basis: None,
+            certification,
+        } => Some(InconclusiveCause::ProofNotCertified {
+            basis: None,
+            certification: *certification,
+        }),
+        _ => None,
+    }
+}
+
+/// The record of a composition decided by an `unsupported` or `incomplete`
+/// premise: that premise's cause, under the composition's own index and
+/// backend (FR-1044 "Native assume-guarantee settlement", step 5). A cause
+/// this writer cannot restate settles `failed`, never another cause.
+fn kept_cause(
+    index: RequestIndex,
+    backend: BackendId,
+    record: Option<&TerminalRecord>,
+) -> TerminalRecord {
+    let unrestated = || {
+        TerminalRecord::disposition_failed(
+            index,
+            filament_semantic_value::catalog::InternalFault::new(
+                "composition-native",
+                "premise-cause-not-restated",
+            )
+            .catalog_code(),
+        )
+    };
+    let Some(record) = record else {
+        return unrestated();
+    };
+    match record.value() {
+        TerminalValue::Unsupported(cause) => match (record.diagnostic(), record.disposition_detail()) {
+            (Some(diagnostic), detail) => TerminalRecord::disposition_unsupported_by(
+                index,
+                Some(backend),
+                diagnostic,
+                detail.cloned().unwrap_or_default(),
+            ),
+            (None, _) => TerminalRecord::unsupported(index, backend, cause.clone()),
+        },
+        TerminalValue::Incomplete(cause) => {
+            let copied = match cause {
+                IncompleteCause::TimedOut => IncompleteCause::TimedOut,
+                IncompleteCause::Cancelled { source } => IncompleteCause::Cancelled {
+                    source: source.clone(),
+                },
+                IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
+                IncompleteCause::LimitReached {
+                    limit,
+                    value,
+                    required,
+                } => IncompleteCause::LimitReached {
+                    limit: *limit,
+                    value: *value,
+                    required: required.clone(),
+                },
+                IncompleteCause::UnresolvedDynamics => IncompleteCause::UnresolvedDynamics,
+                IncompleteCause::CertificateUnchecked => IncompleteCause::CertificateUnchecked,
+                IncompleteCause::RouteUnavailableRegionMdp => {
+                    IncompleteCause::RouteUnavailableRegionMdp
+                }
+                _ => return unrestated(),
+            };
+            TerminalRecord::incomplete(index, backend, copied)
+        }
+        _ => unrestated(),
+    }
+}
+
+/// Bind each native composition item's `discharge.run` to the content digest
+/// of the analyze request's canonical RFC 8785 bytes (FSpec FR-492
+/// `discharge`, FR-1044 "The discharge record").
+///
+/// # Errors
+///
+/// [`AnalyzeDocumentError::Fault`] when `request` is not a JSON document.
+#[implements("FR-1044-AC-18")]
+pub(super) fn bind_run_digest(items: &mut [Value], request: &[u8]) -> Result<(), AnalyzeDocumentError> {
+    let document: Value =
+        serde_json::from_slice(request).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let digest = fsl_replay::planner::canonical_digest(&document)
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    for item in items {
+        let native = item
+            .get("record")
+            .and_then(|record| record.get("backend"))
+            .and_then(Value::as_str)
+            == Some(NATIVE_COMPOSITION_BACKEND);
+        if let Some(discharge) = item.get_mut("discharge").filter(|_| native) {
+            discharge["run"] = json!({"digest": digest});
+        }
+    }
+    Ok(())
+}
+
+impl super::SettledRun {
+    /// Bind the `discharge.run` member of each native composition item to the
+    /// content digest of `request`, the analyze request document's bytes,
+    /// in canonical RFC 8785 form (FR-1044-AC-18).
+    ///
+    /// # Errors
+    ///
+    /// [`AnalyzeDocumentError::Fault`] when `request` is not a JSON document.
+    #[implements("FR-1044-AC-18")]
+    pub fn bind_composition_run(&mut self, request: &[u8]) -> Result<(), AnalyzeDocumentError> {
+        bind_run_digest(&mut self.items, request)?;
+        if let Some(items) = self.document.get_mut("items").and_then(Value::as_array_mut) {
+            bind_run_digest(items, request)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    use super::bind_run_digest;
+
+    /// FR-1044-AC-18: `run.digest` is the content digest of the request's
+    /// canonical bytes, whatever the order and spacing of its members, and
+    /// only a native composition item is bound.
+    #[trace("TC-3307", "FR-1044-AC-18")]
+    #[test]
+    fn the_run_digest_is_the_digest_of_the_canonical_request() {
+        let mut items = vec![
+            json!({"record": {"backend": "fsl-composition"}, "discharge": {"run": null}}),
+            json!({"record": {"backend": "en-1"}, "discharge": {"run": null}}),
+        ];
+        let request = br#"{ "request": {"b": 1, "a": [2]}, "format": "native-analyze/1" }"#;
+        bind_run_digest(&mut items, request).expect("a JSON request");
+        let canonical = br#"{"format":"native-analyze/1","request":{"a":[2],"b":1}}"#;
+        assert_eq!(
+            items[0]["discharge"]["run"],
+            json!({"digest": fsl_replay::planner::content_digest(canonical)})
+        );
+        assert_eq!(items[1]["discharge"]["run"], json!(null));
+        assert!(bind_run_digest(&mut items, b"not json").is_err());
+    }
+}
