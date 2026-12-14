@@ -12,7 +12,7 @@ use std::path::Path;
 
 use fsl_analyze::analyze::document::SubjectSelection;
 use fsl_analyze::analyze::{GraphUnavailable, SourceProvision};
-use fsl_analyze::plan::{execute_plan, plan_consumers, PlanInputs, PlanRefusal};
+use fsl_analyze::plan::{execute_plan, plan_consumers, PlanInputs, PlanRefusal, PlanPackage, ResolvedPlan};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
 use fsl_package::verification_plan::{VerificationPlan, VerificationPlanRefusal};
@@ -167,10 +167,12 @@ pub(super) fn run_bytes(
                 ),
                 overrides,
             );
+            let plan = ResolvedPlan::admit(PlanPackage::Source(package), plan, &analyze_limits, settle.cancel)
+                .map_err(plan_refusal)?;
             if plan_request.universe_snapshot.is_some()
-                && plan_consumers(package, plan, &inputs, &analyze_limits)
+                && plan_consumers(&plan, &inputs, &analyze_limits)
                     .map_err(plan_refusal)?
-                    .initial
+                    .state_tester_universe
                     .is_empty()
             {
                 return Err(refuse(
@@ -311,7 +313,7 @@ pub(super) fn run_bytes(
                 .map(|node| (node.name.clone(), binding.clone()))
                 .collect();
             let consumers =
-                plan_consumers(package, plan, &inputs, &analyze_limits).map_err(plan_refusal)?;
+                plan_consumers(&plan, &inputs, &analyze_limits).map_err(plan_refusal)?;
             plan_request.close_by_plan(&request::Consumers {
                 initial: first(&consumers.initial),
                 seed: first(&consumers.seed),
@@ -320,8 +322,7 @@ pub(super) fn run_bytes(
             })?;
             let dispositions = if plan_request.execute {
                 let outcome = execute_plan(
-                    package,
-                    plan,
+                    &plan,
                     &inputs,
                     settle.engines,
                     settle.negotiate,
@@ -342,7 +343,7 @@ pub(super) fn run_bytes(
                 plan: plan.plan.name.clone(),
                 document: if plan_request.emit {
                     Some(
-                        fsl_foundation::unique_json::read(&write_verification_plan(plan)?)
+                        fsl_foundation::unique_json::read(&write_verification_plan(&plan)?)
                             .map_err(|message| {
                                 RunCause::Output(serde_json::Error::io(std::io::Error::other(
                                     message,

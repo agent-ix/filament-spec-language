@@ -10,7 +10,7 @@ use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{
     AnalyzeLimits, ClaimItem, DeadlineSupply, DispositionDiagnostic, Engine, Engines,
 };
-use fsl_analyze::plan::{execute_plan, PlanInputs, PlanRefusal, PlanResult, PlanStatus};
+use fsl_analyze::plan::{execute_plan as execute_resolved_plan, PlanInputs, PlanRefusal, PlanResult, PlanStatus, PlanPackage, ResolvedPlan, PlanOutcome};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::verification_plan::{VerificationPlan, VerificationPlanRefusal};
 use fsl_route::routing::RouteDisposition;
@@ -20,6 +20,15 @@ use serde_json::json;
 
 use crate::clause_item::world;
 use crate::model_world::World;
+
+fn execute_plan(
+    package: &fsl_package::CheckedPackage, document: &VerificationPlan,
+    inputs: &PlanInputs<'_>, engines: &Engines, negotiate: &dyn Negotiate,
+    limits: &AnalyzeLimits, cancel: &Cancel,
+) -> Result<fsl_foundation::diagnostic::Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
+    let plan = ResolvedPlan::admit(PlanPackage::Source(package), document, limits, cancel)?;
+    execute_resolved_plan(&plan, inputs, engines, negotiate, limits, cancel)
+}
 
 #[derive(Default)]
 struct Recording {
