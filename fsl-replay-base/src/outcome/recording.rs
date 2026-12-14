@@ -1131,6 +1131,9 @@ mod tests {
         let mut value = entry();
         value["obligations"] = duplicate_effect_rows();
         read_recording_result_entry(&value).expect("descending witness indices are valid");
+        value["obligations"][0]["obligation"]["role_instance"] = json!({});
+        assert!(read_recording_result_entry(&value).is_err());
+        value["obligations"] = duplicate_effect_rows();
         for witness in [json!([]), json!([2]), json!([2, 2]), json!([2, 0, 1])] {
             value["obligations"][0]["witness"] = witness;
             assert!(read_recording_result_entry(&value).is_err());
@@ -1334,6 +1337,9 @@ mod tests {
         let mut duplicate = document.clone();
         duplicate["items"][0]["obligations"] = duplicate_effect_rows();
         assert!(schema.is_valid(&duplicate));
+        duplicate["items"][0]["obligations"][0]["obligation"]["role_instance"] = json!({});
+        assert!(!schema.is_valid(&duplicate));
+        duplicate["items"][0]["obligations"] = duplicate_effect_rows();
         duplicate["items"][0]["obligations"][0]["witness"] = json!([2]);
         assert!(!schema.is_valid(&duplicate));
         document["items"][0]["obligations"][0]["attempt_outcomes"][0]["outcome"] =

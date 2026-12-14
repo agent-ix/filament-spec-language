@@ -351,6 +351,59 @@ fn requirements_assess_equally_on_the_source_and_the_package_route() {
     }
 }
 
+#[test]
+#[trace("FR-895-AC-66", "FR-895-AC-71", "FSpec-FR-059-AC-16")]
+fn duplicate_effect_stream_replaces_evidence_after_late_independent_first() {
+    let source = crate::protocol_compensation::pay("true").replace(
+        "role w on M::Cell;",
+        "role w on M::Cell; role observer on M::Cell;",
+    );
+    let case = Case::new(&source, &[0]);
+    let mut run = paid_recording(json!([
+        paid_effect("z", "operation-1"),
+        paid_effect("a", "operation-1"),
+        crate::protocol_recording::independent_effect("m")
+    ]));
+    run["local_order"] = json!({"w":[0,1],"observer":[2]});
+    with_package_input(&case, "Pay", |input, _| {
+        let cancel = Cancel::new();
+        let mut monitor = open(input, "Pay", &cancel, ProtocolMonitorLimits::default());
+        let mut subscriber = std::collections::BTreeMap::new();
+        let mut updates = Vec::new();
+        for value in run["observations"].as_array().unwrap() {
+            for event in observation(&mut monitor, value, None).expect("admitted") {
+                if let ProtocolEvent::Row { row, settled } = event {
+                    if row.obligation.kind == "duplicate-effect" {
+                        assert!(settled);
+                        assert_eq!(row.verdict, RecordingVerdict::Violated);
+                        assert_eq!(row.cause, Some(RecordingCause::Duplicated));
+                        let id = row.duplicate_observation().unwrap();
+                        updates.push((id, row.witness.clone()));
+                        subscriber.insert(id, row);
+                    }
+                }
+            }
+        }
+        assert_eq!(updates, [(1, vec![0, 1]), (0, vec![2, 0]), (1, vec![2, 1])]);
+        let finite = recording_assessment_package(
+            input,
+            "Pay",
+            run.to_string().as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &Default::default(),
+        )
+        .expect("batch");
+        let duplicates: Vec<_> = finite
+            .obligations
+            .iter()
+            .filter(|row| row.obligation.kind == "duplicate-effect")
+            .collect();
+        assert_eq!(subscriber.len(), 2);
+        assert_eq!(subscriber.values().collect::<Vec<_>>(), duplicates);
+    });
+}
+
 /// Trace: FR-895-AC-66.
 #[test]
 #[trace("FR-895-AC-66")]

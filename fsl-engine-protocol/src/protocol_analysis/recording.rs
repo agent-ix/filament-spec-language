@@ -182,6 +182,20 @@ pub struct RecordingObligation {
 }
 
 impl RecordingObligation {
+    fn deciding_position(&self) -> Option<usize> {
+        self.duplicate_observation()
+            .or_else(|| self.witness.first().copied())
+    }
+
+    /// Stable stream identity of a duplicate effect. A later row for this
+    /// observation replaces its evidence even when the first witness changes.
+    pub fn duplicate_observation(&self) -> Option<usize> {
+        match self.publication_key.occurrence {
+            Occurrence::DuplicateEffect { duplicate, .. } => Some(duplicate),
+            _ => None,
+        }
+    }
+
     #[implements("FR-990-AC-16")]
     #[implements("FR-990-AC-21")]
     pub fn witness_output(&self) -> Option<&[usize]> {
@@ -2663,7 +2677,7 @@ fn assess_admitted_input<'tables>(
     )?;
     validate_local_order(protocol, &document)?;
     validate_correlations(&document)?;
-    validate_identities(protocol, &document)?;
+    let effect_keys = validate_identities(protocol, &document, original_indices)?;
     classify_forward_replays(&mut document, charge)?;
     let closure_scope_complete =
         closure_scope_complete && workflow_closure_scope_complete(protocol, &document, charge)?;
@@ -2671,7 +2685,7 @@ fn assess_admitted_input<'tables>(
     check_recording_compensation_limits(protocol, &document, compensation_limits)?;
 
     let mut facts = recording_facts(protocol, &document);
-    let duplicate_effects = effects::assess(protocol, &document, &mut facts, charge)?;
+    let duplicate_effects = effects::assess(protocol, &document, &effect_keys, &mut facts, charge)?;
     let (mut obligations, finish_absence) = assess_obligations(
         requirement,
         package,
@@ -2694,13 +2708,7 @@ fn assess_admitted_input<'tables>(
                 Subject::Closure
             )
     });
-    let trace_position = decisive.and_then(|index| {
-        let row = &obligations[index];
-        match row.publication_key.occurrence {
-            Occurrence::DuplicateEffect { duplicate, .. } => Some(duplicate),
-            _ => row.witness.first().copied(),
-        }
-    });
+    let trace_position = decisive.and_then(|index| obligations[index].deciding_position());
     let decisive_obligation = decisive.map(|index| publication_position(&obligations, index));
     let any_violated = obligations
         .iter()
@@ -3742,7 +3750,9 @@ fn validate_correlations(document: &RecordingDocument) -> Result<(), RecordingRe
 fn validate_identities(
     protocol: &CheckedProtocol<'_>,
     document: &RecordingDocument,
-) -> Result<(), RecordingRefusal> {
+    original_indices: Option<&[usize]>,
+) -> Result<BTreeMap<usize, effects::EffectKey>, RecordingRefusal> {
+    let mut effect_keys = BTreeMap::new();
     let mut facts = BTreeMap::<
         (
             String,
@@ -3822,6 +3832,11 @@ fn validate_identities(
                     "effect observation requires instance, occurrence, attempt and business-effect identities",
                     Some(position),
                 ));
+            }
+            ObservationKind::Effect => {
+                let original = original_indices.map_or(position, |indices| indices[position]);
+                let key = effects::read_key(&observation.keys["business_effect"], original)?;
+                effect_keys.insert(position, key);
             }
             ObservationKind::CompensationAttempt
                 if !observation.keys.contains_key("compensation_attempt")
@@ -3931,7 +3946,7 @@ fn validate_identities(
             }
         }
     }
-    Ok(())
+    Ok(effect_keys)
 }
 
 fn observation_subject(
@@ -8823,7 +8838,7 @@ mod walk_tests {
 
     /// A protocol `P` that holds only the control tree `controls`, whose
     /// first control is the root.
-    fn protocol(controls: Vec<CheckedControl>) -> CheckedProtocol<'static> {
+    pub(super) fn protocol(controls: Vec<CheckedControl>) -> CheckedProtocol<'static> {
         CheckedProtocol {
             order_keys: Default::default(),
             name: "P".to_owned(),

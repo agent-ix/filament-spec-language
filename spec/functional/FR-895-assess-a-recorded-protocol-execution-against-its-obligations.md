@@ -93,13 +93,17 @@ predecessor obligations. FR-990 owns publication order after assessment.
 **Duplicate business effects.** For each instance, effect node, thread
 path and occurrence ordinal, repeatedly choose a causally minimal
 remaining effect observation, breaking ties by the least FSpec FR-287
-business-effect identity. Causality includes paths through other
-observations. The first selection supplies the first witness. Each
+business-effect identity. Project causal reachability through other observations onto
+the occurrence. A cycle upstream of all its effects cannot suppress the
+duplicate rows. The first selection supplies the first witness. Each
 subsequent distinct key adds one `duplicate-effect` obligation and one
 FR-894 fact paired with that same first witness. Both carry indices into
 the supplied recording array, including when a retained prefix has a
 compact local array. Refuse retention if a required index has no mapping.
-Equal replay counts once. Reuse of one key with conflicting binding facts
+Each structured business-effect reference, even a singleton, requires a
+nonempty authority, kind `business-effect` and nonempty identity bytes.
+Scalar fixture keys retain their nonempty text. Equal replay counts once.
+Reuse of one key with conflicting binding facts
 is an identity contradiction under FSpec FR-737, refused before assessment.
 
 **Causal order and misorder.** The recording's causal order is the
@@ -482,6 +486,11 @@ explicit closure record.
   stream makes each role's arrival order total.
 - *Settled rows.* A row is settled when its verdict is `violated`, and every row
   is settled once a `closed` closure is admitted. Otherwise a row is provisional.
+  A duplicate effect's stream identity is its second witness, the duplicate
+  observation's admission index. That observation remains a duplicate as
+  the stream grows. When a newly arrived independent effect becomes first,
+  emit the revised evidence for each affected duplicate. Replace the prior
+  row for that index and keep the verdict settled. Batch order uses FR-990.
 - *Retention.* `monitor.retained_positions` bounds the admitted observations
   (FR-643's consequence): the record that would exceed it is neither retained nor
   refused, the session settles `incomplete` with the limit record `{limit: "node
@@ -613,7 +622,7 @@ looking like success, which FSpec FR-059-AC-3 requires.
 | FR-895-AC-63 | Source and genuine-package attempt observations with multiple applicable checked definitions require closed evidence `{definition}` even when registration labels differ; genuine unique-definition omission and explicit matching definition produce identical raw rows, with no explicit-invalid fallback. On compensation-attempt, activate and recovery, foreign/unknown/wrong-effect definition and missing/shape failures refuse ordinary recording admission at the exact evidence/definition or failing member before any rows or native factory; old activation/recovery foreign-definition controls now assert no retained rows. Pair those with a raw-admitted A observation bound to a genuine B native transition: the exact post-raw refusal retains the actual A assessment/rows rather than reassigning them. Existing checkpoint, trigger, record and capture native mismatches retain their post-raw boundary; actual budget, allocation, unavailable-owner, poison and cancellation sources retain their own phase and typed cause. | Test |
 | FR-895-AC-64 | Over a stream of a recording R in `causal_prefix_order` (the topological order of local orders joined with correlations, ties by array position), the rows after each admission equal the `assess_selected_prefixes` entry, index-mapped. After the closure and lifecycle records, the assessment and the terminal record equal the batch assessment of R and its finite recorded-conformance terminal, including `Uncertified` on `proved`; no route reports `Certified`. For any other causal order, FR-895-AC-65 checks only the final equality. | Test |
 | FR-895-AC-65 | R's observations arrive in a causal order other than R's array order. A receive whose `correlates` names a send not yet admitted is refused for that record, `invalid-value` at `/correlates`, state unchanged; it is admitted after the send. The final assessment equals batch R. | Test |
-| FR-895-AC-66 | A satisfied row that later becomes violated is emitted with `settled` `false`, then `true`. No row leaves `violated`. After a `closed` closure every row is settled and an observation record is refused. | Test |
+| FR-895-AC-66 | A satisfied row that later becomes violated is emitted with `settled` `false`, then `true`. No row leaves `violated`. With `z`, `a` then independent `m`, the settled duplicate at 1 replaces its witness `[0,1]` with `[2,1]`. A second settled row at 0 has witness `[2,0]`. Together they match batch assessment. After a `closed` closure every row is settled and an observation record is refused. | Test |
 | FR-895-AC-67 | The FR-895-AC-8 `requires temporal NeverRefused` fixture, plus one violated clause, gives equal rows on the source and the package route (`satisfied` closed, `pending` open, `violated`), and the rows' `node` text is equal. The package route no longer refuses a protocol with `requires`. | Test |
 | FR-895-AC-68 | A `Cancel` fired before a step, or observed by the requirement evaluator's meter, ends with the cancelled cause, no new row and the admitted state unchanged. Finite assessment under a cancelled `Cancel` returns the same cause. | Test |
 | FR-895-AC-69 | With `monitor.retained_positions` = 2, a third observation is not retained and not refused. The session settles `incomplete` with the limit record `{limit: "node count", value: 2, setting: "monitor.retained_positions"}`. Its summary keeps the rows of the two admitted observations. A later record changes no row and emits no event. An observation record over `observation.input_bytes` is refused for that record only, with `stage_limit_exceeded` naming that setting, and the state is unchanged. | Test |

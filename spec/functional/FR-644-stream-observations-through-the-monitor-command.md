@@ -230,7 +230,9 @@ Each record is exactly one of:
 - `{"end": true}`: adds no closure.
 
 The command SHALL emit one event per changed row: a new row, or a change in a
-row's verdict or cause. The event is `{"format": "filament.monitor-event/1",
+row's verdict or cause, or a replacement of duplicate-effect evidence
+under FR-895. For `duplicate-effect`, use `row.witness[1]` as the stable
+identity when replacing the earlier row. The event is `{"format": "filament.monitor-event/1",
 "record": N, "protocol": P, "settled": B, "row": R}`, `R` the FR-895 row and
 `settled` as FR-895 "Stream assessment" defines it. A record the session
 refuses gives `{"format", "record", "protocol", "settled": false, "refusal":

@@ -283,20 +283,19 @@ pub(super) fn causal_prefix_order_core(
     Ok(ordered)
 }
 
-/// Return the acyclic prefix and its membership. Only prefix replay appends
-/// the blocked remainder. Each caller owns its own order on ready nodes.
-#[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-71")]
-pub(super) fn causal_extension(
+/// Successors, incoming counts and a fresh traversal mask.
+type CausalGraph = (Vec<Vec<usize>>, Vec<usize>, Vec<bool>);
+
+pub(super) fn causal_graph(
     count: usize,
     mut edges: impl FnMut(
         &mut dyn FnMut(usize, usize) -> Result<(), RecordingRefusal>,
     ) -> Result<(), RecordingRefusal>,
-    precedes: impl Fn(usize, usize) -> bool,
     charge: &mut impl FnMut(
         filament_contract_model::NativeJoinChargeKind,
         u128,
     ) -> Result<(), RecordingRefusal>,
-) -> Result<(Vec<usize>, Vec<bool>), RecordingRefusal> {
+) -> Result<CausalGraph, RecordingRefusal> {
     use filament_contract_model::NativeJoinChargeKind::Work;
     let mut capacities = causal_storage::<usize>(count, charge)?;
     for _ in 0..count {
@@ -339,6 +338,25 @@ pub(super) fn causal_extension(
             .ok_or_else(causal_size_overflow)?;
         Ok(())
     })?;
+    Ok((outgoing, indegree, placed))
+}
+
+/// Return the acyclic prefix and its membership. Only prefix replay appends
+/// the blocked remainder. Each caller owns its own order on ready nodes.
+#[implements("FR-895-AC-58", "FR-895-AC-61", "FR-895-AC-71")]
+pub(super) fn causal_extension(
+    count: usize,
+    edges: impl FnMut(
+        &mut dyn FnMut(usize, usize) -> Result<(), RecordingRefusal>,
+    ) -> Result<(), RecordingRefusal>,
+    precedes: impl Fn(usize, usize) -> bool,
+    charge: &mut impl FnMut(
+        filament_contract_model::NativeJoinChargeKind,
+        u128,
+    ) -> Result<(), RecordingRefusal>,
+) -> Result<(Vec<usize>, Vec<bool>), RecordingRefusal> {
+    use filament_contract_model::NativeJoinChargeKind::Work;
+    let (outgoing, mut indegree, mut placed) = causal_graph(count, edges, charge)?;
     let mut ready = causal_storage::<usize>(count, charge)?;
     let mut ordered = causal_storage::<usize>(count, charge)?;
     for (position, degree) in indegree.iter().copied().enumerate() {

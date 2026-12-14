@@ -1410,7 +1410,7 @@ fn independent_pay() -> fsl_package::CheckedPackage {
     ))
 }
 
-fn independent_effect(key: &str) -> Value {
+pub(crate) fn independent_effect(key: &str) -> Value {
     let mut effect = paid_effect(key, "operation-1");
     effect["role"] = json!("observer");
     effect["keys"]["registration"] = json!("registration-2");
@@ -1524,7 +1524,42 @@ fn duplicate_effect_two_keys_contradictory_reuse_is_duplicate() {
     assert_duplicate_effects(&assessment, &[[0, 1]]);
 }
 
-#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16", "FSpec-FR-737-AC-14")]
+#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16")]
+#[test]
+fn duplicate_effect_malformed_identity_is_refused_before_counting() {
+    let package = paid_protocol();
+    for key in [
+        Value::Null,
+        json!({"kind":"delivery","authority":"A","identity":[1]}),
+        json!({"kind":"business-effect","authority":"","identity":[1]}),
+        json!({"kind":"business-effect","authority":"A","identity":[]}),
+        json!({"kind":"business-effect","authority":"A","identity":[256]}),
+    ] {
+        let mut malformed = paid_effect("z", "op");
+        malformed["keys"]["business_effect"] = key;
+        for (observations, position) in [
+            (json!([malformed]), 0),
+            (json!([malformed, malformed]), 0),
+            (json!([paid_effect("a", "op"), malformed]), 1),
+        ] {
+            let run = paid_recording(observations);
+            let refusal = assess_recording(
+                &package,
+                run.to_string().as_bytes(),
+                Some(&workflow_key()),
+                None,
+            )
+            .expect_err("each business-effect identity must be valid");
+            assert_eq!(refusal.cause(), "invalid-value");
+            assert_eq!(
+                refusal.pointer(),
+                Some(format!("/observations/{position}/keys/business_effect").as_str())
+            );
+        }
+    }
+}
+
+#[trace("FR-895-AC-71", "FSpec-FR-059-AC-16")]
 #[test]
 fn duplicate_effect_one_key_unequal_facts_is_identity_refusal() {
     let run = paid_recording(json!([paid_effect("z", "op-1"), paid_effect("z", "op-2")]));

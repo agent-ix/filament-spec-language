@@ -77,7 +77,8 @@ pub struct SessionLimit {
 /// One change a step made.
 #[derive(Clone, Debug)]
 pub enum SessionEvent {
-    /// An obligation row that is new or changed in verdict or cause.
+    /// A new or changed row. For duplicate effects, replace evidence
+    /// by duplicate observation index (the second witness).
     Row {
         /// The FR-895 row.
         row: RecordingObligation,
@@ -390,8 +391,16 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             .filter(|row| {
                 self.published
                     .iter()
-                    .find(|before| before.publication_key == row.publication_key)
-                    .is_none_or(|before| before.verdict != row.verdict || before.cause != row.cause)
+                    .find(|before| match row.duplicate_observation() {
+                        Some(duplicate) => before.duplicate_observation() == Some(duplicate),
+                        None => before.publication_key == row.publication_key,
+                    })
+                    .is_none_or(|before| {
+                        before.verdict != row.verdict
+                            || before.cause != row.cause
+                            || (row.duplicate_observation().is_some()
+                                && before.witness != row.witness)
+                    })
             })
             .map(|row| SessionEvent::Row {
                 row: row.clone(),

@@ -151,7 +151,7 @@
         "awaiting":{"type":"array","minItems":1,"uniqueItems":true,"items":{"enum":["registration","forward-effect","compensation-effect","commit"]}}
       },
       "allOf":[
-        {"if":{"properties":{"obligation":{"properties":{"kind":{"const":"duplicate-effect"}}}}},"then":{"required":["witness","cause"],"properties":{"obligation":{"required":["node","instance"]},"verdict":{"const":"violated"},"cause":{"const":"duplicated"},"witness":{"minItems":2,"maxItems":2}}}},
+        {"if":{"properties":{"obligation":{"properties":{"kind":{"const":"duplicate-effect"}}}}},"then":{"required":["witness","cause"],"properties":{"obligation":{"required":["node","instance"],"not":{"required":["role_instance"]}},"verdict":{"const":"violated"},"cause":{"const":"duplicated"},"witness":{"minItems":2,"maxItems":2}}}},
         {"if":{"properties":{"obligation":{"properties":{"kind":{"enum":["channel-premise","window","compensation"]}}}}},"then":{"required":["witness"]}},
         {"if":{"properties":{"obligation":{"properties":{"kind":{"const":"compensation"}}}}},"then":{"required":["attempt_outcomes"]},"else":{"not":{"anyOf":[{"required":["attempt_outcomes"]},{"required":["violations"]},{"required":["awaiting"]}]}}},
         {"if":{"properties":{"verdict":{"const":"violated"}}},"then":{"required":["cause"],"not":{"required":["awaiting"]}},"else":{"not":{"anyOf":[{"required":["cause"]},{"required":["violations"]}]}}},

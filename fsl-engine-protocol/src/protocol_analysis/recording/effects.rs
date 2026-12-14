@@ -2,10 +2,10 @@
 //! FR-895 duplicate effects on one exact occurrence.
 
 use super::{
-    causal_prefix::causal_extension, observation_subject, CheckedProtocol, ObservationKind,
-    Occurrence, PublicationKey, RecordingCause, RecordingDocument, RecordingEffectOccurrence,
-    RecordingFact, RecordingObligation, RecordingObligationId, RecordingRefusal, RecordingVerdict,
-    Subject,
+    causal_prefix::{causal_extension, causal_graph, causal_storage},
+    observation_subject, CheckedProtocol, ObservationKind, Occurrence, PublicationKey,
+    RecordingCause, RecordingDocument, RecordingEffectOccurrence, RecordingFact,
+    RecordingObligation, RecordingObligationId, RecordingRefusal, RecordingVerdict, Subject,
 };
 use filament_contract_model::NativeJoinChargeKind::{self as Charge, Work};
 use ix_trace_rs::implements;
@@ -18,25 +18,48 @@ type Meter<'a> = dyn FnMut(Charge, u128) -> Result<(), RecordingRefusal> + 'a;
 // put byte 10 before byte 2. Scalar recording keys use their exact text.
 #[derive(Deserialize, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(untagged, deny_unknown_fields)]
-enum EffectKey<'a> {
-    Text(&'a str),
+pub(super) enum EffectKey {
+    Text(String),
     Runtime {
-        authority: &'a str,
-        kind: &'a str,
+        authority: String,
+        kind: String,
         identity: Vec<u8>,
     },
 }
 
-/// Drain every ready nonmember before choosing the least ready effect.
-/// This projects causality through intermediate observations (including
-/// replay aliases) without letting their array positions decide a tie.
+pub(super) fn read_key(
+    value: &serde_json::Value,
+    position: usize,
+) -> Result<EffectKey, RecordingRefusal> {
+    let invalid = || {
+        RecordingRefusal::new(
+            "invalid-value",
+            "expected a business-effect identity",
+            Some(position),
+        )
+        .at_recording(format!("/observations/{position}/keys/business_effect"))
+    };
+    let key = EffectKey::deserialize(value).map_err(|_| invalid())?;
+    match &key {
+        EffectKey::Text(text) if !text.is_empty() => Ok(key),
+        EffectKey::Runtime {
+            authority,
+            kind,
+            identity,
+        } if !authority.is_empty() && kind == "business-effect" && !identity.is_empty() => Ok(key),
+        _ => Err(invalid()),
+    }
+}
+
+/// Project paths through nonmembers onto the occurrence before sorting.
+/// A cycle upstream of the occurrence cannot block its own linear extension.
 #[implements("FR-895-AC-71", "FSpec-FR-059-AC-16")]
 fn effect_extension(
     document: &RecordingDocument,
-    members: &BTreeMap<usize, EffectKey<'_>>,
+    members: &BTreeMap<usize, &EffectKey>,
     charge: &mut Meter<'_>,
 ) -> Result<Vec<usize>, RecordingRefusal> {
-    let (mut extension, _) = causal_extension(
+    let (outgoing, _, mut seen) = causal_graph(
         document.observations.len(),
         |visit| {
             for order in document.local_order.values() {
@@ -49,10 +72,43 @@ fn effect_extension(
             }
             Ok(())
         },
-        |left, right| members.get(&left) < members.get(&right),
         &mut |kind, amount| charge(kind, amount),
     )?;
-    extension.retain(|position| members.contains_key(position));
+    let mut positions = causal_storage::<usize>(members.len(), &mut |kind, n| charge(kind, n))?;
+    positions.extend(members.keys().copied());
+    let mut stack = causal_storage::<usize>(outgoing.len(), &mut |kind, n| charge(kind, n))?;
+    let meter = std::cell::RefCell::new(charge);
+    let (mut extension, _) = causal_extension(
+        positions.len(),
+        |visit| {
+            for (source, &start) in positions.iter().enumerate() {
+                meter.borrow_mut()(Work, seen.len() as u128)?;
+                seen.fill(false);
+                stack.push(start);
+                while let Some(current) = stack.pop() {
+                    for &target in &outgoing[current] {
+                        meter.borrow_mut()(Work, 1)?;
+                        if std::mem::replace(&mut seen[target], true) {
+                            continue;
+                        }
+                        // The projected graph supplies the remainder of a path
+                        // from the next representative onwards.
+                        if let Ok(next) = positions.binary_search(&target) {
+                            visit(source, next)?;
+                        } else {
+                            stack.push(target);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        },
+        |left, right| members[&positions[left]] < members[&positions[right]],
+        &mut |kind, amount| meter.borrow_mut()(kind, amount),
+    )?;
+    for index in &mut extension {
+        *index = positions[*index];
+    }
     Ok(extension)
 }
 
@@ -61,6 +117,7 @@ fn effect_extension(
 pub(super) fn assess(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
+    keys: &BTreeMap<usize, EffectKey>,
     facts: &mut Vec<RecordingFact>,
     charge: &mut Meter<'_>,
 ) -> Result<Vec<RecordingObligation>, RecordingRefusal> {
@@ -111,18 +168,7 @@ pub(super) fn assess(
             |position: usize| document.observations[position].keys["business_effect"].clone();
         let mut members = BTreeMap::new();
         for (&position, &observations) in &counts {
-            if counts.len() > 1 {
-                let value = &document.observations[position].keys["business_effect"];
-                let key = EffectKey::deserialize(value).map_err(|_| {
-                    RecordingRefusal::new(
-                        "invalid-value",
-                        "expected a business-effect identity",
-                        Some(position),
-                    )
-                    .at_recording(format!("/observations/{position}/keys/business_effect"))
-                })?;
-                members.insert(position, key);
-            }
+            members.insert(position, &keys[&position]);
             if observations > 1 {
                 facts.push(RecordingFact::ReplayedObservation {
                     subject_kind: "business-effect".to_owned(),
@@ -176,4 +222,112 @@ pub(super) fn assess(
         }
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        decisive_obligation_before_publication, lifecycle, walk_tests::protocol,
+        RecordingAssessment, RecordingClosure, RecordingGlobalResult,
+    };
+    use super::*;
+    use crate::protocol_analysis::obligation_order::NodeSubject;
+    use filament_exact::{NodeKey, PathSegment};
+    use fsl_foundation::WorkflowInstanceKey;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FR-895-AC-61", "FR-895-AC-71", "FR-990-AC-21")]
+    fn duplicate_effect_decisive_owner_remaps_every_reference_or_refuses() {
+        let instance = WorkflowInstanceKey::try_new("test".into(), vec![1]).unwrap();
+        let anchor = NodeKey::new("fixture", vec![PathSegment::Text("Paid".into())], 0).unwrap();
+        let row = RecordingObligation {
+            publication_key: PublicationKey::new(
+                Subject::DuplicateEffect(NodeSubject {
+                    anchor: anchor.clone(),
+                    member: None,
+                }),
+                Occurrence::DuplicateEffect {
+                    first: 2,
+                    rank: 0,
+                    duplicate: 0,
+                },
+            ),
+            obligation: RecordingObligationId {
+                kind: "duplicate-effect".into(),
+                node: Some("P::Paid".into()),
+                instance: Some(instance.clone()),
+                role_instance: None,
+            },
+            verdict: RecordingVerdict::Violated,
+            cause: Some(RecordingCause::Duplicated),
+            witness: vec![2, 0],
+            attempt_outcomes: None,
+            violations: vec![],
+            awaiting: vec![],
+        };
+        let obligations = vec![row];
+        let decisive_obligation = decisive_obligation_before_publication(&obligations);
+        let mut assessment = RecordingAssessment {
+            trace_position: decisive_obligation.and_then(|i| obligations[i].deciding_position()),
+            decisive_obligation,
+            obligations,
+            closure: RecordingClosure {
+                state: "open".into(),
+                premises: vec![],
+                producer: "recording",
+            },
+            facts: vec![RecordingFact::DuplicateBusinessEffect {
+                registration: None,
+                occurrence: RecordingEffectOccurrence {
+                    instance,
+                    node: "P::Paid".into(),
+                    path: json!([]),
+                    ordinal: 0,
+                },
+                business_effect_keys: vec![json!("z"), json!("a")],
+                observations: vec![2, 0],
+                value: "duplicate".into(),
+            }],
+            global: RecordingGlobalResult {
+                label: "refuted".into(),
+                basis: "decisive-counterexample".into(),
+                complete: false,
+                cause: None,
+            },
+            closure_scope_complete: false,
+            decisive_finish_absence: false,
+            native: None,
+            safe_output: None,
+        };
+        assert_eq!(assessment.trace_position, Some(0));
+        let mut missing = assessment.clone();
+        missing.obligations.clear();
+        let refusal =
+            lifecycle::remap_assessment_to_original(&mut missing, &[1, 3], &mut |_, _| Ok(()))
+                .unwrap_err();
+        assert_eq!(refusal.cause(), "recording-original-indices");
+
+        lifecycle::remap_assessment_to_original(&mut assessment, &[1, 3, 6], &mut |_, _| Ok(()))
+            .unwrap();
+        assert_eq!(assessment.trace_position, Some(1));
+        let row = assessment.decisive_obligation().unwrap();
+        assert_eq!(row.witness, [6, 1]);
+        assert_eq!(
+            row.publication_key.occurrence,
+            Occurrence::DuplicateEffect {
+                first: 6,
+                rank: 0,
+                duplicate: 1
+            }
+        );
+        assert!(
+            matches!(&assessment.facts[0],RecordingFact::DuplicateBusinessEffect{observations,..} if observations == &[6,1])
+        );
+        assert_eq!(
+            lifecycle::deciding_key_legacy(&assessment, &protocol(vec![])),
+            Some(&anchor)
+        );
+    }
 }
