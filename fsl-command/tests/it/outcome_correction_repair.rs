@@ -46,12 +46,9 @@ fn printed(directory: &Path, name: &str, request: &Value) -> (u8, Value) {
     (result.exit_code, serde_json::from_slice(&bytes).unwrap())
 }
 
-#[test]
-#[trace("FR-286-AC-46", "FR-526-AC-2")]
-fn repair_is_admitted_from_only_printed_predecessor_values() {
-    let directory = tempfile::tempdir().unwrap();
+fn setup(directory: &Path) {
     std::fs::write(
-        directory.path().join("seen.native"),
+        directory.join("seen.native"),
         format!(
             "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -62,6 +59,13 @@ fn repair_is_admitted_from_only_printed_predecessor_values() {
         ),
     )
     .unwrap();
+}
+
+#[test]
+#[trace("FR-286-AC-46", "FR-526-AC-2")]
+fn repair_is_admitted_from_only_printed_predecessor_values() {
+    let directory = tempfile::tempdir().unwrap();
+    setup(directory.path());
     let (exit, original) = printed(directory.path(), "original.json", &request(0));
     assert_eq!(exit, 10, "{original}");
     assert_eq!(original["format"], "filament-outcome/1");
@@ -123,4 +127,89 @@ fn repair_is_admitted_from_only_printed_predecessor_values() {
         .unwrap()
         .to_string()
         .contains("predecessor-unknown"));
+}
+
+#[test]
+fn late_repair_uses_printed_predecessor_without_changing_observations() {
+    let directory = tempfile::tempdir().unwrap();
+    setup(directory.path());
+    let mut original_request = request(0);
+    let trace =
+        &mut original_request["request"]["clause"]["selection"]["temporal"]["trace"]["timestamped"];
+    trace["observations"] = json!([
+        {"position":{"sample":{"level":{"integer":"0"}}},"stamp":0,"arrival":0},
+        {"position":{"sample":{"level":{"integer":"0"}}},"stamp":4,"arrival":6},
+        {"position":{"sample":{"level":{"integer":"2"}}},"stamp":3,"arrival":6}
+    ]);
+    trace["late_data_cutoff"] = json!({"allowed_lateness":2});
+    let (exit, original) = printed(directory.path(), "late-original.json", &original_request);
+    assert_eq!(exit, 10, "{original}");
+    let original_bytes = serde_json::to_vec(&original).unwrap();
+    let predecessor = &original["items"][0];
+    let identity = predecessor["result_identity"]
+        .as_str()
+        .expect("printed predecessor");
+    let ledger = &predecessor["evidence_ledger"];
+    assert_eq!(predecessor["result"], "refuted");
+    assert_eq!(predecessor["lineage"], 0);
+    std::fs::write(
+        directory.path().join("late-ledger.json"),
+        serde_json::to_vec(ledger).unwrap(),
+    )
+    .unwrap();
+    let mut repair = original_request.clone();
+    let temporal = &mut repair["request"]["clause"]["selection"]["temporal"];
+    temporal["relation"] = json!({"superseding":identity});
+    temporal["evidence_ledger"] = json!("late-ledger.json");
+    // The fixture's late stamp-3 sample is at input index2. FR-993/trace_input's
+    // observation identity spells that index after its two-digit length.
+    // This is fixture data, not a private predecessor result or a hidden late list.
+    temporal["admit_late"] = json!([concat!("record-sample", "\0", "01:2")]);
+    assert_eq!(
+        temporal["trace"],
+        original_request["request"]["clause"]["selection"]["temporal"]["trace"]
+    );
+    let (exit, repaired) = printed(directory.path(), "late-repair.json", &repair);
+    assert_eq!(exit, 0, "{repaired}");
+    let item = &repaired["items"][0];
+    assert_eq!(item["result"], "tested");
+    assert_eq!(item["relation"], json!({"superseding":identity}));
+    assert_eq!(item["lineage"], 1);
+    assert_ne!(item["input_identity"], predecessor["input_identity"]);
+    assert_ne!(item["result_identity"], predecessor["result_identity"]);
+    let replacement = &item["evidence_ledger"]["results"][0];
+    assert_eq!(replacement["key"], ledger["results"][0]["key"]);
+    assert_eq!(replacement["superseded"], json!([identity]));
+    assert_eq!(replacement["result_identity"], item["result_identity"]);
+    assert_eq!(replacement["input_identity"], item["input_identity"]);
+    assert_eq!(replacement["lineage"], 1);
+    assert_eq!(serde_json::to_vec(&original).unwrap(), original_bytes);
+    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+    let schema = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .unwrap();
+    assert!(schema.is_valid(&original), "{original}");
+    assert!(schema.is_valid(&repaired), "{repaired}");
+
+    // Replacing with the same recorded input without the admission changes
+    // nothing. The original printed ledger remains the predecessor file.
+    repair["request"]["clause"]["selection"]["temporal"]
+        .as_object_mut()
+        .unwrap()
+        .remove("admit_late");
+    let path = write(
+        directory.path(),
+        "unchanged-without-admission.json",
+        &repair,
+    );
+    let refusal = command::run(&RunRequest::new(&path, &crate::negotiation::Fr290))
+        .err()
+        .expect("unchanged input refuses");
+    assert_eq!(refusal.category().exit_code(), 20);
+    assert!(refusal
+        .value()
+        .unwrap()
+        .to_string()
+        .contains("unchanged-input"));
 }

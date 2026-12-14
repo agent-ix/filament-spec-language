@@ -179,3 +179,70 @@ fn clause_schema_change_preserves_non_clause_item_routes() {
         "correction state requires a clause item"
     );
 }
+
+#[test]
+fn borrowed_relation_preserves_all_native_spellings_without_predecessor_allocation() {
+    let _ = allocation_counter::measure(|| {});
+    for relation in [
+        RunRelation::Original,
+        RunRelation::Superseding("previous".to_owned()),
+        RunRelation::Invalidating("previous".to_owned()),
+        RunRelation::Superseding("long-predecessor".repeat(16_384)),
+        RunRelation::Invalidating("long-predecessor".repeat(16_384)),
+    ] {
+        assert_eq!(
+            serde_json::to_value(ClauseRelationOutput(&relation)).unwrap(),
+            relation.wire(),
+        );
+        let allocations = allocation_counter::measure(|| {
+            serde_json::to_writer(std::io::sink(), &ClauseRelationOutput(&relation)).unwrap();
+        });
+        assert_eq!(
+            allocations.count_total, 0,
+            "relation encoding borrows its predecessor"
+        );
+    }
+}
+
+#[test]
+fn schema_accepts_both_empty_predecessor_relations_admitted_by_the_native_owner() {
+    use fsl_replay_spine::spine::evidence_ledger::read_evidence_ledger;
+    for relation in [
+        RunRelation::Superseding(String::new()),
+        RunRelation::Invalidating(String::new()),
+    ] {
+        let mut report = original("first");
+        let window = report.finite_window.as_mut().unwrap();
+        let mut ledger = window.correction().unwrap().ledger.clone();
+        // The native ledger reader admits the entire String domain, including
+        // an empty latest identity. Keep its exact instance key and null correspondence.
+        ledger["results"][0]["result_identity"] = serde_json::json!("");
+        assert!(ledger["results"][0]["correspondence"].is_null());
+        let ledger = read_evidence_ledger(&serde_json::to_vec(&ledger).unwrap()).unwrap();
+        let FiniteWindowReportView::Owned(window) = window else {
+            unreachable!()
+        };
+        window.identity = "changed-input".to_owned();
+        window.correction = None;
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 10_000_000,
+            output_bytes: 10_000_000,
+        });
+        settle_correction(
+            &mut report,
+            relation.clone(),
+            Some(ledger),
+            false,
+            &mut owner,
+        )
+        .unwrap();
+        let document =
+            OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("first", &report)])
+                .unwrap();
+        let wire = schema_frame(&document);
+        assert_eq!(wire["items"][0]["relation"], relation.wire());
+        assert_eq!(wire["items"][0]["lineage"], 1);
+        let schema = fsl_replay_base::outcome::schema::outcome_schema().unwrap();
+        assert!(schema.is_valid(&wire), "{wire}");
+    }
+}

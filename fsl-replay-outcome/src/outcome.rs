@@ -1519,10 +1519,26 @@ impl Serialize for ClauseCorrectionOutput {
         let mut item = serializer.serialize_struct("ClauseCorrection", 5)?;
         item.serialize_field("result_identity", &record.result_identity)?;
         item.serialize_field("input_identity", &record.input_identity)?;
-        item.serialize_field("relation", &record.relation.wire())?;
+        item.serialize_field("relation", &ClauseRelationOutput(&record.relation))?;
         item.serialize_field("lineage", &record.lineage)?;
         item.serialize_field("evidence_ledger", &record.ledger)?;
         item.end()
+    }
+}
+
+struct ClauseRelationOutput<'a>(&'a fsl_replay_spine::spine::evidence_ledger::RunRelation);
+
+impl Serialize for ClauseRelationOutput<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        match self.0.predecessor() {
+            None => serializer.serialize_str(self.0.kind()),
+            Some(previous) => {
+                let mut relation = serializer.serialize_map(Some(1))?;
+                relation.serialize_entry(self.0.kind(), previous)?;
+                relation.end()
+            }
+        }
     }
 }
 

@@ -503,6 +503,9 @@ fn materialize_ledger(
 }
 
 #[cfg(test)]
+mod retention_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use fsl_replay_spine::spine::read_evidence_ledger;
@@ -515,42 +518,6 @@ mod tests {
                 "occurrence": {"role": "declaration", "ordinal": 0}, "trigger": null},
             "result_identity": "latest", "input_identity": "input",
             "correspondence": null, "lineage": lineage, "superseded": superseded})
-    }
-
-    #[test]
-    #[trace("FR-286-AC-46")]
-    fn retaining_correction_charges_one_shared_allocation() {
-        let record = || CorrectionRecord {
-            result_identity: "latest".to_owned(),
-            input_identity: "input".to_owned(),
-            relation: RunRelation::Original,
-            lineage: 0,
-            ledger: serde_json::json!({"format": EVIDENCE_LEDGER_FORMAT,
-                "results": [entry("first", 0)]}),
-        };
-        let bytes = std::mem::size_of::<CorrectionRecord>() + 2 * std::mem::size_of::<usize>();
-        let mut denied = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::try_from(bytes - 1).unwrap(),
-        });
-        assert!(matches!(
-            retain_correction(record(), &mut denied),
-            Err(NativeRunResultError::Witness(
-                fsl_replay_base::result::CauseCodecError::OutputAdmission(
-                    fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. }
-                )
-            ))
-        ));
-        assert_eq!(denied.output_bytes(), 0);
-        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::try_from(bytes).unwrap(),
-        });
-        let retained = retain_correction(record(), &mut owner).unwrap();
-        let projection = std::sync::Arc::clone(&retained);
-        assert!(std::sync::Arc::ptr_eq(&retained, &projection));
-        assert_eq!(owner.output_bytes(), u64::try_from(bytes).unwrap());
-        assert_eq!(retained.ledger, projection.ledger);
     }
 
     #[test]
