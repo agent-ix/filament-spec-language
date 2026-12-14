@@ -1215,6 +1215,23 @@ step.
 | FR-940-AC-73 | For a unit declaring `record Resp { latency: Quantity<ms>; }` and `temporal P using w over (r: Resp) clock "plant-ms" on origin { always[0, 300000] (count over past[0 ms, 3 ms] <= 4) }`, and for the same clause with `quantile 0.95 of r.latency over past[0 ms, 300 s] <= 5 ms`, each under the timestamped-event profile and read from the strict-read package, the `package` analyze request over the duration-window aggregate returns the same item, result, exit, input identity and result identity as the `program` request, for the traces and thresholds named in FR-531-AC-81, AC-82 and AC-83. The package form carries the window bounds as quantities of the clause's clock unit; it never returns `Pending(aggregate)` for a `duration` window. | Test |
 | FR-940-AC-74 | For temporal clauses whose authored fairness sets name protocol roots, attempt nodes, `parallel` branches or compensation templates ([FR-212](./FR-212-derive-scheduler-fairness-with-an-adversarial-opt-out.md)), strict-read package forms preserve those typed targets, their protocol identities, kind, granularity and first-occurrence order. The source `program` route and the `package` route over the same emitted bytes settle the same item document and process exit, including when the package route runs with the source files removed. Replacing a fairness member's `target.parallel` with an absent node while retaining its original dependencies refuses with `invalid_package` at that fairness node's `dependencies`, exit 20, before any item runs; package analysis does not fall back to source. | Test |
 
+| FR-940-AC-75 | The admitted grouped guard for `forall(e in self.us: e.x < 5 ms or e.x > 7 ms)`, with valuation `[3 ms, 9 ms]`, reads both child alternatives. Direct dense package-table reconstruction returns `BareTimedModelFailure::GuardFamilies` carrying that guard's original node identity; its model-input caller returns `PendingPackageForm::Form { form: TimedGuardFamilies, node: <the same guard identity> }`, with form name `timed-guard-families`, no partial input and no truth verdict. A family-only outer part, a predicate-only child and a nested family retain this refusal and guard identity. A package without scoped families retains its prior direct dense reconstruction result. | Test |
+
+### Scoped guard families in direct dense reconstruction
+
+The direct dense package-table reconstruction returns the package's complete
+timed-model table, rather than a table for one selected subject. When an
+admitted guard part carries FSpec FR-322's scoped `families`, this reconstruction
+SHALL return the typed `BareTimedModelFailure::GuardFamilies` with that
+`clock_guard`'s original node identity before constructing any dense tables.
+Its model-input caller SHALL retain that identity in
+`PendingPackageForm::Form` with `UnreadModelForm::TimedGuardFamilies`, whose
+name is `timed-guard-families`. It SHALL return no partially reconstructed
+input or truth verdict. A family-only outer part and a predicate-only child
+receive this same construct-specific refusal. The prior source-decided
+capabilities required by AC-39 remain required; this rule does not supply
+source production or evaluation of scoped families.
+
 ## Dependencies
 
 - FR-087 R-10: checked typestate is built only by S3 and S4.
