@@ -1503,6 +1503,7 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
     let unit = Unit::new(&sb_run("", "", ""), AT_MOST_ONE, &AT_MOST);
     let tso = unit.tso();
     let mut item = ProtocolItem {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -1520,7 +1521,12 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
         },
         certificate: unit.certificate_request(&tso, unit.item()),
         engines: Default::default(),
-        replay: Box::new(|_, _owner| panic!("a stopped run has no counterexample")),
+        replay: Err(fsl_replay::ReplayRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "test",
+                "stopped-run-replay-not-demanded",
+            ),
+        )),
     };
     assert!(item.engines.set(Setting::AnalysisRetainedBytes, 1));
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
