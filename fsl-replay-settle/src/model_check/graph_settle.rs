@@ -154,7 +154,6 @@ pub fn settle_state_graph(
                 subject,
                 Some(instance),
                 occurrence,
-                clocks,
                 None,
                 method.limits,
                 request.cancel,

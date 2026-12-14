@@ -680,7 +680,6 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
                 &selected,
                 Some(instance),
                 world.claim("ReachesTwo").occurrence().unwrap(),
-                &[],
                 None,
                 no_samples(),
                 &cancel,

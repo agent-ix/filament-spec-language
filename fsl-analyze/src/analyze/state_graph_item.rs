@@ -2206,7 +2206,6 @@ fn replay_instance(
         &selected,
         None,
         claim,
-        &[],
         Some(reading),
         read.form.limits,
         cancel,

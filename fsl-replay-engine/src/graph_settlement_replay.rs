@@ -45,7 +45,6 @@ impl GraphReplayData<'_> {
         selected: &CheckedSubject<'_>,
         instance: Option<&fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
         claim: &OccurrenceKey,
-        clocks: &[fsl_package_base::TemporalClockSelection],
         reading: Option<&TimedReplay>,
         model_limits: ModelCheckLimits,
         cancel: &Cancel,
