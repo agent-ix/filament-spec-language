@@ -128,3 +128,39 @@ fn unrelated_task_declarations_leave_a_genuine_no_release_product_accepted() {
         format_args!("unrelated releases do not enter N"),
     );
 }
+
+fn alias_product(binding: &str) -> World {
+    world(
+        &document(&[], &[("fire_a", &["phase"]), ("fire_b", &["phase"])]),
+        TIMED,
+        &format!(
+            "model N = \"test/timed\";\n{DENSE}\
+         taskset S {{ task a periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo;\
+         task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 2 lo; }}\n\
+         schedulable SFp on S under fixed_priority;\n\
+         release S.a on M::Call::fire_a;\nrelease S.b on {binding}::Call::fire_b;\n\
+         post A using v on M::Call::fire_a {{ self.phase = pre(self.phase) }}\n\
+         post B using v on M::Call::fire_b {{ self.phase = pre(self.phase) }}\n"
+        ),
+    )
+}
+
+#[trace("FR-249-AC-7", "FR-249-AC-18", "FSpec-FR-418-AC-13")]
+#[test]
+fn a_complete_product_certificate_accepts_same_identity_release_aliases() {
+    let canonical = alias_product("M");
+    let mut certificate = build(&canonical, "SFp").certificate;
+    assert_task_verdict(
+        verdict(&canonical, "SFp", &certificate, correctness_limits()),
+        Ok(ZoneCertificateVerdict::Accepted),
+        format_args!("honest canonical control"),
+    );
+    let aliased = alias_product("N");
+    certificate.obligation =
+        fsl_semantics::source::schedule_claim_occurrence(claim_of(&aliased, "SFp")).unwrap();
+    assert_task_verdict(
+        verdict(&aliased, "SFp", &certificate, correctness_limits()),
+        Ok(ZoneCertificateVerdict::Accepted),
+        format_args!("same checked binding under N"),
+    );
+}

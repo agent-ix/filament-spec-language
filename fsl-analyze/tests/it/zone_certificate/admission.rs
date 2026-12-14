@@ -91,12 +91,8 @@ fn a_bounded_total_time_cycle_is_not_an_admitted_divergent_witness() {
 fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
     let world = bounded_ping(false);
     let mut certificate = proved(crate::zone_search::time_lock_item(&world));
-    let obligation = ItemObligation {
-        subject: (),
-        kind: ObligationKind::TimeLockFreedom,
-        reductions: Default::default(),
-    };
     let check = |certificate: &Certificate| {
+        let native = fsl_replay::read_stored_certificate(certificate).expect("native zones");
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
                 subject: fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap(),
@@ -105,8 +101,8 @@ fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: CertifiedItem::TimeLockFreedom,
             },
-            &obligation,
-            certificate,
+            &native.obligation,
+            &native,
             CertificateCheckLimits::default(),
             &Cancel::new(),
         )
@@ -205,6 +201,7 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
             ef_nodes: (0..certificate.nodes.len()).collect(),
         });
         let reference = world.reference("c");
+        let native = fsl_replay::read_stored_certificate(&certificate).expect("native zones");
         let checked = |empty: bool, bounded: bool| {
             let mut simulation = world.request();
             if empty {
@@ -224,8 +221,8 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
                         over: graph_claim.over().map(|_| &reference),
                     },
                 },
-                &certificate.obligation,
-                &certificate,
+                &native.obligation,
+                &native,
                 CertificateCheckLimits::default(),
                 &Cancel::new(),
             )
