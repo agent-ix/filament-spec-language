@@ -63,3 +63,32 @@ quire matrix --scope . --strict --format json
 
 Strict mode returns failure for gaps in the computed matrix.
 
+## Tag tests and code
+
+Tag each test with the criteria it asserts:
+
+```rust
+use ix_trace_rs::trace;
+
+#[trace("FR-097-AC-1")]
+#[test]
+fn the_test_name() {}
+```
+
+Tag each function that implements a criterion with the bare `implements`
+attribute. The trace tools do not read a path-qualified attribute:
+
+```rust
+use ix_trace_rs::implements;
+
+#[implements("FR-097-AC-1")]
+fn the_function_name() {}
+```
+
+Then inspect the file. Its new tags appear in `claims.verifies` and
+`claims.implements`:
+
+```sh
+make trace TRACE_ARGS='--file <path> --json'
+```
+

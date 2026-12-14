@@ -72,13 +72,13 @@ fn verification_plans(declarations: &PackageDeclarations) -> Result<(), Vec<Sema
     for plan in &declarations.verification_plans {
         if let Some(cause) = verification_plan_refusal(declarations, plan) {
             return Err(vec![SemanticCheckRefusal {
-                location: root(Origin::Expression),
+                location: verification_plan_location(&plan.name.name),
                 cause: Box::new(cause),
             }]);
         }
         if let Some(edges) = verification_plan_cycle(plan) {
             return Err(vec![SemanticCheckRefusal {
-                location: root(Origin::Expression),
+                location: verification_plan_location(&plan.name.name),
                 cause: Box::new(CheckCause::DefinitionCycle { edges }),
             }]);
         }

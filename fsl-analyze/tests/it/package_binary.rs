@@ -37,6 +37,7 @@ mod manifest_registry;
 )]
 mod model_intake_support;
 mod model_settle_support;
+mod package_authored_operation_contract;
 mod package_clause_facts;
 mod package_dense_timed_clauses;
 mod package_enum;

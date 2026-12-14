@@ -586,6 +586,7 @@ impl Subject {
 
     fn binding(&self) -> SubjectBinding<'_> {
         SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &self.packages,
             snapshots: &self.snapshots,
             initial: self.initial.clone(),

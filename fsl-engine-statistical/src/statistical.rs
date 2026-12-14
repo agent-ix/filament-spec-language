@@ -38,7 +38,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
-use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, SampleEnd, SampledStep};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::{Setting, SettingLimits};
 use fsl_replay_base::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
@@ -78,7 +78,7 @@ use bounds::{int, normal_quantile_upper, quotient, QuantileFailure};
 use claim::Comparison as Cmp;
 use method::{
     clopper_pearson_decision, clopper_pearson_interval, clopper_pearson_sample_count,
-    interval_decision, least, okamoto_sample_count, Sprt,
+    interval_decision, least, okamoto_sample_count, Sprt, TailStop,
 };
 use regenerative::{Cycles, RatioInterval};
 
@@ -752,6 +752,32 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
     })
 }
 
+/// The test's end when an exact Clopper–Pearson tail stops. The clause
+/// meter denies a tail charge both when its handle is cancelled and when
+/// its budget is spent, so the cause the handle tripped with decides: a
+/// cancellation keeps its existing `cancelled` cause, and only a genuine
+/// shortage is the meter budget's `limit-reached` (FSpec FR-408-AC-8,
+/// FR-192-AC-8). A broken invariant stays a refusal.
+#[implements("FR-741-AC-6", "FR-192-AC-8", "FSpec-FR-408-AC-8")]
+fn tail_stop(stop: TailStop, cancel: &Cancel) -> Result<TestEnd, StatisticalRefusal> {
+    match (stop, cancel.tripped()) {
+        (TailStop::Meter(_), Some(cause)) => {
+            Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)))
+        }
+        (TailStop::Meter(incomplete), None) => Ok(TestEnd::Stopped(StatisticalStop::Expansion(
+            ExpansionStop {
+                cause: filament_semantic_value::catalog::CatalogCode::new(
+                    "resource_exhausted",
+                    "insufficient-next-charge",
+                ),
+                limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
+                allocation_requested: None,
+            },
+        ))),
+        (TailStop::Fault(fault), _) => Err(StatisticalRefusal::Internal(fault)),
+    }
+}
+
 #[implements("FR-191-AC-8")]
 fn merge_sample(
     index: u32,
@@ -948,8 +974,8 @@ impl Plan<'_> {
                     .estimate()
                     .ok_or(StatisticalRefusal::Internal(EMPTY_FIXED_SAMPLE))?;
                 let (decision, interval) = match self.request.method {
-                    StatisticalMethod::ClopperPearson => (
-                        clopper_pearson_decision(
+                    StatisticalMethod::ClopperPearson => {
+                        let decided = clopper_pearson_decision(
                             claim.bound(),
                             tally.held,
                             tally.counted,
@@ -957,8 +983,7 @@ impl Plan<'_> {
                             &self.beta,
                             &mut self.clause_meter,
                         )
-                        .map_err(StatisticalRefusal::Internal)?,
-                        Some(
+                        .and_then(|decision| {
                             clopper_pearson_interval(
                                 tally.held,
                                 tally.counted,
@@ -966,9 +991,13 @@ impl Plan<'_> {
                                 &self.beta,
                                 &mut self.clause_meter,
                             )
-                            .map_err(StatisticalRefusal::Internal)?,
-                        ),
-                    ),
+                            .map(|interval| (decision, Some(interval)))
+                        });
+                        match decided {
+                            Ok(decided) => decided,
+                            Err(stop) => return tail_stop(stop, self.cancel),
+                        }
+                    }
                     StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => {
                         let (decision, interval) =
                             interval_decision(claim.bound(), &estimate, iota);

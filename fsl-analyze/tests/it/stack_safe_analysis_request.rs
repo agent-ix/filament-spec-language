@@ -202,6 +202,7 @@ fn stack_safe_analysis_request_deep() {
             &package,
             &AnalyzeRequest {
                 binding: SubjectBinding {
+                    universe_selectors: Vec::new(),
                     packages: &packages,
                     snapshots: &snapshots,
                     initial: Vec::new(),

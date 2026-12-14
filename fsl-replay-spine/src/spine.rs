@@ -260,7 +260,7 @@ pub(crate) use call::run_compiled;
 pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
     run, Call, CallArgument, CallExecution, CallOutcome, CallSnapshot, CallValue, RunRefusal,
-    RunRequest, WireArgument, DEFAULT_LIVE_OCCURRENCES,
+    RunRequest, UnsupportedResultReason, WireArgument, DEFAULT_LIVE_OCCURRENCES,
 };
 pub(crate) use call::{run_reading, run_reading_with_policy, CallEmissionPolicy};
 pub use identity_form::{effective_form, node_key_form, universe_form};
@@ -1327,6 +1327,36 @@ mod tests {
         let start = usize::try_from(region.start()).unwrap();
         let end = usize::try_from(region.end()).unwrap();
         assert_eq!(&unit[start..end], "\"test/units\"");
+    }
+
+    /// FR-753-AC-2 (QSL-4601): a `verify` step whose claim names nothing is
+    /// a located S3 refusal through the spine compile, at the claim's name.
+    #[trace("FR-753-AC-2")]
+    #[test]
+    fn a_verify_step_missing_claim_refuses_at_the_claim_name() {
+        let unit = "language \"ix:native\" edition \"1-draft\" ; verify sample using sample \
+             { check sample claim sample method sample domain sample ; }";
+        let refusal = compose(
+            SourceIdentity::new("a", "u"),
+            "unit.native",
+            unit.as_bytes(),
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &DependencyInput::default(),
+            SpineLimits::default(),
+        )
+        .expect_err("the claim names nothing");
+        assert_eq!(refusal.code(), Code::MissingDeclaration, "{refusal:?}");
+        let region = refusal.region().expect("the refusal is located");
+        let start = usize::try_from(region.start()).unwrap();
+        let end = usize::try_from(region.end()).unwrap();
+        assert_eq!(
+            (start, &unit[start..end]),
+            (
+                unit.find("claim sample").unwrap() + "claim ".len(),
+                "sample"
+            ),
+            "{refusal:?}"
+        );
     }
 
     /// FR-027-AC-8 (TC-435 step 6): an emission that would omit part of the

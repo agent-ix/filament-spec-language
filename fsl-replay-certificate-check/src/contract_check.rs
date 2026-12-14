@@ -6,7 +6,7 @@
 //! The arm decides a claim over a checked package's model by evaluating its
 //! form at every *case*: an initial state for the initial-state obligations,
 //! and a pre-state of the declared types for the others (FR-485 "Common
-//! premises"). The producer derives cases in `fsl-analyze`; this module independently
+//! premises"). The producer derives cases in `fsl-engine-arms`; this module independently
 //! checks each recorded case against the checked package:
 //!
 //! * [`select_contract`] reads the claim's form from its node and
@@ -46,14 +46,17 @@ use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_package_base::CheckedPackage;
+use fsl_replay_base::contract_check::vocabulary::ContractCaseExt as _;
 use fsl_semantics::check::{AbstractionKey, CheckedAbstractionRelation};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 mod entry;
+mod package;
+use package::select_package_contract;
 pub mod state_read;
-use fsl_replay_base::contract_check::vocabulary;
 pub use entry::{read_contract_counterexample_document, replay_contract_counterexample};
+use fsl_replay_base::contract_check::vocabulary;
 pub use vocabulary::{
     CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
     ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
@@ -491,9 +494,10 @@ fn undefined_of(outcome: &ClauseOutcome) -> Option<UndefinedCause> {
 /// operation. An [`InternalFault`] when a simulation item has no
 /// abstract system.
 #[implements("FSpec-FR-485-AC-5")]
+#[implements("FR-940-AC-28")]
 fn contract_target_new<'s, 'a>(
     claim: ContractClaim,
-    package: &'s CheckedPackage,
+    package: Option<&'s CheckedPackage>,
     concrete: &'s ModelSystem<'a>,
     abstract_system: Option<&'s ModelSystem<'a>>,
 ) -> Result<Result<ContractTargetData<'s, 'a>, ContractCheckUnsupported>, InternalFault> {
@@ -502,13 +506,11 @@ fn contract_target_new<'s, 'a>(
     }
     match &claim.target {
         Target::Invariant { context, .. } => {
-            let relation = package.abstraction();
             for (declaring, name) in concrete.context_operations(context.clone()) {
-                let Ok(key) = operation_key(package, declaring, &name) else {
-                    return Err(fault("operation-owner-is-admitted"));
-                };
-                if relation
-                    .is_some_and(|relation| relation.get(&AbstractionKey::Frame(key)).is_some())
+                if concrete
+                    .input()
+                    .contract_operation(&declaring, &name)?
+                    .is_some_and(|(_, bound)| bound)
                 {
                     return Ok(Err(ContractCheckUnsupported::NoImplementationEngine));
                 }
@@ -521,7 +523,7 @@ fn contract_target_new<'s, 'a>(
     }
     Ok(Ok(ContractTargetData {
         claim,
-        package: Some(package),
+        package,
         simulation: None,
         concrete,
         abstract_system,
@@ -544,6 +546,7 @@ fn contract_target_new<'s, 'a>(
 #[implements("FSpec-FR-485-AC-16")]
 #[implements("FSpec-FR-485-AC-20")]
 #[implements("FSpec-FR-485-AC-21")]
+#[implements("FR-940-AC-28")]
 fn contract_target_document(
     target: &ContractTargetData<'_, '_>,
     counterexample: &ContractCounterexample,
@@ -569,7 +572,17 @@ fn contract_target_document(
                     input.enums,
                 )
             }
-            (None, None) => None,
+            (None, None) => {
+                let input = target.concrete.input();
+                input.enum_members.and_then(|members| {
+                    fsl_eval::simulation::model::typed_value_json_with_enum_members(
+                        value,
+                        input.types,
+                        input.variant_types,
+                        members,
+                    )
+                })
+            }
         };
         encoded.ok_or(Unspelled("contract value"))
     };
@@ -1082,17 +1095,20 @@ fn contract_target_violations(
 }
 
 /// The `state`/`operation_anchor` node of the operation `name` that
-/// `declaring` declares, where the source package names one.
+/// `declaring` declares, from the concrete system's admitted input.
+#[implements("FR-940-AC-28")]
 fn contract_target_anchor_of(
     target: &ContractTargetData<'_, '_>,
     declaring: &EffectiveId,
     name: &str,
 ) -> Option<NodeKey> {
-    target.package.and_then(|package| {
-        package
-            .checker_record()
-            .operation_anchor_of(declaring.clone(), name)
-    })
+    target
+        .concrete
+        .input()
+        .contract_operation(declaring, name)
+        .ok()
+        .flatten()
+        .map(|(anchor, _)| anchor)
 }
 
 /// The application of `operation` (its declaring type, name and anchor)
@@ -1226,6 +1242,7 @@ fn contract_target_context_key(
 }
 
 #[implements("FSpec-FR-485-AC-10")]
+#[implements("FR-940-AC-28")]
 fn contract_target_execution(
     target: &ContractTargetData<'_, '_>,
     context: DeclarationKey,
@@ -1233,13 +1250,8 @@ fn contract_target_execution(
     pre: &ModelSimState,
     step: ExecutionStep,
 ) -> ContractExecution {
-    let operation = operation.and_then(|(declaring, name)| {
-        target.package.and_then(|package| {
-            package
-                .checker_record()
-                .operation_anchor_of(declaring, name)
-        })
-    });
+    let operation =
+        operation.and_then(|(declaring, name)| contract_target_anchor_of(target, &declaring, name));
     contract_target_execution_anchor(context, operation, pre, step)
 }
 

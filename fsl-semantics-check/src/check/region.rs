@@ -381,9 +381,10 @@ impl DeclarationRegions {
     /// (FR-113, FR-326, FR-381) carries its own span directly, since a protocol has no
     /// expression tree for a `Location` path to walk. A `/` operand type
     /// mismatch uses its retained operator token, except for carried quantities
-    /// whose refusal names the whole expression (FR-497); other refusals use
-    /// the expression their `location` names.
-    #[implements("FR-495-AC-6", "FR-495-AC-9", "FR-497-AC-2")]
+    /// whose refusal names the whole expression (FR-497). A verification-plan
+    /// refusal is located at the token its cause names (FR-753-AC-2); other
+    /// refusals use the expression their `location` names.
+    #[implements("FR-495-AC-6", "FR-495-AC-9", "FR-497-AC-2", "FR-753-AC-2")]
     pub fn refusal_region(&self, refusal: &SemanticCheckRefusal) -> Option<SourceRegion> {
         match refusal.cause.as_ref() {
             CheckCause::OperandTypeMismatch {
@@ -451,6 +452,20 @@ impl DeclarationRegions {
                 .and_then(|span| region(&self.source, self.embedding.as_deref(), span))
                 .or_else(|| self.region(&refusal.location)),
             CheckCause::PlanUnboundedParameter { .. } => None,
+            // A name no declaration answers is located where its location
+            // resolves; a `verify` plan's or a `synthesis` site's location
+            // names no region, so there it falls back to the name token
+            // itself. Any other unresolved location stays unlocated.
+            CheckCause::MissingQualifiedName(name) => self
+                .region(&refusal.location)
+                .or_else(|| self.site_span_region(&refusal.location, name.span)),
+            // FR-753: a verification-plan refusal is located at the token
+            // its cause names (a repeated step at the repeat).
+            CheckCause::DuplicateVerificationStep { second: span, .. }
+            | CheckCause::VerificationPlanBoundZero { span }
+            | CheckCause::VerificationPlanInapplicableMethod { span, .. } => {
+                self.site_span_region(&refusal.location, *span)
+            }
             CheckCause::RefinementNotEmitted { span, .. } => {
                 region(&self.source, self.embedding.as_deref(), *span)
             }
@@ -478,10 +493,7 @@ impl DeclarationRegions {
                         }
                         _ => &self.source,
                     };
-                    let embedding = (source == &self.source)
-                        .then_some(self.embedding.as_deref())
-                        .flatten();
-                    region(source, embedding, induction.span())
+                    self.span_region_in(source, induction.span())
                 }
                 super::abstraction::AbstractionRefusal::Composition(composition) => {
                     match composition.span() {
@@ -530,6 +542,31 @@ impl DeclarationRegions {
             }
             _ => self.region(&refusal.location),
         }
+    }
+
+    /// `span` under `source`, through the native embedding only when
+    /// `source` is the primary unit the embedding authenticates.
+    fn span_region_in(&self, source: &RawSourceRef, span: Span) -> Option<SourceRegion> {
+        let embedding = (source == &self.source)
+            .then_some(self.embedding.as_deref())
+            .flatten();
+        region(source, embedding, span)
+    }
+
+    /// A cause's own `span` when `location` is a `verify` plan site or a
+    /// `synthesis` site, under the unit that declares that plan or
+    /// synthesis (the primary unit when none is recorded). Every other
+    /// origin gives `None`: a kept domain-package clause, a body with no
+    /// recorded source or a standalone expression was not read from this
+    /// package's units, so a span in it names no region of them.
+    fn site_span_region(&self, location: &Location, span: Span) -> Option<SourceRegion> {
+        let Origin::TypeDeclaration { name } = &location.origin else {
+            return None;
+        };
+        let declared = super::verification_plan_site_declaration(name)
+            .or_else(|| super::lowering::synthesis_site_declaration(name))?;
+        let source = self.source_owners.get(declared).unwrap_or(&self.source);
+        self.span_region_in(source, span)
     }
 }
 

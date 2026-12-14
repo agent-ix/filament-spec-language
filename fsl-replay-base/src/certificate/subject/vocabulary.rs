@@ -70,6 +70,8 @@ pub struct SubjectBinding<'a> {
     pub snapshots: &'a DocumentProvision,
     /// Initial states selected from `snapshots`, in request order.
     pub initial: Vec<DocumentRef>,
+    /// Original ordered universe snapshot selections, before population binding.
+    pub universe_selectors: Vec<DocumentRef>,
     /// The finite key sets for the subject's populations.
     pub universes: Vec<PopulationUniverse>,
 }

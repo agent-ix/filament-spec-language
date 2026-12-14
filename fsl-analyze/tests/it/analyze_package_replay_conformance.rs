@@ -1768,14 +1768,10 @@ fn a_package_recording_rejects_a_foreign_protocol_as_the_source_route() {
     );
 }
 
-/// FR-895-AC-36 (TC-2531): a protocol with a `parallel` has no package form
-/// yet, so over a package read from its bytes a predicate join settles
-/// `unsupported`, `unsupported_construct`/`not-yet-implemented`, where the
-/// source route assesses the recording; the package route never reports the
-/// recording as open.
+/// The source and source-removed package assess the open predicate recording alike.
 #[trace("TC-2531", "FR-895-AC-36")]
 #[test]
-fn a_predicate_join_over_a_package_settles_unsupported() {
+fn a_predicate_join_over_a_package_preserves_the_source_verdict_and_obligations() {
     let protocol = format!(
         "function both using v(left: Boolean, right: Boolean): Boolean pure {{ left and right }}\n{}",
         order_protocol(false).replace(
@@ -1821,11 +1817,15 @@ fn a_predicate_join_over_a_package_settles_unsupported() {
     std::fs::remove_dir_all(&sources).expect("the handoff sources are removed");
     let document = json!({"format": "native-analyze/1", "request": members});
     let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
-    let settled = package.document();
-    assert_eq!(settled["category"], "unsupported", "{settled}");
-    let diagnostic = &settled["diagnostics"][0];
-    assert_eq!(diagnostic["code"], "unsupported_construct", "{settled}");
-    assert_eq!(diagnostic["cause"], "not-yet-implemented", "{settled}");
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    assert_eq!(label(&package.item(0)), label(&source.item(0)));
+    let obligations = source.item(0)["obligations"].clone();
+    assert!(!obligations
+        .as_array()
+        .expect("recording obligations")
+        .is_empty());
+    assert_eq!(package.item(0)["obligations"], obligations);
+    assert_eq!(package.item(0), source.item(0));
 }
 
 /// FR-895-AC-46 (TC-2531): package recording assessment refuses a protocol

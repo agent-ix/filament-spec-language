@@ -1453,6 +1453,7 @@ fn the_remaining_timed_rows_settle_as_stated() {
     ] {
         let outcome: Outcome = ZoneCheckOutcome::Undecided {
             cause,
+            limit_reached: None,
             stats: ZoneStats::default(),
             non_zeno: None,
         };

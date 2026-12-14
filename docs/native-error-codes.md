@@ -133,30 +133,16 @@ reused; prose may change without changing classification.
 | noncanonical_wire | A document is not in its canonical form: a domain package or observation document carries a number with no exact RFC 8785 spelling (FR-056, FR-106), cause `inexact-integer` or `inexact-number` with the number's `document_pointer`; or a checked-package/v2 wire's bytes are not RFC 8785 bytes (FR-322's I2 reader), with neither cause nor pointer. FSpec FR-271's `## Values` row catalogs the code, and FR-272's `noncanonical_wire` row its causes and `document_pointer` (filament-specification#180). |
 
 Phase identifies the observing boundary: source, lex, parse, profile, format or
-source_map, link, check or validate. `Diagnostic` itself carries only the
-phase, code, source locus and message (ADR-011 §6.1: the foundation layer
-does not import `crate::linking` or IR types). Related formal declaration
-locations and an upstream IR canonicalization or proof failure are retained
-as typed sibling fields on the owning stage's own error type instead —
-`LinkingError`, `CheckingError`, `FormalSourceError` and `NativeModelError`
-each pair a `Box<Diagnostic>` with `related`/`upstream` as applicable.
-Runtime validation diagnostics pair a `Box<Diagnostic>` with `runtime` (the
-exact actual/expected artifact, authored clause, observation and typed value
-path) and `related` instead. The retired `native-run-result/1` output carried
-both `upstream` and `runtime` on every diagnostic view: a `link`- or
-`check`-stage diagnostic populates `upstream` from its `LinkingError`/
-`CheckingError` wrapper (null when there was no upstream refusal) and leaves
-`runtime` null; a `validate`-stage diagnostic populates `runtime` from its
-`ValidationDiagnostic` wrapper and leaves `upstream` null. A `CheckingError`
-built from a `FormalSourceError` (a `to_ir` coordinate-mapping failure) keeps
-the `source_map` phase from its origin and can still populate `upstream`, so
-`source_map` is not one of the phases that always leaves both fields null.
+source_map, link, check, validate or evaluate. `Diagnostic` itself carries only
+the phase, code, source locus and message (ADR-011 §6.1: the foundation layer
+does not import IR types).
 Resource exhaustion is incomplete, never false. This
-six-code contract is FR-301's, and the `fsl` driver (filament-driver) carries it
+exit-code contract is FR-301's, and the `fsl` driver (filament-driver) carries it
 to a process exit status; FSL's `command` API returns each outcome with the
 code FR-285 gives its category. On that contract the driver exits 0 for a
 successful parse or a completed-true run predicate; 10 for a completed-false
-run predicate, a logical violation, not a tool defect; 20 for malformed
+run predicate, a logical violation, not a tool defect; 11 when a finite
+observation window did not decide the result; 20 for malformed
 requests, invalid command usage, request syntax, identifier and I/O failures
 and semantic refusals other than an admitted-but-unsupported capability; 21 for
 a real, profile-gated capability this build does not admit —
@@ -171,12 +157,4 @@ Validation reports keep each diagnostic's classification. Incomplete population,
 unavailable observation, cancellation and exhausted work are incomplete. A known
 invalid defect makes the overall report Refused even when another defect is
 incomplete or detail capacity is zero. The optional terminal stop reason is
-separate from the detail vector. Neither a failed report nor a successful
-ValidatedContext contains predicate truth.
-
-The native model profile resolves operation parameters only in the selected
-operation and results through the result keyword. Early binding refusals use
-the link phase; resolving an actual result in a precondition leaves its
-post-only availability for the checker. Inventory identity conflicts identify
-the conflicting model's source at byte zero and retain both models' related
-formal declarations. Existing formal-profile linking keeps its original codes.
+separate from the detail vector.

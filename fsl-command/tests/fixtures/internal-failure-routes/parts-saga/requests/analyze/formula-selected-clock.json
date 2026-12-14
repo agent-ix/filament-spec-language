@@ -1,0 +1,74 @@
+{
+  "format": "native-analyze/1",
+  "request": {
+    "models": [
+      {
+        "format": "semantic-ir/2.0.0",
+        "source": {
+          "file": "../../model/parts-saga.semantic-ir.json",
+          "authority": "example",
+          "identity": "example:parts-saga/model",
+          "document": "model",
+          "formal_revision": 1
+        }
+      }
+    ],
+    "program": {
+      "source": {
+        "file": "../../rules/part-flow-formula.fsl",
+        "authority": "example",
+        "identity": "example:parts-saga/part-flow-formula",
+        "document": "partflow",
+        "formal_revision": 1
+      }
+    },
+    "items": [
+      {
+        "claim": "ReworkedAtOnce",
+        "kind": "temporal-satisfaction",
+        "temporal": {
+          "subject": {
+            "protocol": {
+              "protocol": "PartFlow",
+              "over": {
+                "reference": {
+                  "population": "ix://example/parts/jobs",
+                  "key": "j1"
+                }
+              },
+              "roles": {
+                "Planning": {
+                  "type": "model-binding",
+                  "selection": "example/parts"
+                },
+                "Machining": {
+                  "type": "model-binding",
+                  "selection": "example/parts"
+                },
+                "Inspection": {
+                  "type": "model-binding",
+                  "selection": "example/parts"
+                },
+                "Assembly": {
+                  "type": "model-binding",
+                  "selection": "example/parts"
+                }
+              }
+            }
+          }
+        }
+      }
+    ],
+    "documents": [
+      {
+        "file": "../../data/saga-start.json"
+      }
+    ],
+    "clocks": {
+      "line-clock": {
+        "kind": "timestamped_event",
+        "timestamp_unit": "s"
+      }
+    }
+  }
+}

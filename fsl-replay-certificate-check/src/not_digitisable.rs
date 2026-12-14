@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-272's `not_digitisable` payload member, the one type the
 //! digital-clock route's writer (FSL FR-243) and the strict result-entry
-//! reader ([`crate::planner::read_result_entry`]) share. It travels in the
+//! reader (`planner::read_result_entry`) share. It travels in the
 //! `detail` of an `invalid_runtime_input`/`invalid-value` diagnostic and on
 //! no other.
 

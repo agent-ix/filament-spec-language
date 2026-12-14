@@ -143,7 +143,8 @@ pub fn prove_with_providers_and_limits_and_certification(
         options,
         controls.cancel,
         certification,
-    )?;
+    )
+    .map_err(prove_request_refusal)?;
     let bytes = crate::outcome_format::settled_run_bytes(&run).map_err(|_| {
         Box::new(RunError {
             recording_retained: None,
@@ -163,6 +164,18 @@ pub fn prove_with_providers_and_limits_and_certification(
         outcome,
         sources,
     })
+}
+
+/// A refusal of the analyze reader that prove shares, named as the prove
+/// request's own.
+fn prove_request_refusal(mut error: Box<RunError>) -> Box<RunError> {
+    error.cause = match std::mem::replace(&mut error.cause, super::RunCause::AnalyzeFault) {
+        super::RunCause::AnalyzeRequest { member, reason } => {
+            super::RunCause::ProveRequest { member, reason }
+        }
+        cause => cause,
+    };
+    error
 }
 
 #[cfg(test)]

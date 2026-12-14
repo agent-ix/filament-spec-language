@@ -109,7 +109,7 @@ pub fn read_probability_proof_document(
 }
 
 #[implements("FR-203-AC-29")]
-fn read_probability_proof_document_in_scope(
+pub(in crate::probability_certificate) fn read_probability_proof_document_in_scope(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
@@ -1724,6 +1724,7 @@ pub(super) fn check_with_value_bound_control<'a, 'control>(
 #[implements("FR-1042-AC-19")]
 #[implements("FR-201-AC-3")]
 #[implements("FSpec-FR-412-AC-5", "FR-201-AC-67")]
+#[implements("FR-203-AC-24")]
 fn check_with_context(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],

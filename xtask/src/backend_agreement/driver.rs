@@ -549,6 +549,7 @@ fn compile(
     .into_value();
     let documents = DocumentProvision::default();
     let binding = SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: &packages,
         snapshots: &documents,
         initial: Vec::new(),
@@ -778,6 +779,7 @@ mod tests {
         let packages = fsl_semantics::model::intake::ModelPackageInput::default();
         let subject = SubjectSelection::default_over(&documents);
         let binding = SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &packages,
             snapshots: &documents,
             initial: Vec::new(),

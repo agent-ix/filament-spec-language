@@ -2,7 +2,7 @@
 //! FR-174, FR-176, FR-177, FR-178 (ADR-023 HC-1, HC-2, HC-4, PA-4; ADR-011
 //! §6.1 layer 5): the self-composition product of a hyper clause's subjects,
 //! the witness-set product of a forall-exists safety clause and the projected
-//! product of a projection-aligned one, which `fsl-analyze`'s EN-1
+//! product of a projection-aligned one, which `fsl-engine-explicit`'s EN-1
 //! explores and the layer-6 checkers (FR-163, FR-183) expand with the same
 //! code (ADR-018 LA-2).
 //!

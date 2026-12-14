@@ -32,6 +32,9 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
+#[path = "kept_refusal_tests.rs"]
+mod kept_refusal;
+
 use super::{
     admit_parsed_unit_list, check_units_controlled, failure_of,
     parse, preflight_unit_list, refusal_or_fault, select,

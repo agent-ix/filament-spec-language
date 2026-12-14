@@ -28,7 +28,7 @@
 //! still found (ADR-018 UE-1).
 //!
 //! The expansion records why it stops in [`HyperProductHalt`], which [`HyperProduct::take_halt`]
-//! hands to the caller, as the `fsl-analyze` liveness product does: a
+//! hands to the caller, as the `fsl-engine-explicit` liveness product does: a
 //! `TransitionSystem` stop carries a catalog code only.
 
 use std::cell::{Cell, Ref, RefCell};

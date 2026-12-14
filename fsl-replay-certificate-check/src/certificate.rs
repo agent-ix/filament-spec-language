@@ -3,7 +3,7 @@
 //!
 //! [`zone`] holds the zone certificate checker's difference-bound matrices
 //! (ADR-026 CF-3, CF-6; FR-245): separate code from the zone engine's DBM in
-//! `fsl-analyze`, so a fault in one cannot hide a fault in the other.
+//! `fsl-engine-kernel`, so a fault in one cannot hide a fault in the other.
 //! [`zone_certificate`] holds FR-244's zone certificate and FR-245's check
 //! of it.
 //! [`closure`] holds FR-338's closure certificate and its checker (ADR-018

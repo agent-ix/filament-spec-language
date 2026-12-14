@@ -668,7 +668,7 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
 /// These are rejected before source or package files are read.
 #[implements("FSpec-FR-833-AC-3", "FSpec-FR-833-AC-4", "FSpec-FR-833-AC-5")]
 fn validate_prove(request: &BTreeMap<String, &RawValue>) -> Result<()> {
-    let invalid = |member: String, reason: &str| RunCause::AnalyzeRequest {
+    let invalid = |member: String, reason: &str| RunCause::ProveRequest {
         member,
         reason: reason.to_owned(),
     };
@@ -821,9 +821,10 @@ fn reading_error(
     let run = || serde_json::from_str::<Object<wire::Request>>(&text).err();
     let compile = || serde_json::from_str::<Object<wire::CompileRequest>>(&text).err();
     match (format, family) {
-        (WireFormat::RunRequest, Family::Export(_)) if lacks_export_member => members
+        (WireFormat::RunRequest, Family::Export(selection)) if lacks_export_member => members
             .iter()
-            .find_map(|(name, value)| member_defect(name, value)),
+            .find_map(|(name, value)| member_defect(name, value))
+            .map(|error| export_unknown_member(selection, error)),
         (WireFormat::RunRequest, Family::Export(_)) if members.contains_key("package") => run(),
         (WireFormat::RunRequest, Family::Export(_)) => compile(),
         (WireFormat::RunRequest, _) => run(),
@@ -894,6 +895,39 @@ pub(super) fn lacking_export_member_defect(
         true,
     )
     .map(RunCause::Json)
+}
+
+/// The member an export entry selects: `export` or `export_evidence`.
+fn selected_member(selection: ExportSelection) -> &'static str {
+    match selection {
+        ExportSelection::Ordinary => "export",
+        ExportSelection::Evidence => "export_evidence",
+    }
+}
+
+/// An unknown member of an export request: the reader's refusal, which lists
+/// the members of the request the export is read as, followed by the export
+/// member that reader does not list. Any other refusal is returned unchanged.
+#[ix_trace_rs::string_edge]
+fn export_unknown_member(
+    selection: ExportSelection,
+    error: serde_json::Error,
+) -> serde_json::Error {
+    if !error.to_string().starts_with("unknown field `") {
+        return error;
+    }
+    <serde_json::Error as serde::de::Error>::custom(format!(
+        "{error}; an export request also reads `{}`",
+        selected_member(selection)
+    ))
+}
+
+/// [`export_unknown_member`] over a typed reader's refusal.
+pub(super) fn export_reader_refusal(selection: ExportSelection, cause: RunCause) -> RunCause {
+    match cause {
+        RunCause::Json(error) => RunCause::Json(export_unknown_member(selection, error)),
+        other => other,
+    }
 }
 
 /// Serde's derived readers report an absent required member as

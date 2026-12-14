@@ -2,8 +2,7 @@
 //! Independent operation-contract case derivation (FSpec FR-485).
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::operation::OperationKey;
-use filament_exact::{EffectiveId, Identifier, NodeKey, ObjectReference, Value};
+use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -15,7 +14,6 @@ use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::AbstractionKey;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -31,8 +29,8 @@ use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosi
 use fsl_replay_base::contract_check::vocabulary::{
     CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
     ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
-    ContractExecutionDocument, ContractObligation, ContractSelection, ContractSubject,
-    DocumentArgument, DocumentLocus,
+    ContractExecutionDocument, ContractObligation, ContractSubject, DocumentArgument,
+    DocumentLocus,
 };
 use fsl_replay_base::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
 type Target = ContractSubject;
@@ -71,22 +69,6 @@ impl<'s, 'a> std::ops::Deref for ContractTarget<'s, 'a> {
 fn fault(invariant: &'static str) -> InternalFault {
     InternalFault::new("contract-check", invariant)
 }
-fn operation_key(
-    package: &CheckedPackage,
-    declaring: EffectiveId,
-    name: &str,
-) -> Result<OperationKey, ContractSelection> {
-    let graph = package.checker_record();
-    Ok(OperationKey {
-        declaring: graph
-            .checked()
-            .object_type_key(&declaring)
-            .cloned()
-            .ok_or_else(|| ContractSelection::Fault(fault("operation-owner-is-admitted")))?,
-        operation: Identifier::new(name)
-            .map_err(|_| ContractSelection::Fault(fault("operation-name-is-an-identifier")))?,
-    })
-}
 fn undefined_of(outcome: &ClauseOutcome) -> Option<UndefinedCause> {
     outcome.undefined_cause()
 }
@@ -99,18 +81,33 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         concrete: &'s ModelSystem<'a>,
         abstract_system: Option<&'s ModelSystem<'a>>,
     ) -> Result<Result<Self, ContractCheckUnsupported>, InternalFault> {
+        if !concrete
+            .input()
+            .source_package()
+            .is_some_and(|owner| std::ptr::eq(owner, package))
+        {
+            return Err(fault("contract-input-owner-is-admitted"));
+        }
+        Self::from_input(claim, concrete, abstract_system)
+    }
+
+    /// Derive the target from the concrete system's original source or package input.
+    #[implements("FR-940-AC-28")]
+    pub(crate) fn from_input(
+        claim: ContractClaim,
+        concrete: &'s ModelSystem<'a>,
+        abstract_system: Option<&'s ModelSystem<'a>>,
+    ) -> Result<Result<Self, ContractCheckUnsupported>, InternalFault> {
         if let Some(reason) = super::refusal(&claim) {
             return Ok(Err(reason));
         }
         match &claim.target {
             Target::Invariant { context, .. } => {
-                let relation = package.abstraction();
                 for (declaring, name) in concrete.context_operations(context.clone()) {
-                    let Ok(key) = operation_key(package, declaring, &name) else {
-                        return Err(fault("operation-owner-is-admitted"));
-                    };
-                    if relation
-                        .is_some_and(|relation| relation.get(&AbstractionKey::Frame(key)).is_some())
+                    if concrete
+                        .input()
+                        .contract_operation(&declaring, &name)?
+                        .is_some_and(|(_, bound)| bound)
                     {
                         return Ok(Err(ContractCheckUnsupported::NoImplementationEngine));
                     }
@@ -124,7 +121,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         Ok(Ok(Self(
             fsl_replay_base::contract_check::vocabulary::ContractTargetData {
                 claim,
-                package: Some(package),
+                package: concrete.input().source_package(),
                 simulation: None,
                 concrete,
                 abstract_system,
@@ -146,6 +143,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     }
 
     /// Derive this part of the operation-contract result.
+    #[implements("FR-940-AC-28")]
     pub fn document(
         &self,
         counterexample: &ContractCounterexample,
@@ -179,7 +177,17 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                         input.enums,
                     )
                 }
-                (None, None) => None,
+                (None, None) => {
+                    let input = self.concrete.input();
+                    input.enum_members.and_then(|members| {
+                        fsl_eval::simulation::model::typed_value_json_with_enum_members(
+                            value,
+                            input.types,
+                            input.variant_types,
+                            members,
+                        )
+                    })
+                }
             };
             encoded.ok_or(Unspelled("contract value"))
         };
@@ -415,12 +423,14 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         }
     }
 
+    #[implements("FR-940-AC-28")]
     fn anchor_of(&self, declaring: &EffectiveId, name: &str) -> Option<NodeKey> {
-        self.package.and_then(|package| {
-            package
-                .checker_record()
-                .operation_anchor_of(declaring.clone(), name)
-        })
+        self.concrete
+            .input()
+            .contract_operation(declaring, name)
+            .ok()
+            .flatten()
+            .map(|(anchor, _)| anchor)
     }
 
     fn operation_cases(
@@ -481,6 +491,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             .ok_or_else(|| Stop::Fault(fault("a-context-type-has-a-declaration-key")))
     }
 
+    #[implements("FR-940-AC-28")]
     fn execution(
         &self,
         context: DeclarationKey,
@@ -488,13 +499,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         pre: &ModelSimState,
         step: ExecutionStep,
     ) -> ContractExecution {
-        let operation = operation.and_then(|(declaring, name)| {
-            self.package.and_then(|package| {
-                package
-                    .checker_record()
-                    .operation_anchor_of(declaring, name)
-            })
-        });
+        let operation = operation.and_then(|(declaring, name)| self.anchor_of(&declaring, name));
         self.execution_anchor(context, operation, pre, step)
     }
 

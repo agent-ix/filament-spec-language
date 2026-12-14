@@ -93,6 +93,7 @@ pub use mdp::{
     write_probability_proof_document, write_probability_proof_document_with_work_scope,
     ProbabilityProofDocument, ProofProfile,
 };
+pub(super) use mdp::read_probability_proof_document_in_scope;
 #[cfg(feature = "test-support")]
 pub(crate) use mdp::{
     check_cyclic_mdp_probability_certificate_observing,
@@ -2239,6 +2240,7 @@ pub(crate) fn check_bounded_fair_probability_certificate_observing(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-203-AC-30")]
+#[implements("FR-1042-AC-36", "FR-1042-AC-37")]
 fn check_document_with_control(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2279,7 +2281,18 @@ fn check_document_with_control(
     if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
         if offer.side.is_some() {
             accepted.document = Some(bytes.into());
-            accepted.bound = offer.side;
+            accepted.bound = offer.side.map(Into::into);
+        }
+    }
+    check = super::initial_roots::retain(check, system, claims, item, limits, cancel, work)?;
+    if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
+        if let Some(bound) = &mut accepted.bound {
+            let roots = super::initial_roots::model_roots(system, claims, item, limits, cancel, work)?;
+            bound.settlement = Some(super::CheckedBoundSettlement {
+                role,
+                identity: item.clone(),
+                roots: roots.into_iter().map(|root| root.key).collect(),
+            });
         }
     }
     Ok(check)
@@ -2329,6 +2342,7 @@ impl Offer<'_> {
 #[implements("FR-201-AC-36", "FR-201-AC-38", "FR-201-AC-91")]
 #[implements("FR-196-AC-9")]
 #[implements("FR-201-AC-21", "FR-201-AC-22")]
+#[implements("FR-203-AC-24")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2935,6 +2949,7 @@ fn action_sum(
 #[allow(clippy::too_many_arguments)]
 #[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
 #[implements("FR-201-AC-36", "FR-201-AC-37", "FR-201-AC-38", "FR-201-AC-91")]
+#[implements("FR-203-AC-24")]
 fn check_dtmc_expected_reward_exact(
     graph: &CheckerGraph,
     objective: ProbabilityObjective,
@@ -3138,18 +3153,18 @@ fn check_dtmc_expected_reward_exact(
         selected_root = Some(match selected_root {
             None => (root.clone(), is_infinite, value),
             Some((previous_root, previous_infinite, previous)) => {
-                let take = match objective {
-                    ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => {
-                        (!is_infinite && previous_infinite)
-                            || (is_infinite == previous_infinite && value < previous)
-                    }
-                    ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => {
-                        (is_infinite && !previous_infinite)
-                            || (is_infinite == previous_infinite && value > previous)
-                    }
-                    ProbabilityObjective::Workload => {
-                        return Err(ProbabilityDocumentError::Unsupported)
-                    }
+                // A plain workload takes the end its bound reads (FR-203-AC-24).
+                let least = match objective {
+                    ProbabilityObjective::Minimum | ProbabilityObjective::WorkloadMinimum => true,
+                    ProbabilityObjective::Maximum | ProbabilityObjective::WorkloadMaximum => false,
+                    ProbabilityObjective::Workload => matches!(bound, Bound::AtLeast(_)),
+                };
+                let take = if least {
+                    (!is_infinite && previous_infinite)
+                        || (is_infinite == previous_infinite && value < previous)
+                } else {
+                    (is_infinite && !previous_infinite)
+                        || (is_infinite == previous_infinite && value > previous)
                 };
                 if take {
                     (root.clone(), is_infinite, value)
@@ -3285,6 +3300,7 @@ fn check_document_equalities(
     )
 }
 
+#[implements("FR-1042-AC-36", "FR-203-AC-23", "FR-203-AC-24")]
 fn check_threshold(
     graph: &CheckerGraph,
     values: &BTreeMap<ProbabilityProductKey, Rational>,
@@ -3293,7 +3309,8 @@ fn check_threshold(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_threshold_at(&graph.initial, values, bound, check_bound, limits, cancel)
+    let root = super::initial_roots::least_favourable(graph, values, bound, cancel)?;
+    check_threshold_at(root, values, bound, check_bound, limits, cancel)
 }
 
 pub(super) fn check_threshold_at(

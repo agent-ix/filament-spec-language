@@ -3,7 +3,7 @@
 //! (FR-196 "Idle tail of a plain deadline monitor", FR-921).
 //!
 //! Written from the spec table alone: it shares no code with the producer's
-//! function in `fsl-analyze`, and it is called on the key's readings, never on
+//! function in `fsl-engine-probabilistic`, and it is called on the key's readings, never on
 //! a value the document states.
 
 use filament_checked::model::probabilistic::Bound;

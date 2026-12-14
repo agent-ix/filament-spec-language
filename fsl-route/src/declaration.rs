@@ -136,7 +136,7 @@ impl RequestWriter {
     /// Write the items the guarantee and composition declarations of `graph`
     /// derive, each with its own [`fsl_foundation::RequestIndex`], and return them in write
     /// order. The package identity that fixes each slot key is the checked
-    /// package's own ([`SourceCheckedGraph::package_name`]).
+    /// package's own (`SourceCheckedGraph::package_name`).
     pub fn declaration_items(&mut self, graph: &SourceCheckedGraph) -> Vec<DeclaredItem> {
         let package = graph.checked().package_name();
         let mut written = Vec::new();

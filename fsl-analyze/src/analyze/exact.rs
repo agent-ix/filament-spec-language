@@ -1339,6 +1339,7 @@ fn settled(issue: ExactProbBuildIssue, subject: SubjectLimits<'_>) -> EngineRepo
 #[implements("FSpec-FR-421-AC-8")]
 #[implements("FR-940-AC-39")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-197-AC-4", "FR-203-AC-23")]
 fn run_timed(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -1567,8 +1568,8 @@ fn run_timed(
             });
             (values, policy)
         }
-        Ok(FhResult::PrecisionBudget { lower, upper, .. }) => {
-            return precision_budget(lower.rational(), upper.rational(), subject);
+        Ok(FhResult::PrecisionBudget { lower, upper }) => {
+            return finite_horizon_budget(&bound, &starts, &lower, &upper, subject);
         }
         // A product with an instance that never activates leaves dead ends the
         // solver cannot value; the per-instance documents price such a claim.
@@ -3708,6 +3709,7 @@ fn temporal_profile_of(
 
 /// Admit the subject of an expected-reward or state-predicate claim, and
 /// refuse a bounded formula the qualified monitor does not observe.
+#[implements("FR-201-AC-62", "FR-203-AC-23")]
 fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a>> {
     let claim = cx.claim;
     let limits = cx.limits;
@@ -3763,14 +3765,8 @@ fn admit_subjects<'a>(cx: &ProductCx<'a>, shape: &Shape<'_>) -> Step<Admitted<'a
         if let Some(cause) = cancel.tripped() {
             return stop(settled(ExactProbBuildIssue::Cancelled(cause), subject));
         }
-        let initial = match system.try_initial() {
-            Ok(initial) => initial,
-            Err(expansion) => {
-                return stop(settled(ExactProbBuildIssue::Expansion(expansion), subject))
-            }
-        };
-        if initial.len() > 1 {
-            return stop(not_yet(NOT_YET));
+        if let Err(expansion) = system.try_initial() {
+            return stop(settled(ExactProbBuildIssue::Expansion(expansion), subject));
         }
         let bindings = match claim_subject::claim_bindings(&system, claim) {
             Ok(bindings) => bindings,
@@ -4099,6 +4095,7 @@ fn solve_fair(
 }
 
 /// The finite-horizon solve of a bounded-formula claim (FR-1042).
+#[implements("FR-197-AC-4", "FR-203-AC-23")]
 fn solve_bounded(
     cx: &ProductCx<'_>,
     shape: &Shape<'_>,
@@ -4152,10 +4149,12 @@ fn solve_bounded(
             (values, policy)
         }
         Ok(FhResult::Bounds { .. }) => return stop(rational_bits_limit(&limits, subject)),
-        Ok(FhResult::PrecisionBudget { lower, upper, .. }) => {
-            return stop(precision_budget(
-                lower.rational(),
-                upper.rational(),
+        Ok(FhResult::PrecisionBudget { lower, upper }) => {
+            return stop(finite_horizon_budget(
+                bound,
+                &prep.starts,
+                &lower,
+                &upper,
                 subject,
             ));
         }
@@ -4261,6 +4260,7 @@ fn solve_unbounded(
 
 /// The solve that outgrew the rational budget, decided against the claim's
 /// threshold by interval iteration (FR-1042) where the subject allows one.
+#[implements("FR-198-AC-8", "FR-198-AC-10", "FR-203-AC-23", "FR-203-AC-24")]
 fn solve_cyclic_interval(
     cx: &ProductCx<'_>,
     shape: &Shape<'_>,
@@ -4375,8 +4375,8 @@ fn solve_cyclic_interval(
                     upper,
                 }) => Ok(
                     crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget {
-                        lower: complement_dyadic(&upper),
-                        upper: complement_dyadic(&lower),
+                        lower: upper.iter().map(complement_dyadic).collect(),
+                        upper: lower.iter().map(complement_dyadic).collect(),
                     },
                 ),
                 result
@@ -4455,11 +4455,10 @@ fn solve_cyclic_interval(
             }
         }
         Ok(crate::exact_probabilistic::UnboundedOutcome::PrecisionBudget { lower, upper }) => {
-            return stop(precision_budget(
-                lower.rational(),
-                upper.rational(),
-                subject,
-            ))
+            let Some((lower, upper)) = claim_ends(bound, &prep.starts, &lower, &upper) else {
+                return stop(broken());
+            };
+            return stop(precision_budget(lower, upper, subject));
         }
         Ok(crate::exact_probabilistic::UnboundedOutcome::Stopped(limit)) => {
             let (limit, value) = match limit {
@@ -4493,9 +4492,50 @@ fn solve_cyclic_interval(
     Ok(solved)
 }
 
+/// A finite-horizon budget stop, reported as the claim's interval over every
+/// initial product state.
+#[implements("FR-197-AC-4", "FR-203-AC-23")]
+fn finite_horizon_budget(
+    bound: &Bound,
+    starts: &[crate::exact_probabilistic::ProbStateId],
+    lower: &[crate::exact_probabilistic::Dyadic],
+    upper: &[crate::exact_probabilistic::Dyadic],
+    subject: SubjectLimits<'_>,
+) -> EngineReport {
+    match claim_ends(bound, starts, lower, upper) {
+        Some((lower, upper)) => precision_budget(lower, upper, subject),
+        None => broken(),
+    }
+}
+
+/// The claim's interval over every initial product state: the least ends under
+/// `>=` and the greatest under `<=`. `None` with no initial state or an end
+/// missing.
+#[implements("FR-203-AC-23", "FR-203-AC-24")]
+fn claim_ends(
+    bound: &Bound,
+    starts: &[crate::exact_probabilistic::ProbStateId],
+    lower: &[crate::exact_probabilistic::Dyadic],
+    upper: &[crate::exact_probabilistic::Dyadic],
+) -> Option<(Rational, Rational)> {
+    let extremum = |ends: &[crate::exact_probabilistic::Dyadic]| {
+        starts
+            .iter()
+            .map(|start| ends.get(start.index()).map(|end| end.rational()))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .reduce(|left, right| match bound {
+                Bound::AtLeast(_) => left.min(right),
+                Bound::AtMost(_) => left.max(right),
+            })
+    };
+    Some((extremum(lower)?, extremum(upper)?))
+}
+
 /// The root the verdict is read at and whether the claim's bound holds there.
 /// Past the rational budget (FR-1041) the exact fair values decide the verdict
 /// and the rounded bounds only certify it.
+#[implements("FR-203-AC-23", "FR-203-AC-24")]
 #[implements("FR-203-AC-23", "FR-203-AC-24")]
 fn verdict(
     cx: &ProductCx<'_>,
@@ -4536,28 +4576,9 @@ fn verdict(
     start = start_value;
     let holds = match (&aggregate, bound) {
         _ if interval.is_some() => {
-            let ends = interval.as_ref().and_then(|interval| {
-                Some((
-                    starts
-                        .iter()
-                        .map(|start| interval.lower.get(start.index()).map(|v| v.rational()))
-                        .collect::<Option<Vec<_>>>()?
-                        .into_iter()
-                        .reduce(|a, b| match bound {
-                            Bound::AtLeast(_) => a.min(b),
-                            Bound::AtMost(_) => a.max(b),
-                        })?,
-                    starts
-                        .iter()
-                        .map(|start| interval.upper.get(start.index()).map(|v| v.rational()))
-                        .collect::<Option<Vec<_>>>()?
-                        .into_iter()
-                        .reduce(|a, b| match bound {
-                            Bound::AtLeast(_) => a.min(b),
-                            Bound::AtMost(_) => a.max(b),
-                        })?,
-                ))
-            });
+            let ends = interval
+                .as_ref()
+                .and_then(|interval| claim_ends(bound, starts, &interval.lower, &interval.upper));
             let Some((lower, upper)) = ends else {
                 return stop(broken());
             };

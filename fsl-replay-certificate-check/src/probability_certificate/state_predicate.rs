@@ -2,9 +2,11 @@
 //! Direct infinite-trace labels on a checker-owned acyclic model graph.
 
 use super::*;
+use ix_trace_rs::implements;
 use fsl_eval::simulation::model::PredicateReading;
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-23")]
 pub(super) fn enumerate(
     system: &ModelSystem<'_>,
     target: &ReachTarget,
@@ -90,7 +92,7 @@ pub(super) fn enumerate(
     if acyclic {
         topological_order(&graph, cancel)?;
     }
-    let mut pending = VecDeque::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initial_states.clone());
     let mut stopped = BTreeMap::new();
     let mut failures = Vec::new();
     while let Some(key) = pending.pop_front() {

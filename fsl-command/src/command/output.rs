@@ -647,6 +647,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::CompleteRunSelection(_)
         | RunCause::EmptyCompileProgram
         | RunCause::AnalyzeRequest { .. }
+        | RunCause::ProveRequest { .. }
         | RunCause::AnalyzeMemory { .. }
         | RunCause::AnalyzeUniverse(_)
         | RunCause::AnalyzeNotYetImplemented { .. }

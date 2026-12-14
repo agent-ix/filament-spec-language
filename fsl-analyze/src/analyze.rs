@@ -158,7 +158,9 @@ pub use items::{
     ModelItem, ProtocolItem, ProtocolReplayFn, RefinementReplayFn, TimedItem, TimedRefinementItem,
 };
 pub use operation_contract_item::contract_item;
-pub(crate) use operation_contract_item::{package_simulation_item, package_step_relation_item};
+pub(crate) use operation_contract_item::{
+    package_contract_item, package_simulation_item, package_step_relation_item,
+};
 pub use simulation_item::{SimulationItem, SimulationMode, SimulationSelection};
 #[cfg(feature = "test-support")]
 pub use state_graph_item::AlterEvidence;
@@ -2255,8 +2257,8 @@ pub enum AnalyzeRefusal {
     /// The host refused memory the package reader had admitted; this says
     /// nothing about the package.
     #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
+        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
+        fsl_package::refusal_text::package_read_stage_text(.0.stage),
         .0.requested,
         .0.consumed
     )]
@@ -3662,6 +3664,11 @@ pub(crate) enum Refusal {
     /// provider item could not be emitted, so no request was sent (FSpec
     /// FR-331-AC-33).
     NotEmitted,
+    /// FR-621: the item needs a package emission the emitter refused with
+    /// its own typed catalog cause (a missing temporal clock selection), so
+    /// the item settles the unavailable-graph disposition carrying that
+    /// original refusal.
+    UnavailableEmission(Box<fsl_package_base::EmitRefusal>),
 }
 
 impl Refusal {
@@ -6728,6 +6735,15 @@ fn settle(
                         None,
                     )
                 }
+                Refusal::UnavailableEmission(refusal) => record(
+                    terminal_by(|| {
+                        document::unavailable_graph_terminal(
+                            index,
+                            &GraphUnavailable::EmitRefused(refusal),
+                        )
+                    }),
+                    None,
+                ),
                 Refusal::NotEmitted => {
                     let diagnostic = DispositionDiagnostic {
                         code: CatalogCode::new(

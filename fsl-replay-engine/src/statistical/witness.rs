@@ -11,7 +11,8 @@
 //! trace index, the step, the choice index and, for a delay, `q`, the path
 //! probability recomputed exactly). The value check reads the claim again on
 //! the replayed sample. The layer-A engine owns that reading (ADR-011
-//! layering: `fsl-replay` is layer 6 and does not depend on `fsl-analyze`),
+//! layering: the replay crates are layer 6 and do not depend on
+//! `fsl-engine-statistical`),
 //! so it reaches this module through the [`WitnessReader`] seam, as FR-128's
 //! replay reaches its `holds` atoms through `ModelLetters`.
 

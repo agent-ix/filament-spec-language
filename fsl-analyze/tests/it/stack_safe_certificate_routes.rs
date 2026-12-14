@@ -521,6 +521,7 @@ fn stack_safe_prove_provider_deep() {
         let mut results = fsl_analyze::provider::run(
             &world.package,
             &SubjectBinding {
+                universe_selectors: Vec::new(),
                 packages: &world.documents.packages,
                 snapshots: &world.documents.snapshots,
                 initial: subject.simulation.initial,

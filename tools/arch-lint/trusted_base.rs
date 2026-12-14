@@ -181,6 +181,8 @@ pub(crate) struct Policy {
     pub(crate) producer_types: &'static [&'static str],
     /// Each check entry with the routes it serves.
     pub(crate) check_entries: &'static [(&'static str, &'static [&'static str])],
+    /// Settlement boundaries with checked inputs, separate from certificate routes.
+    pub(crate) settlement_entries: &'static [&'static str],
     /// Each codec function with its codec class.
     pub(crate) codec: &'static [(&'static str, &'static str)],
     pub(crate) codec_classes: &'static [&'static str],
@@ -191,6 +193,8 @@ pub(crate) struct Policy {
     pub(crate) named_from: &'static [NamedFrom],
     /// Canonical owners of rules served through split source/package entries.
     pub(crate) route_rules: &'static [RouteRule],
+    /// Settlement functions whose existence and class must remain visible.
+    pub(crate) settlement_decisions: &'static [&'static str],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -206,6 +210,8 @@ enum Class {
 /// What the check found.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Outcome {
+    /// Settlement entries checked by the inventory.
+    pub(crate) settlement_entries: Vec<String>,
     /// Sharings no entry covers.
     pub(crate) findings: Vec<String>,
     /// Wrong data and wrongly classed code.
@@ -219,8 +225,12 @@ impl Outcome {
         self.findings.is_empty() && self.errors.is_empty()
     }
 
+    #[implements("FR-1051-AC-39")]
     pub(crate) fn report(&self) -> String {
         let mut report = String::from("FR-1051 certificate checker trusted base\n");
+        for path in &self.settlement_entries {
+            report.push_str(&format!("  settlement entry {path}\n"));
+        }
         for line in self.errors.iter().chain(&self.findings) {
             let _ = writeln!(report, "  {line}");
         }
@@ -308,7 +318,9 @@ impl Check<'_> {
             let target = &self.index.targets[self.index.modules[module].target];
             let file = self.index.file_of(module);
             if owners == [Class::Checker]
-                && classes.producer_launchers.contains(&(target.ident.as_str(), file))
+                && classes
+                    .producer_launchers
+                    .contains(&(target.ident.as_str(), file))
             {
                 owners = vec![Class::Producer];
             }
@@ -574,6 +586,17 @@ impl Check<'_> {
                 }
             }
         }
+        for path in policy.settlement_entries {
+            if !found(path).iter().any(|item| {
+                item.public
+                    && item.kind == Kind::Function
+                    && self.item_class(item) == Some(Class::Settling)
+            }) {
+                errors.push(format!(
+                    "settlement entry {path}: not a public function of settling code"
+                ));
+            }
+        }
         for route in policy.routes {
             let served = policy
                 .check_entries
@@ -771,7 +794,13 @@ impl Check<'_> {
     #[implements("FR-1051-AC-4")]
     fn objects(&self) -> Vec<(String, String, String)> {
         let mut found = Vec::new();
-        for (path, _) in self.policy.check_entries {
+        for path in self
+            .policy
+            .check_entries
+            .iter()
+            .map(|(path, _)| path)
+            .chain(self.policy.settlement_entries.iter())
+        {
             for value in self.index.values.iter().filter(|v| v.item.path == *path) {
                 let Some(signature) = &value.signature else {
                     continue;
@@ -829,11 +858,26 @@ impl Check<'_> {
         "FR-1051-AC-23"
     )]
     #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    #[implements("FR-1051-AC-39")]
     fn run(&self) -> Outcome {
         let mut outcome = Outcome {
             errors: self.class_errors(),
             ..Outcome::default()
         };
+        for path in self.policy.settlement_decisions {
+            let entries: Vec<_> = self
+                .index
+                .values
+                .iter()
+                .filter(|value| value.item.path == *path && value.signature.is_some())
+                .collect();
+            if entries.len() != 1 || self.item_class(&entries[0].item) != Some(Class::Settling) {
+                outcome.errors.push(format!(
+                    "settlement entry {path} must name one settling function"
+                ));
+            }
+            outcome.settlement_entries.push((*path).to_owned());
+        }
         outcome.errors.extend(self.data_errors());
         let (rule_findings, rule_errors) = self.route_rule_results();
         outcome.findings.extend(rule_findings);
@@ -1151,6 +1195,7 @@ impl<'a> filament_walk::Walk for TakenWalk<'a, '_> {
     type Frame = TakenFrame;
     type Stop = std::convert::Infallible;
 
+    #[implements("FR-1051-AC-4")]
     fn enter(
         &mut self,
         node: TakenNode<'a>,
@@ -1209,6 +1254,15 @@ impl<'a> filament_walk::Walk for TakenWalk<'a, '_> {
                                 );
                                 return ControlFlow::Continue(TakenFrame::Expanding(name));
                             }
+                        }
+                        let resolved =
+                            check
+                                .index
+                                .resolve_path(module, &path.path, self.walk.self_type);
+                        if matches!(resolved, Resolved::External(ref name)
+                            if matches!(name.as_str(), "std::marker::PhantomData" | "core::marker::PhantomData"))
+                        {
+                            return ControlFlow::Continue(TakenFrame::Done);
                         }
                         Check::arguments(&last.arguments, module, &at, children);
                         children.push(TakenNode::Resolve(path, module, at));

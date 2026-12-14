@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-177 (ADR-023 HC-2; ADR-020 AX-2; ADR-011 §6.1 layer 5): the witness-set
-//! product of a forall-exists safety hyperproperty (HP-3), which `fsl-analyze`'s
+//! product of a forall-exists safety hyperproperty (HP-3), which `fsl-engine-explicit`'s
 //! EN-1 explores and the layer-6 checkers (FR-163, FR-183) recompute with the
 //! same code (ADR-018 LA-2).
 //!

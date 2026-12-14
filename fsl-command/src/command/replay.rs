@@ -108,6 +108,7 @@ fn request_format(bytes: &[u8]) -> Option<String> {
 /// resolve against `directory` under `dependent_bytes`, and replay it.
 #[implements(
     "FR-862-AC-2",
+    "FR-862-AC-3",
     "FR-862-AC-5",
     "FR-862-AC-6",
     "FR-862-AC-7",
@@ -164,9 +165,7 @@ pub(super) fn run_bytes(
             let row =
                 replay_result_function_json(&result, Some(&mut output_owner)).map_err(|error| {
                     RunCause::ReplayOutput {
-                        outcome: Box::new(fsl_replay::OutcomeDocument::from_replay_output_failure(
-                            0, &error,
-                        )),
+                        row_position: 0,
                         error: Box::pin(error),
                     }
                 })?;
