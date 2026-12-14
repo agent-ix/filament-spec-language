@@ -226,6 +226,7 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
             .is_some_and(|path| !path.is_empty())),
         "at least one captured application descends within its original body"
     );
+    let mut saw_exact_field_region = false;
     for row in uses {
         assert_eq!(row["region"]["source"]["authority"], fixture::PACKAGE);
         let identity = row["region"]["source"]["identity"].as_str().unwrap();
@@ -237,9 +238,17 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
         let start = row["region"]["start"].as_u64().unwrap() as usize;
         let end = row["region"]["end"].as_u64().unwrap() as usize;
         assert!(start < end && end <= text.len());
+        let authored = text
+            .get(start..end)
+            .expect("captured byte offsets remain on UTF-8 boundaries");
+        saw_exact_field_region |= authored == "self.value";
         assert!(row["location"]["up"].as_u64().is_some());
         assert!(row["location"]["down"].is_array());
     }
+    assert!(
+        saw_exact_field_region,
+        "a captured field application has its exact authored bytes after the UTF-8 prefix"
+    );
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
