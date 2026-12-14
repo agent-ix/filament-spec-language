@@ -317,7 +317,7 @@ mod tests {
 
     use filament_exact::CancelCause;
 
-    use super::{LimitExceeded, RequestKind, StageFailure};
+    use super::{LimitExceeded, LimitKind, RequestKind, StageFailure};
     use crate::diagnostic::category_of;
     use crate::setting::Setting;
     use filament_semantic_value::catalog::CatalogCoded;
