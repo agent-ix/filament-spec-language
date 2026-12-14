@@ -2044,7 +2044,7 @@ pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row
 #[implements("FR-127-AC-3")]
 pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettlementError> {
     let refusal = match refusal {
-        original @ ReplayRefusal::NativeClause(_) => {
+        original @ (ReplayRefusal::NativeClause(_) | ReplayRefusal::InitialMapping(_)) => {
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 original,
             )))

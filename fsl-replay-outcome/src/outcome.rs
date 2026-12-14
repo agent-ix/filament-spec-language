@@ -7089,6 +7089,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => None,
         ReplayRefusal::ConsumingUse { .. }
         | ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::InitialMapping(_)
         | ReplayRefusal::NativeExpansion(_)
         | ReplayRefusal::Provision(_)
         | ReplayRefusal::FamilyIncomplete(_)

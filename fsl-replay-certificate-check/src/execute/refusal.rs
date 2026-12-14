@@ -70,6 +70,10 @@ pub enum ReplayRefusal {
     /// Original checked-package clause admission refusal and native ledger denial.
     #[error("native checked clause refused: {0}")]
     NativeClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
+    /// Original native mapping failure of an Initial query, including its
+    /// row, object and evaluation allocation location.
+    #[error("native Initial mapping stopped: {0:?}")]
+    InitialMapping(Box<fsl_replay_base::proof_result::refinement_values::MappingUndetermined>),
     /// Original native expansion refusal, before any replay observation exists.
     #[error("native replay expansion stopped: {0:?}")]
     NativeExpansion(fsl_eval::simulation::ExpansionStop),

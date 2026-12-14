@@ -159,7 +159,13 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
         let mut other_kind = payload.clone();
         other_kind.kind = CounterexampleKind::Deadlock;
         let mut delayed = payload.clone();
-        delayed.final_delay = Some(filament_exact::Rational::from(1_i64));
+        delayed.final_delay = Some(
+            filament_exact::Rational::new(
+                filament_exact::Integer::from(1_i64),
+                filament_exact::Integer::from(1_i64),
+            )
+            .unwrap(),
+        );
         for evidence in [&mismatched_index, &later, &lasso, &other_kind, &delayed] {
             let settled = settle(
                 &selected,
@@ -209,6 +215,34 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
             settled.safety().value.incomplete_cause(),
             Some(IncompleteCause::Cancelled {
                 source: filament_exact::CancelCause::Requested
+            })
+        ));
+    });
+}
+
+#[trace("FR-1051-AC-44", "FR-145-AC-6", "FR-146-AC-8")]
+#[test]
+fn an_initial_query_retains_its_native_scalar_ceiling() {
+    let world = world();
+    let payload = initial_failure(&world);
+    with_request(&world, |request| {
+        let mut selected = smt_request(request);
+        selected.concrete_limits.meter.work_units = 0;
+        let cancel = Cancel::new();
+        let settled = settle(
+            &selected,
+            &cancel,
+            Some(candidate(&payload)),
+            output_owner(),
+        );
+        assert!(matches!(
+            settled.safety().value.incomplete_cause(),
+            Some(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits
+                },
+                value: 0,
+                required: None,
             })
         ));
     });

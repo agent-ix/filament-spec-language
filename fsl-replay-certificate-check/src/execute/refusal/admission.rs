@@ -24,6 +24,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             // broken invariant, not a caller error. Each is named so that a
             // new variant forces a decision.
             ReplayRefusal::NativeClause(_)
+            | ReplayRefusal::InitialMapping(_)
             | ReplayRefusal::NativeExpansion(_)
             | ReplayRefusal::Provision(_)
             | ReplayRefusal::ConsumingUse { .. }

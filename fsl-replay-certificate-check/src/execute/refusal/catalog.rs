@@ -49,6 +49,20 @@ fn native_clause_catalog(
         _ => CatalogCode::new("invalid_package", "invalid-value"),
     }
 }
+/// Preserve the native allocation catalogue; a caller-built nonallocation
+/// mapping refusal is invalid request data and never a replay decision.
+fn initial_mapping_catalog(
+    original: &fsl_replay_base::proof_result::refinement_values::MappingUndetermined,
+) -> filament_semantic_value::catalog::CatalogCode {
+    use fsl_replay_base::proof_result::refinement_values::EvalFailure;
+    if let EvalFailure::Evaluation(outcome) = &original.cause {
+        if let Some(stop) = outcome.allocation_stop() {
+            return stop.cause;
+        }
+    }
+    filament_semantic_value::catalog::CatalogCode::new("invalid_runtime_input", "invalid-value")
+}
+
 use crate::shared_wire::diagnostic::output_admission_catalog;
 use crate::spine;
 
@@ -194,6 +208,14 @@ impl super::ReplayAllocation for ReplayRefusal {
                 _ => None,
             },
             Self::NativeExpansion(stop) => stop.allocation_requested,
+            Self::InitialMapping(original) => match &original.cause {
+                fsl_replay_base::proof_result::refinement_values::EvalFailure::Evaluation(
+                    outcome,
+                ) => outcome
+                    .allocation_stop()
+                    .and_then(|stop| stop.allocation_requested),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -209,6 +231,10 @@ impl ReplayRefusal {
         match self {
             Self::NativeClause(original) => Code::from_code(native_clause_catalog(original).code())
                 .unwrap_or(Code::RuntimeInvariant),
+            Self::InitialMapping(original) => {
+                Code::from_code(initial_mapping_catalog(original).code())
+                    .unwrap_or(Code::RuntimeInvariant)
+            }
             Self::NativeExpansion(stop) => {
                 Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
             }
@@ -386,6 +412,7 @@ impl ReplayRefusal {
     pub fn cause(&self) -> Option<&str> {
         match self {
             Self::NativeClause(original) => Some(native_clause_catalog(original).cause()),
+            Self::InitialMapping(original) => Some(initial_mapping_catalog(original).cause()),
             Self::NativeExpansion(stop) => Some(stop.cause.cause()),
             Self::Provision(_) => None,
             Self::FamilyIncomplete(cause) => Some(&cause.cause),
@@ -545,6 +572,7 @@ impl ReplayRefusal {
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
             Self::NativeClause(_) => None,
+            Self::InitialMapping(_) => None,
             Self::NativeExpansion(_) => None,
             Self::Provision(_) => None,
             Self::ConsumingUse { .. } => Some(Cow::Borrowed("/checked_term_data/use_locations")),

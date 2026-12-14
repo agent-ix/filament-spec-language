@@ -636,6 +636,9 @@ fn decisive_row(
             Ok(RefinementTraceSettlement::Stopped(reached)) => {
                 row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
             }
+            Err(ReplayRefusal::Cancelled(source)) => {
+                row_stopped_run(IncompleteCause::Cancelled { source }, None)
+            }
             Err(refusal) => row_refused(refusal)?,
         }));
     }

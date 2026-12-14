@@ -870,31 +870,81 @@ pub fn replay_initial_refinement_query(
     }
     let refinement = fsl_semantics::source::SourceRefinement::new(declaration, facts);
     request.with_certificate_request(|selected| {
-        let concrete = fsl_eval::simulation::model::ModelSystem::new_with_cancel(selected.concrete.simulation.clone(), cancel)
-            .map_err(ReplayRefusal::Admission)?;
-        let abstract_system = fsl_eval::simulation::model::ModelSystem::new_with_cancel(selected.abstract_.simulation.clone(), cancel)
-            .map_err(ReplayRefusal::Admission)?;
+        let concrete = fsl_eval::simulation::model::ModelSystem::new_with_cancel(
+            selected.concrete.simulation.clone(),
+            cancel,
+        )
+        .map_err(ReplayRefusal::Admission)?;
+        let abstract_system = fsl_eval::simulation::model::ModelSystem::new_with_cancel(
+            selected.abstract_.simulation.clone(),
+            cancel,
+        )
+        .map_err(ReplayRefusal::Admission)?;
         concrete.cancel_plan_with(cancel);
         abstract_system.cancel_plan_with(cancel);
         // The Base query selects an initial snapshot, not a trace position.
         // Do not encode unrelated state keys or execute a later-step replay.
-        let states = concrete.initial_states().map_err(ReplayRefusal::NativeExpansion)?;
-        let state = states.get(initial).ok_or_else(|| refused(ModelTraceRefusal::InitialState {
-            index: initial, count: states.len(),
-        }))?;
-        let verdict = check_initial(&refinement, &concrete, &abstract_system, initial, state.state());
+        let states = concrete
+            .initial_states()
+            .map_err(ReplayRefusal::NativeExpansion)?;
+        let state = states.get(initial).ok_or_else(|| {
+            refused(ModelTraceRefusal::InitialState {
+                index: initial,
+                count: states.len(),
+            })
+        })?;
+        let verdict = check_initial(
+            &refinement,
+            &concrete,
+            &abstract_system,
+            initial,
+            state.state(),
+        );
         super::replay::poll_cancel(cancel)?;
-        match verdict {
-            StepVerdict::Fails(failure) if matches!(failure.as_ref(), RefinementFailure::InitialNotAbstract { initial: actual } if *actual == initial) => {
-                Ok(RefinementTraceSettlement::Reproduced { failure: *failure, mapped: Vec::new() })
-            }
-            StepVerdict::Stopped(reached) => Ok(RefinementTraceSettlement::Stopped(reached)),
-            StepVerdict::NativeConstruction(stop) => Err(native_construction(stop)),
-            StepVerdict::Fault(error) => Err(ReplayRefusal::Fault(error)),
-            _ => Ok(RefinementTraceSettlement::Inconclusive(disagreement(Category::Success))),
-        }
+        initial_verdict(verdict, initial, concrete.meter())
     })
 }
+
+/// Keep Initial's native interruption separate from semantic disagreement.
+fn initial_verdict(
+    verdict: StepVerdict,
+    initial: usize,
+    meter: filament_exact::ScalarLimits,
+) -> Result<RefinementTraceSettlement, ReplayRefusal> {
+    match verdict {
+        StepVerdict::Fails(failure) if matches!(failure.as_ref(), RefinementFailure::InitialNotAbstract { initial: actual } if *actual == initial) => {
+            Ok(RefinementTraceSettlement::Reproduced {
+                failure: *failure,
+                mapped: Vec::new(),
+            })
+        }
+        StepVerdict::Stopped(reached) => Ok(RefinementTraceSettlement::Stopped(reached)),
+        StepVerdict::NativeConstruction(stop) => Err(native_construction(stop)),
+        StepVerdict::Fault(error) => Err(ReplayRefusal::Fault(error)),
+        StepVerdict::Undetermined(Undetermined::Mapping(mapping)) if matches!(&mapping.cause, fsl_replay_base::proof_result::refinement_values::EvalFailure::Evaluation(outcome) if outcome.allocation_stop().is_some()) => {
+            Err(ReplayRefusal::InitialMapping(mapping))
+        }
+        StepVerdict::Undetermined(cause) => {
+            use crate::certificate::simulation::{
+                evaluation_meter_counter, evaluation_of_undetermined,
+            };
+            match evaluation_meter_counter(evaluation_of_undetermined(&cause)) {
+                Some(counter) => Ok(RefinementTraceSettlement::Stopped(ReachedLimit {
+                    limit: ModelCheckLimit::EvaluationMeter { counter },
+                    value: fsl_replay_base::model_check::limits::meter_bound(&meter, counter),
+                })),
+                None => Ok(RefinementTraceSettlement::Inconclusive(no_value_cause())),
+            }
+        }
+        _ => Ok(RefinementTraceSettlement::Inconclusive(disagreement(
+            Category::Success,
+        ))),
+    }
+}
+
+#[cfg(test)]
+#[path = "refinement_replay/initial_verdict_tests.rs"]
+mod initial_verdict_tests;
 
 /// The refinement replay verdict and, when a protocol subject was opened,
 /// its actual transition ceiling and expanded count before it is dropped.
