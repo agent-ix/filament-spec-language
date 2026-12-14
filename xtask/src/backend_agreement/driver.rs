@@ -380,8 +380,8 @@ fn retain_resolution(
     let mut entries = Vec::new();
     let settled = |claim_name: Option<String>, mut record: Box<fsl_replay::TerminalRecord>| {
         let written = fsl_replay::OutcomeItem::from_terminal(&mut record);
-        let failed = written.category()
-            == filament_semantic_value::catalog::Category::InternalFailure;
+        let failed =
+            written.category() == filament_semantic_value::catalog::Category::InternalFailure;
         (
             record.request_index().get(),
             json!({"reason":"settled-before-negotiation","claim_name":claim_name,"record":written}),
@@ -395,8 +395,7 @@ fn retain_resolution(
                 continue;
             }
             ResolvedItem::Settled {
-                claim_name,
-                record,
+                claim_name, record, ..
             } => settled(claim_name, record),
             ResolvedItem::SettledClaim { claim, record } => settled(Some(claim.claim_name), record),
             ResolvedItem::Simulation(item) => (
@@ -1442,6 +1441,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             &vector,
             vec![ResolvedItem::Settled {
                 claim_name: Some("Absent".into()),
+                scoped: false,
                 record: Box::new(record),
             }],
         );

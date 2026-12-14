@@ -21,6 +21,7 @@
 //! cwd-relative path on every invocation. The same holds for each
 //! `--library` path.
 
+use ix_trace_rs::implements;
 use std::ffi::OsString;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -480,9 +481,21 @@ pub(crate) struct Inputs {
 
 /// A library supplied as `identity`, read from `path` as `bytes`.
 pub(crate) fn supplied_library(identity: String, path: &Path, bytes: Vec<u8>) -> SuppliedLibrary {
+    supplied_library_from(identity, self::identity("library", path), path, bytes)
+}
+
+/// A library supplied as `identity`, labelled `source` and read from `path` as
+/// `bytes`.
+#[implements("FR-517-AC-35")]
+pub(crate) fn supplied_library_from(
+    identity: String,
+    source: SourceIdentity,
+    path: &Path,
+    bytes: Vec<u8>,
+) -> SuppliedLibrary {
     SuppliedLibrary {
         identity,
-        source: self::identity("library", path),
+        source,
         path: path.display().to_string(),
         bytes,
     }

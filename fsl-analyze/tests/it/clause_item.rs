@@ -1078,6 +1078,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         }
         items.push(ResolvedItem::Settled {
             claim_name: Some("Missing".to_owned()),
+            scoped: false,
             record: Box::new(fsl_replay::TerminalRecord::disposition_invalid_request(
                 RequestIndex::new(items.len()),
                 filament_semantic_value::catalog::CatalogCode::new(

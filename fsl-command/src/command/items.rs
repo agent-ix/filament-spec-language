@@ -673,7 +673,7 @@ pub(super) fn run_bytes(
                                     &call_output.extension_catalog,
                                     *call_output.item_limits,
                                     settle,
-                                    super::analyze::certification_for_profile(
+                                    fsl_replay::CertificationPolicy::for_profile_selected(
                                         call_output.certification_override,
                                         batch
                                             .checked

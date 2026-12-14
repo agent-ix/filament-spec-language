@@ -65,6 +65,7 @@ use resolution_helpers::{declaration_pending_family, protocol_parallel_name};
 mod probability;
 mod schedule;
 mod source_availability;
+mod task_preparation;
 
 use super::{
     candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,
@@ -202,8 +203,9 @@ pub enum PendingFamily {
     /// A value-validity parameter or body form has no package evaluator form.
     ValueShape,
     /// An operation contract whose admitted requirement row and record give
-    /// no item, or a named `pre` or `post` clause over a bounded extent routed
-    /// to the contract check, which has no package evaluator yet (QSL-2934).
+    /// no item. A named `pre` or `post` clause over a bounded extent routed to
+    /// the contract check is answered over a package as over its source; an
+    /// item naming a contract provider is not yet sent to it (QSL-2934).
     OperationContractRequirementRecord,
     /// A name the package carries no row for while it holds a claim whose
     /// name it does not carry ([`fsl_package::AnalysisView::unnamed_claims`]):
@@ -1057,81 +1059,25 @@ fn with_package_settlement<R>(
                 ordinal,
                 selection,
             } => {
-                let mut task_failure = None;
-                if let Some(input) = &input {
-                    let mut original = reference_budget
-                        .lock()
-                        .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
-                    let mut context = fsl_package::input_preparation::InputPreparation::new(
-                        Some(&mut original),
-                        cancel,
-                        filament_contract_model::NativeJoinLocus {
-                            source: filament_contract_model::NativeJoinLocusSource::Package,
-                            form: "task-product-local-refusal",
-                        },
-                    );
-                    context.work(1).map_err(|stop| {
-                        input_refusal(PendingPackageForm::Preparation(stop.into()))
-                    })?;
-                    let faults = if input
-                        .task_source_unavailable(&declaration, ordinal, &mut context)
-                        .map_err(input_refusal)?
-                    {
-                        &[][..]
-                    } else {
-                        input.task_input_refusals()
-                    };
-                    for ((node, held_ordinal), failure) in faults {
-                        context.work(1).map_err(|stop| {
-                            input_refusal(PendingPackageForm::Preparation(stop.into()))
-                        })?;
-                        if *held_ordinal == ordinal
-                            && fsl_package_base::wire_id::compare_node_ids_native(
-                                node,
-                                &declaration,
-                                &mut context,
-                            )
-                            .map_err(|error| {
-                                input_refusal(PendingPackageForm::Preparation(error.into()))
-                            })?
-                            .is_eq()
-                        {
-                            task_failure = Some(failure);
-                            break;
-                        }
-                    }
-                }
+                let task_failure = task_preparation::refusal(
+                    input.as_ref(),
+                    &reference_budget,
+                    &declaration,
+                    ordinal,
+                    cancel,
+                )?;
                 if let Some(failure) = task_failure {
-                    let mut detail = serde_json::Map::new();
-                    detail.insert("message".to_owned(), json!(failure.to_string()));
-                    resolved.push(ResolvedItem::Settled {
-                        claim_name: Some(name.to_owned()),
-                        record: Box::new(TerminalRecord::disposition_invalid_request(
-                            index,
-                            CatalogCode::new("invalid_runtime_input", "invalid-value"),
-                            detail,
-                        )),
-                    });
+                    resolved.push(task_preparation::conversion_refusal(index, name, failure));
                     continue;
                 }
-                let prepared_task = if selection.backend.as_deref()
-                    == Some(crate::zone_check::manifest::BACKEND_ID)
-                {
-                    if let Some(input) = &input {
-                        let mut original = reference_budget
-                            .lock()
-                            .map_err(|_| PackageRunError::Document(AnalyzeDocumentError::Fault))?;
-                        input
-                            .prepare_task_selection(&declaration, ordinal, &mut original, cancel)
-                            .map_err(|failure| {
-                                input_refusal(PendingPackageForm::Preparation(failure))
-                            })?
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
+                let prepared_task = task_preparation::selection(
+                    input.as_ref(),
+                    &reference_budget,
+                    &declaration,
+                    ordinal,
+                    selection.backend.as_deref(),
+                    cancel,
+                )?;
                 match reads.schedule(
                     index,
                     name,
@@ -1797,6 +1743,7 @@ fn resolve_names<'s>(
                         detail.insert("node".to_owned(), json!(node));
                         return Ok(Named::Settled(ResolvedItem::Settled {
                             claim_name: Some(name.to_owned()),
+                            scoped: false,
                             record: Box::new(TerminalRecord::disposition_unsupported(
                                 index,
                                 CatalogCode::new("unsupported_construct", "not-yet-implemented"),
@@ -2252,6 +2199,7 @@ fn model_alias(index: RequestIndex, name: &str, identities: &[String]) -> Resolv
     detail.insert("identities".to_owned(), json!(identities));
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_capability", "model-alias"),
@@ -3235,6 +3183,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             detail.insert("member".to_owned(), json!("temporal.subject.protocol"));
             return Ok(Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(
                     TerminalRecord::disposition_declined(
                         index,
@@ -3401,6 +3350,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         {
             return Ok(Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(TerminalRecord::disposition_unsupported(
                     index,
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
@@ -3543,6 +3493,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let settled = |record| {
             Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(record),
             })
         };
@@ -3902,6 +3853,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             detail.insert("member".to_owned(), json!("temporal.max_depth"));
             return Ok(Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(TerminalRecord::disposition_invalid_request(
                     index,
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -3948,6 +3900,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             _ => {
                 return Ok(Resolution::Settled(ResolvedItem::Settled {
                     claim_name: Some(name.to_owned()),
+                    scoped: false,
                     record: Box::new(TerminalRecord::disposition_unsupported(
                         index,
                         fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),

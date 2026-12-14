@@ -263,7 +263,7 @@ pub struct TaskProductReport {
         Option<Box<fsl_replay::TemporalCounterexample<TaskProductTransition>>>,
 }
 
-/// Build EN-6's task-product item when `claim` names a release-backed
+/// Build EN-6's task-product item when the item's claim names a release-backed
 /// schedulability claim. `None` means the checked task set has no releases.
 #[implements("FR-940-AC-61", "FR-286-AC-31", "FR-940-AC-67")]
 #[implements("FR-237-AC-16")]
@@ -271,17 +271,15 @@ pub(super) fn item<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
     limits: super::AnalyzeLimits,
-    options: &super::ItemOptions,
-    claim: &'a OccurrenceKey,
-    index: RequestIndex,
+    item: &'a super::request::ClaimItem,
     cancel: &filament_exact::Cancel,
 ) -> Option<AnalyzeItem<'a>> {
     prepared_item(
         super::request::simulation(&analysis.model, binding, &limits),
         limits,
-        options,
-        claim,
-        index,
+        &item.options,
+        &item.claim,
+        item.request_index,
         cancel,
     )
 }

@@ -1934,16 +1934,8 @@ fn work<'a>(
             if negotiated.disposition.target().is_some_and(|backend| {
                 backend.id().as_str() == crate::zone_check::manifest::BACKEND_ID
             }) {
-                super::task_product_item::item(
-                    analysis,
-                    binding,
-                    *limits,
-                    &item.options,
-                    &item.claim,
-                    item.request_index,
-                    cancel,
-                )
-                .unwrap_or_else(absent)
+                super::task_product_item::item(analysis, binding, *limits, item, cancel)
+                    .unwrap_or_else(absent)
             } else {
                 super::schedule_item::schedule_item(
                     package,

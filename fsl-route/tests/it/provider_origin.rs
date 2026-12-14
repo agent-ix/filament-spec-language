@@ -10,14 +10,19 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::BackendId;
 use fsl_route::{
     descriptor_from_manifest, BackendDescriptor, Candidate, CandidateOutcome, ManifestMembers,
-    Mode, ProviderOrigin, RegistrationCause, Registry,
+    Mode, ProviderOrigin, ProviderParty, RegistrationCause, Registry,
 };
 use ix_trace_rs::trace;
 
 fn kani(origin: ProviderOrigin) -> BackendDescriptor {
+    kani_of(origin, ProviderParty::FirstParty)
+}
+
+fn kani_of(origin: ProviderOrigin, party: ProviderParty) -> BackendDescriptor {
     BackendDescriptor::new(
         Candidate::new(BackendId::new("kani")),
         origin,
+        party,
         [(Capability::OperationContract, Mode::Bounded)],
         Some(BTreeSet::from([DomainKind::Collection])),
         None,
@@ -40,6 +45,7 @@ fn descriptor_holds_the_origin_it_was_built_with() {
     let admitted = descriptor_from_manifest(
         Candidate::new(BackendId::new("plug")),
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         [(Some("value-validity"), Some("bounded"))],
         ManifestMembers {
             domains: Some(&["collection"]),
@@ -51,6 +57,52 @@ fn descriptor_holds_the_origin_it_was_built_with() {
     )
     .expect("a well-formed manifest is admitted");
     assert_eq!(admitted.origin(), ProviderOrigin::Process);
+}
+
+/// FR-288-AC-7: the party the host supplies is the one the descriptor holds,
+/// through both constructors, and descriptors differing only in party differ
+/// in no other member.
+#[test]
+#[trace("TC-772", "FR-288-AC-7")]
+fn descriptor_holds_the_party_it_was_built_with() {
+    for origin in [ProviderOrigin::Linked, ProviderOrigin::Process] {
+        let first = kani_of(origin, ProviderParty::FirstParty);
+        let third = kani_of(origin, ProviderParty::ThirdParty);
+        assert_eq!(first.party(), ProviderParty::FirstParty);
+        assert_eq!(third.party(), ProviderParty::ThirdParty);
+        assert_eq!(first.origin(), third.origin());
+        assert_eq!(first.id(), third.id());
+        assert_eq!(
+            first.advertises().collect::<std::collections::HashSet<_>>(),
+            third.advertises().collect::<std::collections::HashSet<_>>()
+        );
+        assert_ne!(first, third);
+    }
+
+    let from_manifest = |party| {
+        descriptor_from_manifest(
+            Candidate::new(BackendId::new("plug")),
+            ProviderOrigin::Process,
+            party,
+            [(Some("value-validity"), Some("bounded"))],
+            ManifestMembers {
+                domains: Some(&["collection"]),
+                fairness_kinds: None,
+                evidence_kinds: None,
+                memory_models: None,
+                reductions: None,
+            },
+        )
+        .expect("a well-formed manifest is admitted")
+    };
+    assert_eq!(
+        from_manifest(ProviderParty::ThirdParty).party(),
+        ProviderParty::ThirdParty
+    );
+    assert_eq!(
+        from_manifest(ProviderParty::FirstParty).party(),
+        ProviderParty::FirstParty
+    );
 }
 
 /// FR-288-AC-6: Linked and Process registrations of one identity conflict

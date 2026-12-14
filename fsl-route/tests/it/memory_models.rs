@@ -26,6 +26,7 @@ fn temporal(id: &str, models: &[MemoryModelName]) -> BackendDescriptor {
     BackendDescriptor::new(
         candidate(id),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Capability::TemporalSatisfaction, Mode::Unbounded)],
         None,
         None,
@@ -100,6 +101,7 @@ fn a_manifest_memory_models_member_is_read_and_its_absence_advertises_sc_only() 
         descriptor_from_manifest(
             candidate(id),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [(Some("temporal-satisfaction"), Some("unbounded"))],
             ManifestMembers {
                 domains: None,
@@ -135,6 +137,7 @@ fn a_defective_memory_models_member_refuses_the_registration() {
         descriptor_from_manifest(
             candidate("m"),
             ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [(Some(kind), Some("unbounded"))],
             ManifestMembers {
                 domains: None,
@@ -185,6 +188,7 @@ fn a_provider_with_dynamics_keeps_its_memory_models() {
     let descriptor = descriptor_from_manifest_with_dynamics(
         candidate("both"),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("temporal-satisfaction"), Some("unbounded"))],
         ManifestMembers {
             domains: None,
@@ -209,6 +213,7 @@ fn memory_models_are_judged_after_evidence_kinds() {
     let refusal = descriptor_from_manifest(
         candidate("late"),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("probabilistic-satisfaction"), Some("unbounded"))],
         ManifestMembers {
             domains: None,
@@ -243,6 +248,7 @@ fn a_dynamics_provider_retains_a_memory_model_refusal() {
     let refusal = descriptor_from_manifest_with_dynamics(
         candidate("both-invalid"),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some("temporal-satisfaction"), Some("unbounded"))],
         ManifestMembers {
             domains: None,

@@ -184,7 +184,7 @@ impl<'a> AnalyzeInputs<'a> {
             package: Package::Source(package),
             documents: &routed.documents,
             limits: routed.limits,
-            effective_certification: super::certification_for_profile(
+            effective_certification: CertificationPolicy::for_profile_selected(
                 routed.certification,
                 package.checker_record().assurance_profile_selected(),
             ),

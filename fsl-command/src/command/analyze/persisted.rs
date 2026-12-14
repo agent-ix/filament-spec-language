@@ -11,7 +11,7 @@ use filament_canonical::{Encode, Limits, Writer};
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
-use fsl_replay::planner::{read_analyze_record, EntryOrigin, ResultEntryRefusal};
+use fsl_replay::planner::{read_analyze_record, ResultEntryRefusal};
 use fsl_replay::{Certification, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue};
 use fsl_route::ProviderOrigin;
 use serde::{Deserialize, Serialize};
@@ -1326,6 +1326,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 })
                 .ok_or(AnalyzeReadError::Unsupported("/items/provider"))?;
             let origin = provider.origin();
+            let party = provider.party();
             if read.record["backend"].as_str() != Some(provider.id().as_str()) {
                 return Err(AnalyzeReadError::Context("/items/record/backend"));
             }
@@ -1339,10 +1340,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 &read.record,
                 read.request_index,
                 kind,
-                match origin {
-                    ProviderOrigin::Linked => EntryOrigin::FirstParty,
-                    ProviderOrigin::Process => EntryOrigin::Plugin,
-                },
+                party,
                 read.counterexample.is_some(),
             )?;
             if let Some(reached) = &entry.limit_reached {

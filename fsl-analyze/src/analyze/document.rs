@@ -240,6 +240,7 @@ impl ProtocolBindingRefusal {
         }
         ResolvedItem::Settled {
             claim_name: Some(claim.to_owned()),
+            scoped: false,
             record: Box::new(
                 TerminalRecord::disposition_declined(
                     index,
@@ -1722,6 +1723,10 @@ pub enum ResolvedItem {
     Settled {
         /// The declared name the item used, when it named one.
         claim_name: Option<String>,
+        /// Whether the item has an activation scope, so it carries FR-622's
+        /// `axes` though it has no request echo: a composition item settled
+        /// before its request is written.
+        scoped: bool,
         /// The settled record.
         record: Box<TerminalRecord>,
     },
@@ -1761,6 +1766,7 @@ fn unknown_claim(index: RequestIndex, name: &str) -> ResolvedItem {
     detail.insert("name".to_owned(), json!(name));
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_capability", "unknown-claim"),
@@ -1793,6 +1799,7 @@ fn sampling_refusal(
     detail.insert("member".to_owned(), json!(member));
     Some(ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -1804,6 +1811,7 @@ fn sampling_refusal(
 fn invalid_kind(index: RequestIndex, name: Option<&str>, cause: &'static str) -> ResolvedItem {
     ResolvedItem::Settled {
         claim_name: name.map(str::to_owned),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_capability", cause),
@@ -1830,6 +1838,7 @@ fn inapplicable_kind(
     };
     ResolvedItem::Settled {
         claim_name: name.map(str::to_owned),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             diagnostic.code,
@@ -1860,6 +1869,7 @@ fn unknown_option(
     detail.insert("option".to_owned(), json!(option));
     Some(ResolvedItem::Settled {
         claim_name: name.map(str::to_owned),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_capability", "unknown-option"),
@@ -2541,6 +2551,7 @@ fn resolve_call_item(
     else {
         return ResolvedItem::Settled {
             claim_name: Some(function.to_owned()),
+            scoped: false,
             record: Box::new(TerminalRecord::disposition_failed(
                 index,
                 filament_semantic_value::catalog::InternalFault::new(
@@ -2722,6 +2733,7 @@ fn resolve_derived(
         detail.insert("member".to_owned(), json!("temporal.max_depth"));
         return Some(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: false,
             record: Box::new(TerminalRecord::disposition_invalid_request(
                 index,
                 CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -2739,6 +2751,7 @@ fn resolve_derived(
     {
         return Some(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: false,
             record: Box::new(TerminalRecord::disposition_unsupported(
                 index,
                 fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
@@ -2948,6 +2961,7 @@ fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem 
     detail.insert("member".to_owned(), json!(member));
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(
             TerminalRecord::disposition_declined(
                 index,
@@ -3146,6 +3160,7 @@ fn invalid_member_cause(
     detail.insert("member".to_owned(), json!(member));
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_runtime_input", cause),
@@ -3230,6 +3245,7 @@ fn resolve_protocol_freedom(
         detail.insert("member".to_owned(), json!("temporal.subject.protocol"));
         return Some(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: false,
             record: Box::new(
                 TerminalRecord::disposition_declined(
                     index,
@@ -5984,6 +6000,28 @@ struct ItemReads<'r> {
     engines: super::EngineBounds,
 }
 
+/// An item settled without running, as the writer takes it.
+struct SettledItem {
+    /// The declared name the item used, when it has no echo to name it.
+    claim_name: Option<String>,
+    /// Whether an item with no echo has an activation scope, so it carries
+    /// FR-622's `axes`.
+    scoped: bool,
+    /// The settled record.
+    record: TerminalRecord,
+}
+
+impl SettledItem {
+    /// The record of an item whose echo names it and states its scope.
+    fn echoed(record: TerminalRecord) -> Self {
+        Self {
+            claim_name: None,
+            scoped: false,
+            record,
+        }
+    }
+}
+
 /// The resolved items of a run, negotiated: the items to analyze, the
 /// items negotiation ran for that no route reads, the items settled
 /// without running, each claim item's echo and the simulation items.
@@ -5997,7 +6035,7 @@ struct Negotiation {
     gates: BTreeMap<RequestIndex, Vec<composition_item::Guarantee>>,
     negotiated: Vec<NegotiatedItem>,
     unrouted_items: Vec<RequestIndex>,
-    settled: BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
+    settled: BTreeMap<RequestIndex, SettledItem>,
     echoes: BTreeMap<RequestIndex, Echo>,
     simulations: Vec<super::SimulationItem>,
 }
@@ -6014,7 +6052,7 @@ fn negotiate_items(
     // Items negotiation ran for but no route reads: settled by its
     // `unsupported` disposition.
     let mut unrouted_items: Vec<RequestIndex> = Vec::new();
-    let mut settled: BTreeMap<RequestIndex, (Option<String>, TerminalRecord)> = BTreeMap::new();
+    let mut settled: BTreeMap<RequestIndex, SettledItem> = BTreeMap::new();
     let mut echoes: BTreeMap<RequestIndex, Echo> = BTreeMap::new();
     let mut simulations: Vec<super::SimulationItem> = Vec::new();
     let mut components = BTreeMap::new();
@@ -6026,8 +6064,19 @@ fn negotiate_items(
                 simulations.push(*item);
                 continue;
             }
-            ResolvedItem::Settled { claim_name, record } => {
-                settled.insert(record.request_index(), (claim_name, *record));
+            ResolvedItem::Settled {
+                claim_name,
+                scoped,
+                record,
+            } => {
+                settled.insert(
+                    record.request_index(),
+                    SettledItem {
+                        claim_name,
+                        scoped,
+                        record: *record,
+                    },
+                );
                 continue;
             }
             ResolvedItem::Claim(claim) => {
@@ -6114,13 +6163,13 @@ fn negotiate_items(
         if settles_natively {
             settled.insert(
                 item.request_index,
-                (None, composition_native::placeholder(item.request_index)),
+                SettledItem::echoed(composition_native::placeholder(item.request_index)),
             );
             continue;
         }
         if let Some(record) = before {
             // FR-1044: settled before negotiation, with its echo.
-            settled.insert(item.request_index, (None, *record));
+            settled.insert(item.request_index, SettledItem::echoed(*record));
             continue;
         }
         reads
@@ -6147,7 +6196,7 @@ fn negotiate_items(
                     )
                 }
             };
-            settled.insert(item.request_index, (None, record));
+            settled.insert(item.request_index, SettledItem::echoed(record));
             continue;
         }
         let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates);
@@ -6176,14 +6225,11 @@ fn negotiate_items(
             unrouted_items.push(item.request_index);
             settled.insert(
                 item.request_index,
-                (
-                    None,
-                    TerminalRecord::disposition_unsupported(
-                        item.request_index,
-                        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                        detail,
-                    ),
-                ),
+                SettledItem::echoed(TerminalRecord::disposition_unsupported(
+                    item.request_index,
+                    fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                    detail,
+                )),
             );
             continue;
         }
@@ -6298,10 +6344,11 @@ fn replay_was_published(
 )]
 #[implements("FR-621-AC-36")]
 #[implements("FR-621-AC-18")]
+#[implements("FR-622-AC-5")]
 #[implements("FR-621-AC-42")]
 fn write_run(
     mut outcome: SettledParts,
-    settled: BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
+    settled: BTreeMap<RequestIndex, SettledItem>,
     echoes: &BTreeMap<RequestIndex, Echo>,
     targets: &BTreeMap<RequestIndex, BackendId>,
     routes: &BTreeMap<RequestIndex, super::ItemRoute>,
@@ -6321,8 +6368,20 @@ fn write_run(
         .collect();
     let mut settled_names = BTreeMap::new();
     let mut settled_diagnostic_items = Vec::new();
-    for (index, (name, record)) in settled {
-        settled_names.insert(index, name);
+    let mut settled_scoped = BTreeSet::new();
+    for (
+        index,
+        SettledItem {
+            claim_name,
+            scoped,
+            record,
+        },
+    ) in settled
+    {
+        settled_names.insert(index, claim_name);
+        if scoped {
+            settled_scoped.insert(index);
+        }
         if limits.diagnostics.is_some() && operation == fsl_replay::Operation::Prove {
             settled_diagnostic_items.push(fsl_replay::DiagnosticItemContext {
                 request_index: record.request_index(),
@@ -6540,6 +6599,11 @@ fn write_run(
         })
         .flatten();
         let mut axes = OutcomeAxes::of_record(record.value(), disposed);
+        // FR-622: a natively settled composition states the basis FSpec FR-489
+        // gives its label, not the table's `closed-scope` for a proof.
+        if let Some(settlement) = native.get(&index).and_then(|native| native.settlement) {
+            axes.settlement = Some(settlement);
+        }
         if !disposed {
             if let Some(super::Counterexample::StateGraph(graph)) = outcome
                 .counterexamples
@@ -6560,7 +6624,7 @@ fn write_run(
                 identity: echo.and_then(|echo| echo.identity.clone()),
                 target,
                 detail,
-                scoped: echo.is_some_and(|echo| echo.scoped),
+                scoped: echo.map_or_else(|| settled_scoped.contains(&index), |echo| echo.scoped),
                 axes,
                 producer: record
                     .producer(targets.get(&index))

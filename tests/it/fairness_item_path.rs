@@ -68,6 +68,7 @@ fn registry() -> Registry {
         let descriptor = descriptor_from_manifest(
             Candidate::new(BackendId::new(id)),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(Some("temporal-satisfaction"), Some("unbounded"))],
             ManifestMembers {
                 domains: None,

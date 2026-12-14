@@ -3209,13 +3209,11 @@ impl<'a> ModelSystem<'a> {
                         )?,
                     )
                 }
-                _ => AdmittedModel::Source(
-                    fsl_package_read::bare::state_model_with_population_domains(
-                        selections,
-                        types,
-                        normalized_models,
-                    )?,
-                ),
+                _ => AdmittedModel::Source(fsl_package_read::bare::state_model_with_population_domains(
+                    selections,
+                    types,
+                    normalized_models,
+                )?),
             },
         };
         let populations = model.populations();

@@ -283,8 +283,12 @@ fn fixed(verdict: ProviderVerdict) -> Answer {
             .items()
             .iter()
             .map(|item| {
-                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
-                    .expect("a test request index is an FR-331-safe count")
+                fsl_analyze::provider::ProviderAnswer::new(
+                    item.index(),
+                    item.kind(),
+                    verdict.clone(),
+                )
+                .expect("a test request index is an FR-331-safe count")
             })
             .collect()
     }))
@@ -320,7 +324,12 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
 /// option `profile`, which an item sends only to a backend it names
 /// (FR-967).
 fn composition_provider(seen: &Seen, answer: Answer) -> fsl_analyze::analyze::Engine {
-    composition_provider_of(seen, answer, fsl_route::ProviderOrigin::Process)
+    composition_provider_of(
+        seen,
+        answer,
+        fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+    )
 }
 
 /// [`composition_provider`] registered with `origin`.
@@ -328,11 +337,13 @@ fn composition_provider_of(
     seen: &Seen,
     answer: Answer,
     origin: fsl_route::ProviderOrigin,
+    party: fsl_route::ProviderParty,
 ) -> fsl_analyze::analyze::Engine {
     use filament_checked::model::capability::Capability;
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(PROVIDER)),
         origin,
+        party,
         vec![(
             Some(capability_wire(Capability::Composition)),
             Some(fsl_route::Mode::Unbounded.to_wire()),
@@ -1267,6 +1278,7 @@ fn an_assume_guarantee_proof_stands_only_over_proved_components() {
             &seen,
             fixed(ProviderVerdict::Proved),
             fsl_route::ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
         )],
     );
     let document = run.document();
@@ -2609,4 +2621,179 @@ fn a_cycle_under_a_selected_composition_profile_settles_as_any_cycle() {
         "{document}"
     );
     assert_eq!(run.exit, 21, "{document}");
+}
+
+/// The FSpec FR-521 `axes` object: `activation`, `execution`, `truth` and
+/// `settlement`, `None` written as `null`.
+fn axes(activation: &str, execution: Option<&str>, truth: Option<&str>, settlement: &str) -> Value {
+    json!({
+        "activation": activation,
+        "execution": execution,
+        "truth": truth,
+        "settlement": settlement,
+    })
+}
+
+/// FSpec FR-521-AC-2: a composition item has an activation scope, so the
+/// `unsupported` cycle answer carries the disposition row's axes
+/// `unavailable`/`null`/`null`/`unavailable`, which FSpec FR-489's cycle row
+/// (basis `unavailable`) and FR-520 (`axes.settlement` is the basis) agree on.
+#[trace("FR-622-AC-3", "FSpec-FR-521-AC-2")]
+#[test]
+fn a_cycle_composition_item_carries_unavailable_axes() {
+    let ws = Workspace::new("compose-axes-cycle");
+    let run = analyze(&request(&ws, &system(), json!([composition("SysCycleAG")])));
+    let item = &run.document()["items"][0];
+    assert_cycle_answer(item, "SysCycleAG");
+    assert_eq!(
+        item["axes"],
+        axes("unavailable", None, None, "unavailable"),
+        "{item}"
+    );
+}
+
+/// FSpec FR-176-AC-8 and FR-489's `Settlement` table: a composition proved
+/// by rule AG-1 settles by `decisive-witness`, its premise discharge record,
+/// not by a closed scope of its own.
+#[trace("FSpec-FR-176-AC-8", "FSpec-FR-489-AC-3")]
+#[test]
+fn a_proved_composition_settles_by_decisive_witness() {
+    let ws = Workspace::new("compose-axes-proved");
+    let run = analyze(&request(&ws, &system(), json!([composition("SysAGRely")])));
+    let item = &run.document()["items"][0];
+    assert_native_proved(item);
+    assert_eq!(item["axes"]["settlement"], "decisive-witness", "{item}");
+}
+
+/// `SysAGFenced`: `PA::Fenced` is conditional on weak fairness of
+/// `M::Counter::inc`, which the composition never supplies, so its fairness
+/// premise stays undischarged.
+const AG_FENCED: &str = "compose SysAGFenced rule assume-guarantee { \
+     component PA from A using M; component PB from B using M; \
+     guarantee PA::Fenced; guarantee PB::Capped; }\n";
+
+/// The document of `items` over `test/system` with `SysAGFenced`, its
+/// request's `require_certified` set to `certified`.
+fn axes_run(ws: &Workspace, items: Value, certified: bool) -> Value {
+    let body = format!("{}{AG_FENCED}", system());
+    let path = request(ws, &body, items);
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the request reads")).expect("JSON");
+    document["request"]["require_certified"] = json!(certified);
+    let path = ws.write("analyze.json", document.to_string().as_bytes());
+    analyze(&path).document()
+}
+
+/// FR-622-AC-5 over every outcome a composition item settles with: each
+/// carries `axes`, the FSpec FR-521 row of its label, with a natively
+/// settled composition's `settlement` the FSpec FR-489 basis of its label.
+/// Each expected value is derived from those tables, not from a run.
+#[trace("FR-622-AC-5", "FR-622-AC-3", "FSpec-FR-521-AC-2", "FSpec-FR-176-AC-8")]
+#[trace("FSpec-FR-489-AC-3", "FSpec-FR-489-AC-4", "FSpec-FR-489-AC-12")]
+#[test]
+fn every_composition_outcome_carries_its_axes() {
+    let proved = axes(
+        "active",
+        Some("completed"),
+        Some("true"),
+        "decisive-witness",
+    );
+    let refuted = axes(
+        "active",
+        Some("completed"),
+        Some("false"),
+        "decisive-counterexample",
+    );
+    let inconclusive = axes("active", Some("completed"), None, "unsettled");
+    let unavailable = axes("unavailable", None, None, "unavailable");
+    let ws = Workspace::new("compose-axes-table");
+    let rows: [(&str, Value, &str, Option<&str>, &Value); 9] = [
+        // FR-489 "Every premise discharged": `proved`, `decisive-witness`;
+        // the FR-622 composition exception to FR-521's `closed-scope`.
+        (
+            "SysAGRely",
+            axes_run(&ws, json!([composition("SysAGRely")]), false),
+            "proved",
+            None,
+            &proved,
+        ),
+        // FR-489 "real counterexample": `refuted`, `decisive-counterexample`;
+        // FR-521's `refuted` row.
+        (
+            "SysAGLive",
+            analyze(&scope_request(&ws, json!([composition("SysAGLive")]))).document(),
+            "refuted",
+            None,
+            &refuted,
+        ),
+        // FR-489 "Interface mismatch": `refuted`, `decisive-counterexample`.
+        (
+            "SysAbsent",
+            axes_run(&ws, json!([composition("SysAbsent")]), false),
+            "refuted",
+            None,
+            &refuted,
+        ),
+        // FR-489 "no supplied guarantee discharges": `inconclusive`,
+        // `unsettled`, `premise-unproved`; FR-521's `inconclusive` row.
+        (
+            "SysAGFenced",
+            axes_run(&ws, json!([composition("SysAGFenced")]), false),
+            "inconclusive",
+            Some("premise-unproved"),
+            &inconclusive,
+        ),
+        // FR-520 `require_certified`: an uncertified proof settles
+        // `inconclusive` `proof-not-certified`; FR-521's `inconclusive` row,
+        // and FR-489's `unsettled` basis of that label.
+        (
+            "SysAGRely",
+            axes_run(&ws, json!([composition("SysAGRely")]), true),
+            "inconclusive",
+            Some("proof-not-certified"),
+            &inconclusive,
+        ),
+        // FR-489 cycle row: `unsupported`, `unavailable`; FR-521's
+        // disposition row.
+        (
+            "SysCycleAG",
+            axes_run(&ws, json!([composition("SysCycleAG")]), false),
+            "unsupported",
+            None,
+            &unavailable,
+        ),
+        // FR-489 "outside rule AG-1's scope": `unsupported`, `unavailable`.
+        (
+            "SysAGSubj",
+            analyze(&scope_request(&ws, json!([composition("SysAGSubj")]))).document(),
+            "unsupported",
+            None,
+            &unavailable,
+        ),
+        (
+            "SysAGWindow",
+            analyze(&scope_request(&ws, json!([composition("SysAGWindow")]))).document(),
+            "unsupported",
+            None,
+            &unavailable,
+        ),
+        // FR-489 "unsupported composition rule": `unsupported`,
+        // `unavailable`.
+        (
+            "Sys",
+            axes_run(&ws, json!([composition("Sys")]), false),
+            "unsupported",
+            None,
+            &unavailable,
+        ),
+    ];
+    for (name, document, expected, cause, expected_axes) in rows {
+        let item = &document["items"][0];
+        assert_eq!(item["claim_name"], name, "{document}");
+        assert_eq!(label(item), expected, "{name}: {document}");
+        if let Some(cause) = cause {
+            assert_eq!(item["record"]["cause"]["kind"], cause, "{name}: {item}");
+        }
+        assert_eq!(&item["axes"], expected_axes, "{name}: {item}");
+    }
 }

@@ -20,6 +20,10 @@ fn descriptor(
     descriptor_from_manifest(
         Candidate::new(BackendId::new(id)),
         origin,
+        match origin {
+            ProviderOrigin::Linked => fsl_route::ProviderParty::FirstParty,
+            ProviderOrigin::Process => fsl_route::ProviderParty::ThirdParty,
+        },
         [(Some(kind), Some("unbounded"))],
         ManifestMembers {
             evidence_kinds: evidence_labels.as_ref().map(|labels| labels.as_slice()),
@@ -203,6 +207,7 @@ fn manifest_admission_refuses_exact_bad_kind_and_mode_without_replacement() {
         let refusal = descriptor_from_manifest(
             backend.clone(),
             ProviderOrigin::Process,
+            fsl_route::ProviderParty::ThirdParty,
             [(kind, mode)],
             ManifestMembers::default(),
         )
@@ -217,6 +222,7 @@ fn manifest_admission_refuses_exact_bad_kind_and_mode_without_replacement() {
     let accepted = descriptor_from_manifest(
         backend.clone(),
         ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         [(Some("value-validity"), Some("unbounded"))],
         ManifestMembers::default(),
     )

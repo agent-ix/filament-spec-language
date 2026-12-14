@@ -4352,7 +4352,7 @@ fn supplied_false_transfer_proof_is_uncertified_and_policy_withholds_it() {
 #[test]
 #[trace("FR-1030-AC-3", "FR-1030-AC-13", "FR-1031-AC-4")]
 fn supplied_transfer_pairs_bind_result_index_and_kind_before_admission() {
-    use fsl_replay::planner::{read_result_entry, EntryOrigin};
+    use fsl_replay::planner::{read_result_entry, ProviderParty};
     let seed = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
     let (_, seed_value) = transfer_run_over(&[("refinement_transfer", seed.clone())], true, true);
     let premises = &transfer(&seed_value, "PrevSafe")["transfer"]["premises"];
@@ -4388,7 +4388,7 @@ fn supplied_transfer_pairs_bind_result_index_and_kind_before_admission() {
             let pair = request.pointer_mut(slot).unwrap();
             pair["result"][member] = changed;
             assert!(
-                read_result_entry(&pair["result"], 0, EntryOrigin::FirstParty).is_ok(),
+                read_result_entry(&pair["result"], 0, ProviderParty::FirstParty).is_ok(),
                 "the individual entry is valid; {member} targets the request/result join"
             );
             let (exit, value) = transfer_run_over(&[("refinement_transfer", request)], true, true);
@@ -4460,7 +4460,7 @@ fn checked_transfer_fairness_cannot_be_overridden_by_proved_premises() {
 fn checked_transfer_refuses_certified_records_without_original_obligation_custody() {
     use crate::support::refinement_cas::{self, Variant};
     use fsl_replay::planner::{
-        read_premise_item, read_result_entry, settle_transfer, Budget, EntryOrigin,
+        read_premise_item, read_result_entry, settle_transfer, Budget, ProviderParty,
     };
     let member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
     let (_, seed) = transfer_run_over(&[("refinement_transfer", member)], true, true);
@@ -4473,7 +4473,7 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
         .each_ref()
         .map(|entry| read_premise_item(&entry["request"]).expect("a complete slot key"));
     let records = supplied.each_ref().map(|entry| {
-        read_result_entry(&entry["result"], 0, EntryOrigin::FirstParty)
+        read_result_entry(&entry["result"], 0, ProviderParty::FirstParty)
             .expect("the uncapped reader admits the certified spelling")
     });
     let packages = refinement_cas::packages(Variant::CAS);
