@@ -110,7 +110,7 @@ pub(crate) fn document() -> Json {
             "relationships": [{
                 "identity": model::id("relationship/Node-owns-Node"), "category": "structural", "composite": false,
             "direction": "source-to-target", "origin": {"source": {"sourceIdentity": model::id("spec"), "path": "model.fspec", "startLine": 1, "startColumn": 1}},
-                "sourceEnd": {"type": model::id("Node"), "role": "owns", "multiplicity": {"lower": 0, "upper": 1, "ordered": false, "unique": true}},
+                "sourceEnd": {"type": model::id("Node"), "role": "owner", "multiplicity": {"lower": 0, "upper": 1, "ordered": false, "unique": true}},
                 "targetEnd": {"type": model::id("Node"), "role": "owned", "multiplicity": {"lower": 0, "upper": 1, "ordered": false, "unique": true}}
             }]
         }),
@@ -174,7 +174,7 @@ pub(crate) fn document_ep() -> Json {
             "fields": [model::field("Other", "marker", "ix://filament/native/Boolean"),
                        optional(model::field("Other", "next", &model::id("Other")))],
             "relationships": [{
-                "identity": model::id("relationship/Other-source-Other"), "category": "structural", "composite": false,
+                "identity": model::id("relationship/Other-otherLinks-Other"), "category": "structural", "composite": false,
                 "direction": "source-to-target", "origin": {"source": {"sourceIdentity": model::id("spec"), "path": "model.fspec", "startLine": 1, "startColumn": 1}},
                 "sourceEnd": {"type": model::id("Other"), "role": "source", "multiplicity": {"lower": 0, "upper": 1, "ordered": false, "unique": true}},
                 "targetEnd": {"type": model::id("Other"), "role": "target", "multiplicity": {"lower": 0, "upper": 1, "ordered": false, "unique": true}}

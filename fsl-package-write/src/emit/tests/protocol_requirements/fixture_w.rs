@@ -60,7 +60,7 @@ pub(in crate::emit::tests) fn document() -> Vec<u8> {
                 "order",
             );
             relationship["identity"] =
-                json!("ix://acme/orders/relationship/OrderView-shipments-Shipment");
+                json!("ix://acme/orders/relationship/OrderView-OrderShipment-Shipment");
             relationship["sourceEnd"]["type"] = json!("ix://acme/orders/OrderView");
             relationship["targetEnd"]["type"] = json!("ix://acme/orders/Shipment");
             ty["relationships"] = json!([relationship]);
@@ -113,7 +113,7 @@ on each (opened: M::OrderStarted) {
   role Orders on M::OrderView;
   role Payments on M::Payment;
   role Fulfillment on M::Shipment;
-  relationship ShipmentOwner = M::shipments;
+  relationship ShipmentOwner = M::OrderShipment;
   channel Charges from Orders to Payments carries M::ChargeRequest
     ordering fifo by (message: M::ChargeRequest) { message.order }
     delivery at-least-once capacity 4 overflow reject;
@@ -333,7 +333,7 @@ fn tc134_read_retains_static_refund_provenance() {
     assert_eq!(relationships.len(), 1);
     assert_eq!(
         relationships[0]["owner"]["node"],
-        "ix://acme/orders/relationship/OrderView-shipments-Shipment"
+        "ix://acme/orders/relationship/OrderView-OrderShipment-Shipment"
     );
     let clause = node_of(&lowered.wire, "protocol", "protocol_clause");
     assert_eq!(
@@ -975,20 +975,19 @@ fn origin_w_rebinds_the_capture_without_a_trigger() {
 fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
     let mut domain: Value = serde_json::from_slice(&document()).unwrap();
     let mut second = domain["types"][0]["relationships"][0].clone();
-    second["identity"] = json!("ix://acme/orders/relationship/OrderView-returns-Shipment");
-    second["sourceEnd"]["role"] = json!("returns");
+    second["identity"] = json!("ix://acme/orders/relationship/OrderView-ReturnedShipment-Shipment");
     domain["types"][0]["relationships"]
         .as_array_mut()
         .unwrap()
         .push(second);
     let document = crate::emit::tests::wire_bytes(&domain).unwrap();
-    let declaration = "relationship ShipmentOwner = M::shipments;";
+    let declaration = "relationship ShipmentOwner = M::OrderShipment;";
     let first = lower_with(
         document.clone(),
         PROFILES_W,
         &W.replace(
             declaration,
-            &format!("{declaration}\nrelationship Returns = M::returns;"),
+            &format!("{declaration}\nrelationship Returns = M::ReturnedShipment;"),
         ),
     );
     let second = lower_with(
@@ -996,10 +995,10 @@ fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
         PROFILES_W,
         &W.replace(
             declaration,
-            &format!("relationship Returns = M::returns;\n{declaration}"),
+            &format!("relationship Returns = M::ReturnedShipment;\n{declaration}"),
         ),
     );
-    let repeated = lower_with(document, PROFILES_W, &W.replace(declaration, &format!("{declaration}\nrelationship Returns = M::returns;\nrelationship SameShipment = M::shipments;")));
+    let repeated = lower_with(document, PROFILES_W, &W.replace(declaration, &format!("{declaration}\nrelationship Returns = M::ReturnedShipment;\nrelationship SameShipment = M::OrderShipment;")));
     for lowered in [&first, &second, &repeated] {
         assert!(lowered.verified, "{}", lowered.text);
         assert_eq!(activation_rows(lowered).len(), 1);
@@ -1095,7 +1094,7 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
                 model M = \"acme/orders\";\n\
                 protocol OrderFlow using p over (view: M::OrderView) on origin {\n\
                 role Orders on M::OrderView;\n\
-                relationship ShipmentOwner = M::shipments;\n\
+                relationship ShipmentOwner = M::OrderShipment;\n\
                 run sequence Main {}\n\
                 finish Closed as (closed: Boolean) {true};\n}\n";
     let graph = assemble_with_models(unit.as_bytes(), &packages)
@@ -1113,7 +1112,7 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
     assert_eq!(protocol.relationships().len(), 1);
     assert_eq!(
         protocol.relationships()[0].key().node,
-        "ix://acme/orders/relationship/OrderView-shipments-Shipment"
+        "ix://acme/orders/relationship/OrderView-OrderShipment-Shipment"
     );
     let ends: Vec<_> = protocol.relationships()[0]
         .ends()
@@ -1151,7 +1150,7 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
             "wrong-export",
         ),
     ] {
-        let text = unit.replace("M::shipments", &format!("M::{target}"));
+        let text = unit.replace("M::OrderShipment", &format!("M::{target}"));
         let refusals = assemble_with_models(text.as_bytes(), &packages)
             .expect("source assembles")
             .check(
