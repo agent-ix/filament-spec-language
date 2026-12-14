@@ -425,6 +425,26 @@ fn item_named<'a>(document: &'a Value, claim: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no item {claim}: {document}"))
 }
 
+/// The diagnostic of the item named `claim` when it settled a stage limit on
+/// `setting`; `None` when the item settled otherwise or the run refused before
+/// any item (an accepted bound can run on into a later stage).
+fn limit_diagnostic<'a>(document: &'a Value, claim: &str, setting: &str) -> Option<&'a Value> {
+    let item = document["items"]
+        .as_array()?
+        .iter()
+        .find(|item| item["claim_name"] == claim)?;
+    let diagnostic = &item["record"]["diagnostic"];
+    (diagnostic["detail"]["setting"] == setting).then_some(diagnostic)
+}
+
+/// A decimal catalog field of a limit detail.
+fn detail_count(detail: &Value, field: &str) -> u64 {
+    detail[field]
+        .as_str()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or_else(|| panic!("no {field}: {detail}"))
+}
+
 /// FR-255-AC-1: an emit or replay-read limit below the package's need settles
 /// the affected item `incomplete` with `stage_limit_exceeded` and its catalog
 /// record's `kind`, `bound`, `actual` and `setting`, and the request exits 22,
@@ -488,47 +508,94 @@ fn analyze_emit_output_bytes_limit_is_incomplete_not_internal_failure() {
             );
         }
     }
-    // `emit.use_location_work_units`: the counter that crossed the bound.
+    // `emit.use_location_work_units`: the refused charge lands on the running
+    // total, so the request's whole charge `total` is the smallest bound that
+    // is not refused, and the refusal one below it reports exactly `total`.
     for (path, claim) in items {
-        let outcome = analyze_with_limit(path, Setting::EmitUseLocationWorkUnits, 1);
-        let document = outcome.expect("analyze", "incomplete", 22);
-        let diagnostic = &item_named(document, claim)["record"]["diagnostic"];
+        let setting = "emit.use_location_work_units";
+        let refused = |bound| analyze_with_limit(path, Setting::EmitUseLocationWorkUnits, bound);
+        let first = refused(1);
+        let document = first.expect("analyze", "incomplete", 22);
+        let diagnostic = limit_diagnostic(document, claim, setting)
+            .unwrap_or_else(|| panic!("{claim}: no work limit item: {document}"));
         assert_eq!(
             diagnostic["code"], "stage_limit_exceeded",
             "{claim}: {document}"
         );
+        assert_eq!(
+            diagnostic["cause"], "work-budget-exceeded",
+            "{claim}: {diagnostic}"
+        );
         let detail = &diagnostic["detail"];
         assert_eq!(detail["kind"], "work-budget-exceeded", "{claim}: {detail}");
+        assert_eq!(detail["bound"], "1", "{claim}: {detail}");
+        let reached = detail_count(detail, "actual");
+        // Measure the total charge: double until a bound is accepted, then
+        // bisect between the last refused and the first accepted bound.
+        let (mut low, mut high) = (1u64, 2u64);
+        while limit_diagnostic(&refused(high).document, claim, setting).is_some() {
+            (low, high) = (high, high * 2);
+            assert!(high < 1 << 40, "{claim}: the work charge never fits");
+        }
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if limit_diagnostic(&refused(middle).document, claim, setting).is_some() {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        let total = high;
+        assert!(
+            1 < reached && reached <= total,
+            "{claim}: {reached} of {total}"
+        );
+        let below = refused(total - 1);
+        let document = below.expect("analyze", "incomplete", 22);
+        let diagnostic = limit_diagnostic(document, claim, setting)
+            .unwrap_or_else(|| panic!("{claim}: no work limit item below the total: {document}"));
         assert_eq!(
-            detail["setting"], "emit.use_location_work_units",
+            diagnostic["cause"], "work-budget-exceeded",
+            "{claim}: {diagnostic}"
+        );
+        let detail = &diagnostic["detail"];
+        assert_eq!(
+            detail["bound"],
+            (total - 1).to_string(),
             "{claim}: {detail}"
         );
-        assert_eq!(detail["bound"], "1", "{claim}: {detail}");
-        let actual: u64 = detail["actual"]
-            .as_str()
-            .and_then(|text| text.parse().ok())
-            .expect("actual");
-        assert!(actual > 1, "{claim}: {detail}");
+        assert_eq!(detail["actual"], total.to_string(), "{claim}: {detail}");
     }
-    // `replay.input_bytes`: each refusal's `actual` is the encoded size the
-    // reader measured when the bound was crossed, so raising the bound to it
-    // is exactly what the reader accepts next, and the chain ends at a bound
-    // that no longer refuses.
+    // `replay.input_bytes`: each refusal's `actual` is the encoded size N the
+    // reader measured. One byte below N refuses the same stage with actual
+    // exactly N; at N the run progresses, to a later measured stage or to the
+    // unrestricted outcome. No other setting counts as completion.
     for (path, claim) in [
         (&hyper_impossible, "CanStayZero"),
         (&hyper_reaches_three, "CanReachThree"),
     ] {
-        let mut bound = 0u64;
-        let mut refusals = 0;
+        let setting = "replay.input_bytes";
+        let unrestricted = analyze(path);
+        let expected = &item_named(&unrestricted.document, claim)["record"]["result"];
+        let (mut bound, mut stages) = (0u64, 0);
         loop {
             let outcome = analyze_with_limit(path, Setting::ReplayInputBytes, bound);
-            let diagnostic = &item_named(&outcome.document, claim)["record"]["diagnostic"];
-            if diagnostic["detail"]["setting"] != "replay.input_bytes" {
+            let Some(diagnostic) = limit_diagnostic(&outcome.document, claim, setting) else {
+                let settled = &item_named(&outcome.document, claim)["record"]["result"];
+                assert_eq!(
+                    settled, expected,
+                    "{claim} at {bound}: {}",
+                    outcome.document
+                );
                 break;
-            }
+            };
             outcome.expect("analyze", "incomplete", 22);
             assert_eq!(
                 diagnostic["code"], "stage_limit_exceeded",
+                "{claim} {bound}: {diagnostic}"
+            );
+            assert_eq!(
+                diagnostic["cause"], "input-bytes-exceeded",
                 "{claim} {bound}: {diagnostic}"
             );
             let detail = &diagnostic["detail"];
@@ -541,16 +608,25 @@ fn analyze_emit_output_bytes_limit_is_incomplete_not_internal_failure() {
                 bound.to_string(),
                 "{claim} {bound}: {detail}"
             );
-            let actual: u64 = detail["actual"]
-                .as_str()
-                .and_then(|text| text.parse().ok())
-                .expect("actual");
-            assert!(actual > bound, "{claim} {bound}: {detail}");
-            bound = actual;
-            refusals += 1;
-            assert!(refusals <= 4, "{claim}: the reader never accepted a bound");
+            let measured = detail_count(detail, "actual");
+            assert!(measured > bound, "{claim} {bound}: {detail}");
+            let below = analyze_with_limit(path, Setting::ReplayInputBytes, measured - 1);
+            let diagnostic =
+                limit_diagnostic(&below.document, claim, setting).unwrap_or_else(|| {
+                    panic!("{claim}: no refusal below {measured}: {}", below.document)
+                });
+            let detail = &diagnostic["detail"];
+            assert_eq!(
+                detail["bound"],
+                (measured - 1).to_string(),
+                "{claim}: {detail}"
+            );
+            assert_eq!(detail["actual"], measured.to_string(), "{claim}: {detail}");
+            bound = measured;
+            stages += 1;
+            assert!(stages <= 4, "{claim}: the reader never accepted a bound");
         }
-        assert!(refusals >= 1 && bound > 1, "{claim}: {bound}");
+        assert!(stages >= 1, "{claim}: the zero bound did not refuse");
     }
 }
 
