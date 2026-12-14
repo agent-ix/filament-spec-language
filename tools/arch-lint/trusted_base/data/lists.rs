@@ -436,11 +436,11 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         &["R-45"],
     ),
     (
-        "fsl_replay_certificate_check::certificate::closed_form::recompute::recompute",
+        "fsl_replay_certificate_check::certificate::closed_form::check::CheckedSchedule::recompute",
         &["R-45"],
     ),
     (
-        "fsl_replay_certificate_check::certificate::closed_form::settle::settle",
+        "fsl_replay_certificate_check::certificate::closed_form::check::CheckedSchedule::settle",
         &["R-45"],
     ),
     (

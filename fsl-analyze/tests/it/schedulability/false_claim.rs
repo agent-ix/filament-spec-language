@@ -3,9 +3,10 @@
 //! not schedulable is not reproduced by the recomputation.
 
 use filament_checked::model::task::SchedulingPolicy;
+use fsl_engine_zone::task_admission::schedule::task_set as admit_task_set;
 use fsl_replay::{
-    admit_task_set, ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome,
-    JobIterates, TaskSet,
+    ClosedFormCheck, ClosedFormDisagreement, ClosedFormEvidence, ClosedFormOutcome, JobIterates,
+    TaskSet,
 };
 use ix_trace_rs::trace;
 
@@ -63,6 +64,36 @@ fn r45_a_schedule_forged_for_a_missed_deadline_disagrees_over_bound() {
         check(&false_set, &forged),
         ClosedFormCheck::Disagrees(ClosedFormDisagreement::OverBound {
             task: id("b"),
+            job: 0
+        })
+    );
+}
+
+/// FR-248-AC-2: a response time one too small for the response claim is
+/// rejected: `task` (C 2, T = D 4) has response time 2, evidence naming 2
+/// against the bound 1 exceeds it.
+#[trace("FR-248-AC-2")]
+#[test]
+fn a_response_time_over_its_bound_is_rejected() {
+    let set =
+        admit_task_set(set_name("Single"), vec![task("task", 2, 4, 1)]).expect("an admitted task set");
+    let response = super::subject(
+        set,
+        fsl_replay::ClosedFormScheduleClaim::Response {
+            task: id("task"),
+            bound: n(1),
+        },
+    );
+    let outcome = ClosedFormOutcome::Schedulable(ClosedFormEvidence::FixedPoints(vec![
+        fsl_replay::TaskFixpoint {
+            task: id("task"),
+            jobs: vec![JobIterates(vec![n(2), n(2)])],
+        },
+    ]));
+    assert_eq!(
+        check(&response, &outcome),
+        ClosedFormCheck::Disagrees(ClosedFormDisagreement::OverBound {
+            task: id("task"),
             job: 0
         })
     );

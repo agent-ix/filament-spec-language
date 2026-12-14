@@ -1034,17 +1034,12 @@ pub use call_replay_context::{
     run_with_replay_context, CallReplayContext, ReplayContextRun, RunWithReplayContext,
 };
 pub use certificate::closed_form::check::{
-    CertificateRefusal, ClaimTriple, ClosedFormResult,
+    CertificateRefusal, CheckedSchedule, ClaimTriple, ClosedFormResult,
 };
-pub use certificate::closed_form::recompute::{recompute, ClosedFormCheck, ClosedFormDisagreement};
-pub use certificate::closed_form::settle::settle;
+pub use certificate::closed_form::recompute::{ClosedFormCheck, ClosedFormDisagreement};
 pub use certificate::closed_form::task_set::{
-    admit_schedule_subject, admit_task_set, analysed as closed_form_analysed_tasks,
-    analysis as closed_form_analysis, bound as closed_form_response_bound,
-    by_priority as closed_form_tasks_by_priority,
-    higher_priority as closed_form_higher_priority_tasks, refusal_cause as task_set_refusal_cause,
-    refusal_code as task_set_refusal_code, ClosedFormScheduleClaim, ClosedFormTask,
-    ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
+    refusal_cause as task_set_refusal_cause, refusal_code as task_set_refusal_code,
+    ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
 };
 pub use certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
