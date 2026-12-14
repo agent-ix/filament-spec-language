@@ -10,9 +10,18 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_package_base::wire_id::{NativeWireGraphError, WireGraph};
 use ix_trace_rs::trace;
 
-fn with_protocol(check: impl FnOnce(&CheckedPackageV2)) {
+fn with_protocol(
+    check: impl FnOnce(
+        &CheckedPackageV2,
+        &fsl_package::BarePackage<'_>,
+        &fsl_semantics::model::intake::ModelPackageInput,
+    ),
+) {
     let documents = crate::litmus::Documents::new();
-    let checked = crate::litmus::package(&super::sb_unit(&super::sb_run("", "release", "acquire")));
+    let checked = crate::litmus::package_called(
+        "analyze-unit",
+        &super::sb_unit(&super::sb_run("", "release", "acquire")),
+    );
     let emission = fsl_package::emit(
         &checked,
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
@@ -25,7 +34,21 @@ fn with_protocol(check: impl FnOnce(&CheckedPackageV2)) {
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the original bytes strictly admit before the measured operation");
-    check(&admitted);
+    let mut supply_budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut supply_budget)
+        .expect("original identity rows");
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut supply_budget)
+        .expect("original equality witness");
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut supply_budget,
+        )
+        .expect("the original supply admits before input preparation");
+    check(&admitted, &bare, &documents.packages);
 }
 
 type Boundary = (NativeJoinCharge, NativeJoinDeniedCharge, NativeJoinLocus);
@@ -103,7 +126,7 @@ fn run(
 #[test]
 #[trace("FR-255-AC-18", "FR-255-AC-19", "FR-255-AC-66")]
 fn small_protocol_input_graph_keeps_its_exact_original_native_charge() {
-    with_protocol(|package| {
+    with_protocol(|package, _, _| {
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
         prior(&mut original);
         let (result, work, storage) = run(package, &mut original, &Cancel::new());
@@ -173,7 +196,7 @@ fn small_protocol_input_graph_keeps_its_exact_original_native_charge() {
 #[test]
 #[trace("FR-255-AC-66", "FR-940-AC-67")]
 fn small_protocol_input_graph_preserves_original_cancellation_before_work() {
-    with_protocol(|package| {
+    with_protocol(|package, _, _| {
         let cancel = Cancel::new();
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
         prior(&mut original);
@@ -191,6 +214,33 @@ fn small_protocol_input_graph_preserves_original_cancellation_before_work() {
                 work: 7,
                 storage: 0
             }
+        );
+    });
+}
+
+#[test]
+#[trace("FR-255-AC-66")]
+fn small_protocol_complete_input_uses_one_original_native_allowance() {
+    with_protocol(|package, bare, packages| {
+        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        prior(&mut original);
+        let input = fsl_eval::simulation::model::PackageModelInput::of_item_inputs_cancellable(
+            bare,
+            None,
+            &[],
+            packages,
+            Default::default(),
+            &Cancel::new(),
+            &mut original,
+        )
+        .expect("the complete original input is funded");
+        assert!(input.input().source_package().is_none());
+        let need = original.consumed();
+        eprintln!(
+            "small protocol complete input: nodes={}, work={}, storage={}, prior_work=7",
+            package.resolved_graph().nodes.len(),
+            need.work,
+            need.storage
         );
     });
 }
