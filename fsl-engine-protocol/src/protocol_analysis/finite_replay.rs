@@ -611,6 +611,7 @@ fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
 /// there, before a later stale step is reached.
 #[implements("FR-286-AC-41")]
 #[implements("FR-941-AC-4", "FR-941-AC-5")]
+#[implements("FR-1051-AC-43")]
 fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,

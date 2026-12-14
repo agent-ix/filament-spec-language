@@ -53,6 +53,7 @@ fn finite_replay_fault() -> EngineReport {
 
 /// Settle an engine fault through analyzer refusal vocabulary.
 #[implements("FSpec-FR-785-AC-2")]
+#[implements("FR-1051-AC-43")]
 fn finite_replay_report_fault(
     error: super::finite_replay::ReplayFault<fsl_replay::ModelCheckSettlementError>,
 ) -> EngineReport {
