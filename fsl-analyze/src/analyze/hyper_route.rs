@@ -477,6 +477,7 @@ fn single(
             let closed = clause.profile()
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension;
             if let (Some(document), false) = (wire.as_ref(), closed) {
+                let unavailable = super::clause_item::UnavailableEmission::default();
                 let replay = ReplayEnvelope {
                     package,
                     provision,
@@ -487,6 +488,7 @@ fn single(
                     clause,
                     document,
                     cancel,
+                    unavailable: &unavailable,
                 };
                 match replay.run(accounting, output_owner) {
                     Ok(true) => {}
@@ -496,6 +498,9 @@ fn single(
                         return Err(super::AnalyzeRefusal::ReplayMaterialization(original))
                     }
                     Ok(false) | Err(_) => {
+                        if let Some(refusal) = unavailable.take() {
+                            return Ok(EngineReport::Refused(Refusal::UnavailableEmission(refusal)));
+                        }
                         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
                     }
                 }
@@ -1017,6 +1022,7 @@ struct ReplayEnvelope<'r, 'a> {
     clause: &'r filament_checked::model::hyper::CheckedHyperClause,
     document: &'r serde_json::Value,
     cancel: &'r Cancel,
+    unavailable: &'r super::clause_item::UnavailableEmission,
 }
 
 #[implements("FR-621-AC-37")]
@@ -1056,13 +1062,16 @@ impl ReplayEnvelope<'_, '_> {
             .ok_or_else(|| fault("hyper-occurrence"))?;
         let node = occurrence.node().clone();
         let selections = super::clause_item::clock_selections(self.package, self.provision);
-        let package_provision = crate::provider::package_provision_for_analysis(
-            self.package,
-            &selections,
-            self.cancel,
-            self.limits.emit,
+        let package_provision = super::clause_item::complete_provision(
+            crate::provider::package_provision_for_analysis(
+                self.package,
+                &selections,
+                self.cancel,
+                self.limits.emit,
+            ),
+            self.unavailable,
         )
-        .map_err(|_| fault("package-emission"))?;
+        .map_err(Box::new)?;
         let fsl_package_base::AnalysisEmission::Complete(emission) = &package_provision.emission
         else {
             return Err(fault("package-emission"));

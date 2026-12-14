@@ -754,6 +754,59 @@ pub(crate) fn selected_model_subject_occurrence(
         })
 }
 
+/// The emission refusal a replay met, if any.
+pub(super) type UnavailableEmission = std::cell::RefCell<Option<Box<fsl_package_base::EmitRefusal>>>;
+
+/// The replay's fault for an emission the emitter refused. A refusal that
+/// carries its own catalog cause (the emit output limit, a missing temporal
+/// clock selection) is kept in `unavailable`: the item then settles the FR-621
+/// unavailable-graph disposition with that original refusal. Any other
+/// refusal is the replay's fault.
+#[implements("FR-621-AC-31")]
+pub(super) fn emission_fault(
+    refusal: fsl_package_base::EmitRefusal,
+    unavailable: &UnavailableEmission,
+) -> ReplayRefusal {
+    use fsl_package_base::EmitRefusal;
+    if matches!(
+        refusal,
+        EmitRefusal::OutputLimit(_)
+            | EmitRefusal::MissingTemporalClockSelection { .. }
+            | EmitRefusal::ClockSelection(_)
+    ) {
+        unavailable.replace(Some(Box::new(refusal)));
+    }
+    ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission"))
+}
+
+/// `provision` when its root emission is complete; otherwise the replay's
+/// fault, keeping the emitter's typed refusal as [`emission_fault`] does.
+#[implements("FR-621-AC-31")]
+pub(super) fn complete_provision(
+    provision: Result<fsl_package_base::PackageProvision, fsl_package::ImportViewRefusal>,
+    unavailable: &UnavailableEmission,
+) -> Result<fsl_package_base::PackageProvision, ReplayRefusal> {
+    use fsl_package_base::AnalysisEmission;
+    let refusal = match provision {
+        Ok(provision) if matches!(provision.emission, AnalysisEmission::Complete(_)) => {
+            return Ok(provision)
+        }
+        Ok(provision) => match provision.emission {
+            AnalysisEmission::GraphOnly { refusal, .. } | AnalysisEmission::Refused(refusal) => {
+                Some(refusal)
+            }
+            AnalysisEmission::Complete(_) => None,
+        },
+        Err(fsl_package::ImportViewRefusal::RootEmission { refusal }) => Some(*refusal),
+        Err(fsl_package::ImportViewRefusal::Emission { refusal, .. }) => refusal.map(|r| *r),
+        Err(_) => None,
+    };
+    Err(refusal.map_or_else(
+        || ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission")),
+        |refusal| emission_fault(refusal, unavailable),
+    ))
+}
+
 /// Preserve the checked acquisition's selections, deriving only model-owned rows
 /// not already supplied by that acquisition.
 pub(super) fn clock_selections(
