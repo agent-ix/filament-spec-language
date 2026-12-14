@@ -427,14 +427,19 @@ pub(super) fn run_protocol_item(
         family,
         Mode::Bounded,
         en1::BACKEND_ID,
-        move |cancel, _engine, _claim, _diagnostic, owner| {
-            settle_protocol_item(
+        move |cancel, engine, claim, diagnostic, owner| {
+            settle_protocol_item_with_diagnostics(
                 index,
+                Capability::TemporalSatisfaction,
+                engine,
+                claim,
                 item,
                 None,
                 &fsl_route::reductions::Reductions::default(),
                 owner,
                 cancel,
+                diagnostic,
+                std::convert::identity,
             )
         },
     )
@@ -496,6 +501,44 @@ pub(super) fn settle_protocol_item(
         });
     }
     Ok(report.with_accounting(accounting))
+}
+
+/// Settle a protocol item through the request-wide native producer when its
+/// admitted route requires diagnostics; otherwise keep the legacy result path.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(super) fn settle_protocol_item_with_diagnostics<T>(
+    index: RequestIndex,
+    kind: Capability,
+    engine: &super::Engine,
+    claim: Option<&OccurrenceKey>,
+    item: ProtocolItem<'_>,
+    constraint: Option<&str>,
+    reductions: &fsl_route::reductions::Reductions,
+    owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    diagnostic: Option<super::DiagnosticExecution<'_>>,
+    transform: T,
+) -> Result<EngineReport, AnalyzeRefusal>
+where
+    T: FnOnce(EngineReport) -> EngineReport,
+{
+    let Some(diagnostic) = diagnostic else {
+        return settle_protocol_item(index, item, constraint, reductions, owner, cancel)
+            .map(transform);
+    };
+    let original = settle_protocol_item_retaining_native_with(
+        item,
+        constraint,
+        reductions,
+        owner,
+        cancel,
+        (index, kind, engine, claim.cloned()),
+        diagnostic.load_buffering,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        Some(transform),
+    )?;
+    let record = super::diagnostics::finish_native_protocol_record(original)?;
+    Ok(EngineReport::Settled(Box::new(record)))
 }
 
 /// A protocol item's refusal as the analyzer settles it: a requires-bound
@@ -632,6 +675,7 @@ where
         Option<ObjectReference>,
         &mut OutputAdmission,
     ) -> Result<EngineReport, AnalyzeRefusal>,
+    T: FnOnce(EngineReport) -> EngineReport,
 {
     type Output = Result<EngineReport, AnalyzeRefusal>;
 
@@ -691,6 +735,42 @@ pub fn settle_protocol_item_retaining_native(
     diagnostics: &fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'_>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal> {
+    settle_protocol_item_retaining_native_with(
+        item,
+        constraint,
+        reductions,
+        owner,
+        cancel,
+        context,
+        diagnostics,
+        identity,
+        std::convert::identity,
+    )
+}
+
+/// Production protocol settlement that applies existing post-settlement
+/// adapters before the verdict is recorded and native diagnostics run.
+#[must_use = "retain the actual native diagnostic, original main record and consuming output token"]
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(crate) fn settle_protocol_item_retaining_native_with<T>(
+    item: ProtocolItem<'_>,
+    constraint: Option<&str>,
+    reductions: &fsl_route::reductions::Reductions,
+    owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    context: (
+        RequestIndex,
+        Capability,
+        &super::Engine,
+        Option<OccurrenceKey>,
+    ),
+    diagnostics: &fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'_>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    transform: Option<T>,
+) -> Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal>
+where
+    T: FnOnce(EngineReport) -> EngineReport,
+{
     let applicable = super::diagnostics::uses_ra(&item.request.subject.memory);
     let session = fsl_eval::simulation::model::native_protocol_session_policy();
     let (request, retained, finish) = protocol_settlement_parts(item, cancel, false);
@@ -708,6 +788,7 @@ pub fn settle_protocol_item_retaining_native(
         identity,
         session,
         applicable,
+        transform,
     };
     crate::model_check::check_protocol_finalizing(
         request,
@@ -719,9 +800,9 @@ pub fn settle_protocol_item_retaining_native(
     )
 }
 
-#[cfg(any(test, feature = "test-support"))]
-struct NativeProtocolSettlement<'run, 'owner, 'output, F> {
+struct NativeProtocolSettlement<'run, 'owner, 'output, F, T> {
     finish: Option<F>,
+    transform: T,
     owner: &'output mut OutputAdmission,
     backend: Option<fsl_foundation::BackendId>,
     index: RequestIndex,
@@ -735,8 +816,7 @@ struct NativeProtocolSettlement<'run, 'owner, 'output, F> {
     applicable: bool,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl<F> NativeProtocolSettlement<'_, '_, '_, F>
+impl<F, T> NativeProtocolSettlement<'_, '_, '_, F, T>
 where
     F: FnOnce(
         Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
@@ -756,6 +836,10 @@ where
             .expect("native protocol main settlement runs once")(
             result, over, self.owner
         )?;
+        let report = self
+            .transform
+            .take()
+            .expect("native protocol report transform runs once")(report);
         super::settle_finished_report(
             self.index,
             self.kind,
@@ -772,14 +856,14 @@ where
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl<F> ProtocolFinalizer for NativeProtocolSettlement<'_, '_, '_, F>
+impl<F, T> ProtocolFinalizer for NativeProtocolSettlement<'_, '_, '_, F, T>
 where
     F: FnOnce(
         Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         Option<ObjectReference>,
         &mut OutputAdmission,
     ) -> Result<EngineReport, AnalyzeRefusal>,
+    T: FnOnce(EngineReport) -> EngineReport,
 {
     type Output = Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal>;
 

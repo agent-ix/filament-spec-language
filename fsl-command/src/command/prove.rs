@@ -11,7 +11,7 @@ use fsl_analyze::provider::ProviderOptions;
 use fsl_replay::OutcomeDocumentRead;
 use ix_trace_rs::implements;
 
-use super::{CommandLimits, RunLimits, RunError};
+use super::{CommandLimits, RunError, RunLimits};
 
 /// A settled `prove` request with its schema-validated FR-286 document.
 #[derive(Debug)]
@@ -152,16 +152,24 @@ pub fn prove_with_providers_and_limits_and_certification(
             sources: sources.clone(),
         })
     })?;
-    let outcome = run.read_outcome(&bytes).map_err(|_| {
-        Box::new(RunError {
-            recording_retained: None,
-            cause: super::RunCause::AnalyzeFault,
-            sources: sources.clone(),
-        })
-    })?;
+    let outcome = run
+        .read_outcome(&bytes)
+        .map_err(|error| prove_outcome_read_error(error, sources.clone()))?;
     Ok(ProveResult {
         exit_code: run.exit_code,
         outcome,
+        sources,
+    })
+}
+
+#[implements("FSpec-FR-833-AC-20")]
+fn prove_outcome_read_error(
+    error: fsl_replay::OutcomeReadError,
+    sources: crate::Sources,
+) -> Box<RunError> {
+    Box::new(RunError {
+        recording_retained: None,
+        cause: super::RunCause::AnalyzeOutcomeRead(super::AnalyzeReadError::Outcome(error)),
         sources,
     })
 }
@@ -284,6 +292,30 @@ mod tests {
             .expect("a result-settled prove item retains its FR-331 record");
         assert_eq!(read.items()[0]["result"], "proved");
         assert_eq!(read.items()[0]["record"]["settled_by"], "result");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-20")]
+    fn a_prove_read_error_keeps_the_typed_missing_diagnostic_stream() {
+        let error = prove_outcome_read_error(
+            fsl_replay::OutcomeReadError::Diagnostics(
+                fsl_replay::DiagnosticReadError::MissingStream(fsl_foundation::RequestIndex::new(
+                    7,
+                )),
+            ),
+            crate::Sources::default(),
+        );
+        assert!(matches!(
+            error.cause,
+            super::super::RunCause::AnalyzeOutcomeRead(
+                super::super::AnalyzeReadError::Outcome(
+                    fsl_replay::OutcomeReadError::Diagnostics(
+                        fsl_replay::DiagnosticReadError::MissingStream(index)
+                    )
+                )
+            ) if index == fsl_foundation::RequestIndex::new(7)
+        ));
+        assert_eq!(error.code(), fsl_foundation::Code::InvalidResult);
     }
 
     #[test]

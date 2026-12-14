@@ -162,6 +162,27 @@ pub fn try_record_native_protocol_record(
     Ok((record, outcome, previous, output))
 }
 
+/// Complete the native field's two preserving codecs and return it through
+/// the ordinary analyze record owner. The already-admitted outcome item moves
+/// with the record so the later document writer does not charge output twice.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(super) fn finish_native_protocol_record(
+    original: NativeProtocolRecord,
+) -> Result<AnalyzeRecord, super::super::AnalyzeRefusal> {
+    let projected = try_project_native_protocol_record(original)
+        .map_err(|_| super::super::AnalyzeRefusal::Failed(super::super::BROKEN))?;
+    let (record, outcome, _, _) = try_record_native_protocol_record(projected)
+        .map_err(|_| super::super::AnalyzeRefusal::Failed(super::super::BROKEN))?;
+    let mut record = match record.try_map_terminal(|terminal| {
+        Ok::<_, (TerminalRecord, core::convert::Infallible)>(Box::new(terminal))
+    }) {
+        Ok(record) => record,
+        Err((_, never)) => match never {},
+    };
+    record.precomputed_outcome = outcome;
+    Ok(record)
+}
+
 /// Main spelling completes while actual Source/Bare context is alive, before
 /// independent H. There is no source fallback for the strict-package route.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]

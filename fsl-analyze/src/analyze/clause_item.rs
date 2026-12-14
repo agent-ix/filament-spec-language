@@ -1914,7 +1914,7 @@ impl<'a> PackageProtocolWork<'a> {
             family,
             Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            move |cancel, engine, claim, diagnostic, output_owner| {
 
                 let unsupported = || {
                     EngineReport::Refused(Refusal::Unsupported(
@@ -2156,8 +2156,20 @@ impl<'a> PackageProtocolWork<'a> {
                 let replay = Box::new(|payload: &TemporalCounterexample<ProtocolTransition>, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
                     self.replay(&trace, payload, loop_repeat, output_owner)
                 });
-                let report = settle_protocol_item(
+                let transform = |report| match clause_letters
+                    .as_ref()
+                    .and_then(|letters| letters.take_use_failure())
+                {
+                    Some(failure) => {
+                        super::reference_output::consuming_use(report, failure, &self.occurrence)
+                    }
+                    None => report,
+                };
+                super::items::settle_protocol_item_with_diagnostics(
                     index,
+                    Capability::TemporalSatisfaction,
+                    engine,
+                    claim,
                     ProtocolItem {
                         request,
                         certificate,
@@ -2168,11 +2180,9 @@ impl<'a> PackageProtocolWork<'a> {
                     &self.form.reductions,
                     output_owner,
                     cancel,
-                )?;
-Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) {
-                    Some(failure) => super::reference_output::consuming_use(report, failure, &self.occurrence),
-                    None => report,
-                })
+                    diagnostic,
+                    transform,
+                )
 
             },
         )

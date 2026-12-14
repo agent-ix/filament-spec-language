@@ -3635,6 +3635,9 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(refusal),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
+        AnalyzeDocumentError::OutcomeRead(error) => {
+            RunCause::AnalyzeOutcomeRead(AnalyzeReadError::Outcome(error))
+        }
         AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(*outcome),
         AnalyzeDocumentError::NativeConstructionShared(outcome) => {
             native_construction_shared_cause(outcome)

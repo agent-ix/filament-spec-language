@@ -152,6 +152,7 @@ pub(crate) use items::admission;
 pub(crate) use items::model_settlement_refusal;
 #[cfg(feature = "test-support")]
 pub use items::settle_protocol_item_retaining_native;
+pub(crate) use items::settle_protocol_item_retaining_native_with;
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
@@ -3474,6 +3475,8 @@ pub struct Disposed {
 /// What an engine reports for one item. Only the crate's item adapters
 /// construct one, from the engine's own layer-6 settlement.
 pub(crate) enum EngineReport {
+    /// A native protocol item already settled by the shared producer path.
+    Settled(Box<AnalyzeRecord>),
     /// Actual route parameters captured before their original report is consumed.
     Accounted {
         original: Box<EngineReport>,
@@ -3787,7 +3790,11 @@ impl Refusal {
 }
 
 /// Borrowed authority from the one owner spanning a native request.
-pub(crate) type DiagnosticExecution<'a> = (&'a DiagnosticBudget, &'a DiagnosticGrant);
+pub(crate) struct DiagnosticExecution<'a> {
+    pub(crate) budget: &'a DiagnosticBudget,
+    pub(crate) grant: &'a DiagnosticGrant,
+    pub(crate) load_buffering: &'a fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'a>,
+}
 /// The work an engine runs for one item.
 type Work<'a> = Box<
     dyn for<'diagnostic> FnOnce(
@@ -4311,6 +4318,9 @@ fn admission_document(
 /// One item's settlement.
 #[derive(Debug)]
 pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
+    /// An outcome item prepared while native protocol context is alive.
+    /// Reuse it at the document boundary to avoid charging output twice.
+    pub(crate) precomputed_outcome: Option<Result<OutcomeItem, OutcomeItemError>>,
     pub(crate) recording_owner: Option<Box<RecordingReportOwner>>,
     pub(crate) shared_recording_output: Option<fsl_replay::outcome::SharedRecordingOutput>,
     /// The actual route's accounting core, without a fabricated diagnostic stream.
@@ -4483,6 +4493,7 @@ impl<Record> AnalyzeRecord<Record> {
         convert: impl FnOnce(Record) -> Result<E, (Record, F)>,
     ) -> Result<AnalyzeRecord<E>, (Self, F)> {
         let Self {
+            precomputed_outcome,
             recording_owner,
             shared_recording_output,
             recording_refusal,
@@ -4535,6 +4546,7 @@ impl<Record> AnalyzeRecord<Record> {
                     let settlement = AnalysisSettlement::Terminal(original);
                     return Err((
                         Self {
+                            precomputed_outcome,
                             recording_owner,
                             shared_recording_output,
                             recording_refusal,
@@ -4587,6 +4599,7 @@ impl<Record> AnalyzeRecord<Record> {
             AnalysisSettlement::Disposed(original) => AnalysisSettlement::Disposed(original),
         };
         Ok(AnalyzeRecord {
+            precomputed_outcome,
             recording_owner,
             shared_recording_output,
             recording_refusal,
@@ -4652,6 +4665,7 @@ impl AnalyzeRecord {
             }
         };
         Self {
+            precomputed_outcome: None,
             diagnostic_route: false,
             request_index,
             accounting: Box::new(fsl_replay::outcome::accounting::ItemAccounting::new(
@@ -5020,6 +5034,9 @@ impl AnalyzeRecord {
         package: &CheckedPackage,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Option<Result<OutcomeItem, OutcomeItemError>> {
+        if let Some(outcome) = self.precomputed_outcome.take() {
+            return Some(outcome);
+        }
         self.outcome_item_using(Some(package), output_owner)
     }
 
@@ -5242,7 +5259,18 @@ pub fn analyze_items_with_diagnostics(
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     diagnostics::admit_request(engines, &items, grant.as_ref())?;
     let owned = grant.map(|grant| (grant.budget(cancel), grant));
-    let context = owned.as_ref().map(|(budget, grant)| (budget, grant));
+    let load_buffering = owned.as_ref().map(|(budget, grant)| {
+        fsl_eval::simulation::protocol::LoadBufferingDiagnostics::new(budget, grant)
+    });
+    let context =
+        owned
+            .as_ref()
+            .zip(load_buffering.as_ref())
+            .map(|((budget, grant), load_buffering)| DiagnosticExecution {
+                budget,
+                grant,
+                load_buffering,
+            });
     analyze_items_with_context(
         engines,
         items,
@@ -5755,6 +5783,10 @@ fn run(
             crate::provider::finish(*work, settled.remove(&index), cancel, engine)
         }
     };
+    let report = match report {
+        EngineReport::Settled(record) => return Ok(*record),
+        report => report,
+    };
     let report = match (report, kind, operation_contract_finite_bound_available) {
         (
             EngineReport::Refused(Refusal::RequiresBound),
@@ -6253,6 +6285,9 @@ fn settle(
     };
     let overlay_backend = backend.clone();
     let mut settled: Box<AnalyzeRecord> = match report {
+        EngineReport::Settled(_) => {
+            unreachable!("pre-settled protocol records return through run")
+        }
         EngineReport::Accounted { .. }
         | EngineReport::RecordingIdentity { .. }
         | EngineReport::Clause(..)

@@ -2493,8 +2493,9 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    settle_package_call, settle_package_run, settle_prove_package_run,
-    with_admitted_package_analyze, admitted_analysis_read, with_admitted_package_protocol_monitor, with_admitted_package_prove, AdmittedProtocolMonitor, PackageRun, PackageRunError,
+    admitted_analysis_read, settle_package_call, settle_package_run, settle_prove_package_run,
+    with_admitted_package_analyze, with_admitted_package_protocol_monitor,
+    with_admitted_package_prove, AdmittedProtocolMonitor, PackageRun, PackageRunError,
     PendingFamily, PendingPackageFamily,
 };
 
@@ -4666,6 +4667,9 @@ pub enum AnalyzeDocumentError {
     /// The original typed failure from request-funded item, cause or path projection.
     #[error(transparent)]
     CauseCodec(#[from] fsl_replay::CauseCodecError),
+    /// The strict outcome reader's original typed refusal.
+    #[error(transparent)]
+    OutcomeRead(#[from] fsl_replay::OutcomeReadError),
     /// A semantic-incomplete result reached output without its owner projection.
     #[error("semantic-incomplete projection is unavailable: {0:?}")]
     IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),

@@ -28,9 +28,16 @@ pub(super) fn normalize(
         .map_err(|_| fsl_analyze::analyze::document::AnalyzeDocumentError::Fault)?;
     run.document = run
         .read_outcome(&bytes)
-        .map_err(|_| fsl_analyze::analyze::document::AnalyzeDocumentError::Fault)?
+        .map_err(outcome_read_error)?
         .as_json();
     Ok(run)
+}
+
+#[implements("FSpec-FR-833-AC-20")]
+fn outcome_read_error(
+    error: fsl_replay::OutcomeReadError,
+) -> fsl_analyze::analyze::document::AnalyzeDocumentError {
+    fsl_analyze::analyze::document::AnalyzeDocumentError::OutcomeRead(error)
 }
 
 #[implements("FSpec-FR-833-AC-20", "FR-1046-AC-4")]
@@ -54,6 +61,28 @@ pub(super) fn normalize_then_bind(
 
 #[cfg(all(test, feature = "test-support"))]
 mod composition_authoring_tests;
+
+#[cfg(test)]
+mod outcome_read_tests {
+    use super::*;
+    use fsl_foundation::RequestIndex;
+    use fsl_replay::{DiagnosticReadError, OutcomeReadError};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-20")]
+    fn normalize_keeps_the_typed_missing_diagnostic_stream_error() {
+        let error = outcome_read_error(OutcomeReadError::Diagnostics(
+            DiagnosticReadError::MissingStream(RequestIndex::new(4)),
+        ));
+        assert!(matches!(
+            error,
+            fsl_analyze::analyze::document::AnalyzeDocumentError::OutcomeRead(
+                OutcomeReadError::Diagnostics(DiagnosticReadError::MissingStream(index))
+            ) if index == RequestIndex::new(4)
+        ));
+    }
+}
 
 impl super::AnalyzeExecution<'_> {
     /// Read and settle one original effective composition with its retained owners.
