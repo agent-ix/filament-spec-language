@@ -510,7 +510,7 @@ pub(crate) fn with_bound_systems<R>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'_>,
     world: &dyn RefinementWorld,
-    request: &crate::SimulationCertificateRequest<'_>,
+    request: &crate::certificate::simulation::SimulationCertificateRequest<'_>,
     max_states: Option<usize>,
     visit: impl FnOnce(RefinementSystems<'_>) -> R,
 ) -> Result<R, ProtocolSystemsRefusal> {
