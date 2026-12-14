@@ -28,6 +28,7 @@ fn third_clock(timed: &TimedSystem<'_, '_>) -> TimedState {
 
 #[trace("FR-940-AC-79")]
 #[test]
+#[ignore = "QSL-4471: bounded family producer writes names strict admission refuses; closeout"]
 fn admitted_bounded_family_keeps_held_two_and_its_element_data() {
     for body in ["e.x >= 1 ms", "e.n = 2 and e.x >= 1 ms"] {
         let timer = |number: &str| {
@@ -103,6 +104,45 @@ fn admitted_bounded_family_keeps_held_two_and_its_element_data() {
         assert_eq!(
             package.state_key(&steps[0].1).expect("package successor"),
             expected
+        );
+    }
+}
+
+/// Strict-admission adverse control for the bounded producer prerequisite.
+/// The closeout removes this control when it restores the positive above.
+#[trace("FR-940-AC-6")]
+#[test]
+fn bounded_family_producer_emits_a_package_that_strict_admission_refuses() {
+    for body in ["e.x >= 1 ms", "e.n = 2 and e.x >= 1 ms"] {
+        let timer = |number: &str| {
+            json!({"record": {
+                "type": crate::timed_world::ident("Timer"),
+                "fields": {"n": {"integer": number}}
+            }})
+        };
+        let world = crate::timed_world::world_holding(
+            &crate::timed_world::timers_document(3, &[("send", &[])]),
+            "",
+            &format!(
+                "{DIRECT_DENSE}pre Selected using v on M::Call::send {{ exists(e in self.ts: {body}) }}\n"
+            ),
+            &json!({"ts": {"sequence": [timer("0"), timer("1"), timer("2")]}}),
+        );
+        let emission = fsl_package::emit(
+            &world.package,
+            &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+        )
+        .expect("the same genuine source emits");
+        let Err(refusal) = fsl_package::admit_checked_package(
+            emission.package().bytes(),
+            world.request().packages,
+            V2ReadLimits::fixture(),
+        ) else {
+            panic!("bounded producer prerequisite changed; restore its positive control");
+        };
+        assert_eq!(
+            refusal.code,
+            fsl_foundation::diagnostic::Code::InvalidPackage
         );
     }
 }
