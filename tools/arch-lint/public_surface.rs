@@ -686,6 +686,7 @@ struct Reexport {
     alias: Option<String>,
     glob: bool,
     test_support: bool,
+    public: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -709,6 +710,7 @@ struct Reference {
 struct WorkspaceUse {
     reference: Reference,
     namespace: UseNamespace,
+    inferred: bool,
 }
 
 type Unused = BTreeMap<ApiKey, &'static str>;
@@ -773,7 +775,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             .or_default()
             .extend(targets.iter().cloned());
     }
-    let mut reachability = resolve_reachability(&items, pending_reachability);
+    let mut reachability = resolve_reachability(&resolver, pending_reachability);
     let trait_items_by_owner = trait_items_by_owner(&item_index);
 
     let mut production_uses = BTreeSet::new();
@@ -1281,43 +1283,22 @@ fn resolve_wire_variants(
 
 #[implements("FR-060-AC-11")]
 fn resolve_reachability(
-    items: &BTreeMap<ApiKey, ApiItem>,
+    resolver: &WorkspaceResolver<'_>,
     pending: Vec<PendingReachability>,
 ) -> BTreeMap<ApiKey, BTreeSet<ApiKey>> {
     let mut edges = BTreeMap::<ApiKey, BTreeSet<ApiKey>>::new();
-    for item in items.values() {
-        if let Some(target) = &item.alias_of {
-            edges
-                .entry(item.key.clone())
-                .or_default()
-                .insert(target.clone());
-        }
-    }
     for relation in pending {
         for candidates in relation.target_candidates {
-            let target = candidates.into_iter().find(|candidate| {
-                items.values().any(|item| {
-                    item.key.package == candidate.package
-                        && item.path == candidate.path
-                        && matches!(
-                            item.key.kind.as_str(),
-                            "struct" | "enum" | "union" | "type" | "reexport"
-                        )
-                })
-            });
-            let Some(target) = target else { continue };
-            for item in items.values().filter(|item| {
-                item.key.package == target.package
-                    && item.path == target.path
-                    && matches!(
-                        item.key.kind.as_str(),
-                        "struct" | "enum" | "union" | "type" | "reexport"
-                    )
-            }) {
-                edges
-                    .entry(relation.from.clone())
-                    .or_default()
-                    .insert(item.key.clone());
+            for candidate in candidates {
+                let target =
+                    resolver.resolve(&candidate.package, &candidate.path, UseNamespace::Type);
+                if !target.targets.is_empty() {
+                    edges
+                        .entry(relation.from.clone())
+                        .or_default()
+                        .extend(target.used);
+                    break;
+                }
             }
         }
     }
@@ -1734,15 +1715,21 @@ fn resolve_reexports(
     caller_aliases: &mut ItemIndex,
     resolver: &WorkspaceResolver<'_>,
 ) {
+    let reexports: Vec<_> = reexports
+        .iter()
+        .filter(|export| export.public)
+        .cloned()
+        .collect();
     let mut routes = ReexportRoutes::new();
     let mut resolved = BTreeSet::new();
     while resolve_reexports_pass(
         packages,
-        reexports,
+        &reexports,
         items,
         caller_aliases,
         &mut routes,
         &mut resolved,
+        resolver,
     ) {}
 
     // An unresolved glob declares no item of its own. Named declarations are
@@ -1770,17 +1757,43 @@ fn resolve_reexports(
             insert_reexport(items, reexport, exported, None);
         }
     }
-    items.retain(|_, item| {
-        item.alias_of.as_ref().is_none_or(|target| {
-            resolver
-                .resolve(&item.key.package, &item.path, UseNamespace::Any)
-                .targets
-                .contains(target)
-        })
+    let known: BTreeSet<_> = items.keys().cloned().collect();
+    items.retain(|key, item| {
+        if item.key.kind != "reexport" {
+            return true;
+        }
+        let visible = resolver
+            .public_binding(&item.key.package, &item.path)
+            .targets;
+        if item
+            .alias_of
+            .as_ref()
+            .is_some_and(|target| !visible.contains(target))
+        {
+            return false;
+        }
+        if item.alias_of.is_none() {
+            item.alias_of = visible
+                .iter()
+                .find(|target| *target != key && known.contains(*target))
+                .cloned();
+        }
+        let targets = caller_aliases
+            .entry((item.key.package.clone(), item.key.path.clone()))
+            .or_default();
+        for target in visible
+            .into_iter()
+            .filter(|target| known.contains(target) && target != key)
+        {
+            if !targets.contains(&target) {
+                targets.push(target);
+            }
+        }
+        true
     });
     caller_aliases.retain(|(package, path), targets| {
         let path: Vec<_> = path.split("::").map(str::to_owned).collect();
-        let visible = resolver.resolve(package, &path, UseNamespace::Any).targets;
+        let visible = resolver.public_binding(package, &path).targets;
         targets.retain(|target| visible.contains(target));
         !targets.is_empty()
     });
@@ -1794,6 +1807,7 @@ fn resolve_reexports_pass(
     caller_aliases: &mut ItemIndex,
     routes: &mut ReexportRoutes,
     resolved: &mut BTreeSet<usize>,
+    resolver: &WorkspaceResolver<'_>,
 ) -> bool {
     let packages_by_name: BTreeMap<_, _> = packages
         .iter()
@@ -1836,6 +1850,16 @@ fn resolve_reexports_pass(
                 reexport.glob,
             );
             relative = true;
+        }
+        if candidates.is_empty() {
+            candidates = resolved_reexport_candidates(
+                items,
+                caller_aliases,
+                routes,
+                resolver,
+                reexport,
+                &target,
+            );
         }
         if !candidates.is_empty() {
             resolved.insert(index);
@@ -1880,6 +1904,64 @@ fn resolve_reexports_pass(
         }
     }
     changed
+}
+
+fn resolved_reexport_candidates(
+    items: &BTreeMap<ApiKey, ApiItem>,
+    aliases: &ItemIndex,
+    routes: &ReexportRoutes,
+    resolver: &WorkspaceResolver<'_>,
+    export: &Reexport,
+    path: &[String],
+) -> Vec<ReexportCandidate> {
+    let namespace = if export.glob {
+        UseNamespace::Type
+    } else {
+        UseNamespace::Any
+    };
+    let resolved = resolver.source(
+        export,
+        namespace,
+        ResolutionMode::Internal,
+        &mut BTreeSet::new(),
+    );
+    let mut candidates = Vec::new();
+    for target in resolved.targets {
+        if target.kind == "reexport" {
+            continue;
+        }
+        let canonical: Vec<_> = if target.path.is_empty() {
+            Vec::new()
+        } else {
+            target.path.split("::").map(str::to_owned).collect()
+        };
+        for mut candidate in reexport_candidates(
+            items,
+            aliases,
+            routes,
+            &target.package,
+            &canonical,
+            export.glob,
+        ) {
+            if candidate.item.path == canonical && candidate.item.key != target {
+                continue;
+            }
+            if candidate.item.path.len() > canonical.len()
+                && !matches!(
+                    target.kind.as_str(),
+                    "module" | "struct" | "enum" | "union" | "trait" | "type" | "variant"
+                )
+            {
+                continue;
+            }
+            let mut exposed = path.to_vec();
+            exposed.extend(candidate.item.path[canonical.len()..].iter().cloned());
+            candidate.item.path = exposed;
+            candidate.reportable &= target.package == export.package;
+            candidates.push(candidate);
+        }
+    }
+    candidates
 }
 
 #[implements("FR-060-AC-11")]
@@ -2443,19 +2525,18 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-        if is_public(&item.vis) {
-            let mut entries = Vec::new();
-            flatten_use(&item.tree, Vec::new(), &mut entries);
-            for (path, alias, glob) in entries {
-                self.reexports.push(Reexport {
-                    package: self.package.to_owned(),
-                    module: self.module_path.clone(),
-                    source: path,
-                    alias,
-                    glob,
-                    test_support: self.test_support || has_test_support(&item.attrs),
-                });
-            }
+        let mut entries = Vec::new();
+        flatten_use(&item.tree, Vec::new(), &mut entries);
+        for (path, alias, glob) in entries {
+            self.reexports.push(Reexport {
+                package: self.package.to_owned(),
+                module: self.module_path.clone(),
+                source: path,
+                alias,
+                glob,
+                test_support: self.test_support || has_test_support(&item.attrs),
+                public: is_public(&item.vis),
+            });
         }
         syn::visit::visit_item_use(self, item);
     }
@@ -2722,6 +2803,7 @@ fn file_uses(
             .map(|reference| WorkspaceUse {
                 reference,
                 namespace: UseNamespace::Any,
+                inferred: false,
             })
             .collect(),
     };
@@ -3011,6 +3093,7 @@ impl UseVisitor<'_> {
             self.references.insert(WorkspaceUse {
                 reference: owner,
                 namespace: UseNamespace::Value,
+                inferred: true,
             });
         }
     }
@@ -3023,11 +3106,13 @@ impl UseVisitor<'_> {
                     .extend(trait_items.iter().cloned().map(|reference| WorkspaceUse {
                         reference,
                         namespace: UseNamespace::Any,
+                        inferred: false,
                     }));
             }
             self.references.insert(WorkspaceUse {
                 reference,
                 namespace,
+                inferred: false,
             });
         }
     }
@@ -3125,6 +3210,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                             self.references.insert(WorkspaceUse {
                                 reference: member_reference,
                                 namespace: UseNamespace::Any,
+                                inferred: false,
                             });
                         }
                     }
@@ -3233,6 +3319,7 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                     self.references.insert(WorkspaceUse {
                         reference: owner.clone(),
                         namespace: UseNamespace::Value,
+                        inferred: false,
                     });
                     owner.path.pop();
                 }
@@ -3321,7 +3408,14 @@ impl ResolvedUse {
     }
 }
 
-type MemberQuery = (String, Vec<String>, String, UseNamespace);
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum ResolutionMode {
+    Public,
+    Internal,
+    Probe,
+}
+
+type MemberQuery = (String, Vec<String>, String, UseNamespace, ResolutionMode);
 
 struct WorkspaceResolver<'a> {
     definitions: BTreeMap<(String, String), Vec<ApiItem>>,
@@ -3371,7 +3465,46 @@ impl<'a> WorkspaceResolver<'a> {
 
     #[implements("FR-060-AC-11")]
     fn resolve(&self, package: &str, path: &[String], namespace: UseNamespace) -> ResolvedUse {
-        self.resolve_path(package, path, namespace, &mut BTreeSet::new())
+        self.resolve_with_mode(package, path, namespace, ResolutionMode::Internal)
+    }
+
+    fn resolve_with_mode(
+        &self,
+        package: &str,
+        path: &[String],
+        namespace: UseNamespace,
+        mode: ResolutionMode,
+    ) -> ResolvedUse {
+        self.resolve_path(package, path, namespace, mode, &mut BTreeSet::new())
+    }
+
+    fn resolve_suffix(
+        &self,
+        owner: &ApiKey,
+        path: &[String],
+        namespace: UseNamespace,
+    ) -> ResolvedUse {
+        self.consume(
+            BTreeSet::from([owner.clone()]),
+            path,
+            namespace,
+            ResolutionMode::Public,
+            &mut BTreeSet::new(),
+        )
+    }
+
+    fn public_binding(&self, package: &str, path: &[String]) -> ResolvedUse {
+        let Some((name, parent)) = path.split_last() else {
+            return ResolvedUse::default();
+        };
+        let owner = self.resolve(package, parent, UseNamespace::Type);
+        self.consume(
+            owner.targets,
+            std::slice::from_ref(name),
+            UseNamespace::Any,
+            ResolutionMode::Public,
+            &mut BTreeSet::new(),
+        )
     }
 
     #[implements("FR-060-AC-11")]
@@ -3380,15 +3513,30 @@ impl<'a> WorkspaceResolver<'a> {
         package: &str,
         path: &[String],
         namespace: UseNamespace,
+        mode: ResolutionMode,
         visiting: &mut BTreeSet<MemberQuery>,
     ) -> ResolvedUse {
+        if path.is_empty() && matches!(namespace, UseNamespace::Value | UseNamespace::Macro) {
+            return ResolvedUse::default();
+        }
         let root = ApiKey {
             package: package.to_owned(),
             kind: "module".to_owned(),
             path: String::new(),
         };
+        self.consume(BTreeSet::from([root]), path, namespace, mode, visiting)
+    }
+
+    fn consume(
+        &self,
+        targets: BTreeSet<ApiKey>,
+        path: &[String],
+        namespace: UseNamespace,
+        mode: ResolutionMode,
+        visiting: &mut BTreeSet<MemberQuery>,
+    ) -> ResolvedUse {
         let mut resolution = ResolvedUse {
-            targets: BTreeSet::from([root]),
+            targets,
             used: BTreeSet::new(),
         };
         for (index, name) in path.iter().enumerate() {
@@ -3401,22 +3549,32 @@ impl<'a> WorkspaceResolver<'a> {
             for owner in &resolution.targets {
                 if !matches!(
                     owner.kind.as_str(),
-                    "module" | "struct" | "enum" | "union" | "type" | "trait" | "variant"
+                    "module"
+                        | "struct"
+                        | "enum"
+                        | "union"
+                        | "type"
+                        | "trait"
+                        | "variant"
+                        | "reexport"
                 ) {
                     continue;
                 }
-                let module: Vec<_> = if owner.path.is_empty() {
+                let module = if owner.path.is_empty() {
                     Vec::new()
                 } else {
-                    owner.path.split("::").map(str::to_owned).collect()
+                    owner
+                        .path
+                        .split("::")
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
                 };
-                next.extend(self.member(&owner.package, &module, name, namespace, visiting));
-            }
-            if next.targets.is_empty() {
-                next.used.extend(resolution.used);
-                return next;
+                next.extend(self.member(&owner.package, &module, name, namespace, mode, visiting));
             }
             next.used.extend(resolution.used);
+            if next.targets.is_empty() {
+                return next;
+            }
             next.used.extend(next.targets.iter().cloned());
             resolution = next;
         }
@@ -3430,12 +3588,13 @@ impl<'a> WorkspaceResolver<'a> {
         module: &[String],
         name: &str,
         namespace: UseNamespace,
+        mode: ResolutionMode,
         visiting: &mut BTreeSet<MemberQuery>,
     ) -> ResolvedUse {
         if namespace == UseNamespace::Any {
             let mut result = ResolvedUse::default();
             for namespace in [UseNamespace::Type, UseNamespace::Value, UseNamespace::Macro] {
-                result.extend(self.member(package, module, name, namespace, visiting));
+                result.extend(self.member(package, module, name, namespace, mode, visiting));
             }
             return result;
         }
@@ -3444,11 +3603,12 @@ impl<'a> WorkspaceResolver<'a> {
             module.to_vec(),
             name.to_owned(),
             namespace,
+            mode,
         );
         if !visiting.insert(query.clone()) {
             return ResolvedUse::default();
         }
-        let result = self.member_inner(package, module, name, namespace, visiting);
+        let result = self.member_inner(package, module, name, namespace, mode, visiting);
         visiting.remove(&query);
         result
     }
@@ -3460,6 +3620,7 @@ impl<'a> WorkspaceResolver<'a> {
         module: &[String],
         name: &str,
         namespace: UseNamespace,
+        mode: ResolutionMode,
         visiting: &mut BTreeSet<MemberQuery>,
     ) -> ResolvedUse {
         let mut path = module.to_vec();
@@ -3475,9 +3636,9 @@ impl<'a> WorkspaceResolver<'a> {
         }
         if direct.targets.is_empty()
             && namespace == UseNamespace::Type
+            && mode != ResolutionMode::Public
             && self.modules.contains(&(package.to_owned(), path.clone()))
         {
-            // Private modules are valid source locations for a public re-export.
             direct.targets.insert(ApiKey {
                 package: package.to_owned(),
                 kind: "module".to_owned(),
@@ -3492,6 +3653,7 @@ impl<'a> WorkspaceResolver<'a> {
             return direct;
         };
         let mut explicit = ResolvedUse::default();
+        let mut hidden = false;
         for export in exports.iter().filter(|export| {
             !export.glob
                 && export
@@ -3500,8 +3662,27 @@ impl<'a> WorkspaceResolver<'a> {
                     .or_else(|| export.source.last())
                     .is_some_and(|alias| alias == name)
         }) {
-            let mut target = self.source(export, namespace, visiting);
+            let mut target = self.source(export, namespace, mode, visiting);
+            if target.targets.is_empty()
+                && mode != ResolutionMode::Probe
+                && self
+                    .source(export, UseNamespace::Any, ResolutionMode::Probe, visiting)
+                    .targets
+                    .is_empty()
+            {
+                // A named declaration remains an API item when its definition
+                // is opaque to the scanner, for example a macro-produced type.
+                target.targets.insert(ApiKey {
+                    package: package.to_owned(),
+                    kind: "reexport".to_owned(),
+                    path: path.join("::"),
+                });
+            }
             if !target.targets.is_empty() {
+                if !export.public && mode == ResolutionMode::Public {
+                    hidden = true;
+                    continue;
+                }
                 target.used.insert(ApiKey {
                     package: package.to_owned(),
                     kind: "reexport".to_owned(),
@@ -3510,19 +3691,27 @@ impl<'a> WorkspaceResolver<'a> {
                 explicit.extend(target);
             }
         }
-        if !explicit.targets.is_empty() {
+        if hidden || !explicit.targets.is_empty() {
             return explicit;
         }
         let mut glob = ResolvedUse::default();
-        for export in exports.iter().filter(|export| export.glob) {
-            let source = self.source(export, UseNamespace::Type, visiting);
+        for export in exports
+            .iter()
+            .filter(|export| export.glob && (export.public || mode != ResolutionMode::Public))
+        {
+            let source = self.source(export, UseNamespace::Type, mode, visiting);
             for owner in source.targets {
-                let module: Vec<_> = if owner.path.is_empty() {
+                let module = if owner.path.is_empty() {
                     Vec::new()
                 } else {
-                    owner.path.split("::").map(str::to_owned).collect()
+                    owner
+                        .path
+                        .split("::")
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
                 };
-                let mut target = self.member(&owner.package, &module, name, namespace, visiting);
+                let mut target =
+                    self.member(&owner.package, &module, name, namespace, mode, visiting);
                 if !target.targets.is_empty() {
                     target.used.extend(source.used.iter().cloned());
                     target.used.insert(ApiKey {
@@ -3542,8 +3731,14 @@ impl<'a> WorkspaceResolver<'a> {
         &self,
         export: &Reexport,
         namespace: UseNamespace,
+        mode: ResolutionMode,
         visiting: &mut BTreeSet<MemberQuery>,
     ) -> ResolvedUse {
+        let mode = if mode == ResolutionMode::Probe {
+            mode
+        } else {
+            ResolutionMode::Internal
+        };
         let Some(package) = self.packages.get(export.package.as_str()) else {
             return ResolvedUse::default();
         };
@@ -3552,10 +3747,10 @@ impl<'a> WorkspaceResolver<'a> {
             .first()
             .and_then(|name| package.dependencies.get(name))
         {
-            return self.resolve_path(dependency, &export.source[1..], namespace, visiting);
+            return self.resolve_path(dependency, &export.source[1..], namespace, mode, visiting);
         }
         let path = normalize_use_path(&export.module, &export.source);
-        let result = self.resolve_path(&export.package, &path, namespace, visiting);
+        let result = self.resolve_path(&export.package, &path, namespace, mode, visiting);
         if !result.targets.is_empty()
             || export.module.is_empty()
             || export
@@ -3567,7 +3762,7 @@ impl<'a> WorkspaceResolver<'a> {
         }
         let mut relative = export.module.clone();
         relative.extend(export.source.iter().cloned());
-        self.resolve_path(&export.package, &relative, namespace, visiting)
+        self.resolve_path(&export.package, &relative, namespace, mode, visiting)
     }
 }
 
@@ -3580,7 +3775,43 @@ fn mark_reference(
     used: &mut BTreeSet<ApiKey>,
 ) {
     let reference = &usage.reference;
+    let mode = if usage.inferred {
+        ResolutionMode::Internal
+    } else {
+        ResolutionMode::Public
+    };
     if reference.glob {
+        let owner = resolver.resolve_with_mode(
+            &reference.package,
+            &reference.path,
+            UseNamespace::Type,
+            mode,
+        );
+        used.extend(owner.used);
+        let mut paths = BTreeSet::new();
+        for target in owner.targets {
+            let prefix: Vec<_> = if target.path.is_empty() {
+                Vec::new()
+            } else {
+                target.path.split("::").map(str::to_owned).collect()
+            };
+            for ((package, path), _) in index {
+                let path: Vec<_> = path.split("::").map(str::to_owned).collect();
+                if package == &target.package
+                    && path.starts_with(&prefix)
+                    && path.len() > prefix.len()
+                {
+                    let suffix = &path[prefix.len()..];
+                    let visible = resolver.resolve_suffix(&target, suffix, usage.namespace);
+                    if !visible.targets.is_empty() {
+                        used.extend(visible.used);
+                        let mut public = reference.path.clone();
+                        public.extend(suffix.iter().cloned());
+                        paths.insert(public);
+                    }
+                }
+            }
+        }
         let prefix = reference.path.join("::");
         for ((package, path), _) in index {
             if package == &reference.package
@@ -3590,26 +3821,31 @@ fn mark_reference(
                         .strip_prefix(&prefix)
                         .is_some_and(|suffix| suffix.starts_with("::")))
             {
-                let reference = Reference {
-                    package: package.clone(),
-                    path: path.split("::").map(str::to_owned).collect(),
-                    glob: false,
-                };
-                mark_reference(
-                    index,
-                    items,
-                    resolver,
-                    &WorkspaceUse {
-                        reference,
-                        namespace: usage.namespace,
-                    },
-                    used,
-                );
+                paths.insert(path.split("::").map(str::to_owned).collect());
             }
+        }
+        for path in paths {
+            let reference = Reference {
+                package: reference.package.clone(),
+                path,
+                glob: false,
+            };
+            mark_reference(
+                index,
+                items,
+                resolver,
+                &WorkspaceUse {
+                    reference,
+                    namespace: usage.namespace,
+                    inferred: usage.inferred,
+                },
+                used,
+            );
         }
         return;
     }
-    let resolved = resolver.resolve(&reference.package, &reference.path, usage.namespace);
+    let resolved =
+        resolver.resolve_with_mode(&reference.package, &reference.path, usage.namespace, mode);
     used.extend(resolved.used);
     for length in 1..=reference.path.len() {
         let path = reference.path[..length].join("::");
@@ -3620,7 +3856,12 @@ fn mark_reference(
                 UseNamespace::Type
             };
             let targets = resolver
-                .resolve(&reference.package, &reference.path[..length], namespace)
+                .resolve_with_mode(
+                    &reference.package,
+                    &reference.path[..length],
+                    namespace,
+                    mode,
+                )
                 .targets;
             for key in keys {
                 if items
@@ -3893,6 +4134,78 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_explicit_value_import_does_not_shadow_a_glob_type() {
+        let root = workspace_use_fixture(
+            "fn consume() { let _ = provider::Record { value: 7 }; }",
+            "",
+        );
+        fs::write(root.path().join("provider/src/lib.rs"),
+            "mod defs { pub struct Record { pub value: usize } } mod values { pub const Record: usize = 0; } pub use crate::defs::*; pub use crate::values::Record;"
+        ).expect("provider source");
+        let scan = scan_public_surface(root.path()).expect("source scan");
+        for (kind, path, unused) in [
+            ("const", "values::Record", true),
+            ("struct", "defs::Record", false),
+            ("field", "defs::Record::value", false),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: path.into(),
+            };
+            assert!(
+                scan.items.contains(&key),
+                "definition is inventoried: {key}"
+            );
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "explicit values and glob types have separate namespaces: {key}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_private_imports_and_opaque_exports_preserve_facade_consumers() {
+        let root = workspace_use_fixture("use provider::Choice::*; fn consume(_: provider::Opaque) { let _ = provider::Record { value: 7 }; let _ = First; }", "");
+        fs::write(root.path().join("provider/src/lib.rs"),
+            "mod defs { pub struct Record { pub value: usize } pub enum Choice { First, Second } } use crate::defs as hidden; pub use hidden::{Record, Choice}; macro_rules! declare { () => { pub struct Opaque; }; } mod generated { declare!(); } pub use generated::Opaque;"
+        ).expect("provider source");
+        let scan = scan_public_surface(root.path()).expect("source scan");
+        for (kind, path) in [
+            ("struct", "defs::Record"),
+            ("field", "defs::Record::value"),
+            ("enum", "defs::Choice"),
+            ("variant", "defs::Choice::First"),
+            ("variant", "defs::Choice::Second"),
+            ("reexport", "Opaque"),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: path.into(),
+            };
+            assert!(
+                scan.items.contains(&key),
+                "definition or declared opaque API is inventoried: {key}"
+            );
+            assert!(
+                !scan.unused.contains_key(&key),
+                "facade consumer reaches this binding: {key}"
+            );
+        }
+        assert!(
+            !scan
+                .items
+                .iter()
+                .any(|key| key.kind == "reexport" && key.path == "hidden"),
+            "private imports do not become public inventory rows"
+        );
     }
 
     #[test]
