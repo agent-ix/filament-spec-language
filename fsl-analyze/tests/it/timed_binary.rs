@@ -61,6 +61,7 @@ mod qualified_time_owner;
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_fixture;
 mod time_lock_item;
+mod time_owner_per_unit;
 mod timed_admitted_program_route;
 mod timed_hidden_candidates;
 mod timed_probability_checker;
