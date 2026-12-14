@@ -15,8 +15,12 @@ pub(crate) fn answers(
         .into_iter()
         .enumerate()
         .map(|(position, verdict)| {
-            ProviderAnswer::new(request.items()[position].index(), verdict)
-                .expect("a test request index is an FR-331-safe count")
+            ProviderAnswer::new(
+                request.items()[position].index(),
+                request.items()[position].kind(),
+                verdict,
+            )
+            .expect("a test request index is an FR-331-safe count")
         })
         .collect()
 }

@@ -981,6 +981,9 @@ baseline	fsl-analyze	variant	provider::ProviderVerdict::Proved
 baseline	fsl-analyze	variant	provider::ProviderVerdict::Refuted
 baseline	fsl-analyze	variant	provider::ProviderVerdict::RefutedContract
 baseline	fsl-analyze	variant	provider::ProviderVerdict::RefutedUnusable
+# QSL-4486, coordinator ruling (QSL-4486 FND-006): consumed by filament-driver process transport_outcome mapping
+baseline	fsl-analyze	variant	provider::ProviderVerdict::TimedOut
+baseline	fsl-analyze	variant	provider::ProviderVerdict::ToolFailed
 baseline	fsl-analyze	variant	provider::ProviderVerdict::Unknown
 baseline	fsl-analyze	variant	provider::ScalarQueryEncodingRefusal::Encoding
 baseline	fsl-analyze	variant	provider::ScalarQueryEncodingRefusal::OutputAdmission
@@ -1400,9 +1403,7 @@ baseline	fsl-command	enum	command::plan_request::PlanRequestCause
 baseline	fsl-command	enum	command::version_op::VersionRefusal
 baseline	fsl-command	field	command::version_op::VersionOutput::bytes
 baseline	fsl-command	function	command::version_op::version
-baseline	fsl-command	function	linked::linked_registry
 baseline	fsl-command	method	command::version_op::VersionRequest::from_wire
-baseline	fsl-command	reexport	linked_registry
 baseline	fsl-command	struct	command::version_op::VersionOutput
 baseline	fsl-command	struct	command::version_op::VersionRequest
 baseline	fsl-command	variant	command::version_op::VersionRefusal::UnknownFormat

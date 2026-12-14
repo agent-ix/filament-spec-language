@@ -110,6 +110,7 @@ mod backend_agreement {
                 let descriptor = BackendDescriptor::new(
                     Candidate::new(BackendId::new(format!("reference-{index}"))),
                     ProviderOrigin::Linked,
+                    fsl_route::ProviderParty::FirstParty,
                     [
                         (Capability::ValueValidity, Mode::Bounded),
                         (Capability::ValueValidity, Mode::Unbounded),

@@ -6,7 +6,7 @@ use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::super::{
-    read_premise_item, read_result_entry, EntryOrigin, Fault, ItemKey, RequestRefusal,
+    read_premise_item, read_result_entry, Fault, ItemKey, ProviderParty, RequestRefusal,
 };
 
 /// One native record selector or one immutable supplied-pair admission.
@@ -89,7 +89,7 @@ pub fn read_supplied_transfer_premise(
     let request = super::super::json::require(members, "request", "")?;
     let item = read_premise_item(request).map_err(|fault| fault.under("/request"))?;
     let result = super::super::json::require(members, "result", "")?;
-    let entry = read_result_entry(result, 0, EntryOrigin::FirstParty).map_err(|refusal| {
+    let entry = read_result_entry(result, 0, ProviderParty::FirstParty).map_err(|refusal| {
         RequestRefusal::Entry {
             pointer: "/result".to_owned(),
             refusal: Box::new(refusal),

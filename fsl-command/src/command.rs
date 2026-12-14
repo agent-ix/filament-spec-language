@@ -6621,8 +6621,8 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
 /// Admit only the backend this command route can execute.
 #[implements("FR-296-AC-5")]
 fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -> Result<()> {
-    if let Some(backend) = backend
-        .filter(|backend| *backend != filament_eval::ExecutionBackendChoice::Interpreter)
+    if let Some(backend) =
+        backend.filter(|backend| *backend != filament_eval::ExecutionBackendChoice::Interpreter)
     {
         return Err(RunCause::SpineRun(Box::new(
             fsl_replay::spine::RunRefusal::Unsupported(filament_eval::UnsupportedEntry {
@@ -6779,7 +6779,7 @@ fn execute_prepared(
             &prepared.extension_catalog,
             prepared.item_limits,
             settle,
-            analyze::certification_for_profile(
+            CertificationPolicy::for_profile_selected(
                 prepared.certification_override,
                 checked
                     .package()

@@ -106,6 +106,7 @@ fn an_undecided_tie_settles_ambiguous_backend() {
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("fsl.test-contract")),
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         vec![(
             Some(capability_wire(Capability::OperationContract)),
             Some(fsl_route::Mode::Unbounded.to_wire()),
@@ -171,6 +172,7 @@ fn advertising(
     fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         pairs
             .iter()
             .map(|(kind, mode)| (Some(capability_wire(*kind)), Some(mode.to_wire())))
@@ -279,6 +281,7 @@ fn a_provider_registers_for_the_kinds_it_advertises() {
     let empty = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("fsl.test-nothing")),
         fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
         Vec::new(),
         fsl_route::ManifestMembers {
             domains: None,
@@ -389,7 +392,7 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                         **counterexample =
                             serde_json::from_value(document).expect("the document reads back");
                     }
-                    fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict)
+                    fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict)
                         .expect("a test request index is an FR-331-safe count")
                 })
                 .collect()
@@ -867,4 +870,148 @@ fn a_bounded_contract_check_item_over_a_package_is_refused_after_negotiation() {
         "{tied}"
     );
     assert_eq!(tied["items"], source["items"], "{tied}");
+}
+
+/// How a provider misanswers the first of a two-item request (FR-968 "Result
+/// admission"); the second item is answered correctly.
+#[derive(Clone, Copy, Debug)]
+enum Fault {
+    /// An answer whose accounting index is not the item's local index.
+    WrongIndex,
+    /// Correct answers and one beyond the routed items.
+    Extra,
+    /// An answer naming another kind of the descriptor's registry.
+    WrongKind,
+    /// An answer naming a kind the descriptor does not advertise.
+    UnadvertisedKind,
+    /// An answer to the first item only.
+    Short,
+}
+
+/// A provider `fsl.test-contract` that misanswers as `0` names and proves
+/// every other item it answers.
+#[derive(Debug)]
+struct Misanswering(Fault);
+
+impl fsl_analyze::provider::ExternalProvider for Misanswering {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &filament_exact::Cancel,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        use filament_checked::model::capability::Capability;
+        use fsl_analyze::provider::{ProviderAnswer, ProviderVerdict};
+        let answer = |index: usize, kind: Capability| {
+            ProviderAnswer::new(
+                fsl_foundation::RequestIndex::new(index),
+                kind,
+                ProviderVerdict::Proved,
+            )
+            .expect("a test request index is an FR-331-safe count")
+        };
+        let items = request.items();
+        let correct = |position: usize| {
+            let item = &items[position];
+            answer(item.index().get(), item.kind())
+        };
+        let first = &items[0];
+        Ok(match self.0 {
+            Fault::WrongIndex => std::iter::once(answer(first.index().get() + 7, first.kind()))
+                .chain((1..items.len()).map(correct))
+                .collect(),
+            Fault::Extra => (0..items.len())
+                .map(correct)
+                .chain([answer(items.len(), Capability::OperationContract)])
+                .collect(),
+            Fault::WrongKind => {
+                std::iter::once(answer(first.index().get(), Capability::ValueValidity))
+                    .chain((1..items.len()).map(correct))
+                    .collect()
+            }
+            Fault::UnadvertisedKind => std::iter::once(answer(
+                first.index().get(),
+                Capability::TemporalSatisfaction,
+            ))
+            .chain((1..items.len()).map(correct))
+            .collect(),
+            Fault::Short => vec![correct(0)],
+        })
+    }
+}
+
+/// FR-968-AC-5, FSpec FR-462-AC-4: FSL's settle loop settles a provider's
+/// missing, misplaced, surplus and wrong-kind answers `failed` with the typed
+/// `tool-failure`, never `inconclusive`, for a plugin registered `Process` and
+/// for one registered `Linked`; a correctly answered second item keeps its
+/// record, an unanswered one is `missing-terminal-record`, and surplus answers
+/// make the whole request `unrouted-item`.
+#[trace("TC-2725", "FR-968-AC-5", "FSpec-FR-462-AC-4", "FSpec-FR-305-AC-1")]
+#[test]
+fn a_misanswering_provider_settles_failed_with_the_typed_tool_failure() {
+    use filament_checked::model::capability::Capability::OperationContract;
+    let tool_failure = |defect: &str| json!({"kind": "tool-failure", "defect": defect});
+    for (fault, first, second) in [
+        (Fault::WrongIndex, Some("unrouted-item"), None),
+        (Fault::Extra, Some("unrouted-item"), Some("unrouted-item")),
+        (Fault::WrongKind, Some("unadvertised-kind"), None),
+        (Fault::UnadvertisedKind, Some("unadvertised-kind"), None),
+        (Fault::Short, None, Some("missing-terminal-record")),
+    ] {
+        for origin in [
+            fsl_route::ProviderOrigin::Process,
+            fsl_route::ProviderOrigin::Linked,
+        ] {
+            let ws = Workspace::new("misanswering-provider");
+            let descriptor = fsl_route::descriptor_from_manifest(
+                fsl_route::Candidate::new(fsl_foundation::BackendId::new("fsl.test-contract")),
+                origin,
+                fsl_route::ProviderParty::ThirdParty,
+                [(
+                    Some(capability_wire(OperationContract)),
+                    Some(fsl_route::Mode::Unbounded.to_wire()),
+                )],
+                fsl_route::ManifestMembers {
+                    domains: None,
+                    fairness_kinds: None,
+                    evidence_kinds: None,
+                    memory_models: None,
+                    reductions: None,
+                },
+            )
+            .expect("a well-formed descriptor");
+            let provider = fsl_analyze::analyze::Engine::external(
+                descriptor,
+                fsl_analyze::analyze::BackendTool::new("test-contract", "1").expect("a tool"),
+                Box::new(Misanswering(fault)),
+            )
+            .expect("an operation-contract provider registers (FR-968)");
+            let request = set_to_request(
+                &ws,
+                &format!("{KEEPS}post Holds using v on M::Counter::setTo {{ self.value = n }}\n"),
+                json!([
+                    {"claim": "Keeps", "backend": "fsl.test-contract"},
+                    {"claim": "Holds", "backend": "fsl.test-contract"},
+                ]),
+            );
+            let (document, _) = analyze_recording(&request, vec![provider]);
+            for (position, defect) in [first, second].into_iter().enumerate() {
+                let record = &document["items"][position]["record"];
+                let context = format!("{fault:?} {origin:?} item {position}: {document}");
+                match defect {
+                    Some(defect) => {
+                        assert_eq!(record["result"], "failed", "{context}");
+                        assert_eq!(record["cause"], tool_failure(defect), "{context}");
+                    }
+                    None => {
+                        assert_eq!(record["result"], "proved", "{context}");
+                        assert_eq!(record["backend"], "fsl.test-contract", "{context}");
+                    }
+                }
+            }
+        }
+    }
 }

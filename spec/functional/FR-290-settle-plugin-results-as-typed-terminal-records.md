@@ -252,18 +252,22 @@ The reader returns `Unsupported` for these FR-331 inconclusive causes:
 
 #### Certification
 
-`read_plugin_certification` accepts exactly the JSON string `trusted` (FSpec
-FR-331 "Certification", FR-331-AC-23: a plugin proof is `trusted`). It returns
-no value, because an accepted entry's record carries `trusted`
+`read_plugin_certification(certification, party)` accepts exactly the label
+of the registered `ProviderParty` (FR-288): the JSON string `trusted` for a
+`ThirdParty` provider (FSpec FR-331 "Certification", FR-331-AC-23: a plugin
+proof is `trusted`) and `uncertified` for a `FirstParty` one. It never accepts
+`certified`, which only the core claims. It returns no value, because an
+accepted entry's record carries the party's label
 (`TerminalRecord::from_plugin_proof`). It checks in this order:
 
 1. The member is absent: `MissingMember` at `/certification`.
 2. The member is not a string: `Malformed` at `/certification`.
 3. The string is not one of FR-331's three values `certified`,
    `uncertified` and `trusted`: `Malformed` at `/certification`.
-4. The string is `certified` or `uncertified`, which only the core and
-   first-party engines may claim: `CertificationNotTrusted` at
-   `/certification`, retaining the received string.
+4. The string is a value of FR-331's three that is not the party's label
+   (`certified` always, `uncertified` for a `ThirdParty` provider, `trusted`
+   for a `FirstParty` one): `CertificationMismatch` at `/certification`,
+   retaining the expected and the received string.
 
 #### Assignments
 
@@ -549,8 +553,13 @@ One FSL terminal record per routed item.
 - If the replay does not reproduce the counterexample, then FSL shall settle
   the item `inconclusive` with cause `replay_parity`, or with cause
   `replay_refused` and the refusal's catalog code when the replay refuses.
-- When a process provider reports `proved`, FSL shall settle the item
-  `proved` with the provider's `BackendId` and the certification `trusted`.
+- When a third-party provider (a plugin) reports `proved`, FSL shall settle the item
+  `proved` with the provider's `BackendId` and the certification `trusted`,
+  linked or as a process.
+- When a first-party process provider reports `proved` and no core checker
+  accepts a certificate, FSL shall settle the item `proved` with the
+  provider's `BackendId` and the certification `uncertified`. The
+  registration's `ProviderParty` (FR-288) decides, never the transport.
 - When a qualified-core certificate checker accepts an `analyze` engine's
   certificate, FSL shall settle the item `proved` with the certification
   `certified` and the checker's name.
@@ -601,7 +610,7 @@ One FSL terminal record per routed item.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-290-AC-1 | A process-provider FR-331 result of `proved` for a routed non-hybrid item with a basis admitted for that item settles a terminal record with value `proved`, the provider's `BackendId` and certification `trusted`; for a hybrid claim, FR-290-AC-5's bounded-solver basis uses the coverage-checked hybrid settlement. The FR-281-AC-1 record's certification is `certified`, naming the EN-5 checker; FR-281-AC-4's record from EN-1 under partial-order reduction (no core checker), observed at `analyze` over an engine set holding EN-1, has certification `uncertified`, naming that engine; a Kani `proved` record built as C-09 carries `certified`. | Test (TC-774) |
+| FR-290-AC-1 | A third-party provider's (plugin's) FR-331 result of `proved` for a routed non-hybrid item with a basis admitted for that item settles a terminal record with value `proved`, the provider's `BackendId` and certification `trusted`; for a hybrid claim, FR-290-AC-5's bounded-solver basis uses the coverage-checked hybrid settlement. The FR-281-AC-1 record's certification is `certified`, naming the EN-5 checker; FR-281-AC-4's record from EN-1 under partial-order reduction (no core checker), observed at `analyze` over an engine set holding EN-1, has certification `uncertified`, naming that engine; a Kani `proved` record built as C-09 carries `certified`. | Test (TC-774) |
 | FR-290-AC-2 | A process-provider counterexample that replay reproduces settles `refuted`; one whose assignment replay evaluates to `true` settles `inconclusive` with cause `replay_parity`; one naming a parameter the function lacks settles `inconclusive` with cause `replay_refused`. | Test (TC-774) |
 | FR-290-AC-3 | A process-provider result that fails the FR-331 reader builds no terminal record from its body, and its items settle as FR-291 states. | Test (TC-774) |
 | FR-290-AC-4 | The text rendering (FR-298) of AC-1's plugin record shows `proved` with the label `trusted` beside it, and its JSON outcome document holds the certification `trusted`; the `uncertified` record renders with the label `uncertified` beside `proved`; the AC-1 Kani record renders `proved` with the label `certified` beside it. | Test (TC-774) |
@@ -622,6 +631,7 @@ One FSL terminal record per routed item.
 | FR-290-AC-19 | For a routed hybrid claim, `read_plugin_hybrid_counterexample` reads a process-provider `refuted` entry's FSpec FR-193 `hybrid-counterexample` into the same typed `HybridCounterexample` represented by its named wire trace; exact replay that reproduces it settles `refuted` with that counterexample, while `NotReproduced` and `NotExact` settle through FR-450's distinct `ReplayParity(DisagreementCause::HybridTrace(...))` arms, each preserving it. The shared `DisagreementCause` codec round-trips those arms when given the checked model bound to the routed claim; a missing model context is refused for a hybrid-trace cause. A malformed hybrid trace is refused before a terminal record is built; the hybrid-counterexample arm on a non-hybrid claim is malformed. | Test (TC-1221) |
 | FR-290-AC-20 | A refuted external-provider verdict whose counterexample is unusable for one of the five reasons above yields exactly that closed reason in `ProviderVerdict`, never provider text or a partial assignment; FSL settles the item `inconclusive`/`replay-parity` without replay or a counterexample and writes exactly one item diagnostic with code `invalid_result`, cause `invalid-value` and the reason spelling. When defects coexist, the selected reason follows the declared priority: package-graph-unreadable over node-id-unresolved; node-id-unresolved over assignment-not-claim-parameter; assignment-not-claim-parameter over claim-parameter-unassigned; and claim-parameter-unassigned over parameter-value-kind-mismatch. Mapped assignments continue through replay, and a reproduced violation still settles `refuted`. | Test (TC-774) |
 | FR-290-AC-21 | For an accepted temporal SMT bounded certificate, Z3 cross-checks its one query. For an accepted temporal SMT inductive certificate, Z3 cross-checks both its base and step queries. Across either query set the verdict is `Proved` exactly when every query is `unsat`; the first `sat` short-circuits to `Refuted`, even if another query returned `unknown`; otherwise the verdict is `Inconclusive`. The terminal result follows the FR-290-AC-16 table. If Z3 is unconfigured, its binary is missing, or it fails to start on any query, no partial verdict is used and the cvc5 settlement retains `cross-check-absent{z3}`. | Test (TC-1642) |
+| FR-290-AC-22 | A first-party process hybrid provider's `bounded-solver` proof with no accepted certificate settles `proved`, `uncertified`, and a third-party one's settles `proved`, `trusted`. `read_plugin_certification` with party `ThirdParty` accepts `trusted` and refuses `uncertified` with `CertificationMismatch`; with party `FirstParty` it accepts `uncertified` and refuses `trusted` and `certified` with `CertificationMismatch`. | Test (TC-774) |
 
 ## Dependencies
 
