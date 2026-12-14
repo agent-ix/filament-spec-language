@@ -2916,7 +2916,6 @@ baseline	fsl-engine-probabilistic	enum	exact_probabilistic::reset_long_run::Buil
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::reset_long_run::expand::EndpointSide
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::reset_long_run::expand::Stage
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::reward_interval::ExpectedRewardOutcome
-baseline	fsl-engine-probabilistic	enum	exact_probabilistic::unbounded::ExtRational
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::unbounded::UnboundedError
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::unbounded::UnboundedObjective
 baseline	fsl-engine-probabilistic	enum	exact_probabilistic::unbounded::UnboundedOutcome
@@ -3063,11 +3062,6 @@ baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::GainBias
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::GainBias::gain
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::Graph::choices
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::Graph::product
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::LongRunResult::component_policy
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::LongRunResult::components
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::LongRunResult::gain_bias
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::LongRunResult::policy
-baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::LongRunResult::values
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::SolveControl::cancel
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::SolveControl::limits
 baseline	fsl-engine-probabilistic	field	exact_probabilistic::unbounded::UnboundedResult::policy
@@ -3229,7 +3223,6 @@ baseline	fsl-engine-probabilistic	struct	exact_probabilistic::Pending
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProbEdge
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProbKey
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProbProduct
-baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProbStateId
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::ProductRequest
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::TimedActivationRoot
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::TimedRoots
@@ -3259,10 +3252,7 @@ baseline	fsl-engine-probabilistic	struct	exact_probabilistic::reset_long_run::ex
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::reset_long_run::expand::Expanded
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::residual::ConcreteRun
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::Choice
-baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::ComponentValue
-baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::GainBias
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::Graph
-baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::LongRunResult
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::SolveControl
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::unbounded::UnboundedResult
 baseline	fsl-engine-probabilistic	struct	exact_probabilistic::witness::PartialRejectingWitnessInput

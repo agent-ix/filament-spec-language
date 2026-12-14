@@ -395,8 +395,12 @@ pub fn write_reset_long_run_probability_certificate(
     .map_err(|_| ProbabilityDocumentError::Malformed)?;
     let mut components = Vec::with_capacity(certificate.components.len());
     for component in &certificate.components {
+        if component.zero_weight.is_some() {
+            return Err(ProbabilityDocumentError::MalformedMember("components"));
+        }
         cx.work(1)?;
         components.push(long_run::Component {
+            zero_weight: None,
             value: wire_ratio(&component.value),
             gain: wire_ratio(&component.gain),
             bias: wire_rows(&component.bias),
@@ -618,7 +622,11 @@ fn read_with_metadata(
                 .ok_or(ProbabilityDocumentError::MissingMember("policy"))?,
             cx,
         )?;
+        if component.zero_weight.is_some() {
+            return Err(ProbabilityDocumentError::MalformedMember("components"));
+        }
         components.push(LongRunProbabilityComponent {
+            zero_weight: None,
             value,
             gain,
             bias,
@@ -3668,6 +3676,7 @@ mod tests {
                     })
                     .collect(),
                 components: vec![LongRunProbabilityComponent {
+                    zero_weight: None,
                     value: ratio.clone(),
                     gain: ratio,
                     bias,
@@ -3694,6 +3703,23 @@ mod tests {
                 tau: Some(whole(1)),
             },
         )
+    }
+
+    #[trace("FR-920-AC-7")]
+    #[test]
+    fn qsl4565_reset_codec_does_not_discard_weighted_auxiliary_potentials() {
+        let (mut document, _) = two_phase();
+        let component = &mut document.certificate.components[0];
+        component.zero_weight = Some(super::super::LongRunClassPair {
+            value: component.value.clone(),
+            gain: Rational::from_integer(0_u64.into()),
+            bias: component.bias.clone(),
+            policy: component.policy.clone().unwrap(),
+        });
+        assert!(matches!(
+            write_reset_long_run_probability_certificate(&document, limits(), &Cancel::new()),
+            Err(ProbabilityDocumentError::MalformedMember("components"))
+        ));
     }
 
     #[trace("FR-920-AC-6", "FR-920-AC-7")]

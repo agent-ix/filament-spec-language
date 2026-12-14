@@ -2538,6 +2538,7 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
 #[implements("FR-940-AC-39")]
 #[implements("FR-1042-AC-11")]
 #[implements("FR-201-AC-81", "FR-201-AC-82", "FR-202-AC-3")]
+#[implements("FR-922-AC-15")]
 #[implements("FR-621-AC-37")]
 fn run_timed_mean(
     request: ProductRequest<'_>,
@@ -2860,7 +2861,12 @@ fn run_timed_mean(
     let unreachable_minimum = infinite && matches!(bound, Bound::AtLeast(_));
     let identity = crate::engine_kernel::claim_identity::claim_identity(claim);
     let binding = claim_binding(&system, claim);
-    if !workload && !fair && !unreachable_minimum && (region || !holds) {
+    if !workload
+        && !fair
+        && !unreachable_minimum
+        && crate::exact_probabilistic::every_delay_free(&system, claim)
+        && (region || !holds)
+    {
         // Without an identity or a binding there is no chain document to
         // write; the value route below reports the failure.
         if let (Ok(identity), Ok(binding)) = (&identity, &binding) {
@@ -2926,13 +2932,7 @@ fn run_timed_mean(
         Some(included) => included,
         None => return broken(),
     };
-    let included_keys = product
-        .states
-        .iter()
-        .zip(&included)
-        .filter(|(_, included)| **included)
-        .filter_map(|(state, _)| state.certificate_state.clone())
-        .collect::<std::collections::BTreeSet<_>>();
+    let included_keys = mean_time_included_keys(&product, &included);
     certificate
         .values
         .retain(|value| included_keys.contains(&value.state));
@@ -3022,6 +3022,20 @@ fn run_timed_mean(
         &system,
         cancel,
     )
+}
+
+#[implements("FR-201-AC-81")]
+fn mean_time_included_keys(
+    product: &ProbProduct,
+    included: &[bool],
+) -> std::collections::BTreeSet<fsl_replay::ProbabilityProductKey> {
+    product
+        .states
+        .iter()
+        .zip(included)
+        .filter(|(_, included)| **included)
+        .filter_map(|(state, _)| state.certificate_state.clone())
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5745,9 +5759,9 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
             },
             subject,
         ),
-        ProbabilityDocumentError::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(
-            limit,
-        )) => settled(
+        ProbabilityDocumentError::KeyEncoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+        ) => settled(
             ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::IdentityInputBytes,
                 value: limit.configured_bound(),
