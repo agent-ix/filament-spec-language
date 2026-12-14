@@ -620,6 +620,7 @@ fn both_entries_under(
     let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
     let request = AnalyzeRequest {
         binding: SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &packages,
             snapshots: &snapshots,
             initial: Vec::new(),

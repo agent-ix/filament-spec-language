@@ -2360,6 +2360,7 @@ mod tests {
         let analysis = super::super::RunInput::source(checked.package());
         let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
         let binding = super::super::SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &packages,
             snapshots: &snapshots,
             initial: Vec::new(),

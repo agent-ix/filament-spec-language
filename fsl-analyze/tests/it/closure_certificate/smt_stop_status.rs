@@ -106,6 +106,7 @@ fn settle_under_statuses(
     )
     .expect("the proof request binds to the exact claim occurrence");
     let binding = SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: &world.documents.packages,
         snapshots: &world.documents.snapshots,
         initial: world.initial.clone(),

@@ -41,13 +41,44 @@ fn incomplete_input() -> Refusal {
     )
 }
 
+/// Keep the missing binding's original declaration identity in the item diagnostic.
+#[implements("FSpec-FR-485-AC-7", "FR-940-AC-28")]
+fn unbound_input(element: fsl_semantics::check::AbstractionKey) -> Refusal {
+    use fsl_semantics::check::AbstractionKey;
+    let (kind, declaration, operation) = match element {
+        AbstractionKey::Object(key) => ("object", key, None),
+        AbstractionKey::Population(key) => ("population", key, None),
+        AbstractionKey::Frame(key) => ("operation", key.declaring, Some(key.operation)),
+    };
+    let mut detail = serde_json::Map::new();
+    detail.insert("element".to_owned(), serde_json::json!(kind));
+    detail.insert(
+        "declaration".to_owned(),
+        serde_json::json!({
+            "package": declaration.package, "node": declaration.node,
+        }),
+    );
+    if let Some(operation) = operation {
+        detail.insert(
+            "operation".to_owned(),
+            serde_json::json!(operation.as_str()),
+        );
+    }
+    Refusal::declined_with_detail(
+        ProofRefusalCause::IncompleteInput,
+        DeclineCode::Fsl(fsl_foundation::Code::MissingDeclaration),
+        CatalogCode::new("missing_declaration", "missing-name"),
+        detail,
+    )
+}
+
 /// The `operation-contract` item at `claim` of `package` that runs
 /// `selection` on the arm, in the family `claim`'s node is in (FR-507): a claim
 /// that selects no form is `declined` `invalid-input`; one whose package
 /// lacks a required node, or a bound item that reads an element with no
 /// abstraction binding, is `declined` `incomplete-input`; none of them runs
 /// a check (FSpec FR-483 "The check input", FR-485 "The oracle").
-#[implements("FR-286-AC-31")]
+#[implements("FR-286-AC-31", "FSpec-FR-485-AC-7")]
 pub fn contract_item<'a>(
     index: RequestIndex,
     package: &CheckedPackage,
@@ -64,7 +95,10 @@ pub fn contract_item<'a>(
             let request = match selection {
                 Ok(request) => request,
                 Err(ContractSelection::NoForm) => return EngineReport::Refused(invalid_input()),
-                Err(ContractSelection::MissingNode | ContractSelection::Unbound(_)) => {
+                Err(ContractSelection::Unbound(element)) => {
+                    return EngineReport::Refused(unbound_input(element));
+                }
+                Err(ContractSelection::MissingNode) => {
                     return EngineReport::Refused(incomplete_input());
                 }
                 Err(ContractSelection::Fault(fault)) => {
@@ -74,6 +108,59 @@ pub fn contract_item<'a>(
             check_item(index, request, cancel)
         },
     )
+}
+
+/// An authored contract selected from its admitted requirement row and original subject.
+#[implements("FR-940-AC-28", "FR-940-AC-33", "FSpec-FR-485-AC-7")]
+pub(crate) fn package_contract_item<'a>(
+    index: RequestIndex,
+    claim: OccurrenceKey,
+    owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
+    subject: ModelSimulationRequest<'a>,
+    max_cases: Option<NonZeroU64>,
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new(
+        index,
+        Capability::OperationContract,
+        Some(filament_checked::model::capability::DeclarationFamily::StateModel),
+        Mode::Bounded,
+        contract_check::manifest::BACKEND_ID,
+        {
+            let claim = claim.clone();
+            move |cancel| {
+                let selected =
+                    match fsl_engine_arms::contract_check::select_package_contract(owner, &claim) {
+                        Ok(claim) => claim,
+                        Err(ContractSelection::NoForm) => {
+                            return EngineReport::Refused(invalid_input())
+                        }
+                        Err(ContractSelection::Unbound(element)) => {
+                            return EngineReport::Refused(unbound_input(element));
+                        }
+                        Err(ContractSelection::MissingNode) => {
+                            return EngineReport::Refused(incomplete_input());
+                        }
+                        Err(ContractSelection::Fault(fault)) => {
+                            return EngineReport::Refused(Refusal::Failed(fault.catalog_code()));
+                        }
+                    };
+                check_item(
+                    index,
+                    ContractRequest {
+                        subject_builder: fsl_replay::checked_subject,
+                        package: None,
+                        input: None,
+                        claim: selected,
+                        subject,
+                        abstract_subject: None,
+                        max_cases,
+                    },
+                    cancel,
+                )
+            }
+        },
+    )
+    .claimed(claim)
 }
 
 /// The generated relation contract claim settled from its package-owned input.

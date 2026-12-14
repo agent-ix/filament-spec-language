@@ -111,22 +111,25 @@ pub use expression::collection_write::{Provenance, WrittenCollection};
 pub(crate) use expression::evaluate_activation_guard_at_absent_key_with_reference_bindings;
 pub(crate) use expression::evaluate_activation_guard_with_reference_bindings;
 pub(crate) use expression::evaluate_bare_hyper_holds_with_component_bindings;
+pub(crate) use expression::evaluate_bare_join_predicate;
 pub(crate) use expression::evaluate_capture_with_reference_bindings;
 pub(crate) use expression::evaluate_generated_package_protocol_proof;
 pub use expression::evaluate_holds_traced_at_claim;
 pub(crate) use expression::evaluate_over_admitted_environment;
+pub(crate) use expression::evaluate_prepared_package_join_with_points_diagnostic;
 pub(crate) use expression::evaluate_state_clause_with_types as evaluate_bare_state_clause_with_types;
 pub(crate) use expression::evaluate_state_predicate_at_absent_key_with_reference_bindings;
 pub(crate) use expression::evaluate_state_predicate_with_reference_bindings;
+pub(crate) use expression::evaluate_join_predicate;
 pub use expression::object_environment_refusal;
 pub use expression::post_targets::{PostTarget, PostTargets};
 pub use expression::{
     admit_arguments, call_checked_package_with_session_limits, evaluate_activation_guard,
     evaluate_activation_guard_at_absent_key, evaluate_bare_source_operation_clause,
     evaluate_bare_value_invariant_selection, evaluate_capture, evaluate_closed_with_frame,
-    evaluate_history_update, evaluate_join_predicate, evaluate_operation_contract,
-    evaluate_plan_body, evaluate_plan_node, evaluate_protocol_slot, evaluate_refinement_row,
-    evaluate_reward, evaluate_source_operation_clause, evaluate_state_predicate,
+    evaluate_history_update, evaluate_operation_contract, evaluate_plan_body, evaluate_plan_node,
+    evaluate_protocol_slot, evaluate_refinement_row, evaluate_reward,
+    evaluate_source_operation_clause, evaluate_state_predicate,
     evaluate_state_predicate_at_absent_key, evaluate_state_predicate_with,
     evaluate_terminal_predicate, expression_locus, input_refusal_code, refusal_record,
     supplied_stop_cause, supplied_stop_code, undefined_contract_code,

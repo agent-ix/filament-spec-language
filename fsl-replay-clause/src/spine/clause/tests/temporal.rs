@@ -4428,6 +4428,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
                 read: None,
             },
             binding: SubjectBinding {
+                universe_selectors: Vec::new(),
                 packages: simulation.packages,
                 snapshots: simulation.snapshots,
                 initial: simulation.initial,
@@ -4516,6 +4517,7 @@ fn closure_path_reemits_in(library: &str) {
                 read: None,
             },
             binding: SubjectBinding {
+                universe_selectors: Vec::new(),
                 packages: simulation.packages,
                 snapshots: simulation.snapshots,
                 initial: simulation.initial.clone(),

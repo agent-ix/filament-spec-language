@@ -935,6 +935,7 @@ impl World {
     /// FR-280's subject binding for provider-entry tests.
     pub(crate) fn binding(&self) -> fsl_analyze::analyze::SubjectBinding<'_> {
         fsl_analyze::analyze::SubjectBinding {
+            universe_selectors: Vec::new(),
             packages: &self.documents.packages,
             snapshots: &self.documents.snapshots,
             initial: self.initial.clone(),

@@ -3,7 +3,9 @@
 use filament_exact::{NodeKey, PathSegment};
 use serde_json::json;
 
-use super::{settle_transfer, Budget, TransferPremiseValue, TransferSettlement};
+use super::transfer::settle_transfer_facts as settle_transfer;
+use super::transfer::{TransferPremiseValue, TransferSettlement};
+use super::Budget;
 use super::{StepArm, StepForStep, StepRow};
 use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{Certification, CertificationPolicy};
@@ -23,9 +25,9 @@ fn request(step_for_step: bool, fragment_operator: Option<&str>) -> TransferSett
         clause: node("P"),
         subject: json!({"identity": "example/concrete", "initial_states": []}),
         step_for_step: if step_for_step {
-            StepForStep::Holds
+            StepForStep::holding()
         } else {
-            StepForStep::Row(StepRow {
+            StepForStep::row(StepRow {
                 operation: Some("M::Counter::retry".to_owned()),
                 arm: StepArm::Stutter,
             })
@@ -92,7 +94,7 @@ fn a_transfer_keeps_the_weakest_certification_of_its_premises() {
 #[ix_trace_rs::trace("FSpec-TC-2000", "FSpec-FR-820-AC-2")]
 fn a_dense_time_refinement_is_not_step_for_step_before_any_row() {
     let mut request = request(false, Some("once[1,1]"));
-    request.step_for_step = StepForStep::Dense;
+    request.step_for_step = StepForStep::dense();
     let result = settle_transfer(&request, Budget::default(), CertificationPolicy::AdmitAny)
         .expect("a record is writable")
         .wire;

@@ -154,6 +154,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     .expect("selected model admits");
     let snapshots = DocumentProvision::new();
     let mut inputs = inputs(SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: &packages,
         snapshots: &snapshots,
         initial: Vec::new(),
@@ -266,6 +267,7 @@ fn native_read_then_execute_preserves_shallow_and_deep_unknown_claim_faults() {
                 let mut plan = read_verification_plan(&package, document.as_bytes())
                     .expect("native reader admits the unknown identity");
                 let binding = SubjectBinding {
+                    universe_selectors: Vec::new(),
                     packages: &packages,
                     snapshots: &snapshots,
                     initial: Vec::new(),

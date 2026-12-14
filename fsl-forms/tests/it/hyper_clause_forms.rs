@@ -338,3 +338,141 @@ fn an_indexed_read_in_a_temporal_clause_is_preserved_at_s2() {
     };
     assert_eq!(indexed_reads(condition), ["p.l @ a"]);
 }
+
+/// Generator reproducer A for QSL-4607: an index selector inside a `match`
+/// block, under an indexed read.
+const GENERATED_MATCH_INDEX: &str = "language \"ix:native\" edition \"1-draft\" ; import \"x\" ; \
+     hyper sample using sample over behaviours exists trace sample align skip { } \
+     match { absent [ let sample = let sample = case case true { sample : true ; } \
+     { sample : true ; } in stutter in stutter ] @ sample } { true }";
+
+/// Generator reproducer B for QSL-4607: an index selector inside a
+/// probabilistic `holds(...)` leaf.
+const GENERATED_HOLDS_INDEX: &str = "language \"ix:native\" edition \"1-draft\" ; \
+     profile sample = \"x\" ; model sample = \"x\" ; probabilistic sample using sample on sample \
+     under every scheduler fair weak sample on origin { probability >= 1 [ holds ( not 1 . sample \
+     ( let sample : sample = - sample#\"x\" rem ( if - 1.0 @ sample or not - - not - not sample :: \
+     sample :: sample :: sample :: sample ^ 1 + sample [ let sample : Clock = case let sample = case \
+     if case let sample = if true . sample . sample ( ) rem - true div not true / - not true or true \
+     [ true ] ^ - 1 div not not true / - - true rem - true then true else true in true \
+     { sample : true ; } then true else true { sample : true ; } in true { sample : true ; } in \
+     stutter ] then stutter else stutter ) in stutter ) @ sample ) ] }";
+
+/// Reproducer B reduced by hand: the index under the indexed read is all
+/// that the refusal needs.
+const REDUCED_HOLDS_INDEX: &str = "language \"ix:native\" edition \"1-draft\" ; \
+     profile sample = \"x\" ; model sample = \"x\" ; probabilistic sample using sample on sample \
+     under every scheduler fair weak sample on origin \
+     { probability >= 1 [ holds ( sample [ true ] @ sample ) ] }";
+
+/// Reproducer A reduced by hand.
+const REDUCED_MATCH_INDEX: &str = "language \"ix:native\" edition \"1-draft\" ; import \"x\" ; \
+     hyper sample using sample over behaviours exists trace sample \
+     match { absent [ stutter ] @ sample } { true }";
+/// S1 admits `text` and S2 builds its forms; returns the unit.
+fn admitted_and_built(text: &str) -> ParsedUnit {
+    let parsed = parse(text);
+    assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
+    build_unit(&parsed).unwrap_or_else(|failure| panic!("{text}: {failure:?}"))
+}
+
+/// The variant names of the operand and the selector of each `Index` node of
+/// `form`, sorted.
+fn index_nodes(form: &ExpressionForm) -> Vec<(String, String)> {
+    let variant = |node: &ExprNode| {
+        format!("{node:?}")
+            .split(|c: char| !c.is_alphanumeric())
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut pairs: Vec<_> = form
+        .expression
+        .iter()
+        .filter_map(|node| match node.node() {
+            ExprNode::Index { operand, index } => Some((
+                variant(node.at(*operand).node()),
+                variant(node.at(*index).node()),
+            )),
+            _ => None,
+        })
+        .collect();
+    pairs.sort();
+    pairs
+}
+
+/// QSL-4607: the hyper expression grammar keeps `postfix [ expr ]` with the
+/// selector in the hyper tree (complete-V1 `postfix`, FR-501 item 2), so S2
+/// builds an index whose selector is a hyper expression, in a `match` block
+/// and under an indexed read, as `Index` with its operand and selector.
+#[trace("FR-763-AC-2")]
+#[test]
+fn an_index_in_a_match_block_and_under_an_indexed_read_builds_as_index() {
+    let (_, clause) = hyper(
+        "hyper H using inf over behaviours (v: V::Vault) forall trace a of V \
+         match { v.l [ a.step.op ] @ a = 0 } { always holds(v.l [ 1 ] @ a = 0) }",
+    );
+    let matched = clause.match_block.as_ref().expect("a match block");
+    let pairs = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+            .collect()
+    };
+    assert_eq!(index_nodes(matched), pairs(&[("Field", "StepLabel")]));
+    let [atom] = atoms(&clause)[..] else {
+        panic!("one holds atom");
+    };
+    assert_eq!(index_nodes(atom), pairs(&[("Field", "Integer")]));
+}
+
+/// QSL-4607: an index in a temporal clause's `holds(...)` leaf that holds an
+/// indexed read, so that it is read with the hyper expression grammar, builds
+/// as `Index` (reduced generator reproducer B).
+#[trace("FR-763-AC-2")]
+#[test]
+fn an_index_in_a_temporal_holds_leaf_builds_as_index() {
+    let (_, unit) = build(
+        "temporal C using inf over (p: V::Vault) clock \"steps\" on origin \
+         { always holds(p.xs [ p.k ] @ a = p.xs [ p.k @ a ]) }",
+    );
+    let [form] = unit.forms() else {
+        panic!("one temporal clause: {:?}", unit.forms());
+    };
+    let DeclarationForm::Temporal(clause) = form.form() else {
+        panic!("a temporal clause: {:?}", form.form());
+    };
+    let atoms: Vec<_> = clause
+        .formula
+        .iter()
+        .filter_map(|(_, node)| match node {
+            TemporalNodeForm::Holds { condition, .. } => Some(condition),
+            _ => None,
+        })
+        .collect();
+    let [condition] = atoms.as_slice() else {
+        panic!("one holds condition: {atoms:?}");
+    };
+    assert_eq!(
+        index_nodes(condition),
+        [
+            ("Field".to_owned(), "Field".to_owned()),
+            ("Field".to_owned(), "Indexed".to_owned())
+        ]
+    );
+}
+
+/// QSL-4607: the two generator reproducers and their reductions parse and S2
+/// builds them.
+#[trace("FR-763-AC-2")]
+#[test]
+fn the_generated_hyper_index_reproducers_build() {
+    for text in [
+        REDUCED_MATCH_INDEX,
+        REDUCED_HOLDS_INDEX,
+        GENERATED_MATCH_INDEX,
+        GENERATED_HOLDS_INDEX,
+    ] {
+        admitted_and_built(text);
+    }
+}

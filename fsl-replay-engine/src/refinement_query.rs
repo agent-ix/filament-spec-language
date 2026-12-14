@@ -152,6 +152,7 @@ impl RefinementQuerySubject<'_> {
                 read: None,
             },
             binding: SubjectBinding {
+                universe_selectors: Vec::new(),
                 packages: self.packages,
                 snapshots: self.snapshots,
                 initial: self.initial.clone(),

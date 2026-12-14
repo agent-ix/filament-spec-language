@@ -341,6 +341,7 @@ fn package_release_backing_admits_task_product_candidates() {
     assert_eq!(response_claim.claim().release_bindings().len(), 0);
     let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
     let binding = fsl_analyze::analyze::SubjectBinding {
+        universe_selectors: Vec::new(),
         packages: &packages,
         snapshots: &snapshots,
         initial: Vec::new(),
