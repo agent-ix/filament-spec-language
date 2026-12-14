@@ -50,7 +50,7 @@ impl BarePackage<'_> {
                     let Some(CheckedOperationMember::Field { name, .. }) = read.member else {
                         return Ok(None);
                     };
-                    path.push(ClockPlaceStep::Field(name.to_owned()));
+                    path.push(ClockPlaceStep::Field(name.to_string()));
                 }
                 _ => return Ok(None),
             }

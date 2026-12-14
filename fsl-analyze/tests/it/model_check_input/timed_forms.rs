@@ -126,9 +126,9 @@ fn admitted_urgencies_preserve_the_source_delay_boundary() {
 #[test]
 fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
     let world = crate::timed_world::world_holding(
-        &crate::timed_world::timers_document(2, &[]),
+        &crate::timed_world::timers_document(2, &[("send", &[])]),
         "",
-        DIRECT_DENSE,
+        &format!("{DIRECT_DENSE}pre Slot using v on M::Call::send {{ 1 < size(self.ts) and self.ts[1].x >= 1 ms }}\n"),
         &serde_json::json!({"ts": {"sequence": [
             {"record": {"type": crate::timed_world::ident("Timer"), "fields": {"n": {"integer": "0"}}}},
             {"record": {"type": crate::timed_world::ident("Timer"), "fields": {"n": {"integer": "1"}}}}
@@ -165,6 +165,15 @@ fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
             Rational::from_integer(Integer::from(0_i64))
         ]
     );
+    for timed in [&source, &package] {
+        let initial = timed.initial().expect("initial slot clocks");
+        assert!(timed.steps(&initial[0]).expect("initial guard").is_empty());
+        let delayed = timed
+            .delay(&initial[0], &Rational::from_integer(Integer::from(1_i64)))
+            .expect("delay check")
+            .expect("delay is admitted");
+        assert_eq!(timed.steps(&delayed).expect("fixed slot guard").len(), 1);
+    }
 }
 
 #[trace("FR-940-AC-6")]
