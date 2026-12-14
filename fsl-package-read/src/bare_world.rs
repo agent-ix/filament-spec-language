@@ -164,6 +164,7 @@ impl BareWorld {
     }
 
     /// Refuse selected model object types that have no checked attributes.
+    #[implements("FR-940-AC-77")]
     pub fn require_model_object_attributes(
         &self,
         model: &fsl_semantics::model::state::StateModel,
