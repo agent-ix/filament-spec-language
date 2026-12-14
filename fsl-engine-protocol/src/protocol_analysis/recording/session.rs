@@ -383,6 +383,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
     }
 
     /// Take `assessment` as the session's and report the rows it changed.
+    #[implements("FR-895-AC-66", "FR-895-AC-71")]
     fn publish(&mut self, assessment: RecordingAssessment) -> Vec<SessionEvent> {
         let closed = self.closure.is_some();
         let events = assessment

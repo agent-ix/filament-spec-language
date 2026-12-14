@@ -182,6 +182,7 @@ pub struct RecordingObligation {
 }
 
 impl RecordingObligation {
+    #[implements("FR-990-AC-21", "FR-895-AC-61")]
     fn deciding_position(&self) -> Option<usize> {
         self.duplicate_observation()
             .or_else(|| self.witness.first().copied())
@@ -189,6 +190,7 @@ impl RecordingObligation {
 
     /// Stable stream identity of a duplicate effect. A later row for this
     /// observation replaces its evidence even when the first witness changes.
+    #[implements("FR-895-AC-66", "FR-895-AC-71")]
     pub fn duplicate_observation(&self) -> Option<usize> {
         match self.publication_key.occurrence {
             Occurrence::DuplicateEffect { duplicate, .. } => Some(duplicate),
@@ -3747,6 +3749,7 @@ fn validate_correlations(document: &RecordingDocument) -> Result<(), RecordingRe
 #[implements("FR-895-AC-47")]
 #[implements("FR-895-AC-53")]
 #[implements("FSpec-FR-737-AC-14", "FR-895-AC-62")]
+#[implements("FR-895-AC-71", "FSpec-FR-059-AC-16")]
 fn validate_identities(
     protocol: &CheckedProtocol<'_>,
     document: &RecordingDocument,

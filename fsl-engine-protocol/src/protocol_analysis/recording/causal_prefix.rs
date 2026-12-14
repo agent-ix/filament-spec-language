@@ -286,6 +286,7 @@ pub(super) fn causal_prefix_order_core(
 /// Successors, incoming counts and a fresh traversal mask.
 type CausalGraph = (Vec<Vec<usize>>, Vec<usize>, Vec<bool>);
 
+#[implements("FR-895-AC-58", "FR-895-AC-71")]
 pub(super) fn causal_graph(
     count: usize,
     mut edges: impl FnMut(

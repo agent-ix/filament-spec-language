@@ -27,6 +27,7 @@ pub(super) enum EffectKey {
     },
 }
 
+#[implements("FR-895-AC-71", "FSpec-FR-059-AC-16")]
 pub(super) fn read_key(
     value: &serde_json::Value,
     position: usize,
