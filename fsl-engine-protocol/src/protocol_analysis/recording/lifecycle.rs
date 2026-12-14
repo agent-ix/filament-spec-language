@@ -368,7 +368,7 @@ fn atomic_candidate(
 
 /// The binding entry of the first duplicate, in supplied binding order, of
 /// the observations bound to `step`: its second entry.
-#[implements("FSpec-FR-737-AC-17")]
+#[implements("FSpec-FR-737-AC-17", "FR-895-AC-56")]
 fn first_duplicate_entry<E>(
     prepared: &PreparedLifecycle,
     step: usize,
@@ -393,7 +393,7 @@ fn first_duplicate_entry<E>(
 }
 
 /// Preserve each raw causal edge; equal-step contraction is only a candidate until native roles prove it.
-#[implements("FSpec-FR-737-AC-17")]
+#[implements("FSpec-FR-737-AC-17", "FR-895-AC-56")]
 pub(super) fn preserve_causality(
     document: &AdmittedRecording,
     original_indices: &[usize],
@@ -593,7 +593,7 @@ fn binding_difference<'a>(
 
 /// Shape-valid selections do not supply workflow-start or lifecycle coverage.
 /// Missing entries await authority; contradictory supplied entries have typed blame.
-#[implements("FSpec-FR-737-AC-11", "FSpec-FR-737-AC-16")]
+#[implements("FSpec-FR-520-AC-23", "FSpec-FR-737-AC-11", "FSpec-FR-737-AC-16")]
 pub(super) fn admit_carrier_with(
     document: &AdmittedRecording,
     original_indices: &[usize],
@@ -2975,6 +2975,7 @@ fn fanout_observation_reaches_join<M: MemoryModel>(
     "FR-990-AC-7",
     "FR-990-AC-8",
     "FR-990-AC-12",
+    "FSpec-FR-520-AC-23",
     "FSpec-FR-737-AC-16"
 )]
 fn inspect_on_each<M: MemoryModel>(
