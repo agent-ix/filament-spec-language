@@ -379,6 +379,19 @@ fn load_pair(directory: &Path, repository: &Path) -> Result<RevisionPair, PairDe
             .map_err(|source| read_error(repository, source))?,
     };
     let file: PairFile = serde_json::from_slice(&read_in(&roots, PAIR_FILE)?)?;
+    if file.prior.authority != file.superseding.authority
+        || file.prior.identity != file.superseding.identity
+    {
+        return Err(PairDefect::IdentityMismatch {
+            prior_authority: file.prior.authority,
+            prior_identity: file.prior.identity,
+            superseding_authority: file.superseding.authority,
+            superseding_identity: file.superseding.identity,
+        });
+    }
+    if file.cases.is_empty() {
+        return Err(PairDefect::NoCases);
+    }
     let prior = provision(&roots, &file.prior)?;
     let superseding = provision(&roots, &file.superseding)?;
     let packages = file

@@ -438,7 +438,10 @@ fn each_malformed_pair_is_one_tool_failure_and_the_rest_still_run() {
     assert!(defect_of("repo-escape/pair.json").contains("repo:../outside resolves outside"));
     assert!(defect_of("repo-absolute/pair.json").contains("repo:/etc/hostname is an absolute path"));
     let mismatch = defect_of("identity/pair.json");
-    assert!(mismatch.contains(IDENTITY) && mismatch.contains("ix://example/another-spec"));
+    assert!(
+        mismatch.contains(IDENTITY) && mismatch.contains("ix://example/another-spec"),
+        "{mismatch}"
+    );
     assert!(mismatch.contains(AUTHORITY));
     // Tool-failure results come first, then the good pair's cases.
     assert!(entries[..8].iter().all(|entry| entry.get("pair").is_some()));
@@ -1094,6 +1097,7 @@ fn every_report_ends_with_its_scope_and_is_no_claim() {
     }
     assert!(!<Probe<Report, fsl_replay::TerminalRecord>>::CONVERTS);
     assert!(!<Probe<Report, fsl_replay::TerminalValue>>::CONVERTS);
+    assert!(!<Probe<Report, fsl_replay::OutcomeDocument>>::CONVERTS);
     assert!(!<Probe<fsl_qualification::refinement::layering::Report, fsl_replay::TerminalRecord>>::CONVERTS);
     assert!(!<Probe<fsl_qualification::refinement::layering::Report, fsl_replay::TerminalValue>>::CONVERTS);
     assert!(!<Probe<CaseEntry, fsl_replay::TerminalRecord>>::CONVERTS);

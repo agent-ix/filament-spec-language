@@ -784,10 +784,34 @@ fn model_statements(corpus: &Path, identity: &str) -> (BTreeSet<String>, usize) 
     (statements, entries)
 }
 
+/// The `model.semantic-ir.json` copies of a generated corpus, each with the
+/// package `version` it states, for the untimed model only.
+fn model_versions(corpus: &Path) -> BTreeSet<String> {
+    let mut versions = BTreeSet::new();
+    for entry in fs::read_dir(corpus).expect("the corpus directory") {
+        let entry = entry.expect("an entry").path();
+        let file = entry.join("model.semantic-ir.json");
+        let Ok(text) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let value: serde_json::Value = serde_json::from_str(&text).expect("a model document");
+        if value["package"]["identity"] == "example/config-version" {
+            versions.insert(
+                value["package"]["version"]
+                    .as_str()
+                    .expect("a package version")
+                    .to_owned(),
+            );
+        }
+    }
+    versions
+}
+
 /// FR-345-AC-14: from the bytes of the config-version model alone the
 /// generator writes the whole corpus (24 entries), every unit over that model
-/// naming it by its identity alone; given edited model bytes and regenerating,
-/// the units carry the edited identity; bytes that are no model generate
+/// naming its package identity; after the model file's package version is
+/// edited, `xtask refinement generate-layering` over the edited file gives
+/// entries that carry the edited version; bytes that are no model generate
 /// nothing. The committed constant is the model file's bytes.
 #[trace("TC-868", "FR-345-AC-14")]
 #[test]
@@ -795,33 +819,89 @@ fn the_corpus_is_generated_from_the_model_bytes_alone() {
     let model = "examples/config-version/model.semantic-ir.json";
     let original = fs::read(repository().join(model)).unwrap();
     assert_eq!(CONFIG_VERSION_MODEL, original.as_slice());
-    let generated = |bytes: &[u8], identity: &str| {
-        let out = tempfile::tempdir().unwrap();
-        generate_corpus(bytes, out.path()).unwrap();
-        model_statements(out.path(), identity)
-    };
 
+    let out = tempfile::tempdir().unwrap();
+    generate_corpus(&original, out.path()).unwrap();
     assert_eq!(
-        generated(&original, "example/config-version"),
+        model_statements(out.path(), "example/config-version"),
         (
             BTreeSet::from(["model M = \"example/config-version\";".to_owned()]),
             24
         )
     );
+    assert_eq!(
+        model_versions(out.path()),
+        BTreeSet::from(["1.0.0".to_owned()])
+    );
 
-    let edited = String::from_utf8(original).unwrap().replacen(
-        "\"example/config-version\"",
-        "\"example/config-edited\"",
-        usize::MAX,
+    // A root holding only the edited model file: nothing else is read.
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join("examples/config-version")).unwrap();
+    let mut edited: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    edited["package"]["version"] = serde_json::json!("2.0.0");
+    fs::write(root.path().join(model), edited.to_string()).unwrap();
+    let regenerated = tempfile::tempdir().unwrap();
+    let outcome = xtask::refinement::run(
+        root.path(),
+        &[
+            "generate-layering".into(),
+            regenerated.path().as_os_str().to_owned(),
+        ],
+    )
+    .expect("the edited model regenerates through the developer CLI");
+    assert_eq!(outcome.code, 0);
+    assert_eq!(
+        model_statements(regenerated.path(), "example/config-version").1,
+        24
     );
     assert_eq!(
-        generated(edited.as_bytes(), "example/config-edited"),
-        (
-            BTreeSet::from(["model M = \"example/config-edited\";".to_owned()]),
-            24
-        )
+        model_versions(regenerated.path()),
+        BTreeSet::from(["2.0.0".to_owned()])
     );
 
     let refused = tempfile::tempdir().unwrap();
     assert!(generate_corpus(b"not json", refused.path()).is_err());
+}
+/// The probe `Probe::<T, Target>::CONVERTS` is `true` exactly when
+/// `T: Into<Target>`.
+struct Probe<T, Target>(std::marker::PhantomData<(T, Target)>);
+
+trait NoConversion {
+    const CONVERTS: bool = false;
+}
+
+impl<T, Target> NoConversion for Probe<T, Target> {}
+
+impl<T: Into<Target>, Target> Probe<T, Target> {
+    const CONVERTS: bool = true;
+}
+
+/// FR-344-AC-8, FR-1069-AC-1: a layering run's report holds the closed member
+/// `scope` `listed-cases` after `exit`, names no proof, and converts into no
+/// terminal record, terminal value or outcome document.
+#[trace("TC-866", "FR-344-AC-8", "FR-1069-AC-1")]
+#[test]
+fn a_layering_report_ends_with_its_scope_and_is_no_claim() {
+    let corpus = real_corpus();
+    let report = compare(
+        corpus.path(),
+        compile_unit,
+        &registry(&[backend("backend-a", BOTH)]),
+        None,
+    );
+    let text = report.to_json().expect("the report serializes");
+    let exit = text.find("\"exit\"").expect("the report names its exit");
+    let scope = text
+        .find("\"scope\": \"listed-cases\"")
+        .expect("the report names its scope");
+    assert!(exit < scope, "scope follows exit: {text}");
+    assert!(
+        text.trim_end().ends_with("\"scope\": \"listed-cases\"\n}"),
+        "{text}"
+    );
+    assert!(!text.contains("proved"), "{text}");
+    type Layering = fsl_qualification::refinement::layering::Report;
+    assert!(!<Probe<Layering, fsl_replay::TerminalRecord>>::CONVERTS);
+    assert!(!<Probe<Layering, fsl_replay::TerminalValue>>::CONVERTS);
+    assert!(!<Probe<Layering, fsl_replay::OutcomeDocument>>::CONVERTS);
 }
