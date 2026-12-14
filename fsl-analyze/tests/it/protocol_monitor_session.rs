@@ -144,7 +144,7 @@ fn the_flow_stream() -> Vec<(Value, Option<usize>)> {
 #[test]
 #[trace("FR-895-AC-64")]
 fn a_causal_order_stream_agrees_with_the_finite_prefixes_and_terminal() {
-    use fsl_replay::{Certification, TerminalValue};
+    use fsl_replay::TerminalValue;
     let case = flow_case();
     let run = recording(complete_observations(), local_order(), "closed");
     with_package_input(&case, "Flow", |input, _| {
