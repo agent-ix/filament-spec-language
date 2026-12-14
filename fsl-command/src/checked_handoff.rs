@@ -314,6 +314,7 @@ impl Error {
     }
 
     /// The wire-safe name used by `filament-outcome/1` inspect refusals.
+    #[implements("FR-665-AC-7")]
     pub fn code_name(&self) -> &'static str {
         match self.code() {
             ErrorCode::Exists => "handoff-exists",

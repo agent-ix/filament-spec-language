@@ -347,6 +347,7 @@ pub enum SelectionReadError {
 }
 
 /// The lowercase hex SHA-256 of `bytes`.
+#[implements("FR-665-AC-7")]
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes)
@@ -356,6 +357,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// `bytes`, if their digest is `expected`; the file `path` otherwise differs.
+#[implements("FR-665-AC-7")]
 fn with_digest(bytes: Vec<u8>, expected: &str, path: &str) -> Result<Vec<u8>, Error> {
     if sha256_hex(&bytes) == expected {
         Ok(bytes)

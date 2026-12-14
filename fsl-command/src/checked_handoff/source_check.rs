@@ -5,6 +5,8 @@
 
 use filament_contract_model::{CheckedPackageV2, CheckedSourceMapEntry, CheckedSourceRef};
 
+use ix_trace_rs::implements;
+
 use super::Error;
 
 /// The source of each region and of each temporal interval of one entry: the
@@ -32,6 +34,7 @@ fn entry_sources(
 /// Compare the admitted package with the one the listed sources compile to:
 /// the locked sources, then for each entry keyed by node, role and ordinal the
 /// source of each region and interval. Region coordinates are not compared.
+#[implements("FR-665-AC-7")]
 pub(super) fn check_sources(
     admitted: &CheckedPackageV2,
     compiled: &CheckedPackageV2,
