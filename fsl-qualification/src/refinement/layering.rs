@@ -23,9 +23,15 @@ use fsl_route::{
 };
 use fsl_semantics::value::{HeaderLayer, WitnessKind, WitnessRequest};
 use logos::Logos;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use super::compare::CaseResult;
+
+#[cfg(any(feature = "test-support", test))]
+mod corpus;
+#[cfg(any(feature = "test-support", test))]
+pub use corpus::{generate_corpus, CorpusError, CONFIG_VERSION_MODEL};
 
 /// A caller-owned, immutable view of the backend registry used by one gate
 /// run. It is a snapshot of FR-075 registrations; it performs no discovery.
@@ -423,9 +429,12 @@ pub struct Report {
     pub verdict: super::report::Verdict,
     /// FR-344 exit code.
     pub exit: u8,
+    /// What the report is evidence of: always the listed cases (FR-344-AC-8).
+    pub scope: super::report::Scope,
 }
 
 impl Report {
+    #[implements("FR-344-AC-8")]
     fn new(mut results: Vec<EntryResult>) -> Self {
         results.sort_by_key(EntryResult::order_key);
         let verdict = results
@@ -437,6 +446,7 @@ impl Report {
             results,
             verdict,
             exit: verdict.exit_code(),
+            scope: super::report::Scope::ListedCases,
         }
     }
 

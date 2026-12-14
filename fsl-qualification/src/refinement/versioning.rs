@@ -36,6 +36,7 @@ use fsl_replay::spine::{
 };
 use fsl_replay::AccountingLimits;
 use fsl_semantics::model::observation::ObservationLimits;
+use ix_trace_rs::implements;
 use serde::Deserialize;
 
 use super::compare::{compare, CaseResult, SelectionKind, Side};
@@ -167,8 +168,10 @@ struct Roots {
     repository: PathBuf,
 }
 
-/// A well-formed pair: its two references and every case ready to run.
-struct Pair {
+/// A well-formed revision pair: its two source references and every case ready
+/// to run (FSpec FR-452 "Inputs"). The directory reader builds it from
+/// `pair.json`; [`compare_pair`] consumes it.
+struct RevisionPair {
     prior: RawSourceRef,
     superseding: RawSourceRef,
     cases: Vec<Case>,
@@ -199,7 +202,7 @@ pub fn run(corpus: &Path, repository: &Path) -> Report {
     for directory in directories {
         let label = pair_label(&directory);
         match load_pair(&directory, repository) {
-            Ok(pair) => entries.extend(run_pair(pair)),
+            Ok(pair) => entries.extend(compare_pair(pair)),
             Err(defect) => failures.push(PairFailure::new(label, defect.to_string())),
         }
     }
@@ -233,8 +236,11 @@ fn pair_label(directory: &Path) -> String {
     Path::new(name).join(PAIR_FILE).display().to_string()
 }
 
-fn run_pair(pair: Pair) -> Vec<CaseEntry> {
-    let Pair {
+/// Run every case of one revision pair against both revisions and compare each
+/// with FR-343's table (FSpec FR-452-AC-1, AC-2, AC-7).
+#[implements("FR-343-AC-1")]
+fn compare_pair(pair: RevisionPair) -> Vec<CaseEntry> {
+    let RevisionPair {
         prior,
         superseding,
         cases,
@@ -312,7 +318,7 @@ fn observe(request: ClauseRunRequest) -> Observed {
 /// Read and check one pair. Nothing runs until `pair.json`, both units, the
 /// packages and the dependencies are well formed; a case that cannot be
 /// formed is a tool failure of that case alone.
-fn load_pair(directory: &Path, repository: &Path) -> Result<Pair, PairDefect> {
+fn load_pair(directory: &Path, repository: &Path) -> Result<RevisionPair, PairDefect> {
     let roots = Roots {
         pair: directory
             .canonicalize()
@@ -361,7 +367,7 @@ fn load_pair(directory: &Path, repository: &Path) -> Result<Pair, PairDefect> {
             requests,
         });
     }
-    Ok(Pair {
+    Ok(RevisionPair {
         prior: prior.reference,
         superseding: superseding.reference,
         cases,
