@@ -214,14 +214,14 @@ pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<&Value>, Admissio
 }
 
 /// Whether two subset elements are equal under the language's value equality,
-/// the kernel's `planned_equality`: records and unions by declaration and
+/// the kernel's membership equality: records and unions by declaration and
 /// variant, Decimals by mathematical value, Text by its retained form under
 /// one profile, collections by kind and members, and objects by reference.
 /// Nothing here compares a value itself.
 #[implements("FR-106-AC-91")]
 pub(crate) fn elements_equal(left: &Value, right: &Value) -> Result<bool, InternalFault> {
     let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
-    match filament_exact::planned_equality(left, right, &mut meter) {
+    match filament_exact::member_equal(left, right, &mut meter) {
         filament_exact::Outcome::Completed(equal) => Ok(equal),
         _ => Err(InternalFault::new(
             "observation-admission",
@@ -448,7 +448,10 @@ mod tests {
         let element_type = match &all {
             Value::Composite(record) => ValueType::Composite(record.declaration().clone()),
             Value::Integer(_) => ValueType::Integer,
-            _ => panic!("fixture holds integers or records"),
+            Value::Float(value) => {
+                ValueType::Float(filament_exact::FloatType::exact(value.width()))
+            }
+            _ => panic!("fixture holds integers, floats or records"),
         };
         let all = sequence(element_type.clone(), vec![all]);
         let some = sequence(element_type, vec![some]);
@@ -641,6 +644,149 @@ mod tests {
         );
     }
 
+    /// These well-typed member fixtures pass through production slot
+    /// retention and binding admission. Each matrix runs directly and inside
+    /// one record, with the same caller charge boundary as integer members.
+    #[test]
+    #[trace("FR-106-AC-57", "FR-106-AC-91", "FR-106-AC-93")]
+    fn float_binding_subsets_preserve_bits_inside_and_outside_records() {
+        use filament_exact::{FloatType, IeeeValue, IeeeWidth};
+        for (width, zero, negative, nan, other_nan) in [
+            (
+                IeeeWidth::Binary32,
+                IeeeValue::binary32(0),
+                IeeeValue::binary32(0x80000000),
+                IeeeValue::binary32(0x7fc00001),
+                IeeeValue::binary32(0x7fc00002),
+            ),
+            (
+                IeeeWidth::Binary64,
+                IeeeValue::binary64(0),
+                IeeeValue::binary64(0x8000000000000000),
+                IeeeValue::binary64(0x7ff8000000000001),
+                IeeeValue::binary64(0x7ff8000000000002),
+            ),
+        ] {
+            for nested in [false, true] {
+                let value_type = if nested {
+                    ValueType::Composite(node("FloatCell"))
+                } else {
+                    ValueType::Float(FloatType::exact(width))
+                };
+                let view = binding_view(value_type);
+                let value = |bits| {
+                    let value = Value::Float(bits);
+                    if nested {
+                        from_admitted_slots(
+                            node("FloatCell"),
+                            vec![FieldValue::Present(value)].into(),
+                        )
+                    } else {
+                        value
+                    }
+                };
+                for (all, some, equal) in [
+                    (zero, negative, false),
+                    (nan, nan, true),
+                    (nan, other_nan, false),
+                ] {
+                    let members = || {
+                        vec![
+                            binding_member("a", value(all), value(some)),
+                            PopulationMember {
+                                object: "b".into(),
+                                type_identity: DeclarationKey::fixture("Box"),
+                                field_values: vec![],
+                            },
+                            PopulationMember {
+                                object: "c".into(),
+                                type_identity: DeclarationKey::fixture("Box"),
+                                field_values: vec![],
+                            },
+                        ]
+                    };
+                    assert!(matches!(
+                        binding_attempt(&view, members(), 3),
+                        AdmissionOutcome::Incomplete(_)
+                    ));
+                    let outcome = binding_attempt(&view, members(), 4);
+                    if equal {
+                        assert!(
+                            matches!(outcome, AdmissionOutcome::Admitted(_)),
+                            "same NaN bits admit: {outcome:?}"
+                        );
+                    } else {
+                        assert_subset_refusal(outcome, "a");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Binding invocation frames use the same comparison after admitting
+    /// both instants; a bit change consumes one frame.write then refuses.
+    #[test]
+    #[trace("FR-106-AC-57", "FSpec-FR-046-AC-3")]
+    fn float_binding_frame_changes_follow_bit_identity() {
+        use crate::model::population::{
+            admit_invocation_bound, InvocationBinding, InvocationContext, InvocationDelta,
+        };
+        use filament_exact::{FloatType, IeeeValue, IeeeWidth};
+        let view = binding_view(ValueType::Float(FloatType::exact(IeeeWidth::Binary64)));
+        let population = DeclarationKey::fixture("boxes");
+        let effect = filament_checked::model::domain_package::OperationEffect::default();
+        let context = InvocationContext {
+            view: &view,
+            population: &population,
+            subtype_closure: GeneralizationClosure::Closed,
+            declared_maximum: Some(1),
+        };
+        let document = |bits| PopulationDocument {
+            model_identity: "test/orders".into(),
+            members: vec![binding_member(
+                "a",
+                Value::Float(IeeeValue::binary64(bits)),
+                Value::Float(IeeeValue::binary64(bits)),
+            )],
+        };
+        for (pre, post, equal) in [
+            (0, 0x8000000000000000, false),
+            (0x7ff8000000000001, 0x7ff8000000000001, true),
+            (0x7ff8000000000001, 0x7ff8000000000002, false),
+        ] {
+            let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+            let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+            let mut frame_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+            let outcome = admit_invocation_bound(
+                context,
+                &document(pre),
+                &document(post),
+                &InvocationDelta {
+                    effect: &effect,
+                    declared_created: &[],
+                    declared_deleted: &[],
+                },
+                &InvocationBinding::default(),
+                &mut pre_meter,
+                &mut post_meter,
+                &mut frame_meter,
+            );
+            assert_eq!(pre_meter.admission_count(), 2);
+            assert_eq!(post_meter.admission_count(), 2);
+            if equal {
+                assert!(matches!(outcome, AdmissionOutcome::Admitted(_)));
+                assert_eq!(frame_meter.admission_count(), 0);
+            } else {
+                assert!(
+                    matches!(outcome, AdmissionOutcome::Refused(refusal) if matches!(refusal.cause,
+                    ModelRefusalCause::FrameFieldWriteOutsideGrant { object, field }
+                    if object == "a" && field == DeclarationKey::fixture("Box/all")))
+                );
+                assert_eq!(frame_meter.admission_count(), 1);
+            }
+        }
+    }
+
     fn node(name: &str) -> NodeKey {
         NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0).expect("node key")
     }
@@ -709,7 +855,7 @@ mod tests {
         let sequence = sequence(ValueType::Integer, members());
         let mut meter = Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
         assert!(matches!(
-            filament_exact::planned_equality(&sequence, &bag, &mut meter),
+            filament_exact::member_equal(&sequence, &bag, &mut meter),
             filament_exact::Outcome::Refused(filament_exact::Refusal::CheckedInvariant {
                 cause: filament_exact::CheckedInvariantCause::CollectionKindMismatch
             })

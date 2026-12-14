@@ -1088,7 +1088,7 @@ fn admit_binding_as(
 /// The check is generic over the element `E` a route holds: `values` reads one
 /// member's elements of one field, and `same` is that route's value equality
 /// (both routes retain admitted values and use the kernel's
-/// `planned_equality`). [`admit_binding`] and snapshot admission both call this
+/// membership equality). [`admit_binding`] and snapshot admission both call this
 /// one definition, so the charge order is shared.
 #[implements("FSpec-FR-151-AC-10", "FR-106-AC-91", "FR-106-AC-93")]
 pub(crate) fn check_subsetting<'v, E: 'v, Failure>(

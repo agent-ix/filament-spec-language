@@ -238,6 +238,76 @@ fn run_pairs(snapshot: &Value) -> (u8, Value) {
     )
 }
 
+/// Float subset members, including leaves of records, retain their bits
+/// through native snapshot admission rather than IEEE arithmetic equality.
+#[test]
+#[trace("FR-106-AC-57", "FR-106-AC-91")]
+fn float_subset_snapshots_keep_signed_zero_and_nan_payloads_distinct() {
+    const PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";
+profile P = \"filament.model.complete/v1\";
+model M = \"example/floats\";
+invariant Holds using P on M::Holder at current { true }
+";
+    for (float_type, kind, zero, negative_zero, nan, other_nan) in [
+        (
+            "Float32", "float32", "00000000", "80000000", "7fc00001", "7fc00002",
+        ),
+        (
+            "Float64",
+            "float64",
+            "0000000000000000",
+            "8000000000000000",
+            "7ff8000000000001",
+            "7ff8000000000002",
+        ),
+    ] {
+        for nested in [false, true] {
+            let member_type = if nested { "Cell" } else { float_type };
+            let model = format!(
+                "language \"ix:native\" edition \"1-draft\";
+domain \"example/floats\";
+record Cell {{ value: {float_type}; }}
+object Holder {{ all: {member_type} [0, 3]; some: {member_type} [0, 3] subsets all; }}
+population holders: Holder;
+"
+            );
+            let member = |bits| {
+                let value = json!({"kind": kind, "bits": bits});
+                if nested {
+                    json!({"record": {"type": "ix://example/floats/Cell", "fields": {"value": value}}})
+                } else {
+                    value
+                }
+            };
+            for (all, some, equal) in [
+                (zero, negative_zero, false),
+                (nan, nan, true),
+                (nan, other_nan, false),
+            ] {
+                let snapshot = json!({
+                    "format": "filament.state.snapshot/v1",
+                    "identity": {"authority": "agent-ix", "identity": "test:floats:current"},
+                    "observation": "current", "anchor": {"kind": "handler", "name": "validate"},
+                    "model": {"identity": "example/floats"},
+                    "populations": [{"population": "ix://example/floats/holders", "complete": true,
+                        "objects": [{"key": "h1", "type": "ix://example/floats/Holder",
+                            "fields": {"all": {"set": [member(all)]}, "some": {"set": [member(some)]}}}]}]
+                });
+                let outcome = run_current(
+                    (&model, PROGRAM),
+                    ("ix://example/floats/holders", "h1"),
+                    &snapshot,
+                );
+                if equal {
+                    assert_eq!(outcome.0, 0, "same NaN payload admits: {}", outcome.1);
+                } else {
+                    assert_violation(&outcome, "h1");
+                }
+            }
+        }
+    }
+}
+
 /// Runs the `AfterTouch` postcondition of `b1.touch()` over the invocation
 /// of `pre` and `post`.
 fn run_invocation(pre: &Value, post: &Value) -> (u8, Value) {
