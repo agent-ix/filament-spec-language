@@ -60,6 +60,7 @@ libproc = "0.14.11"
 rustix = { version = "1.1.6", features = ["fs"] }
 
 [dev-dependencies]
+filament-exact = { workspace = true, features = ["test-support"] }
 fsl-jit = { path = "../fsl-jit", features = ["test-support"] }
 fsl-export = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
