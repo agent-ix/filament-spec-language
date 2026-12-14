@@ -19,7 +19,6 @@ use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, Status, StepKind,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-use fsl_package::AnalysisView;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -27,7 +26,7 @@ use crate::analyze_cli_support::{Workspace, HANDOFF};
 
 pub(super) use crate::recording_fixture::origin::{
     advance, authored_checkpoint, authored_observation, authored_retry_checkpoint,
-    original_controls, raw_step, with_fixture_routes, with_fixture_routes_and_subject_for,
+    raw_step, with_fixture_routes, with_fixture_routes_and_subject_for,
     with_fixture_routes_and_unbound_subject_for, with_fixture_routes_for, FinalCheckpoint,
     FixtureModel, EXECUTION_INSTANCE, PAY,
 };
