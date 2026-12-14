@@ -73,16 +73,11 @@ pub fn admitted_fixture(
 /// The grouped witness read from its authored bytes without operand repair.
 pub fn admitted_guard_family_witness(
 ) -> Result<std::sync::Arc<filament_contract_model::CheckedPackageV2>, FixtureSupportError> {
-    let directory = fspec_directory()?;
     let fixture = "fixtures/positive-guard-families.json";
-    let bytes = std::fs::read(
-        directory
-            .path()
-            .join("proposals/checked-package-v2")
-            .join(fixture),
+    admitted_fixture_bytes(
+        fixture,
+        include_bytes!("../../../tests/fixtures/guard-families-witness.canonical.json"),
     )
-    .map_err(FixtureSupportError::Io)?;
-    admitted_fixture_bytes(fixture, &bytes)
 }
 
 /// Admit authored fixture bytes, with its published selected evidence only.

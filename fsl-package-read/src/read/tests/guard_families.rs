@@ -106,6 +106,16 @@ fn assert_projection(part: &crate::CheckedGuardPart, wire: &Value) {
 fn guard_families_reader_preserves_authored_scopes_and_refusals() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
     let base = read_fixture(&directory.join("positive-guard-families.json"));
+    let bytes = include_bytes!("../../../../tests/fixtures/guard-families-witness.canonical.json");
+    assert_eq!(serde_json::from_slice::<Value>(bytes).unwrap(), base);
+    let evidence = fixture_evidence(Some(FIXTURE), &base, &base, &[]);
+    let outcome = read_v2(
+        bytes,
+        identity(base["name"].as_str().unwrap()),
+        V2ReadLimits::fixture(),
+        &evidence,
+    );
+    assert!(matches!(outcome, Read::Verified { .. }), "{outcome:?}");
     let vectors = read_fixture(
         &directory
             .parent()

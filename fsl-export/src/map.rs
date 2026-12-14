@@ -1240,9 +1240,17 @@ mod tests {
         ))
         .unwrap();
         fsl_package::test_support::apply_json_patch(&mut wire, &patch).unwrap();
+        let bytes = include_bytes!(
+            "../../tests/fixtures/guard-families-selected-subject.canonical.json"
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(bytes).unwrap(),
+            wire,
+            "stored input matches the authored claim patch"
+        );
         let admitted = fsl_package::test_support::admitted_fixture_bytes(
             "fixtures/positive-guard-families.json",
-            &serde_json::to_vec(&wire).unwrap(),
+            bytes,
         )
         .unwrap();
         let document = std::fs::read(
