@@ -3677,6 +3677,17 @@ mod tests {
             supplied.observation = if seeded { observation.as_ref() } else { None };
             let capture = &protocol.obligations().captures()[0];
             let frame = frame_for(capture.slot_names(), &roots, None);
+            // The native frame's setup, retained before its body: the unbound
+            // slots and the clock declaration table.
+            let frame_len = frame.frame.len();
+            let setup = u64::try_from(
+                (capture.initializer().frame_slots(frame_len) - frame_len)
+                    * std::mem::size_of::<Option<Value>>()
+                    + std::mem::size_of::<
+                        fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+                    >(),
+            )
+            .expect("setup bytes fit u64");
             let mut ordinary_meter = Meter::new(UNLIMITED);
             let ordinary = super::super::evaluate_protocol_slot(
                 &source,
@@ -3739,18 +3750,13 @@ mod tests {
                 "preserving native origins changes no ordinary work"
             );
             // FR-226-AC-13: the source diagnostic route also admits its native
-            // allocations to the diagnostic owner (QSL-3899): its frame setup
-            // and body storage as retained bytes and allocation work on top of
+            // allocations to the diagnostic owner (QSL-3899). It retains its
+            // full frame setup before the body and then at least the body's
+            // root task, and charges each task's allocation work on top of
             // the ordinary work. The package adapter above has no allocation
             // accounting, so only the ordinary work is compared across routes.
-            assert!(source_owner.usage().work_units >= ordinary_work);
-            assert!(
-                source_owner.usage().retained_bytes
-                    >= u64::try_from(std::mem::size_of::<
-                        fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
-                    >())
-                    .expect("fits")
-            );
+            assert!(source_owner.usage().work_units > ordinary_work);
+            assert!(source_owner.usage().retained_bytes > setup);
             if let Some(cause) = &clock_refusal {
                 let capture = &protocol.obligations().captures()[1];
                 let source_stop = super::super::evaluate_protocol_slot_diagnostic(

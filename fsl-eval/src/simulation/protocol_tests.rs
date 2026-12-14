@@ -6,12 +6,10 @@ mod tests {
 
     use super::*;
 
-    /// FR-090-AC-27 with FSpec FR-331-AC-87: both expression routes keep the
-    /// family's code, cause and occurrence index, and retain the original
-    /// cause unprojected until its owner funds the field projection, which
-    /// then yields the cause's own (empty) field set.
+    /// FR-090-AC-27: both expression routes keep the family's catalog code,
+    /// cause and occurrence index. The cause stays unprojected until its
+    /// owner projects it, which yields the cause's own (empty) field set.
     #[trace("FR-090-AC-27", "FR-1048-AC-4")]
-    #[trace("FSpec-FR-331-AC-87")]
     #[test]
     fn loop_proof_values_preserve_the_semantic_incomplete_snapshot() {
         use fsl_foundation::semantic_incomplete::IncompleteFields;
@@ -21,12 +19,8 @@ mod tests {
         ) -> crate::semantic_incomplete::SemanticIncomplete {
             assert!(matches!(snapshot.fields, IncompleteFields::Unprojected));
             assert!(snapshot.source.is_some(), "the original cause is retained");
-            let mut requests = 0_usize;
             snapshot
-                .project_fields(&mut |_| {
-                    requests += 1;
-                    Ok::<(), std::convert::Infallible>(())
-                })
+                .project_fields(&mut |_| Ok::<(), std::convert::Infallible>(()))
                 .expect("the owner funds the cause's projection");
             assert!(matches!(snapshot.fields, IncompleteFields::Projected(None)));
             assert!(snapshot.source_value_path().is_none());
