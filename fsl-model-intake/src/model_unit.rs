@@ -3056,6 +3056,36 @@ fn read_member_type_ref(
     Some((type_ref(type_name, package), index + 1))
 }
 
+/// Project a local locator lexically without changing the authored source.
+#[implements("FR-710-AC-14")]
+fn source_path(source: &Source) -> String {
+    use agent_ix_semantic_ir::diag::is_relative_wire_path;
+    use std::path::{Component, Path, PathBuf};
+
+    let locator = source.path().replace('\\', "/");
+    let mut normalized = PathBuf::new();
+    for component in Path::new(&locator).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if normalized.file_name().is_some() => {
+                normalized.pop();
+            }
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    let normalized = normalized.to_string_lossy().replace('\\', "/");
+    if is_relative_wire_path(&normalized) {
+        return normalized;
+    }
+    Path::new(source.path())
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .filter(|name| is_relative_wire_path(name))
+        .unwrap_or("model-unit.fsl")
+        .to_owned()
+}
+
+#[implements("FR-710-AC-14")]
 fn source_origin(parsed: &FormsSource, span: Span) -> Value {
     let source = parsed.source();
     let position = source.locate(Span {
@@ -3067,10 +3097,11 @@ fn source_origin(parsed: &FormsSource, span: Span) -> Value {
     });
     json!({"source": {
         "sourceIdentity": format!("ix://{}/{}", source.identity().authority, source.identity().identity),
-        "path": source.path(), "startLine": line, "startColumn": column,
+        "path": source_path(source), "startLine": line, "startColumn": column,
     }})
 }
 
+#[implements("FR-710-AC-14")]
 fn source_span(parsed: &FormsSource, span: Span) -> Value {
     let source = parsed.source();
     let position = source.locate(Span {
@@ -3084,7 +3115,7 @@ fn source_span(parsed: &FormsSource, span: Span) -> Value {
         position.map_or((1, 1), |position| (position.end.line, position.end.column));
     json!({
         "sourceIdentity": format!("ix://{}/{}", source.identity().authority, source.identity().identity),
-        "path": source.path(), "startLine": line, "startColumn": column,
+        "path": source_path(source), "startLine": line, "startColumn": column,
         "endLine": end_line, "endColumn": end_column,
     })
 }
