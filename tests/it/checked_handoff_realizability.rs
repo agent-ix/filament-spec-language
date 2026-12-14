@@ -324,8 +324,8 @@ fn a_package_that_arrives_only_as_a_handoff_reaches_realizability() {
     let (snapshots, initial) = snapshots();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: limits.accounting.work_units,
-        output_bytes: limits.emit.output_bytes,
+        work_units: limits.subject.meter.work_units,
+        output_bytes: limits.subject.emit.output_bytes,
     });
     let records = analyze_items(
         &Engines::fsl().expect("they register"),
