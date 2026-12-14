@@ -460,7 +460,11 @@ fn stream(
                     .any(|changed| matches!(changed, ProtocolEvent::Limit { .. }));
                 for changed in events {
                     emit(match changed {
-                        ProtocolEvent::Row { row, settled } => event(
+                        ProtocolEvent::Row {
+                            wire_changed: false,
+                            ..
+                        } => continue,
+                        ProtocolEvent::Row { row, settled, .. } => event(
                             index,
                             name,
                             settled,

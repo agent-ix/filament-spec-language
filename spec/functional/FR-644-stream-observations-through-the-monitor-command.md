@@ -232,7 +232,9 @@ Each record is exactly one of:
 The command SHALL emit one event per changed row: a new row, or a change in a
 row's verdict or cause, or a replacement of duplicate-effect evidence
 under FR-895. For `duplicate-effect`, use `row.witness[1]` as the stable
-identity when replacing the earlier row. The event is `{"format": "filament.monitor-event/1",
+identity when replacing the earlier row. The wire row omits the FR-990
+publication rank, so a change in rank alone emits no command event. A
+different first witness does emit a replacement. The event is `{"format": "filament.monitor-event/1",
 "record": N, "protocol": P, "settled": B, "row": R}`, `R` the FR-895 row and
 `settled` as FR-895 "Stream assessment" defines it. A record the session
 refuses gives `{"format", "record", "protocol", "settled": false, "refusal":
@@ -491,7 +493,7 @@ is its own RFC 8785 re-encoding, and validates each event line against
 | FR-644-AC-24 | With the `native-monitor/1` request `examples/rover/requests/monitor-timestamped.json` (clause `ReachesWithin200ms`) and records `examples/rover/records/monitor-timestamped.jsonl` (levels 0, 1, 2 at 0, 100, 200 ms; closed progress through 200 ms; `end: true`), `command::monitor` returns exit 0 and `summary.clauses[0].category` is `success`; the sink receives at least one `success` event. | Test (TC-1668) |
 | FR-644-AC-25 | With the request of AC-24 and `examples/rover/records/monitor-timestamped-late.jsonl` (levels 0, 1, 2 at 0, 100, 300 ms; closed progress through 300 ms; `end: true`), `command::monitor` returns exit 10 and `summary.clauses[0].category` is `violation`; the sink receives at least one `violation` event. | Test (TC-1668) |
 | FR-644-AC-26 | A request with `protocol` together with each of `clauses`, `trace`, `ledger`, `state`, `target` or `observations` is refused `invalid-request` naming that member, exit 20, before any record. `checkpoint`, `progress` and `through` records are refused for that record with `invalid-request` naming the member, and the state is unchanged. | Test |
-| FR-644-AC-27 | A protocol stream of observations ending `{"end": true}` without a closure gives one event per changed row, a summary whose `global` is `inconclusive` with `open-history`, and a terminal and exit code equal to the finite recording item's over the same recording. | Test |
+| FR-644-AC-27 | A conforming protocol stream of observations ending `{"end": true}` without a closure gives one event per changed row, a summary whose `global` is `inconclusive` with `open-history`, and a terminal and exit code equal to the finite recording item's over the same recording. For `a`, `z` then independent `m`, the two duplicate events carry `[0,1]` and `[0,2]`. For `z`, `a` then independent `m`, the three events carry `[0,1]`, `[2,0]` and `[2,1]`. | Test |
 | FR-644-AC-28 | A closure and lifecycle stream whose lifecycle the native qualification admits gives a summary terminal of `proved`, `Uncertified`, and an exit code, rows and item entry equal to the native-analyze global-conformance item over the same recording on the package route. The same stream with no lifecycle, with a mismatched lifecycle or with an invalid one gives the finite item's terminal, rows and exit code for that recording, never a proof. | Test |
 | FR-644-AC-29 | A stream that observes a node a second time outside a repeat gives a violated row whose event has `settled` `true`, a summary whose `global` is `refuted`, and a terminal and exit code equal to the finite recording item's over the same recording. | Test |
 | FR-644-AC-30 | A compensation that is pending, one that failed and one that completed, each as a stream, give rows and a summary equal to the finite recording item's for the same evidence. | Test |
