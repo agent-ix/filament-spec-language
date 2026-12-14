@@ -1475,9 +1475,16 @@ synthesis Reach using p grammar Tank domain Lengths
 #[test]
 #[trace("FR-1021-AC-5", "FR-1021-AC-6")]
 fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
-    for (name, initial, rate, guard) in [
-        ("state-dependent", "h = 1", "2 - h", "h >= 2"),
-        ("interval-initial", "h >= 0 and h <= 1", "1", "h = 8"),
+    for (name, initial, rate, guard, feasible) in [
+        ("state-dependent", "h = 1", "2 - h", "h >= 2", false),
+        ("interval-initial", "h >= 0 and h <= 1", "1", "h = 8", false),
+        (
+            "interval-enclosure",
+            "h >= 0 and h <= 1",
+            "1",
+            "h >= 8",
+            true,
+        ),
     ] {
         let workspace = Workspace::new(&format!("hybrid-plan-scope-{name}"));
         let source = format!(
@@ -1512,18 +1519,30 @@ fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
             cancel: Some(&filament_exact::Cancel::new()),
             ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
         })
-        .expect("the supported request returns an undecided plan outcome");
+        .expect("the supported request returns its plan outcome");
         let outcome: Value = serde_json::from_str(&result.value.to_string()).unwrap();
-        assert_eq!(result.exit_code, 22, "{name}: {outcome}");
-        assert_ne!(
-            outcome["synthesis"]["status"], "feasible",
-            "{name}: {outcome}"
-        );
-        assert!(outcome["synthesis"]["plan"].is_null(), "{name}: {outcome}");
-        assert!(
-            outcome["synthesis"]["certificate"].is_null(),
-            "{name}: {outcome}"
-        );
+        if feasible {
+            assert_eq!(result.exit_code, 0, "{name}: {outcome}");
+            assert_eq!(
+                outcome["synthesis"]["status"], "feasible",
+                "{name}: {outcome}"
+            );
+            assert_eq!(
+                outcome["synthesis"]["certificate"]["accepted"], true,
+                "{name}: {outcome}"
+            );
+        } else {
+            assert_eq!(result.exit_code, 22, "{name}: {outcome}");
+            assert_ne!(
+                outcome["synthesis"]["status"], "feasible",
+                "{name}: {outcome}"
+            );
+            assert!(outcome["synthesis"]["plan"].is_null(), "{name}: {outcome}");
+            assert!(
+                outcome["synthesis"]["certificate"].is_null(),
+                "{name}: {outcome}"
+            );
+        }
     }
 }
 
