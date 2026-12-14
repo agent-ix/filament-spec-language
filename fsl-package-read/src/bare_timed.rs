@@ -34,6 +34,7 @@ use crate::{
 };
 use ix_trace_rs::implements;
 
+mod paths;
 mod probability;
 
 /// Whether a checked parameter's declared name is the receiver, `self`.
@@ -45,6 +46,12 @@ fn is_self_name(name: &str) -> bool {
 /// Why one admitted dense timed model cannot be reconstructed.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum BareTimedModelFailure {
+    /// The original admitted expression or identity projection refusal.
+    #[error("timed model projection refused: {0:?}")]
+    Selection(Box<BareSelectionFailure>),
+    /// A selected timed operation did not join its admitted model identity.
+    #[error("timed operation join refused: {0}")]
+    Operation(fsl_semantics::source::PackageProbabilisticRefusal),
     /// The node is not in the directly supported dense timed subset.
     #[error("timed model form at {0:?} is not directly readable")]
     Unread(CheckedNodeId),
@@ -266,8 +273,12 @@ impl BarePackage<'_> {
         };
         let failure = || BareTimedModelFailure::Unread((*first).clone());
         let roots = TimedModelNodes::from_admitted(self.package()).map_err(|_| failure())?;
-        let declarations = self.clock_declarations().map_err(|_| failure())?;
-        let state_clauses = self.state_clause_declarations().map_err(|_| failure())?;
+        let declarations = self
+            .clock_declarations()
+            .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
+        let state_clauses = self
+            .state_clause_declarations()
+            .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
         let operation_table = state
             .operation_table(&std::collections::BTreeMap::new())
             .map_err(|_| failure())?;
@@ -342,7 +353,7 @@ impl BarePackage<'_> {
                         &self.node_key(declaring).ok_or_else(bad)?,
                         &name,
                     )
-                    .map_err(|_| bad())?;
+                    .map_err(BareTimedModelFailure::Operation)?;
                     if operation.model() != model.model() {
                         return Err(bad());
                     }
@@ -421,12 +432,22 @@ impl BarePackage<'_> {
                     .iter()
                     .find(|constraint| &constraint.metadata.node_id == id)
                     .ok_or_else(bad)?;
-                let CheckedConstraintTarget::Place { place, slots, .. } = &checked.target else {
+                let CheckedConstraintTarget::Place {
+                    place,
+                    owner,
+                    slots,
+                } = &checked.target
+                else {
                     return Err(bad());
                 };
-                if !slots.is_empty() {
-                    return Err(bad());
-                }
+                let via = self
+                    .timed_owner_path(owner)
+                    .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
+                    .ok_or_else(bad)?;
+                let slots = self
+                    .timed_slot_values(slots)
+                    .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
+                    .ok_or_else(bad)?;
                 let clock = *place_clocks.get(place).ok_or_else(bad)?;
                 let operation = match checked.comparison {
                     ClockComparison::Lt => ClockOp::Less,
@@ -438,8 +459,11 @@ impl BarePackage<'_> {
                 let bound = package_rational(&checked.bound).ok_or_else(bad)?;
                 Ok(package_constraint(
                     clock,
-                    Vec::new(),
-                    Vec::new(),
+                    via,
+                    slots
+                        .into_iter()
+                        .map(filament_checked::model::timed::ClockSlotRef::Held)
+                        .collect(),
                     None,
                     operation,
                     bound,
@@ -459,7 +483,9 @@ impl BarePackage<'_> {
                 ),
                 BareTimedModelFailure,
             > {
-                let frame = self.protocol_operation(anchor).map_err(|_| bad())?;
+                let frame = self
+                    .protocol_operation(anchor)
+                    .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
                 let matching = state_clauses
                     .iter()
                     .enumerate()
@@ -511,7 +537,7 @@ impl BarePackage<'_> {
                     let predicate = self.node_key(&part.predicate).ok_or_else(bad)?;
                     let state_clause = self
                         .project_state_clause(&clause_node, &clause)
-                        .map_err(|_| bad())?;
+                        .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
                     let predicate_owner = (clause.clone(), state_clause.owner_index());
                     let predicate_node = graph_nodes.get(&part.predicate).ok_or_else(bad)?;
                     let mut pending = predicate_node
@@ -583,7 +609,10 @@ impl BarePackage<'_> {
                         .collect::<Result<Vec<_>, _>>()?;
                     let parameter_types = predicate_binder_ids
                         .iter()
-                        .map(|binder| self.protocol_parameter_type(binder).map_err(|_| bad()))
+                        .map(|binder| {
+                            self.protocol_parameter_type(binder)
+                                .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))
+                        })
                         .collect::<Result<Vec<_>, _>>()?;
                     let data = self
                         .checked_timed_predicate(
@@ -593,7 +622,7 @@ impl BarePackage<'_> {
                             Some(predicate_owner),
                             None,
                         )
-                        .map_err(|_| bad())?;
+                        .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
                     let clocks = part
                         .constraints
                         .iter()
@@ -631,16 +660,32 @@ impl BarePackage<'_> {
                 }
                 let (operation, index, clause, context, _clause_node) =
                     operation(&reset.operation, Observation::Post)?;
-                let CheckedResetTarget::Place { place, slots, .. } = &reset.target else {
+                let CheckedResetTarget::Place {
+                    place,
+                    owner,
+                    slots,
+                    binders,
+                    ..
+                } = &reset.target
+                else {
                     return Err(bad());
                 };
-                if !slots.is_empty() {
+                if !binders.is_empty()
+                    || self
+                        .timed_owner_path(owner)
+                        .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
+                        .is_none_or(|path| !path.is_empty())
+                {
                     return Err(bad());
                 }
+                let slots = self
+                    .timed_slot_values(slots)
+                    .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?
+                    .ok_or_else(bad)?;
                 let clock = *place_clocks.get(place).ok_or_else(bad)?;
                 let value = package_rational(&reset.value).ok_or_else(bad)?;
                 let reset_origin = self.node_key(&reset.metadata.node_id).ok_or_else(bad)?;
-                let reset = package_reset(clock, value, reset_origin.clone(), None, Vec::new());
+                let reset = package_reset(clock, value, reset_origin.clone(), None, slots);
                 resets.push(
                     package_resets(
                         clause,
@@ -668,7 +713,7 @@ impl BarePackage<'_> {
                 let context = invariant_context.clone();
                 let data = self
                     .timed_self_predicate(&invariant.predicate, &context)
-                    .map_err(|_| bad())?;
+                    .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
                 let bounds = invariant
                     .bounds
                     .iter()
@@ -711,7 +756,7 @@ impl BarePackage<'_> {
                     crate::UrgencyNode::When { predicate, .. } => {
                         let data = self
                             .timed_self_predicate(predicate, &invariant_context)
-                            .map_err(|_| bad())?;
+                            .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
                         fsl_semantics::source::package_urgency_when(
                             "urgent when".to_owned(),
                             invariant_context.clone(),

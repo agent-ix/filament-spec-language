@@ -1405,6 +1405,12 @@ impl<'p> PackageModelInput<'p> {
             package
                 .direct_dense_tables(&model)
                 .map_err(|failure| match failure {
+                    fsl_package_read::BareTimedModelFailure::Selection(failure) => {
+                        PendingPackageForm::World(*failure)
+                    }
+                    fsl_package_read::BareTimedModelFailure::Operation(failure) => {
+                        PendingPackageForm::Probabilistic(failure)
+                    }
                     fsl_package_read::BareTimedModelFailure::Unread(node) => {
                         PendingPackageForm::Form {
                             form: UnreadModelForm::TimedModel,
