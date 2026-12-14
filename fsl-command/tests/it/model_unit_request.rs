@@ -985,6 +985,131 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
     );
 }
 
+/// A relationship's source name is its declared name, while the checked
+/// binding retains the canonical relationship-slot identity.
+#[test]
+#[trace("FR-056-AC-5", "FR-218-AC-14", "FR-710-AC-7", "FSpec-FR-154-AC-9")]
+fn canonical_relationship_export_resolves_by_declared_name_on_both_model_routes() {
+    let model = r#"language "ix:native" edition "1-draft";
+domain "test/relationship-export";
+object Cell { relationship owns: Cell [0, 2] inverse ownedBy [0, 2]; }
+"#;
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("model.fsl"), model).unwrap();
+    let model_source = fsl_cst::diagnostic::read_source(
+        SourceIdentity::new("agent-ix", "test:model.fsl"),
+        "model.fsl",
+        model.as_bytes(),
+        fsl_cst::SyntaxLimits::default().source_bytes,
+    )
+    .unwrap();
+    let packages =
+        fsl_model_intake::package_input_from_sources([("test/relationship-export", &model_source)])
+            .expect("the native model unit produces an admitted domain document");
+    let canonical = "ix://test/relationship-export/relationship/Cell-owns-Cell";
+    let (_, admitted) = fsl_semantics::model::intake::admit(
+        "test/relationship-export",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the relationship admits before any source selects it");
+    let records =
+        fsl_semantics::model::intake::read_records("test/relationship-export", &admitted).unwrap();
+    assert!(records.iter().any(|record| matches!(record,
+        fsl_semantics::model::domain_package::DomainPackageRecord::Relationship(relationship)
+            if relationship.key.node == canonical
+                && relationship.source.role.as_deref() == Some("owns")
+    )));
+    std::fs::write(
+        directory.path().join("model.json"),
+        package_document_bytes(&packages, "test/relationship-export"),
+    )
+    .unwrap();
+
+    let mut failures = Vec::new();
+    let mut successful_packages = Vec::new();
+    for (format, file) in [
+        ("semantic-ir/2.0.0", "model.json"),
+        ("native-model-unit/1", "model.fsl"),
+    ] {
+        for (members, expected, located) in [
+            ("relationship Owned = M::owns;", None, "M::owns"),
+            (
+                "relationship Owned = M::nothing;",
+                Some(("missing_declaration", "missing-name")),
+                "M::nothing",
+            ),
+            (
+                "relationship Owned = M::Cell;",
+                Some(("invalid_model_binding", "wrong-export")),
+                "M::Cell",
+            ),
+            (
+                "relationship Owned = M::owns; relationship Owned = M::owns;",
+                Some(("ambiguous_declaration", "ambiguous-name")),
+                "Owned",
+            ),
+        ] {
+            let program = format!(
+                "language \"ix:native\" edition \"1-draft\";\n\
+                 profile p = \"filament.protocol.finite-global/v1\";\n\
+                 model M = \"test/relationship-export\";\n\
+                 protocol Flow using p over (view: M::Cell) on origin {{\n\
+                 role Owner on M::Cell;\n{members}\n\
+                 run sequence Main {{}}\n\
+                 finish Closed as (closed: Boolean) {{ true }};\n}}\n"
+            );
+            let path = compile_request(
+                directory.path(),
+                &[("program.fsl", &program)],
+                "program.fsl",
+                json!([{"format": format, "source": source(file)}]),
+                &[],
+            );
+            match command::compile(&command::CompileRequest::new(&path)) {
+                Ok(compiled) if expected.is_none() => {
+                    let package: Value = serde_json::from_slice(compiled.package_bytes()).unwrap();
+                    let nodes = package["semantic_graph"]["nodes"].as_array().unwrap();
+                    let relationship = nodes.iter().find(|node| {
+                        node["semantic_form"] == "relationship"
+                            && node["owner"]["node"] == canonical
+                    });
+                    assert!(relationship.is_some(), "{format}: {package}");
+                    successful_packages.push(compiled.package_bytes().to_vec());
+                }
+                Ok(_) => failures.push(format!("{format}: {members} unexpectedly compiled")),
+                Err(error) => {
+                    let outcome: Value = serde_json::from_slice(
+                        &fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(Operation::Package),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    let diagnostics = outcome["diagnostics"].as_array().unwrap();
+                    let expected_count = if located == "Owned" { 2 } else { 1 };
+                    let matches = expected.is_some_and(|(code, cause)| {
+                        outcome["last_stage"] == "S3"
+                            && diagnostics.len() == expected_count
+                            && diagnostics.iter().all(|diagnostic| {
+                                diagnostic["code"] == code
+                                    && diagnostic["cause"] == cause
+                                    && diagnostic["locus"]["source"]["identity"]
+                                        == "test:program.fsl"
+                            })
+                    });
+                    if !matches {
+                        failures.push(format!("{format}: {members}: {outcome}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(successful_packages.len(), 2);
+    assert_eq!(successful_packages[0], successful_packages[1]);
+}
+
 #[test]
 #[trace("TC-2998", "FR-710-AC-8")]
 fn check_takes_a_model_unit_as_a_selection_and_as_its_source() {
