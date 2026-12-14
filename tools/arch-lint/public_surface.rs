@@ -738,6 +738,7 @@ struct PendingReachability {
 struct PendingValueType {
     function: ApiKey,
     candidates: Vec<Reference>,
+    wrapped: bool,
 }
 
 #[implements("FR-060-AC-11")]
@@ -816,6 +817,15 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
             });
         }
     }
+    let wrapped_returns: BTreeSet<Reference> = pending_value_types
+        .iter()
+        .filter(|relation| relation.wrapped)
+        .map(|relation| Reference {
+            package: relation.function.package.clone(),
+            path: relation.function.path.split("::").map(str::to_owned).collect(),
+            glob: false,
+        })
+        .collect();
     let value_types = resolve_value_types(&items, pending_value_types, &type_paths, &resolver);
     for consumer in &packages {
         let mut aliases = consumer.dependencies.clone();
@@ -829,6 +839,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &item_index,
                 &trait_items_by_owner,
                 &value_types,
+                &wrapped_returns,
                 &resolver,
             )?;
             for reference in source_uses
@@ -858,6 +869,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 &item_index,
                 &trait_items_by_owner,
                 &value_types,
+                &wrapped_returns,
                 &resolver,
             )?;
             for reference in source_uses {
@@ -2531,6 +2543,7 @@ impl ExportCollector<'_> {
         self.pending_value_types.push(PendingValueType {
             function,
             candidates: self.resolve_type_path(&segments),
+            wrapped: type_is_wrapper(ty),
         });
     }
 
@@ -2596,6 +2609,14 @@ impl ExportCollector<'_> {
         self.module_path.pop();
         self.test_support = prior_support;
     }
+}
+
+/// Whether the outermost type is an `Option` or a `Result`, whose payload an
+/// adapter such as `unwrap` yields.
+fn type_is_wrapper(ty: &syn::Type) -> bool {
+    outer_type_path(ty)
+        .and_then(|path| path.path.segments.last())
+        .is_some_and(|segment| matches!(segment.ident.to_string().as_str(), "Option" | "Result"))
 }
 
 fn outer_type_path(ty: &syn::Type) -> Option<&syn::TypePath> {
@@ -3162,6 +3183,7 @@ fn file_uses(
     item_index: &ItemIndex,
     trait_items_by_owner: &BTreeMap<Reference, Vec<Reference>>,
     value_types: &BTreeMap<Reference, Vec<Reference>>,
+    wrapped_returns: &BTreeSet<Reference>,
     resolver: &WorkspaceResolver<'_>,
 ) -> Result<BTreeSet<WorkspaceUse>, String> {
     let syntax = syntax_file(workspace_root, path)?;
@@ -3178,9 +3200,11 @@ fn file_uses(
         item_index,
         trait_items_by_owner,
         value_types,
+        wrapped_returns,
         resolver,
         generic_types: Vec::new(),
         bindings: Vec::new(),
+        wrapped_names: Vec::new(),
         field_bindings: Vec::new(),
         local_types: Vec::new(),
         local_struct_fields: BTreeMap::new(),
@@ -3282,9 +3306,11 @@ struct UseVisitor<'a> {
     item_index: &'a ItemIndex,
     trait_items_by_owner: &'a BTreeMap<Reference, Vec<Reference>>,
     value_types: &'a BTreeMap<Reference, Vec<Reference>>,
+    wrapped_returns: &'a BTreeSet<Reference>,
     resolver: &'a WorkspaceResolver<'a>,
     generic_types: Vec<BTreeSet<String>>,
     bindings: Vec<BTreeMap<String, Option<Reference>>>,
+    wrapped_names: Vec<BTreeMap<String, bool>>,
     field_bindings: Vec<BTreeMap<String, Option<BTreeMap<String, Reference>>>>,
     local_types: Vec<BTreeMap<String, Option<String>>>,
     local_struct_fields: BTreeMap<String, BTreeMap<String, Reference>>,
@@ -3306,6 +3332,7 @@ impl UseVisitor<'_> {
                         PatternValue {
                             reference: self.resolve_type(&argument.ty),
                             local_type: self.local_type_from_type(&argument.ty),
+                            wrapped: type_is_wrapper(&argument.ty),
                         },
                     );
                 }
@@ -3363,6 +3390,7 @@ impl UseVisitor<'_> {
         PatternValue {
             reference: self.binding(expression),
             local_type,
+            wrapped: self.expression_wrapped(expression),
         }
     }
 
@@ -3501,6 +3529,61 @@ impl UseVisitor<'_> {
     }
 
     #[implements("FR-060-AC-11")]
+    fn bind_wrapped(&mut self, pattern: &syn::Pat, wrapped: bool) {
+        let (Some(name), Some(scope)) = (pattern_name(pattern), self.wrapped_names.last_mut())
+        else {
+            return;
+        };
+        scope.insert(name, wrapped);
+    }
+
+    /// Whether the expression is an `Option` or `Result` whose payload
+    /// `binding` reports, so an adapter such as `unwrap` is the wrapper's, not
+    /// a provider method of the payload.
+    #[implements("FR-060-AC-11")]
+    fn expression_wrapped(&self, expression: &syn::Expr) -> bool {
+        match expression {
+            syn::Expr::Reference(value) => self.expression_wrapped(&value.expr),
+            syn::Expr::Paren(value) => self.expression_wrapped(&value.expr),
+            syn::Expr::Group(value) => self.expression_wrapped(&value.expr),
+            syn::Expr::Path(path) if path.path.segments.len() == 1 => path
+                .path
+                .segments
+                .first()
+                .map(|segment| segment.ident.to_string())
+                .and_then(|name| {
+                    self.wrapped_names
+                        .iter()
+                        .rev()
+                        .find_map(|scope| scope.get(&name))
+                        .copied()
+                })
+                .unwrap_or(false),
+            syn::Expr::Call(call) => {
+                let syn::Expr::Path(path) = call.func.as_ref() else {
+                    return false;
+                };
+                self.resolve_path(&path.path)
+                    .is_some_and(|reference| self.wrapped_returns.contains(&reference))
+            }
+            syn::Expr::MethodCall(call) => {
+                if matches!(
+                    call.method.to_string().as_str(),
+                    "map_err" | "ok_or" | "ok_or_else"
+                ) && self.expression_wrapped(&call.receiver)
+                {
+                    return true;
+                }
+                self.binding(&call.receiver).is_some_and(|mut owner| {
+                    owner.path.push(call.method.to_string());
+                    self.wrapped_returns.contains(&owner)
+                })
+            }
+            _ => false,
+        }
+    }
+
+    #[implements("FR-060-AC-11")]
     fn binding(&self, expression: &syn::Expr) -> Option<Reference> {
         match expression {
             syn::Expr::Path(path) if path.path.segments.len() == 1 => {
@@ -3556,6 +3639,15 @@ impl UseVisitor<'_> {
             syn::Expr::Try(attempt) => self.binding(&attempt.expr),
             syn::Expr::MethodCall(call) => {
                 let owner = self.binding(&call.receiver)?;
+                let adapter = matches!(
+                    call.method.to_string().as_str(),
+                    "map_err" | "ok_or" | "ok_or_else" | "unwrap" | "expect"
+                );
+                // The adapter of an `Option` or `Result` keeps the payload's
+                // owner; a provider method is looked up on the actual receiver.
+                if adapter && self.expression_wrapped(&call.receiver) {
+                    return Some(owner);
+                }
                 let mut member = owner.clone();
                 member.path.push(call.method.to_string());
                 if let Some(return_types) = self.value_types.get(&member) {
@@ -3569,15 +3661,7 @@ impl UseVisitor<'_> {
                     .resolve(&member.package, &member.path, UseNamespace::Value)
                     .targets
                     .is_empty();
-                // An `Option`/`Result` payload keeps its owner through these
-                // adapters; a provider method of the same name keeps only its
-                // declared return type.
-                (!declared
-                    && matches!(
-                        call.method.to_string().as_str(),
-                        "map_err" | "ok_or" | "ok_or_else" | "unwrap" | "expect"
-                    ))
-                .then_some(owner)
+                (adapter && !declared).then_some(owner)
             }
             syn::Expr::Call(call) => {
                 let syn::Expr::Path(path) = call.func.as_ref() else {
@@ -3602,18 +3686,27 @@ impl UseVisitor<'_> {
 
     fn with_scope(&mut self) {
         self.bindings.push(BTreeMap::new());
+        self.wrapped_names.push(BTreeMap::new());
         self.field_bindings.push(BTreeMap::new());
         self.local_types.push(BTreeMap::new());
     }
 
     fn leave_scope(&mut self) {
         self.bindings.pop();
+        self.wrapped_names.pop();
         self.field_bindings.pop();
         self.local_types.pop();
     }
 
     #[implements("FR-060-AC-11")]
     fn add_member_reference(&mut self, base: &syn::Expr, member: &str) {
+        if matches!(
+            member,
+            "map_err" | "ok_or" | "ok_or_else" | "unwrap" | "expect"
+        ) && self.expression_wrapped(base)
+        {
+            return;
+        }
         if let Some(mut owner) = self.binding(base) {
             owner.path.push(member.to_owned());
             self.references.insert(WorkspaceUse {
@@ -3648,6 +3741,7 @@ impl UseVisitor<'_> {
 struct PatternValue {
     reference: Option<Reference>,
     local_type: Option<String>,
+    wrapped: bool,
 }
 
 struct PatternNode<'ast> {
@@ -3679,6 +3773,7 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
         match pattern {
             syn::Pat::Ident(ident) => {
                 self.uses.bind_pattern(pattern, value.reference.clone());
+                self.uses.bind_wrapped(pattern, value.wrapped);
                 self.uses.bind_local_type(pattern, value.local_type.clone());
                 if let Some((_, subpattern)) = &ident.subpat {
                     children.push(PatternNode {
@@ -3697,6 +3792,7 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
                         .uses
                         .local_type_from_type(&typed.ty)
                         .or(value.local_type),
+                    wrapped: type_is_wrapper(&typed.ty),
                 },
             }),
             syn::Pat::Reference(reference) => children.push(PatternNode {
@@ -3785,6 +3881,7 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
                         value: PatternValue {
                             reference: projected,
                             local_type: None,
+                            wrapped: false,
                         },
                     });
                 }
@@ -3812,6 +3909,7 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
                                     .uses
                                     .projected_type(owner, &format!("{variant}::{index}")),
                                 local_type: None,
+                                wrapped: false,
                             },
                         });
                     }
@@ -4137,12 +4235,20 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
             scope.insert(name, field_bindings);
         }
         self.bind_local_type(&local.pat, local_type.clone());
+        let wrapped = match &local.pat {
+            syn::Pat::Type(pattern) => type_is_wrapper(&pattern.ty),
+            _ => local
+                .init
+                .as_ref()
+                .is_some_and(|init| self.expression_wrapped(&init.expr)),
+        };
         self.bind_destructure(
             &local.pat,
             local.init.as_ref().map(|init| init.expr.as_ref()),
             PatternValue {
                 reference,
                 local_type,
+                wrapped,
             },
         );
         for attribute in &local.attrs {
@@ -5336,9 +5442,11 @@ mod tests {
                     item_index: &index,
                     trait_items_by_owner: &traits,
                     value_types: &values,
+                    wrapped_returns: &std::collections::BTreeSet::new(),
                     resolver: &resolver,
                     generic_types: Vec::new(),
                     bindings: Vec::new(),
+                    wrapped_names: Vec::new(),
                     field_bindings: Vec::new(),
                     local_types: Vec::new(),
                     local_struct_fields: BTreeMap::new(),
@@ -5356,6 +5464,7 @@ mod tests {
                     super::PatternValue {
                         reference: Some(target.clone()),
                         local_type: None,
+                        wrapped: false,
                     },
                 );
                 assert_eq!(uses.bindings[0].get("value"), Some(&Some(target)));
@@ -5613,6 +5722,39 @@ mod tests {
                 scan.unused.contains_key(&key),
                 unused,
                 "facade gated policy for {kind} {name}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_wrapper_adapters_apply_to_the_wrapper_not_the_payload_provider_method() {
+        let root = workspace_use_fixture(
+            "pub fn chain() -> u8 { let w = provider::Wrapper::open().unwrap(); w.read() }\n",
+            "",
+        );
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "pub struct Wrapper; pub struct Actual;\nimpl Wrapper { pub fn open() -> Result<Self, ()> { Ok(Self) } pub fn unwrap(&self) -> Actual { Actual } pub fn read(&self) -> u8 { 1 } }\nimpl Actual { pub fn read(&self) -> u16 { 2 } }\n",
+        )
+        .expect("wrapper provider");
+        let scan = scan_public_surface(root.path()).expect("wrapper scan");
+        for (name, unused) in [
+            ("Wrapper::open", false),
+            ("Wrapper::read", false),
+            ("Wrapper::unwrap", true),
+            ("Actual::read", true),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "method".into(),
+                path: name.into(),
+            };
+            assert!(scan.items.contains(&key), "{name} is inventoried");
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "wrapper policy for {name}"
             );
         }
     }
