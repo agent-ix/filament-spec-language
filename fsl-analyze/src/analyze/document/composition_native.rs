@@ -19,8 +19,8 @@ use fsl_replay::planner::{
     NATIVE_COMPOSITION_BACKEND,
 };
 use fsl_replay::{
-    CertificationPolicy, IncompleteCause, InconclusiveCause, ItemLabel, TerminalRecord,
-    TerminalValue,
+    CertificationPolicy, IncompleteCause, InconclusiveCause, ItemLabel, SettlementBasis,
+    TerminalRecord, TerminalValue,
 };
 
 use ix_trace_rs::implements;
@@ -100,6 +100,12 @@ pub(super) struct NativeMembers {
     /// The payload members of a planner-only cause, which the FR-621
     /// record writer leaves to the planner result.
     pub cause: Map<String, Value>,
+    /// The FSpec FR-243 basis the planner gives the label (FSpec FR-489
+    /// "Settlement"), which the item's `axes.settlement` states (FR-622): a
+    /// composition rests on its premises' records and its discharge record,
+    /// not on a closed scope of its own. `None` for a scope answer, whose
+    /// disposition row already gives it.
+    pub settlement: Option<SettlementBasis>,
 }
 
 impl NativeMembers {
@@ -354,7 +360,11 @@ fn deciding_record<'r>(
 }
 
 /// The composition's own record and the members written beside it.
+///
+/// Its `settlement` is the planner's basis for the label, so a `proved`
+/// composition settles `decisive-witness` as the FSpec FR-492 entry does.
 #[ix_trace_rs::string_edge]
+#[implements("FR-622-AC-5", "FSpec-FR-176-AC-8")]
 fn native_record(
     index: RequestIndex,
     result: &PlannerResult,
@@ -368,6 +378,7 @@ fn native_record(
         replay: None,
         without_basis: false,
         cause: Map::new(),
+        settlement: Some(result.value.basis()),
     };
     if let Some(mismatch) = &result.mismatch {
         // A declared interface mismatch is built, not replayed, and carries
