@@ -1574,26 +1574,29 @@ fn model_unit_object_invariant_selectable_by_name() {
         serde_json::to_vec(&snapshot).unwrap(),
     )
     .unwrap();
-    request["clause"]["selection"]["clause"]["name"] = json!("Bounded");
-    let named = execute(&request);
-    let document = named.value.as_value();
-    eprintln!("named model-invariant outcome: {document}");
-    assert_eq!(named.exit_code, 20, "{document}");
-    let disposition = &document["disposition"];
-    assert_eq!(disposition["stage"], "select", "{document}");
-    assert_eq!(
-        disposition["refusal"]["code"], "missing_declaration",
-        "{document}"
-    );
-    assert_eq!(
-        disposition["refusal"]["cause"], "missing-name",
-        "{document}"
-    );
-    let message = disposition["refusal"]["message"]
-        .as_str()
-        .expect("the refusal explains the selection rule");
-    assert!(message.contains("only unit state clauses"), "{message}");
-    assert!(message.contains("items.value_invariants"), "{message}");
+    for name in ["Bounded", "Absent"] {
+        request["clause"]["selection"]["clause"]["name"] = json!(name);
+        let named = execute(&request);
+        let document = named.value.as_value();
+        assert_eq!(named.exit_code, 20, "{document}");
+        let disposition = &document["disposition"];
+        assert_eq!(disposition["stage"], "select", "{document}");
+        assert_eq!(
+            disposition["refusal"]["code"], "missing_declaration",
+            "{document}"
+        );
+        assert_eq!(
+            disposition["refusal"]["cause"], "missing-name",
+            "{document}"
+        );
+        assert_eq!(disposition["refusal"]["fields"]["name"], name, "{document}");
+        let message = disposition["refusal"]["message"]
+            .as_str()
+            .expect("the refusal explains the selection rule");
+        assert!(message.contains("only unit state clauses"), "{message}");
+        assert!(message.contains("FR-366"), "{message}");
+        assert!(message.contains("items.value_invariants"), "{message}");
+    }
 }
 
 #[test]

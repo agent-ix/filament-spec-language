@@ -37,6 +37,93 @@ mod family_incomplete_call_wire_tests {
     }
 
     #[test]
+    #[trace("FR-710-AC-16", "FR-109-AC-2")]
+    fn missing_name_guidance_is_selection_aware_and_round_trips() {
+        use crate::clause_request_fixture::{
+            config_version_current_selection, config_version_document_ref,
+        };
+        use fsl_replay_spine::spine::{
+            native_result::wire::ClauseRunDocument, write_clause_run_result_for,
+            ClauseRunSelection, TraceInput,
+        };
+        use serde_json::{json, Value};
+
+        for name in ["Bounded", "Absent"] {
+            let snapshot = config_version_document_ref("current");
+            let clause = config_version_current_selection(name, snapshot.clone(), "root");
+            let cases = [
+                (Some(ClauseRunSelection::Clause(clause.clone())), true),
+                (
+                    Some(ClauseRunSelection::ClauseWithPath {
+                        selection: clause,
+                        snapshot_path: Some("current.json".to_owned()),
+                    }),
+                    true,
+                ),
+                (
+                    Some(ClauseRunSelection::Function {
+                        name: name.to_owned(),
+                        arguments: Vec::new(),
+                        snapshot: snapshot.clone(),
+                        snapshot_path: None,
+                    }),
+                    false,
+                ),
+                (
+                    Some(ClauseRunSelection::SampledTemporal {
+                        name: name.to_owned(),
+                        trace: TraceInput::Finite(vec![snapshot]),
+                        ledger: None,
+                    }),
+                    false,
+                ),
+                (None, false),
+            ];
+            for (selection, guidance) in cases {
+                let bytes = write_clause_run_result_for(
+                    &report(ClauseDisposition::MissingName {
+                        name: name.to_owned(),
+                    }),
+                    selection.as_ref(),
+                )
+                .unwrap();
+                let document: Value = serde_json::from_slice(&bytes).unwrap();
+                let refusal = &document["disposition"]["refusal"];
+                assert_eq!(document["disposition"]["stage"], "select", "{document}");
+                assert_eq!(refusal["code"], "missing_declaration", "{document}");
+                assert_eq!(refusal["cause"], "missing-name", "{document}");
+                assert_eq!(refusal["fields"], json!({"name": name}), "{document}");
+                if guidance {
+                    let message = refusal["message"]
+                        .as_str()
+                        .expect("ordinary clause guidance");
+                    assert!(message.contains("only unit state clauses"), "{message}");
+                    assert!(message.contains("FR-366"), "{message}");
+                    assert!(message.contains("items.value_invariants"), "{message}");
+                } else {
+                    assert!(refusal.get("message").is_none(), "{document}");
+                }
+                let NativeRunResult::Clause(read) = read_native_run_result(&bytes).unwrap() else {
+                    panic!("the strict reader retains a clause refusal");
+                };
+                assert_eq!(read.stage(), "select");
+                assert_eq!(read.code(), Some("missing_declaration"));
+                assert_eq!(read.cause(), Some("missing-name"));
+                let typed: ClauseRunDocument = serde_json::from_slice(&bytes).unwrap();
+                let round_trip = serde_json::to_vec(&typed).unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&round_trip).unwrap(),
+                    document
+                );
+                assert!(matches!(
+                    read_native_run_result(&round_trip),
+                    Ok(NativeRunResult::Clause(_))
+                ));
+            }
+        }
+    }
+
+    #[test]
     #[trace("FR-644-AC-7")]
     fn public_disposition_changes_include_refusal_fields_and_ignore_usage() {
         use fsl_replay_spine::spine::IdentityEncodingRefusal as EncodingRefusal;
