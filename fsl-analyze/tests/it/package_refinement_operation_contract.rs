@@ -590,11 +590,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let ws = Workspace::new("package-initial-contract-violation-replay");
     let (_request_path, request, world) = prepare_refinement_request_variant(
         &ws,
-        &format!(
-            "bound ConcreteCounters on Impl::counters [1]\n\
-             bound AbstractCounters on Spec::counters [1]\n{}",
-            refinement_fixture::cas_refines_counter()
-        ),
+        &refinement_fixture::cas_refines_counter(),
         json!([{"claim": "CasRefinesCounter", "kind": "operation-contract"}]),
         false,
         refinement_fixture::Variant {
@@ -640,7 +636,6 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
 
     let package_run = package_analyze(&ws, &members);
     let item = package_run.item(0);
-    assert_eq!(label(&item), "refuted", "{}", package_run.document());
     let claim_document = &item["request"]["claim"];
     let node_document = &claim_document["node"];
     let package_name = node_document["package"]
@@ -790,6 +785,15 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
 
     let mut simulation = world.concrete_request(crate::counter::UNLIMITED);
     simulation.input = input.input();
+    assert_eq!(
+        package_initial_contract(
+            &world,
+            &input,
+            fsl_analyze::contract_check::select_contract(compiled.checked(), &claim)
+                .expect("the original initial occurrence")
+        ),
+        document
+    );
     let subject = fsl_replay::checked_subject(&simulation, Vec::new()).expect("checked owner");
     assert!(matches!(
         subject.package,
@@ -1271,4 +1275,102 @@ fn package_refinement_operation_contract_expansion_preserves_sibling_indices() {
         );
     }
     assert_eq!(actual, expected, "{document}");
+}
+
+/// Execute the initial rule from its admitted package declaration and original subjects.
+fn package_initial_contract<'a>(
+    world: &'a refinement_fixture::World,
+    input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
+    claim: fsl_replay::contract_check::ContractClaim,
+) -> fsl_replay::contract_check::ContractCounterexampleDocument {
+    use fsl_replay::contract_check::{
+        replay_contract_counterexample, ContractCounterexampleDocument,
+    };
+    let bare = input.package();
+    let explicit_refinement = world.refinement();
+    let mut simulation = world.concrete_request(crate::counter::UNLIMITED);
+    simulation.input = input.input();
+    let declaration = bare
+        .package()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| bare.node_key(&node.node_id).as_ref() == Some(claim.node()))
+        .expect("the admitted refinement declaration");
+    let view =
+        fsl_package::AnalysisView::operation_contract_refinement_view(bare, &declaration.node_id)
+            .expect("the actual admitted refinement view");
+    let package_refinement = fsl_analyze::model_check::refinement_kernel::read_package_refinement(
+        view,
+        bare,
+        input,
+        fsl_replay::OpenArgumentRows::Admit,
+    )
+    .expect("the package-only simulation reads its genuine declaration");
+    let package_operations = view
+        .steps()
+        .iter()
+        .map(|row| {
+            let source = row
+                .source_node
+                .as_ref()
+                .expect("the original operation node");
+            let (context, name) = bare
+                .operation_anchor(source)
+                .expect("the admitted operation anchor");
+            let owner = bare
+                .object_declaration_key(context)
+                .expect("the original declaring type");
+            Some(fsl_replay::contract_check::ContractOperationIdentity {
+                declaring: input
+                    .refinement_model()
+                    .type_identity(&owner)
+                    .expect("the admitted model type"),
+                name,
+                anchor: bare
+                    .node_key(source)
+                    .expect("the operation's original structural identity"),
+            })
+        })
+        .collect::<Vec<_>>();
+    let package_initial = vec![world.abstract_initial()];
+    let package_data = fsl_replay::contract_check::ContractSimulationData {
+        refinement: &package_refinement,
+        proof_eligible: explicit_refinement.facts().proof_eligible(),
+        world: input,
+        operations: &package_operations,
+        abstract_initial: &package_initial,
+    };
+    let package_outcome = fsl_analyze::contract_check::check_contract(
+        fsl_analyze::contract_check::ContractRequest {
+            subject_builder: fsl_replay::checked_subject,
+            package: None,
+            input: Some(fsl_analyze::contract_check::ContractInput::Simulation(
+                &package_data,
+            )),
+            claim: claim.clone(),
+            subject: simulation.clone(),
+            abstract_subject: None,
+            max_cases: None,
+        },
+        &fsl_replay::Cancel::new(),
+        |request, candidate, wire| {
+            replay_contract_counterexample(request, candidate).map(|reproduced| {
+                reproduced.map(|reproduced| ((), wire(reproduced.counterexample())))
+            })
+        },
+    )
+    .expect("the honest package-only simulation is still admitted");
+    let fsl_analyze::contract_check::ContractOutcome::Refuted(_, package_wire) = package_outcome
+    else {
+        panic!("the package-only initial mapping violation stays refuted: {package_outcome:?}");
+    };
+    serde_json::from_value::<ContractCounterexampleDocument>(
+        package_wire
+            .as_ref()
+            .as_ref()
+            .expect("the actual package counterexample wire")
+            .clone(),
+    )
+    .expect("the package's typed counterexample")
 }
