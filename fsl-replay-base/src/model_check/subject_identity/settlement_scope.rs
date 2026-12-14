@@ -381,11 +381,12 @@ mod tests {
         identity.packages.insert("domain-package".into());
         variants.push(identity);
         let huge: Integer = "184467440737095516160000000000000000001".parse().unwrap();
+        let negative: Integer = "-184467440737095516160000000000000000001".parse().unwrap();
         for bound in [
             Bound::Cardinality(u64::MAX),
             Bound::Depth(u64::MAX),
             Bound::Variants(vec!["a".into(), "b".into()]),
-            Bound::IntegerRange(-huge.clone(), huge.clone()),
+            Bound::IntegerRange(negative.clone(), huge.clone()),
         ] {
             let mut identity = empty.clone();
             identity.proof_bounds.insert((domain(), None, bound));
@@ -411,7 +412,7 @@ mod tests {
         identified.proof_bounds.insert((
             domain(),
             Some(DomainKind::Integer),
-            Bound::IntegerRange(-huge.clone(), huge),
+            Bound::IntegerRange(negative, huge),
         ));
         assert_ne!(
             scope(&identified),
