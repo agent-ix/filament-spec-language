@@ -23,7 +23,7 @@ pub struct GeneratedSentence {
 ///
 /// The leading selector byte(s) pick the target production; later bytes steer
 /// the grammar's choices, optional parts and repetition counts on the way, up to
-/// production depth [`fsl_cst::grammar::generate::MAX_STEERED_DEPTH`]
+/// production depth `fsl_cst::grammar::generate::MAX_STEERED_DEPTH`
 /// (see [`fsl_cst::grammar::generate::steered_derivation`]).
 pub fn from_bytes(data: &[u8]) -> GeneratedSentence {
     let derivation = fsl_cst::grammar::generate::steered_derivation(data);
