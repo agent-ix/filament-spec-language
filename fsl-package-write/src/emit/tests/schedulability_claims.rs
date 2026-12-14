@@ -3,6 +3,50 @@
 
 use super::*;
 
+#[trace("FSpec-FR-322-AC-300")]
+#[test]
+fn source_owned_release_and_mode_bindings_join_the_selected_timed_model() {
+    let (_, package) = package_from_text(
+        "profile t = \"filament.temporal.complete/v1\";\n\
+         dimension Time; unit ms : Time = rational(1,1);\n\
+         object O { n: Int[0,9]; operation step() modifies self.n; }\n\
+         time O dense unit ms;\n\
+         taskset Tasks { task command periodic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }\n\
+         release Tasks.command on O::step;\n\
+         mode Tasks hi on O::step;\n\
+         schedulable TaskClaim on Tasks under fixed_priority;\n",
+    );
+    let emission = emit_checked(&package).expect("source-owned bindings emit");
+    let raw = raw_wire(&emission);
+    let owner = raw["semantic_graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| {
+            node["semantic_form"] == "object_type"
+                && node["declaration"]["qualified_name"] == json!(["O"])
+        })
+        .expect("the original source object is emitted");
+    let row = &raw["schedulability_claims"][0];
+    for route in ["release_bindings", "mode_switch_bindings"] {
+        let binding = &row[route][0];
+        assert_eq!(binding["operation_declaring_identity"], owner["node_id"]);
+        assert_eq!(binding["operation_member"], "step");
+        assert_eq!(
+            binding["selected_model_identity"], owner["owner"]["identity"],
+            "{route} must select the original declaring owner's timed model"
+        );
+    }
+    let evidence = read_evidence(&emission);
+    crate::read::read_checked_package_v2(
+        emission.package().bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .expect("the strict ContractIR reader admits source-owned release and mode bindings");
+}
+
 fn binding<'a>(term: &'a Value, name: &str) -> &'a Value {
     assert_eq!(term["term"], "binding");
     assert_eq!(term["name"], name);
