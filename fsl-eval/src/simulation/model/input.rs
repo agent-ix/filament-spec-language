@@ -1208,6 +1208,7 @@ impl<'p> PackageModelInput<'p> {
     /// package world's actual type-environment work, when retained, and its
     /// original cancellation token. This keeps the ordinary reconstruction mode.
     #[implements("FR-1044-AC-16")]
+    #[implements("FR-1051-AC-43")]
     pub fn of_with_native_budget(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
