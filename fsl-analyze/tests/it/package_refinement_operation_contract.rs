@@ -636,6 +636,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
 
     let package_run = package_analyze(&ws, &members);
     let item = package_run.item(0);
+    assert_eq!(label(&item), "refuted", "{}", package_run.document());
     let claim_document = &item["request"]["claim"];
     let node_document = &claim_document["node"];
     let package_name = node_document["package"]
@@ -714,6 +715,74 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     .expect("the source-native result carries a real contract document");
     assert_eq!(document.obligation, ContractObligation::SimulationInitial);
     assert_eq!(document.executions.len(), 1);
+
+    // Both mappings and initial snapshots are genuine checked inputs. The
+    // explicit data would replace the source bridge's required initial zero.
+    let explicit_refinement = world.refinement();
+    let operations = (0..explicit_refinement.refinement().steps().len())
+        .map(|row| {
+            let (declaring, name) = explicit_refinement
+                .facts()
+                .step(row)
+                .expect("the actual checked step")
+                .concrete_operation()
+                .expect("the checked concrete operation");
+            Some(fsl_replay::contract_check::ContractOperationIdentity {
+                declaring: declaring.clone(),
+                name: name.to_owned(),
+                anchor: world
+                    .package
+                    .checker_record()
+                    .operation_anchor_of(declaring, name)
+                    .expect("the original operation anchor")
+                    .clone(),
+            })
+        })
+        .collect::<Vec<_>>();
+    let explicit_initial = vec![world.abstract_initial_one()];
+    assert_ne!(explicit_initial, vec![world.abstract_initial()]);
+    let explicit = fsl_replay::contract_check::ContractSimulationData {
+        refinement: &explicit_refinement,
+        proof_eligible: explicit_refinement.facts().proof_eligible(),
+        world: &world.package,
+        operations: &operations,
+        abstract_initial: &explicit_initial,
+    };
+    let mixed = || fsl_analyze::contract_check::ContractRequest {
+        subject_builder: fsl_replay::checked_subject,
+        package: Some(compiled.checked()),
+        input: Some(fsl_analyze::contract_check::ContractInput::Simulation(
+            &explicit,
+        )),
+        claim: fsl_analyze::contract_check::select_contract(compiled.checked(), &claim)
+            .expect("the source owner's initial claim"),
+        subject: world.concrete_request(crate::counter::UNLIMITED),
+        abstract_subject: Some(fsl_analyze::contract_check::AbstractSubject {
+            package: compiled.checked(),
+            initial: vec![world.abstract_initial()],
+        }),
+        max_cases: None,
+    };
+    assert!(
+        matches!(
+            fsl_analyze::contract_check::check_contract::<()>(
+                mixed(),
+                &fsl_replay::Cancel::new(),
+                |_, _, _| panic!("mixed simulation inputs never reach replay")
+            ),
+            Err(fsl_analyze::contract_check::ContractRefusal::Admission)
+        ),
+        "explicit initial one cannot turn the source owner's initial violation into a proof"
+    );
+    assert!(
+        matches!(
+            fsl_analyze::contract_check::read_received::<()>(mixed(), &document, |_, _, _| panic!(
+                "mixed simulation inputs never reach received replay"
+            )),
+            Err(fsl_analyze::contract_check::ContractRefusal::Admission)
+        ),
+        "received replay rejects the same mixed owner and explicit simulation"
+    );
 
     let mut simulation = world.concrete_request(crate::counter::UNLIMITED);
     simulation.input = input.input();

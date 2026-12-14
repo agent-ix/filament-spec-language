@@ -396,6 +396,11 @@ fn request_package<'a>(request: &ContractRequest<'a>) -> Option<&'a CheckedPacka
 #[implements("FR-940-AC-28", "FR-940-AC-33")]
 #[implements("FR-940-AC-54")]
 fn authenticate_claim(request: &ContractRequest<'_>) -> Result<(), ContractRefusal> {
+    if request_package(request).is_some()
+        && matches!(request.input, Some(ContractInput::Simulation(_)))
+    {
+        return Err(ContractRefusal::Admission);
+    }
     let selected = if let Some(package) = request_package(request) {
         let refinement = package
             .checker_record()
