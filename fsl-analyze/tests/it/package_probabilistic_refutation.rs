@@ -626,7 +626,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
     );
     let package_form = {
         let caller_cancel = filament_exact::Cancel::new();
-        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
             Some(&mut budget),
             &caller_cancel,
             filament_contract_model::NativeJoinLocus {

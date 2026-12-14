@@ -893,7 +893,7 @@ impl World {
                 let form = {
                     let caller_cancel = filament_exact::Cancel::new();
                     let mut preparation =
-                        fsl_package_read::input_preparation::InputPreparation::new(
+                        fsl_package::input_preparation::InputPreparation::new(
                             Some(&mut budget),
                             &caller_cancel,
                             filament_contract_model::NativeJoinLocus {

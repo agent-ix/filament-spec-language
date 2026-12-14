@@ -1086,6 +1086,7 @@ fn value_invariant_items(
             Err(super::analyze::dependency_join_cause(refusal))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => Err(super::analyze::preparation_cause(original)),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(super::analyze::package_input_refusal(fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original), package_id.map(|package| package.name.as_ref()).unwrap_or_default())),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
             super::settle::pending_form_cause(&refusal, "/items/selections"),
         ),
@@ -1815,5 +1816,28 @@ mod tests {
                 assert!(message.contains("bound: 3"), "{message}");
             }
         }
+    }
+    #[test]
+    #[trace("FR-940-AC-67")]
+    fn value_invariant_items_preserve_the_timed_reader_invariant_class() {
+        let original = fsl_package::TimedModelError::ClockPlaceReferenceHasWrongForm;
+        let error = value_invariant_items(
+            Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)),
+            None,
+            None,
+        )
+        .unwrap_err();
+        let RunCause::AnalyzePackage {
+            code,
+            cause,
+            message,
+            ..
+        } = error
+        else {
+            panic!("the original reader failure retains its typed settlement");
+        };
+        assert_eq!(code, fsl_foundation::Code::RuntimeInvariant);
+        assert_eq!(cause.as_deref(), Some("established-invariant-broken"));
+        assert!(message.contains(original.invariant()), "{message}");
     }
 }

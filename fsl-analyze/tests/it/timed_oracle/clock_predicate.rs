@@ -789,7 +789,7 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
     );
     match {
         let caller_cancel = filament_exact::Cancel::new();
-        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
             None,
             &caller_cancel,
             filament_contract_model::NativeJoinLocus {

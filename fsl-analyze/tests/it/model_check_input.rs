@@ -400,7 +400,7 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     // reader's time source; spans and nominal nodes stay on the reader's.
     let (_, read_sources) = {
         let caller_cancel = filament_exact::Cancel::new();
-        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
             None,
             &caller_cancel,
             filament_contract_model::NativeJoinLocus {

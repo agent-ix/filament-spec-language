@@ -523,7 +523,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     );
     let package_form = {
         let caller_cancel = filament_exact::Cancel::new();
-        let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
             Some(&mut budget),
             &caller_cancel,
             filament_contract_model::NativeJoinLocus {

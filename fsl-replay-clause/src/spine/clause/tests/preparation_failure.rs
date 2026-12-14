@@ -35,3 +35,15 @@ fn value_invariant_input_keeps_native_denial_and_cancellation_out_of_pending_for
         assert_eq!(original.first_unpaid().is_some(), !cancelled);
     }
 }
+
+#[test]
+#[trace("FR-940-AC-67")]
+fn value_invariant_input_keeps_the_original_timed_reader_failure() {
+    let original = fsl_package::TimedModelError::ClockPlaceReferenceHasWrongForm;
+    let refusal = ValueInvariantsBatchFailure::from_model_input(
+        fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original),
+    );
+    assert!(
+        matches!(refusal, ValueInvariantsBatchFailure::TimedProjection(retained) if retained == original)
+    );
+}

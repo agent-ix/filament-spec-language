@@ -67,7 +67,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     let facts = fsl_semantics::check::package_claim(
         {
             let caller_cancel = filament_exact::Cancel::new();
-            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+            let mut preparation = fsl_package::input_preparation::InputPreparation::new(
                 Some(&mut native),
                 &caller_cancel,
                 filament_contract_model::NativeJoinLocus {

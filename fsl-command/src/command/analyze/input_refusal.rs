@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 /// Retain the original admission, limit or invariant class of an input that
 /// could not rebuild from the admitted package.
 #[implements("FR-1044-AC-16", "FR-940-AC-76")]
-pub(super) fn package_input_refusal(
+pub(in crate::command) fn package_input_refusal(
     refusal: fsl_eval::simulation::model::PendingPackageForm,
     package: &str,
 ) -> RunCause {

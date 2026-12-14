@@ -2063,6 +2063,8 @@ pub enum ValueInvariantsBatchFailure {
     ModelInput(Box<ReplayPendingPackageForm>),
     /// The original native input owner stopped before semantic preparation.
     Preparation(fsl_package::input_preparation::InputPreparationFailure),
+    /// The original timed reader's declared-shape failure.
+    TimedProjection(fsl_package::TimedModelError),
     /// The strict reader refused the program's own complete emission: the
     /// reader's typed refusal.
     Read(Box<fsl_package::ImportViewRefusal>),
@@ -2073,8 +2075,6 @@ pub enum ValueInvariantsBatchFailure {
 /// The package route's typed reason that no model-check input could be built.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReplayPendingPackageFormKind {
-    /// The admitted timed projection failed its declared shape.
-    TimedProjection,
     /// Admitted task premises could not be joined to the selected model.
     Task,
     /// The package has a value form the route does not read.
@@ -2114,13 +2114,13 @@ impl ValueInvariantsBatchFailure {
         use fsl_eval::simulation::model::PendingPackageForm as Pending;
         let refusal = match refusal {
             Pending::Preparation(original) => return Self::Preparation(original),
+            Pending::TimedProjection(original) => return Self::TimedProjection(original),
             other => other,
         };
         let kind = match &refusal {
-            Pending::Preparation(_) => {
-                unreachable!("the original preparation failure returns directly")
+            Pending::Preparation(_) | Pending::TimedProjection(_) => {
+                unreachable!("the original reader failure returns directly")
             }
-            Pending::TimedProjection(_) => ReplayPendingPackageFormKind::TimedProjection,
             Pending::Task(_) => ReplayPendingPackageFormKind::Task,
             Pending::Form { .. } => ReplayPendingPackageFormKind::Form,
             Pending::MultipleTimedPreconditions { .. } => {
