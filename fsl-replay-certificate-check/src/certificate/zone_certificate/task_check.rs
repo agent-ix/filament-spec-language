@@ -120,6 +120,7 @@ impl Funding for Work<'_> {
         // charges; it has no separate scalar result-unit policy.
         true
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn poll(&self) -> bool {
         if self.cancel.poll() {
             self.cancelled.set(true);

@@ -437,7 +437,7 @@ impl UnavailableSourceModels {
             .map(|model| (model.identity.as_str(), &model.fault)))
     }
 
-    #[implements("FR-940-AC-76", "FR-940-AC-77")]
+    #[implements("FR-940-AC-76", "FR-940-AC-77", "FR-940-AC-67")]
     pub(super) fn occurrence_refusal(
         &self,
         occurrence: &OccurrenceKey,

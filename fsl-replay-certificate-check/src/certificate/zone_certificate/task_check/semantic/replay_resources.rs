@@ -332,6 +332,7 @@ impl Funding for Scope<'_, '_> {
     fn retain(&self, bytes: usize) -> bool {
         Scope::retain(self, bytes).is_ok()
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn poll(&self) -> bool {
         Scope::poll(self).is_ok()
     }

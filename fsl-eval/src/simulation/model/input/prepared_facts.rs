@@ -8,6 +8,7 @@ impl PackageModelInput<'_> {
     ///
     /// # Errors
     /// Preserves the original preparation allowance and cancellation stop.
+    #[implements("FR-940-AC-39", "FR-940-AC-67")]
     pub fn prepared_probability_claim(
         &self,
         occurrence: &OccurrenceKey,
@@ -78,7 +79,7 @@ impl PackageModelInput<'_> {
     ///
     /// # Errors
     /// Preserves the original cumulative preparation allowance and cancellation stop.
-    #[implements("FR-940-AC-76", "FR-940-AC-77")]
+    #[implements("FR-940-AC-76", "FR-940-AC-77", "FR-940-AC-67")]
     pub fn source_model_refusal_for_occurrence(
         &self,
         occurrence: &OccurrenceKey,

@@ -5,7 +5,7 @@ use ix_trace_rs::implements;
 
 use super::*;
 
-#[implements("FR-940-AC-77")]
+#[implements("FR-940-AC-77", "FR-940-AC-67")]
 fn record(
     input: &PackageModelInput<'_>,
     claim: &super::super::ResolvedClaim,
@@ -33,7 +33,7 @@ fn record(
     }))
 }
 
-#[implements("FR-940-AC-77")]
+#[implements("FR-940-AC-77", "FR-940-AC-67")]
 pub(super) fn settle(
     resolved: Vec<ResolvedItem>,
     routes: &BTreeMap<RequestIndex, Route<'_>>,

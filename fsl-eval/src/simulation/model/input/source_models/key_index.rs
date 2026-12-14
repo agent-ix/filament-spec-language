@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Canonical source-availability indexes on their original preparation context.
 use super::*;
+use ix_trace_rs::implements;
 use std::cmp::Ordering;
 
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 pub(super) fn position<T>(
     entries: &[T],
     preparation: &mut InputPreparation<'_>,
@@ -21,6 +23,7 @@ pub(super) fn position<T>(
     Ok(Err(low))
 }
 
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 pub(super) fn key(
     entries: &[(NodeKey, usize)],
     wanted: &NodeKey,
@@ -32,6 +35,7 @@ pub(super) fn key(
     })
 }
 
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 pub(super) fn task_key(
     entries: &[((NodeKey, u64), usize)],
     wanted: &NodeKey,
@@ -54,6 +58,7 @@ pub(super) fn task_key(
     )
 }
 
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 pub(super) fn insert(
     entries: &mut Vec<(NodeKey, usize)>,
     original: NodeKey,
@@ -80,6 +85,7 @@ pub(super) fn insert(
     Ok(())
 }
 
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
 pub(super) fn insert_task(
     entries: &mut Vec<((NodeKey, u64), usize)>,
     original: NodeKey,
