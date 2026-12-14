@@ -52,14 +52,6 @@ pub(crate) fn settle_plan_step(
                 identity: reference.identity.clone(),
             })
             .collect(),
-        universes: binding
-            .universes
-            .iter()
-            .map(|reference| super::super::DocumentSelection {
-                authority: reference.authority.clone(),
-                identity: reference.identity.clone(),
-            })
-            .collect(),
         ..SubjectSelection::default()
     };
     let mut selection = ItemSelection {
