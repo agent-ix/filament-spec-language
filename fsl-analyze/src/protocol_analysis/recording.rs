@@ -204,6 +204,7 @@ fn cancelled(cause: filament_exact::CancelCause) -> RecordingRefusal {
     ))
 }
 
+#[implements("FR-895-AC-67")]
 fn source_requirement(
     package: &fsl_package::CheckedPackage,
     clause_name: &str,
@@ -259,6 +260,7 @@ fn source_requirement(
     })
 }
 
+#[implements("FR-895-AC-67")]
 fn package_requirement(
     (owner, clause, key): (
         &fsl_eval::simulation::model::PackageModelInput<'_>,

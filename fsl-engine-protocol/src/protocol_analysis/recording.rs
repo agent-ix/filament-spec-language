@@ -5044,7 +5044,7 @@ fn compensation_registration_obligations(
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("FR-895-AC-8")]
+#[implements("FR-895-AC-8", "FR-895-AC-67")]
 fn requirement_obligations(
     requirement_env: RequirementEnv<'_>,
     package: &CheckedPackage,
@@ -5086,6 +5086,7 @@ fn requirement_obligations(
 /// The verdict of one requirement clause over the recording's records, read
 /// through the route the package gives: the source package's checked clause, or
 /// the admitted package's own.
+#[implements("FR-895-AC-67")]
 fn requirement_verdict(
     env: RequirementEnv<'_>,
     package: &CheckedPackage,
