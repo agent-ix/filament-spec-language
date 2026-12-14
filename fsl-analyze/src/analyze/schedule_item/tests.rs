@@ -10,7 +10,7 @@ use fsl_replay::{
     admit_schedule_subject, admit_task_set, settle, Certification, ClosedFormCheck,
     ClosedFormEvidence, ClosedFormOutcome, ClosedFormScheduleClaim, ClosedFormTask, ExactRational,
     IncompleteCause, InconclusiveCause, JobIterates, ProofBasis, QualifiedName, ScheduleSubject,
-    TaskFixpoint, TerminalValue,
+    TaskFixpoint, TaskSet, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -215,4 +215,74 @@ fn pre_tripped_cancel_settles_incomplete_cancelled() {
         terminal.native_value(),
         TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
     ));
+}
+
+fn pair_task(name: &str, wcet: i64, period: i64, priority: u64) -> ClosedFormTask {
+    ClosedFormTask {
+        name: Identifier::new(name).unwrap(),
+        arrival: Arrival::Periodic {
+            period: integer(period),
+        },
+        deadline: integer(period),
+        wcet: Wcet::Single(integer(wcet)),
+        priority: Some(priority),
+        criticality: Criticality::Lo,
+        jitter: integer(0),
+        blocking: integer(0),
+    }
+}
+
+/// The producer-built subject of `a` (C 2, T = D 5) over `b` (C `second`,
+/// T = D 7), fixed priority, written as a struct literal.
+fn pair(second: i64) -> ScheduleSubject {
+    ScheduleSubject {
+        task_set: TaskSet {
+            name: QualifiedName::new(vec![Identifier::new("Pair").unwrap()]).unwrap(),
+            tasks: vec![pair_task("a", 2, 5, 1), pair_task("b", second, 7, 2)],
+        },
+        claim: ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority),
+    }
+}
+
+fn analysed(subject: &ScheduleSubject) -> ClosedFormOutcome {
+    crate::schedulability::analyze(
+        subject,
+        &crate::schedulability::ScheduleLimits::default(),
+        &Cancel::new(),
+    )
+}
+
+/// FR-248-AC-6: the source declares `schedulable PairFp on Pair under
+/// fixed_priority;` over `b` with WCET 4, which misses (`R_b = 8 > 7`). A
+/// producer that hands the settlement the schedulable neighbour (`b` at WCET
+/// 3) and its genuine outcome must not obtain `Proved`.
+#[test]
+#[trace("FR-248-AC-6")]
+fn a_substituted_schedulable_subject_does_not_settle_proved() {
+    let substituted = pair(3);
+    let outcome = analysed(&substituted);
+    assert!(matches!(outcome, ClosedFormOutcome::Schedulable(_)));
+    let (terminal, _) =
+        settle_analyzed(&substituted, outcome, &mut owner(0), &Cancel::new()).unwrap();
+    assert!(
+        !matches!(terminal, TerminalValue::Proved { .. }),
+        "PairFp misses, so no verdict over the substituted set may prove it: {terminal:?}"
+    );
+}
+
+/// FR-248-AC-6, mirror: the source declares the schedulable `b` at WCET 3.
+/// The producer hands the settlement the missing neighbour (`b` at WCET 4)
+/// and its genuine `Miss`, and must not obtain `Refuted`.
+#[test]
+#[trace("FR-248-AC-6")]
+fn a_substituted_missing_subject_does_not_settle_refuted() {
+    let substituted = pair(4);
+    let outcome = analysed(&substituted);
+    assert!(matches!(outcome, ClosedFormOutcome::Miss(_)));
+    let (terminal, _) =
+        settle_analyzed(&substituted, outcome, &mut owner(0), &Cancel::new()).unwrap();
+    assert!(
+        !matches!(terminal, TerminalValue::Refuted),
+        "PairOk holds, so no verdict over the substituted set may refute it: {terminal:?}"
+    );
 }
