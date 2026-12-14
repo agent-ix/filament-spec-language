@@ -380,7 +380,7 @@ pub(crate) fn check_over(
     };
     check_zone_certificate(
         ZoneCertificateRequest {
-            identity: simulation.limits.identity,
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&simulation, Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(

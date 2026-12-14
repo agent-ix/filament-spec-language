@@ -2942,6 +2942,7 @@ fn analyzed(
     };
     let item = ProtocolItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -3869,7 +3870,10 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
     .expect_err("an unbound capacity and an unbounded root are not explored") else {
         panic!("requires-bound");
     };
-    assert!(expected.domains.is_some(), "the Integer finish is unbounded");
+    assert!(
+        expected.domains.is_some(),
+        "the Integer finish is unbounded"
+    );
     assert_eq!(expected.capacities.len(), 1);
 
     let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "P");
@@ -3920,7 +3924,12 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(|_, _| panic!("a refused item has no counterexample")),
+        replay: Err(ReplayRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "test",
+                "refused-item-replay-not-demanded",
+            ),
+        )),
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -3949,7 +3958,10 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
     let Some(Payload::Unbounded {
         bound: Some(actual),
         ..
-    }) = disposed.diagnostic.as_ref().map(|diagnostic| &diagnostic.payload)
+    }) = disposed
+        .diagnostic
+        .as_ref()
+        .map(|diagnostic| &diagnostic.payload)
     else {
         panic!("the payload keeps the requires-bound: {disposed:?}");
     };
