@@ -1529,6 +1529,7 @@ impl Serialize for ClauseCorrectionOutput {
 struct ClauseRelationOutput<'a>(&'a fsl_replay_spine::spine::evidence_ledger::RunRelation);
 
 impl Serialize for ClauseRelationOutput<'_> {
+    #[implements("FR-286-AC-46")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         match self.0.predecessor() {

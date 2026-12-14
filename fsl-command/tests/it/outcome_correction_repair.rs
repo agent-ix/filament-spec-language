@@ -130,6 +130,7 @@ fn repair_is_admitted_from_only_printed_predecessor_values() {
 }
 
 #[test]
+#[trace("FR-985-AC-1", "FR-526-AC-31", "FR-286-AC-46")]
 fn late_repair_uses_printed_predecessor_without_changing_observations() {
     let directory = tempfile::tempdir().unwrap();
     setup(directory.path());

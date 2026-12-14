@@ -8,6 +8,7 @@ use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompl
 use fsl_replay_spine::spine::{
     FiniteWindowAssessment, TemporalVerdict, TimestampedCover, TimestampedWindow,
 };
+use ix_trace_rs::trace;
 
 fn report() -> ClauseRunReport {
     ClauseRunReport {
@@ -187,11 +188,13 @@ fn boundary(run: bool) {
 }
 
 #[test]
+#[trace("FR-286-AC-46")]
 fn direct_setter_funds_exact_retention_and_reuses_the_projected_owner() {
     boundary(false);
 }
 
 #[test]
+#[trace("FR-286-AC-46")]
 fn run_setter_funds_exact_retention_and_reuses_the_projected_owner() {
     boundary(true);
 }

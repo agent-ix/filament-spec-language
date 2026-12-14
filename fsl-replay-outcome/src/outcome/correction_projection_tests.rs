@@ -181,6 +181,7 @@ fn clause_schema_change_preserves_non_clause_item_routes() {
 }
 
 #[test]
+#[trace("FR-286-AC-46")]
 fn borrowed_relation_preserves_all_native_spellings_without_predecessor_allocation() {
     let _ = allocation_counter::measure(|| {});
     for relation in [
@@ -205,6 +206,7 @@ fn borrowed_relation_preserves_all_native_spellings_without_predecessor_allocati
 }
 
 #[test]
+#[trace("FR-286-AC-46")]
 fn schema_accepts_both_empty_predecessor_relations_admitted_by_the_native_owner() {
     use fsl_replay_spine::spine::evidence_ledger::read_evidence_ledger;
     for relation in [
