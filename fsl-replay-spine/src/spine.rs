@@ -258,7 +258,7 @@ pub use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 pub(crate) use call::tests::bounded_record_fixture;
 pub use call::{
     run, Call, CallArgument, CallOutcome, CallSnapshot, CallValue, RunRefusal, RunRequest,
-    WireArgument, DEFAULT_LIVE_OCCURRENCES,
+    UnsupportedResultReason, WireArgument, DEFAULT_LIVE_OCCURRENCES,
 };
 #[cfg(test)]
 pub(crate) use call::run_compiled;
