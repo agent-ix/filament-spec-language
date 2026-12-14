@@ -241,7 +241,9 @@ fn imported_region<'a>(
         clause.operation.node == *operation && clause.kind == *kind && clause.position == *position
     })?;
     let span = clause_text_span(&clause.text, span_at(clause.spans.as_ref()?, location)?)?;
-    let source = RawSourceRef::new(&clause.clause.package, &clause.clause.node).ok()?;
+    let Ok(source) = RawSourceRef::new(&clause.clause.package, &clause.clause.node) else {
+        return None;
+    };
     region(&source, None, span)
 }
 

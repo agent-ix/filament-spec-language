@@ -109,7 +109,26 @@ pub(crate) fn checked_operation_clause(
         super::source_facts::OperationClauseKey,
         super::source_facts::OperationClauseFacts,
     >,
-) -> CheckedOperationClause {
+) -> Result<CheckedOperationClause, super::SemanticCheckRefusal> {
+    use fsl_foundation::source::provenance::{InvalidProvenance, RawSourceRef};
+
+    let source = RawSourceRef::new(
+        declaration.clause.clause.package.clone(),
+        declaration.clause.clause.node.clone(),
+    )
+    .map_err(|reason| {
+        // RawSourceRef::new refuses only an empty authority or identity.
+        let key = declaration.clause.clause.clone();
+        let fault = if reason == InvalidProvenance::EmptyAuthority {
+            super::KeyFault::UnadmittedPackage(key)
+        } else {
+            super::KeyFault::EmptyNode(key)
+        };
+        super::SemanticCheckRefusal {
+            location: declaration.location(),
+            cause: Box::new(super::CheckCause::InternalFault(Box::new(fault))),
+        }
+    })?;
     let TypedStateClause {
         parameters,
         body,
@@ -138,11 +157,7 @@ pub(crate) fn checked_operation_clause(
         super::source_facts::OperationClauseFacts {
             artifact: declaration.clause.artifact.clone(),
             span: declaration.clause.span,
-            source: fsl_foundation::source::provenance::RawSourceRef::new(
-                declaration.clause.clause.package.clone(),
-                declaration.clause.clause.node.clone(),
-            )
-            .ok(),
+            source: Some(source),
             spans: declaration.clause.spans.clone(),
             text: declaration.clause.text.as_str().into(),
             operation: declaration.operation.clone(),
@@ -151,7 +166,7 @@ pub(crate) fn checked_operation_clause(
             formed_units,
         },
     );
-    clause
+    Ok(clause)
 }
 
 /// The FR-103 model-operation-clause origin used for evaluation reporting.
