@@ -315,11 +315,8 @@ mod tests {
             &mut owner,
         )
         .unwrap();
-        let mut decoded = fsl_replay_base::limits::spine_limits::StageLimits::default();
-        for (name, value) in stage {
-            decoded = decoded.with_named(&name, value).unwrap();
-        }
-        let stage = decoded;
+        use fsl_replay_base::limits::spine_limits::StageLimitsExt;
+        let stage = fsl_replay_base::limits::spine_limits::StageLimits::decode(stage, true).unwrap();
         let caller = fsl_replay_certificate_check::execute::recompile::request_limits(
             &stage,
             subject.meter,
