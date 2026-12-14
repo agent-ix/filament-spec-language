@@ -5223,6 +5223,7 @@ struct ParseUsage {
 }
 
 impl From<&fsl_replay_base::outcome::front_end_values::ParseReport> for ParsedOutcome {
+    #[implements("FR-663-AC-7")]
     fn from(report: &fsl_replay_base::outcome::front_end_values::ParseReport) -> Self {
         let count = |value: usize| value.to_string();
         Self {
@@ -5248,8 +5249,8 @@ impl From<&fsl_replay_base::outcome::front_end_values::ParseReport> for ParsedOu
                 },
                 ParseUsage {
                     setting: "s1.work_units",
-                    bound: count(report.limits.work_units),
-                    used: report.work_units.to_string(),
+                    bound: report.parser_work.budget.to_string(),
+                    used: report.parser_work.steps.to_string(),
                 },
             ],
         }
@@ -6468,7 +6469,7 @@ impl OutcomeDocument {
                     limits: staged.value().syntax().effective_limits(),
                     tokens: staged.value().syntax().cst().tokens().len(),
                     nodes: staged.value().syntax().cst().nodes().len(),
-                    work_units: staged.work().s1,
+                    parser_work: staged.value().syntax().parser_work(),
                 };
                 let mut document =
                     Self::new(Operation::Parse, Some(OutcomeStage::S2), Category::Success);
@@ -8499,7 +8500,7 @@ mod tests {
             limits: staged.value().syntax().effective_limits(),
             tokens: staged.value().syntax().cst().tokens().len(),
             nodes: staged.value().syntax().cst().nodes().len(),
-            work_units: staged.work().s1,
+            parser_work: staged.value().syntax().parser_work(),
         };
         let document = OutcomeDocument::from_parse(&result);
         assert_outcome_round_trip(
@@ -8521,7 +8522,7 @@ mod tests {
                         {"setting": "s1.input_bytes", "bound": parsed.limits.source_bytes.to_string(), "used": parsed.bytes.to_string()},
                         {"setting": "s1.tokens", "bound": parsed.limits.tokens.to_string(), "used": parsed.tokens.to_string()},
                         {"setting": "s1.nodes", "bound": parsed.limits.nodes.to_string(), "used": parsed.nodes.to_string()},
-                        {"setting": "s1.work_units", "bound": parsed.limits.work_units.to_string(), "used": parsed.work_units.to_string()}
+                        {"setting": "s1.work_units", "bound": parsed.parser_work.budget.to_string(), "used": parsed.parser_work.steps.to_string()}
                     ]
                 }
             }),
