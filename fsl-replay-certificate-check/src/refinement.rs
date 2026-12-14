@@ -88,8 +88,8 @@ pub use subject::{
     open_systems_with_initial_limit, with_protocol_systems_with_initial_limit, RefinementSystems,
 };
 pub use vocabulary::{
-    AbstractInitial, AbstractProtocolBinding, CandidateFairHop, CandidateFairState,
-    CandidateFairStep, CandidateLivenessError, ProtocolAssumptionFairness, ProtocolStep,
+    AbstractInitial, CandidateFairHop, CandidateFairState, CandidateFairStep,
+    CandidateLivenessError, ProtocolAssumptionFairness, ProtocolBindingData, ProtocolStep,
     ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal, RequiredTemporalFairness, StateIndex,
     StepViewRefusal, SubjectRefusal, UnsteppedConstruct,
 };
