@@ -177,7 +177,8 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
     let mut limits = world.request().meter;
     limits.work_units = 1_000_000;
     let mut honest = Meter::new(limits).with_cancel(cancel.clone());
-    let (reproduced, stop) = invoke(&mut honest).unwrap();
+    let (reproduced, stop) =
+        invoke(&mut honest).unwrap_or_else(|_| panic!("the honest default replay is admitted"));
     assert!(reproduced.is_some() && stop.is_none());
     let needed = honest.consumed(LimitKind::WorkUnits);
     assert!(needed > 1 && needed < limits.work_units);
@@ -190,7 +191,8 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
                 .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(precharged)))
                 .unwrap();
         }
-        let (reproduced, stop) = invoke(&mut meter).unwrap();
+        let (reproduced, stop) =
+            invoke(&mut meter).unwrap_or_else(|_| panic!("the accounting stop retains its item"));
         assert!(reproduced.is_none());
         let stop = stop.expect("the native denial is moved into this item");
         assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
@@ -256,7 +258,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
             output_bytes: 100_000,
         });
         let document = super::super::analyze_document_routed_with_conformance(
-            &mut [terminal, other],
+            &mut [*terminal, other],
             &[],
             &[(index, super::super::ItemRoute::InProcess)]
                 .into_iter()
@@ -268,7 +270,10 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
             &mut output,
         )
         .unwrap();
-        let wire = serde_json::to_value(document).unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+        )
+        .unwrap();
         assert_eq!(wire["last_stage"], "S8");
         assert_eq!(wire["items"].as_array().unwrap().len(), 2);
         let item = &wire["items"][0];
