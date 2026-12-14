@@ -91,9 +91,9 @@ Scope: FR-125-AC-1 to FR-125-AC-5 and FR-125-AC-7 to FR-125-AC-18, FR-125-AC-23;
     retaining ordinary assembly refusals for unresolved or unsupported forms.
     Define an immutable `let`
     alias `y` of `x`, an identity helper that returns its reference argument,
-    a Boolean helper that performs the `animals`/`dogs` lookup disjunction
-    through that identity helper, and a property helper that reads the
-    reference's `age`. Check `always holds(isDog(y) implies ageOK(y))`, then
+    and a property helper that reads the reference's `age`. The rule body, not a
+    helper (FR-391-AC-8), performs the `animals`/`dogs` lookup disjunction `G`
+    at the identity helper's result. Check `always holds(G implies ageOK(y))`, then
     check the same property helper without the guard (FR-125-AC-17).
 17. Compile each `on each` clause of FR-125-AC-18 from source and check it
     through the production letter seam: the two false-extension clauses and
