@@ -76,6 +76,7 @@ impl<B: CheckedTraversalBudget + ?Sized> Native<'_, B> {
             locus: locus(),
         })
     }
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn compare_keys(
         &mut self,
         left: &NodeKey,

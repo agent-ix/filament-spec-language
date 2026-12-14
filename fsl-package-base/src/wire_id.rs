@@ -2614,6 +2614,7 @@ impl WireGraph {
     }
 
     /// The graph index of `key`, when it is a node of this graph.
+    #[implements("FR-226-AC-13")]
     pub fn index_of(&self, key: &NodeKey) -> Option<u64> {
         if self.ordered_index.is_empty() {
             self.index.get(key).copied()
