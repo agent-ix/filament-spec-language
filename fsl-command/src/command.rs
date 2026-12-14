@@ -3828,9 +3828,8 @@ fn inspect_handoff_position(
             (Some("selection.json".to_owned()), None)
         }
         Error::SelectionMismatch(_) => (Some("selection.json".to_owned()), None),
-        Error::SourceDiffers | Error::SourceIdentityDiffers => {
-            (Some("checked-package.json".to_owned()), None)
-        }
+        Error::SourceDigestDiffers { path } => (Some(path.clone()), None),
+        Error::SourceIdentityDiffers => (Some("checked-package.json".to_owned()), None),
         _ => (None, None),
     }
 }

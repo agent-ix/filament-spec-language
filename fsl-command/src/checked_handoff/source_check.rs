@@ -1,41 +1,53 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The comparison of an admitted package with the package its listed sources
-//! compile to (FR-665-AC-7).
+//! compile to (FR-665-AC-7), through the typed values the strict reader
+//! returns for both.
 
-use ix_trace_rs::implements;
+use filament_contract_model::{CheckedPackageV2, CheckedSourceMapEntry, CheckedSourceRef};
 
 use super::Error;
 
-/// Compare the admitted package with the one the listed sources compile to:
-/// the sources its `source_map` names first, then everything but the regions.
-#[implements("FR-665-AC-7")]
-pub(super) fn check_sources(admitted: &[u8], compiled: &[u8]) -> Result<(), Error> {
-    let document = |bytes: &[u8]| {
-        serde_json::from_slice::<serde_json::Value>(bytes).map_err(|_| Error::SourceDiffers)
-    };
-    let (mut admitted, mut compiled) = (document(admitted)?, document(compiled)?);
-    if mapped_sources(&admitted) != mapped_sources(&compiled) {
-        return Err(Error::SourceIdentityDiffers);
-    }
-    for package in [&mut admitted, &mut compiled] {
-        if let Some(members) = package.as_object_mut() {
-            members.remove("source_map");
-        }
-    }
-    if admitted == compiled {
-        Ok(())
-    } else {
-        Err(Error::SourceDiffers)
-    }
+/// The source of each region and of each temporal interval of one entry: the
+/// facts of the entry that name a source, without the coordinates.
+fn entry_sources(
+    entry: &CheckedSourceMapEntry,
+) -> (Vec<&CheckedSourceRef>, Vec<(u64, &CheckedSourceRef, &CheckedSourceRef)>) {
+    (
+        entry.regions.iter().map(|region| &region.source).collect(),
+        entry
+            .temporal_intervals
+            .iter()
+            .flatten()
+            .map(|interval| {
+                (
+                    interval.source_ordinal,
+                    &interval.operator_region.source,
+                    &interval.region.source,
+                )
+            })
+            .collect(),
+    )
 }
 
-/// The distinct sources the package's `source_map` regions lie in.
-fn mapped_sources(package: &serde_json::Value) -> std::collections::BTreeSet<String> {
-    package["source_map"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|entry| entry["regions"].as_array().into_iter().flatten())
-        .map(|region| region["source"].to_string())
-        .collect()
+/// Compare the admitted package with the one the listed sources compile to:
+/// the locked sources, then for each entry keyed by node, role and ordinal the
+/// source of each region and interval. Region coordinates are not compared.
+pub(super) fn check_sources(
+    admitted: &CheckedPackageV2,
+    compiled: &CheckedPackageV2,
+) -> Result<(), Error> {
+    let (admitted_map, compiled_map) = (admitted.source_map(), compiled.source_map());
+    let same = admitted.lock().sources == compiled.lock().sources
+        && admitted_map.len() == compiled_map.len()
+        && admitted_map.iter().zip(compiled_map).all(|(left, right)| {
+            left.node_id == right.node_id
+                && left.role == right.role
+                && left.ordinal == right.ordinal
+                && entry_sources(left) == entry_sources(right)
+        });
+    if same {
+        Ok(())
+    } else {
+        Err(Error::SourceIdentityDiffers)
+    }
 }

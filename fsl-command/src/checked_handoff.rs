@@ -155,8 +155,8 @@ pub enum ErrorCode {
     Read,
     /// A handoff directory's `selection.json` is not a sidecar of this format.
     Sidecar,
-    /// The listed sources compile to a package other than the admitted one.
-    SourceDiffers,
+    /// A copied source file's digest differs from its `selection.json` row.
+    SourceDigestDiffers,
     /// The admitted package locates its nodes in other sources than the
     /// ones the sidecar names.
     SourceIdentityDiffers,
@@ -265,13 +265,16 @@ pub enum Error {
     /// The handoff directory's `selection.json` does not parse.
     #[error("{0}")]
     Sidecar(#[from] SelectionReadError),
-    /// The listed sources compile to a package that differs from the admitted
-    /// one in more than its `source_map` regions (FR-665-AC-7).
-    #[error("the listed sources compile to a package other than checked-package.json")]
-    SourceDiffers,
-    /// The admitted package's `source_map` names other sources than the ones
-    /// the sidecar lists (FR-665-AC-7).
-    #[error("checked-package.json locates its nodes in sources other than the listed ones")]
+    /// A copied unit or library file does not have the digest its row records
+    /// (FR-665-AC-7).
+    #[error("{path} does not have the digest selection.json records")]
+    SourceDigestDiffers {
+        /// The file, relative to the handoff directory.
+        path: String,
+    },
+    /// The admitted package locates its occurrences in other sources than the
+    /// ones the sidecar names (FR-665-AC-7).
+    #[error("checked-package.json locates its occurrences in sources other than the listed ones")]
     SourceIdentityDiffers,
 }
 
@@ -305,7 +308,7 @@ impl Error {
             Self::NativeJoinExhausted(_) => ErrorCode::NativeJoinExhausted,
             Self::Read { .. } => ErrorCode::Read,
             Self::Sidecar(_) => ErrorCode::Sidecar,
-            Self::SourceDiffers => ErrorCode::SourceDiffers,
+            Self::SourceDigestDiffers { .. } => ErrorCode::SourceDigestDiffers,
             Self::SourceIdentityDiffers => ErrorCode::SourceIdentityDiffers,
         }
     }
@@ -327,7 +330,7 @@ impl Error {
             ErrorCode::NativeJoinExhausted => "handoff-native-join-exhausted",
             ErrorCode::Read => "handoff-read",
             ErrorCode::Sidecar => "handoff-sidecar",
-            ErrorCode::SourceDiffers => "handoff-source-differs",
+            ErrorCode::SourceDigestDiffers => "handoff-source-digest-differs",
             ErrorCode::SourceIdentityDiffers => "handoff-source-identity-differs",
         }
     }
@@ -688,7 +691,8 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
-    source_check::check_sources(&bytes, compiled.emitted.package().bytes())?;
+    let expected = read_catalog_bound(compiled.emitted.package().bytes(), &evidence)?;
+    source_check::check_sources(&admitted, &expected)?;
     Ok(admitted)
 }
 

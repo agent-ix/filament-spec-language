@@ -64,6 +64,8 @@ struct LibraryRow {
     identity: String,
     source_identity: SourceIdentityRow,
     file: String,
+    /// The SHA-256 of the copied file, lowercase hex.
+    sha256: String,
 }
 
 /// Which files are evidence.
@@ -83,6 +85,8 @@ struct PackageRows {
     package_name: String,
     /// The unit's file under `sources/`.
     unit: String,
+    /// The SHA-256 of the copied unit file, lowercase hex.
+    unit_sha256: String,
     /// The unit's caller-selected identity, retained for byte-identical
     /// command-handoff recompilation.
     source_identity: SourceIdentityRow,
@@ -340,6 +344,26 @@ pub enum SelectionReadError {
     /// The sidecar is of another format.
     #[error("selection format `{0}` is not {SELECTION_FORMAT}")]
     Format(String),
+}
+
+/// The lowercase hex SHA-256 of `bytes`.
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// `bytes`, if their digest is `expected`; the file `path` otherwise differs.
+fn with_digest(bytes: Vec<u8>, expected: &str, path: &str) -> Result<Vec<u8>, Error> {
+    if sha256_hex(&bytes) == expected {
+        Ok(bytes)
+    } else {
+        Err(Error::SourceDigestDiffers {
+            path: path.to_owned(),
+        })
+    }
 }
 
 fn text(value: &str) -> String {
@@ -692,6 +716,7 @@ impl CheckedHandoffSelection {
                         identity: library.source.identity.clone(),
                     },
                     file: library_file(&library.path)?,
+                    sha256: sha256_hex(&library.bytes),
                 })
             })
             .collect::<Result<Vec<_>, Error>>()?;
@@ -702,6 +727,7 @@ impl CheckedHandoffSelection {
                 contract_version: text(filament_contract_model::CHECKED_PACKAGE_V2),
                 package_name: text(&request.package_name),
                 unit: unit_file(&request.source, command_source_file)?,
+                unit_sha256: sha256_hex(&compiled.source),
                 source_identity: SourceIdentityRow {
                     authority: compiled.checked.source().identity().authority.clone(),
                     identity: compiled.checked.source().identity().identity.clone(),
@@ -742,7 +768,7 @@ impl CheckedHandoffSelection {
                         row.source_identity.identity.clone(),
                     ),
                     &path,
-                    read(&row.file)?,
+                    with_digest(read(&row.file)?, &row.sha256, &row.file)?,
                 ))
             })
             .collect::<Result<Vec<_>, Error>>()?;
@@ -784,7 +810,7 @@ impl CheckedHandoffSelection {
                 rows.source_identity.authority.clone(),
                 rows.source_identity.identity.clone(),
             )),
-            source: read(&rows.unit)?,
+            source: with_digest(read(&rows.unit)?, &rows.unit_sha256, &rows.unit)?,
             models,
             libraries,
             package_name: rows.package_name.clone(),
