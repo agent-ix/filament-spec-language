@@ -2942,7 +2942,6 @@ fn analyzed(
     };
     let item = ProtocolItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -3930,6 +3929,7 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
                 "refused-item-replay-not-demanded",
             ),
         )),
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
