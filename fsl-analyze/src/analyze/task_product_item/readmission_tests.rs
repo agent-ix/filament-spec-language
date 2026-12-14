@@ -6,6 +6,36 @@ use filament_exact::{Cancel, Meter};
 use fsl_eval::simulation::model::{TaskProductSystem, TimedSystem};
 use ix_trace_rs::trace;
 
+fn scalar_fields(stop: &filament_exact::Incomplete) -> serde_json::Value {
+    serde_json::json!({
+        "stage": "value-evaluation",
+        "accounting_contract": "filament.value.accounting/v1",
+        "limit_kind": stop.limit_kind.as_str(),
+        "limit": stop.limit,
+        "consumed": stop.consumed,
+        "next_charge": stop.next_charge.to_string(),
+        "charge_point": stop.charge_point.as_str(),
+    })
+}
+
+fn assert_scalar_diagnostic(diagnostic: &serde_json::Value, fields: &serde_json::Value) {
+    assert_eq!(diagnostic["code"], "resource_exhausted");
+    assert_eq!(diagnostic["cause"], "insufficient-next-charge");
+    let row = filament_specification::NATIVE_DIAGNOSTICS
+        .lines()
+        .find(|line| line.starts_with("| `resource_exhausted` |"))
+        .expect("the existing closed code/cause catalog row");
+    let causes = row.split('|').nth(2).unwrap().split(';').next().unwrap();
+    assert!(causes
+        .split('`')
+        .enumerate()
+        .any(|(index, text)| index % 2 == 1 && Some(text) == diagnostic["cause"].as_str()));
+    assert_eq!(
+        &diagnostic["details"], fields,
+        "all seven original scalar fields, without stage-limit aliases"
+    );
+}
+
 fn world() -> crate::timed_world::World {
     crate::timed_world::world(
         &crate::timed_world::document(&[], &[("fire", &["phase"])]),
@@ -151,7 +181,12 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
     );
 }
 
-#[trace("FR-237-AC-16", "FR-621-AC-11")]
+#[trace(
+    "FR-237-AC-16",
+    "FR-621-AC-11",
+    "FSpec-FR-272-AC-16",
+    "FSpec-FR-272-AC-19"
+)]
 #[test]
 fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage() {
     use super::super as analysis;
@@ -191,7 +226,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
             outcome,
             crate::zone_check::TaskProductSearchOutcome::Stopped { .. }
         ));
-        let mut limits = world.request().meter;
+        let mut limits = world.request().limits.meter;
         limits.work_units = 0;
         let mut meter = Meter::new(limits).with_cancel(cancel.clone());
         let report = readmitted_report(
@@ -274,7 +309,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
         )
         .unwrap()
     };
-    let mut limits = world.request().meter;
+    let mut limits = world.request().limits.meter;
     limits.work_units = 1_000_000;
     let mut measured = Meter::new(limits).with_cancel(cancel.clone());
     let report =
@@ -304,8 +339,18 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
     assert_eq!(item["result"], "refuted");
     assert!(item.get("counterexample").is_some());
 
-    for (allowance, precharged) in [(needed - 1, 0_u64), (0, 0), (3, 3)] {
-        limits.work_units = allowance;
+    for (kind, allowance, precharged) in [
+        (LimitKind::WorkUnits, needed - 1, 0_u64),
+        (LimitKind::WorkUnits, 0, 0),
+        (LimitKind::WorkUnits, 3, 3),
+        (LimitKind::ResultUnits, 0, 0),
+    ] {
+        limits = world.request().limits.meter;
+        match kind {
+            LimitKind::WorkUnits => limits.work_units = allowance,
+            LimitKind::ResultUnits => limits.result_units = allowance,
+            _ => unreachable!("the named two scalar controls"),
+        }
         let mut meter = Meter::new(limits).with_cancel(cancel.clone());
         if precharged != 0 {
             meter
@@ -320,11 +365,10 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
             .readmission_stop
             .as_ref()
             .expect("production report keeps the native denial");
-        assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
+        assert_eq!(stop.limit_kind, kind);
         assert_eq!(stop.limit, allowance);
-        assert_eq!(stop.consumed, meter.consumed(LimitKind::WorkUnits));
-        let original_point = stop.charge_point;
-        let original_next = stop.next_charge.to_string();
+        assert_eq!(stop.consumed, meter.consumed(kind));
+        let original_fields = scalar_fields(stop);
         let wire = emit(report, Some(pre_entry()));
         assert_eq!(wire["last_stage"], "S8");
         let items = wire["items"].as_array().unwrap();
@@ -335,13 +379,13 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
             .unwrap();
         assert_eq!(item["result"], "incomplete");
         assert_eq!(item["cause"]["kind"], "limit-reached");
-        assert_eq!(item["cause"]["setting"], "accounting.work_units");
+        assert_eq!(
+            item["cause"]["setting"],
+            format!("accounting.{}", kind.as_str())
+        );
         assert_eq!(item["cause"]["value"], allowance);
         assert!(item.get("counterexample").is_none() && item.get("replay").is_none());
-        let details = &item["diagnostics"][0]["details"];
-        assert_eq!(details["consumed"], meter.consumed(LimitKind::WorkUnits));
-        assert_eq!(details["next_charge"], original_next);
-        assert_eq!(details["charge_point"], original_point.as_str());
+        assert_scalar_diagnostic(&item["diagnostics"][0], &original_fields);
         let sibling = items
             .iter()
             .find(|item| item["request_index"] == 83)
@@ -355,6 +399,40 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
     assert_eq!(item["request_index"], 7);
     assert_eq!(item["result"], "incomplete");
     assert!(item.get("counterexample").is_none() && item.get("replay").is_none());
+}
+
+#[trace("FR-237-AC-16", "FSpec-FR-272-AC-16", "FSpec-FR-272-AC-19")]
+#[test]
+fn scalar_readmission_projection_keeps_nonwork_and_larger_than_u64_charges() {
+    use filament_exact::{Charge, ChargePoint, Integer, LimitKind};
+    let world = world();
+    let mut limits = world.request().limits.meter;
+    limits.result_units = 0;
+    let huge = Integer::from(u64::MAX).add(&Integer::from(1_u64));
+    for charge in [
+        Charge::new(ChargePoint::GraphResultRetain).results(1),
+        Charge::new(ChargePoint::GraphResultRetain).exact_size(LimitKind::IntegerBits, huge),
+    ] {
+        let mut meter = Meter::new(limits);
+        let stop = meter
+            .charge(charge)
+            .expect_err("the original non-work scalar counter denies");
+        assert!(matches!(
+            stop.limit_kind,
+            LimitKind::ResultUnits | LimitKind::IntegerBits
+        ));
+        let fields = scalar_fields(&stop);
+        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        });
+        let diagnostic = readmission_diagnostic(&stop, &mut owner).unwrap();
+        let wire = serde_json::to_value(diagnostic).unwrap();
+        assert_scalar_diagnostic(&wire, &fields);
+        if stop.limit_kind == LimitKind::IntegerBits {
+            assert_eq!(wire["details"]["next_charge"], "18446744073709551616");
+        }
+    }
 }
 
 #[trace("FR-237-AC-16")]
@@ -372,7 +450,7 @@ fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_chang
     let system = world.system();
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
     let cancel = Cancel::new();
-    let mut meter = Meter::new(world.request().meter).with_cancel(cancel.clone());
+    let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
     let result = readmission_result(readmit_task_counterexample(
         &product,
         &subject,

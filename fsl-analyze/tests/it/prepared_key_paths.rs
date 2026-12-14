@@ -75,7 +75,7 @@ fn source_paths_for_model(label: &str, world: &World, model: &str) -> usize {
     let cancel = filament_exact::Cancel::new();
     // This is the fixture's original native policy, on a separate comparison
     // meter. It neither observes nor changes the required 1M replay meter.
-    let mut owner = Owner(Meter::new(world.request().meter).with_cancel(cancel.clone()));
+    let mut owner = Owner(Meter::new(world.request().limits.meter).with_cancel(cancel.clone()));
     let mut prepared = system
         .state_key_encoder(system.identity_limits(), &mut owner, &cancel)
         .unwrap();
@@ -196,7 +196,7 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
     let minimum_loop_write_and_comparison_work = 2 * (loop_entry_bytes + loop_end_bytes);
     eprintln!("B mathematical floor: post_state_bytes={post_bytes}, min_key={min_key}, max_key={max_key}, minimum_fragments={minimum_fragments}, paired_byte_tariff=1, fragment_entry_and_length_tariff=2, final_key_check_tariff=1/step, minimum_post_comparison_work={minimum_post_comparison_work}; loop_entry_bytes={loop_entry_bytes}, loop_end_bytes={loop_end_bytes}, minimum_loop_write_and_comparison_work={minimum_loop_write_and_comparison_work}; input admission/other work separate; NOT observed full replay cost");
     let cancel = filament_exact::Cancel::new();
-    let mut owner = Owner(Meter::new(world.request().meter).with_cancel(cancel.clone()));
+    let mut owner = Owner(Meter::new(world.request().limits.meter).with_cancel(cancel.clone()));
     let mut prepared = system
         .state_key_encoder(system.identity_limits(), &mut owner, &cancel)
         .unwrap();
@@ -240,7 +240,7 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
     let once_states = once_product
         .replay_trace_states(&once_refutation.trace)
         .unwrap();
-    let mut once_owner = Owner(Meter::new(once.request().meter).with_cancel(cancel.clone()));
+    let mut once_owner = Owner(Meter::new(once.request().limits.meter).with_cancel(cancel.clone()));
     let mut once_prepared = once_system
         .state_key_encoder(once_system.identity_limits(), &mut once_owner, &cancel)
         .unwrap();

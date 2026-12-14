@@ -293,6 +293,15 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         })
     }
 
+    fn message(&self, parts: &[&str]) -> Check<String, R::Stop> {
+        let mut text = String::new();
+        for part in parts {
+            self.charge(1)?;
+            self.text(&mut text, part)?;
+        }
+        Ok(text)
+    }
+
     #[implements("FR-237-AC-16")]
     fn initial(&self, index: usize) -> Check<Frame, R::Stop> {
         self.charge(1)?;
@@ -345,8 +354,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             return self.member(
                 Some(step),
                 "/transition/taskset",
-                identity.task_set.clone(),
-                self.plan.task_set.name().to_owned(),
+                self.message(&[&identity.task_set])?,
+                self.message(&[self.plan.task_set.name()])?,
             );
         }
         let mut selected = None;
@@ -366,8 +375,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             return self.member(
                 Some(step),
                 "/transition/task",
-                identity.task.clone(),
-                "a task declared by the task set".to_owned(),
+                self.message(&[&identity.task])?,
+                self.message(&["a task declared by the task set"])?,
             );
         };
         if identity.action == TaskTransitionAction::BudgetChange
@@ -376,8 +385,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             return self.member(
                 Some(step),
                 "/transition/task",
-                identity.task.clone(),
-                format!("{} is not a hi task", task.name()),
+                self.message(&[&identity.task])?,
+                self.message(&[task.name(), " is not a hi task"])?,
             );
         }
         if identity.priority != task.priority() {
@@ -455,19 +464,14 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 self.shown(Diagnostic::BorrowedTransition(source_transition))?,
             );
         }
-        for (name, a, b) in [
-            ("demand", &supplied.demand, &job.demand),
-            ("jitter", &supplied.jitter, &job.jitter),
-            ("deadline", &supplied.deadline, &job.deadline),
+        for (member, a, b) in [
+            ("/transition/demand", &supplied.demand, &job.demand),
+            ("/transition/jitter", &supplied.jitter, &job.jitter),
+            ("/transition/deadline", &supplied.deadline, &job.deadline),
         ] {
             self.charge(1)?;
             if !self.cmp(a, b)?.is_eq() {
-                return self.member(
-                    Some(step),
-                    &format!("/transition/{name}"),
-                    self.rational(a)?,
-                    self.rational(b)?,
-                );
+                return self.member(Some(step), member, self.rational(a)?, self.rational(b)?);
             }
         }
         field!("priority", priority, task.priority(), Priority);
@@ -1293,7 +1297,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     Some(at),
                     "/delay",
                     self.rational(&recorded.delay)?,
-                    "a delay the rebuilt product admits".to_owned(),
+                    self.message(&["a delay the rebuilt product admits"])?,
                 );
             }
             let consumed = match &recorded.transition {
@@ -1312,7 +1316,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             Some(at),
                             "/delay",
                             self.rational(&recorded.delay)?,
-                            "a positive terminal-stutter delay".to_owned(),
+                            self.message(&["a positive terminal-stutter delay"])?,
                         );
                     }
                     if !quiescent
@@ -1324,8 +1328,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         return self.member(
                             Some(at),
                             "/transition",
-                            "terminal-stutter".to_owned(),
-                            "loop entry is not terminal".to_owned(),
+                            self.message(&["terminal-stutter"])?,
+                            self.message(&["loop entry is not terminal"])?,
                         );
                     }
                     1
@@ -1357,7 +1361,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         return self.member(
                             Some(at),
                             "/transition/type",
-                            "transition".to_owned(),
+                            self.message(&["transition"])?,
                             self.activation(first, true)?,
                         );
                     } else {
@@ -1365,7 +1369,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             Some(at),
                             "/transition",
                             "transition".to_owned(),
-                            "no enabled source transition".to_owned(),
+                            self.message(&["no enabled source transition"])?,
                         );
                     }
                     1
@@ -1400,8 +1404,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         return self.member(
                             Some(at),
                             "/transition",
-                            "activate".to_owned(),
-                            "no enabled activation".to_owned(),
+                            self.message(&["activate"])?,
+                            self.message(&["no enabled activation"])?,
                         );
                     };
                     let chosen = self.entry(&candidates, index)?;
@@ -1415,7 +1419,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             return self.member(
                                 Some(index),
                                 "/transition",
-                                "end of trace".to_owned(),
+                                self.message(&["end of trace"])?,
                                 self.activation(derived, false)?,
                             );
                         };
@@ -1441,7 +1445,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                                     Some(index),
                                     "/delay",
                                     self.rational(&step.delay)?,
-                                    "0".to_owned(),
+                                    self.message(&["0"])?,
                                 );
                             }
                             self.static_identity(index, supplied)?;
@@ -1460,7 +1464,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             Some(at),
                             "/transition",
                             self.shown(Diagnostic::Action(&supplied.action))?,
-                            "no enabled step with this action".to_owned(),
+                            self.message(&["no enabled step with this action"])?,
                         );
                     };
                     let budget = self.scheduled_budget(&state, &selected)?;
@@ -1534,8 +1538,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 return self.member(
                     Some(trace.steps.len().saturating_sub(1)),
                     "/post_state",
-                    "the last loop step's state".to_owned(),
-                    "does not return to the loop entry".to_owned(),
+                    self.message(&["the last loop step's state"])?,
+                    self.message(&["does not return to the loop entry"])?,
                 );
             }
             let elapsed = self.sub(&state.elapsed, &elapsed)?;
@@ -1543,8 +1547,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 return self.member(
                     None,
                     "/loop",
-                    format!("loop elapsed {}", self.rational(&elapsed)?),
-                    "a positive loop elapsed time".to_owned(),
+                    self.message(&["loop elapsed ", &self.rational(&elapsed)?])?,
+                    self.message(&["a positive loop elapsed time"])?,
                 );
             }
         }

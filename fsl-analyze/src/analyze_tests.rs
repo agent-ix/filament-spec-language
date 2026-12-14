@@ -46,7 +46,7 @@ mod tests {
             .collect();
         let (mut records, counterexamples) = split_records_over(records, None);
         let mut looked_up = Vec::new();
-        let mut owner = output_admission(AnalyzeLimits::default());
+        let mut owner = output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
         let document = analyze_document_routed_with_conformance(
             &mut records,
             &counterexamples,

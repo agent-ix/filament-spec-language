@@ -56,16 +56,17 @@ pub(in super::super) fn readmission_diagnostic(
         ),
         _ => CauseCodecError::PathAdmissionSizeOverflow,
     })?;
-    let limit = fsl_replay::ModelCheckLimit::EvaluationMeter {
-        counter: stop.limit_kind,
-    };
-    // Eight map entries, their owned names and scalar/string nodes, plus the
-    // diagnostic's fixed strings. Decimal scratch/output was admitted above.
+    const STAGE: &str = "value-evaluation";
+    const CONTRACT: &str = "filament.value.accounting/v1";
+    // Map storage, owned field names/scalars and the diagnostic's fixed
+    // strings. Decimal scratch/output was admitted above by the same owner.
     let bytes = 8 * (size_of::<(String, serde_json::Value)>() + 32)
         + size_of::<OutcomeDiagnostic>()
         + 128
         + next.len()
-        + limit.setting().len()
+        + STAGE.len()
+        + CONTRACT.len()
+        + stop.limit_kind.as_str().len()
         + stop.charge_point.as_str().len();
     owner
         .admit_work(bytes as u64)
@@ -73,20 +74,35 @@ pub(in super::super) fn readmission_diagnostic(
     owner
         .admit_output_materialization(bytes)
         .map_err(CauseCodecError::OutputAdmission)?;
-    let serde_json::Value::Object(details) = serde_json::json!({
-        "stage": "S8",
-        "limit": stop.limit_kind.as_str(),
-        "setting": limit.setting(),
-        "value": stop.limit,
-        "consumed": stop.consumed,
-        "next_charge": next,
-        "charge_point": stop.charge_point.as_str(),
-    }) else {
-        unreachable!()
-    };
+    // This is the ScalarLimitsV1 charge owner. The independently observed
+    // readmission entry still contributes S8 to the outcome document.
+    let details = serde_json::Map::from_iter([
+        (
+            "stage".to_owned(),
+            serde_json::Value::String(STAGE.to_owned()),
+        ),
+        (
+            "accounting_contract".to_owned(),
+            serde_json::Value::String(CONTRACT.to_owned()),
+        ),
+        (
+            "limit_kind".to_owned(),
+            serde_json::Value::String(stop.limit_kind.as_str().to_owned()),
+        ),
+        ("limit".to_owned(), serde_json::Value::from(stop.limit)),
+        (
+            "consumed".to_owned(),
+            serde_json::Value::from(stop.consumed),
+        ),
+        ("next_charge".to_owned(), serde_json::Value::String(next)),
+        (
+            "charge_point".to_owned(),
+            serde_json::Value::String(stop.charge_point.as_str().to_owned()),
+        ),
+    ]);
     Ok(OutcomeDiagnostic::new(
-        Some("limit-reached"),
-        "stage_limit_exceeded",
+        Some("insufficient-next-charge"),
+        "resource_exhausted",
         None,
         "Task counterexample readmission stopped at its original accounting limit",
     )
