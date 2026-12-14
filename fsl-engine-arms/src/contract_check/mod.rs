@@ -394,6 +394,7 @@ fn request_package<'a>(request: &ContractRequest<'a>) -> Option<&'a CheckedPacka
 /// Authored selections belong to the subject owner; refinement selections
 /// belong to their checked declaration and bridge separately admitted subjects.
 #[implements("FR-940-AC-28", "FR-940-AC-33")]
+#[implements("FR-940-AC-54")]
 fn authenticate_claim(request: &ContractRequest<'_>) -> Result<(), ContractRefusal> {
     let selected = if let Some(package) = request_package(request) {
         let refinement = package
