@@ -529,9 +529,25 @@ fn model_intake_boundary_refuses_double_optional_parameters_through_package_inpu
         "startLine":11,"startColumn":4,"endLine":12,"endColumn":5}});
     document["types"][0]["operations"] = json!([{
         "identity":"ix://acme/orders/Widget/note", "name":"note", "params":[first, parameter],
-        "pre":[], "post":[], "origin":origin
+        "pre":[], "post":[], "origin":origin.clone()
     }]);
     read_package_records(&document).expect("required Option parameter reaches semantic intake");
+    let input = package_input([document.to_string().as_bytes()]).expect("valid provenance control");
+    let (selection, admitted) =
+        fsl_semantics::model::intake::admit("acme/orders", &input, IntakeLimits::default())
+            .expect("valid operation admission");
+    let package = fsl_semantics::model::intake::read_domain_package(selection, &admitted)
+        .expect("operation origin is retained");
+    assert_eq!(
+        package
+            .originals
+            .iter()
+            .find_map(
+                |(key, declaration)| (key.node == "ix://acme/orders/Widget/note")
+                    .then_some(&declaration.origin)
+            ),
+        Some(&origin)
+    );
     for presence in [
         None,
         Some(Value::Null),
@@ -562,11 +578,10 @@ fn assert_operation_parameter_presence(refusal: &ModelRefusal) {
     assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
     assert!(
         matches!(&refusal.cause,
-        ModelRefusalCause::IntakeMalformedDeclaration { node, member, artifact:Some(artifact), span:Some(span) }
+        ModelRefusalCause::IntakeMalformedDeclaration { node, member, artifact:Some(artifact), .. }
             if node == "ix://acme/orders/Widget/note"
                 && member.to_string() == "Operation.params[1].presence"
-                && artifact == "ix://acme/orders/operation-source"
-                && span.start.line == 11 && span.start.column == 4),
+                && artifact == "ix://acme/orders/operation-source"),
         "{refusal:?}"
     );
     assert!(

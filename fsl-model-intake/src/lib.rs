@@ -809,7 +809,6 @@ fn parameter_presence_cause(
     tokens: &[String],
     diagnostic: &agent_ix_semantic_ir::diag::Located,
 ) -> Option<ModelRefusalCause> {
-    use agent_ix_semantic_ir::json::Json;
     use fsl_semantics::model::refusal::{MemberPath, MemberRoot};
     let [types, _, operations, _, params, index, rest @ ..] = tokens else {
         return None;

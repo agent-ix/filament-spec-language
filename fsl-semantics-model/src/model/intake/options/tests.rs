@@ -106,7 +106,7 @@ fn clock_references_are_option_values_through_aliases() {
     }
 }
 
-#[trace("FSpec-FR-154-AC-40", "FR-056-AC-65")]
+#[trace("FSpec-FR-154-AC-40")]
 #[test]
 fn record_dispatch_checks_option_field_presence_and_keeps_binder_errors() {
     for reference in ["ix://acme/optionals/OptInt", "ix://acme/optionals/AliasOpt"] {
