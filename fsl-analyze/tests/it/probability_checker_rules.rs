@@ -164,7 +164,20 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
 #[trace("FR-199-AC-6", "FR-201-AC-33", "FR-201-AC-92")]
 #[test]
 fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
+    use fsl_eval::simulation::model::ModelSystem;
+    use fsl_eval::simulation::TransitionSystem;
     let world = weighted_nested(true);
+    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let initial = system.try_initial().unwrap().remove(0);
+    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Low"))
+        .unwrap()
+        .unwrap()
+        .reference;
+    let key_a = fsl_replay::model_state_product_key(
+        Some(&binding),
+        &system.state_key(&initial, Default::default()).unwrap().0,
+    )
+    .unwrap();
     for name in ["Low", "High"] {
         let bytes = produce(&world, name);
         let document = fsl_replay::read_weighted_long_run_probability_certificate(
@@ -241,19 +254,15 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
         let mut wrong = encoded.clone();
         wrong["components"][0]["zero_weight_bias"][0][1]["value"] =
             serde_json::json!({"numerator":"0", "denominator":"1"});
-        let offending = if name == "Low" { 1 } else { 0 };
-        let key = zero[0][offending]["state"].as_str().unwrap();
-        let key = fsl_replay::ProbabilityProductKey::from_canonical_bytes(
-            base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(key)
-                .unwrap(),
-        );
+        // The selected zero-weight A-B recurrence must attain 1/2 as well as
+        // bound it. With both auxiliary biases zero, its A equation is
+        // 0 = 1/2, so A is the first offending state in either direction.
         let wrong_result = check(&wrong);
         assert!(
             matches!(wrong_result, Ok(ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
             rule: ProbabilityCertificateRule::InequalityFails, at: ProbabilityCertificateLocus::ProductState(ref actual),
-        })) if actual == &key),
-            "{name}: expected auxiliary inequality at {key:?}, got {wrong_result:?}"
+        })) if actual == &key_a),
+            "{name}: expected auxiliary inequality at A, got {wrong_result:?}"
         );
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
