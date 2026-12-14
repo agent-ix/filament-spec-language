@@ -191,11 +191,12 @@ settles the item:
    `unsupported`, form `fixed-point`, as Outputs gives, whatever composition
    profile it selects.
 2. **Scope.** A declared guarantee whose item is not a `temporal-satisfaction`
-   formula item under the infinite-trace profile, an edge whose ends are
-   checked under different profiles, an edge whose ends are not one shared
-   subject, and an edge whose bounded peer has another extent record settle
-   `unsupported` with FSpec FR-176 "Scope"'s diagnostic, `reason` `item-kind`,
-   `mixed-profile`, `subject` or `extent`. FSL decides one shared subject from
+   formula item under the infinite-trace profile, an edge whose ends are not
+   one shared subject, and an edge whose bounded peer has another extent
+   record settle `unsupported` with FSpec FR-176 "Scope"'s diagnostic,
+   `reason` `item-kind`, `subject` or `extent`. `item-kind` also covers an edge
+   that would join two profiles: one of its ends is such a guarantee, whose
+   slot comes first. FSL decides one shared subject from
    the model packages each subject reads, the effective precondition and
    postcondition of each operation, and the content digests of the exact
    snapshot and universe bytes the operation's document provision holds, never

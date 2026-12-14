@@ -28,8 +28,10 @@ and produce each component guarantee's result by running its own item. Then:
    counted-window clause; make `PA::Bounded`'s item bounded with one domain
    bound different from `PB::Capped`'s item (FR-530-AC-20).
 3. Replace `PA::Bounded` with `always holds(c.value <= 2)` and make slot 1
-   `inconclusive`; then supply slot 0's `refuted` result with a counterexample
-   ending in a closure stutter step (FR-530-AC-21).
+   `inconclusive`; then make slot 0 the liveness guarantee
+   `eventually holds(c.value = 3)` under no fairness, its item selecting
+   `stutter_closure`, and supply its `refuted` result whose lasso loop is the
+   one-step closure stutter (FR-530-AC-21).
 4. Settle the positive request with every premise result `certified` and read
    `discharge`; add an `environment` member used as an assumption and settle
    again; then point the `discharges` entry at a pool entry that is not
