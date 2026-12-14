@@ -382,7 +382,7 @@ mod tests {
 
     fn binding_view(value_type: ValueType) -> EffectiveView {
         let key = DeclarationKey::fixture;
-        let field = |name: &str, subsets: Vec<DeclarationKey>| {
+        let field = |name: &'static str, subsets: Vec<DeclarationKey>| {
             DomainPackageRecord::FieldMember(FieldMemberRecord {
                 key: key(name),
                 owner: key("Box"),
