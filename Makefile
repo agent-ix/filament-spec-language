@@ -854,8 +854,9 @@ figures:
 figures-check:
 	$(IXD) build docs/images/figures.json --out docs/images --check
 
-# Manual mutation run (QSL-2120), not part of CI_CHECKS. The packages match
-# test_package in .cargo/mutants.toml; --jobserver-tasks caps the jobserver
+# Manual mutation run (QSL-2120), not part of CI_CHECKS. -p chooses the
+# mutated packages and matches test_package in .cargo/mutants.toml, whose
+# tests run for every mutant (slow by design); --jobserver-tasks caps the jobserver
 # that cargo-mutants hands to Cargo, which otherwise ignores -j 4.
 .PHONY: mutants
 mutants:

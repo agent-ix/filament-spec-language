@@ -1,7 +1,9 @@
 # Manual mutation testing (QSL-2120); run with `make mutants`, never in CI.
-# cargo-mutants has no config key for the mutated packages: `make mutants`
-# passes `-p` for each package named here, and xtask/tests/mutants_config.rs
-# keeps the two lists equal.
+# `test_package` is the set of packages whose tests run for EVERY mutant: each
+# mutant builds and tests all three crates, so a full run is slow by design.
+# It does not choose the mutated packages; cargo-mutants has no config key for
+# that, so `make mutants` passes `-p` for each package named here, and
+# xtask/tests/mutants_config.rs keeps the two lists equal.
 test_package = ["fsl-eval", "fsl-semantics-check", "fsl-cst"]
 
 # The fsl-eval value kernels, the semantic checker and the fsl-cst parser
@@ -13,7 +15,9 @@ examine_globs = [
     "fsl-cst/src/grammar.rs",
 ]
 
-# Test module files and test fixtures. The test-support grammar generator
+# Test module files, test fixtures and whole modules compiled only under
+# `cfg(any(test, feature = "test-support"))` (`check::stratum`,
+# `check::depth_forms`). The test-support grammar generator
 # (`fsl-cst/src/grammar/generate.rs`) is outside `examine_globs`.
 exclude_globs = [
     "**/tests/**",
@@ -22,6 +26,8 @@ exclude_globs = [
     "**/*_tests/**",
     "**/test_support.rs",
     "**/*_fixture.rs",
+    "fsl-semantics-check/src/check/stratum.rs",
+    "fsl-semantics-check/src/check/depth_forms.rs",
 ]
 # cargo-mutants skips plain `#[cfg(test)]` modules but not compound ones such
 # as `#[cfg(all(test, not(feature = "test-heavy")))]`, nor
@@ -34,6 +40,7 @@ exclude_re = [
     '\b(?:[A-Za-z0-9_]*_)?tests::',
     '\btest_support::',
     '\b[A-Za-z0-9_]*_fixture::',
+    '\bfixtures::',
     "__SeamProbe",
 ]
 
