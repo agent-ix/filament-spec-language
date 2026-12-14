@@ -66,6 +66,8 @@ mod probability;
 mod schedule;
 mod source_availability;
 mod task_preparation;
+mod plan;
+pub(crate) use plan::{settle_plan_step, PlanStep};
 
 use super::{
     candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,

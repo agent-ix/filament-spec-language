@@ -169,208 +169,226 @@ pub(super) fn run_bytes(
             );
             let plan = ResolvedPlan::admit(PlanPackage::Source(package), plan, &analyze_limits, settle.cancel)
                 .map_err(plan_refusal)?;
-            if plan_request.universe_snapshot.is_some()
-                && plan_consumers(&plan, &inputs, &analyze_limits)
-                    .map_err(plan_refusal)?
-                    .state_tester_universe
-                    .is_empty()
-            {
-                return Err(refuse(
-                    Code::InvalidRuntimeInput,
-                    "/universe_snapshot",
-                    "unknown-member",
-                    "no selected step consumes a population universe",
-                ));
-            }
-            let mut documents = DocumentProvision::default();
-            let mut initial = Vec::new();
-            let mut universe = None;
-            if let Some(file) = &plan_request.universe_snapshot {
-                let bytes = intake
-                    .file(file, intake.remaining)
-                    .map_err(|error| match error {
-                        RunCause::Io { .. } => refuse(
-                            Code::IoError,
-                            "/universe_snapshot",
-                            "io-error",
-                            error.to_string(),
-                        ),
-                        other => other,
-                    })?;
-                let read = fsl_replay::spine::SuppliedObservation::from_document(
-                    "verification_plan.universe_snapshot",
-                    bytes,
-                )
-                .map_err(|error| {
-                    refuse(
-                        Code::InvalidRuntimeInput,
-                        "/universe_snapshot",
-                        "invalid-value",
-                        error.reason,
-                    )
-                })?;
-                universe = Some(read.reference.clone());
-                documents.insert(read.reference.clone(), read.bytes);
-                let input = fsl_eval::simulation::model::ModelCheckInput::source(package);
-                fsl_semantics::model::observation::admit_current_snapshot(
-                    fsl_semantics::model::observation::ModelSelections::new(
-                        package.checked().model_selections(),
-                        package.checker_record().source_packages(),
-                    ),
-                    input.types,
-                    &packages,
-                    fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-                    &documents,
-                    &read.reference,
-                    fsl_semantics::model::observation::ObservationLimits::default(),
-                )
-                .map_err(|failure| match failure {
-                    fsl_semantics::model::observation::AdmissionFailure::Refused(record)
-                    | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
-                        let mut pointer = "/universe_snapshot".to_owned();
-                        for step in &record.path {
-                            use fsl_semantics::model::observation::PathStep;
-                            match step {
-                                PathStep::Field(name) => {
-                                    pointer.push('/');
-                                    pointer.push_str(&name.replace('~', "~0").replace('/', "~1"));
-                                }
-                                PathStep::Index(index) => {
-                                    pointer.push('/');
-                                    pointer.push_str(&index.to_string());
-                                }
-                                PathStep::OptionValue => pointer.push_str("/value"),
-                            }
-                        }
-                        refuse(
-                            Code::from_code(record.catalog.code())
-                                .unwrap_or(Code::InvalidRuntimeInput),
-                            &pointer,
-                            record.catalog.cause(),
-                            format!("universe snapshot admission: {record:?}"),
-                        )
-                    }
-                    fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
-                        RunCause::AnalyzeFault
-                    }
-                })?;
-            }
-            if let Some(file) = &plan_request.initial {
-                let bytes = intake.file(file, intake.remaining)?;
-                let read = fsl_replay::spine::SuppliedObservation::from_document(
-                    "verification_plan.initial",
-                    bytes,
-                )
-                .map_err(|error| {
-                    refuse(
-                        Code::InvalidRuntimeInput,
-                        "/initial",
-                        "invalid-value",
-                        error.reason,
-                    )
-                })?;
-                if documents
-                    .get(&read.reference)
-                    .is_some_and(|bytes| *bytes != read.bytes)
-                {
-                    return Err(refuse(
-                        Code::InvalidRuntimeInput,
-                        "/initial",
-                        "conflicting-identity",
-                        "initial and universe snapshots reuse one identity for different documents",
-                    ));
-                }
-                initial.push(read.reference.clone());
-                documents.insert(read.reference, read.bytes);
-            }
-            // FSpec FR-824: `initial` is the state each consuming step starts
-            // from, and its complete populations are the subject's universes.
-            let mut selection = SubjectSelection::default_over(&documents);
-            if let Some(reference) = universe {
-                selection.universes = vec![fsl_analyze::analyze::document::DocumentSelection {
-                    authority: reference.authority,
-                    identity: reference.identity,
-                }];
-            }
-            let mut binding = selection
-                .binding_with_source_packages(
-                    &packages,
-                    &documents,
-                    package.checker_record().source_packages(),
-                )
-                .map_err(|ambiguity| {
-                    refuse(
-                        Code::AmbiguousDeclaration,
-                        "/initial",
-                        "ambiguous-name",
-                        ambiguity.to_string(),
-                    )
-                })?;
-            binding.initial = initial;
-            inputs.bindings = plan
-                .nodes
-                .iter()
-                .map(|node| (node.name.clone(), binding.clone()))
-                .collect();
-            let consumers =
-                plan_consumers(&plan, &inputs, &analyze_limits).map_err(plan_refusal)?;
-            plan_request.close_by_plan(&request::Consumers {
-                initial: first(&consumers.initial),
-                seed: first(&consumers.seed),
-                max_trace_length: first(&consumers.max_trace_length),
-                max_value_bits: first(&consumers.max_value_bits),
-            })?;
-            let dispositions = if plan_request.execute {
-                let outcome = execute_plan(
-                    &plan,
-                    &inputs,
-                    settle.engines,
-                    settle.negotiate,
-                    &analyze_limits,
-                    settle.cancel,
-                )
-                .map_err(plan_refusal)?
-                .into_value();
-                Some(
-                    outcome::dispositions(outcome, package.checked().package_name())
-                        .map_err(RunCause::clause_output)?,
-                )
-            } else {
-                None
-            };
-            let run = outcome::PlanRunOutcome {
-                package: package.checked().package_name().to_owned(),
-                plan: plan.plan.name.clone(),
-                document: if plan_request.emit {
-                    Some(
-                        fsl_foundation::unique_json::read(&write_verification_plan(&plan)?)
-                            .map_err(|message| {
-                                RunCause::Output(serde_json::Error::io(std::io::Error::other(
-                                    message,
-                                )))
-                            })?
-                            .into_inner(),
-                    )
-                } else {
-                    None
-                },
-                initial: plan_request.initial.clone(),
-                seed: plan_request.effective_seed(),
-                max_trace_length: plan_request.max_trace_length,
-                max_value_bits: plan_request.max_value_bits,
-                dispositions,
-            };
-            Ok(RunResult {
-                exit_code: run.exit_code(),
-                value: NativeResult::plan_document(run.document()),
-                outcome: None,
-                requirements: None,
-                sources: crate::Sources::default(),
-            })
+            run_selected(&plan, &plan_request, &packages, inputs, intake, &analyze_limits, settle)
         },
     )?;
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
     Ok(Some(RunResult { sources, ..result }))
+}
+
+/// Load consumed inputs and execute the one admitted coordinator on either route.
+pub(super) fn run_selected(
+    plan: &ResolvedPlan<'_>, plan_request: &request::PlanRequest,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    inputs: PlanInputs<'_>, intake: &mut super::Intake<'_>,
+    analyze_limits: &fsl_analyze::analyze::AnalyzeLimits, settle: &Settle<'_>,
+) -> Result<RunResult> {
+    let input = plan.model_input();
+    if plan_request.universe_snapshot.is_some()
+        && plan_consumers(plan, &inputs, &analyze_limits)
+            .map_err(plan_refusal)?
+            .state_tester_universe
+            .is_empty()
+    {
+        return Err(refuse(
+            Code::InvalidRuntimeInput,
+            "/universe_snapshot",
+            "unknown-member",
+            "no selected step consumes a population universe",
+        ));
+    }
+    let mut documents = DocumentProvision::default();
+    let mut initial = Vec::new();
+    let mut universe = None;
+    if let Some(file) = &plan_request.universe_snapshot {
+        let bytes = intake
+            .file(file, intake.remaining)
+            .map_err(|error| match error {
+                RunCause::Io { .. } => refuse(
+                    Code::IoError,
+                    "/universe_snapshot",
+                    "io-error",
+                    error.to_string(),
+                ),
+                other => other,
+            })?;
+        let read = fsl_replay::spine::SuppliedObservation::from_document(
+            "verification_plan.universe_snapshot",
+            bytes,
+        )
+        .map_err(|error| {
+            refuse(
+                Code::InvalidRuntimeInput,
+                "/universe_snapshot",
+                "invalid-value",
+                error.reason,
+            )
+        })?;
+        universe = Some(read.reference.clone());
+        documents.insert(read.reference.clone(), read.bytes);
+        let input = plan.model_input();
+        fsl_semantics::model::observation::admit_current_snapshot(
+            fsl_semantics::model::observation::ModelSelections::new(
+                input.model_selections,
+                input.source_packages,
+            ),
+            input.types,
+            packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &documents,
+            &read.reference,
+            fsl_semantics::model::observation::ObservationLimits::default(),
+        )
+        .map_err(|failure| match failure {
+            fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+            | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
+                let mut pointer = "/universe_snapshot".to_owned();
+                for step in &record.path {
+                    use fsl_semantics::model::observation::PathStep;
+                    match step {
+                        PathStep::Field(name) => {
+                            pointer.push('/');
+                            pointer.push_str(&name.replace('~', "~0").replace('/', "~1"));
+                        }
+                        PathStep::Index(index) => {
+                            pointer.push('/');
+                            pointer.push_str(&index.to_string());
+                        }
+                        PathStep::OptionValue => pointer.push_str("/value"),
+                    }
+                }
+                refuse(
+                    Code::from_code(record.catalog.code())
+                        .unwrap_or(Code::InvalidRuntimeInput),
+                    &pointer,
+                    record.catalog.cause(),
+                    format!("universe snapshot admission: {record:?}"),
+                )
+            }
+            fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
+                RunCause::AnalyzeFault
+            }
+        })?;
+    }
+    if let Some(file) = &plan_request.initial {
+        let bytes = intake.file(file, intake.remaining)?;
+        let read = fsl_replay::spine::SuppliedObservation::from_document(
+            "verification_plan.initial",
+            bytes,
+        )
+        .map_err(|error| {
+            refuse(
+                Code::InvalidRuntimeInput,
+                "/initial",
+                "invalid-value",
+                error.reason,
+            )
+        })?;
+        if documents
+            .get(&read.reference)
+            .is_some_and(|bytes| *bytes != read.bytes)
+        {
+            return Err(refuse(
+                Code::InvalidRuntimeInput,
+                "/initial",
+                "conflicting-identity",
+                "initial and universe snapshots reuse one identity for different documents",
+            ));
+        }
+        initial.push(read.reference.clone());
+        documents.insert(read.reference, read.bytes);
+    }
+    // FSpec FR-824: `initial` is the state each consuming step starts
+    // from, and its complete populations are the subject's universes.
+    let mut selection = SubjectSelection::default_over(&documents);
+    if let Some(reference) = universe {
+        selection.universes = vec![fsl_analyze::analyze::document::DocumentSelection {
+            authority: reference.authority,
+            identity: reference.identity,
+        }];
+    }
+    let mut binding = selection
+        .binding_with_source_packages(
+            packages,
+            &documents,
+            input.source_packages,
+        )
+        .map_err(|ambiguity| {
+            refuse(
+                Code::AmbiguousDeclaration,
+                "/initial",
+                "ambiguous-name",
+                ambiguity.to_string(),
+            )
+        })?;
+    binding.initial = initial;
+    let inputs = PlanInputs {
+        bindings: plan.nodes.iter().map(|node| (node.name.clone(), binding.clone())).collect(),
+        ..inputs
+    };
+    let consumers =
+        plan_consumers(plan, &inputs, &analyze_limits).map_err(plan_refusal)?;
+    plan_request.close_by_plan(&request::Consumers {
+        initial: first(&consumers.initial),
+        universe: first(&consumers.state_tester_universe),
+        seed: first(&consumers.seed),
+        max_trace_length: first(&consumers.max_trace_length),
+        max_value_bits: first(&consumers.max_value_bits),
+    })?;
+    let dispositions = if plan_request.execute {
+        let outcome = execute_plan(
+            &plan,
+            &inputs,
+            settle.engines,
+            settle.negotiate,
+            &analyze_limits,
+            settle.cancel,
+        )
+        .map_err(plan_refusal)?
+        .into_value();
+        Some(
+            outcome::dispositions(outcome, plan.package.as_str())
+                .map_err(RunCause::clause_output)?,
+        )
+    } else {
+        None
+    };
+    let run = outcome::PlanRunOutcome {
+        package: plan.package.as_str().to_owned(),
+        plan: plan.plan.name.clone(),
+        document: if plan_request.emit {
+            Some(
+                fsl_foundation::unique_json::read(&write_verification_plan(plan)?)
+                    .map_err(|message| {
+                        RunCause::Output(serde_json::Error::io(std::io::Error::other(
+                            message,
+                        )))
+                    })?
+                    .into_inner(),
+            )
+        } else {
+            None
+        },
+        initial: plan_request.initial.clone(),
+        seed: plan_request.effective_seed(),
+        max_trace_length: plan_request.max_trace_length,
+        max_value_bits: plan_request.max_value_bits,
+        dispositions,
+    };
+    Ok(RunResult {
+        exit_code: run.exit_code(),
+        value: NativeResult::plan_document(run.document()),
+        outcome: None,
+        requirements: None,
+        sources: crate::Sources::default(),
+    })
+}
+
+pub(super) fn input_error(error: RunCause, pointer: &str) -> RunCause {
+    match error {
+        RunCause::Io { .. } => refuse(Code::IoError, pointer, "io-error", error.to_string()),
+        other => other,
+    }
 }
 
 /// Decode and validate the request-level selection before admitting sources.
@@ -471,7 +489,7 @@ fn first(steps: &[String]) -> Option<&str> {
 /// last segment of a plan's `qualified_name` (a bare name) or its whole path
 /// (a qualified name); an absent name selects the only plan.
 #[implements("FSpec-FR-824-AC-2")]
-fn select<'p>(
+pub(super) fn select<'p>(
     plans: &'p [VerificationPlan],
     name: Option<&str>,
     non_plan_form: Option<&str>,

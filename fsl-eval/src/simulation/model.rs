@@ -5445,7 +5445,6 @@ impl<'a> ModelSystem<'a> {
         // Each field's declaring type and ordinal among that type's own
         // fields, found through the effective attribute set of every type
         // (which lists a field in the same order as `self.fields`).
-        let evaluator = self.evaluator();
         let mut field_homes: BTreeMap<&DeclarationKey, (EffectiveId, u32)> = BTreeMap::new();
         for declaration in self.types.object_types() {
             let Some(type_key) = self.model.type_key(declaration.key()) else {
@@ -5469,9 +5468,12 @@ impl<'a> ModelSystem<'a> {
                     continue;
                 };
                 let owner = attribute.owner();
-                let Some(ordinal) = evaluator
-                    .own_field_ordinal(&owner, attribute.field().name())
-                    .and_then(|ordinal| u32::try_from(ordinal).ok())
+                let mut own_names = self.types.attributes(owner.clone()).into_iter().flatten()
+                    .filter(|candidate| candidate.owner() == owner)
+                    .map(|candidate| candidate.field().name().to_owned()).collect::<Vec<_>>();
+                own_names.sort_unstable();
+                let Some(ordinal) = own_names.binary_search_by(|name| name.as_str().cmp(attribute.field().name()))
+                    .ok().and_then(|ordinal| u32::try_from(ordinal).ok())
                 else {
                     continue;
                 };

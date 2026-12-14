@@ -309,6 +309,10 @@ fn result_value(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Value, Box<NativeRunResultError>> {
     Ok(match result {
+        PlanResult::PackageRefused(original) => {
+            let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the package failure has one result owner"))?;
+            super::super::RunError::new(super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value()?
+        }
         PlanResult::Analysis(record) => {
             let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)
                 .map_err(NativeRunResultError::from)?;

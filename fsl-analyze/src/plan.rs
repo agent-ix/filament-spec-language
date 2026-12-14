@@ -194,6 +194,8 @@ impl PlanStatus {
 /// A step's native result, without converting simulation runs into a proof.
 #[derive(Debug)]
 pub enum PlanResult {
+    /// Original package adapter failure, consumed once by the command writer.
+    PackageRefused(Option<Box<crate::analyze::document::PackageRunError>>),
     /// The negotiated item's FR-331 terminal record.
     Analysis(Box<TerminalRecord>),
     /// The simulation item's FR-181 runs.
@@ -395,7 +397,7 @@ pub fn plan_consumers(
     inputs: &PlanInputs<'_>,
     limits: &AnalyzeLimits,
 ) -> Result<PlanConsumers, StageFailure<PlanRefusal>> {
-    let input = plan.input();
+    let input = plan.model_input();
     let mut consumers = PlanConsumers::default();
     let mut admitted_initial = false;
     let mut initial_failure = None;
@@ -731,10 +733,6 @@ impl Execution<'_> {
         if node.method.name == "model_based_test" {
             return model_based_test(self.plan, node, inputs, self.consumers, limits, cancel);
         }
-        let PlanPackage::Source(package) = &self.plan.owner else {
-            return Err(plan_fault("package-step-adapter"));
-        };
-        let package = *package;
         let binding = inputs
             .bindings
             .get(&node.name)
@@ -759,6 +757,22 @@ impl Execution<'_> {
                 },
             );
         }
+        if let PlanPackage::Package(package) = &self.plan.owner {
+            let record = crate::analyze::document::settle_plan_step(
+                crate::analyze::document::PlanStep {
+                    input: package.model, bytes: package.bytes, supply: package.supply,
+                    binding, node, claim: self.plan.selected(node).0,
+                    index: RequestIndex::new(index), backend: inputs.backend.clone(),
+                    backend_options: inputs.backend_options.clone(), certification: inputs.certification,
+                }, engines, registry, negotiate, *limits, cancel, output_owner,
+            );
+            return Ok(match record {
+                Ok(record) => analysis_disposition(node, record),
+                Err(failure) => package_disposition(node, failure),
+            });
+        }
+        let PlanPackage::Source(package) = &self.plan.owner else { return Err(plan_fault("source-plan-owner")) };
+        let package = *package;
         let unsettled = |status, code, cause, member| PlanDisposition {
             status,
             method: node.method.name.clone(),
@@ -900,7 +914,7 @@ impl Execution<'_> {
             invocation: None,
         };
         let mut analysis = crate::analyze::RunInput::source(package);
-        analysis.model = self.plan.input();
+        analysis.model = self.plan.model_input();
         let outcome = match crate::analyze::analyze_bound(
             analysis, &request.binding, &request.provision, &request.items, &BTreeMap::new(),
             crate::analyze::AnalyzeExecution { engines, limits, cancel, certification: inputs.certification, source_read: None },
@@ -968,6 +982,11 @@ impl Execution<'_> {
             );
             record = record.with_diagnostic_detail(detail);
         }
+        Ok(analysis_disposition(node, record))
+    }
+}
+
+fn analysis_disposition(node: &VerificationPlanNode, record: TerminalRecord) -> PlanDisposition {
         let status = status(&record);
         let evidence = match status {
             PlanStatus::Proved | PlanStatus::Refuted | PlanStatus::Measured(_)
@@ -991,13 +1010,47 @@ impl Execution<'_> {
             _ => None,
         }
         .map(str::to_owned);
-        Ok(PlanDisposition {
+        PlanDisposition {
             status,
             method: node.method.name.clone(),
             evidence,
             blocked_by: None,
             result: Some(PlanResult::Analysis(Box::new(record))),
-        })
+        }
+}
+
+fn package_disposition(node: &VerificationPlanNode, failure: crate::analyze::document::PackageRunError) -> PlanDisposition {
+    use crate::analyze::document::{AnalyzeDocumentError, PackageRunError};
+    use fsl_eval::simulation::model::PendingPackageForm;
+    let (category, result) = match failure {
+        PackageRunError::Document(AnalyzeDocumentError::Refused(refusal)) =>
+            (refusal.document_for(fsl_replay::Operation::Analyze).category(), PlanResult::AnalyzeRefused(*refusal)),
+        PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => (
+            fsl_foundation::Code::from_code(error.catalog_code().code())
+                .map_or(filament_semantic_value::catalog::Category::InternalFailure, |code| code.category()),
+            PlanResult::ReferenceOutput(error),
+        ),
+        failure => {
+            use filament_semantic_value::catalog::Category;
+            let category = match &failure {
+                PackageRunError::Pending(_) | PackageRunError::Input(PendingPackageForm::Form { .. }) => Category::Unsupported,
+                PackageRunError::Input(PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(native)))
+                    if native.limit().is_some() => Category::Incomplete,
+                _ => Category::InternalFailure,
+            };
+            (category, PlanResult::PackageRefused(Some(Box::new(failure))))
+        }
+    };
+    use filament_semantic_value::catalog::Category;
+    PlanDisposition {
+        status: match category {
+            Category::Refusal => PlanStatus::Declined,
+            Category::Unsupported => PlanStatus::Unsupported,
+            Category::Incomplete => PlanStatus::Incomplete,
+            Category::InternalFailure => PlanStatus::Failed,
+            _ => PlanStatus::Inconclusive,
+        },
+        method: node.method.name.clone(), evidence: None, blocked_by: None, result: Some(result),
     }
 }
 
@@ -1065,7 +1118,7 @@ fn simulate(
     };
     use crate::analyze::simulation_item::SimulationFault;
     use filament_semantic_value::catalog::Category;
-    let input = plan.input();
+    let input = plan.model_input();
     let (runs, category) = match crate::analyze::simulation_item::simulate(
         &input,
         binding,

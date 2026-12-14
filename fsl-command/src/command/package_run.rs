@@ -18,6 +18,7 @@ use fsl_replay::CertificationPolicy;
 use super::{output, wire, FileCounts, Result, RunCause, RunResult};
 
 mod model_test;
+mod plan;
 
 /// The FR-517 files a `{directory}` selection reads.
 const PACKAGE_FILE: &str = "checked-package.json";
@@ -62,6 +63,7 @@ struct LoweringWork {
 
 /// What a package run does once the package is admitted.
 enum Work {
+    Plan(Box<plan::Work>),
     /// FR-945: call a function the package names.
     Call(
         Box<fsl_replay::spine::Call>,
@@ -349,11 +351,7 @@ pub(super) fn prepare(
         ));
     }
     if request.verification_plan.is_some() {
-        return Err(unsupported_over_package(
-            "/request/verification_plan",
-            "verification-plan-package-core",
-            "a verification plan is not run over a package: the plan's claim, consumer and step reads have no package form",
-        ));
+        return plan::prepare(directory, request, package, dependent_bytes, overrides);
     }
     if request.model_based_test.is_some() {
         return model_test::prepare(directory, request, package, dependent_bytes, overrides, cache);
@@ -1545,6 +1543,18 @@ fn execute_inner(
         .map_err(super::analyze::dependency_join_cause)?;
     let mut claim_selection = None;
     let (call, requirements) = match work {
+        Work::Plan(work) => {
+            let identity_bytes = identities.to_bytes(bare.package()).map_err(|_| RunCause::AnalyzeFault)?;
+            let equality_bytes = equality.as_ref().map(|rows| rows.to_bytes(bare.package()))
+                .transpose().map_err(|_| RunCause::AnalyzeFault)?;
+            let settle = settle.ok_or(RunCause::AnalyzeFault)?;
+            let mut result = plan::execute(&bare, &package_bytes, fsl_replay::HandoffSupply {
+                dependencies: &dependencies, identities: &identity_bytes,
+                equality: equality_bytes.as_deref(), definition_catalog: &definition_catalog,
+            }, &packages, budget, item_limits, certification, *work, settle)?;
+            result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
+            return Ok(result);
+        }
         Work::ModelTest(work) => {
             let mut result = model_test::execute(&bare, &packages, model_limits, budget, *work)?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));

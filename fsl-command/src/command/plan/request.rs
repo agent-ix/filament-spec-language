@@ -84,7 +84,7 @@ impl PlanRequest {
                 format!("no step of the selected plan consumes `{member}`"),
             )
         };
-        if self.universe_snapshot.is_some() && consumers.initial.is_none() {
+        if self.universe_snapshot.is_some() && consumers.universe.is_none() {
             return Err(unknown("universe_snapshot"));
         }
         if self.initial.is_some() && consumers.initial.is_none() {
@@ -125,6 +125,8 @@ impl PlanRequest {
 /// request input; `None` when no step consumes it (FSpec FR-824).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Consumers<'a> {
+    /// The first state tester consuming a population universe.
+    pub universe: Option<&'a str>,
     /// The first step consuming `initial`.
     pub initial: Option<&'a str>,
     /// The first step consuming `seed`.
@@ -324,6 +326,7 @@ mod tests {
     fn consumed(initial: bool, seed: bool, trace: bool, bits: bool) -> Consumers<'static> {
         let step = |consumed: bool| consumed.then_some("s");
         Consumers {
+            universe: step(initial),
             initial: step(initial),
             seed: step(seed),
             max_trace_length: step(trace),
@@ -546,6 +549,7 @@ mod universe_tests {
         assert_eq!(packaged.document.as_deref(), Some("plan.json"));
         assert!(request
             .close_by_plan(&Consumers {
+                universe: Some("tested"),
                 initial: Some("tested"),
                 max_trace_length: Some("tested"),
                 ..Consumers::default()
