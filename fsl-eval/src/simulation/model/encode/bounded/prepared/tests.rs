@@ -409,8 +409,9 @@ fn prepared_ordered_writer_keeps_ordinary_semantic_post_action_cancellation() {
         &cancel,
     );
     let result = scope.canonical_preordered_using(OutputPurpose::Final, |_| {
+        let error = scope.refuse(ModelKeyError::Unsupported("semantic contract failure"));
         cancel.cancel(CancelCause::Deadline);
-        Err(Error::Serialize("semantic contract failure".into()))
+        Err(error)
     });
     assert!(
         matches!(result, Err(ModelKeyError::Cancelled(CancelCause::Deadline))),
