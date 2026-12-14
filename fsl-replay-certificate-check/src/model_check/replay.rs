@@ -443,6 +443,16 @@ pub(crate) fn package_model_input<'p>(
                 None => fault("package-route-input"),
             }
         }
+        PendingPackageForm::Operations(original) => match &original.errors()[0].cause {
+            fsl_semantics::check::AssemblyCause::TypeLimit(limit)
+            | fsl_semantics::check::AssemblyCause::IdentityLimit(limit) => {
+                ReplayRefusal::Recompile {
+                    refusal: Box::new(crate::spine::CompileRefusal::Limit(limit.clone())),
+                    pointer: None,
+                }
+            }
+            _ => fault("package-route-input"),
+        },
         PendingPackageForm::World(BareSelectionFailure::NativeJoin(original))
         | PendingPackageForm::Reward(BareSelectionFailure::NativeJoin(original)) => {
             match guard.as_deref() {
