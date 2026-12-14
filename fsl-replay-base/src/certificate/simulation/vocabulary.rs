@@ -179,7 +179,6 @@ impl Drop for ProtocolPathNode {
     /// Each link this node solely owns is unwrapped and emptied of its own
     /// `previous` from a loop; a link another path still shares stops the
     /// walk, since its other owner drops it later.
-    #[implements("FR-356-AC-8")]
     fn drop(&mut self) {
         drop_previous_chain(self.previous.take(), |node| node.previous.take());
     }
@@ -187,6 +186,7 @@ impl Drop for ProtocolPathNode {
 
 /// Drop the chain starting at `first` without recursion: `previous_of` takes
 /// the next link out of a node the walk uniquely owns.
+#[implements("FR-356-AC-15")]
 fn drop_previous_chain<N>(
     first: Option<std::sync::Arc<N>>,
     previous_of: impl Fn(&mut N) -> Option<std::sync::Arc<N>>,
@@ -217,9 +217,9 @@ mod deep_chain_tests {
         }
     }
 
-    /// FR-356-AC-8: a 100,000-link chain drops on a 512 KiB stack, and a
+    /// A 100,000-link chain drops on a 512 KiB stack, and a
     /// link a second owner shares survives with its own chain.
-    #[trace("FR-356-AC-8")]
+    #[trace("FR-356-AC-15")]
     #[test]
     fn a_deep_shared_predecessor_chain_drops_on_a_small_stack() {
         std::thread::Builder::new()

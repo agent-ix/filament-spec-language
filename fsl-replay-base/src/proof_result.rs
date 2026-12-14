@@ -841,6 +841,7 @@ pub struct WeakAccessFailure {
     pub shape: String,
 }
 
+#[implements("FR-621-AC-43")]
 fn raw_json<S: serde::Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
     serde_json::value::RawValue::from_string(text.to_owned())
         .map_err(serde::ser::Error::custom)?

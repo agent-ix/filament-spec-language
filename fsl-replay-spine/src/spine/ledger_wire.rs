@@ -4,6 +4,7 @@
 //! of a result. One closed object whose entries are in ascending binding
 //! order, so writing a read ledger reproduces its bytes.
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::shared_wire::LocatedReason;
@@ -125,6 +126,7 @@ impl From<ProgressClosure> for Closure {
 /// # Errors
 ///
 /// A clause identity that has no text spelling.
+#[implements("FR-641-AC-5")]
 pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, LocatedReason> {
     let entries = ledger
         .entries()
@@ -173,6 +175,7 @@ pub fn write_ledger(ledger: &ProgressLedger) -> Result<serde_json::Value, Locate
 /// A document that is not a closed `filament.progress-ledger/1` object, whose
 /// entries are out of binding order or repeat a binding, or whose `covered`
 /// positions are out of order.
+#[implements("FR-641-AC-5", "FR-641-AC-11")]
 #[ix_trace_rs::string_edge]
 pub fn read_ledger(bytes: &[u8]) -> Result<ProgressLedger, LocatedReason> {
     // The canonical reader refuses duplicate members before serde sees them.
@@ -302,7 +305,7 @@ mod tests {
     /// FR-502 "membership use the identity only": a ledger file holding one
     /// identity at two stamps, as an older writer could write, is refused at
     /// `covered`; one identity per stamp-distinct position is read.
-    #[trace("TC-1296", "FR-502-AC-7")]
+    #[trace("FR-641-AC-11")]
     #[test]
     fn a_repeated_identity_at_two_stamps_is_refused_when_read() {
         let bytes =
