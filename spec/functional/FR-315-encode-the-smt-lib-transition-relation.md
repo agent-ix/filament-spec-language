@@ -284,6 +284,7 @@ internal-failure category, never `inconclusive` or `unsupported`:
   part, its clauses in ascending name order, then the frame's equalities in
   (object, field) order. Each clause is printed as its definedness condition
   conjoined with its value, so an undefined clause holds in no disjunct.
+- An operation parameter whose domain has more values than FR-120 enumerates SHALL NOT be dropped, nor its operation: the encoding refuses `parameter-domain` for it, naming the operation and the parameter, whatever the `applications` limit, so no disjunct is lost from the relation (FR-315-AC-63).
 - **Proof-query stutter.** Under infinite-trace the step relation SHALL have
   one more disjunct, the proof-query stutter: the conjunction of field
   equality, copy `i+1` with copy `i`, for every field in declaration order.
@@ -1502,6 +1503,7 @@ impl HyperProductIdentity {
 | FR-315-AC-60 | Over FR-315-AC-1's `Counter` under infinite-trace with the universe `[c, d]`, `c` initially 0 and `d` initially 1, and `inc`'s frame `modifies self.value` (FR-154's receiver scope), the TP-1 claim `always holds(x.value <= 1)` with `over (x: Counter)` is violated for `d` by one `inc` and for `c` by two. At `Unrolling{depth: 2}` the item reports `over_binding` `c` with the prefix of two `inc` steps on `c`, whichever model the solver gives first: a first model naming `d` is followed by the query with `First(1)`, whose negated property holds `c`'s disjuncts only and whose other assertions are byte-equal to those of `All`. At `Unrolling{depth: 1}` the `First(1)` query is unsatisfiable and the item reports `d` with the prefix of one `inc` on `d`. | Test (TC-1201) |
 | FR-315-AC-61 | `encode_smt_query` for AC-60's item with `InductionStep{depth: 1}` and `SmtInstances::First(1)` refuses `query-kind` and returns no script; the same call with `SmtInstances::All` returns one. | Test (TC-1201) |
 | FR-315-AC-62 | Instancing outcomes are refused in FR-125's order. Over FR-315-AC-1's `Counter` with no universe for the population of `c` and an empty `initial` list, `encode_smt_query` refuses `requires-bound` naming the population, not `no-initial-state`. Over FR-125-AC-13's records, an `Animal` under `c` in `animals` and a `Dog` under `c` in `dogs`, a claim over `Animal` refuses `subject-admission` carrying `invalid_runtime_input`/`conflicting-identity`. Over `Counter` with the universe `[c]`, one initial state that holds no object and an operation `setTo(n: Integer)`, it refuses `no-instance`, not `object-lifecycle` or `parameter-domain`. Each call writes no script. | Test (TC-900) |
+| FR-315-AC-63 | A parameter whose domain exceeds 65,536 values (`TooMany`) is never dropped from the step relation. Over FR-315-AC-1's `Counter` with an operation `setTo(n: Integer in 0..70000)`, `encode_smt_query` under `max_applications` above 70,000 and `encode_refinement_query` (whose application limit is unbounded) each refuse `parameter-domain` naming `setTo` and `n`, return no script, and so never print an operation-free relation that settles a false step. The checker's independent encoder (FR-314) refuses the same way. | Test (TC-900) |
 
 ## Dependencies
 
