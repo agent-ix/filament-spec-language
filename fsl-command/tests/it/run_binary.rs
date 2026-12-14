@@ -35,6 +35,7 @@ mod native_join_route_limits;
 mod native_run_relationships;
 mod native_run_result_root;
 mod outcome_diagnostic_details;
+mod outcome_correction_repair;
 mod public_jit_execution;
 mod replay_request_file;
 mod run_items;
