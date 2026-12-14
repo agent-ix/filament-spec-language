@@ -2410,6 +2410,7 @@ struct Tally {
 }
 
 impl Drop for Tally {
+    #[implements("FR-663-AC-7")]
     fn drop(&mut self) {
         if let Some(ledger) = &self.ledger {
             ledger.set(

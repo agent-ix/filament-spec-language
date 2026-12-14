@@ -126,6 +126,7 @@ pub struct ParserWork {
 impl ParserWork {
     /// The work of one engine run. The step that exhausts the budget is denied, so
     /// it is not counted as taken.
+    #[implements("FR-663-AC-7")]
     pub(crate) fn of_run(steps: usize, budget: usize) -> Self {
         Self {
             steps: steps.min(budget) as u128,
@@ -136,6 +137,7 @@ impl ParserWork {
     /// This work and `other`'s. Each side is at most `usize::MAX` per run, so
     /// a sum over fewer than 2^64 runs fits in `u128`; the saturation is only
     /// the no-panic form of that bound.
+    #[implements("FR-663-AC-7")]
     pub(crate) fn plus(self, other: Self) -> Self {
         Self {
             steps: self.steps.saturating_add(other.steps),
