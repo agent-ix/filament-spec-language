@@ -319,6 +319,11 @@ Snapshot, format `filament.state.snapshot/v1`:
   is the closed object `{"identity": I}`; a `version`, `digest` or other
   member refuses as FR-868 states. A source-declared
   object's model component is the unit's source owner (authority, identity).
+  Admission SHALL check each `subsets` a model declares against the snapshot:
+  for an object whose type conforms to the declaring type, every object that
+  the subsetting field names SHALL be among those the subsetted field names,
+  else admission refuses `invalid_runtime_input`/`subsetting-violation` naming
+  the object and both fields.
 - `relationships` is optional on a snapshot. Each entry has exactly `relationship`, `complete` and
   `instances`. `relationship` is the declaration identity of a navigation
   relationship of the selected package
@@ -1660,6 +1665,7 @@ completeness.
 | FR-106-AC-88 | A unit bound is read from the type node that carries it, whichever kind it is: carried by a state machine it bounds that machine's operation's parameter and result as FR-106-AC-86 states; carried by a record value type it bounds an object field of its unit; and one whose `appliesTo` names an alias bounds the members typed by that alias and no other member of the unit. | Test (TC-465, TC-1045) |
 | FR-106-AC-89 | A unit bound reaches a quantity held by a field a record inherits from the record it specializes, and each value of a map: over `Span` specializing `Base { d: ms }` the bound applies at `d`, and over `Map<Text, ms>` holding `1 ms` and `4 ms` under `max` `3` the second entry violates it. | Test (TC-465) |
 | FR-106-AC-90 | Over a unit that declares `object Order { c: Clock; r: Reference<Clock>; population orders; }` under a dense `time Order` source and selects no domain package, a snapshot whose `orders` population lists `o1` with `r` holding the canonical `place/v2` identity of the declared clock `c` of `o1` (its population and scope each a SourceOwner declaration) admits on the Source route. The admitted `r` reads back as that exact clock-place reference; the identity is not an object key and its target is not resolved as a population member. | Test (`fsl-eval/tests/it/source_clock_scope.rs::source_route_admits_transported_clock_data_of_a_source_declared_population`) |
+| FR-106-AC-91 | A model unit declaring `object Box { labels: Item [0, 3]; warnings: Item [0, 3] subsets labels; }` over `object Item { }`: a snapshot whose box `b1` has `labels` `{i1}` and `warnings` `{i2}` refuses `invalid_runtime_input`/`subsetting-violation` (exit `20`) through `native-run/1`; `labels` `{i1, i2}` with `warnings` `{i2}`, and `warnings` empty, admit (exit `0`). | Test |
 
 ## Dependencies
 
