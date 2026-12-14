@@ -144,6 +144,7 @@ macro_rules! proved_with_olean {
 /// ```
 #[implements("FR-1022-AC-18", "FR-1022-AC-22")]
 #[implements("FR-262-AC-14")]
+#[implements("FR-1051-AC-42")]
 pub fn settle_trace(
     member: &Value,
     assembled: &Assembled,
@@ -182,6 +183,7 @@ pub fn settle_trace(
 
 /// Settle the original native replay result before rendering semantic evidence.
 #[implements("FR-1022-AC-18", "FR-1022-AC-22", "FR-262-AC-14")]
+#[implements("FR-1051-AC-42")]
 fn settle_reproduction(
     member: &Value,
     assembled: &Assembled,
@@ -209,6 +211,7 @@ fn settle_reproduction(
 }
 
 /// Keep physical allocation denial distinct from a semantic disagreement.
+#[implements("FR-262-AC-14")]
 fn replay_disagreement(
     reproduction: std::result::Result<std::result::Result<(), replay::ReplayMismatch>, fsl_eval::simulation::ExpansionStop>,
 ) -> std::result::Result<Option<replay::ReplayMismatch>, SettlementError> {

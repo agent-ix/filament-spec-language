@@ -69,6 +69,7 @@ enum BoundRows<'a> {
     Supplied(&'a [&'a ProofBound]),
 }
 
+#[implements("FR-1051-AC-43")]
 fn project_scope(
     initial_rows: &BTreeSet<(String, String)>,
     universe_rows: &BTreeMap<DeclarationKey, Vec<String>>,
