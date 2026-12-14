@@ -1277,7 +1277,7 @@ mod tests {
         assert_eq!(stop.limit_kind, filament_exact::LimitKind::WorkUnits);
         assert_eq!(stop.limit, 2111);
         assert_eq!(stop.consumed, 2111);
-        assert_eq!(stop.next_charge, Integer::from(1));
+        assert_eq!(stop.next_charge, Integer::from(1_u64));
         assert_eq!(stop.charge_point, ChargePoint::GraphEdge);
         assert_eq!(
             run(1_000_000, 10_000_000, true),
