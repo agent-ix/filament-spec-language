@@ -322,7 +322,7 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
                 && stop.limit == limits.result_units
                 && stop.charge_point == ChargePoint::GraphResultRetain
                 && stop.consumed == before_text + if source_mismatch { 38 } else { 8 }
-                && stop.next_charge == Integer::from(if source_mismatch { 11 } else { 32 })),
+                && stop.next_charge == Integer::from(if source_mismatch { 11_u64 } else { 32 })),
             "{error:?}"
         );
     }
