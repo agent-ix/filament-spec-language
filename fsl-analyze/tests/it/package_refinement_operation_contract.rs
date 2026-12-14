@@ -1295,12 +1295,12 @@ fn package_initial_contract<'a>(
         .resolved_graph()
         .nodes
         .iter()
-        .find(|node| bare.node_key(&node.node_id).as_ref() == Some(claim.node()))
+        .find(|node| bare.node_key(&node.node_id).as_ref() == Some(claim.claim().node()))
         .expect("the admitted refinement declaration");
     let view =
         fsl_package::AnalysisView::operation_contract_refinement_view(bare, &declaration.node_id)
             .expect("the actual admitted refinement view");
-    let package_refinement = fsl_analyze::model_check::refinement_kernel::read_package_refinement(
+    let package_refinement = fsl_analyze::read_package_refinement(
         view,
         bare,
         input,
