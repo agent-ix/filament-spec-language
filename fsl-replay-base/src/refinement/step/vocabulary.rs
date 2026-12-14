@@ -8,9 +8,9 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::ExpansionStop;
 use fsl_semantics::model::state::ModelState;
 
+use crate::certificate::simulation::vocabulary::ProtocolCandidate;
 use crate::model_check::counterexample::RefinementFailure;
 use crate::refinement::history::vocabulary::HistoryValues;
-use crate::refinement::vocabulary::ProtocolCandidate;
 
 /// A concrete state with its history values and the abstract states it
 /// stands for (FR-141 `RefinementPosition`). Without hidden fields the

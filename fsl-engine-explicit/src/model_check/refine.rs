@@ -66,6 +66,7 @@ use fsl_eval::simulation::{
 use fsl_replay_base::certificate::simulation::vocabulary::{
     CertifiedEdge, CertifiedPosition, SimulationCertificate,
 };
+use fsl_replay_base::certificate::simulation::vocabulary::{ProtocolPathRef, ProtocolTrace, Taken};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, ModelStep, RefinementFailure, TemporalCounterexample,
@@ -79,9 +80,7 @@ use fsl_replay_base::proof_result::assumption_witness::{
     ProtocolAssumptionWitness, ProtocolClassKey,
 };
 use fsl_replay_base::proof_result::refinement_values::Undetermined;
-use fsl_replay_base::refinement::failure::vocabulary::{
-    ProtocolPathRef, ProtocolTrace, StepResult, StepVerdict, Taken,
-};
+use fsl_replay_base::refinement::failure::vocabulary::{StepResult, StepVerdict};
 use fsl_replay_base::refinement::outcome::vocabulary::{
     LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided,
 };
@@ -91,8 +90,9 @@ use fsl_replay_base::refinement::step::vocabulary::{
 };
 use fsl_replay_base::refinement::vocabulary::{
     AbstractInitial, CandidateFairState, CandidateFairStep, CandidateLivenessError,
-    ProtocolCandidate, ProtocolSystemsRefusal, SubjectRefusal,
+    ProtocolSystemsRefusal, SubjectRefusal,
 };
+use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 

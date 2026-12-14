@@ -982,7 +982,7 @@ fn temporal_limit_values_are_canonical_decimal_strings() {
 #[trace("TC-1160", "FR-267-AC-18")]
 #[test]
 fn a_progress_contradiction_round_trips_its_typed_dimensions() {
-    let with_watermark = |watermark: u64, carried: &fsl_replay_spine::spine::ProgressLedger| {
+    let with_watermark = |watermark: u64, carried: &fsl_eval::temporal::ProgressLedger| {
         let mut request = timestamped(&[0, 2, 5], &[0, 1, 0], 100, Some(100));
         timestamped_trace_mut(&mut request).progress.watermark = watermark;
         let ClauseRunSelection::Temporal { ledger, .. } = &mut request.selection else {
@@ -991,7 +991,7 @@ fn a_progress_contradiction_round_trips_its_typed_dimensions() {
         *ledger = Some(carried.clone());
         request
     };
-    let first = report(with_watermark(100, &fsl_replay_spine::spine::ProgressLedger::new()));
+    let first = report(with_watermark(100, &fsl_eval::temporal::ProgressLedger::new()));
     let retained = first.ledger.expect("an accepted request keeps its ledger");
     let refused = report(with_watermark(60, &retained));
     let ClauseDisposition::ProgressContradiction(refusal) = &refused.disposition else {

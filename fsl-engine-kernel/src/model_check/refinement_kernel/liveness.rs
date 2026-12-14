@@ -19,7 +19,7 @@ use fsl_eval::fairness::{
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 
-use fsl_replay_base::refinement::failure::vocabulary::Taken;
+use fsl_replay_base::certificate::simulation::vocabulary::Taken;
 
 pub(super) use fsl_replay_base::refinement::vocabulary::{
     CandidateFairState, CandidateFairStep, CandidateLivenessError,

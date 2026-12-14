@@ -558,7 +558,7 @@ pub struct ItemCause {
     states: Option<ItemCauseStates>,
     /// Every `weak-access-shape` failure, with its shape written as JSON.
     #[serde(skip_serializing_if = "Option::is_none")]
-    failures: Option<Vec<ItemWeakAccessFailure>>,
+    failures: Option<Vec<WeakAccessFailure>>,
     /// A `recovery-view` cause's template, by its qualified name.
     #[serde(skip_serializing_if = "Option::is_none")]
     predicate: Option<String>,
@@ -711,37 +711,6 @@ impl From<&StaleIdentity> for StaleIdentityWire {
         match identity {
             StaleIdentity::Refinement(name) => Self::Refinement { name: name.clone() },
         }
-    }
-}
-
-/// One `weak-access-shape` failure in an item cause.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-struct ItemWeakAccessFailure {
-    site: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    transition: Option<String>,
-    #[serde(serialize_with = "raw_json")]
-    shape: Option<String>,
-}
-
-impl From<&WeakAccessFailure> for ItemWeakAccessFailure {
-    fn from(failure: &WeakAccessFailure) -> Self {
-        Self {
-            site: failure.site.clone(),
-            transition: failure.transition.clone(),
-            shape: Some(failure.shape.clone()),
-        }
-    }
-}
-
-/// `text`, canonical JSON, written as the JSON value it spells; text that is
-/// not JSON fails the serialization.
-fn raw_json<S: Serializer>(text: &Option<String>, serializer: S) -> Result<S::Ok, S::Error> {
-    match text {
-        Some(text) => serde_json::value::RawValue::from_string(text.clone())
-            .map_err(serde::ser::Error::custom)?
-            .serialize(serializer),
-        None => serializer.serialize_none(),
     }
 }
 
@@ -3868,7 +3837,7 @@ impl OutcomeItem {
                         item.total = Some(total.to_string());
                     }
                     UnavailabilityCause::WeakAccessShape { failures } => {
-                        item.failures = Some(failures.iter().map(Into::into).collect());
+                        item.failures = Some(failures.clone());
                     }
                     UnavailabilityCause::RecoveryView { predicate } => {
                         item.predicate = Some(predicate.clone());
@@ -6132,16 +6101,37 @@ impl OutcomeDocument {
 
     /// The document of a native-fence check that failed as a whole, before or
     /// instead of reporting any fence: extraction refusal, a limit, cancellation
-    /// or an internal fault. It carries no items.
+    /// or an internal fault. It carries no items. FR-030's original byte or
+    /// line limit is reached by the extraction preflight over the source
+    /// bytes, so it settles incomplete at S0 with its typed cause.
     #[cfg(feature = "filament-extraction")]
+    #[implements("FR-662-AC-4", "FR-255-AC-1")]
     pub fn from_native_fence_failure(
         failure: &StageFailure<fsl_replay_base::outcome::front_end_values::FenceCheckCause>,
     ) -> Self {
-        let refused = |cause: &fsl_replay_base::outcome::front_end_values::FenceCheckCause| {
-            let fsl_replay_base::outcome::front_end_values::FenceCheckCause::Extraction(diagnostic) =
-                cause;
-            Self::new(Operation::Check, None, cause.code().category()).with_diagnostics(vec![
-                OutcomeDiagnostic::new(None, cause.code().as_str(), None, diagnostic.to_string()),
+        use fsl_replay_base::outcome::front_end_values::FenceCheckCause;
+        let refused = |cause: &FenceCheckCause| {
+            let last_stage = match cause {
+                FenceCheckCause::Extraction(_) => None,
+                FenceCheckCause::OriginalLimit(_) => Some(OutcomeStage::S0),
+            };
+            let details = match cause {
+                FenceCheckCause::Extraction(_) => None,
+                FenceCheckCause::OriginalLimit(limit) => limit.catalog_fields().map(|fields| {
+                    fields
+                        .into_iter()
+                        .map(|(name, value)| (name.to_owned(), serde_json::Value::String(value)))
+                        .collect()
+                }),
+            };
+            Self::new(Operation::Check, last_stage, cause.code().category()).with_diagnostics(vec![
+                OutcomeDiagnostic::new(
+                    cause.cause(),
+                    cause.code().as_str(),
+                    None,
+                    cause.to_string(),
+                )
+                .with_details(details),
             ])
         };
         match failure {

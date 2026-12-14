@@ -1878,6 +1878,7 @@ fn bind_snapshot_population_views<'a>(
                 incomplete,
             }));
         }
+        AdmissionOutcome::Fault(fault) => return Err(Box::new(RunRefusal::Fault(fault))),
         AdmissionOutcome::Refused(_) | AdmissionOutcome::UnknownClosure(_) => {
             return Err(wrong());
         }

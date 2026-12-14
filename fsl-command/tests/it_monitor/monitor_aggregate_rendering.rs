@@ -545,9 +545,9 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
             execution: ProgressClosure::Closed,
         },
         window: Box::new(spine::TimestampedWindow {
-            binding: Some(spine::TraceBinding {
-                profile: TIMESTAMPED.to_owned(),
-                clock_name: "events".to_owned(),
+            binding: Some(fsl_eval::temporal::evidence::TraceBinding {
+                profile: TIMESTAMPED.into(),
+                clock_name: "events".into(),
                 parameters: ClockConfiguration::TimestampedEvent {
                     timestamp_unit: "ix://example/config-version/unit/ms".into(),
                 },

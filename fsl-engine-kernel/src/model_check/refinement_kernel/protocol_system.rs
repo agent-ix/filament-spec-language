@@ -10,19 +10,18 @@ use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolState,
     ProtocolSystem, ProtocolTransition, Sc, SubjectMemory,
 };
-use fsl_eval::simulation::{
-    Cut, Expansion, ExpansionStop, SubjectSystem, TransitionSystem,
-};
-use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_eval::simulation::{Cut, Expansion, ExpansionStop, SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::Budget;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::{Setting, SettingLimits};
 use ix_trace_rs::implements;
 
+pub(super) use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 use fsl_replay_base::refinement::protocol_system::vocabulary::{
     AbstractProtocolSystem as AbstractProtocolSystemData, ProtocolSystemKind, ReplayTransitions,
 };
 pub(super) use fsl_replay_base::refinement::vocabulary::{
-    ProtocolAssumptionFairness, ProtocolCandidate, RequiredTemporalFairness,
+    ProtocolAssumptionFairness, RequiredTemporalFairness,
 };
 
 /// Producer-owned protocol execution over the one native storage type.

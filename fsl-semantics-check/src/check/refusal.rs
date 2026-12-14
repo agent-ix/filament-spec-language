@@ -2874,7 +2874,9 @@ impl TryFrom<Setting> for CheckingLimitKind {
             Setting::S3RationalBits => Ok(Self::RationalBits),
             Setting::S3DecimalLiteralScale => Ok(Self::DecimalLiteralScale),
             Setting::S3DecimalLiteralScaleTotal => Ok(Self::DecimalLiteralScaleTotal),
-            Setting::S1InputBytes
+            Setting::ExtractionSourceBytes
+            | Setting::ExtractionLines
+            | Setting::S1InputBytes
             | Setting::S1Tokens
             | Setting::S1Nodes
             | Setting::S1WorkUnits
