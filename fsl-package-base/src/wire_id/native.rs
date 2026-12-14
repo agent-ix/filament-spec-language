@@ -76,6 +76,53 @@ impl<B: CheckedTraversalBudget + ?Sized> Native<'_, B> {
             locus: locus(),
         })
     }
+    fn compare_keys(
+        &mut self,
+        left: &NodeKey,
+        right: &NodeKey,
+    ) -> Result<std::cmp::Ordering, NativeWireGraphError<B::Error>> {
+        left.compare_with_funding(right, &mut |request| {
+            use filament_exact::ValueFundingRequest;
+            match request {
+                ValueFundingRequest::Work { units } => self.work_units(u128::from(units)),
+                ValueFundingRequest::InitializePayload { initialized_bytes } => {
+                    self.storage(initialized_bytes as u128, initialized_bytes as u128)
+                }
+                ValueFundingRequest::Reserve { bytes } => self.allocation(bytes),
+                ValueFundingRequest::InitializeInteger {
+                    previous_limbs32,
+                    initialized_limbs32,
+                } => {
+                    let after = previous_limbs32
+                        .checked_add(initialized_limbs32)
+                        .ok_or(NativeWireGraphError::SizeOverflow)?;
+                    let bytes = after
+                        .div_ceil(2)
+                        .checked_sub(previous_limbs32.div_ceil(2))
+                        .and_then(|units| units.checked_mul(8))
+                        .ok_or(NativeWireGraphError::SizeOverflow)?;
+                    self.storage(bytes as u128, bytes as u128)
+                }
+            }
+        })
+        .map_err(|failure| match failure {
+            filament_exact::ValueFundingError::Policy(original) => original,
+            filament_exact::ValueFundingError::Allocation { requested } => {
+                NativeWireGraphError::Preparation(
+                    preparation::WireGraphPreparationError::IdentityCopy(
+                        filament_exact::IdentityCopyError::Allocation { requested },
+                    ),
+                )
+            }
+            filament_exact::ValueFundingError::Capacity { requested } => {
+                NativeWireGraphError::Preparation(
+                    preparation::WireGraphPreparationError::IdentityCopy(
+                        filament_exact::IdentityCopyError::Capacity { requested },
+                    ),
+                )
+            }
+        })
+    }
 }
 
 impl<B: CheckedTraversalBudget + ?Sized> KeyProvision for Native<'_, B> {
@@ -201,17 +248,37 @@ impl<B: CheckedTraversalBudget + ?Sized> GraphProvision for Native<'_, B> {
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn add_index(
         &mut self,
-        index: &mut HashMap<NodeKey, u64>,
+        _index: &mut HashMap<NodeKey, u64>,
+        ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         at: u64,
     ) -> Result<(), Self::Error> {
         self.work()?;
-        admit_node_key_comparisons_native(key, index.len(), self.budget)?;
+        let mut low = 0;
+        let mut high = ordered_index.len();
+        while low < high {
+            self.work()?;
+            let middle = low + (high - low) / 2;
+            match self.compare_keys(&ordered_index[middle].0, key)? {
+                std::cmp::Ordering::Less => low = middle + 1,
+                std::cmp::Ordering::Greater => high = middle,
+                std::cmp::Ordering::Equal => {
+                    // The original inverse map keeps the last graph position.
+                    self.work()?;
+                    ordered_index[middle].1 = at;
+                    return Ok(());
+                }
+            }
+        }
         let copy = self.reference(key)?;
-        self.retain(1)?;
-        self.allocation(size_of::<(NodeKey, u64)>())?;
-        index.try_reserve(1)?;
-        index.insert(copy, at);
+        // Prepay the actual existing entries moved by growth and insertion;
+        // capacity is not retained length, and moved slots are not retained twice.
+        if ordered_index.len() == ordered_index.capacity() {
+            self.work_units(ordered_index.len() as u128)?;
+        }
+        self.room(ordered_index)?;
+        self.work_units((ordered_index.len() - low) as u128)?;
+        ordered_index.insert(low, (copy, at));
         Ok(())
     }
 }
@@ -420,3 +487,6 @@ mod tests {
         assert_eq!(original.consumed().storage, 0);
     }
 }
+
+#[cfg(test)]
+mod ordered_index_tests;

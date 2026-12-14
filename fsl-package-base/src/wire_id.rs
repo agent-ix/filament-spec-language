@@ -1449,6 +1449,9 @@ pub struct WireGraph {
     /// Each node's id with its operands resolved, in graph order.
     resolved: Vec<Arc<CheckedNodeId>>,
     index: HashMap<NodeKey, u64>,
+    // Native preparation uses fallible canonical comparisons during ordered insertion.
+    // Diagnostic construction retains its original hash index and custody policy.
+    ordered_index: Vec<(NodeKey, u64)>,
     slots: SlotIndex,
     rows: Vec<Vec<CheckedOperandEntry>>,
 }
@@ -2612,7 +2615,14 @@ impl WireGraph {
 
     /// The graph index of `key`, when it is a node of this graph.
     pub fn index_of(&self, key: &NodeKey) -> Option<u64> {
-        self.index.get(key).copied()
+        if self.ordered_index.is_empty() {
+            self.index.get(key).copied()
+        } else {
+            self.ordered_index
+                .binary_search_by(|(candidate, _)| candidate.cmp(key))
+                .ok()
+                .map(|at| self.ordered_index[at].1)
+        }
     }
 
     /// The key of a document-held `id`: each index segment names the node

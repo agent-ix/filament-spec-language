@@ -196,7 +196,7 @@ fn task_occurrence_lookup_funds_unmatched_collections_before_the_matched_slice()
 #[trace("FR-940-AC-76", "FR-940-AC-67")]
 #[test]
 fn single_selected_task_input_observes_mid_read_cancellation() {
-    let declarations = "taskset Tasks { task first periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 1 lo; task second periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 2 lo; }\nrelease Tasks.first on M::Call::send;\nschedulable TaskClaim on Tasks under fixed_priority;\n";
+    let declarations = "taskset Tasks { task alpha periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 1 lo; task beta periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 2 lo; }\nrelease Tasks.alpha on M::Call::send;\nschedulable TaskClaim on Tasks under fixed_priority;\n";
     let body = crate::analyze_family_support::rpc_body_with(3, ">= 1", ">=", declarations);
     with_input(&body, |bare, owner| {
         let claim = bare.package().schedulability_claims().next().unwrap();
@@ -299,16 +299,18 @@ fn direct_source_task_selection_keeps_original_prefix_and_observes_cancellation(
             assert!(std::ptr::eq(result.unwrap().unwrap().1, claim));
             assert_eq!(original.consumed().work, work);
         } else {
-            let Err(fsl_package::input_preparation::InputPreparationFailure::Stop(
-                InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-                    paid,
-                    denied,
-                    bound: actual,
-                    ..
-                }),
-            )) = result
+            let failure =
+                result.expect_err("direct source selection must retain the first unpaid event");
+            let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+                paid,
+                denied,
+                bound: actual,
+                ..
+            })) = failure.stop()
             else {
-                panic!("direct source selection must retain the first unpaid event");
+                panic!(
+                    "direct source selection must retain the original exhausted cause: {failure:?}"
+                );
             };
             assert_eq!(actual, bound);
             assert_eq!(paid, original.consumed());
@@ -334,17 +336,19 @@ fn direct_source_task_selection_keeps_original_prefix_and_observes_cancellation(
         .accounted_charge(NativeJoinChargeKind::Work, 7, locus())
         .unwrap();
     let result = run(&mut original, &cancel);
-    assert!(matches!(
-        result,
-        Err(
-            fsl_package::input_preparation::InputPreparationFailure::Stop(
-                InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+    let failure = result.expect_err("direct source selection observes the original cancellation");
+    assert!(
+        matches!(
+            failure.stop(),
+            Some(InputPreparationStop::Native(
+                CheckedTraversalBudgetError::Cancelled {
                     cause: CancelCause::Deadline,
                     ..
-                })
-            )
-        )
-    ));
+                }
+            ))
+        ),
+        "{failure:?}"
+    );
     assert_eq!(observed.load(Ordering::Relaxed), stop_at);
     assert!(original.consumed().work >= 7);
     assert!(original.consumed().work < work);

@@ -26,7 +26,10 @@ fn fixture(
         ));
     }
     source.push_str(&format!("taskset Independent {{ task isolated periodic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\nschedulable {prefix}Z on Independent under fixed_priority;\n"));
-    let (checked, packages) = super::super::tests::owner_fixture("", &source);
+    let (checked, packages) = super::super::tests::owner_fixture(
+        "profile t = \"filament.temporal.complete/v1\";",
+        &source,
+    );
     let emission = fsl_package::emit(
         &checked,
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 24)),

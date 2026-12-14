@@ -179,9 +179,17 @@ fn native_lookup_miss_keeps_original_exact_boundary_and_observing_stop() {
     });
     retained.set(cancel.clone()).unwrap();
     let (original, failure) = miss_case(&package, u64::MAX, &cancel);
-    assert!(matches!(
-        stop(failure.unwrap()),
-        InputPreparationStop::Cancelled(CancelCause::Deadline)
-    ));
+    let cancellation = stop(failure.unwrap());
+    assert!(
+        matches!(
+            cancellation,
+            InputPreparationStop::Cancelled(CancelCause::Deadline)
+                | InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+                    cause: CancelCause::Deadline,
+                    ..
+                })
+        ),
+        "retain only the original Deadline cancellation: {cancellation:?}"
+    );
     assert!(original.consumed().work >= 7 && original.consumed().work < required);
 }

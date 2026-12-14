@@ -224,6 +224,7 @@ pub(super) trait GraphProvision: KeyWork {
     fn add_index(
         &mut self,
         index: &mut HashMap<NodeKey, u64>,
+        _ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         position: u64,
     ) -> Result<(), Self::Error>;
@@ -321,6 +322,7 @@ impl GraphProvision for UnmeteredKey {
     fn add_index(
         &mut self,
         index: &mut HashMap<NodeKey, u64>,
+        _ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         position: u64,
     ) -> Result<(), Self::Error> {
@@ -409,10 +411,11 @@ fn build<'a, P: GraphProvision>(
     }
     let mut finished = Vec::new();
     let mut index = HashMap::new();
+    let mut ordered_index = Vec::new();
     for key in keys.into_iter().flatten() {
         provision.work()?;
         let position = provision.position(finished.len())?;
-        provision.add_index(&mut index, &key, position)?;
+        provision.add_index(&mut index, &mut ordered_index, &key, position)?;
         provision.room(&mut finished)?;
         finished.push(key);
     }
@@ -420,6 +423,7 @@ fn build<'a, P: GraphProvision>(
         keys: finished,
         resolved,
         index,
+        ordered_index,
         slots: SlotIndex::default(),
         rows: Vec::new(),
     })
@@ -629,6 +633,7 @@ impl<B: DiagnosticPreparationBudget + ?Sized> GraphProvision for CallerKey<'_, B
     fn add_index(
         &mut self,
         index: &mut HashMap<NodeKey, u64>,
+        _ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         position: u64,
     ) -> Result<(), Self::Error> {
