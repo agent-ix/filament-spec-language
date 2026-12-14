@@ -1337,6 +1337,10 @@ answer, so that an empty or mislabelled export cannot agree by accident.
 | FR-1051-AC-38 | Closed existential witness settlement checks that there is an initial state, the path count and that each path's initial index equals its position before judging paths. No initial states, or missing, duplicate, out-of-order or out-of-range initial indices, never settle `Proved`; complete true witnesses still settle `Proved` after recomputation. | Test |
 | FR-1051-AC-39 | `arch-lint trusted-base` inventories the closed hyper, operation-contract and closed existential settlement entries, reports their paths and rejects a missing entry or one outside the settling class. | Test |
 | FR-1051-AC-40 | For the true event-position existential claim with body `true`, a forged `Trapped` outcome whose initial index is outside the admitted initial list is refused, including index zero when that list is empty; it never settles `Refuted`. A genuine trap for an admitted initial state still settles refuted after the closed execution judgement finds no witness there. | Test |
+| FR-1051-AC-41 | External code cannot construct or mutate ModelTraceReplayResult or ModelTraceSettlement, including with test-support enabled; their observations, hints and terminal keys remain readable. No public observation-to-authority conversion exists. | Test |
+| FR-1051-AC-42 | Each listed settlement family accepts replay request data and executes its independent checker, not a replay result or callback. External callback substitution fails at the intended parameter; a genuine counterexample still reproduces. arch-lint inventories each entry and checks nested fields, receivers, aliases, traits and associated types with the existing four checker-subject guards. | Test |
+| FR-1051-AC-43 | Proof, replay and retained context use one selected owner, occurrence, item kind, binding, ordered initial scope, clocks and original resource handles. Foreign repeated transport members are refused before evidence publication; genuine inputs retain the existing result and typed resource/cancellation refusal. Proof provision remains lazy after stored-shape validation. | Test |
+| FR-1051-AC-44 | Per-step Initial settlement is bound to its original SMT request and Base query. Only initial-only evidence of InitialNotAbstract at its matching original index refutes. Later failure, lasso, wrong index or binding, or absent evidence never refutes Initial; interruption retains its native cause, and a Step counterexample remains InductionNotClosed. | Test |
 
 ### Settlement replay authority
 
@@ -1376,13 +1380,6 @@ identity decoder is required by this projection.
 
 Export trace settlement SHALL execute its own native replay; a helper that
 accepts a replay observation is private to that implementation.
-
-| ID | Criteria | Verification |
-| --- | --- | --- |
-| FR-1051-AC-41 | External code cannot construct or mutate ModelTraceReplayResult or ModelTraceSettlement, including with test-support enabled; their observations, hints and terminal keys remain readable. No public observation-to-authority conversion exists. | Test |
-| FR-1051-AC-42 | Each listed settlement family accepts replay request data and executes its independent checker, not a replay result or callback. External callback substitution fails at the intended parameter; a genuine counterexample still reproduces. arch-lint inventories each entry and checks nested fields, receivers, aliases, traits and associated types with the existing four checker-subject guards. | Test |
-| FR-1051-AC-43 | Proof, replay and retained context use one selected owner, occurrence, item kind, binding, ordered initial scope, clocks and original resource handles. Foreign repeated transport members are refused before evidence publication; genuine inputs retain the existing result and typed resource/cancellation refusal. Proof provision remains lazy after stored-shape validation. | Test |
-| FR-1051-AC-44 | Per-step Initial settlement is bound to its original SMT request and Base query. Only initial-only evidence of InitialNotAbstract at its matching original index refutes. Later failure, lasso, wrong index or binding, or absent evidence never refutes Initial; interruption retains its native cause, and a Step counterexample remains InductionNotClosed. | Test |
 
 ## Status
 
