@@ -865,9 +865,8 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         }
     }
 
-    // A caller of a public function can observe the types in its return
-    // signature. Expand only from already-referenced API items so unrelated
-    // public declarations remain unused.
+    // Referenced API items expose their public field and signature types.
+    // Unreferenced declarations do not seed this transitive heap worklist.
     let mut reachable: Vec<_> = production_uses.iter().cloned().collect();
     while let Some(item) = reachable.pop() {
         if let Some(targets) = reachability.remove(&item) {
@@ -1208,12 +1207,6 @@ fn collect_api_items(
         {
             continue;
         }
-        let mut imports = ImportCollector {
-            dependencies: &package.dependencies,
-            local_aliases: BTreeMap::new(),
-            references: BTreeSet::new(),
-        };
-        imports.visit_file(&syntax);
         let mut collector = ExportCollector {
             package: &package.name,
             resolution: resolution_files.contains(&module_path),
@@ -1224,7 +1217,6 @@ fn collect_api_items(
             pending_reachability,
             pending_return_types,
             dependencies: &package.dependencies,
-            local_aliases: &imports.local_aliases,
             reexports: &mut reexports,
             support_modules: &mut support_modules,
             unsupported_macro_forms: &mut unsupported_macro_forms,
@@ -2316,7 +2308,6 @@ struct ExportCollector<'a> {
     pending_reachability: &'a mut Vec<PendingReachability>,
     pending_return_types: &'a mut Vec<PendingReturnType>,
     dependencies: &'a BTreeMap<String, String>,
-    local_aliases: &'a BTreeMap<String, Reference>,
     reexports: &'a mut Vec<Reexport>,
     support_modules: &'a mut Vec<Vec<String>>,
     unsupported_macro_forms: &'a mut Vec<String>,
@@ -2403,10 +2394,39 @@ impl ExportCollector<'_> {
             .filter(|references| !references.is_empty())
             .collect::<Vec<_>>();
         if !targets.is_empty() {
+            if from.kind == "field" {
+                if let Some((owner, _)) = from.path.rsplit_once("::") {
+                    for kind in ["struct", "union"] {
+                        let key = ApiKey {
+                            package: from.package.clone(),
+                            kind: kind.to_owned(),
+                            path: owner.to_owned(),
+                        };
+                        if self.items.contains_key(&key) {
+                            self.pending_reachability.push(PendingReachability {
+                                from: key,
+                                target_candidates: targets.clone(),
+                            });
+                        }
+                    }
+                }
+            }
             self.pending_reachability.push(PendingReachability {
                 from,
                 target_candidates: targets,
             });
+        }
+    }
+
+    fn relate_signature(&mut self, function: ApiKey, signature: &syn::Signature) {
+        for input in &signature.inputs {
+            if let syn::FnArg::Typed(argument) = input {
+                self.relate_type(function.clone(), &argument.ty);
+            }
+        }
+        if let syn::ReturnType::Type(_, ty) = &signature.output {
+            self.relate_type(function.clone(), ty);
+            self.relate_return_type(function, ty);
         }
     }
 
@@ -2438,12 +2458,6 @@ impl ExportCollector<'_> {
                 path: path[1..].to_vec(),
                 glob: false,
             }];
-        }
-        if let Some(alias) = self.local_aliases.get(first) {
-            let mut reference = alias.clone();
-            reference.path.extend(path[1..].iter().cloned());
-            reference.glob = false;
-            return vec![reference];
         }
         local_path_candidates(&self.module_path, path)
             .into_iter()
@@ -2531,6 +2545,8 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         self.visit_module(item);
     }
 
+    fn visit_block(&mut self, _block: &'ast syn::Block) {}
+
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
         if is_public(&item.vis) {
             let function_path = self.item_path(&item.sig.ident.to_string());
@@ -2539,15 +2555,14 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                 "function",
                 self.test_support || has_test_support(&item.attrs),
             );
-            if let syn::ReturnType::Type(_, ty) = &item.sig.output {
-                let function = ApiKey {
+            self.relate_signature(
+                ApiKey {
                     package: self.package.to_owned(),
                     kind: "function".to_owned(),
                     path: function_path.join("::"),
-                };
-                self.relate_type(function.clone(), ty);
-                self.relate_return_type(function, ty);
-            }
+                },
+                &item.sig,
+            );
         }
         syn::visit::visit_item_fn(self, item);
     }
@@ -2631,6 +2646,18 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                         path: path.join("::"),
                     });
                 }
+                for field in &variant.fields {
+                    if !crate::walk::has_cfg_test(&field.attrs) {
+                        self.relate_type(
+                            ApiKey {
+                                package: self.package.to_owned(),
+                                kind: "enum".to_owned(),
+                                path: type_path.join("::"),
+                            },
+                            &field.ty,
+                        );
+                    }
+                }
             }
         }
         syn::visit::visit_item_enum(self, item);
@@ -2703,6 +2730,16 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                             BindingNamespaces::VALUE
                         },
                     );
+                    if let syn::TraitItem::Fn(function) = member {
+                        self.relate_signature(
+                            ApiKey {
+                                package: self.package.to_owned(),
+                                kind: "trait-item".to_owned(),
+                                path: path.join("::"),
+                            },
+                            &function.sig,
+                        );
+                    }
                 }
             }
         }
@@ -2723,9 +2760,17 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
                             let mut path = owner.clone();
                             path.push(function.sig.ident.to_string());
                             self.add(
-                                path,
+                                path.clone(),
                                 "method",
                                 self.test_support || has_test_support(&function.attrs),
+                            );
+                            self.relate_signature(
+                                ApiKey {
+                                    package: self.package.to_owned(),
+                                    kind: "method".to_owned(),
+                                    path: path.join("::"),
+                                },
+                                &function.sig,
                             );
                         }
                     }
@@ -4614,6 +4659,88 @@ mod tests {
                 && error.contains("lib.rs")
                 && error.contains("source-file cycle"),
             "cycle names its declaration and file: {error}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_block_imports_do_not_change_module_payload_bindings() {
+        let mut inventories = Vec::new();
+        for helper in [
+            "",
+            "fn inner() { use crate::local::Record; let _ = Record; }",
+        ] {
+            let root = workspace_use_fixture("fn inspect(v: &provider::Envelope) { let _ = &v.payload; } fn scoped() { use provider::Scoped; let _ = Scoped; }", "");
+            fs::write(root.path().join("provider/src/lib.rs"), format!("pub mod expected {{ pub struct Record; }} pub mod local {{ pub struct Record; }} mod facade {{ use crate::expected::Record; pub struct Envelope {{ pub payload: Record }} {helper} }} pub use facade::Envelope; pub struct Scoped;")).expect("scoped provider");
+            let scan = scan_public_surface(root.path()).expect("scoped scan");
+            let used_types: BTreeSet<_> = scan
+                .items
+                .iter()
+                .filter(|key| {
+                    key.package == "provider"
+                        && key.kind == "struct"
+                        && !scan.unused.contains_key(*key)
+                })
+                .map(|key| key.path.as_str())
+                .collect();
+            assert_eq!(
+                used_types,
+                BTreeSet::from(["Scoped", "expected::Record", "facade::Envelope"]),
+                "only the actual payload binding and genuine external scoped use count"
+            );
+            inventories.push(scan.unused);
+        }
+        assert_eq!(
+            inventories[0], inventories[1],
+            "a function-local import cannot change the public payload type set"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_referenced_signatures_and_fields_reach_types_transitively() {
+        let root = workspace_use_fixture("fn inspect<T: provider::Contract>(_: &provider::Outer, _: &provider::Choice, _: &provider::Union) { provider::consume(None); provider::Service::consume(None); T::accept(None); }", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Input; pub fn consume(_: Option<Input>) {} pub struct Outer { pub middle: Middle, hidden: PrivatePayload } pub struct Middle { pub leaf: Leaf } pub struct Leaf { pub cycle: Option<Box<Outer>> } pub struct Dormant; pub fn unused() -> Dormant { Dormant } pub struct PrivatePayload; pub struct Service; pub struct MethodInput; pub struct MethodDormant; impl Service { pub fn consume(_: Option<MethodInput>) {} pub fn unused() -> MethodDormant { MethodDormant } } pub struct TraitInput; pub trait Contract { fn accept(_: Option<TraitInput>); } pub struct VariantPayload; pub enum Choice { Value(VariantPayload) } pub struct UnionPayload; pub union Union { pub value: std::mem::ManuallyDrop<UnionPayload> }").expect("signature provider");
+        let scan = scan_public_surface(root.path()).expect("signature scan");
+        for name in [
+            "Input",
+            "Outer",
+            "Middle",
+            "Leaf",
+            "MethodInput",
+            "TraitInput",
+            "VariantPayload",
+            "UnionPayload",
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "struct".into(),
+                path: name.into(),
+            };
+            assert!(
+                !scan.unused.contains_key(&key),
+                "referenced API types reach {name}"
+            );
+        }
+        for name in ["Dormant", "MethodDormant", "PrivatePayload"] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "struct".into(),
+                path: name.into(),
+            };
+            assert!(
+                scan.unused.contains_key(&key),
+                "unreferenced signatures and private fields do not seed {name}"
+            );
+        }
+        let field = ApiKey {
+            package: "provider".into(),
+            kind: "field".into(),
+            path: "Outer::middle".into(),
+        };
+        assert!(
+            scan.unused.contains_key(&field),
+            "type reachability does not invent a field access"
         );
     }
 
