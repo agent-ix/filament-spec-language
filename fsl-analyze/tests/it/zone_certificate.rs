@@ -8,6 +8,7 @@
 
 mod false_claim_tests;
 mod mutation_tests;
+mod terminal_classification;
 
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
