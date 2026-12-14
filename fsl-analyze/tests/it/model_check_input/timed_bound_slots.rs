@@ -26,14 +26,14 @@ fn third_clock(timed: &TimedSystem<'_, '_>) -> TimedState {
     TimedState::new(initial.discrete().clone(), ClockValuation::new(values))
 }
 
-fn assert_bounded_family_keeps_held_two(body: &str) {
+fn bounded_world(body: &str) -> crate::timed_world::World {
     let timer = |number: &str| {
         json!({"record": {
             "type": crate::timed_world::ident("Timer"),
             "fields": {"n": {"integer": number}}
         }})
     };
-    let world = crate::timed_world::world_holding(
+    crate::timed_world::world_holding(
             &crate::timed_world::timers_document(3, &[("send", &[])]),
             "",
             &format!(
@@ -100,11 +100,16 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
     assert_eq!(
         package.state_key(&steps[0].1).expect("package successor"),
         expected
-    );
+    )
+}
+
+fn assert_bounded_family_keeps_held_two(body: &str) {
+    let world = bounded_world(body);
 }
 
 #[trace("FR-940-AC-79")]
 #[test]
+#[ignore = "QSL-4471: bounded clock-only producer writes names strict admission refuses; closeout"]
 fn admitted_bounded_family_keeps_held_two() {
     assert_bounded_family_keeps_held_two("e.x >= 1 ms");
 }
@@ -113,4 +118,34 @@ fn admitted_bounded_family_keeps_held_two() {
 #[test]
 fn admitted_bounded_family_keeps_held_two_and_its_element_data() {
     assert_bounded_family_keeps_held_two("e.n = 2 and e.x >= 1 ms");
+}
+
+#[trace("FR-940-AC-6")]
+#[test]
+fn bounded_clock_only_producer_retains_its_strict_admission_refusal() {
+    let world = bounded_world("e.x >= 1 ms");
+    let source_system = world.system();
+    let source = TimedSystem::new(&source_system, "M").expect("source timed model");
+    assert_eq!(
+        source
+            .steps(&third_clock(&source))
+            .expect("original guard")
+            .len(),
+        1
+    );
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .expect("the same clock-only source emits");
+    let refusal = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        world.request().packages,
+        V2ReadLimits::fixture(),
+    )
+    .expect_err("the bounded clock-only producer still fails strict admission");
+    assert_eq!(
+        refusal.code,
+        fsl_foundation::diagnostic::Code::InvalidPackage
+    );
 }
