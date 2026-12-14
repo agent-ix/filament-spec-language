@@ -385,7 +385,10 @@ fn small_protocol_one_short_original_chain_names_each_actual_work_bound() {
             };
             assert_eq!(bound, need - 1);
             assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+            assert_eq!(denied.amount, 1);
+            assert_eq!(paid.work, need - 1);
             assert_eq!(paid, original.consumed());
+            assert_eq!(original.first_unpaid(), Some(denied));
             assert_eq!(
                 failure.limit().unwrap().setting(),
                 fsl_foundation::Setting::I2WorkUnits
