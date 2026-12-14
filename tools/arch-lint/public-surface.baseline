@@ -3106,6 +3106,8 @@ baseline	fsl-engine-explicit	field	model_check::check::ProtocolCheckRequest::wor
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalCheckOutcome::non_zeno
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalCheckOutcome::outcome
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalLimits::max_automaton_states
+baseline	fsl-engine-explicit	field	model_check::digital::DigitalLimits::max_states
+baseline	fsl-engine-explicit	field	model_check::digital::DigitalLimits::max_transitions
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalRequest::clause
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalRequest::facts
 baseline	fsl-engine-explicit	field	model_check::digital::DigitalRequest::letters
