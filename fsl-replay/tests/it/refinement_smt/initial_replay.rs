@@ -306,7 +306,7 @@ fn an_initial_candidate_requires_its_defined_true_concrete_hypotheses() {
     for (body, expected) in [
         ("self.value = 1", true),
         ("self.value = 0", false),
-        ("1 / 0 = 0", false),
+        ("1 div 0 = 0", false),
     ] {
         let world = with_hypothesis(body);
         let payload = initial_failure(&world);

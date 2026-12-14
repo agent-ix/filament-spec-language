@@ -177,7 +177,7 @@ mod tests {
         let world = World::with(
             Variant::CAS,
             &format!(
-                "{}\ninvariant UndefinedH using v on Impl::Counter at current {{ 1 / 0 = 0 }}",
+                "{}\ninvariant UndefinedH using v on Impl::Counter at current {{ 1 div 0 = 0 }}",
                 cas_refines_counter()
             ),
         );
