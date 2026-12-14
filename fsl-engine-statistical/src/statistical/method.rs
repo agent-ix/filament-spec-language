@@ -6,6 +6,7 @@
 use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive, Zero};
@@ -157,6 +158,7 @@ fn binomial_precision(n: u64) -> u64 {
 /// One outward-rounded binomial tail. The fixed-point weights are scaled
 /// relative to the largest term in the requested tail, which preserves
 /// relative precision even for a small tail.
+#[implements("FR-192-AC-8", "FSpec-FR-408-AC-8")]
 fn binomial_tail(
     k: u64,
     n: u64,
@@ -274,6 +276,7 @@ impl BinaryInterval {
 /// The exact Clopper–Pearson decision for one binomial count. Only the
 /// outward upper tail bounds participate in the decision (ADR-024 ST-9,
 /// ST-11).
+#[implements("FR-189-AC-16")]
 pub(crate) fn clopper_pearson_decision(
     bound: &ClaimBound,
     held: u64,
@@ -303,6 +306,7 @@ pub(crate) fn clopper_pearson_decision(
 /// The outward Clopper–Pearson interval found with 64 bisection steps
 /// (ADR-024 ST-11). The lower endpoint uses `β`; the upper endpoint uses
 /// `α`.
+#[implements("FR-189-AC-16")]
 pub(crate) fn clopper_pearson_interval(
     held: u64,
     samples: u64,

@@ -752,14 +752,19 @@ fn halted(halt: SampleHalt) -> Result<TestEnd, StatisticalRefusal> {
     })
 }
 
-/// The test's end when an exact Clopper–Pearson tail stops: the clause
-/// meter's refusal of the next tail charge is the meter budget's stop, so it
-/// settles that budget's `limit-reached` (FSpec FR-408-AC-8, FR-192-AC-8);
-/// a broken invariant stays a refusal.
-#[implements("FR-741-AC-6", "FR-192-AC-8")]
-fn tail_stop(stop: TailStop) -> Result<TestEnd, StatisticalRefusal> {
-    match stop {
-        TailStop::Meter(incomplete) => Ok(TestEnd::Stopped(StatisticalStop::Expansion(
+/// The test's end when an exact Clopper–Pearson tail stops. The clause
+/// meter denies a tail charge both when its handle is cancelled and when
+/// its budget is spent, so the cause the handle tripped with decides: a
+/// cancellation keeps its existing `cancelled` cause, and only a genuine
+/// shortage is the meter budget's `limit-reached` (FSpec FR-408-AC-8,
+/// FR-192-AC-8). A broken invariant stays a refusal.
+#[implements("FR-741-AC-6", "FR-192-AC-8", "FSpec-FR-408-AC-8")]
+fn tail_stop(stop: TailStop, cancel: &Cancel) -> Result<TestEnd, StatisticalRefusal> {
+    match (stop, cancel.tripped()) {
+        (TailStop::Meter(_), Some(cause)) => {
+            Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)))
+        }
+        (TailStop::Meter(incomplete), None) => Ok(TestEnd::Stopped(StatisticalStop::Expansion(
             ExpansionStop {
                 cause: filament_semantic_value::catalog::CatalogCode::new(
                     "resource_exhausted",
@@ -769,7 +774,7 @@ fn tail_stop(stop: TailStop) -> Result<TestEnd, StatisticalRefusal> {
                 allocation_requested: None,
             },
         ))),
-        TailStop::Fault(fault) => Err(StatisticalRefusal::Internal(fault)),
+        (TailStop::Fault(fault), _) => Err(StatisticalRefusal::Internal(fault)),
     }
 }
 
@@ -990,7 +995,7 @@ impl Plan<'_> {
                         });
                         match decided {
                             Ok(decided) => decided,
-                            Err(stop) => return tail_stop(stop),
+                            Err(stop) => return tail_stop(stop, self.cancel),
                         }
                     }
                     StatisticalMethod::Okamoto | StatisticalMethod::Regenerative { .. } => {

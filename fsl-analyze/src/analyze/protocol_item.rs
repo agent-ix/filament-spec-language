@@ -33,7 +33,7 @@ use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 
 use super::clause_item::{
-    clause_name, replay_wire, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
+    clause_name, replay_wire_over, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
     WireParts, CLAUSE_TRANSCRIPT,
 };
 use super::derived_item::NoLetters;
@@ -520,7 +520,8 @@ fn replay_emission(
     "FR-941-AC-8",
     "FR-620-AC-22",
     "FR-730-AC-1",
-    "FR-730-AC-2"
+    "FR-730-AC-2",
+    "FR-621-AC-31"
 )]
 fn replay_protocol(
     inputs: &ReplayInputs<'_, '_>,
@@ -632,7 +633,8 @@ fn replay_protocol(
             occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
             transcript: CLAUSE_TRANSCRIPT,
         };
-        let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
+        let emission = replay_emission(inputs, unavailable)?;
+        let (wire, envelope) = replay_wire_over(inputs, &emission, shape, payload, output_owner)?;
         replay_protocol_trace_with_temporal_selections(
             wire,
             inputs.binding.packages,

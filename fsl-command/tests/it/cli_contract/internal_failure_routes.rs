@@ -124,11 +124,14 @@ fn analyze_clopper_pearson_beyond_the_work_allowance_is_limit_reached() {
         assert_eq!(claim["record"]["cause"]["kind"], "limit-reached", "{claim}");
         assert_eq!(claim["record"]["cause"]["limit"], "work_units", "{claim}");
         assert_eq!(claim["record"]["cause"]["value"], bound, "{claim}");
-        assert!(
-            claim.to_string().contains("accounting.work_units"),
+        assert_eq!(
+            claim["record"]["cause"]["setting"], "accounting.work_units",
             "{claim}"
         );
+        assert!(claim["record"].get("truth").is_none(), "{claim}");
+        assert!(claim["record"].get("decision").is_none(), "{claim}");
         assert!(claim["record"].get("measured").is_none(), "{claim}");
+        assert!(claim.get("verdict").is_none(), "{claim}");
     }
 
     let outcome = analyze_with(&request, &[("accounting.work_units", 100_000_000)]);
@@ -192,4 +195,50 @@ fn analyze_protocol_with_unconfigured_clock_reports_the_missing_selection() {
             .is_some_and(|reason| reason.contains("no selected clock configuration")),
         "{flow}"
     );
+}
+
+/// FR-621-AC-31: an authored untimed temporal clause over the parts-saga
+/// `PartFlow` protocol, `always[0,1] holds(job.reworks = 1)`, is violated
+/// from the start. Without a `clocks` member, the source's compensation
+/// clock `line-clock` has no selection, so the replay that settles the
+/// counterexample needs an emission the emitter refuses, and the item
+/// reports that typed refusal (`missing_declaration`, `missing-selection`).
+/// With the clock selected, the run settles without an internal failure and
+/// no item reports the missing selection.
+#[test]
+#[trace("FR-621-AC-31")]
+fn analyze_authored_protocol_formula_with_unconfigured_clock_reports_the_missing_selection() {
+    let outcome = analyze_with(
+        &fixture("parts-saga/requests/analyze/formula-unconfigured-clock.json"),
+        &[],
+    );
+    assert_no_internal_failure(&outcome);
+    let document = outcome.expect("analyze", "refusal", 20);
+    let formula = item(&outcome, "ReworkedAtOnce");
+    assert_eq!(formula["category"], "refusal", "{document}");
+    assert_eq!(formula["record"]["settled_by"], "disposition", "{formula}");
+    assert_eq!(
+        formula["record"]["diagnostic"]["code"], "missing_declaration",
+        "{formula}"
+    );
+    assert_eq!(
+        formula["record"]["diagnostic"]["cause"], "missing-selection",
+        "{formula}"
+    );
+
+    let selected = analyze_with(
+        &fixture("parts-saga/requests/analyze/formula-selected-clock.json"),
+        &[],
+    );
+    assert_no_internal_failure(&selected);
+    let document = &selected.document;
+    for diagnostic in document["diagnostics"].as_array().into_iter().flatten() {
+        assert_ne!(diagnostic["cause"], "missing-selection", "{document}");
+    }
+    for settled in document["items"].as_array().into_iter().flatten() {
+        assert_ne!(
+            settled["record"]["diagnostic"]["cause"], "missing-selection",
+            "{document}"
+        );
+    }
 }
