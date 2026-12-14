@@ -2996,32 +2996,47 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         closure_stutters: Vec::new(),
     };
     let payload = ConformanceCounterexample::Protocol(Box::new(found));
-    let replay = |bound| {
+    let certificate = fsl_analyze::model_check::protocol_certificate_request(
+        crate::package_protocol_forms::copied_subject(&subject),
+        &[],
+        ModelCheckItem::DeadlockFreedom,
+        None,
+        None,
+        None,
+        Some(4),
+    )
+    .expect("original checked protocol owner");
+    let (_, claim) = protocol_anchor(&world.package, "R");
+    let limits = ModelCheckLimits::default();
+    let cancel = Cancel::new();
+    let replay = |bound, replay_limits| {
+        let request = fsl_replay::GlobalConformanceRequest {
+            subject: &certificate.subject,
+            claim: &claim,
+            limits: &limits,
+            replay_limits,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: bound,
+            cancel: &cancel,
+        };
         replay_counterexample(
-            &subject,
+            fsl_analyze::protocol_analysis::conformance::ConformanceReplaySelection::Protocol(
+                &request,
+            ),
             &payload,
-            bound,
-            ReplayLimits::default(),
-            &Cancel::new(),
-            None,
-            None,
         )
     };
     assert_eq!(
-        replay(Some(4)).expect("replays"),
+        replay(Some(4), ReplayLimits::default()).expect("replays"),
         ConformanceReplay::Reproduced
     );
-    assert!(replay(None).is_err(), "the fourth activation is over 3");
-    let refused = replay_counterexample(
-        &subject,
-        &payload,
-        Some(4),
-        ReplayLimits::default().with_input_bytes(1),
-        &Cancel::new(),
-        None,
-        None,
-    )
-    .expect_err("the real protocol payload exceeds one byte");
+    assert!(
+        replay(None, ReplayLimits::default()).is_err(),
+        "the fourth activation is over 3"
+    );
+    let refused = replay(Some(4), ReplayLimits::default().with_input_bytes(1))
+        .expect_err("the real protocol payload exceeds one byte");
     assert_eq!(
         refused.code().to_string(),
         "stage_limit_exceeded/input-bytes-exceeded"
@@ -3092,13 +3107,14 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
     };
     let replay = |payload: &ConformanceCounterexample, bound| {
         replay_counterexample(
-            &subject,
+            fsl_analyze::protocol_analysis::conformance::ConformanceReplaySelection::Recording {
+                subject: &subject,
+                limits: ReplayLimits::default().with_input_bytes(bound),
+                cancel: &Cancel::new(),
+                selected_execution_instance: Some(&selected_instance),
+                selected_workflow_bindings: None,
+            },
             payload,
-            None,
-            ReplayLimits::default().with_input_bytes(bound),
-            &Cancel::new(),
-            Some(&selected_instance),
-            None,
         )
     };
     assert_eq!(
@@ -3195,17 +3211,18 @@ fn recording_replay_closed_absence_compares_its_actual_checked_target_without_na
     });
     let replay = |recording: &Json, deciding_node| {
         replay_counterexample(
-            &subject,
+            fsl_analyze::protocol_analysis::conformance::ConformanceReplaySelection::Recording {
+                subject: &subject,
+                limits: ReplayLimits::default(),
+                cancel: &Cancel::new(),
+                selected_execution_instance: Some(&selected_instance),
+                selected_workflow_bindings: None,
+            },
             &ConformanceCounterexample::Recording {
                 recording: serde_json::to_vec(recording).expect("original recording"),
                 trace_position: None,
                 deciding_node,
             },
-            None,
-            ReplayLimits::default(),
-            &Cancel::new(),
-            Some(&selected_instance),
-            None,
         )
     };
     assert_eq!(

@@ -1183,6 +1183,7 @@ fn replay_both(
         &envelope,
         None,
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     ));
 }
 
