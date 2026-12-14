@@ -98,6 +98,9 @@ pub(super) fn restore(
     system: &ModelSystem<'_>,
     cx: &mut Context<'_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
+    if cx.policy_wire == PolicyWire::Native {
+        return Ok(choice.clone());
+    }
     if cx.ordinary_operations.is_none() {
         let mut texts = Vec::new();
         for text in system.operation_identity_texts() {

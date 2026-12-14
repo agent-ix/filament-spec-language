@@ -38,6 +38,11 @@ const PROFILE: &str = "filament.probability-objective/dtmc-long-run/v1";
 const WEIGHTED_PROFILE: &str = "filament.probability-objective/dtmc-weighted-long-run/v1";
 mod ordinary_choice;
 mod zero_weight;
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum PolicyWire {
+    Native,
+    Weighted,
+}
 
 /// Candidate evidence for one complete recurrent component.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -279,6 +284,11 @@ fn read(bytes: &[u8], cx: &mut Context<'_>) -> Result<Decoded, ProbabilityDocume
             .map(|p| p.node()),
         Some(filament_canonical::Node::String(WEIGHTED_PROFILE))
     );
+    cx.policy_wire = if weighted {
+        PolicyWire::Weighted
+    } else {
+        PolicyWire::Native
+    };
     drop(parsed);
     let (wire, weight) = if weighted {
         let wire: Document<WeightedObjective> =
@@ -536,7 +546,16 @@ fn parse_long_run_policy_choice(
     bytes: &str,
     cx: &mut Context<'_>,
 ) -> Result<LongRunPolicyChoice, ProbabilityDocumentError> {
-    Ok(match ordinary_choice::read(bytes.as_bytes(), cx)? {
+    let choice = match cx.policy_wire {
+        PolicyWire::Weighted => ordinary_choice::read(bytes.as_bytes(), cx)?,
+        PolicyWire::Native => read_scheduler_choice(
+            bytes.as_bytes(),
+            cx.limits,
+            cx.cancel,
+            (&mut cx.meter, &mut cx.storage),
+        )?,
+    };
+    Ok(match choice {
         super::super::ProbabilisticSchedulerChoice::Deterministic(action) => {
             LongRunPolicyChoice::Deterministic(action)
         }
@@ -558,6 +577,7 @@ struct Events<'a> {
 #[implements("FSpec-FR-412-AC-29", "FSpec-FR-412-AC-30")]
 fn policy_choices(
     document: &LongRunProbabilityDocument,
+    policy_wire: PolicyWire,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<Vec<filament_canonical::Document>>, ProbabilityDocumentError> {
@@ -578,7 +598,10 @@ fn policy_choices(
                     super::super::ProbabilisticSchedulerChoice::Randomized(distribution.clone())
                 }
             };
-            let bytes = ordinary_choice::write(&choice, limits, cancel)?;
+            let bytes = match policy_wire {
+                PolicyWire::Weighted => ordinary_choice::write(&choice, limits, cancel)?,
+                PolicyWire::Native => write_scheduler_choice(&choice, limits, cancel)?,
+            };
             rows.push(
                 filament_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
                     .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?,
@@ -751,7 +774,7 @@ pub fn write_long_run_probability_certificate(
         document,
         weight: None,
         text: writer::Text::new(limits, cancel),
-        choices: policy_choices(document, limits, cancel)?,
+        choices: policy_choices(document, PolicyWire::Native, limits, cancel)?,
     };
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
     let result = writer::encode_reserved(&events, limits.bytes, &admission);
@@ -781,7 +804,7 @@ pub fn write_weighted_long_run_probability_certificate(
         document: &document.certificate,
         weight: Some(&document.weight),
         text: writer::Text::new(limits, cancel),
-        choices: policy_choices(&document.certificate, limits, cancel)?,
+        choices: policy_choices(&document.certificate, PolicyWire::Weighted, limits, cancel)?,
     };
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
     let result = writer::encode_reserved(&events, limits.bytes, &admission);
@@ -808,6 +831,7 @@ struct Subject {
 }
 
 struct Context<'a> {
+    policy_wire: PolicyWire,
     ordinary_operations: Option<crate::written_operation::OperationIdentities>,
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
@@ -827,6 +851,7 @@ struct Context<'a> {
 impl<'a> Context<'a> {
     fn new(limits: ProbabilityDocumentLimits, cancel: &'a Cancel) -> Self {
         Self {
+            policy_wire: PolicyWire::Native,
             ordinary_operations: None,
             limits,
             cancel,

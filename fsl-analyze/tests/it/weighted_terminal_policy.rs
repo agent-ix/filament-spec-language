@@ -17,12 +17,22 @@ fn q(n: i64, d: i64) -> Rational {
     Rational::new(Integer::from(n), Integer::from(d)).unwrap()
 }
 fn world(terminal: bool) -> World {
+    world_with_weight(terminal, true)
+}
+fn world_with_weight(terminal: bool, weighted: bool) -> World {
     let package = "test/weighted-terminal-policy";
-    World::new(&Model { package,object:"Node",population:"nodes",key:"s",
+    let mut model = Model { package,object:"Node",population:"nodes",key:"s",
         integers:vec![("Phase",0,0)],fields:vec![("phase",format!("ix://{package}/Phase"))],
         operations:vec![Operation{name:"tick",parameters:vec![],modifies:vec!["phase"],deletes:false}],
         body:format!("pre Enabled using v on M::Node::tick {{ {} }}\npost Same using v on M::Node::tick {{ self.phase = 0 }}\nreward cost on Node::tick = 0;\nterminal End using v on M when {{ {terminal} }};\nprobabilistic Low using inf on M over (s: M::Node) under every scheduler on origin {{ long_run_fraction holds(true) weighted by cost >= rational(3,4) }}\nprobabilistic High using inf on M over (s: M::Node) under every scheduler on origin {{ long_run_fraction holds(true) weighted by cost <= rational(3,4) }}\n", !terminal),
-        initial:serde_json::json!({"phase":{"integer":"0"}}) })
+        initial:serde_json::json!({"phase":{"integer":"0"}}) };
+    if !weighted {
+        model.body = model
+            .body
+            .replace(" weighted by cost", "")
+            .replace("reward cost on Node::tick = 0;\n", "");
+    }
+    World::new(&model)
 }
 fn encode(document: &WeightedLongRunProbabilityDocument) -> Vec<u8> {
     fsl_replay::write_weighted_long_run_probability_certificate(document, limits(), &Cancel::new())
@@ -285,5 +295,76 @@ fn terminal_policy_pinned_transport_vectors_match_the_owned_schema() {
             "{}",
             case["id"]
         );
+    }
+}
+
+#[trace("FR-201-AC-71", "FR-201-AC-74")]
+#[test]
+fn native_unweighted_policy_keeps_its_gain_marker_and_action_body_bytes() {
+    for terminal in [true, false] {
+        let world = world_with_weight(terminal, false);
+        let bytes = produce(&world, "Low");
+        let document =
+            fsl_replay::read_long_run_probability_certificate(&bytes, limits(), &Cancel::new())
+                .unwrap();
+        assert_eq!(document.components[0].value, q(1, 1));
+        assert_eq!(document.components[0].gain, q(1, 1));
+        assert_eq!(
+            fsl_replay::write_long_run_probability_certificate(&document, limits(), &Cancel::new())
+                .unwrap(),
+            bytes
+        );
+        let encoded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            encoded["objective"]["profile"],
+            "filament.probability-objective/dtmc-long-run/v1"
+        );
+        let choice = &encoded["components"][0]["policy"][0]["choice"];
+        assert_eq!(
+            choice[0],
+            if terminal {
+                "terminal-stutter"
+            } else {
+                "identity"
+            }
+        );
+        assert!(matches!(
+            world
+                .checker()
+                .check_document_as(
+                    world.package.checked().probabilistic_model().claims(),
+                    &document.identity,
+                    &bytes,
+                    CertificateRole::Claim,
+                    limits(),
+                    &Cancel::new()
+                )
+                .unwrap(),
+            ExactProbabilityCertificateCheck::Accepted(_)
+        ));
+        if terminal {
+            crate::provider_schema_support::assert_valid(
+                &crate::provider_schema_support::provider_definition("ProbabilityCertificate"),
+                &encoded,
+                "native unweighted terminal transport shape, not shared centered-gain semantics",
+            );
+        } else {
+            let weighted = world_with_weight(false, true);
+            let weighted_json: serde_json::Value =
+                serde_json::from_slice(&produce(&weighted, "Low")).unwrap();
+            let mut different = encoded;
+            different["components"][0]["policy"][0]["choice"] =
+                weighted_json["components"][0]["policy"][0]["choice"].clone();
+            assert!(matches!(
+                fsl_replay::read_long_run_probability_certificate(
+                    &serde_json::to_vec(&different).unwrap(),
+                    limits(),
+                    &Cancel::new()
+                ),
+                Err(fsl_replay::ProbabilityDocumentError::MalformedMember(
+                    "policy"
+                ))
+            ));
+        }
     }
 }
