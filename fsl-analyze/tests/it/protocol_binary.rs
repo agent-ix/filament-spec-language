@@ -48,6 +48,7 @@ mod protocol_outcomes;
 mod protocol_projection;
 mod protocol_read_back;
 mod protocol_realizability;
+mod protocol_monitor_session;
 mod protocol_recording;
 mod protocol_replay_mode;
 mod protocol_roles;
