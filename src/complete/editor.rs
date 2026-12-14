@@ -429,6 +429,7 @@ fn format_syntax(
     })
 }
 
+#[implements("FR-001-AC-12", "FSpec-FR-303-AC-2")]
 fn validate_binding(
     parsed: &ParsedSource,
     binding: &DocumentBinding,
