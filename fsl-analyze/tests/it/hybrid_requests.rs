@@ -1485,11 +1485,13 @@ fn registered_exact_plan_answer(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile p = \"filament.temporal.infinite-trace/v1\";\n\
          hybrid Tank using p {{\n\
-           initial {{ mode Fill when {{ {initial} }}; }}\n\
-           mode Fill invariant {{ h <= 10 }} flow {{ h' = {rate}; }}\n\
-             transition to Drain when {{ {guard} }} reset {{ h = h }};\n\
-           mode Drain invariant {{ h >= 0 }} flow {{ h' = 0; }}\n\
+           initial {{ mode Fill when {{ {initial} and done = 0 }}; }}\n\
+           mode Fill invariant {{ h <= 10 and done = 0 }} flow {{ h' = {rate}; done' = 0; }}\n\
+             transition to Drain when {{ {guard} }} reset {{ h = h and done = 1 }};\n\
+           mode Drain invariant {{ h >= 0 and done = 1 }} flow {{ h' = 0; done' = 0; }}\n\
          }}\n\
+         temporal PlanGoal using p over (h: Tank) clock \"model-time\" on origin {{\n\
+           eventually [0, {dwell}] holds(h.done = 1) }}\n\
          type Lengths = Int[1, 1];\n\
          synthesis Reach using p grammar Tank domain Lengths\n\
            satisfies {{ Reach.final.mode = Tank::Mode::Drain }};\n"
@@ -1536,7 +1538,11 @@ fn registered_exact_plan_answer(
         graph,
         wire: &wire,
         model: &graph.hybrid_models()[synthesis.model().get()],
-        synthesis: graph.synthesis_claims()[0].node(),
+        synthesis: &graph
+            .hybrid_claim_sites()
+            .first()
+            .expect("the completion clause has a checked identity")
+            .identity,
         schedule: &schedule,
         goal_mode: *mode,
         budget: fsl_replay::SolverBudget::default(),
