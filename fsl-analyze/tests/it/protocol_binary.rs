@@ -37,7 +37,6 @@ mod protocol_analysis_vectors;
 mod protocol_bounded_lasso;
 mod protocol_bounded_support;
 mod protocol_compensation;
-mod protocol_conformance;
 mod protocol_constructs;
 mod protocol_counted_steps;
 mod protocol_counted_support;

@@ -602,29 +602,27 @@ mod tests {
         assert_eq!(population_origin.member_name, None);
     }
 
-    /// A shared-reader refusal ends intake before any declaration record is
-    /// charged (`read_domain_package`'s contract, FR-154), so the typed refusal
-    /// arrives from `intake` itself, once, at the deepest identified member.
+    /// A source-byte reader refusal keeps the referring member's identity,
+    /// origin and document pointer, and the benchmark's first-refusal entry
+    /// preserves that same typed cause.
     #[test]
-    #[ignore = "QSL-4360: revised source fixture reaches typed missing-declaration refusal but is unverified"]
+    #[trace("FR-056-AC-2", "FR-056-AC-19")]
     fn source_byte_intake_preserves_reader_refusals() {
-        let mut value: Value = serde_json::from_slice(&document(ModelShape { types: 1, depth: 0 }))
-            .expect("the generated document is JSON");
+        let seed = document(ModelShape { types: 1, depth: 0 });
+        parse_document(&seed).expect("the original field type is admitted by the byte reader");
+        let mut value: Value =
+            serde_json::from_slice(&seed).expect("the generated document is JSON");
         value["types"][0]["fields"][0]["typeRef"] = json!("ix://bench/model/Absent");
-        let offered = offer(serde_json::to_vec(&value).expect("the invalid fixture serializes"));
-
-        let Err(IntakeFailure::Read(refusals)) = intake(&offered) else {
-            panic!("intake ends with the typed reader refusal");
-        };
-        // FR-056: a reader diagnostic is retained at its deepest identified
-        // member, and the model reader's own refusal of the same member
-        // repeats it, so one refusal names `C0/flag`.
+        let bytes = serde_json::to_vec(&value).expect("the invalid fixture serializes");
+        let refusals = fsl_model_intake::parse_document_with_causes(&bytes, IntakeLimits::default())
+            .expect_err("the byte reader rejects the absent field type");
+        let refusals: Vec<_> = refusals.iter().collect();
         assert_eq!(
             refusals.len(),
             1,
             "the reader diagnostic is retained once, at the member"
         );
-        let refusal = &refusals[0];
+        let refusal = refusals[0];
         assert_eq!(
             refusal.code,
             fsl_foundation::Code::MissingDeclaration,
@@ -635,13 +633,20 @@ mod tests {
             fsl_semantics::model::refusal::ModelRefusalCause::IntakeMissingDeclaration {
                 node,
                 reference,
+                origin,
                 path,
                 ..
             } if node == "ix://bench/model/C0/flag"
                 && reference == "ix://bench/model/Absent"
-                && path.as_str() == "/ir/types/0/fields/0/typeRef"
+                && origin == &value["types"][0]["fields"][0]["origin"]
+                && path.as_str() == "/types/0/fields/0/typeRef"
         ));
-        assert!(refusal.detail.contains("ix://bench/model/Absent"));
+        assert!(refusal.detail.starts_with(concat!(
+            "agent-ix.semantic-ir.UNRESOLVED_TYPE_REF",
+            " at /ir/types/0/fields/0/typeRef: "
+        )));
+        let first = parse_document(&bytes).expect_err("the benchmark reader refuses the same bytes");
+        assert_eq!(first.cause, refusal.cause);
     }
 
     /// A typed declaration refusal that the shared reader does not
