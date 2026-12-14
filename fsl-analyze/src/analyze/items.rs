@@ -114,7 +114,10 @@ pub(super) const INVALID_VALUE: CatalogCode =
 /// the same source.
 pub struct ModelItem<'a> {
     /// Original item-scoped clock authority used by native and replay checks.
+    #[cfg(feature = "test-support")]
     pub clocks: fsl_replay::SettlementClockSelection,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) clocks: fsl_replay::SettlementClockSelection,
     /// The EN-1 run.
     pub request: ModelCheckRequest<'a>,
     /// Whether this temporal liveness item is checked over the abstract
@@ -354,7 +357,10 @@ fn settle_model_item_inner(
 /// source.
 pub struct ProtocolItem<'a> {
     /// Original item-scoped clock authority, separate from emission rows.
+    #[cfg(feature = "test-support")]
     pub clocks: fsl_replay::SettlementClockSelection,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) clocks: fsl_replay::SettlementClockSelection,
     /// The EN-1 run over the protocol subject.
     pub request: ProtocolCheckRequest<'a>,
     /// The protocol closure checker's request over the same subject and
@@ -955,7 +961,10 @@ fn counterexample_wire_refusal(error: fsl_replay::CounterexampleWireError) -> Re
 /// `replay_timed_counterexample` over the same source.
 pub struct TimedItem<'a, S> {
     /// Original configured finite replay exploration ceiling.
+    #[cfg(feature = "test-support")]
     pub exploration: fsl_eval::simulation::ExplorationLimits,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) exploration: fsl_eval::simulation::ExplorationLimits,
     /// The EN-6 run.
     pub request: ZoneCheckRequest<'a, 'a, 'a, S>,
     /// The checker's request over the same subject and item.

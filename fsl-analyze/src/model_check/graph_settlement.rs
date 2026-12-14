@@ -2,23 +2,26 @@
 //! Analyzer-owned graph settlement orchestration.
 use super::{ModelCheckRefusal, StateGraphRun};
 use filament_exact::Cancel;
-use ix_trace_rs::implements;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{StateGraphInstanceOutcome, StateGraphRecord};
+use ix_trace_rs::implements;
 
+test_support_public! { pub(crate),
 /// A state-graph run and the FR-169 settlement record for each claim instance.
 #[derive(Debug)]
-pub struct SettledStateGraphRun {
+struct SettledStateGraphRun {
     /// The explored graph and per-instance evidence produced by FR-168.
     pub run: StateGraphRun,
     /// FR-169 records in item and instance order, aligned with `run.items`.
     pub records: Vec<Vec<StateGraphRecord>>,
 }
+}
 
+test_support_public! { pub(crate),
 /// Why the combined state-graph check and settlement could not run.
 #[derive(Debug, thiserror::Error)]
-pub enum StateGraphPipelineRefusal<S> {
+enum StateGraphPipelineRefusal<S> {
     /// The engine refused before producing a run.
     #[error(transparent)]
     Engine(#[from] ModelCheckRefusal),
@@ -47,12 +50,14 @@ pub enum StateGraphPipelineRefusal<S> {
     #[error("graph acquisition does not align with the native run")]
     AcquisitionShape,
 }
+}
 
 // The engine ends at its native run. These records and request data belong to
 // the analyzer, which owns the independent replay and settlement dependencies.
 
+test_support_public! { pub(crate),
 /// Original graph selection and witness acquisition, aligned with the run.
-pub struct GraphRunSettlementRequest<'a, 's, 'p> {
+struct GraphRunSettlementRequest<'a, 's, 'p> {
     /// The run's original method and resources.
     pub method: fsl_replay::StateGraphMethod,
     /// Original model owner, binding and proof bounds.
@@ -64,7 +69,9 @@ pub struct GraphRunSettlementRequest<'a, 's, 'p> {
     /// Raw evidence transport for each original instance.
     pub replay: Vec<Vec<Result<fsl_replay::GraphReplayData<'p>, fsl_replay::ReplayRefusal>>>,
 }
+}
 
+test_support_public! { pub(crate),
 /// Settle each native instance by executing the independent checker itself.
 ///
 /// # Errors
@@ -74,7 +81,7 @@ pub struct GraphRunSettlementRequest<'a, 's, 'p> {
     reason = "retain the original native instance on refusal"
 )]
 #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
-pub fn settle_state_graph_run(
+fn settle_state_graph_run(
     mut run: StateGraphRun,
     request: GraphRunSettlementRequest<'_, '_, '_>,
     owner: &mut OutputAdmission,
@@ -172,4 +179,5 @@ pub fn settle_state_graph_run(
         records.push(settled);
     }
     Ok(SettledStateGraphRun { run, records })
+}
 }
