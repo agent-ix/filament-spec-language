@@ -26,6 +26,7 @@ fn refused(claim: &OccurrenceKey) -> ReplayRefusal {
 
 /// Whether the selected source clause uses the existing native literal route.
 /// Package clauses and unlisted source claims never select this capability.
+#[implements("FR-1051-AC-43")]
 pub fn requires_checked_source_replay(subject: &CheckedSubject<'_>, claim: &OccurrenceKey) -> bool {
     let SubjectPackage::Source { package, .. } = subject.package else {
         return false;
