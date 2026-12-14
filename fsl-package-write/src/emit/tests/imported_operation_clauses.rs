@@ -7,6 +7,131 @@ use super::*;
 const BEFORE: &str = "true and // é\nself.value >= amount";
 const AFTER: &str = "result >= amount and self.value >= pre(self.value)";
 
+/// Native child ordinals and authored slices are fixed by these two expression trees.
+fn authored_regions(after: bool) -> std::collections::BTreeMap<Vec<u64>, (u64, u64)> {
+    let text = if after { AFTER } else { BEFORE };
+    let range = |needle: &str| {
+        let start = text.find(needle).unwrap() as u64;
+        (start, start + needle.len() as u64)
+    };
+    let field = range("self.value");
+    let mut entries = if after {
+        let inner = text.rfind("self.value").unwrap() as u64;
+        vec![
+            (vec![], (0, text.len() as u64)),
+            (vec![0], range("result >= amount")),
+            (vec![0, 0], range("result")),
+            (vec![0, 1], range("amount")),
+            (vec![1], (field.0, text.len() as u64)),
+            (vec![1, 0], field),
+            (vec![1, 0, 0], (field.0, field.0 + 4)),
+            (vec![1, 1], range("pre(self.value)")),
+            (vec![1, 1, 0], (inner, inner + 10)),
+            (vec![1, 1, 0, 0], (inner, inner + 4)),
+        ]
+    } else {
+        vec![
+            (vec![], (0, text.len() as u64)),
+            (vec![0], range("true")),
+            (vec![1], (field.0, text.len() as u64)),
+            (vec![1, 0], field),
+            (vec![1, 0, 0], (field.0, field.0 + 4)),
+            (vec![1, 1], range("amount")),
+        ]
+    };
+    entries.drain(..).collect()
+}
+
+fn assert_imported_use_oracle(
+    wire: &Value,
+    admitted: &filament_contract_model::CheckedPackageV2,
+) -> Result<(), String> {
+    use filament_contract_model::{
+        CheckedKeyOrdinal, CheckedUseLocationRoot, CheckedUseLocationSlot,
+    };
+    let mut roots = 0;
+    for node in wire["semantic_graph"]["nodes"].as_array().unwrap() {
+        let member = &node["body"]["operation"]["member"];
+        let Some(position) = member["imported_operation"]["position"].as_u64() else {
+            continue;
+        };
+        let (name, after) = match (member["clause"].as_str(), position) {
+            (Some("precondition"), 1) => ("ZBefore", false),
+            (Some("precondition"), 2) => ("ABefore", false),
+            (Some("postcondition"), 0) => ("After", true),
+            other => return Err(format!("unexpected imported membership {other:?}")),
+        };
+        roots += 1;
+        let root = CheckedUseLocationRoot {
+            declaration: serde_json::from_value(node["node_id"].clone()).unwrap(),
+            occurrence: 0,
+            slot: CheckedUseLocationSlot::StateCondition,
+        };
+        let expected = authored_regions(after);
+        let declaration_region = wire["source_map"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| {
+                entry["node_id"] == node["node_id"]
+                    && entry["role"] == "claim"
+                    && entry["ordinal"] == 0
+            })
+            .expect("the imported root has its own claim occurrence");
+        if !declaration_region["regions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|region| {
+                region["source"]["authority"] == fixture::PACKAGE
+                    && region["source"]["identity"] == fixture::id(&format!("Counter/{name}"))
+                    && region["start"] == 0
+                    && region["end"] == if after { AFTER.len() } else { BEFORE.len() }
+            })
+        {
+            return Err(format!("{name}: missing exact whole-body root region"));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut cursor = admitted.use_locations(&root, 1_000_000).unwrap();
+        while let Some(visit) = cursor.next_location().unwrap() {
+            let path = visit
+                .path
+                .iter()
+                .map(|ordinal| match ordinal {
+                    CheckedKeyOrdinal::Safe(value) => *value,
+                    CheckedKeyOrdinal::BeyondSafe(_) => panic!("fixture ordinals are small"),
+                })
+                .collect::<Vec<_>>();
+            let Some(wanted) = expected.get(&path) else {
+                return Err(format!("{name}: unexpected native child path {path:?}"));
+            };
+            let region = &visit.row.region;
+            if region.source.authority != fixture::PACKAGE
+                || region.source.identity != fixture::id(&format!("Counter/{name}"))
+                || (region.start, region.end) != *wanted
+            {
+                return Err(format!("{name} {path:?}: {region:?}, expected {wanted:?}"));
+            }
+            seen.insert(path);
+        }
+        for path in if after {
+            vec![vec![0], vec![1], vec![1, 0], vec![1, 1], vec![1, 1, 0]]
+        } else {
+            vec![vec![1], vec![1, 0]]
+        } {
+            if !seen.contains(&path) {
+                return Err(format!(
+                    "{name}: missing native application path {path:?}; {seen:?}"
+                ));
+            }
+        }
+    }
+    if roots != 3 {
+        return Err(format!("expected three independent roots, got {roots}"));
+    }
+    Ok(())
+}
+
 fn document() -> Value {
     let mut document = fixture::document(&["bump"], &[]);
     let counter = document["types"]
@@ -150,10 +275,31 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
         .unwrap();
     assert_eq!(graph.region(&location), Some(region));
     for clause in graph.checked().operation_clauses() {
-        assert!(
-            graph.operation_clause_span(clause).is_none(),
-            "model line/column metadata cannot become an original-artifact byte zero"
+        let coordinates = graph.operation_clause_span(clause).unwrap();
+        assert_eq!(coordinates.start.line.get(), 27);
+        assert_eq!(coordinates.start.column.get(), 9);
+        assert_eq!(coordinates.end, coordinates.start);
+        assert_eq!(
+            graph.operation_clause_artifact(clause),
+            Some(fixture::id("spec").as_str())
         );
+        let after =
+            clause.kind() == filament_semantic_value::location::OperationClauseKind::Ensures;
+        let origin = fsl_semantics::source::operation_clause_origin(clause);
+        for (path, expected) in authored_regions(after) {
+            let native = path.iter().fold(
+                filament_semantic_value::location::ExpressionLocation::root(origin.clone()),
+                |location, ordinal| location.child(*ordinal as usize),
+            );
+            let region = graph
+                .region(&native)
+                .unwrap_or_else(|| panic!("native {native:?}"));
+            assert_eq!(
+                (region.start(), region.end()),
+                expected,
+                "native {native:?}"
+            );
+        }
     }
     let post = graph
         .checked()
@@ -270,45 +416,6 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
             }
         }
     }
-    let uses = wire["checked_term_data"]["use_locations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["root"]["slot"]["kind"] == "state_condition")
-        .collect::<Vec<_>>();
-    assert!(
-        !uses.is_empty(),
-        "field applications have captured StateCondition paths"
-    );
-    assert!(
-        uses.iter().any(|row| row["location"]["down"]
-            .as_array()
-            .is_some_and(|path| !path.is_empty())),
-        "at least one captured application descends within its original body"
-    );
-    let mut saw_exact_field_region = false;
-    for row in uses {
-        assert_eq!(row["region"]["source"]["authority"], fixture::PACKAGE);
-        let identity = row["region"]["source"]["identity"].as_str().unwrap();
-        let text = if identity.ends_with("/After") {
-            AFTER
-        } else {
-            BEFORE
-        };
-        let start = row["region"]["start"].as_u64().unwrap() as usize;
-        let end = row["region"]["end"].as_u64().unwrap() as usize;
-        assert!(start < end && end <= text.len());
-        let authored = text
-            .get(start..end)
-            .expect("captured byte offsets remain on UTF-8 boundaries");
-        saw_exact_field_region |= authored == "self.value";
-        assert!(row["location"]["up"].as_u64().is_some());
-        assert!(row["location"]["down"].is_array());
-    }
-    assert!(
-        saw_exact_field_region,
-        "a captured field application has its exact authored bytes after the UTF-8 prefix"
-    );
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
@@ -317,8 +424,46 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
         .insert_domain_package_document(package_identity(&document), document.as_slice())
         .unwrap();
     let bytes = jcs(&wire);
-    crate::read::read_checked_package_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence)
-        .expect("the reader admits the emitted membership and locations");
+    let admitted =
+        crate::read::read_checked_package_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence)
+            .expect("the reader admits the emitted membership and locations")
+            .into_value()
+            .admitted;
+    assert_imported_use_oracle(&wire, &admitted)
+        .expect("each imported root preserves native paths and bytes");
+    let mut wrong_child = wire.clone();
+    let row = wrong_child["checked_term_data"]["use_locations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| {
+            row["region"]["source"]["identity"] == fixture::id("Counter/ZBefore")
+                && row["region"]["end"].as_u64().unwrap() - row["region"]["start"].as_u64().unwrap()
+                    == 10
+                && row["location"]["down"]
+                    .as_array()
+                    .is_some_and(|path| path.last() == Some(&json!(0)))
+        })
+        .expect("the independent field-read child is captured");
+    *row["location"]["down"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap() = json!(1);
+    let wrong_bytes = jcs(&wrong_child);
+    let wrong_admitted = crate::read::read_checked_package_v2(
+        &wrong_bytes,
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .expect("the changed ordinal remains a structurally admitted delta walk")
+    .into_value()
+    .admitted;
+    assert!(
+        assert_imported_use_oracle(&wrong_child, &wrong_admitted).is_err(),
+        "the native path/byte oracle rejects a valid but wrong child ordinal"
+    );
     let removed = clauses
         .iter()
         .find(|node| node["body"]["operation"]["member"]["clause"] == "postcondition")

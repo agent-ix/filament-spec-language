@@ -479,18 +479,16 @@ fn public_normalization_refuses_invalid_clause_languages_before_classification()
 #[test]
 fn public_normalization_admits_operation_clause_languages_in_both_lists() {
     use crate::model::domain_package::OperationContractClause;
-    use fsl_foundation::source::{LocatedSpan, Position};
+    use fsl_foundation::source::{SourceCoordinates, SourcePoint};
 
-    let authored_span = LocatedSpan {
-        start: Position {
-            byte: 17,
-            line: 4,
-            column: 3,
+    let authored_span = SourceCoordinates {
+        start: SourcePoint {
+            line: core::num::NonZeroU64::new(4).unwrap(),
+            column: core::num::NonZeroU64::new(3).unwrap(),
         },
-        end: Position {
-            byte: 24,
-            line: 5,
-            column: 2,
+        end: SourcePoint {
+            line: core::num::NonZeroU64::new(5).unwrap(),
+            column: core::num::NonZeroU64::new(2).unwrap(),
         },
     };
 

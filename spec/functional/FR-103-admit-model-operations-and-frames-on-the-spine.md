@@ -82,8 +82,11 @@ operation `pre`/`post` text is shape-checked and not kept (QSL-726).
   line/column fields without inventing original-artifact bytes. A source origin
   that supplies only line and column has no `LocatedSpan`; byte zero is not a
   substitute. Structural checks for a required model source position inspect
-  those original fields independently of byte-span availability. Imported
-  operation expressions and checking refusals use FR-105's genuine clause-text
+  those original fields independently of byte-span availability. Clause
+  records, normalization refusals and operation-contract witnesses
+  retain those authored positions as byte-free `SourceCoordinates`, separately
+  from the clause-text source unit and its genuine expression byte regions.
+  Imported operation expressions and checking refusals use FR-105's genuine clause-text
   coordinates instead.
 - Intake SHALL resolve each `modifies` entry to a field declaration or a
   navigation relationship of the package, and each `creates` and `deletes` entry to an object type or process

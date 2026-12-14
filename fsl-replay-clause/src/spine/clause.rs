@@ -1593,6 +1593,27 @@ fn run_clause_reading(
     Ok(report)
 }
 
+/// Source rendering uses retained admitted text; it never reads model artifacts.
+#[implements("FR-105-AC-21")]
+fn compiled_sources(
+    checked: &front_end::CheckedUnit,
+) -> Result<Vec<Source>, Box<CompileRefusal>> {
+    let mut sources = Vec::with_capacity(1 + checked.libraries().len());
+    sources.push(checked.source().clone());
+    sources.extend(checked.libraries().iter().cloned());
+    for (reference, text) in checked.package().checker_record().operation_clause_sources() {
+        let source = fsl_cst::diagnostic::read_source(
+            SourceIdentity::new(reference.authority(), reference.identity()),
+            reference.identity(),
+            text.as_bytes(),
+            text.len(),
+        )
+        .map_err(|diagnostic| Box::new(CompileRefusal::Source(diagnostic)))?;
+        sources.push(source);
+    }
+    Ok(sources)
+}
+
 /// The run of one request from its unit's source; `binding` is set once the
 /// unit has compiled.
 struct ClauseObservers<'capture> {
@@ -1606,6 +1627,7 @@ struct ClauseObservers<'capture> {
 #[implements("FR-255-AC-16")]
 #[implements("FR-096-AC-10")]
 #[implements("FR-194-AC-3")]
+#[implements("FR-105-AC-21")]
 fn run_compiling(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
@@ -1740,13 +1762,11 @@ fn run_compiling(
         emitted.package(),
         &request.selection,
     ));
-    // FND-016: the unit's and every resolved library's source, reused
-    // exactly as the check already read them (mirroring `call::run`'s own
-    // `sources` build), so a locus resolves without a second read of
-    // already-admitted bytes.
-    let mut sources = Vec::with_capacity(1 + checked.libraries().len());
-    sources.push(checked.source().clone());
-    sources.extend(checked.libraries().iter().cloned());
+    // Reuse native sources and retain each decoded imported clause source.
+    let sources = match compiled_sources(&checked) {
+        Ok(sources) => sources,
+        Err(refusal) => return Ok(report(ClauseDisposition::Compile(refusal))),
+    };
 
     let run = CompiledRun {
         consequent_limits,
@@ -2524,6 +2544,7 @@ pub fn run_value_invariants<'m>(
 #[implements("FR-621-AC-31")]
 #[implements("FR-255-AC-16")]
 #[implements("FR-096-AC-10")]
+#[implements("FR-105-AC-21")]
 fn compile_program_parts(
     unit: Unit<'_>,
     package_name: String,
@@ -2616,9 +2637,8 @@ fn compile_program_parts(
             return Err(Box::new(report(disposition)));
         }
     };
-    let mut sources = Vec::with_capacity(1 + checked.libraries().len());
-    sources.push(checked.source().clone());
-    sources.extend(checked.libraries().iter().cloned());
+    let sources = compiled_sources(&checked)
+        .map_err(|refusal| Box::new(report(ClauseDisposition::Compile(refusal))))?;
     let temporal_package = if needs_temporal {
         let evidence = match fsl_replay_engine::spine::admission_evidence(
             &models,

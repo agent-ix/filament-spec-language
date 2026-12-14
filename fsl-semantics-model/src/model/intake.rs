@@ -63,7 +63,7 @@ use filament_exact::{
     TextType, ValueType,
 };
 use fsl_foundation::diagnostic::{Code, JsonPointer};
-use fsl_foundation::source::LocatedSpan;
+use fsl_foundation::source::SourceCoordinates;
 use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 
@@ -712,17 +712,16 @@ fn node_identity_label(value: &Value, at: &str) -> String {
         .unwrap_or_else(|| at.to_owned())
 }
 
-/// The original source artifact identity. Model line/column metadata supplies
-/// no original-artifact byte authority, so it produces no `LocatedSpan`.
+/// The original artifact and authored coordinates, without byte authority.
 #[implements("FR-105-AC-21", "FR-056-AC-33")]
-fn node_span(value: &Value) -> (Option<String>, Option<LocatedSpan>) {
+fn node_span(value: &Value) -> (Option<String>, Option<SourceCoordinates>) {
     value.get("origin").map_or((None, None), origin_locus)
 }
 
 /// [`node_span`] over the `origin` object itself, as
 /// [`crate::model::domain_package::OriginalDeclaration::origin`] retains it.
 #[implements("FR-103-AC-13", "FR-105-AC-21", "FR-056-AC-33")]
-pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<LocatedSpan>) {
+pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<SourceCoordinates>) {
     let Some(source) = origin.get("source") else {
         return (None, None);
     };
@@ -730,7 +729,17 @@ pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<LocatedSpa
         .get("sourceIdentity")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    (artifact, None)
+    let point = |line, column| {
+        Some(fsl_foundation::SourcePoint {
+            line: core::num::NonZeroU64::new(source.get(line)?.as_u64()?)?,
+            column: core::num::NonZeroU64::new(source.get(column)?.as_u64()?)?,
+        })
+    };
+    let coordinates = point("startLine", "startColumn").map(|start| SourceCoordinates {
+        start,
+        end: point("endLine", "endColumn").unwrap_or(start),
+    });
+    (artifact, coordinates)
 }
 
 /// The model's source position, retained as line/column metadata without bytes.
@@ -765,7 +774,7 @@ pub fn is_source_identity_uri(value: &str) -> bool {
 fn malformed_declaration(
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     member: MemberPath,
     detail: String,
 ) -> ModelRefusal {
@@ -850,7 +859,7 @@ pub(super) fn unsupported_member(
 fn missing_frame_declaration(
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     entry: &str,
     at: &str,
 ) -> ModelRefusal {
@@ -874,7 +883,7 @@ fn missing_frame_declaration(
 fn malformed_frame_entry(
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     entry: &str,
     at: &str,
 ) -> ModelRefusal {
@@ -1252,7 +1261,7 @@ pub(super) struct PendingFrame {
     /// [`ModelRefusalCause::IntakeMalformedDeclaration`] carries).
     node: String,
     artifact: Option<String>,
-    span: Option<LocatedSpan>,
+    span: Option<SourceCoordinates>,
     /// Each member's entries, in document order, with the JSON path to
     /// report against.
     modifies: Vec<(String, String)>,

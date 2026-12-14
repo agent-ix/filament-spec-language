@@ -641,7 +641,10 @@ fn a_modifies_entry_naming_no_declaration_refuses_missing_declaration() {
     assert_eq!(node, &config_version_identity("attemptUpdate"));
     assert_eq!(entry, &missing);
     assert!(artifact.is_some(), "the operation's source artifact identity is retained");
-    assert!(span.is_none(), "model line/column metadata provides no original-artifact byte span");
+    let coordinates = span.expect("the original operation coordinates are retained");
+    assert_eq!(coordinates.start.line.get(), 1);
+    assert_eq!(coordinates.start.column.get(), 1);
+    assert_eq!(coordinates.end, coordinates.start);
 }
 
 /// FR-103-AC-2 (TC-458 step 2, part 2): `modifies` naming an object type

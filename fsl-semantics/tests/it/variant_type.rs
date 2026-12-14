@@ -735,7 +735,10 @@ fn assert_operation_origin(refusal: &ModelRefusal) {
         panic!("expected a malformed declaration: {refusal:?}");
     };
     assert_eq!(artifact.as_deref(), Some(id("spec").as_str()));
-    assert!(span.is_none(), "model source positions supply no byte span");
+    let coordinates = span.expect("the original operation coordinates are retained");
+    assert_eq!(coordinates.start.line.get(), 1);
+    assert_eq!(coordinates.start.column.get(), 1);
+    assert_eq!(coordinates.end, coordinates.start);
 }
 
 /// FR-360 item 8: a signature `typeRef` naming a variant type is admitted,

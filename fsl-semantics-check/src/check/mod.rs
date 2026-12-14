@@ -3281,6 +3281,19 @@ impl SourceCheckedGraph {
             .collect()
     }
 
+    /// Retained decoded imported clause texts under their authenticated source references.
+    #[implements("FR-105-AC-21")]
+    pub fn operation_clause_sources(
+        &self,
+    ) -> impl Iterator<Item = (&fsl_foundation::source::provenance::RawSourceRef, &str)> {
+        self.operation_clause_facts.values().filter_map(|facts| {
+            facts
+                .source
+                .as_ref()
+                .map(|source| (source, facts.text.as_ref()))
+        })
+    }
+
     /// The raw source document that declared a source-owned name.
     pub fn source_owner(
         &self,
@@ -3624,11 +3637,11 @@ impl SourceCheckedGraph {
             .as_deref()
     }
 
-    /// The kept operation clause's source span, when supplied.
+    /// The kept operation clause's authored coordinates, when supplied.
     pub fn operation_clause_span(
         &self,
         clause: &CheckedOperationClause,
-    ) -> Option<fsl_foundation::source::LocatedSpan> {
+    ) -> Option<fsl_foundation::SourceCoordinates> {
         self.operation_clause_facts
             .get(&operation_clause::operation_clause_key(clause))?
             .span

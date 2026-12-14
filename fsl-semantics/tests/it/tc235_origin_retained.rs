@@ -88,10 +88,6 @@ fn assert_retains_origin(
     } else {
         id(node)
     };
-    assert!(
-        lines.contains_key(&identity),
-        "{identity} is a sourced node"
-    );
     let ModelRefusalCause::IntakeMalformedDeclaration {
         node: actual,
         artifact,
@@ -108,7 +104,10 @@ fn assert_retains_origin(
         Some(spec_artifact().as_str()),
         "{refusal:?}"
     );
-    assert!(span.is_none(), "line/column metadata supplies no byte span");
+    let coordinates = span.expect("the returned refusal retains authored coordinates");
+    assert_eq!(coordinates.start.line.get(), lines[&identity]);
+    assert_eq!(coordinates.start.column.get(), ARTIFACT_COLUMN);
+    assert_eq!(coordinates.end, coordinates.start);
 }
 
 fn only_refusal(
@@ -135,6 +134,33 @@ fn a_record_value_type_with_identity_fields_keeps_its_origin() {
         "Money",
         "TypeDefinition.identityFields",
     );
+}
+
+#[trace("FR-056-AC-33")]
+#[test]
+fn normalization_refusal_changes_with_the_original_line_and_column() {
+    let (mut document, _) = sourced(|document| {
+        type_named_mut(document, "Money")["identityFields"] = json!([id("Money/currency")]);
+    });
+    let original = refused(&document).remove(0);
+    for (line, column) in [(71_u64, 5_u64), (72, 13)] {
+        let source = &mut type_named_mut(&mut document, "Money")["origin"]["source"];
+        source["startLine"] = json!(line);
+        source["startColumn"] = json!(column);
+        let changed = refused(&document).remove(0);
+        let ModelRefusalCause::IntakeMalformedDeclaration {
+            span: Some(position),
+            ..
+        } = &changed.cause
+        else {
+            panic!("normalization returns the original source position: {changed:?}");
+        };
+        assert_eq!(
+            (position.start.line.get(), position.start.column.get()),
+            (line, column)
+        );
+        assert_ne!(changed.cause, original.cause);
+    }
 }
 
 /// An event type that declares identity fields.

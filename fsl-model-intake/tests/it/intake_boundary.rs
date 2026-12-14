@@ -858,7 +858,7 @@ fn byte_validation_refusal_retains_all_fcd_diagnostics_and_fr154_cause() {
                 member,
         } if node == "ix://acme/orders/Widget/code"
                 && artifact == "ix://acme/orders/spec"
-                && (span.start.line, span.start.column) == (3, 5)
+                && (span.start.line.get(), span.start.column.get()) == (3, 5)
             && member.to_string().contains("multiplicity")
         ),
         "refusal: {refusal:?}"

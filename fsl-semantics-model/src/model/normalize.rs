@@ -1921,7 +1921,7 @@ pub(crate) fn malformed_at(
 fn origin_of(
     package: &DomainPackage,
     key: &DeclarationKey,
-) -> (Option<String>, Option<fsl_foundation::source::LocatedSpan>) {
+) -> (Option<String>, Option<fsl_foundation::source::SourceCoordinates>) {
     package.original(key).map_or((None, None), |original| {
         crate::model::intake::origin_locus(&original.origin)
     })

@@ -102,6 +102,7 @@ pub(crate) fn operation_clause_key(
 /// its FSL facts in `facts`. A kept clause emits as an unnamed checked state
 /// clause and creates no unit declaration or requestable name.
 #[implements("FR-105-AC-20", "FR-105-AC-21")]
+#[implements("FR-103-AC-13")]
 pub(crate) fn checked_operation_clause(
     declaration: &OperationClauseDeclaration,
     typed: TypedStateClause,

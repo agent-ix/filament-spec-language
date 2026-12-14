@@ -628,7 +628,7 @@ pub struct OperationContractClause {
     /// The clause's source artifact id, when its origin names one.
     pub artifact: Option<String>,
     /// The clause's source span, when its origin carries one.
-    pub span: Option<fsl_foundation::source::LocatedSpan>,
+    pub span: Option<fsl_foundation::SourceCoordinates>,
 }
 
 /// One kept `requires` or `ensures` clause of a domain-package operation,
@@ -643,10 +643,10 @@ pub struct ParsedOperationClause {
     pub kind: OperationClauseKind,
     /// The clause's position in the operation's list of that kind.
     pub position: usize,
-    /// The source unit identity supplied by the intake route.
+    /// The original source artifact identity, separate from the clause-text unit.
     pub artifact: Option<String>,
-    /// An original-artifact byte span, absent when the model provides only line/column.
-    pub span: Option<fsl_foundation::source::LocatedSpan>,
+    /// Original authored coordinates, absent for generated origins.
+    pub span: Option<fsl_foundation::SourceCoordinates>,
     /// The parsed clause text.
     pub expression: Expression,
     /// Genuine native parser expression spans, still in its clause wrapper.

@@ -104,8 +104,8 @@ pub(crate) type OperationClauseKey = (filament_checked::key::DeclarationKey, boo
 pub(crate) struct OperationClauseFacts {
     /// The source unit identity retained by intake.
     pub(crate) artifact: Option<String>,
-    /// Original-artifact bytes, absent when the model supplies only line/column.
-    pub(crate) span: Option<fsl_foundation::source::LocatedSpan>,
+    /// Original authored line/column, with no asserted artifact bytes.
+    pub(crate) span: Option<fsl_foundation::SourceCoordinates>,
     /// Original clause-text authority and unit, never original-artifact bytes.
     pub(crate) source: Option<fsl_foundation::source::provenance::RawSourceRef>,
     /// Original parser spans in the shared clause wrapper.
