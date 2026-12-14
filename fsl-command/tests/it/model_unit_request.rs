@@ -1598,4 +1598,27 @@ fn model_unit_file_with_parent_segment_inside_root() {
         serde_json::from_str::<Value>(&child_results[0]).unwrap(),
         expected
     );
+    let absolute_path = dir.join("shop.fsl");
+    let mut absolute_source = source("shop.fsl");
+    absolute_source["file"] = json!(absolute_path);
+    let path = run_request(
+        dir,
+        &[],
+        "program.fsl",
+        json!([{
+            "format": "native-model-unit/1", "source": absolute_source,
+        }]),
+    );
+    let absolute = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+        .expect("FR-026-AC-5 also admits absolute model file operands");
+    assert_eq!(absolute.exit_code, 0, "{:?}", absolute.value);
+    assert_eq!(absolute.value.as_value(), &expected);
+    let authored = absolute
+        .sources()
+        .as_slice()
+        .iter()
+        .find(|source| source.identity() == model_source.identity())
+        .unwrap();
+    assert_eq!(Path::new(authored.path()), absolute_path);
+    assert_eq!(authored.text(), SHOP);
 }

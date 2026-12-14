@@ -3056,6 +3056,22 @@ fn read_member_type_ref(
     Some((type_ref(type_name, package), index + 1))
 }
 
+/// Keep valid interchange paths verbatim; a local locator outside that contract
+/// contributes its filename without changing the retained authored source.
+fn source_path(source: &Source) -> &str {
+    use agent_ix_semantic_ir::diag::is_relative_wire_path;
+
+    let path = source.path();
+    if is_relative_wire_path(path) {
+        return path;
+    }
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .filter(|name| is_relative_wire_path(name))
+        .unwrap_or("model-unit.fsl")
+}
+
 fn source_origin(parsed: &FormsSource, span: Span) -> Value {
     let source = parsed.source();
     let position = source.locate(Span {
@@ -3067,7 +3083,7 @@ fn source_origin(parsed: &FormsSource, span: Span) -> Value {
     });
     json!({"source": {
         "sourceIdentity": format!("ix://{}/{}", source.identity().authority, source.identity().identity),
-        "path": source.path(), "startLine": line, "startColumn": column,
+        "path": source_path(source), "startLine": line, "startColumn": column,
     }})
 }
 
@@ -3084,7 +3100,7 @@ fn source_span(parsed: &FormsSource, span: Span) -> Value {
         position.map_or((1, 1), |position| (position.end.line, position.end.column));
     json!({
         "sourceIdentity": format!("ix://{}/{}", source.identity().authority, source.identity().identity),
-        "path": source.path(), "startLine": line, "startColumn": column,
+        "path": source_path(source), "startLine": line, "startColumn": column,
         "endLine": end_line, "endColumn": end_column,
     })
 }

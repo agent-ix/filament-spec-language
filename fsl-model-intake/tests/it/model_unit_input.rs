@@ -31,6 +31,60 @@ object Order identity (id) {
 population orders: Order;
 ";
 
+#[test]
+#[trace("FR-710-AC-14")]
+fn local_model_unit_paths_preserve_labels_and_valid_ir_origins() {
+    let parser = fsl_cst::ParserContext::new();
+    for (path, wire_path) in [
+        ("shop.fsl", "shop.fsl"),
+        ("models/./shop.fsl", "models/./shop.fsl"),
+        ("models/../shop.fsl", "shop.fsl"),
+        ("/models/shop.fsl", "shop.fsl"),
+        ("models/../..", "model-unit.fsl"),
+    ] {
+        let source = fsl_foundation::Source::read_typed(
+            fsl_foundation::SourceIdentity::new("agent-ix", "test:local-model"),
+            path,
+            SHOP.as_bytes(),
+            fsl_cst::SyntaxLimits::default().source_bytes,
+        )
+        .unwrap();
+        let parsed =
+            fsl_forms::cst::parse_source(&parser, source.clone(), fsl_cst::SyntaxLimits::default())
+                .unwrap();
+        let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+        let document: serde_json::Value = serde_json::from_slice(compiled.bytes()).unwrap();
+        assert_origin_sources(&document, "ix://agent-ix/test:local-model");
+        let mut pending = vec![&document];
+        let mut paths = 0;
+        while let Some(value) = pending.pop() {
+            match value {
+                serde_json::Value::Object(members) => {
+                    for (name, value) in members {
+                        if name == "path" {
+                            assert_eq!(value, wire_path, "{path}: {document}");
+                            paths += 1;
+                        }
+                        pending.push(value);
+                    }
+                }
+                serde_json::Value::Array(values) => pending.extend(values),
+                _ => {}
+            }
+        }
+        assert!(
+            paths > 10,
+            "origins, constraints and clause spans are all covered: {document}"
+        );
+        let packages = package_input_from_sources([("example/shop", &source)]).unwrap();
+        assert_eq!(packages.get("example/shop").unwrap().tree(), &document);
+        assert_eq!(source.path(), path);
+        assert_eq!(parsed.source().path(), path);
+        assert_eq!(source.identity().authority, "agent-ix");
+        assert_eq!(source.identity().identity, "test:local-model");
+    }
+}
+
 /// A unit selecting `identity` as `M`, with one invariant over `M::Order`.
 fn unit(identity: &str) -> String {
     format!(
