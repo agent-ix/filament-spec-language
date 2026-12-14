@@ -23,7 +23,8 @@ Verify FR-623's reduction selection, its refusals and its proof basis. Scope: FR
    reachable state violates, analyze `eventually holds(c.value = 3)` and
    `always holds(c.value <= 3)`; analyze the liveness clause again under
    `self.value <= 1`; and check its component certificate with the
-   `value = 3` product states removed.
+   `value = 2` product states removed, the successors of the `value = 1`
+   state where `self.value <= 0` is false.
 
 ## Expected Results
 

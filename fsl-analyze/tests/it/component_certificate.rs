@@ -1453,12 +1453,12 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
 }
 
 /// FR-623-AC-6: the component checker does not take a producer's word that a
-/// state constraint cut nothing. Under `constraint Low { self.value <= 1 }`
-/// the Counter's `value = 2` state is constraint-false; a producer that cut
+/// state constraint cut nothing. Under `constraint { self.value <= 0 }` the
+/// Counter's `value = 1` state is constraint-false; a producer that cut
 /// there and dropped its successor would hand over the liveness proof's
-/// certificate without the `value = 3` product states. The checker expands
+/// certificate without the `value = 2` product states. The checker expands
 /// the unconstrained transition relation itself and refuses that certificate
-/// `SuccessorMissing` at a removed `value = 3` product state.
+/// `SuccessorMissing` at a removed `value = 2` product state.
 #[trace("TC-1583", "FR-623-AC-6")]
 #[test]
 fn a_successor_of_a_constraint_false_state_missing_is_refused() {
@@ -1472,9 +1472,9 @@ fn a_successor_of_a_constraint_false_state_missing_is_refused() {
     let mut frontier = system
         .try_initial()
         .expect("the fixture native initial domain constructs");
-    let three = loop {
-        let state = frontier.pop().expect("value 3 is reachable from 0");
-        if crate::counter::value(&state, "c") == 3 {
+    let two = loop {
+        let state = frontier.pop().expect("value 2 is reachable from 0");
+        if crate::counter::value(&state, "c") == 2 {
             break state;
         }
         frontier.extend(
@@ -1488,17 +1488,17 @@ fn a_successor_of_a_constraint_false_state_missing_is_refused() {
     };
     let (bytes, _) = system
         .state_key(
-            &three,
+            &two,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("encodes");
-    let three = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
+    let two = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
 
     let mut cut = certificate.clone();
-    cut.closure.states.retain(|at| at.model_state != three);
+    cut.closure.states.retain(|at| at.model_state != two);
     assert!(
         cut.closure.states.len() < certificate.closure.states.len(),
-        "the certificate held a value = 3 product state"
+        "the certificate held a value = 2 product state"
     );
     let letters = fixture.letters(is_three);
     match check(
@@ -1510,7 +1510,7 @@ fn a_successor_of_a_constraint_false_state_missing_is_refused() {
         TemporalCertificateCheck::Rejected(CertificateRejection {
             rule: CertificateRule::SuccessorMissing,
             at: CertificateLocus::ProductState(at),
-        }) => assert_eq!(at.model_state, three),
-        other => panic!("expected SuccessorMissing at value = 3: {other:?}"),
+        }) => assert_eq!(at.model_state, two),
+        other => panic!("expected SuccessorMissing at value = 2: {other:?}"),
     }
 }
