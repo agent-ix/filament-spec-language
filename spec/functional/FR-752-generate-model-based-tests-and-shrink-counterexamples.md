@@ -80,7 +80,17 @@ pub fn run_model_based_test(
   caller lends the model input retained by its `ResolvedPlan`. The source
   variant SHALL require the genuine checked-source owner established by
   `ModelCheckInput::reference_source_owner`, before clause selection, subject
-  admission or any generated case. An input with no such owner SHALL refuse
+  admission or any generated case. This reference-conversion authority check
+  is necessary but not sufficient: the tester SHALL validate every supplied
+  execution and evidence fact it consumes against that genuine source, or use
+  an owner-bound projection that establishes those same facts. This includes
+  the owned `state_clauses` rows and their ordering, names, node identities,
+  claim occurrences, contexts, operations, observations and invariant flags;
+  the other execution tables and retained source views consumed by the
+  tester, its `ModelSystem`, oracle, replay, shrinker and evidence writer
+  SHALL have that same source authority. A mixed or altered fact SHALL refuse
+  before use, including when the source, evaluator and type pointers remain
+  intact. An input with no such owner or with a mixed fact SHALL refuse
   `invalid_model_binding`/`malformed-declaration` naming `package`; it SHALL
   not use another source owner, reconstruct an input from its `source` field,
   or fall back to the package route. Both variants supply the existing
@@ -162,7 +172,10 @@ pub fn run_model_based_test(
   refuses a missing plan input; a `subject` supplied for a value clause,
   `invalid_runtime_input`/`unknown-member` naming `subject`; a subject
   `ModelSystem::new` does not admit, with FR-120's admission refusal; the
-  empty-domain refusal `invalid_model_binding`/`malformed-declaration`; and
+  empty-domain refusal `invalid_model_binding`/`malformed-declaration`; the
+  source-owner or mixed-execution/evidence-fact refusal
+  `invalid_model_binding`/`malformed-declaration` naming `package`, before
+  clause selection, subject admission or any generated case; and
   FR-120's `NotSimulated::RequiresBound` when a population has no finite
   universe for the initial-state domain. That refusal is represented by
   `member: "subject"`, `code: "requires_bound"`, `cause: "requires-bound"`
@@ -398,7 +411,7 @@ pub fn run_model_based_test(
 | FR-752-AC-21 | AC-3's direct run, written as a result and strictly read by `read_model_based_test_result` under `max_input_bytes` and `max_working_bytes` bounds, returns the record form with label `native-model-based-test-result/1`, `result` `tested`, no `status`, `evidence`, `verdict`, `domain` or `counterexample` member and `cases.generated` at most 50, and writing the read value again gives the same canonical bytes. The reader returns the command-error form for AC-11's `max_cases` 0 refusal (`native-run-result/2`), refuses a `native-run-result/2` clause-run document, and refuses the label for `read_native_run_result` as an unsupported format naming `native-model-based-test-result/1`. It refuses a record member given as a JSON array (`cases` as `[...]` in declared order), an unknown member `x`, a removed always-written member (`cases`) and a removed nullable member (`provenance.max_value_bits`), each naming `model_based_test` and that member, and an input over `max_input_bytes` or a working size over `max_working_bytes`. | Test (TC-2102) |
 | FR-752-AC-22 | Over a no-initial model with 10000 supplied object keys, one `Int[0,1]` field per object, no operations and a holding invariant, the real model-based-test entry runs one case with `explore.states` 1 and returns `tested` without materializing the `2^10000` initial product. Its sampled trace replays and shrinks from the retained root; substituting another valid domain member without its draw context refuses replay. For the four-state AC-12 domain with a declared operation disabled at every root, initial budgets 0, 1 and 3 materialize exactly that many domain-wide roots and report the operation `undetermined` at `states`; budget 4 materializes four roots and reports it `unreachable`. A failing case whose global initial ordinal cannot be established within the initial budget settles `incomplete` naming `explore.states`, with no retained counterexample. With the complete four-state closure admitted, the same false generated-root invariant settles `refuted` with the correct canonical initial index and without an invented anchored finding; the native finding consumer still refuses that unanchored state. An undefined generated-root invariant retains `InvariantUndetermined` rather than `missing-required-artifact` or a false verdict. | Test (TC-3018) |
 | FR-752-AC-23 | Source and admitted-package inputs of `app` selecting dependency `lib`'s exact `Nonneg` node produce the same test record with `package` `app` and `clause.package` `lib`; a bare string `Nonneg` in `app` does not select that imported clause. A direct exact frame node and a plan step bound to that frame settle the same unsupported frame diagnostic without an implementation binding; the frame node is not replaced by its operation anchor. A failing contract case retains its exact claim occurrence and operation anchor on both routes. | Test |
-| FR-752-AC-24 | A direct `Source(ModelCheckInput::source(package))` caller retains the same clause behavior as the admitted-package caller. A source input with `source` cleared or replaced by another checked package, or with a foreign type/evaluator authority, refuses `invalid_model_binding`/`malformed-declaration` naming `package` before subject admission or any case. A source input carrying the invocation's previously consumed `ReferenceBudget` lends that same shared owner and remaining allowance to model preparation and evidence; at a measured native charge boundary it retains the original first unpaid charge instead of succeeding with a new allowance. The source plan passes its retained input into the sole entry. A direct input with no `ReferenceBudget` does not acquire a new one at this entry. | Test |
+| FR-752-AC-24 | A direct `Source(ModelCheckInput::source(package))` caller retains the same clause behavior as the admitted-package caller. A source input with `source` cleared or replaced by another checked package, or with a foreign type/evaluator authority, refuses `invalid_model_binding`/`malformed-declaration` naming `package` before subject admission or any case. With all source/evaluator/type pointers intact, replacing just a contract row's claim with another occurrence of the same package gives that same typed `package` refusal before selection, subject admission or any case; the intact input retains the exact original claim occurrence in its contract evidence. Altering any other consumed execution/evidence fact also refuses before use. A source input carrying the invocation's previously consumed `ReferenceBudget` lends that same shared owner and remaining allowance to model preparation and evidence; at a measured native charge boundary it retains the original first unpaid charge instead of succeeding with a new allowance. The source plan passes its retained input into the sole entry. A direct input with no `ReferenceBudget` does not acquire a new one at this entry. | Test |
 
 ## Dependencies
 
