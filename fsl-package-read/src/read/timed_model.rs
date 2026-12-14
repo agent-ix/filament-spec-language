@@ -1201,6 +1201,11 @@ fn literal_type(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
     literal_type_funded(value, &funding::Funding::unfunded())
 }
 
+#[cfg(test)]
+fn reference(value: &CheckedTerm) -> Result<CheckedNodeId, TimedModelError> {
+    reference_funded(value, &funding::Funding::unfunded())
+}
+
 fn binding<'a>(value: &'a CheckedTerm, name: &str) -> Result<&'a CheckedTerm, TimedModelError> {
     binding_funded(value, name, &funding::Funding::unfunded())
 }
