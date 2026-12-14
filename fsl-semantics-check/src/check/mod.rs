@@ -71,17 +71,17 @@
 use crate::check::node_walk::NodeWalk;
 pub use crate::value::node_path;
 
+#[cfg(test)]
+#[path = "../value/node_path/tests.rs"]
+mod node_path_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod clock_reference_tests;
+#[cfg(all(test, not(feature = "test-heavy")))]
+mod model_state_tests;
 #[cfg(test)]
 mod document_admission_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod model_owned_operation_tests;
-#[cfg(all(test, not(feature = "test-heavy")))]
-mod model_state_tests;
-#[cfg(test)]
-#[path = "../value/node_path/tests.rs"]
-mod node_path_tests;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_debug_tests;
 use filament_checked::model::protocol::ProtocolNodeId;
@@ -186,7 +186,9 @@ pub(crate) use observations::observations_of;
 /// Establish and retain the selected population domains once for later model
 /// reads. Runtime lookup still chooses domains using its evaluation-time type.
 #[implements("FR-104-AC-5", "FR-336-AC-7")]
-pub fn retain_model_population_domains(model: &mut fsl_semantics_model::model::state::StateModel) {
+pub fn retain_model_population_domains(
+    model: &mut fsl_semantics_model::model::state::StateModel,
+) {
     let tables = fsl_semantics_model::model::state::selected_declaration_tables(model);
     let mut package_roots = std::collections::BTreeSet::new();
     let domains = tables

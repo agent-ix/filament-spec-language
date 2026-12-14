@@ -7,7 +7,8 @@ use super::*;
 pub(super) fn assert_checked_owner_bytes(package: &CheckedPackage, expected: &[u8]) {
     let emission = emit_checked(package).expect("the source operation emits");
     assert_eq!(emission.package().bytes(), expected);
-    let (emission, _) = emit_checked_with_typed_graph(package);
+    let emission = crate::emit(package, &crate::EmitRequest::new(ceiling()))
+        .expect("the direct entry emits");
     assert_eq!(emission.package().bytes(), expected);
 }
 
