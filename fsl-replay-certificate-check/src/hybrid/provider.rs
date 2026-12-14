@@ -492,7 +492,7 @@ pub fn check_exact_hybrid_plan_certificate(
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
         let tube = box_tube(&state, dwell, &rates);
-        let valid_tube = (|| -> Result<bool, ReadStop> {
+        let mut validate_tube = || -> Result<bool, ReadStop> {
             if !reader.flow_defined(mode, &tube)?
                 || reader.invariant(mode, &tube)? != (Tri::True, true)
                 || !reader.picard_holds(mode, &state, &tube, dwell)?
@@ -503,8 +503,9 @@ pub fn check_exact_hybrid_plan_certificate(
             // constant. Exact advancement needs the same singleton rates over
             // the whole tube, rather than their values at the starting point.
             Ok(reader.rates(mode, &tube)? == rates)
-        })()
-        .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
+        };
+        let valid_tube = validate_tube()
+            .map_err(|_| certificate_refusal(&format!("/certificate/transitions/{step}")))?;
         if !valid_tube {
             return Err(certificate_refusal(&format!(
                 "/certificate/transitions/{step}"
