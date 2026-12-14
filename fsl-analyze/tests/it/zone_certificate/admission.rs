@@ -364,3 +364,69 @@ fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
         }
     }
 }
+
+#[trace("FR-125-AC-7", "FR-125-AC-13", "FR-245-AC-18")]
+#[test]
+fn state_graph_scope_admission_precedes_the_written_reference_check() {
+    let world = graph_world();
+    let honest = proved(claim(&world, ZoneCheckLimits::default(), &Cancel::new()));
+    for graph_claim in world
+        .package
+        .checked()
+        .state_graph_claims()
+        .iter()
+        .filter(|claim| claim.over().is_some())
+    {
+        let mut certificate = fsl_replay::read_stored_certificate(&honest).unwrap();
+        certificate.obligation.kind =
+            ObligationKind::StateGraphAuthored(graph_claim.occurrence().unwrap().clone());
+        certificate.admitted = None;
+        certificate.state_graph = matches!(
+            graph_claim.form().view(),
+            filament_checked::model::state_graph::StateGraphFormView::AlwaysPossible { .. }
+        )
+        .then(|| fsl_replay::StateGraphPart {
+            form: fsl_replay::StateGraphCertificateForm::AlwaysPossible,
+            ef_nodes: vec![0],
+        });
+        let missing = world.reference("missing");
+        for no_instance in [false, true] {
+            let mut simulation = world.request();
+            if no_instance {
+                simulation.universes[0].keys.clear();
+            }
+            let result = fsl_replay::check_state_graph_certificate(
+                ZoneCertificateRequest {
+                    subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
+                    package_provision: Ok(None),
+                    model: "M",
+                    max_clocks: DEFAULT_MAX_CLOCKS,
+                    item: CertifiedItem::StateGraph {
+                        claim: graph_claim,
+                        over: Some(&missing),
+                    },
+                },
+                &certificate.obligation,
+                &certificate,
+                CertificateCheckLimits::default(),
+                &Cancel::new(),
+            );
+            if no_instance {
+                assert!(
+                    matches!(
+                        result,
+                        Err(ZoneCertificateRefusal::Vacuous(TimedVacuity::NoInstance))
+                    ),
+                    "{}: {result:?}",
+                    graph_claim.name()
+                );
+            } else {
+                assert!(
+                    matches!(result, Err(ZoneCertificateRefusal::Undecided)),
+                    "{}: {result:?}",
+                    graph_claim.name()
+                );
+            }
+        }
+    }
+}
