@@ -171,6 +171,7 @@ pub fn bind_universes(
 }
 
 #[implements("FR-569-AC-9", "FR-1030-AC-13")]
+#[ix_trace_rs::string_edge]
 fn snapshot(documents: SubjectDocuments<'_>, selection: &DocumentRef) -> Option<Snapshot> {
     documents
         .get(selection)

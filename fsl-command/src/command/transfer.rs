@@ -222,7 +222,7 @@ impl Transfer<'_> {
                                 fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => RunCause::TransferSelection {
                                     stage: "admit", member: format!("/refinement_transfer/{side}/initial/{index}"),
                                     cause: "established-invariant-broken", code: Code::RuntimeInvariant,
-                                    message: fault.to_string(), details: Map::new(),
+                                    message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
                                 },
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
