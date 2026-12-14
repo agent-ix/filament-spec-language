@@ -471,6 +471,40 @@ fn sibling_span_refusals_are_located_in_the_declaring_unit() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+#[trace("FR-096-AC-1", "FR-246-AC-2")]
+#[test]
+fn task_policy_refusal_is_located_in_the_task_set_unit() {
+    use crate::check::{TaskSetDefect, TemporalCause};
+
+    let header = format!("{LANGUAGE}\nprofile t = \"filament.temporal.complete/v1\";\n");
+    let owner = format!(
+        "{header}dimension Time;\nunit ms : Time = rational(1, 1);\n\
+         taskset Tasks {{ task unnamed_priority periodic 4 ms deadline 4 ms wcet 1 ms lo; }}\n"
+    );
+    let other = format!("{header}schedulable S on Tasks under fixed_priority;\n");
+
+    for (refusal, range, source, owned) in
+        two_unit_refusals_over(&owner, &other, Vec::new, sole_check_refusal)
+    {
+        assert!(
+            temporal(refusal.cause.as_ref(), |cause| {
+                matches!(
+                    cause,
+                    TemporalCause::InvalidTaskSet {
+                        task_set,
+                        tasks,
+                        defect: TaskSetDefect::MissingPriority,
+                        ..
+                    } if task_set == "Tasks" && tasks == &["unnamed_priority"]
+                )
+            }),
+            "{refusal:?}"
+        );
+        assert_eq!(range, Some(nth(&owner, "unnamed_priority", 0)));
+        assert_eq!(source.as_ref(), Some(&owned));
+    }
+}
+
 /// QSL-4609: a synthesis named `objective` or `satisfies` keeps its own root
 /// key; the suffix is read only when the root key does not parse.
 #[test]

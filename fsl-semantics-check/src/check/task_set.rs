@@ -37,6 +37,7 @@ use fsl_forms::{
     SchedulableForm, SignedQuantityForm, TaskForm, TasksetForm,
 };
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::probabilistic::{exact_value, ExactFault};
 use super::refusal::{TaskSetDefect, TaskTimeMember, TemporalCause, TimeUnitCause};
@@ -632,14 +633,18 @@ fn claim_node_id(
 }
 
 /// One claim over `info`: its checked form, when its bound converts, and its
-/// own defects.
+/// defects paired with the declaration index that owns each span.
+#[implements("FR-096-AC-1")]
 fn check_claim(
     claim: ClaimRef<'_>,
+    claim_index: usize,
     info: &SetInfo<'_>,
+    set_index: usize,
     units: &TimeUnits,
     rational_bits: u64,
-) -> (Option<PendingClaim>, Vec<Finding>) {
+) -> (Option<PendingClaim>, Vec<(usize, Finding)>) {
     let set = info.form.name.name.as_str();
+    let task_defect = |tasks: &[&str], defect, span| (set_index, invalid(set, tasks, defect, span));
     let mut findings = Vec::new();
     let (policy, name, span) = match &claim {
         ClaimRef::Schedulable(form) => (
@@ -671,8 +676,7 @@ fn check_claim(
                 ] {
                     if let (Some(value), Some(form)) = (value, form) {
                         if *value != zero {
-                            findings.push(invalid(
-                                set,
+                            findings.push(task_defect(
                                 &[task.form.name.name.as_str()],
                                 TaskSetDefect::EdfTerm(member),
                                 form.span,
@@ -687,8 +691,7 @@ fn check_claim(
             for task in &info.tasks {
                 let task_name = task.form.name.name.as_str();
                 match task.values.priority {
-                    None if task.form.priority.is_none() => findings.push(invalid(
-                        set,
+                    None if task.form.priority.is_none() => findings.push(task_defect(
                         &[task_name],
                         TaskSetDefect::MissingPriority,
                         task.form.name.span,
@@ -696,8 +699,7 @@ fn check_claim(
                     None => {}
                     Some(priority) => {
                         if let Some((_, first)) = seen.iter().find(|(held, _)| *held == priority) {
-                            findings.push(invalid(
-                                set,
+                            findings.push(task_defect(
                                 &[first, task_name],
                                 TaskSetDefect::PriorityClash { priority },
                                 task.form.name.span,
@@ -712,8 +714,7 @@ fn check_claim(
                         (&task.values.interval, &task.values.deadline)
                     {
                         if deadline > interval {
-                            findings.push(invalid(
-                                set,
+                            findings.push(task_defect(
                                 &[task_name],
                                 TaskSetDefect::AmcDeadlineBeyondPeriod,
                                 task.form.deadline.span,
@@ -732,12 +733,15 @@ fn check_claim(
                 .iter()
                 .any(|task| task.form.name.name == form.task.name)
             {
-                findings.push(Finding::Cause(TemporalCause::UnknownResponseTask {
-                    claim: form.name.name.clone(),
-                    task_set: set.to_owned(),
-                    task: form.task.name.clone(),
-                    span: form.task.span,
-                }));
+                findings.push((
+                    claim_index,
+                    Finding::Cause(TemporalCause::UnknownResponseTask {
+                        claim: form.name.name.clone(),
+                        task_set: set.to_owned(),
+                        task: form.task.name.clone(),
+                        span: form.task.span,
+                    }),
+                ));
             }
             let bound = Converter {
                 units,
@@ -755,13 +759,13 @@ fn check_claim(
                     bound,
                 }),
                 Err(finding) => {
-                    findings.push(finding);
+                    findings.push((claim_index, finding));
                     None
                 }
             }
         }
     };
-    sort_by_span(&mut findings);
+    findings.sort_by_key(|(_, finding)| finding.span().start);
     (
         claim.map(|claim| PendingClaim {
             name: name.clone(),
@@ -846,8 +850,9 @@ pub(super) fn check(
                 | TaskSetDeclaration::Release(_)
                 | TaskSetDeclaration::ModeSwitch(_) => continue,
             };
-            let (checked, defects) = check_claim(claim, &info, units, rational_bits);
-            findings.extend(defects.into_iter().map(|finding| (claim_index, finding)));
+            let (checked, defects) =
+                check_claim(claim, claim_index, &info, index, units, rational_bits);
+            findings.extend(defects);
             if let Some(pending) = checked {
                 let mut node_id = None;
                 let mut occurrence = 0;
