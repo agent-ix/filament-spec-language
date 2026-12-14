@@ -772,14 +772,14 @@ fn node_identity_label(value: &Value, at: &str) -> String {
 
 /// The original source artifact identity. Model line/column metadata supplies
 /// no original-artifact byte authority, so it produces no `LocatedSpan`.
-#[implements("FR-105-AC-21")]
+#[implements("FR-105-AC-21", "FR-056-AC-33")]
 fn node_span(value: &Value) -> (Option<String>, Option<LocatedSpan>) {
     value.get("origin").map_or((None, None), origin_locus)
 }
 
 /// [`node_span`] over the `origin` object itself, as
 /// [`crate::model::domain_package::OriginalDeclaration::origin`] retains it.
-#[implements("FR-103-AC-13", "FR-105-AC-21")]
+#[implements("FR-103-AC-13", "FR-105-AC-21", "FR-056-AC-33")]
 pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<LocatedSpan>) {
     let Some(source) = origin.get("source") else {
         return (None, None);
@@ -792,7 +792,7 @@ pub(crate) fn origin_locus(origin: &Value) -> (Option<String>, Option<LocatedSpa
 }
 
 /// The model's source position, retained as line/column metadata without bytes.
-#[implements("FR-056-AC-5")]
+#[implements("FR-056-AC-5", "FR-056-AC-26")]
 fn node_source_position(value: &Value) -> Option<(u64, u64)> {
     let source = value.get("origin")?.get("source")?;
     Some((
