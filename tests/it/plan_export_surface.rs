@@ -4307,6 +4307,56 @@ fn a_liveness_clause_transfers_over_the_abstract_stutter_closure() {
     assert_eq!(result["slots"][1]["certification"], "certified", "{value}");
 }
 
+#[test]
+#[trace("FSpec-FR-380-AC-3", "FSpec-FR-820-AC-4")]
+fn weak_each_refinement_fairness_does_not_transfer_a_weak_whole_claim() {
+    let declarations = transfer_declarations(true).replacen(
+        "on origin { fair weak each Spec::Counter::inc;",
+        "on origin { fair weak whole Spec::Counter::inc;",
+        1,
+    );
+    let limits = std::collections::BTreeMap::from([(
+        fsl_foundation::Setting::I2WorkUnits,
+        fsl_bench::package::read_limits().work,
+    )]);
+    let (exit, value) = transfer_run_declaring(
+        &[(
+            "refinement_transfer",
+            transfer_member("CasRefinesCounter", ("Spec", "Impl"), &["EventuallyTwo"]),
+        )],
+        true,
+        &declarations,
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    );
+    let result = transfer(&value, "EventuallyTwo");
+    assert_eq!(result["slots"][0]["value"], "proved", "{value}");
+    assert_eq!(result["slots"][1]["value"], "proved", "{value}");
+    assert_eq!(
+        result["transfer"]["premise_form"], "stutter-closure",
+        "{value}"
+    );
+    assert_eq!(result["value"], "inconclusive", "{value}");
+    assert_eq!(
+        result["cause"]["type"], "transfer-not-preserving",
+        "{value}"
+    );
+    assert_eq!(result["cause"]["reason"], "fairness", "{value}");
+    assert_eq!(result["cause"]["constraint"]["kind"], "weak", "{value}");
+    assert_eq!(
+        result["cause"]["constraint"]["operation"]["name"], "inc",
+        "{value}"
+    );
+    assert_eq!(
+        result["cause"]["constraint"]["granularity"], "whole",
+        "{value}"
+    );
+    assert_eq!(result["transfer"]["fairness"]["implied"], false, "{value}");
+    assert_eq!(exit, 22, "{value}");
+}
+
 /// FSpec FR-820 rule 2: a clause fairness constraint the refinement's
 /// abstract side does not imply makes the transfer `transfer-not-preserving`
 /// with the unimplied constraint, before any premise is read; `ThirdRefinesSpec`

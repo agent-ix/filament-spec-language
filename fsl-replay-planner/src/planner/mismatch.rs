@@ -422,6 +422,7 @@ mod mismatch_budget_tests {
     use super::super::admitted_fixture::{AdmittedCompositionFixture, CompositionCase};
     use super::super::tests::{constraint, node_in};
     use super::*;
+    use ix_trace_rs::trace;
 
     fn ledger(work: u64, storage: u64) -> NativeJoinBudget {
         let mut budget = NativeJoinBudget::new(work, storage);
@@ -614,6 +615,7 @@ mod mismatch_budget_tests {
 
     /// Trace: FR-1044-AC-14
     #[test]
+    #[trace("FSpec-FR-362-AC-9")]
     fn mismatch_strength_matrix_matches_the_existing_fairness_law() {
         let peer = peer("Sends");
         let context = node_in("producer", "Counter");
@@ -633,7 +635,7 @@ mod mismatch_budget_tests {
         // by strength_implies or by the new decision core.
         let implies = [
             [true, false, false, false],
-            [true, true, false, false],
+            [false, true, false, false],
             [true, false, true, false],
             [true, true, true, true],
         ];

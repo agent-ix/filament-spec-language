@@ -229,6 +229,7 @@ impl Parts {
 
     /// FSpec FR-380 "Fairness implication": the same operation, then the
     /// kind and granularity rule.
+    #[implements("FSpec-FR-362-AC-9")]
     fn implies(&self, needed: &Self) -> bool {
         self.operation == needed.operation
             && strength_implies(
@@ -633,11 +634,15 @@ fn settle_fixed_point(
                 }
                 let outcome = outcomes.first().ok_or(SettleRefusal::Mismatch)?;
                 let result = match outcome.value {
-                    SlotValue::Label(label) => fsl_replay_base::proof_result::PremiseOutcome::Label(label),
+                    SlotValue::Label(label) => {
+                        fsl_replay_base::proof_result::PremiseOutcome::Label(label)
+                    }
                     SlotValue::Supplied | SlotValue::Absent => {
                         fsl_replay_base::proof_result::PremiseOutcome::Absent
                     }
-                    SlotValue::Assumption => fsl_replay_base::proof_result::PremiseOutcome::Assumption,
+                    SlotValue::Assumption => {
+                        fsl_replay_base::proof_result::PremiseOutcome::Assumption
+                    }
                 };
                 terminal_outcome = Some((
                     PlannerValue::Inconclusive,
@@ -702,7 +707,8 @@ fn settle_fixed_point(
                         PlannerValue::Unsupported,
                         Some(
                             PlannerCause::Unsupported {
-                                cause: fsl_replay_base::proof_result::UnavailabilityCause::Disposition,
+                                cause:
+                                    fsl_replay_base::proof_result::UnavailabilityCause::Disposition,
                                 diagnostic: Some(diagnostic),
                             }
                             .into(),
@@ -1125,5 +1131,33 @@ impl FixedPointResultRecord {
             result["counterexamples"] = counterexamples.clone();
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod fairness_strength_tests {
+    use super::Parts;
+    use crate::planner::tests::constraint;
+    use crate::planner::FairnessKey;
+    use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-362-AC-9")]
+    fn composition_supplies_require_strong_each_to_discharge_whole() {
+        use FairnessGranularity::{Each, Whole};
+        use FairnessKind::{Strong, Weak};
+        let parts = |kind, granularity| {
+            Parts::of(&FairnessKey::of(&constraint(kind, granularity)).expect("fairness key"))
+                .expect("fairness parts")
+        };
+        let weak_whole = parts(Weak, Whole);
+        assert!(!parts(Weak, Each).implies(&weak_whole));
+        assert!(parts(Strong, Each).implies(&weak_whole));
+        assert!(parts(Strong, Each).implies(&parts(Strong, Whole)));
+        assert!(parts(Weak, Whole).implies(&weak_whole));
+        let mut foreign = weak_whole;
+        foreign.operation = serde_json::json!({"operation": "other"});
+        assert!(!parts(Strong, Each).implies(&foreign));
     }
 }
