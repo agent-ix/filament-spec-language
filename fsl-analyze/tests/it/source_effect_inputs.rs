@@ -22,7 +22,7 @@ fn fixture(name: &str) -> (Workspace, Run, Value, Value) {
         random O::step(k) ~ {{ 1: 1, 3: 3 }};
         workload W on O {{ weight O::step = 1; }}
         post SourceStep using v on O::step {{ self.n = k }}
-        function Healthy using v(): Boolean pure {{ true }}
+        function Healthy using v(n: Int[0, 9]): Boolean pure {{ n <= 9 }}
         probabilistic Reach using inf on M over (m:M::Msg) under Even on origin {{
             probability >= rational(9,10) [ eventually holds(m.delivered) ]
         }}
@@ -34,9 +34,9 @@ fn fixture(name: &str) -> (Workspace, Run, Value, Value) {
         MODEL,
         &[START.to_vec()],
         json!({"items":[
-            {"claim":"Healthy","required":true},
+            {"claim":"Healthy","kind":"value-validity","required":true},
             {"claim":"Reach","kind":"probabilistic-satisfaction","probabilistic":{"evidence":"exact"},"required":true},
-            {"claim":"Healthy","required":false},
+            {"claim":"Healthy","kind":"value-validity","required":false},
             {"claim":"SourceStep","kind":"operation-contract","required":false}
         ]}),
     );
@@ -145,6 +145,10 @@ fn missing_source_effect_keeps_imported_probability_and_scalar_siblings() {
         dependent["request"]["claim"],
         source.item(3)["request"]["claim"],
         "consuming occurrence survives: {dependent}"
+    );
+    assert_eq!(
+        dependent["record"]["diagnostic"]["code"], "invalid_package",
+        "{dependent}"
     );
     assert_eq!(
         dependent["record"]["diagnostic"]["cause"], "source-operation-effect-missing",

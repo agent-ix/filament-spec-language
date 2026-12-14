@@ -134,21 +134,10 @@ fn admitted_urgencies_preserve_the_source_delay_boundary() {
 #[trace("FR-940-AC-6", "FR-230-AC-21", "FR-230-AC-67")]
 #[test]
 fn admitted_bounded_slot_clocks_keep_their_places_and_valuations() {
-    let mut document: serde_json::Value = serde_json::from_slice(
-        &crate::timed_world::timers_document(2, &[("send", &["ts"])]),
-    )
-    .expect("timed model document");
-    let field = document["types"][1]["fields"]
-        .as_array_mut()
-        .expect("Call fields")
-        .iter_mut()
-        .find(|field| field["name"] == "ts")
-        .expect("timer collection");
-    field["multiplicity"]["lower"] = serde_json::json!(2);
     let world = crate::timed_world::world_holding(
-        &serde_json::to_vec(&document).expect("fixed-length timer model"),
+        &crate::timed_world::timers_document(2, &[("send", &["ts"])]),
         "",
-        &format!("{DIRECT_DENSE}pre Slot using v on M::Call::send {{ 1 < size(self.ts) }}\npost ResetSlot using v on M::Call::send {{ self.ts[1].x = 0 ms }}\n"),
+        &format!("{DIRECT_DENSE}pre Slot using v on M::Call::send {{ 1 < size(self.ts) }}\npost ResetSlot using v on M::Call::send {{ size(self.ts) = 2 and self.ts[1].x = 0 ms }}\n"),
         &serde_json::json!({"ts": {"sequence": [
             {"record": {"type": crate::timed_world::ident("Timer"), "fields": {"n": {"integer": "0"}}}},
             {"record": {"type": crate::timed_world::ident("Timer"), "fields": {"n": {"integer": "1"}}}}

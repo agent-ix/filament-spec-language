@@ -259,9 +259,9 @@ fn missing_task_selection_preserves_independent_required_and_optional_siblings()
     assert_eq!(label(&items[2]), "proved", "{document}");
 }
 
-#[trace("FR-940-AC-76")]
+#[trace("FR-940-AC-76", "FR-281-AC-12")]
 #[test]
-fn missing_task_population_preserves_its_cause_and_independent_siblings() {
+fn missing_initial_task_population_stops_shared_binding_before_items() {
     let mut snapshot: Value =
         serde_json::from_slice(&crate::analyze_family_support::rpc_snapshot())
             .expect("RPC snapshot");
@@ -309,18 +309,22 @@ fn missing_task_population_preserves_its_cause_and_independent_siblings() {
     );
     assert_eq!(package.exit, source.exit, "equal missing-population exits");
     assert_eq!(package.exit, 22, "{document}");
-    let items = document["items"]
-        .as_array()
-        .expect("ordered sibling settlements");
-    assert_eq!(label(&items[0]), "proved", "{document}");
-    assert_eq!(label(&items[1]), "declined", "{document}");
+    assert_eq!(document["category"], "incomplete", "{document}");
     assert_eq!(
-        items[1]["record"]["cause"]["kind"], "incomplete-input",
-        "{document}"
+        document["items"],
+        json!([]),
+        "shared binding fails before any required or optional sibling runs: {document}"
     );
-    assert_eq!(label(&items[2]), "proved", "{document}");
+    let diagnostics = document["diagnostics"]
+        .as_array()
+        .expect("shared binding diagnostics");
+    assert_eq!(diagnostics.len(), 1, "{document}");
     assert_eq!(
-        items[1]["record"]["diagnostic"]["code"], "incomplete_population",
+        diagnostics[0]["code"], "incomplete_population",
         "the original population diagnostic is retained: {document}"
+    );
+    assert_eq!(
+        diagnostics[0]["cause"], "incomplete-scope",
+        "the absent initial population keeps its original cause: {document}"
     );
 }

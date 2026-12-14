@@ -21,10 +21,14 @@ fn probability_analysis_inputs_keep_the_claim_profile_with_other_profiles_select
     for (name, body, expected, exit) in [
         ("Bounded", "probability >= rational(9,10) [ eventually[0,2] holds(m.delivered) ]", "proved", 0),
         ("Measure", "probability >= rational(9,10) [ steps from holds(true) until holds(m.delivered) within 2 <= 2 ]", "proved", 0),
-        ("FalseMeasure", "probability >= 1 [ steps from holds(true) until holds(m.delivered) within 2 <= 2 ]", "refuted", 10),
+        ("FalseMeasure", "probability >= rational(99,100) [ steps from holds(true) until holds(m.delivered) within 2 <= 2 ]", "refuted", 10),
     ] {
         let ws = Workspace::new(&format!("probability-analysis-input-{name}"));
-        let unit = format!("{LINK}\nprofile ev = \"filament.temporal.event-position.false-extension/v1\";\nprofile tm = \"filament.temporal.timed/v1\";\nprobabilistic {name} using ev on M over (m:M::Msg) under Even on origin {{ {body} }}\n");
+        let selected = LINK.replace(
+            "profile inf = \"filament.temporal.infinite-trace/v1\";",
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\nprofile ev = \"filament.temporal.event-position.false-extension/v1\";\nprofile tm = \"filament.temporal.timed/v1\";",
+        );
+        let unit = format!("{selected}\nprobabilistic {name} using ev on M over (m:M::Msg) under Even on origin {{ {body} }}\n");
         let path = request_over(&ws, &unit, MODEL, &[START.to_vec()], json!({
             "items": [{"claim": name, "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]
         }));
@@ -127,34 +131,59 @@ fn probability_analysis_inputs_certify_timed_long_run_without_sources() {
         let clocks = if general { &["x", "y"][..] } else { &["x"][..] };
         let mut modifies = vec!["phase"];
         modifies.extend_from_slice(clocks);
-        let model = crate::timed_world::document(
-            clocks,
-            &[("up", modifies.as_slice()), ("down", modifies.as_slice())],
-        );
-        let extra = if general {
-            "pre ObserveY using v on M::Call::up { self.y >= 0 ms }"
+        let model = if general {
+            crate::timed_world::document(
+                &["x", "y"],
+                &[
+                    ("setup", &["phase", "x"]),
+                    ("down", &["phase", "y"]),
+                    ("up", &["phase", "x"]),
+                ],
+            )
         } else {
-            ""
+            crate::timed_world::document(
+                clocks,
+                &[("up", modifies.as_slice()), ("down", modifies.as_slice())],
+            )
+        };
+        // The persistent-offset General fixture keeps both clocks bounded
+        // through their own resets; neither transition is a full reset.
+        let body = if general {
+            r#"
+                dimension Time; unit ms : Time = rational(1,1);
+                time M dense unit ms;
+                pre Setup using v on M::Call::setup { self.phase = 0 and self.x > 0 ms and self.x < 1 ms }
+                post Started using v on M::Call::setup { self.phase = 1 and self.x = 0 ms }
+                pre Down using v on M::Call::down { self.phase = 1 and self.y = 1 ms }
+                post Downed using v on M::Call::down { self.phase = 2 and self.y = 0 ms }
+                pre Up using v on M::Call::up { self.phase = 2 and self.x = 1 ms }
+                post Upped using v on M::Call::up { self.phase = 1 and self.x = 0 ms }
+                time invariant SetupTime when { self.phase = 0 } { self.x < 1 ms }
+                time invariant TrueTime when { self.phase = 1 } { self.y <= 1 ms }
+                time invariant FalseTime when { self.phase = 2 } { self.x <= 1 ms }
+                probabilistic Q using inf on M over (c:M::Call) under every scheduler on origin {
+                    long_run_fraction holds(c.phase = 1) weighted by delay >= rational(1,2)
+                }
+            "#
+        } else {
+            r#"
+                dimension Time; unit ms : Time = rational(1,1);
+                time M dense unit ms;
+                pre Up using v on M::Call::up { self.phase = 0 and self.x > 1 ms }
+                post Upped using v on M::Call::up { self.phase = 1 and self.x = 0 ms }
+                pre Down using v on M::Call::down { self.phase = 1 and self.x >= 1 ms }
+                post Downed using v on M::Call::down { self.phase = 0 and self.x = 0 ms }
+                time invariant UpTime when { self.phase = 0 } { self.x <= 3 ms }
+                time invariant DownTime when { self.phase = 1 } { self.x <= 1 ms }
+                probabilistic Q using inf on M over (c:M::Call) under every scheduler on origin {
+                    long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1,2)
+                }
+            "#
         };
         let unit = crate::timed_world::unit_text(
             "test/timed",
             "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
-            &format!(
-                r#"
-            dimension Time; unit ms : Time = rational(1,1);
-            time M dense unit ms;
-            pre Up using v on M::Call::up {{ self.phase = 0 and self.x > 1 ms }}
-            post Upped using v on M::Call::up {{ self.phase = 1 and self.x = 0 ms }}
-            pre Down using v on M::Call::down {{ self.phase = 1 and self.x >= 1 ms }}
-            post Downed using v on M::Call::down {{ self.phase = 0 and self.x = 0 ms }}
-            time invariant UpTime when {{ self.phase = 0 }} {{ self.x <= 3 ms }}
-            time invariant DownTime when {{ self.phase = 1 }} {{ self.x <= 1 ms }}
-            {extra}
-            probabilistic Q using inf on M over (c:M::Call) under every scheduler on origin {{
-                long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1,2)
-            }}
-        "#
-            ),
+            body,
         );
         let snapshot = json!({
             "format":"filament.state.snapshot/v1", "identity":{"authority":"test","identity":"start"},
