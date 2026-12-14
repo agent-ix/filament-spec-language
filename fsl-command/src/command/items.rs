@@ -691,11 +691,12 @@ pub(super) fn run_bytes(
                             (None, None) => None,
                             _ => return Err(RunCause::ItemsFault),
                         };
+                        let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
                         super::output::spine_run_result_for_source(
                             &call_output.source,
                             &call_output.function,
-                            batch_call.outcome,
-                            batch_call.backend,
+                            execution.outcome,
+                            execution.backend,
                             settled,
                             Some(call_output.output_admission),
                         )

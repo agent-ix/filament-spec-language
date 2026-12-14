@@ -2006,10 +2006,8 @@ pub enum ProgramBatchItemResult {
 /// One call result and, when requested, its requirement items from the same
 /// checked package.
 pub struct ProgramBatchCallOutcome {
-    /// The backend actually entered; absent for pre-evaluation admission.
-    pub backend: Option<filament_eval::ExecutionBackendChoice>,
-    /// The per-item call outcome.
-    pub outcome: CallOutcome,
+    /// The per-item call execution, retaining its actual backend identity.
+    pub outcome: fsl_replay_spine::spine::CallExecution,
     /// FR-395 requirement items available for command-layer settlement.
     pub requirements: Option<fsl_replay_spine::spine::call_requirements::CallRequirements>,
 }
@@ -2320,8 +2318,7 @@ fn run_program_batch_with_compile(
                         None
                     };
                     Ok(ProgramBatchCallOutcome {
-                        backend: outcome.backend,
-                        outcome: outcome.outcome,
+                        outcome,
                         requirements,
                     })
                 });
