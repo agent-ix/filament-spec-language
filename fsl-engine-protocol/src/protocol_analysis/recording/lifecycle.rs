@@ -1186,6 +1186,44 @@ fn ordinary_failure(cause: &'static str, pointer: String, original: usize) -> Re
     RecordingRefusal::new(cause, String::new(), Some(original)).at_recording(pointer)
 }
 
+/// A `recommend` observation's closed shape and its checked `recommend`
+/// control, refused at ordinary admission. The typed reader cannot tell an
+/// empty `keys` or `clocks` object from an absent one.
+pub(super) fn admit_recommend(
+    protocol: &super::CheckedProtocol<'_>,
+    observation: &Observation,
+    original: usize,
+) -> Result<(), RecordingRefusal> {
+    let refuse = |cause: &'static str, member: &str| {
+        Err(ordinary_failure(
+            cause,
+            format!("/observations/{original}/{member}"),
+            original,
+        ))
+    };
+    for (member, present) in [
+        ("keys", !observation.keys.is_empty()),
+        ("outcome", observation.outcome.is_some()),
+        ("clocks", !observation.clocks.is_empty()),
+        ("occurrence", observation.occurrence.is_some()),
+        ("evidence", observation.evidence.is_some()),
+    ] {
+        if present {
+            return refuse("unknown-member", member);
+        }
+    }
+    if observation.record.is_none() {
+        return refuse("missing-member", "record");
+    }
+    if !observation
+        .checked_node
+        .is_some_and(|node| protocol.recommendations.contains_key(&node))
+    {
+        return refuse("invalid-value", "node");
+    }
+    Ok(())
+}
+
 /// The original Exact owner performs and funds its own structural traversal.
 pub(super) fn same_definition(
     left: &NodeKey,
@@ -1655,6 +1693,7 @@ fn physical_kind(observation: ObservationKind, step: StepKind) -> bool {
                 StepKind::CEnd | StepKind::CExpire
             )
             | (ObservationKind::Finish, StepKind::Finish)
+            | (ObservationKind::Recommend, StepKind::Recommend)
     )
 }
 
@@ -1896,11 +1935,7 @@ fn inspect_origin<'p, M: MemoryModel>(
             .ok_or(NativeProtocolPrefixRefusal::Fault("native transition"))?;
         if matches!(
             transition.kind(),
-            StepKind::Activate
-                | StepKind::Memory
-                | StepKind::Fence
-                | StepKind::Recommend
-                | StepKind::Lose
+            StepKind::Activate | StepKind::Memory | StepKind::Fence | StepKind::Lose
         ) {
             return Ok(incomplete());
         }
@@ -2492,6 +2527,15 @@ fn record_matches<M: MemoryModel>(
     let transition = prefix
         .transition(step)
         .ok_or(NativeProtocolPrefixRefusal::Fault("record transition"))?;
+    // A recommendation has no binder value: its record is the step's whole
+    // canonical FR-822 recommendation, compared before any binder fallback.
+    if transition.kind() == StepKind::Recommend {
+        let matches = match observation.record.as_ref() {
+            Some(record) => prefix.recommendation_matches(step, record)?,
+            None => Some(false),
+        };
+        return Ok((matches, None));
+    }
     let Some(record) = observation.record.as_ref() else {
         return Ok((
             match (observation.kind, transition.kind()) {
@@ -2637,6 +2681,14 @@ fn node_matches<M: MemoryModel>(
     };
     if actual != Some(expected) {
         return Ok(false);
+    }
+    // A checked recommendation names the role that recommends it.
+    prefix.admit_work(protocol.recommendations.len() as u128 + 1)?;
+    if let Some(role) = protocol.recommendations.get(&expected) {
+        prefix.admit_work((role.len() + observation.role.len()) as u128)?;
+        if *role != observation.role {
+            return Ok(false);
+        }
     }
     // The original checked by-role table is retained on both facades.
     prefix.admit_work(protocol.owners.len() as u128)?;

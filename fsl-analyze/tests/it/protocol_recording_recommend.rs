@@ -289,6 +289,7 @@ fn encoded(key: &Value) -> Value {
 #[test]
 #[trace("FSpec-FR-737-AC-15")]
 fn review_recording_with_advise_before_apply_settles_like_the_same_recording_without_the_step() {
+    let without = std::cell::RefCell::new(None);
     with_review(&without_advice(), |route, system, budget, cancel| {
         let native = native(system, false);
         let recording = document(
@@ -301,13 +302,17 @@ fn review_recording_with_advise_before_apply_settles_like_the_same_recording_wit
         let assessed = admitted(route, system, budget, cancel, &recording);
         let outcome = settled_outcome(route, &assessed);
         assert_eq!(outcome, ConformanceRecoveryOutcome::Untriggered, "{route}");
+        without.replace(Some((outcome, assessed.global.clone())));
     });
+    let without = without
+        .into_inner()
+        .expect("the recording without the step was assessed");
     with_review(REVIEW, |route, system, budget, cancel| {
         let native = native(system, true);
         let assessed = admitted(route, system, budget, cancel, &review_recording(&native));
         assert_eq!(
-            settled_outcome(route, &assessed),
-            ConformanceRecoveryOutcome::Untriggered,
+            (settled_outcome(route, &assessed), &assessed.global),
+            (without.0, &without.1),
             "{route}: settles as the recording without the step does"
         );
         assert_eq!(assessed.closure.state, "open", "{route}");
@@ -338,7 +343,10 @@ fn recording_whose_recommendation_the_protocol_does_not_offer_there_is_a_mismatc
             ("node", json!("Main/Apply")),
             ("role", json!("Seller")),
             ("instance", json!("1")),
-            ("operation", json!("{\"node\":\"ix://test/litmus/Cell/set\",\"package\":\"test/litmus\"}")),
+            (
+                "operation",
+                json!("{\"node\":\"ix://test/litmus/Cell/set\",\"package\":\"test/litmus\"}"),
+            ),
             ("receiver", {
                 let mut receiver = record["receiver"].clone();
                 receiver["identity"] = json!("79");
@@ -385,17 +393,18 @@ fn recording_whose_recommendation_the_protocol_does_not_offer_there_is_a_mismatc
             ("keys", json!({"attempt": "advise-1"})),
             ("outcome", json!("successful")),
             ("evidence", json!({"checkpoint": 1})),
-            (
-                "occurrence",
-                json!({"path": {"steps": []}, "ordinal": 0}),
-            ),
+            ("occurrence", json!({"path": {"steps": []}, "ordinal": 0})),
         ] {
             let mut recording = honest.clone();
             recording["observations"][0][member] = value;
             let error = assess(system, budget, cancel, &recording)
                 .err()
                 .unwrap_or_else(|| panic!("{route}: `{member}` is not a recommend member"));
-            assert_eq!(error.cause(), "unknown-member", "{route}: {member}: {error}");
+            assert_eq!(
+                error.cause(),
+                "unknown-member",
+                "{route}: {member}: {error}"
+            );
             assert_eq!(
                 error.pointer(),
                 Some(format!("/observations/0/{member}").as_str()),
@@ -431,10 +440,9 @@ fn recommend_observation_with_an_explicit_origin_instance_matches_like_one_that_
         recording["observations"][0]["instance"] =
             json!({"authority": "test/workflow", "kind": "workflow-instance", "identity": b"w-2"});
         assert!(
-            assess(system, budget, cancel, &recording)
-                .map_or(true, |assessed| assessed
-                    .native_facts()
-                    .is_some_and(|native| native.instance_recovery().is_none())),
+            assess(system, budget, cancel, &recording).map_or(true, |assessed| assessed
+                .native_facts()
+                .is_some_and(|native| native.instance_recovery().is_none())),
             "{route}: another workflow instance is never matched"
         );
     });
@@ -513,7 +521,10 @@ fn recommend_successor_changes_only_control_and_a_forged_post_key_refuses() {
         let after = decoded(&native.advise["post_state"]);
         let applied = decoded(&native.apply["post_state"]);
         for member in ["semantic", "queues", "roles", "observations", "bounds"] {
-            assert_eq!(before[member], after[member], "{route}: {member} is unchanged");
+            assert_eq!(
+                before[member], after[member],
+                "{route}: {member} is unchanged"
+            );
         }
         assert_ne!(
             before["control"], after["control"],

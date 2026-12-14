@@ -1135,6 +1135,7 @@ enum ObservationKind {
     Retire,
     Finish,
     Case,
+    Recommend,
 }
 
 impl ObservationKind {
@@ -1153,6 +1154,7 @@ impl ObservationKind {
             Self::Retire => "retire",
             Self::Finish => "finish",
             Self::Case => "case",
+            Self::Recommend => "recommend",
         }
     }
 
@@ -1166,6 +1168,8 @@ impl ObservationKind {
             | Self::Commit
             | Self::Finish
             | Self::Case => Some(self.label()),
+            // A checked `recommend` control has the event construct kind.
+            Self::Recommend => Some("event"),
             Self::CompensationAttempt
             | Self::Recovery
             | Self::Activate
@@ -2531,6 +2535,13 @@ fn assess_admitted_input<'tables>(
             ));
         };
         observation.checked_node = Some(*checked_node);
+        if observation.kind == ObservationKind::Recommend {
+            lifecycle::admit_recommend(
+                protocol,
+                observation,
+                original_indices.map_or(position, |indices| indices[position]),
+            )?;
+        }
         if let Some(actual_kind) = observation.kind.protocol_node_kind() {
             if actual_kind != expected_kind {
                 return Err(RecordingRefusal::new(

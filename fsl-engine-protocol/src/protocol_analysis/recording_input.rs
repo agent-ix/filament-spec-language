@@ -535,6 +535,8 @@ pub struct Protocol<'a> {
     pub requirements: Vec<&'a filament_checked::model::protocol::CheckedRequirement>,
     pub awaits: Vec<Await<'a>>,
     pub(super) parallels: Vec<Parallel<'a>>,
+    /// Each checked `recommend` control and the role that owns it.
+    pub recommendations: BTreeMap<ProtocolNodeId, String>,
 }
 
 impl<'a> Protocol<'a> {
@@ -633,6 +635,16 @@ impl<'a> Protocol<'a> {
             requirements: source.requirements().iter().collect(),
             awaits: source.awaits().iter().map(Await::Source).collect(),
             parallels: source.parallels().iter().map(Parallel::Source).collect(),
+            recommendations: source
+                .recommendations()
+                .iter()
+                .map(|recommendation| {
+                    (
+                        ProtocolNodeId::new(recommendation.declaration()),
+                        recommendation.role().to_owned(),
+                    )
+                })
+                .collect(),
         })
     }
 
@@ -1171,6 +1183,8 @@ impl<'a> Protocol<'a> {
                 requirements: Vec::new(),
                 awaits,
                 parallels,
+                // The package recording slice admits no `recommend` control.
+                recommendations: BTreeMap::new(),
                 obligations: Obligations {
                     compensations,
                     package: Some(Box::new(program)),
