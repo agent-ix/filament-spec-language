@@ -41,6 +41,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
 
 mod fold;
 mod term;
@@ -2783,7 +2784,10 @@ fn floor(d: &Rational) -> Integer {
 }
 
 /// The `la_generic` check of `clause` with the coefficients `args`.
-/// `None` when a literal or coefficient cannot be read.
+/// A zero coefficient is refused: it would drop its literal from the sum
+/// while still lending it strictness. `None` when a literal or coefficient
+/// cannot be read.
+#[implements("FR-314-AC-24")]
 fn la_generic(clause: &[Rc<Term>], args: &[Rc<Term>], query: &Query) -> Option<bool> {
     if clause.len() != args.len() || clause.is_empty() {
         return Some(false);
@@ -2795,6 +2799,9 @@ fn la_generic(clause: &[Rc<Term>], args: &[Rc<Term>], query: &Query) -> Option<b
         let Term::Number { value: a, .. } = &**coefficient else {
             return None;
         };
+        if a.is_zero() {
+            return Some(false);
+        }
         let (mut s, mut relation) = normalized(literal)?;
         // Step 4: integer strengthening.
         if integer_sorted(&s, query) {
