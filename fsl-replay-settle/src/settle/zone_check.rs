@@ -289,6 +289,15 @@ pub struct TimedRefinementProofData {
 }
 
 /// One authoritative refinement request shared by proof and trace checking.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::settle::zone_check::TimedRefinementSettlementRequest;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42")]
+/// fn callback(request: &mut TimedRefinementSettlementRequest<'_, '_, '_>, replay: fn()) {
+///     request.replay = replay;
+/// }
+/// ```
 pub struct TimedRefinementSettlementRequest<'a, 'p, 'r> {
     /// Existing native refinement selection and original resources.
     pub replay:
@@ -432,16 +441,13 @@ fn settle_certificate<'a>(
 ///
 /// A caller supplies the original inputs and cannot substitute a verdict.
 ///
-/// ```compile_fail,E0593
-/// use filament_exact::Cancel;
-/// use fsl_foundation::budget::OutputAdmission;
+/// ```compile_fail,E0308
 /// use fsl_replay_certificate_check::certificate::zone_certificate::ZoneCertificateVerdict;
-/// use fsl_replay_settle::settle::zone_check::{settle_zone_check, ZoneItem};
+/// use fsl_replay_settle::settle::zone_check::ZoneSettlementRequest;
 /// use ix_trace_rs::trace;
-/// #[trace("FR-235-AC-2")]
-/// fn substitute(item: ZoneItem<'_>, owner: &mut OutputAdmission) {
-///     let _ = settle_zone_check(item, owner, &Cancel::new(),
-///         |_| Ok(ZoneCertificateVerdict::Accepted), |_, _| unreachable!());
+/// #[trace("FR-235-AC-2", "FR-1051-AC-42")]
+/// fn substitute(request: &mut ZoneSettlementRequest<'_>, replay: fn() -> ZoneCertificateVerdict) {
+///     request.replay = replay;
 /// }
 /// ```
 ///

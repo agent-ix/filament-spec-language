@@ -28,9 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::refinement::protocol_system::{
-    protocol_charge_replay,
-    protocol_initial, protocol_model, protocol_model_state, protocol_state_key,
-    protocol_successors, protocol_transition_key,
+    protocol_charge_replay, protocol_initial, protocol_model, protocol_model_state,
+    protocol_state_key, protocol_successors, protocol_transition_key,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -41,37 +40,41 @@ use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
+use crate::certificate::candidate_liveness::candidate_lasso_has_fair_run;
 use crate::certificate::protocol_fairness::class_of;
+use crate::certificate::refinement_fairness::{
+    protocol_assumption_fairness, protocol_environment_fairness,
+};
 use crate::certificate::simulation::CertifiedEdge;
 use crate::certificate::timed_explore::{explore, widen, Closure};
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     close_loop, disagreement, fault, loop_states_of, native_construction, no_value_cause,
     reexecute, refused, timed_prefix, unfair_constraint, ModelTraceRefusal, Position,
 };
-use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use crate::refinement::read::vocabulary::RefinementRead;
 use crate::refinement::ReplayStop;
 use crate::refinement::{
     abstract_class_is_enabled_in, abstract_class_is_taken_by, abstract_classes,
-    candidate_edge_target_ordinal, check_initial,
-    check_protocol_initial, check_protocol_state_relations, check_protocol_step, check_step,
-    check_step_for_model, initial_history, loop_segments, map_state, row_clock_step, step_history,
-    stop_verdict, AssumptionSide, AssumptionTarget, CandidateFairHop, CandidateFairState,
-    CandidateFairStep, ConcreteStep, InvariantReading, ProtocolAssumptionReason,
-    ProtocolAssumptionWitness, ProtocolRelationError, ProtocolStateRelation, RefinementFailure,
-    RefinementPosition, RefinementSystems, RowClockStep, StepVerdict, Taken,
+    candidate_edge_target_ordinal, check_initial, check_protocol_initial,
+    check_protocol_state_relations, check_protocol_step, check_step, check_step_for_model,
+    initial_history, loop_segments, map_state, row_clock_step, step_history, stop_verdict,
+    AssumptionSide, AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
+    ConcreteStep, InvariantReading, ProtocolAssumptionReason, ProtocolAssumptionWitness,
+    ProtocolRelationError, ProtocolStateRelation, RefinementFailure, RefinementPosition,
+    RefinementSystems, RowClockStep, StepVerdict, Taken,
 };
-use crate::certificate::refinement_fairness::{protocol_environment_fairness, protocol_assumption_fairness};
-use crate::certificate::candidate_liveness::candidate_lasso_has_fair_run;
+use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 mod subject;
-pub use subject::RefinementReplayRequest;
-use subject::{with_systems as with_replay_systems, with_systems_accounted as with_replay_systems_accounted};
 use crate::result::DisagreementCause;
+pub use subject::RefinementReplayRequest;
+use subject::{
+    with_systems as with_replay_systems, with_systems_accounted as with_replay_systems_accounted,
+};
 
 type TimedPosition = (usize, Vec<u8>, Vec<ModelTransition>);
 
@@ -836,16 +839,35 @@ pub fn replay_initial_refinement_query(
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     super::replay::poll_cancel(cancel)?;
     if initial != payload.initial_state
+        || !matches!(payload.kind, CounterexampleKind::Formula)
+        || payload.over_binding.is_some()
+        || !payload.fairness.is_empty()
+        || !payload.blocked.is_empty()
+        || payload.final_delay.is_some()
         || !payload.prefix.is_empty()
         || payload.lasso.is_some()
         || !payload.closure_stutters.is_empty()
         || !matches!(payload.refinement.as_ref(), Some(RefinementFailure::InitialNotAbstract { initial: recorded }) if *recorded == initial)
     {
-        return Ok(RefinementTraceSettlement::Inconclusive(disagreement(Category::Success)));
+        return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
+            Category::Success,
+        )));
     }
     let graph = request.package.checker_record();
-    let (declaration, facts) = graph.refinement_emitting(&request.refinement)
+    let (declaration, facts) = graph
+        .refinement_emitting(&request.refinement)
         .ok_or_else(|| fault("initial-query-refinement-belongs-to-package"))?;
+    if !facts.step_simulations().first().is_some_and(|entry| {
+        entry.record().refinement == request.refinement
+            && matches!(
+                entry.record().obligation,
+                filament_semantic_value::step_simulation::StepObligation::Initial
+            )
+            && entry.occurrence().node() == &request.refinement
+            && entry.occurrence().origin().ordinal() == 0
+    }) {
+        return Ok(RefinementTraceSettlement::Inconclusive(no_value_cause()));
+    }
     let refinement = fsl_semantics::source::SourceRefinement::new(declaration, facts);
     request.with_certificate_request(|selected| {
         let concrete = fsl_eval::simulation::model::ModelSystem::new_with_cancel(selected.concrete.simulation.clone(), cancel)

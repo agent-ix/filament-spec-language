@@ -13,12 +13,11 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
-    ModelTraceObservation,
     check_match_witness, replay_hyper_trace_tuple, settle_hyper_check, DisagreementCause,
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperStep, HyperTrace,
     InconclusiveCause, MatchWitness, MatchWitnessCheck, ModelCheckLimit, ModelCheckLimits,
-    ModelStep, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue, ReachedLimit,
-    ReplayLimits, ReplayRefusal, RunStats, StepMark, TerminalValue,
+    ModelStep, ModelTraceObservation, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
+    ReachedLimit, ReplayLimits, ReplayRefusal, RunStats, StepMark, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -278,7 +277,9 @@ fn a_loop_that_is_unfair_under_its_own_fairness_set_is_refused() {
     );
     // Without the constraint the same loop replays.
     assert!(matches!(
-        unfair.replay(&counterexample).map(fsl_replay::ModelTraceSettlement::into_observation),
+        unfair
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
@@ -292,7 +293,9 @@ fn a_witness_forged_to_differ_in_a_holds_atom_is_not_reproduced() {
     let world = leaky();
     let honest = refuted(&world);
     assert!(matches!(
-        world.replay(&honest).map(fsl_replay::ModelTraceSettlement::into_observation),
+        world
+            .replay(&honest)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(ModelTraceObservation::Reproduced { .. })
     ));
     let mut forged = honest.clone();
@@ -300,7 +303,9 @@ fn a_witness_forged_to_differ_in_a_holds_atom_is_not_reproduced() {
     forged.traces[1].variable = "b".to_owned();
     assert!(
         matches!(
-            world.replay(&forged).map(fsl_replay::ModelTraceSettlement::into_observation),
+            world
+                .replay(&forged)
+                .map(fsl_replay::ModelTraceSettlement::into_observation),
             Ok(ModelTraceObservation::Inconclusive(
                 DisagreementCause::Verdicts { .. }
             ))
@@ -320,7 +325,9 @@ fn a_lockstep_counterexample_on_which_the_body_holds_is_inconclusive() {
     counterexample.traces[1] = counterexample.traces[0].clone();
     counterexample.traces[1].variable = "b".to_owned();
     assert!(matches!(
-        world.replay(&counterexample).map(fsl_replay::ModelTraceSettlement::into_observation),
+        world
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(ModelTraceObservation::Inconclusive(
             DisagreementCause::Verdicts { .. }
         ))
@@ -363,7 +370,9 @@ fn an_undefined_match_counterexample_replays_to_its_value() {
     };
     changed.locus = HyperLocus::Match { conjunct: 1 };
     assert!(matches!(
-        world.replay(&elsewhere).map(fsl_replay::ModelTraceSettlement::into_observation),
+        world
+            .replay(&elsewhere)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(ModelTraceObservation::Inconclusive(_))
     ));
 }
@@ -417,7 +426,9 @@ fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
     undefined.locus =
         HyperLocus::Atom(filament_checked::model::temporal::FormulaNodeId::from_arena_index(0));
     assert!(matches!(
-        world.replay(&letter_first).map(fsl_replay::ModelTraceSettlement::into_observation),
+        world
+            .replay(&letter_first)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(ModelTraceObservation::Inconclusive(_))
     ));
 }
@@ -616,7 +627,9 @@ fn a_witness_envelope_whose_sets_disagree_is_inconclusive_and_a_small_budget_sto
         stopped,
     );
     assert!(matches!(
-        leaky.replay_under(&counterexample, 1).map(fsl_replay::ModelTraceSettlement::into_observation),
+        leaky
+            .replay_under(&counterexample, 1)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(ModelTraceObservation::Reproduced { .. })
     ));
 
@@ -798,12 +811,12 @@ fn a_witness_set_emptied_by_a_refused_match_reproduces_nothing() {
             counterexample: Box::new(counterexample),
             stats: RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &[],
-        None,
+        &fsl_replay::HyperSettlementRequest {
+            replay: request,
+            limits: ModelCheckLimits::default(),
+            requested: &[],
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _output_owner| replay_hyper_trace_tuple(&request, counterexample),
     )
     .expect("settles");
     assert!(matches!(
@@ -893,12 +906,12 @@ fn an_authored_existential_match_budget_stop_does_not_empty_the_witness_set() {
             counterexample: Box::new(counterexample),
             stats: RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &[],
-        None,
+        &fsl_replay::HyperSettlementRequest {
+            replay: request,
+            limits: ModelCheckLimits::default(),
+            requested: &[],
+        },
         &mut output_owner,
-        &cancel,
-        |payload, _output_owner| replay_hyper_trace_tuple(&request, payload),
     )
     .expect("the unfinished replay settles");
     assert!(matches!(
@@ -991,7 +1004,10 @@ fn an_undefined_witness_counterexample_reads_each_match_over_its_own_variables()
     ));
     let replayed = world.replay(&counterexample).expect("the replay settles");
     assert!(
-        matches!(replayed.observation(), ModelTraceObservation::Reproduced { .. }),
+        matches!(
+            replayed.observation(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 
@@ -1152,7 +1168,9 @@ fn a_position_past_a_longer_or_late_loop_reads_the_state_it_goes_around_to() {
             moved.trace_position = claimed;
             assert!(
                 matches!(
-                    world.replay(&moved).map(fsl_replay::ModelTraceSettlement::into_observation),
+                    world
+                        .replay(&moved)
+                        .map(fsl_replay::ModelTraceSettlement::into_observation),
                     Ok(ModelTraceObservation::Inconclusive(
                         DisagreementCause::Verdicts { .. }
                     ))
@@ -1380,7 +1398,9 @@ fn a_projected_counterexample_on_which_the_body_holds_is_inconclusive() {
     counterexample.traces[1] = counterexample.traces[0].clone();
     counterexample.traces[1].variable = "b".to_owned();
     assert!(matches!(
-        world.replay(&counterexample).map(fsl_replay::ModelTraceSettlement::into_observation),
+        world
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(ModelTraceObservation::Inconclusive(
             DisagreementCause::Verdicts { .. }
         ))

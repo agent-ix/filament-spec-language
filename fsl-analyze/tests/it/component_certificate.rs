@@ -465,11 +465,20 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
             certificate: ProofCertificate::Component(swapped),
             stats,
         },
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_, _| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     let mut at = serde_json::to_value(&source).expect("the source state serializes");
@@ -614,11 +623,20 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
             certificate: ProofCertificate::Component(tampered),
             stats,
         },
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Inconclusive);
@@ -1339,11 +1357,20 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
         let mut output_admission = output_admission();
         settle_model_check(
             ModelCheckOutcome::Holds { certificate, stats },
-            &ModelCheckLimits::default(),
-            request,
+            fsl_replay::ModelSettlementRequest {
+                certificate: request,
+                limits: &ModelCheckLimits::default(),
+                cancel: &Cancel::new(),
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                reading: None,
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "proof-replay-not-demanded",
+                    ),
+                )),
+            },
             &mut output_admission,
-            &Cancel::new(),
-            |_, _| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -1439,11 +1466,20 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
             certificate: ProofCertificate::Component(empty),
             stats: RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_, _| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

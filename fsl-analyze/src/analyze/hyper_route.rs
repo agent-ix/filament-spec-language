@@ -229,21 +229,27 @@ pub(super) fn hyper_item<'a>(
                         },
                         meter: limits.accounting,
                     };
+                    let selected_instance = match &outcome {
+                        fsl_replay::HyperOutcome::Violated { counterexample, .. } => {
+                            counterexample.instance.clone()
+                        }
+                        _ => Vec::new(),
+                    };
                     let settled = settle_hyper_check(
                         outcome,
                         &fsl_replay::HyperSettlementRequest {
                             limits: form.limits,
                             requested: &form.requested_limits,
                             replay: HyperReplayRequest {
-                                    subject: certificate.subject,
-                                    instance: Vec::new(),
-                                    meter: limits.accounting,
-                                    max_witness_set: form.limits.max_witness_set,
-                                    identity: form.limits.identity,
-                                    max_states: u64::try_from(form.limits.limits.max_states)
-                                        .unwrap_or(u64::MAX),
-                                    cancel,
-                                },
+                                subject: certificate.subject,
+                                instance: selected_instance,
+                                meter: limits.accounting,
+                                max_witness_set: form.limits.max_witness_set,
+                                identity: form.limits.identity,
+                                max_states: u64::try_from(form.limits.limits.max_states)
+                                    .unwrap_or(u64::MAX),
+                                cancel,
+                            },
                         },
                         output_admission,
                     );
@@ -857,15 +863,14 @@ fn run_relation(
                 limits: form.limits,
                 requested: &form.requested_limits,
                 replay: HyperReplayRequest {
-                        subject: certificate.subject,
-                        instance: Vec::new(),
-                        meter: limits.accounting,
-                        max_witness_set: form.limits.max_witness_set,
-                        identity: form.limits.identity,
-                        max_states: u64::try_from(form.limits.limits.max_states)
-                            .unwrap_or(u64::MAX),
-                        cancel,
-                    },
+                    subject: certificate.subject,
+                    instance: Vec::new(),
+                    meter: limits.accounting,
+                    max_witness_set: form.limits.max_witness_set,
+                    identity: form.limits.identity,
+                    max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),
+                    cancel,
+                },
             },
             output_admission,
         );

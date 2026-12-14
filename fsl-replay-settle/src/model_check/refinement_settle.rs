@@ -57,7 +57,7 @@ use fsl_replay_certificate_check::certificate::simulation::{
 };
 use fsl_replay_certificate_check::model_check::refinement_replay::ProtocolAssumptionReplaySettlement;
 use fsl_replay_certificate_check::model_check::refinement_replay::{
-    replay_refinement_trace, replay_protocol_assumption_witness, RefinementReplayRequest,
+    replay_protocol_assumption_witness, replay_refinement_trace, RefinementReplayRequest,
 };
 use fsl_replay_certificate_check::refinement::Undetermined;
 use fsl_replay_certificate_check::refinement::{
@@ -223,6 +223,17 @@ pub fn settle_refinement_refusal(
 #[implements("FR-259-AC-7")]
 #[implements("FSpec-FR-145-AC-15", "FSpec-FR-331-AC-87")]
 #[implements("FR-1030-AC-13")]
+///
+/// ```compile_fail,E0308
+/// use fsl_foundation::budget::OutputAdmission;
+/// use fsl_replay_certificate_check::refinement::RefinementOutcome;
+/// use fsl_replay_settle::model_check::refinement_settle::settle_refinement;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42")]
+/// fn callback(outcome: RefinementOutcome, owner: &mut OutputAdmission) {
+///     let _ = settle_refinement(outcome, || unreachable!(), owner);
+/// }
+/// ```
 pub fn settle_refinement(
     outcome: RefinementOutcome,
     request: &RefinementReplayRequest<'_, '_>,
@@ -250,7 +261,9 @@ pub fn settle_refinement(
             None,
         ),
         Some(LivenessHalf::Checked(checked)) => {
-            let (record, source) = settle_liveness(checked, limits, output_owner, |payload| replay_refinement_trace(request, payload))?;
+            let (record, source) = settle_liveness(checked, limits, output_owner, |payload| {
+                replay_refinement_trace(request, payload)
+            })?;
             (Some(record), source)
         }
     };
@@ -299,7 +312,9 @@ pub fn settle_refinement_with_assumption_replay(
             None,
         ),
         Some(LivenessHalf::Checked(checked)) => {
-            let (record, source) = settle_liveness(checked, limits, output_owner, |payload| replay_refinement_trace(request, payload))?;
+            let (record, source) = settle_liveness(checked, limits, output_owner, |payload| {
+                replay_refinement_trace(request, payload)
+            })?;
             (Some(record), source)
         }
     };

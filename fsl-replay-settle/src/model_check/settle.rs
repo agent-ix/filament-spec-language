@@ -2,10 +2,9 @@
 //! FR-127 (ADR-018 V-1, V-4 to V-7, LA-3): the one settlement map from an
 //! EN-1 outcome to an FSpec FR-331 terminal record.
 //!
-//! A `Violated` outcome settles `refuted` only on a replay result (ADR-018
-//! SM-7) that reproduced it against the package the run checked: the
-//! caller's `replay` (in production [`replay_model_trace`]) supplies the
-//! result. A `Holds` outcome settles only through the core's own checker of
+//! A `Violated` outcome settles `refuted` only when the independent replay
+//! (ADR-018 SM-7) reproduces it against the original checked request.
+//! The caller supplies replay acquisition data. A `Holds` outcome settles only through the core's own checker of
 //! its closure or component certificate, [`check_closure`] or
 //! [`check_components`], which the map runs itself on the outcome's
 //! certificate (ADR-018 PC-3, PC-4): accepted is
@@ -79,6 +78,16 @@ use fsl_replay_certificate_check::model_check::replay::{
 pub use fsl_replay_engine::settlement_replay::{TraceReplayData, TraceReplayRoute};
 
 /// The sole checked selection for a model proof and its independent replay.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::model_check::settle::ModelSettlementRequest;
+/// use fsl_replay_certificate_check::{execute::refusal::ReplayRefusal, model_check::replay::ModelTraceReplayResult};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42")]
+/// fn callback(request: &mut ModelSettlementRequest<'_, '_>, replay: fn() -> Result<ModelTraceReplayResult, ReplayRefusal>) {
+///     request.replay = replay;
+/// }
+/// ```
 pub struct ModelSettlementRequest<'r, 'p> {
     /// Original checked item, owner and subject binding.
     pub certificate: &'r CertificateRequest<'p>,
@@ -95,6 +104,16 @@ pub struct ModelSettlementRequest<'r, 'p> {
 }
 
 /// The sole checked selection for a protocol proof and its replay.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::model_check::settle::ProtocolSettlementRequest;
+/// use fsl_replay_certificate_check::{execute::refusal::ReplayRefusal, model_check::replay::ModelTraceReplayResult};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42")]
+/// fn callback(request: &mut ProtocolSettlementRequest<'_, '_>, replay: fn() -> Result<ModelTraceReplayResult, ReplayRefusal>) {
+///     request.replay = replay;
+/// }
+/// ```
 pub struct ProtocolSettlementRequest<'r, 'p> {
     /// Original checked protocol item, owner and bindings.
     pub certificate: &'r ProtocolCertificateRequest<'p>,

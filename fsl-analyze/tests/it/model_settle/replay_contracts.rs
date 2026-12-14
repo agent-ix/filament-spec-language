@@ -229,11 +229,15 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
     let outcome = check_model(item.request, &Cancel::new()).expect("the request admits");
     let settled = settle_model_check(
         outcome,
-        &limits,
-        &plain.request(),
+        fsl_replay::ModelSettlementRequest {
+            certificate: &plain.request(),
+            limits: &limits,
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(plain.replay_data()),
+        },
         &mut output,
-        &Cancel::new(),
-        |_, _| panic!("a limit carries no counterexample to replay"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

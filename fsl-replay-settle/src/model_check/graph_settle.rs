@@ -83,6 +83,15 @@ fn identity_simulation<'a>(
 }
 
 /// One original graph item and raw replay evidence, without a replay decision.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::model_check::graph_settle::GraphSettlementRequest;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42")]
+/// fn callback(request: &mut GraphSettlementRequest<'_, '_, '_>, replay: fn()) {
+///     request.replay = replay;
+/// }
+/// ```
 pub struct GraphSettlementRequest<'a, 's, 'p> {
     /// The native run's selection, method and clock configuration.
     pub context: StateGraphSettlementContext<'a, 's>,
@@ -107,7 +116,7 @@ pub struct GraphSettlementRequest<'a, 's, 'p> {
 /// A retention denial preserves the original rejection and admission failure.
 /// The returned instance keeps the original evidence on both success and
 /// failure; sharing a native stopped end never replaces its original cause.
-/// Replay borrows this same output owner only for the callback invocation.
+/// Replay borrows this same output owner for its independent check.
 #[implements("FR-169-AC-19", "FR-160-AC-2")]
 #[implements("FR-169-AC-4", "FR-169-AC-8")]
 #[implements("FR-169-AC-15", "FSpec-FR-331-AC-87")]

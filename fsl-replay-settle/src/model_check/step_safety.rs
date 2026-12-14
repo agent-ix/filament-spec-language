@@ -17,31 +17,31 @@
 
 use filament_exact::{Cancel, NodeKey};
 
-use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
-use fsl_replay_certificate_check::certificate::smt::{
-    check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
-};
-use fsl_replay_base::limits::CertificateCheckLimits;
-use fsl_replay_base::proof_result::certificate_locus::{CertificateLocus, QueryPart};
-use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
-use fsl_replay_engine::execute::ReplayRefusal;
 use crate::model_check::settle::{
     row_inconclusive, row_proof, row_refused, row_refuted, row_stopped_run,
 };
-use fsl_replay_base::model_check::settle::vocabulary::Row;
 use crate::model_check::step_settle::{
     settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_replay_base::limits::CertificateCheckLimits;
+use fsl_replay_base::model_check::settle::vocabulary::Row;
 use fsl_replay_base::outcome::ItemLabel;
+use fsl_replay_base::proof_result::certificate_locus::{CertificateLocus, QueryPart};
+use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+use fsl_replay_base::proof_result::verdict_label::Truth;
 use fsl_replay_base::proof_result::{
-    Certification, InconclusiveCause, ProofBasis, SettlementBasis,
-    SharedCertificateLocus, TerminalValue,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis, SharedCertificateLocus,
+    TerminalValue,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::proof_result::verdict_label::Truth;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
+use fsl_replay_certificate_check::certificate::smt::{
+    check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
+};
+use fsl_replay_engine::execute::ReplayRefusal;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -459,6 +459,15 @@ impl StepRecordsSettlement {
 /// and its item's result, in the records' `hypotheses` order). A
 /// counterexample to the `Initial` record settles `refuted` only when
 /// `replay_initial` (FR-145) reproduces it.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::model_check::step_safety::{settle_step_records, StepCertification, StepRecordVerdict};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42", "FR-1051-AC-44")]
+/// fn callback(verdicts: Vec<StepRecordVerdict>, certification: StepCertification<'_, '_>) {
+///     let _ = settle_step_records(verdicts, certification, &[], || unreachable!());
+/// }
+/// ```
 /// # Errors
 ///
 /// Returns the original physical native construction failure before publishing
@@ -469,7 +478,10 @@ pub fn settle_step_records(
     certification: StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: Option<InitialRefinementReplay<'_>>,
-) -> Result<StepRecordsSettlement, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+) -> Result<
+    StepRecordsSettlement,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     let counterexamples: Vec<bool> = verdicts
         .iter()
         .map(|verdict| matches!(verdict, StepRecordVerdict::Counterexample))
@@ -562,7 +574,10 @@ fn safety_of(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: Option<InitialRefinementReplay<'_>>,
-) -> Result<StepSafety, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+) -> Result<
+    StepSafety,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     if let Some(row) = decisive_row(
         records,
         counterexamples,
@@ -593,7 +608,10 @@ fn decisive_row(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: Option<InitialRefinementReplay<'_>>,
-) -> Result<Option<Row>, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+) -> Result<
+    Option<Row>,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     if counterexamples.first().copied().unwrap_or(false) {
         let replayed = match (certification.selection, certification.cancel, replay_initial) {
             (Some(request), Some(cancel), Some(candidate))
@@ -656,8 +674,8 @@ fn decisive_row(
 }
 
 fn initial_no_value_cause() -> fsl_replay_base::result::DisagreementCause {
-    use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
     use filament_semantic_value::catalog::Category;
+    use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
     DisagreementCause::NoValue {
         proved: ReplayResultVerdict::from_category(Category::Violation),
         replayed: ReplayResultVerdict::from_category(Category::Incomplete),
