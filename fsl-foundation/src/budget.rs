@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One allowance of the FR-255 limits, shared by every clone.
 //!
-//! A [`Budget`] holds a bound and a consumed total for every [`Setting`], and
+//! A `Budget` holds a bound and a consumed total for every [`crate::setting::Setting`], and
 //! the cumulative `accounting.work_units` allowance of a
 //! [`filament_exact::WorkScope`]. A caller charges before the step it pays
 //! for; a charge the bound cannot cover returns a [`BudgetStop`] and changes
@@ -37,7 +37,7 @@ pub use diagnostic::{
 pub use diagnostic::{DiagnosticBudget, DiagnosticMeter};
 pub use output::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 
-/// Why a [`Budget`] refused a charge.
+/// Why a `Budget` refused a charge.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BudgetStop {
     /// A setting's bound cannot cover the charge.

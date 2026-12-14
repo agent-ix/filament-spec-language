@@ -73,8 +73,10 @@ impl<'de> Deserialize<'de> for DiagnosticUsage {
 #[cfg(test)]
 mod tests {
     use super::DiagnosticUsage;
+    #[cfg(target_has_atomic = "64")]
     use crate::budget::DiagnosticBudget;
     use alloc::string::ToString;
+    #[cfg(target_has_atomic = "64")]
     use filament_exact::{Cancel, Charge, ChargePoint, Integer};
     use ix_trace_rs::trace;
     use serde_json::json;
@@ -83,22 +85,27 @@ mod tests {
     #[test]
     fn diagnostic_usage_preserves_actual_native_zero_and_max_charges() {
         for count in [0, u64::MAX] {
-            let owner = DiagnosticBudget::new(
-                count,
-                crate::budget::tests::accounting(count),
-                &Cancel::new(),
-            );
-            owner.retain(count).expect("exact retained boundary");
-            owner
-                .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(count)))
-                .expect("exact work boundary");
-            assert!(owner.retain(1).is_err(), "no retained-byte overshoot");
-            assert!(owner
-                .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::one()))
-                .is_err());
-            let native = owner.usage();
-            assert_eq!(native.work_units, count);
-            assert_eq!(native.retained_bytes, count);
+            let native = DiagnosticUsage {
+                work_units: count,
+                retained_bytes: count,
+            };
+            #[cfg(target_has_atomic = "64")]
+            {
+                let owner = DiagnosticBudget::new(
+                    count,
+                    crate::budget::tests::accounting(count),
+                    &Cancel::new(),
+                );
+                owner.retain(count).expect("exact retained boundary");
+                owner
+                    .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(count)))
+                    .expect("exact work boundary");
+                assert!(owner.retain(1).is_err(), "no retained-byte overshoot");
+                assert!(owner
+                    .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::one()))
+                    .is_err());
+                assert_eq!(owner.usage(), native);
+            }
             let written = serde_json::to_value(native).expect("usage writes");
             assert_eq!(
                 written,

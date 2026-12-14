@@ -272,12 +272,15 @@ mod tests {
         assert_eq!(grant.scalar_limits.projection_bytes, 10);
         assert_eq!(grant.max_candidates, 0);
         assert_eq!(serde_json::to_value(grant).unwrap(), document);
-        let request = Cancel::new();
-        let owner = grant.budget(&request);
-        owner.retain(u64::MAX).unwrap();
-        assert!(owner.clone().retain(1).is_err());
-        assert_eq!(owner.usage().retained_bytes, u64::MAX);
-        assert_eq!(request.tripped(), None);
+        #[cfg(target_has_atomic = "64")]
+        {
+            let request = Cancel::new();
+            let owner = grant.budget(&request);
+            owner.retain(u64::MAX).unwrap();
+            assert!(owner.clone().retain(1).is_err());
+            assert_eq!(owner.usage().retained_bytes, u64::MAX);
+            assert_eq!(request.tripped(), None);
+        }
     }
 
     #[trace("FR-226-AC-13", "FSpec-FR-331-AC-78")]
