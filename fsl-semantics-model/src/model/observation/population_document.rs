@@ -218,7 +218,7 @@ pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<&Value>, Admissio
 /// variant, Decimals by mathematical value, Text by its retained form under
 /// one profile, collections by kind and members, and objects by reference.
 /// Nothing here compares a value itself.
-#[implements("FR-106-AC-91")]
+#[implements("FR-106-AC-57", "FR-106-AC-91")]
 pub(crate) fn elements_equal(left: &Value, right: &Value) -> Result<bool, InternalFault> {
     let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
     match filament_exact::member_equal(left, right, &mut meter) {

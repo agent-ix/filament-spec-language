@@ -1447,7 +1447,7 @@ fn field_ordered(index: &ModelIndex, field: &DeclarationKey) -> bool {
 /// (order-insensitive, duplicate-count-sensitive) otherwise. A `Set` field's
 /// values are already unique by construction, so multiset equality reduces
 /// to set equality for it without a separate case.
-#[implements("FSpec-FR-046-AC-3")]
+#[implements("FSpec-FR-046-AC-3", "FR-106-AC-57")]
 fn field_values_equal(
     index: &ModelIndex,
     field: &DeclarationKey,
