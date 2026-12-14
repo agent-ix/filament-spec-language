@@ -1325,22 +1325,19 @@ fn tla_export_agrees_with_fsl_exploration() {
         Some("violation") => "violated",
         other => panic!("unexpected FSL result {other:?}: {fsl_item}"),
     };
-    let (_, value) = crate::plan_export_surface::counter_export(json!({
+    let (exit, value) = crate::plan_export_surface::counter_export(json!({
         "profile": "filament.output.tla2/v1", "obligations": ["Bounded"], "observer": "tlc"}));
     let export = &value["export"];
     assert!(export.get("native").is_none(), "{value}");
+    if export["status"] == "refused" {
+        // FR-1015-AC-20: a host without TLC refuses, naming the tool.
+        assert_eq!(export["refusal"]["cause"], "tool-unavailable", "{value}");
+        assert_eq!(export["refusal"]["tool"], "tlc", "{value}");
+        assert_eq!(exit, 21, "{value}");
+        return;
+    }
     let observer = &export["observer"];
     match observer["outcome"].as_str() {
-        Some("tool-not-found") => assert_eq!(observer["reason"], "tlc not found", "{value}"),
-        Some("tool-unavailable") => {
-            assert_eq!(observer["tool"], "tlc", "{value}");
-            assert!(
-                observer["reason"]
-                    .as_str()
-                    .is_some_and(|reason| reason.contains("accepted versions: none")),
-                "{value}"
-            );
-        }
         Some("completed") => {
             assert_eq!(
                 observer["reachable_states"], fsl_states,
