@@ -5,15 +5,16 @@ use super::*;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 
-/// The persistent-offset General graph keeps its original native caller
-/// allowance on both intakes and reaches the independent package checker.
+/// The given-delay persistent-offset General graph keeps its original native
+/// caller allowance on both intakes and reaches the independent package checker.
 #[trace("FR-940-AC-39")]
 #[test]
 fn native_general_analysis_input_certifies_the_carried_package_claim() {
-    let world = persistent_offset();
+    let world = given_persistent_offset(">= rational(1, 2)", "<= rational(1, 2)");
     let expected = ratio(1, 2);
     let source_proof = general_proof(&world, "Lower", &expected);
     assert_general_metadata(&source_proof);
+    assert_eq!(source_proof["objective"]["timed"]["scale"], "2");
     let original = world.request();
     assert_eq!(original.meter, timed_world::METER);
     let emission = fsl_package::emit(
@@ -101,6 +102,7 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     assert_eq!(proved_value(&record), expected);
     let proof = document(&record);
     assert_general_metadata(&proof);
+    assert_eq!(proof["objective"]["timed"]["scale"], "2");
     let checker = fsl_replay::ProbabilityCheckSubject::from_package(
         &owner,
         world.subject_input(),
