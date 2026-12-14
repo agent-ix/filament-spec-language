@@ -3262,6 +3262,7 @@ fn file_uses(
         field_bindings: Vec::new(),
         local_types: Vec::new(),
         local_struct_fields: BTreeMap::new(),
+        local_type_names: BTreeSet::new(),
         references: imports
             .references
             .into_iter()
@@ -3366,6 +3367,8 @@ struct UseVisitor<'a> {
     field_bindings: Vec<BTreeMap<String, Option<BTreeMap<String, Reference>>>>,
     local_types: Vec<BTreeMap<String, Option<String>>>,
     local_struct_fields: BTreeMap<String, BTreeMap<String, Reference>>,
+    /// Every type the file declares itself, which can shadow `Option`/`Result`.
+    local_type_names: BTreeSet<String>,
     references: BTreeSet<WorkspaceUse>,
 }
 
@@ -3418,6 +3421,21 @@ impl UseVisitor<'_> {
             .unwrap_or_default()
     }
 
+    /// Whether an `Option`/`Result` path is the std one: spelled through
+    /// `std`/`core`/`alloc`, or unqualified with no local type or import of
+    /// that name in scope.
+    #[implements("FR-060-AC-11")]
+    fn is_std_path(&self, path: &syn::TypePath) -> bool {
+        let segments = &path.path.segments;
+        match segments.first().map(|segment| segment.ident.to_string()) {
+            Some(first) if segments.len() > 1 => matches!(first.as_str(), "std" | "core" | "alloc"),
+            Some(name) => {
+                !self.local_type_names.contains(&name) && !self.local_aliases.contains_key(&name)
+            }
+            None => false,
+        }
+    }
+
     /// The inferred shape of a declared type: a workspace struct, enum or
     /// union named `Option` or `Result` is a provider type; any other
     /// `Option`/`Result` path is the std wrapper around its first argument.
@@ -3439,7 +3457,11 @@ impl UseVisitor<'_> {
             return Inferred::Provider(provider);
         }
         match std_wrapper_argument(path) {
-            Some(argument) => Inferred::Std(Box::new(self.shape_of_type(argument))),
+            Some(argument) if self.is_std_path(path) => {
+                Inferred::Std(Box::new(self.shape_of_type(argument)))
+            }
+            // A shadowed `Option`/`Result` has no known adapters.
+            Some(_) => Inferred::Unknown,
             None => self
                 .resolve_type(ty)
                 .map_or(Inferred::Unknown, Inferred::Provider),
@@ -4070,8 +4092,24 @@ impl<'ast> Visit<'ast> for LocalStructCollector<'_, '_> {
             .generic_types
             .push(generic_type_names(&item.generics));
         self.uses.record_local_struct(item);
+        self.uses.local_type_names.insert(item.ident.to_string());
         self.uses.generic_types.pop();
         syn::visit::visit_item_struct(self, item);
+    }
+
+    fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+        self.uses.local_type_names.insert(item.ident.to_string());
+        syn::visit::visit_item_enum(self, item);
+    }
+
+    fn visit_item_union(&mut self, item: &'ast syn::ItemUnion) {
+        self.uses.local_type_names.insert(item.ident.to_string());
+        syn::visit::visit_item_union(self, item);
+    }
+
+    fn visit_item_type(&mut self, item: &'ast syn::ItemType) {
+        self.uses.local_type_names.insert(item.ident.to_string());
+        syn::visit::visit_item_type(self, item);
     }
 }
 
@@ -5555,6 +5593,7 @@ mod tests {
                     field_bindings: Vec::new(),
                     local_types: Vec::new(),
                     local_struct_fields: BTreeMap::new(),
+                    local_type_names: std::collections::BTreeSet::new(),
                     references: std::collections::BTreeSet::new(),
                 };
                 uses.with_scope();
@@ -5870,7 +5909,7 @@ mod tests {
     #[trace("FR-060-AC-11")]
     fn workspace_inferred_receivers_follow_declared_shapes_per_fixture() {
         // (name, provider, consumer, [(method, unused)])
-        let rows: [(&str, &str, &str, &[(&str, bool)]); 7] = [
+        let rows: [(&str, &str, &str, &[(&str, bool)]); 9] = [
             (
                 "direct provider method named unwrap",
                 "pub struct Wrapper; pub struct Actual;\nimpl Wrapper { pub fn unwrap(&self) -> Actual { Actual } pub fn read(&self) {} }\nimpl Actual { pub fn read(&self) {} }\n",
@@ -5906,6 +5945,18 @@ mod tests {
                 "#[derive(Default)] pub struct Limits;\nimpl Limits { pub fn with_bytes(self) -> Self { self } pub fn idle(&self) {} }\n",
                 "pub fn chain() { let _ = provider::Limits::default().with_bytes(); }\n",
                 &[("Limits::with_bytes", false), ("Limits::idle", true)],
+            ),
+            (
+                "consumer-local Result shadows std",
+                "pub struct Decoy; impl Decoy { pub fn count_ones(&self) -> u16 { 2 } }\n",
+                "pub struct Result<T>(pub T); impl<T> Result<T> { pub fn unwrap(self) -> u8 { 1 } } pub fn bits(x: Result<provider::Decoy>) -> u32 { x.unwrap().count_ones() }\n",
+                &[("Decoy::count_ones", true)],
+            ),
+            (
+                "explicit std Result beside a consumer-local Result",
+                "pub struct Decoy; impl Decoy { pub fn count_ones(&self) -> u16 { 2 } }\n",
+                "pub struct Result<T>(pub T); impl<T> Result<T> { pub fn unwrap(self) -> u8 { 1 } } pub fn bits(x: std::result::Result<provider::Decoy, ()>) -> u16 { x.unwrap().count_ones() }\n",
+                &[("Decoy::count_ones", false)],
             ),
             (
                 "map_err then ? on Result<Actual, E>",
