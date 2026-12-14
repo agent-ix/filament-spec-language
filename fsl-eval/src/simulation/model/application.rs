@@ -323,6 +323,45 @@ impl<'a> ModelSystem<'a> {
         self.apply_operation_matching(observed, operation, select, None, budget)
     }
 
+    /// ST-16 and ST-17 need only the existence of a dispatch. Share the
+    /// ST-11 walk so each argument vector is charged exactly once.
+    #[implements("FR-893-AC-6")]
+    pub(crate) fn apply_compensation(
+        &self,
+        observed: &ModelSimState,
+        operation: &OperationRef<'_>,
+        budget: &mut CandidateCount,
+    ) -> Result<(bool, Applications), ExpansionStop> {
+        let dispatched = std::cell::Cell::new(false);
+        let visit = |_: &ObjectReference, _: &[(String, Value)], _: &ModelTransition| {
+            dispatched.set(true);
+            Ok(std::ops::ControlFlow::Continue(()))
+        };
+        let mut walk = walk_of(self, observed, None)?;
+        walk.dispatch_visitor = Some(&visit);
+        let applications = self.apply_walk(&walk, operation, &|_| true, None, budget, None)?;
+        Ok((dispatched.get(), applications))
+    }
+
+    /// Each environment outcome depends on the union of dispatch reads.
+    /// Stop before post-state enumeration even if there is no valid post.
+    #[implements("FR-893-AC-6")]
+    pub(crate) fn compensation_dispatches(
+        &self,
+        observed: &ModelSimState,
+        operation: &OperationRef<'_>,
+    ) -> Result<Vec<ModelTransition>, ExpansionStop> {
+        let transitions = std::cell::RefCell::new(Vec::new());
+        let visit = |_: &ObjectReference, _: &[(String, Value)], transition: &ModelTransition| {
+            transitions.borrow_mut().push(transition.clone());
+            Ok(std::ops::ControlFlow::Break(()))
+        };
+        let mut walk = walk_of(self, observed, None)?;
+        walk.dispatch_visitor = Some(&visit);
+        self.apply_walk(&walk, operation, &|_| true, None, &mut self.budget(), None)?;
+        Ok(transitions.into_inner())
+    }
+
     /// Enumerate calls using the ordinary operation loop, stopping after its
     /// selected preconditions, before any frame or post-state is computed.
     pub(crate) fn recommend_operation(
@@ -451,9 +490,11 @@ impl<'a> ModelSystem<'a> {
     /// selected contracts retain their original findings in clause order.
     ///
     #[implements("FR-226-AC-7", "FR-226-AC-13", "FR-226-AC-16")]
+    #[implements("FR-893-AC-6")]
     pub(crate) fn visit_diagnostic_operation(
         &self,
         inputs: DiagnosticOperationInputs<'_, '_, '_, '_>,
+        dispatch: &super::walk::DispatchVisitor<'_>,
         visitor: &super::walk::DiagnosticOutcomeVisitor<'_>,
     ) -> Result<Vec<ModelFinding>, ExpansionStop> {
         let DiagnosticOperationInputs {
@@ -479,6 +520,7 @@ impl<'a> ModelSystem<'a> {
             construct_value,
         )?;
         walk.result_policy = super::walk::ResultPolicy::AllResults;
+        walk.dispatch_visitor = Some(dispatch);
         walk.diagnostic_outcome_visitor = Some(visitor);
         walk.diagnostic_origin_constructor = Some(construct);
         walk.diagnostic_receiver_origin = Some(receiver_origin);
@@ -954,6 +996,7 @@ impl<'a> ModelSystem<'a> {
             Some(observation) => Ok(Walk {
                 result_policy: super::walk::ResultPolicy::FirstResult,
                 diagnostic_outcome_visitor: None,
+                dispatch_visitor: None,
                 diagnostic_recommendation_visitor: None,
                 diagnostic_origin_constructor: None,
                 diagnostic_value_constructor: None,

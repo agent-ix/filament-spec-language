@@ -99,9 +99,14 @@ undefined violation without accepting an undefined success or true violation.
   The first defect in document order is reported.
 - **Replay.** A trace that reads SHALL then be replayed step by step as FR-217
   replays a counterexample. A step that is stale or not enabled at its
-  pre-state, or whose recorded post-state or send record differs from the
+  pre-state, or whose recorded post-state, send record or finish summary differs from the
   replayed one, SHALL settle the item `declined` `invalid-input`, diagnostic
   `invalid_runtime_input`/`invalid-value`, `details.position` that step.
+- **Finish summary.** The trace reader SHALL require a `recovery_summary`
+  string on each `finish` wrapper and reject it elsewhere, including inside
+  `transition` (FR-217-AC-12). Its values are `pending`, `untriggered`,
+  `recovered`, `partially-recovered` and `unrecovered` (FSpec FR-736).
+  A string outside this set is `invalid-value`.
 - **Bare claim.** When every step replays, no protocol expression is
   undefined at a replayed state, and the clause states no temporal formula,
   the item SHALL settle `proved` over the trace. The trace need not
@@ -253,6 +258,7 @@ The order fixture is FR-636's.
 | FR-941-AC-6 | The trace of AC-1 with step 1's `post_state.key` written `AB`, whose unused trailing bits are not zero, settles `declined` `invalid-input`, `invalid_runtime_input`/`invalid-value`, `details.position` 1, `details.path` `/prefix/1/post_state/key`; the same bad key in step 2 behind a stale step 0 reports the step-2 defect, not the stale step. | Test (TC-2621) |
 | FR-941-AC-7 | The worked canonical requirement selection, in both authored orders, reports the first `violated` or `undefined` clause in the admitted resolved-key order: with `K_F < K_U`, `Fails`'s position-0 `violated` disposition and formula counterexample, never `Undefined`'s diagnostic; with the opposite key order, `Undefined`'s position-0 undefined-evaluation locus and division-by-zero cause. Source and source-deleted package intakes select the same clause and evidence in each case; a preceding pending clause does not mask a later refutation, and all-holding requirements still settle `proved`. | Test |
 | FR-941-AC-8 | Source and admitted-package finite replay publish FSpec FR-520-AC-20's exact generic dispositions for empty, nonterminal and complete bare traces, malformed and stale traces, and undefined protocol expressions, without a synthetic temporal row. The shared reader round-trips the generic undefined violation and rejects the same undefined outcome as success, with truth true or with an added refusal. Required formulas retain their actual complete temporal disposition; terminal records, trace/step counts, counterexamples and replay status remain unchanged. | Test |
+| FR-941-AC-9 | The supplied `Placed`, `Got`, `Ship` trace with `recovery_summary` equal to `untriggered` on the finish wrapper replays. Removing the member, placing it on `Got` or supplying null declines with `missing-member`, `unknown-member` or `wrong-value-kind` respectively at that member. Substituting `recovered` declines with `invalid-value` at the finish position. | Test |
 
 ## Dependencies
 

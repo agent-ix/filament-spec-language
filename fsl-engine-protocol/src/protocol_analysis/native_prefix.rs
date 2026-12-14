@@ -27,6 +27,7 @@ struct ProducerPosition<M: MemoryModel> {
 enum ProducerProtocolStepMismatch {
     Transition,
     SendRecord,
+    RecoverySummary,
     PostState,
 }
 
@@ -39,6 +40,7 @@ enum ProducerProtocolStepMismatch {
     clippy::too_many_arguments,
     reason = "a native successor, its supplied-member mismatch, or the caller's typed refusal"
 )]
+#[implements("FR-217-AC-12")]
 fn matching_producer_protocol_successor<M: MemoryModel, E, W>(
     step: &ProtocolWireStep,
     successors: impl IntoIterator<Item = (ProtocolTransition, ProtocolState<M>)>,
@@ -73,6 +75,9 @@ fn matching_producer_protocol_successor<M: MemoryModel, E, W>(
         };
         if !same_record {
             continue;
+        }
+        if transition.finished_recovery_summary() != step.recovery_summary() {
+            return Ok(Err(ProducerProtocolStepMismatch::RecoverySummary));
         }
         named_record = true;
         let key = state_key(&next)?;
@@ -984,6 +989,7 @@ impl filament_canonical::Reservation for ProducerNativeProtocolPrefixReservation
 /// Returns the exact original ownership, representation, resource or typed
 /// cancellation refusal before exposing any checkpoint view.
 #[implements("FR-895-AC-54", "FR-895-AC-56", "FR-895-AC-57")]
+#[implements("FR-217-AC-12")]
 pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
     system: &ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
@@ -1120,6 +1126,9 @@ pub fn with_producer_native_protocol_prefix<M: MemoryModel + 'static, R>(
                         }
                         ProducerProtocolStepMismatch::SendRecord => {
                             NativeProtocolPrefixMember::SendRecord
+                        }
+                        ProducerProtocolStepMismatch::RecoverySummary => {
+                            NativeProtocolPrefixMember::RecoverySummary
                         }
                         ProducerProtocolStepMismatch::PostState => {
                             NativeProtocolPrefixMember::PostState

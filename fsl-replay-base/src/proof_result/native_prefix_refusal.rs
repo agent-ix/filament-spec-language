@@ -11,6 +11,8 @@ pub enum NativeProtocolPrefixMember {
     Transition,
     /// Optional send record, including presence.
     SendRecord,
+    /// The pre-state recovery summary carried by a finish step.
+    RecoverySummary,
     /// Full concrete post-state identity.
     PostState,
 }

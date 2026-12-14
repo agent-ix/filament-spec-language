@@ -1850,9 +1850,11 @@ fn package_receive_fifo_runs_the_complete_example_body() {
                 .find(|step| step["transition"]["step"] == "send")
                 .expect("the payload's send");
             assert_eq!(
-                received["transition"]["delivery"]["message"], sent["transition"]["message"],
+                received["transition"]["message"], sent["transition"]["message"],
                 "{item}"
             );
+            assert_eq!(received["transition"]["delivery"], "0");
+            assert_eq!(received["transition"]["record"], sent["transition"]["record"]);
             let fields = sent["send_record"]["payload"]["fields"]
                 .as_array()
                 .expect("payload fields");
