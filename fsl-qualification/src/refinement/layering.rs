@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::state_clause::CheckedStateClause;
+#[cfg(test)]
 use fsl_analyze::analyze::Engines;
 use fsl_cst::token::Kind;
 use fsl_foundation::source::provenance::{InvalidProvenance, RawSourceRef};
@@ -41,19 +42,19 @@ pub struct RegistrySnapshot {
 }
 
 impl RegistrySnapshot {
-    /// Build a fresh snapshot from the descriptors owned by FSL's linked
-    /// analyzer engines.
+    /// Build a fresh snapshot from `fsl_command::linked_registry()`, the one
+    /// set of descriptors FSL links (FR-489-AC-1).
     ///
     /// # Errors
     ///
     /// Returns [`RegistryBuildError`] if the linked descriptor source fails
     /// or if the registry refuses any descriptor. No partial snapshot is
     /// returned.
+    #[implements("FR-489-AC-1")]
     pub fn production() -> Result<Self, RegistryBuildError> {
-        let engines = Engines::fsl().map_err(RegistryBuildError::DescriptorSource)?;
-        Self::build_registrations(engines.registrations().cloned(), |builder, descriptor| {
-            builder.register(descriptor)
-        })
+        fsl_command::linked_registry()
+            .map(Self::from_registry)
+            .map_err(RegistryBuildError::DescriptorSource)
     }
 
     /// Take ownership of a caller-built FSL registry as one immutable run snapshot.
@@ -1287,6 +1288,13 @@ mod tests {
         let second = RegistrySnapshot::production().expect("linked registry builds again");
 
         assert_eq!(first, second);
+        assert_eq!(
+            first,
+            RegistrySnapshot::from_registry(
+                fsl_command::linked_registry().expect("the linked registry builds")
+            ),
+            "production reads the one linked set"
+        );
         let CandidateOutcome::Candidates(temporal) =
             first.candidates(Capability::TemporalSatisfaction)
         else {
