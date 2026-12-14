@@ -80,9 +80,10 @@ fn report(shared: bool) -> ClauseRunReport {
         };
         report.finite_window = Some(FiniteWindowReportView::Shared(
             crate::spine::clause::SharedFiniteWindowReport {
-                evaluation: fsl_replay_spine::spine::SharedWindowEvaluation::from_arc(
-                    std::sync::Arc::new(evaluation),
-                ),
+                evaluation:
+                    fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluation::from_arc(
+                        std::sync::Arc::new(evaluation),
+                    ),
                 atom_names: Default::default(),
                 atom_regions: window.atom_regions,
                 named_atom_region: window.named_atom_region,

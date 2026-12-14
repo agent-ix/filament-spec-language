@@ -162,10 +162,11 @@ fn late_repair_uses_printed_predecessor_without_changing_observations() {
     let temporal = &mut repair["request"]["clause"]["selection"]["temporal"];
     temporal["relation"] = json!({"superseding":identity});
     temporal["evidence_ledger"] = json!("late-ledger.json");
-    // The fixture's late stamp-3 sample is at input index2. FR-993/trace_input's
-    // observation identity spells that index after its two-digit length.
-    // This is fixture data, not a private predecessor result or a hidden late list.
-    temporal["admit_late"] = json!([concat!("record-sample", "\0", "01:2")]);
+    // Canonical stamp order is 0,3,4, so the fixture's stamp-3 sample has index1.
+    // Late admission uses document_identity's length-prefixed labels: the
+    // authority record-sample has13 bytes and index1 has1 byte. This is fixture
+    // data, never a private predecessor result or a hidden late list.
+    temporal["admit_late"] = json!(["13:record-sample1:1"]);
     assert_eq!(
         temporal["trace"],
         original_request["request"]["clause"]["selection"]["temporal"]["trace"]
