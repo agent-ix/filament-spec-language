@@ -60,10 +60,7 @@ pub(crate) fn evaluate_model_capture(
     objects: &ObjectEnvironment,
     reference_bindings: &crate::simulation::model::ReferenceBindings,
     meter: &mut Meter,
-    consuming: Option<(
-        &OccurrenceKey,
-        &mut filament_contract_model::NativeJoinBudget,
-    )>,
+    consuming: Option<(&OccurrenceKey, &mut filament_contract_model::NativeJoinBudget)>,
 ) -> Result<Evaluation, super::TemporalUseFailure> {
     let world = package
         .world()
@@ -550,9 +547,7 @@ fn evaluate_package_step_predicate(
         package
             .project_hyper_match(&claim, condition)
             .map_err(|failure| match failure {
-                fsl_package_read::BareClauseRefusal::Selection(failure) => {
-                    refusal(package, failure)
-                }
+                fsl_package_read::BareClauseRefusal::Selection(failure) => refusal(package, failure),
                 fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
             })?;
     let world = package
@@ -627,9 +622,7 @@ fn evaluate_hyper_holds_inner(
         package
             .project_hyper_holds(&claim, atom.index())
             .map_err(|failure| match failure {
-                fsl_package_read::BareClauseRefusal::Selection(failure) => {
-                    refusal(package, failure)
-                }
+                fsl_package_read::BareClauseRefusal::Selection(failure) => refusal(package, failure),
                 fsl_package_read::BareClauseRefusal::Pending { fact, .. } => unmet(package, fact),
             })?;
     let world = package
@@ -1458,10 +1451,7 @@ pub(crate) fn evaluate_owned_package_protocol_frame_diagnostic(
         &BareWorld,
         &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     ),
-    selected: (
-        &BareSlot,
-        &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
-    ),
+    selected: (&BareSlot, &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection),
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
     invocation: (
@@ -1488,10 +1478,7 @@ pub(crate) fn evaluate_owned_package_protocol_frame_with_points_diagnostic(
         &BareWorld,
         &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     ),
-    selected: (
-        &BareSlot,
-        &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
-    ),
+    selected: (&BareSlot, &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection),
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
     invocation: (
@@ -1538,10 +1525,7 @@ fn evaluate_owned_package_protocol_frame_diagnostic_using(
         &BareWorld,
         &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     ),
-    selected: (
-        &BareSlot,
-        &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
-    ),
+    selected: (&BareSlot, &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection),
     frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
     environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
     invocation: (
@@ -3905,12 +3889,8 @@ mod tests {
         .expect("the package emits and its bytes are admitted");
         let admitted = read.admitted();
         let mut rows_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
-        let rows = fsl_package_read::source_read::identity_rows(
-            &read.emission(),
-            admitted,
-            &mut rows_budget,
-        )
-        .expect("identity rows join the package");
+        let rows = fsl_package_read::source_read::identity_rows(&read.emission(), admitted, &mut rows_budget)
+            .expect("identity rows join the package");
         let mut join_budget = fsl_package_base::V2ReadLimits::fixture().native_join_budget();
         let bare = BarePackage::new(admitted)
             .with_supply(
@@ -3984,10 +3964,9 @@ mod tests {
             emit_limits,
         )
         .expect("source package emits and is admitted");
-        let mut wire = fsl_package_base::wire_id::resolved_package_value(
-            original.emission().package().bytes(),
-        )
-        .expect("emitted package resolves to its node ids");
+        let mut wire =
+            fsl_package_base::wire_id::resolved_package_value(original.emission().package().bytes())
+                .expect("emitted package resolves to its node ids");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array_mut()
             .expect("semantic graph has nodes");
@@ -4028,12 +4007,9 @@ mod tests {
         )
         .expect("the checked package with nested-population type nodes admits");
         let mut rows_budget = limits.native_join_budget();
-        let rows = fsl_package_read::source_read::identity_rows(
-            &admitted.emission(),
-            admitted.admitted(),
-            &mut rows_budget,
-        )
-        .expect("identity rows join the admitted bytes");
+        let rows =
+            fsl_package_read::source_read::identity_rows(&admitted.emission(), admitted.admitted(), &mut rows_budget)
+                .expect("identity rows join the admitted bytes");
         let mut join_budget = limits.native_join_budget();
         let bare = BarePackage::new(admitted.admitted())
             .with_supply(
@@ -4127,12 +4103,9 @@ mod tests {
         )
         .expect("source package emits and is admitted");
         let mut rows_budget = limits.native_join_budget();
-        let rows = fsl_package_read::source_read::identity_rows(
-            &original.emission(),
-            original.admitted(),
-            &mut rows_budget,
-        )
-        .expect("identity rows join the package");
+        let rows =
+            fsl_package_read::source_read::identity_rows(&original.emission(), original.admitted(), &mut rows_budget)
+                .expect("identity rows join the package");
         let mut join_budget = limits.native_join_budget();
         let bare = BarePackage::new(original.admitted())
             .with_supply(

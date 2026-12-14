@@ -221,9 +221,7 @@ fn occurrence_record(
 /// FR-390 "Typed projection admission": a reader-backed slot whose admitted
 /// expression has no projection is refused `unknown_required_feature`/
 /// `unsupported-feature` at its node, before evaluation and with no charge.
-fn unsupported_projection(
-    unsupported: &fsl_package_read::reader_protocol_projection::UnsupportedView,
-) -> CallFailure {
+fn unsupported_projection(unsupported: &fsl_package_read::reader_protocol_projection::UnsupportedView) -> CallFailure {
     let (code, cause) = unsupported.catalog();
     let mut record = occurrence_record(code, cause, Vec::new());
     record
@@ -3310,10 +3308,7 @@ mod admitted_view_sealed {
     pub trait Sealed {}
 }
 
-impl admitted_view_sealed::Sealed
-    for fsl_package_read::evaluation_view::AdmittedEvaluationView<'_>
-{
-}
+impl admitted_view_sealed::Sealed for fsl_package_read::evaluation_view::AdmittedEvaluationView<'_> {}
 
 /// Protocol-slot evaluation through an admitted package view.
 ///
@@ -3379,9 +3374,7 @@ pub trait AdmittedEvaluationViewEvaluation: admitted_view_sealed::Sealed {
     ) -> Result<ProtocolSlotEvaluation, CallFailure>;
 }
 
-impl AdmittedEvaluationViewEvaluation
-    for fsl_package_read::evaluation_view::AdmittedEvaluationView<'_>
-{
+impl AdmittedEvaluationViewEvaluation for fsl_package_read::evaluation_view::AdmittedEvaluationView<'_> {
     fn evaluate_protocol_slot(
         &self,
         slot: &ProtocolSlot,
@@ -3824,9 +3817,10 @@ pub fn evaluate_source_operation_clause(
     objects: &ObjectEnvironment,
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
-    let function =
-        fsl_package_read::source_operation::select_source_operation_clause(package, anchor, clause)
-            .map_err(protocol_slot::resolve::selection_failure)?;
+    let function = fsl_package_read::source_operation::select_source_operation_clause(
+        package, anchor, clause,
+    )
+    .map_err(protocol_slot::resolve::selection_failure)?;
     let graph = package.checked();
     admit_arguments_under_meter(
         function.parameters(),
@@ -4357,8 +4351,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             )) if observation.is_for_package(self) => observation.evaluation_view(),
             _ => None,
         };
-        let view =
-            admitting.unwrap_or_else(|| fsl_package_read::evaluation_view::evaluation_view(self));
+        let view = admitting.unwrap_or_else(|| fsl_package_read::evaluation_view::evaluation_view(self));
         let descriptor = fsl_package_read::ProtocolSlotDescriptor::new(
             slot.node.clone(),
             slot.member.clone(),
@@ -4438,40 +4431,37 @@ impl CheckedPackageEvaluation for CheckedPackage {
         // the state the caller left it in.
         let caller_capture = meter.take_charge_accounting().is_some();
         meter.enable_charge_accounting();
-        let run: Result<_, CallFailure> =
-            match selected.reader_slot() {
-                None => {
-                    let body = selected.checked_body();
-                    frame.resize(body.frame_slots(frame.len()), None);
+        let run: Result<_, CallFailure> = match selected.reader_slot() {
+            None => {
+                let body = selected.checked_body();
+                frame.resize(body.frame_slots(frame.len()), None);
+                machine!()
+                    .run_protocol_frame(body.root(), frame, unavailable, binder_slots)
+                    .map_err(CallFailure::Fault)
+            }
+            Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Projected(projection)) => {
+                if selected
+                    .sources()
+                    .iter()
+                    .any(|source| projection.local_slot(source.binder()) != Some(source.index()))
+                {
+                    Err(CallFailure::Fault(InternalFault::new(
+                        "FR-390",
+                        "reader-slot-binder-is-the-selected-frame-slot",
+                    )))
+                } else {
+                    frame.resize(projection.frame_slots().max(frame.len()), None);
+                    let root = evaluate::reader_source::ReaderNode::root(projection);
                     machine!()
-                        .run_protocol_frame(body.root(), frame, unavailable, binder_slots)
+                        .run_protocol_frame(root, frame, unavailable, binder_slots)
                         .map_err(CallFailure::Fault)
                 }
-                Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Projected(
-                    projection,
-                )) => {
-                    if selected.sources().iter().any(|source| {
-                        projection.local_slot(source.binder()) != Some(source.index())
-                    }) {
-                        Err(CallFailure::Fault(InternalFault::new(
-                            "FR-390",
-                            "reader-slot-binder-is-the-selected-frame-slot",
-                        )))
-                    } else {
-                        frame.resize(projection.frame_slots().max(frame.len()), None);
-                        let root = evaluate::reader_source::ReaderNode::root(projection);
-                        machine!()
-                            .run_protocol_frame(root, frame, unavailable, binder_slots)
-                            .map_err(CallFailure::Fault)
-                    }
-                }
-                Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Unsupported(
-                    unsupported,
-                )) => Err(unsupported_projection(unsupported)),
-                Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Fault(fault)) => {
-                    Err(CallFailure::Fault(fault.clone()))
-                }
-            };
+            }
+            Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Unsupported(unsupported)) => {
+                Err(unsupported_projection(unsupported))
+            }
+            Some(fsl_package_read::reader_protocol_projection::ReaderSlot::Fault(fault)) => Err(CallFailure::Fault(fault.clone())),
+        };
         if !caller_capture {
             meter.disable_charge_accounting();
         }
