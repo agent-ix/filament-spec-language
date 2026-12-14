@@ -13904,9 +13904,6 @@ baseline	fsl-replay-certificate-check	field	certificate::product::relation::Hype
 baseline	fsl-replay-certificate-check	field	certificate::resources::CheckerResources::accounting
 baseline	fsl-replay-certificate-check	field	certificate::resources::CheckerResources::cancel
 baseline	fsl-replay-certificate-check	field	certificate::resources::CheckerResources::identity
-baseline	fsl-replay-certificate-check	field	certificate::simulation::SimulationCertificateRequest::abstract_initial
-baseline	fsl-replay-certificate-check	field	certificate::simulation::SimulationCertificateRequest::concrete
-baseline	fsl-replay-certificate-check	field	certificate::simulation::SimulationCertificateRequest::refinement
 baseline	fsl-replay-certificate-check	field	certificate::zone::DiagonalPredicate::left
 baseline	fsl-replay-certificate-check	field	certificate::zone::DiagonalPredicate::right
 baseline	fsl-replay-certificate-check	field	certificate::zone::DiagonalPredicate::strict
@@ -16179,8 +16176,6 @@ baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::role
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::slot
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::source
 baseline	fsl-replay-planner	field	planner::settle::SlotOutcome::value
-baseline	fsl-replay-planner	field	planner::transfer::SettledTransfer::value
-baseline	fsl-replay-planner	field	planner::transfer::SettledTransfer::wire
 baseline	fsl-replay-planner	function	planner::from_package::subject_text
 baseline	fsl-replay-planner	function	planner::mismatch::interface_mismatch_over
 baseline	fsl-replay-planner	function	planner::request::dependency_graphs
