@@ -3333,24 +3333,29 @@ fn read_relationship(
     let relationship_name = node
         .strip_prefix(&canonical_prefix)
         .expect("canonical relationship prefix was checked");
-    if let (Some(owner_name), Some(role), Some(target_type)) = (
+    if let (Some(owner_name), Some(target_type)) = (
         owner_identity.rsplit('/').next(),
-        relationship
-            .get("sourceEnd")
-            .and_then(|end| end.get("role"))
-            .and_then(Value::as_str),
         relationship
             .get("targetEnd")
             .and_then(|end| end.get("type"))
             .and_then(Value::as_str),
     ) {
-        if let Some(target_name) = target_type.rsplit('/').next() {
-            let expected = format!("{owner_name}-{role}-{target_name}");
-            if relationship_name != expected {
+        if let Some(target_name) = target_type
+            .rsplit('/')
+            .next()
+            .filter(|target_name| !target_name.is_empty())
+        {
+            let owner_prefix = format!("{owner_name}-");
+            let target_suffix = format!("-{target_name}");
+            let has_nonempty_verb = relationship_name
+                .strip_prefix(&owner_prefix)
+                .and_then(|middle| middle.strip_suffix(&target_suffix))
+                .is_some_and(|verb| !verb.is_empty());
+            if !has_nonempty_verb {
                 return Err(ctx.malformed_in(
                     "identity",
                     format!(
-                        "{relationship_name:?} does not match {owner_name}-{role}-{target_name}"
+                        "{relationship_name:?} does not have the {owner_name}-<verb>-{target_name} shape"
                     ),
                 ));
             }
@@ -9210,27 +9215,33 @@ mod tests {
             Some(Some(1))
         );
 
-        let mut malformed_identity = type_value;
-        malformed_identity["relationships"][0]["identity"] =
-            serde_json::json!("ix://acme/orders/relationship/Flow2-extends-Flow");
-        let refusal = read_object_type(
-            "acme/orders",
-            &malformed_identity,
-            "ix://acme/orders/Flow2",
-            "$.types[0]",
-            ObjectShape::Interface,
-            &mut Vec::new(),
-            &mut Vec::new(),
-        )
-        .expect_err("a relationship suffix that differs from owner, role and target refuses");
-        assert!(
-            matches!(
-                &refusal.cause,
-                ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
-                    if member.to_string() == "TypeDefinition.relationships[0].identity"
-            ),
-            "{refusal:?}"
-        );
+        for suffix in [
+            "Other-specializes-Flow",
+            "Flow2-specializes-Other",
+            "Flow2--Flow",
+        ] {
+            let mut malformed_identity = type_value.clone();
+            malformed_identity["relationships"][0]["identity"] =
+                serde_json::json!(format!("ix://acme/orders/relationship/{suffix}"));
+            let refusal = read_object_type(
+                "acme/orders",
+                &malformed_identity,
+                "ix://acme/orders/Flow2",
+                "$.types[0]",
+                ObjectShape::Interface,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+            .expect_err("malformed relationship owner/verb/target shape refuses");
+            assert!(
+                matches!(
+                    &refusal.cause,
+                    ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+                        if member.to_string() == "TypeDefinition.relationships[0].identity"
+                ),
+                "{refusal:?}"
+            );
+        }
     }
 
     /// `direction` on this shape is source-to-target/target-to-source/
