@@ -4,7 +4,7 @@
 //! the requested path or beside it.
 
 use ix_trace_rs::implements;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::{Environment, Error};
@@ -16,6 +16,8 @@ pub(super) struct Files {
     /// Each file's name in lower case, to the name itself: Windows treats two
     /// names that differ only in letter case as one file.
     folded: BTreeMap<String, String>,
+    /// The directory prefixes of the files, in lower case.
+    directories: BTreeSet<String>,
 }
 
 impl Files {
@@ -23,19 +25,29 @@ impl Files {
         Self::default()
     }
 
-    /// Add `contents` at `path`, which must stay inside the directory.
+    /// Add `contents` at `path`, which must stay inside the directory. A name
+    /// that Windows takes for another file's, or for a directory that another
+    /// file's path runs through, is [`Error::Label`].
     #[implements("FR-517-AC-35")]
     pub(super) fn insert(&mut self, path: &str, contents: Vec<u8>) -> Result<(), Error> {
         inside(path)?;
         let folded: String = path.chars().flat_map(char::to_lowercase).collect();
-        match self.folded.get(&folded) {
-            Some(held) if held != path => {
-                return Err(Error::Label {
-                    label: path.to_owned(),
-                })
-            }
-            _ => {}
+        let prefixes: Vec<&str> = folded
+            .match_indices('/')
+            .map(|(at, _)| &folded[..at])
+            .collect();
+        let clashes = self.folded.get(&folded).is_some_and(|held| held != path)
+            || self.directories.contains(&folded)
+            || prefixes
+                .iter()
+                .any(|prefix| self.folded.contains_key(*prefix));
+        if clashes {
+            return Err(Error::Label {
+                label: path.to_owned(),
+            });
         }
+        self.directories
+            .extend(prefixes.into_iter().map(str::to_owned));
         self.folded.insert(folded, path.to_owned());
         self.files.insert(path.to_owned(), contents);
         Ok(())
