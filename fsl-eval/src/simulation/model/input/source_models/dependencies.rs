@@ -289,18 +289,25 @@ pub(super) fn read(
     package: &BarePackage<'_>,
     units: &[(String, Vec<CheckedNodeId>)],
     preparation: &mut InputPreparation<'_>,
+    supplied_keys: Option<&WireGraph>,
 ) -> Result<(), PendingPackageForm> {
     let (positions, mut reverse) = indices(package, preparation)?;
     graph_edges(&positions, &mut reverse, preparation)?;
     unit_edges(&positions, &mut reverse, units, preparation)?;
     let affected = affected(&output.models, &positions, &reverse, preparation)?;
     let graph = package.package().resolved_graph();
-    let keys = WireGraph::try_with_operand_rows_native(
-        graph.nodes.iter().map(|node| &node.node_id),
-        &graph.operand_rows,
-        preparation,
-    )
-    .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
+    let owned_keys;
+    let keys = if let Some(keys) = supplied_keys {
+        keys
+    } else {
+        owned_keys = WireGraph::try_with_operand_rows_native(
+            graph.nodes.iter().map(|node| &node.node_id),
+            &graph.operand_rows,
+            preparation,
+        )
+        .map_err(|error| PendingPackageForm::Preparation(error.into()))?;
+        &owned_keys
+    };
     for (row, index) in affected.iter().enumerate() {
         charge(preparation, row, NativeJoinChargeKind::Work, 1)?;
         let Some(index) = index else { continue };

@@ -1023,7 +1023,7 @@ impl ProbabilisticParts {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
-    #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72")]
+    #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72", "FR-940-AC-67")]
     fn read(
         package: &BarePackage<'_>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -1032,6 +1032,7 @@ impl ProbabilisticParts {
         source_objects: bool,
         retain_unavailable_sources: bool,
         mut native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+        keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Self, PendingPackageForm> {
         let mut world = if let Some(budget) = native_budget.as_deref_mut() {
             if source_objects {
@@ -1053,6 +1054,7 @@ impl ProbabilisticParts {
             retain_unavailable_sources,
             native_budget.as_deref_mut(),
             cancel,
+            keys,
         )?;
         let mut selections = model_selections.clone();
         selections.extend(
@@ -1886,6 +1888,23 @@ impl<'p> PackageModelInput<'p> {
                 node: node.clone(),
             });
         }
+        let timed_keys = {
+            let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+                native_budget.as_deref_mut(),
+                cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "timed-model-input",
+                },
+            );
+            let graph = package.package().resolved_graph();
+            fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+                graph.nodes.iter().map(|node| &node.node_id),
+                &graph.operand_rows,
+                &mut preparation,
+            )
+            .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?
+        };
         let ProbabilisticParts {
             mut world,
             mut model,
@@ -1904,6 +1923,7 @@ impl<'p> PackageModelInput<'p> {
             source_objects,
             retain_unavailable_sources,
             native_budget.as_deref_mut(),
+            Some(&timed_keys),
         )?;
         if let Some(refinements) = refinements {
             let budget = native_budget.as_deref_mut().ok_or_else(|| {
@@ -1924,7 +1944,7 @@ impl<'p> PackageModelInput<'p> {
                 });
             }
         }
-        let (timed_keys, timed_nodes, preparation_cancel) = {
+        let (timed_nodes, preparation_cancel) = {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
                 native_budget.as_deref_mut(),
                 cancel,
@@ -1933,13 +1953,6 @@ impl<'p> PackageModelInput<'p> {
                     form: "timed-model-input",
                 },
             );
-            let graph = package.package().resolved_graph();
-            let keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-                graph.nodes.iter().map(|node| &node.node_id),
-                &graph.operand_rows,
-                &mut preparation,
-            )
-            .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
             let nodes = fsl_package_read::TimedModelNodes::from_admitted_funded(
                 package.package(),
                 &mut preparation,
@@ -1958,7 +1971,7 @@ impl<'p> PackageModelInput<'p> {
             preparation
                 .storage(1, 0)
                 .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
-            (keys, nodes, cancel.clone())
+            (nodes, cancel.clone())
         };
         let mut claim_forms = Vec::new();
         for row in package.package().claim_names().unwrap_or_default() {
@@ -2231,6 +2244,7 @@ impl<'p> PackageModelInput<'p> {
             &filament_exact::Cancel::new(),
             true,
             false,
+            None,
             None,
         )?
         .probabilistic)

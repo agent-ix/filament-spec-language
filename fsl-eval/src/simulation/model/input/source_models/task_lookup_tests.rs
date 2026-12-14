@@ -66,7 +66,7 @@ fn fixture(
         .unwrap();
     let mut original = limits.native_join_budget();
     let (_, unavailable) =
-        UnavailableSourceModels::read(&bare, true, true, Some(&mut original), &Cancel::new())
+        UnavailableSourceModels::read(&bare, true, true, Some(&mut original), &Cancel::new(), None)
             .unwrap();
     assert_eq!(unavailable.models.len(), 1);
     assert!(matches!(

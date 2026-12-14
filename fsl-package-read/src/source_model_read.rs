@@ -525,7 +525,7 @@ impl BarePackage<'_> {
             admitted: package,
             identities,
             nodes: Some(&nodes),
-            graph: &graph,
+            graph,
             projections: self.exact_type_projections(),
             source_object_ids: Some(&object_ids),
             preparation: None,
@@ -600,7 +600,7 @@ impl BarePackage<'_> {
     /// be read; a model-local failure remains beside that model's declarations.
     #[implements("FR-940-AC-77")]
     pub(crate) fn source_model_inputs(&self) -> Result<Vec<SourceModelInput>, SourceModelFault> {
-        ordinary(self.source_model_inputs_in(None))
+        ordinary(self.source_model_inputs_in(None, None))
     }
 
     /// Construct the same carried source rows under the invocation's original
@@ -614,6 +614,7 @@ impl BarePackage<'_> {
         &self,
         budget: Option<&mut NativeJoinBudget>,
         cancel: &Cancel,
+        keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Vec<SourceModelInput>, SourceModelInputReadError> {
         let native = NativeTypePreparation::new(InputPreparation::new(
             budget,
@@ -623,7 +624,7 @@ impl BarePackage<'_> {
                 form: "source-model-input",
             },
         ));
-        let result = self.source_model_inputs_in(Some(&native));
+        let result = self.source_model_inputs_in(Some(&native), keys);
         if let Some(original) = native.take_failure() {
             return Err(SourceModelInputReadError::Preparation(original));
         }
@@ -640,6 +641,7 @@ impl BarePackage<'_> {
     fn source_model_inputs_in(
         &self,
         native: Option<&NativeTypePreparation<'_>>,
+        keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> SourceReadResult<Vec<SourceModelInput>> {
         let units = self.source_units_in(native)?;
         input_work(native, 1)?;
@@ -669,25 +671,33 @@ impl BarePackage<'_> {
                 .map(|node| (&node.node_id, node))
                 .collect::<BTreeMap<_, _>>()
         });
-        let graph = match native {
-            Some(native) => native
-                .apply(|input| {
-                    crate::wire_id::WireGraph::try_with_operand_rows_native(
-                        package
-                            .resolved_graph()
-                            .nodes
-                            .iter()
-                            .map(|node| &node.node_id),
-                        &package.resolved_graph().operand_rows,
-                        input,
-                    )
-                    .map_err(InputPreparationFailure::Graph)
-                })
-                .map_err(|_| SourceReadFailure::Stopped)?,
-            None => wire_graph(package).map_err(|_| SourceModelFault::ParameterTypeFault {
-                node: first.clone(),
-                fault: InternalFault::new("FR-390", "bare-package-has-structural-keys"),
-            })?,
+        // The invocation's canonical graph also serves source types and
+        // availability joins; standalone callers construct this owner once.
+        let owned_graph;
+        let graph = if let Some(keys) = keys {
+            keys
+        } else {
+            owned_graph = match native {
+                Some(native) => native
+                    .apply(|input| {
+                        crate::wire_id::WireGraph::try_with_operand_rows_native(
+                            package
+                                .resolved_graph()
+                                .nodes
+                                .iter()
+                                .map(|node| &node.node_id),
+                            &package.resolved_graph().operand_rows,
+                            input,
+                        )
+                        .map_err(InputPreparationFailure::Graph)
+                    })
+                    .map_err(|_| SourceReadFailure::Stopped)?,
+                None => wire_graph(package).map_err(|_| SourceModelFault::ParameterTypeFault {
+                    node: first.clone(),
+                    fault: InternalFault::new("FR-390", "bare-package-has-structural-keys"),
+                })?,
+            };
+            &owned_graph
         };
         let object_ids = source_object_ids_in(&units, native)?;
         let types = TypeReader {

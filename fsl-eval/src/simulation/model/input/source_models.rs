@@ -187,6 +187,7 @@ impl UnavailableSourceModels {
         retain_unavailable: bool,
         budget: Option<&mut NativeJoinBudget>,
         cancel: &Cancel,
+        keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<(SourceModel, Self), PendingPackageForm> {
         let mut available = SourceModel::default();
         let mut unavailable = Self::default();
@@ -195,7 +196,7 @@ impl UnavailableSourceModels {
         }
         let mut budget = budget;
         let groups = package
-            .source_model_inputs_with_native_budget(budget.as_deref_mut(), cancel)
+            .source_model_inputs_with_native_budget(budget.as_deref_mut(), cancel, keys)
             .map_err(|failure| match failure {
                 fsl_package_read::source_model_read::SourceModelInputReadError::Source(
                     original,
@@ -268,7 +269,7 @@ impl UnavailableSourceModels {
         if unavailable.models.is_empty() {
             return Ok((available, unavailable));
         }
-        unavailable.read_dependencies(package, &units, &mut preparation)?;
+        unavailable.read_dependencies(package, &units, &mut preparation, keys)?;
         let mut unavailable_identities = Vec::new();
         for (row, (identity, declarations)) in units.iter().enumerate() {
             let mut depends = false;
@@ -332,8 +333,9 @@ impl UnavailableSourceModels {
         package: &BarePackage<'_>,
         units: &[(String, Vec<CheckedNodeId>)],
         preparation: &mut InputPreparation<'_>,
+        keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<(), PendingPackageForm> {
-        dependencies::read(self, package, units, preparation)
+        dependencies::read(self, package, units, preparation, keys)
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-77")]

@@ -91,18 +91,49 @@ fn successful_large_source_unit_keeps_the_exact_original_cumulative_work_boundar
         let mut original = V2ReadLimits::fixture().native_join_budget();
         prior_work(&mut original);
         let model = bare
-            .source_model_inputs_with_native_budget(Some(&mut original), &cancel)
+            .source_model_inputs_with_native_budget(Some(&mut original), &cancel, None)
             .expect("the actual admitted source unit constructs");
         assert_constructed(&model);
         let required = original.consumed().work;
         assert!(u128::from(required) > PRIOR_WORK);
+        // A retained caller graph pays its construction once on this same
+        // allowance, then the source reader borrows it without rebuilding.
+        let mut retained = V2ReadLimits::fixture().native_join_budget();
+        prior_work(&mut retained);
+        let keys = {
+            let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+                Some(&mut retained),
+                &cancel,
+                filament_contract_model::NativeJoinLocus {
+                    source: filament_contract_model::NativeJoinLocusSource::Package,
+                    form: "source-model-input",
+                },
+            );
+            let graph = bare.package().resolved_graph();
+            fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
+                graph.nodes.iter().map(|node| &node.node_id),
+                &graph.operand_rows,
+                &mut preparation,
+            )
+            .expect("the original caller funds its retained canonical graph")
+        };
+        let model = bare
+            .source_model_inputs_with_native_budget(Some(&mut retained), &cancel, Some(&keys))
+            .expect("source construction borrows the retained graph");
+        assert_constructed(&model);
+        assert_eq!(
+            retained.consumed().work,
+            required,
+            "one original graph charge"
+        );
         let storage = original.storage_limit();
         let read_storage = original.read_storage_limit();
         for bound in [required, required - 1] {
             let mut original =
                 NativeJoinBudget::new(bound, storage).with_read_storage_limit(read_storage);
             prior_work(&mut original);
-            let result = bare.source_model_inputs_with_native_budget(Some(&mut original), &cancel);
+            let result =
+                bare.source_model_inputs_with_native_budget(Some(&mut original), &cancel, None);
             if bound == required {
                 assert_constructed(&result.expect("exact original cumulative allowance"));
                 assert_eq!(original.consumed().work, required);
@@ -140,7 +171,7 @@ fn successful_large_source_unit_observes_cancellation_during_construction() {
         let mut original = V2ReadLimits::fixture().native_join_budget();
         prior_work(&mut original);
         let model = bare
-            .source_model_inputs_with_native_budget(Some(&mut original), &counting)
+            .source_model_inputs_with_native_budget(Some(&mut original), &counting, None)
             .expect("the real complete construction supplies its observing checkpoints");
         assert_constructed(&model);
         let checkpoints = polls.load(Ordering::SeqCst);
@@ -163,7 +194,8 @@ fn successful_large_source_unit_observes_cancellation_during_construction() {
         retained.set(cancel.clone()).unwrap();
         let mut original = V2ReadLimits::fixture().native_join_budget();
         prior_work(&mut original);
-        let result = bare.source_model_inputs_with_native_budget(Some(&mut original), &cancel);
+        let result =
+            bare.source_model_inputs_with_native_budget(Some(&mut original), &cancel, None);
         let InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled { cause, .. }) =
             original_stop(result.expect_err("observing cancellation stops construction"))
         else {
