@@ -157,6 +157,7 @@ fn reconstruct(
                     ModelCheckLimit::MaxCandidates,
                     request.subjects[alias_index]
                         .simulation
+                        .limits
                         .expansion
                         .max_candidates,
                 ),

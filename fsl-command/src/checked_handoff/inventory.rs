@@ -64,7 +64,7 @@ pub enum InventoryReadError {
     #[error("not an inventory file: {0}")]
     Malformed(String),
     /// The file is of another format.
-    #[error("inventory format {0:?} is not {INVENTORY_FORMAT}")]
+    #[error("inventory format `{0}` is not {INVENTORY_FORMAT}")]
     Format(String),
 }
 

@@ -22,7 +22,7 @@ use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBind
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
-use filament_semantic_value::catalog::{CatalogCode, Category};
+use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
@@ -98,7 +98,8 @@ fn unique_source_population(
     declarations: impl IntoIterator<Item = DeclarationKey>,
 ) -> Result<Option<DeclarationKey>, AmbiguousSourcePopulation> {
     fsl_replay::unique_source_population(population, declarations).map_err(|refusal| {
-        let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
+        let (population, declarations) =
+            fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
         AmbiguousSourcePopulation {
             population: PopulationName::decode(population),
             declarations,
@@ -239,6 +240,7 @@ impl ProtocolBindingRefusal {
         }
         ResolvedItem::Settled {
             claim_name: Some(claim.to_owned()),
+            scoped: false,
             record: Box::new(
                 TerminalRecord::disposition_declined(
                     index,
@@ -489,15 +491,21 @@ impl SubjectSelection {
     #[implements("FR-620-AC-10", "FR-1030-AC-13")]
     pub fn check_universes(&self, documents: &DocumentProvision) -> Result<(), UniverseRefusal> {
         use fsl_replay::{check_universes, SubjectDocuments, UniverseSelectionRefusal};
-        check_universes(self.universes.iter().map(DocumentSelection::reference), SubjectDocuments::from_provision(documents))
-            .map_err(|refusal| match refusal {
-                UniverseSelectionRefusal::Unprovisioned { position, entry } => UniverseRefusal::Unprovisioned {
-                    position, entry: DocumentSelection::of(&entry),
-                },
-                UniverseSelectionRefusal::Incomplete { population } => UniverseRefusal::Incomplete {
-                    population: PopulationKey::decode(population),
-                },
-            })
+        check_universes(
+            self.universes.iter().map(DocumentSelection::reference),
+            SubjectDocuments::from_provision(documents),
+        )
+        .map_err(|refusal| match refusal {
+            UniverseSelectionRefusal::Unprovisioned { position, entry } => {
+                UniverseRefusal::Unprovisioned {
+                    position,
+                    entry: DocumentSelection::of(&entry),
+                }
+            }
+            UniverseSelectionRefusal::Incomplete { population } => UniverseRefusal::Incomplete {
+                population: PopulationKey::decode(population),
+            },
+        })
     }
 
     /// The binding `analyze` takes over this subject: the initial states,
@@ -537,8 +545,12 @@ impl SubjectSelection {
             source_packages,
         )
         .map_err(|refusal| {
-            let (population, declarations) = fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
-            AmbiguousSourcePopulation { population: PopulationName::decode(population), declarations }
+            let (population, declarations) =
+                fsl_replay::AmbiguousUniversePopulation::into_parts(refusal);
+            AmbiguousSourcePopulation {
+                population: PopulationName::decode(population),
+                declarations,
+            }
         })?;
         Ok(SubjectBinding {
             universe_selectors: self
@@ -1703,6 +1715,10 @@ pub enum ResolvedItem {
     Settled {
         /// The declared name the item used, when it named one.
         claim_name: Option<String>,
+        /// Whether the item has an activation scope, so it carries FR-622's
+        /// `axes` though it has no request echo: a composition item settled
+        /// before its request is written.
+        scoped: bool,
         /// The settled record.
         record: Box<TerminalRecord>,
     },
@@ -1742,6 +1758,7 @@ fn unknown_claim(index: RequestIndex, name: &str) -> ResolvedItem {
     detail.insert("name".to_owned(), json!(name));
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_capability", "unknown-claim"),
@@ -1774,6 +1791,7 @@ fn sampling_refusal(
     detail.insert("member".to_owned(), json!(member));
     Some(ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -1785,6 +1803,7 @@ fn sampling_refusal(
 fn invalid_kind(index: RequestIndex, name: Option<&str>, cause: &'static str) -> ResolvedItem {
     ResolvedItem::Settled {
         claim_name: name.map(str::to_owned),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_capability", cause),
@@ -1811,6 +1830,7 @@ fn inapplicable_kind(
     };
     ResolvedItem::Settled {
         claim_name: name.map(str::to_owned),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             diagnostic.code,
@@ -1841,6 +1861,7 @@ fn unknown_option(
     detail.insert("option".to_owned(), json!(option));
     Some(ResolvedItem::Settled {
         claim_name: name.map(str::to_owned),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_capability", "unknown-option"),
@@ -2448,6 +2469,7 @@ fn generated_operation_contract_occurrences(
 }
 
 mod composition_item;
+mod composition_native;
 mod held_identity;
 mod package_run;
 #[cfg(feature = "test-support")]
@@ -2521,6 +2543,7 @@ fn resolve_call_item(
     else {
         return ResolvedItem::Settled {
             claim_name: Some(function.to_owned()),
+            scoped: false,
             record: Box::new(TerminalRecord::disposition_failed(
                 index,
                 filament_semantic_value::catalog::InternalFault::new(
@@ -2702,6 +2725,7 @@ fn resolve_derived(
         detail.insert("member".to_owned(), json!("temporal.max_depth"));
         return Some(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: false,
             record: Box::new(TerminalRecord::disposition_invalid_request(
                 index,
                 CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -2719,6 +2743,7 @@ fn resolve_derived(
     {
         return Some(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: false,
             record: Box::new(TerminalRecord::disposition_unsupported(
                 index,
                 fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
@@ -2927,6 +2952,7 @@ fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem 
     detail.insert("member".to_owned(), json!(member));
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(
             TerminalRecord::disposition_declined(
                 index,
@@ -3125,6 +3151,7 @@ fn invalid_member_cause(
     detail.insert("member".to_owned(), json!(member));
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_runtime_input", cause),
@@ -3209,6 +3236,7 @@ fn resolve_protocol_freedom(
         detail.insert("member".to_owned(), json!("temporal.subject.protocol"));
         return Some(ResolvedItem::Settled {
             claim_name: Some(name.to_owned()),
+            scoped: false,
             record: Box::new(
                 TerminalRecord::disposition_declined(
                     index,
@@ -5069,7 +5097,7 @@ fn with_settlement<'a, R>(
     let source_read = crate::provider::read_package_with_graph(
         package,
         binding.packages,
-        limits.emit,
+        limits.subject.emit,
         limits.read,
         &super::clause_item::clock_selections(package, &provision),
     );
@@ -5100,7 +5128,7 @@ fn with_settlement<'a, R>(
         .with_reference_budget(reference_budget.0.clone(), reference_budget.1);
     analysis
         .model
-        .prepare_normalized_models(binding.packages, limits.normalization)
+        .prepare_normalized_models(binding.packages, limits.subject.normalization)
         .map_err(|failure| AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)))?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
@@ -5165,6 +5193,7 @@ fn with_settlement<'a, R>(
             engines: limits.engines,
         },
     )?;
+    let echoes = composition_native::bind_policies(echoes, certification);
     let mut indexed_evidence = BTreeMap::new();
     for evidence in evidence {
         let index = evidence.request_index();
@@ -5959,6 +5988,28 @@ struct ItemReads<'r> {
     engines: super::EngineBounds,
 }
 
+/// An item settled without running, as the writer takes it.
+struct SettledItem {
+    /// The declared name the item used, when it has no echo to name it.
+    claim_name: Option<String>,
+    /// Whether an item with no echo has an activation scope, so it carries
+    /// FR-622's `axes`.
+    scoped: bool,
+    /// The settled record.
+    record: TerminalRecord,
+}
+
+impl SettledItem {
+    /// The record of an item whose echo names it and states its scope.
+    fn echoed(record: TerminalRecord) -> Self {
+        Self {
+            claim_name: None,
+            scoped: false,
+            record,
+        }
+    }
+}
+
 /// The resolved items of a run, negotiated: the items to analyze, the
 /// items negotiation ran for that no route reads, the items settled
 /// without running, each claim item's echo and the simulation items.
@@ -5972,7 +6023,7 @@ struct Negotiation {
     gates: BTreeMap<RequestIndex, Vec<composition_item::Guarantee>>,
     negotiated: Vec<NegotiatedItem>,
     unrouted_items: Vec<RequestIndex>,
-    settled: BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
+    settled: BTreeMap<RequestIndex, SettledItem>,
     echoes: BTreeMap<RequestIndex, Echo>,
     simulations: Vec<super::SimulationItem>,
 }
@@ -5989,22 +6040,33 @@ fn negotiate_items(
     // Items negotiation ran for but no route reads: settled by its
     // `unsupported` disposition.
     let mut unrouted_items: Vec<RequestIndex> = Vec::new();
-    let mut settled: BTreeMap<RequestIndex, (Option<String>, TerminalRecord)> = BTreeMap::new();
+    let mut settled: BTreeMap<RequestIndex, SettledItem> = BTreeMap::new();
     let mut echoes: BTreeMap<RequestIndex, Echo> = BTreeMap::new();
     let mut simulations: Vec<super::SimulationItem> = Vec::new();
     let mut components = BTreeMap::new();
     let mut gates = BTreeMap::new();
     for resolved in items {
-        let (claim, owner, before, required, named) = match resolved {
+        let (claim, owner, before, required, named, native) = match resolved {
             ResolvedItem::Simulation(item) => {
                 simulations.push(*item);
                 continue;
             }
-            ResolvedItem::Settled { claim_name, record } => {
-                settled.insert(record.request_index(), (claim_name, *record));
+            ResolvedItem::Settled {
+                claim_name,
+                scoped,
+                record,
+            } => {
+                settled.insert(
+                    record.request_index(),
+                    SettledItem {
+                        claim_name,
+                        scoped,
+                        record: *record,
+                    },
+                );
                 continue;
             }
-            ResolvedItem::Claim(claim) => (*claim, None, None, Vec::new(), Default::default()),
+            ResolvedItem::Claim(claim) => (*claim, None, None, Vec::new(), Default::default(), None),
             ResolvedItem::Composition(derived) => {
                 let CompositionClaim {
                     claim,
@@ -6012,8 +6074,9 @@ fn negotiate_items(
                     settled,
                     required,
                     components: named,
+                    native,
                 } = *derived;
-                (claim, owner, settled, required, named)
+                (claim, owner, settled, required, named, native)
             }
         };
         let ResolvedClaim {
@@ -6046,6 +6109,16 @@ fn negotiate_items(
             .map(|model| fsl_replay::certificate_identity_wire(&item.claim, &model))
             .transpose()
             .map_err(|_| AnalyzeDocumentError::Fault)?;
+        let native = native.map(|mut plan| {
+            // FR-1044: the native backend is no candidate, so the item has no
+            // `candidates` member, and its premise items are bound here.
+            if let Some(members) = echo.as_object_mut() {
+                members.remove("candidates");
+            }
+            plan.bind_premises(required.clone());
+            plan
+        });
+        let settles_natively = native.is_some();
         echoes.insert(
             item.request_index,
             Echo {
@@ -6057,11 +6130,19 @@ fn negotiate_items(
                 scoped: has_activation_scope(item.kind),
                 dependency: owner.as_ref().map(|owner| owner.identity.clone()),
                 components: named,
+                native,
             },
         );
+        if settles_natively {
+            settled.insert(
+                item.request_index,
+                SettledItem::echoed(composition_native::placeholder(item.request_index)),
+            );
+            continue;
+        }
         if let Some(record) = before {
             // FR-1044: settled before negotiation, with its echo.
-            settled.insert(item.request_index, (None, *record));
+            settled.insert(item.request_index, SettledItem::echoed(*record));
             continue;
         }
         reads
@@ -6088,7 +6169,7 @@ fn negotiate_items(
                     )
                 }
             };
-            settled.insert(item.request_index, (None, record));
+            settled.insert(item.request_index, SettledItem::echoed(record));
             continue;
         }
         let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates);
@@ -6117,14 +6198,11 @@ fn negotiate_items(
             unrouted_items.push(item.request_index);
             settled.insert(
                 item.request_index,
-                (
-                    None,
-                    TerminalRecord::disposition_unsupported(
-                        item.request_index,
-                        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                        detail,
-                    ),
-                ),
+                SettledItem::echoed(TerminalRecord::disposition_unsupported(
+                    item.request_index,
+                    fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                    detail,
+                )),
             );
             continue;
         }
@@ -6239,11 +6317,12 @@ fn replay_was_published(
 )]
 #[implements("FR-621-AC-36")]
 #[implements("FR-621-AC-18")]
+#[implements("FR-622-AC-5")]
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
 fn write_run(
     mut outcome: SettledParts,
-    settled: BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
+    settled: BTreeMap<RequestIndex, SettledItem>,
     echoes: &BTreeMap<RequestIndex, Echo>,
     targets: &BTreeMap<RequestIndex, BackendId>,
     routes: &BTreeMap<RequestIndex, super::ItemRoute>,
@@ -6263,8 +6342,20 @@ fn write_run(
         .collect();
     let mut settled_names = BTreeMap::new();
     let mut settled_diagnostic_items = Vec::new();
-    for (index, (name, record)) in settled {
-        settled_names.insert(index, name);
+    let mut settled_scoped = BTreeSet::new();
+    for (
+        index,
+        SettledItem {
+            claim_name,
+            scoped,
+            record,
+        },
+    ) in settled
+    {
+        settled_names.insert(index, claim_name);
+        if scoped {
+            settled_scoped.insert(index);
+        }
         if limits.diagnostics.is_some() && operation == fsl_replay::Operation::Prove {
             settled_diagnostic_items.push(fsl_replay::DiagnosticItemContext {
                 request_index: record.request_index(),
@@ -6275,6 +6366,8 @@ fn write_run(
         records.push(record);
     }
     records.sort_by_key(TerminalRecord::request_index);
+    let native =
+        composition_native::settle_natives(&mut records, &mut outcome.counterexamples, echoes)?;
     // The base FR-621 writer turns an unlisted certificate-rejection pair
     // into an internal-failure document. Do not then overlay the original
     // inconclusive item or derive its exit code and aggregate from that stale
@@ -6475,13 +6568,20 @@ fn write_run(
                 .iter()
                 .find(|found| found.request_index == index)
                 .and_then(|found| {
-                    claim_name
-                        .as_deref()
+                    native
+                        .get(&index)
+                        .and_then(|native| native.replay.as_deref())
+                        .or(claim_name.as_deref())
                         .and_then(|name| replay_target(found, name))
                 })
         })
         .flatten();
         let mut axes = OutcomeAxes::of_record(record.value(), disposed);
+        // FR-622: a natively settled composition states the basis FSpec FR-489
+        // gives its label, not the table's `closed-scope` for a proof.
+        if let Some(settlement) = native.get(&index).and_then(|native| native.settlement) {
+            axes.settlement = Some(settlement);
+        }
         if !disposed {
             if let Some(super::Counterexample::StateGraph(graph)) = outcome
                 .counterexamples
@@ -6502,7 +6602,7 @@ fn write_run(
                 identity: echo.and_then(|echo| echo.identity.clone()),
                 target,
                 detail,
-                scoped: echo.is_some_and(|echo| echo.scoped),
+                scoped: echo.map_or_else(|| settled_scoped.contains(&index), |echo| echo.scoped),
                 axes,
                 producer: record
                     .producer(targets.get(&index))
@@ -6512,6 +6612,9 @@ fn write_run(
             },
             Some(&mut output_admission),
         )?;
+        if let Some(native) = native.get(&index) {
+            native.write(&mut item);
+        }
         if let Err(error) = hold_item(&mut item, &outcome.graphs, echo) {
             let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
                 return Err(error);
@@ -6559,6 +6662,7 @@ fn write_run(
     }
     records.sort_by_key(TerminalRecord::request_index);
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
+    composition_native::bind_certificates(&mut items, &native)?;
     if operation == fsl_replay::Operation::Prove {
         project_prove_results(&mut items)?;
     }
@@ -6688,6 +6792,7 @@ fn unavailable_graph_record(
 /// code decides its category, and its diagnostic keeps the stop's typed
 /// cause and reason.
 #[implements("FR-621-AC-30", "FR-621-AC-31")]
+#[implements("FR-255-AC-1")]
 pub(super) fn unavailable_graph_terminal(
     index: RequestIndex,
     cause: &super::GraphUnavailable,
@@ -6706,8 +6811,31 @@ pub(super) fn unavailable_graph_terminal(
             cause.code().as_str(),
             cause.cause().unwrap_or("invalid-value"),
         ),
-        Map::from_iter([("reason".to_owned(), json!(reason))]),
+        limit_detail(
+            reason,
+            match cause {
+                super::GraphUnavailable::EmitRefused(refusal) => {
+                    refusal.limit().and_then(|limit| limit.catalog_fields())
+                }
+                _ => None,
+            },
+        ),
     )
+}
+
+/// The detail of an unavailable-graph disposition: its reason and, for a
+/// stage limit, the FR-255 catalog fields `kind`, `bound`, `actual` and
+/// `setting`.
+#[implements("FR-255-AC-1")]
+pub(super) fn limit_detail(
+    reason: String,
+    fields: Option<std::collections::BTreeMap<&'static str, String>>,
+) -> Map<String, serde_json::Value> {
+    let mut detail = Map::from_iter([("reason".to_owned(), json!(reason))]);
+    for (name, value) in fields.unwrap_or_default() {
+        detail.insert(name.to_owned(), json!(value));
+    }
+    detail
 }
 
 #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
@@ -6914,6 +7042,9 @@ struct Echo {
     /// For a composition item, the package of each `components` entry by
     /// name (FSpec FR-322 "Scope"); empty for every other item.
     components: fsl_semantics::check::ComponentPackages,
+    /// For a native `assume-guarantee` composition, what its settlement
+    /// after the run reads (FR-1044); `None` for every other item.
+    native: Option<Box<composition_native::NativePlan>>,
 }
 
 /// The FR-621 members [`item_document`] adds to an FR-286 item.

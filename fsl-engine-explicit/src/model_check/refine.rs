@@ -395,18 +395,21 @@ fn check_with_world(
                 ..RunStats::default()
             };
             let simulation = &request.concrete.simulation;
-            let safety =
-                match expansion_end(stop, &simulation.meter, simulation.expansion.max_candidates) {
-                    End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
-                    End::Stopped(cause, limit) => SafetyOutcome::Stopped {
-                        cause: *cause,
-                        limit,
-                        stats,
-                    },
-                    End::Undecided(_) | End::Violated(_) | End::Refusal(_) => {
-                        return Err(fault("the-abstract-initial-states-build"));
-                    }
-                };
+            let safety = match expansion_end(
+                stop,
+                &simulation.limits.meter,
+                simulation.limits.expansion.max_candidates,
+            ) {
+                End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
+                End::Stopped(cause, limit) => SafetyOutcome::Stopped {
+                    cause: *cause,
+                    limit,
+                    stats,
+                },
+                End::Undecided(_) | End::Violated(_) | End::Refusal(_) => {
+                    return Err(fault("the-abstract-initial-states-build"));
+                }
+            };
             Ok(RefinementOutcome {
                 safety,
                 liveness: None,
@@ -456,13 +459,13 @@ fn check_opened(
         fingerprint: request.fingerprint,
         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
         fingerprint_key_inputs: 0,
-        meter: simulation.meter,
-        max_candidates: simulation.expansion.max_candidates,
+        meter: simulation.limits.meter,
+        max_candidates: simulation.limits.expansion.max_candidates,
         cancel,
         retained: request
             .retained
             .cloned()
-            .unwrap_or_else(|| published_item_budget(simulation.meter, cancel)),
+            .unwrap_or_else(|| published_item_budget(simulation.limits.meter, cancel)),
         nodes: Vec::new(),
         known: SeenSet::new(),
         queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
@@ -2243,7 +2246,9 @@ impl Run<'_, '_> {
         expansion_end(stop, &self.meter, self.max_candidates)
     }
 
-    fn encoding<T>(result: Result<T, fsl_foundation::diagnostic::EncodingRefusal>) -> Result<T, End> {
+    fn encoding<T>(
+        result: Result<T, fsl_foundation::diagnostic::EncodingRefusal>,
+    ) -> Result<T, End> {
         result.map_err(|_| End::Fault(InternalFault::new("refinement-check", "state-encodes")))
     }
 

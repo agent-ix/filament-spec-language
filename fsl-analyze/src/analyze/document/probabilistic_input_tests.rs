@@ -71,7 +71,10 @@ fn invalid_typed_probabilistic_input_keeps_the_item_level_invalid_value() {
         EvidenceKind::Statistical,
         false,
     );
-    let Err(ResolvedItem::Settled { claim_name, record }) = resolved else {
+    let Err(ResolvedItem::Settled {
+        claim_name, record, ..
+    }) = resolved
+    else {
         panic!("a malformed item member settles instead of entering analysis");
     };
     assert_eq!(claim_name.as_deref(), Some("P95"));

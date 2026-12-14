@@ -19,40 +19,59 @@ const LEAN: &str = "filament.output.lean4/v1";
 // refuse.
 // The published defaults (16 MiB read storage, 1,000,000 work units) are
 // unchanged; ADR-030 D-4: the deep cases set their own limits.
+//
+// Each read-storage bound is its earlier measured charge plus the strict-read
+// storage that filament-contract-model d5da7359 (IR #1309, imported operation
+// clause admission) added; FSL #5783 brought that revision in through train
+// #5806. The counts are the `state_clause` nodes of the case's package and the
+// operations of its selected model.
+
+/// One `validate_imported_clauses` row reserved per `state_clause` node:
+/// `((&str, &str, StateClauseKind), u64, usize)`.
+const STATE_CLAUSE_ROW: u64 = 56;
+/// The two `Vec<ImportedOperationSource>` fields of each `OperationDecl`.
+const OPERATION_SOURCES: u64 = 48;
+
+/// The IR #1309 read-storage charge of a package with `state_clauses`
+/// `state_clause` nodes over a selected model with `operations` operations.
+const fn imported_clause_admission(state_clauses: u64, operations: u64) -> u64 {
+    state_clauses * STATE_CLAUSE_ROW + operations * OPERATION_SOURCES
+}
+
 pub(crate) const AND_CHAIN: DeepLimits = DeepLimits {
-    read_storage_bytes: 46411001,
+    read_storage_bytes: 46411001 + imported_clause_admission(4, 1),
     work_units: 18312776,
 };
 pub(crate) const NOT_NEST: DeepLimits = DeepLimits {
-    read_storage_bytes: 24015493,
+    read_storage_bytes: 24015493 + imported_clause_admission(4, 1),
     work_units: 3488534,
 };
 pub(crate) const SUM: DeepLimits = DeepLimits {
-    read_storage_bytes: 26369402,
+    read_storage_bytes: 26369402 + imported_clause_admission(4, 1),
     work_units: 3481639,
 };
 pub(crate) const OPERATION_CLAUSE: DeepLimits = DeepLimits {
-    read_storage_bytes: 46497017,
+    read_storage_bytes: 46497017 + imported_clause_admission(4, 1),
     work_units: 18014989,
 };
 pub(crate) const TEMPORAL_FORMULAS: DeepLimits = DeepLimits {
-    read_storage_bytes: 62518426,
+    read_storage_bytes: 62518426 + imported_clause_admission(3, 1),
     work_units: 24555629,
 };
 pub(crate) const PAST_OPERATORS: DeepLimits = DeepLimits {
-    read_storage_bytes: 25300628,
+    read_storage_bytes: 25300628 + imported_clause_admission(3, 1),
     work_units: 5560203,
 };
 pub(crate) const UNTIL_CHAIN: DeepLimits = DeepLimits {
-    read_storage_bytes: 62893588,
+    read_storage_bytes: 62893588 + imported_clause_admission(3, 1),
     work_units: 26179486,
 };
 pub(crate) const TABLEAU_CONJUNCTION: DeepLimits = DeepLimits {
-    read_storage_bytes: 107071932,
+    read_storage_bytes: 107071932 + imported_clause_admission(3, 2),
     work_units: 66680429,
 };
 pub(crate) const DENSE_PREDICATE: DeepLimits = DeepLimits {
-    read_storage_bytes: 141509952,
+    read_storage_bytes: 141509952 + imported_clause_admission(2, 1),
     work_units: 49305258,
 };
 

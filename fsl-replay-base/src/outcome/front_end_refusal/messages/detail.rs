@@ -4,6 +4,7 @@
 //! value's `Debug` text.
 
 use filament_checked::key::DeclarationKey;
+use filament_semantic_value::location::ExpressionOwner as Origin;
 use fsl_semantics::check::{
     AbstractionKey, AbstractionNodeRefusal, AbstractionRefusal, AuthoredBinding, ChannelEnd,
     CompositionName, CompositionRefusal, ConfidenceFault, DelayFault, GuaranteeName,
@@ -223,6 +224,7 @@ fn composition_text(refusal: &CompositionRefusal) -> String {
                 MalformedMember::RelyOnLiveness => "relies on a liveness claim",
                 MalformedMember::DependsNotLiveness => "depends on a claim that is not liveness",
                 MalformedMember::AssumptionNotPredicate => "is not a Boolean predicate",
+                MalformedMember::NoGuarantee => "declares no guarantee",
             };
             format!("`{member}` {reason}")
         }
@@ -277,6 +279,27 @@ fn rust_segment_hint(segment: &str) -> &'static str {
         "; write the path's segments with `::`"
     } else {
         ""
+    }
+}
+
+/// The declaration an `abstraction`-family refusal is in, with its article.
+/// An induction refusal is located at `Origin::TypeDeclaration` named
+/// `induction <name>` (the S3 check's induction origin), so it names the
+/// `induction` declaration and, from that origin, its name.
+pub(super) fn abstraction_declaration_phrase(
+    refusal: &AbstractionRefusal,
+    origin: &Origin,
+) -> String {
+    if !matches!(refusal, AbstractionRefusal::Induction(_)) {
+        return "an `abstraction` declaration".to_owned();
+    }
+    let name = match origin {
+        Origin::TypeDeclaration { name } => name.strip_prefix("induction "),
+        _ => None,
+    };
+    match name {
+        Some(name) => format!("the `induction` declaration `{name}`"),
+        None => "an `induction` declaration".to_owned(),
     }
 }
 

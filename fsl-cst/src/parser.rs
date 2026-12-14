@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One bounded interpreter for the declarative complete-V1 grammar.
+use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use logos::Logos;
 
@@ -10,7 +12,9 @@ use super::cst::{
 };
 use super::diagnostic::{CompleteCause, HostCause};
 use super::grammar::{self, Grammar, Rule, Terminal};
-use super::{CompleteCode, CompleteDiagnostic, ExtensionForms, ParsedSource, ParserContext};
+use super::{
+    CompleteCode, CompleteDiagnostic, ExtensionForms, ParsedSource, ParserContext, ParserWork,
+};
 use crate::lexer::SyntaxLimits;
 use crate::token::{Kind, LexError};
 use filament_exact::Cancel;
@@ -295,6 +299,7 @@ pub(super) fn parse(
             ),
         ));
     }
+    let work = Rc::new(Cell::new(ParserWork::default()));
     let prelude_nodes = selection_prelude_nodes(
         &source,
         grammar,
@@ -302,6 +307,7 @@ pub(super) fn parse(
         &significant,
         limits,
         cancel,
+        &work,
     );
     let declaration_words = declaration_starts(grammar);
     let declaration_token_starts: Vec<_> = significant
@@ -318,6 +324,7 @@ pub(super) fn parse(
             reserved_words,
             limits,
             cancel,
+            &work,
         )?;
     // A lexical refusal fails the parse as a parser diagnostic does: the
     // declarations behind it never matched, so the selections they hold are
@@ -438,6 +445,7 @@ pub(super) fn parse(
         selections,
         false,
         limits,
+        work.get(),
     ))
 }
 
@@ -570,6 +578,7 @@ fn parse_with_declaration_recovery(
     reserved_words: &std::collections::BTreeSet<&'static str>,
     limits: SyntaxLimits,
     cancel: &Cancel,
+    work: &Rc<Cell<ParserWork>>,
 ) -> Result<DeclarationRecovery, Box<CompleteDiagnostic>> {
     let lexical_spans: Vec<_> = scanned
         .iter()
@@ -598,7 +607,8 @@ fn parse_with_declaration_recovery(
     }
 
     loop {
-        let mut engine = Engine::new(grammar, reserved_words, &tokens, limits, cancel);
+        let mut engine =
+            Engine::new(grammar, reserved_words, &tokens, limits, cancel).with_ledger(work);
         match engine.production(Production::CompleteUnit, 0) {
             Outcome::Match(_) => {
                 append_omitted_diagnostic(
@@ -648,6 +658,7 @@ fn parse_with_declaration_recovery(
                         &tokens,
                         limits,
                         cancel,
+                        work,
                         failure.position,
                     )
                 {
@@ -870,7 +881,8 @@ fn parse_with_declaration_recovery(
                             spelling: ";".into(),
                         },
                     );
-                    let mut retry = Engine::new(grammar, reserved_words, &inserted, limits, cancel);
+                    let mut retry = Engine::new(grammar, reserved_words, &inserted, limits, cancel)
+                        .with_ledger(work);
                     if let Outcome::Match(_) = retry.production(Production::CompleteUnit, 0) {
                         let span = failure_span(source, &tokens, failure.position);
                         let expected = failure.expected.joined_descriptions();
@@ -1323,6 +1335,7 @@ fn recover_at_protocol_delimiter(
     significant: &[Significant],
     limits: SyntaxLimits,
     cancel: &Cancel,
+    work: &Rc<Cell<ParserWork>>,
     failure_position: usize,
 ) -> Option<(Forest, Vec<Significant>, Span, Span)> {
     let is_protocol = |token: &Significant| token.kind == Some(Kind::Protocol);
@@ -1393,7 +1406,8 @@ fn recover_at_protocol_delimiter(
             },
         );
     }
-    let mut engine = Engine::new(grammar, reserved_words, &recovered, limits, cancel);
+    let mut engine =
+        Engine::new(grammar, reserved_words, &recovered, limits, cancel).with_ledger(work);
     let Outcome::Match(_) = engine.production(Production::CompleteUnit, 0) else {
         return None;
     };
@@ -1412,6 +1426,7 @@ fn selection_prelude_nodes(
     tokens: &[Significant],
     limits: SyntaxLimits,
     cancel: &Cancel,
+    work: &Rc<Cell<ParserWork>>,
 ) -> Vec<RawNode> {
     fn raw(source: &Source, tokens: &[Significant], node: &Matched) -> RawNode {
         RawNode {
@@ -1421,7 +1436,7 @@ fn selection_prelude_nodes(
         }
     }
 
-    let mut engine = Engine::new(grammar, reserved_words, tokens, limits, cancel);
+    let mut engine = Engine::new(grammar, reserved_words, tokens, limits, cancel).with_ledger(work);
     let Outcome::Match(mut position) = engine.production(Production::Header, 0) else {
         return Vec::new();
     };
@@ -2384,6 +2399,29 @@ struct Forest {
     root: usize,
 }
 
+/// The steps one engine run has taken and the budget it is held to. A run
+/// adds both to its ledger when the engine is dropped, so every return path of
+/// every run is counted. It is a field of the engine, not a `Drop` on the
+/// engine, so the engine's borrows still end at their last use.
+struct Tally {
+    steps: usize,
+    maximum_steps: usize,
+    ledger: Option<Rc<Cell<ParserWork>>>,
+}
+
+impl Drop for Tally {
+    #[implements("FR-663-AC-7")]
+    fn drop(&mut self) {
+        if let Some(ledger) = &self.ledger {
+            ledger.set(
+                ledger
+                    .get()
+                    .plus(ParserWork::of_run(self.steps, self.maximum_steps)),
+            );
+        }
+    }
+}
+
 /// A resource ceiling hit while matching, and the significant-token index
 /// its refusal is located at.
 #[derive(Clone, Copy, Debug)]
@@ -2542,8 +2580,7 @@ struct Engine<'a> {
     /// The latest stored match starting at each position `0..=tokens`, the
     /// head of that position's memo list.
     memo: Vec<Option<usize>>,
-    steps: usize,
-    maximum_steps: usize,
+    tally: Tally,
     farthest: usize,
     /// Whether a `Declaration` was tried at each position `0..=tokens`.
     declaration_starts: Vec<bool>,
@@ -2582,11 +2619,14 @@ impl<'a> Engine<'a> {
             pending: Vec::new(),
             memo: vec![None; tokens.len().saturating_add(1)],
             cancel,
-            steps: 0,
-            maximum_steps: tokens
-                .len()
-                .saturating_add(1)
-                .saturating_mul(limits.work_units),
+            tally: Tally {
+                steps: 0,
+                maximum_steps: tokens
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(limits.work_units),
+                ledger: None,
+            },
             farthest: 0,
             declaration_starts: vec![false; tokens.len().saturating_add(1)],
             farthest_failure: None,
@@ -2595,12 +2635,19 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Add this engine's steps and budget to `ledger` when it is dropped, so
+    /// every return path of every engine run is counted.
+    fn with_ledger(mut self, ledger: &Rc<Cell<ParserWork>>) -> Self {
+        self.tally.ledger = Some(Rc::clone(ledger));
+        self
+    }
+
     /// One parser step. A cancelled handle denies it as an exhausted work
     /// budget does; the lifecycle operation reports the cancellation.
     fn charge(&mut self, position: usize) -> bool {
         self.farthest = self.farthest.max(position.min(self.tokens.len()));
-        self.steps = self.steps.saturating_add(1);
-        self.steps <= self.maximum_steps && !self.cancel.poll()
+        self.tally.steps = self.tally.steps.saturating_add(1);
+        self.tally.steps <= self.tally.maximum_steps && !self.cancel.poll()
     }
 
     /// Record `failure` as a farthest-failure candidate, then return it as
@@ -2620,7 +2667,7 @@ impl<'a> Engine<'a> {
     fn work_exhausted(&self) -> Outcome<'a> {
         Outcome::Exhausted(Refusal {
             limit: SyntaxLimit::Work {
-                bound: self.maximum_steps,
+                bound: self.tally.maximum_steps,
             },
             position: self.farthest,
         })
@@ -2721,11 +2768,11 @@ impl<'a> Engine<'a> {
     }
 
     /// The store and root of the last successful [`Self::production`] call.
-    fn into_forest(self) -> Option<Forest> {
+    fn into_forest(mut self) -> Option<Forest> {
         let root = self.pending.last()?.node;
         Some(Forest {
-            matches: self.matches,
-            links: self.links,
+            matches: std::mem::take(&mut self.matches),
+            links: std::mem::take(&mut self.links),
             root,
         })
     }
@@ -3258,7 +3305,55 @@ mod tests {
         );
         let outcome = engine.production(Production::CompleteUnit, 0);
         assert!(matches!(outcome, Outcome::Match(_)), "{outcome:?}");
-        (engine.steps, significant.len())
+        (engine.tally.steps, significant.len())
+    }
+
+    /// FR-663-AC-7: a parse reports the steps and budgets of every engine run
+    /// it made, the selection prelude and the main parse, and the steps fit the
+    /// budgets.
+    #[ix_trace_rs::trace("FR-663-AC-7")]
+    #[test]
+    fn parser_work_sums_every_engine_run_and_stays_within_its_budgets() {
+        let text = function("x");
+        let (steps, significant) = work(&text);
+        let parsed = ParserContext::new()
+            .parse_with_cancel(
+                SourceIdentity {
+                    authority: "test".into(),
+                    identity: "test:engine".into(),
+                },
+                "engine.native",
+                text.as_bytes(),
+                SyntaxLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("the unit parses");
+        let applied = parsed.parser_work();
+        // Each engine run is held to (significant tokens + 1) * 288 steps, and
+        // the two runs (selection prelude, main parse) to twice that.
+        assert_eq!(applied.budget, 2 * (significant as u128 + 1) * 288);
+        // The steps are the main run, counted by a direct engine run above, plus
+        // the prelude run, counted by its own ledger: neither is read from the
+        // parse's report. No step count is fixed, since the grammar sets it.
+        let (_, prelude_tokens, _, _) = scan(
+            &source(&text),
+            SyntaxLimits::default(),
+            &grammar::complete_compound_spellings(&grammar::complete_v1()),
+            &Cancel::new(),
+        )
+        .expect("scan");
+        let prelude = Rc::new(Cell::new(ParserWork::default()));
+        selection_prelude_nodes(
+            &source(&text),
+            &grammar::complete_v1(),
+            &grammar::complete_reserved_words(&grammar::complete_v1()),
+            &prelude_tokens,
+            SyntaxLimits::default(),
+            &Cancel::new(),
+            &prelude,
+        );
+        assert_eq!(applied.steps, steps as u128 + prelude.get().steps);
+        assert!(applied.steps < applied.budget);
     }
 
     #[ix_trace_rs::trace("NFR-141-AC-8")]
@@ -3433,7 +3528,7 @@ mod tests {
                 matches!(outcome, Outcome::No(_)),
                 "depth {depth}: {outcome:?}"
             );
-            engine.steps
+            engine.tally.steps
         };
         let counts: Vec<usize> = (2..=12).map(steps).collect();
         let increments: Vec<usize> = counts.windows(2).map(|pair| pair[1] - pair[0]).collect();

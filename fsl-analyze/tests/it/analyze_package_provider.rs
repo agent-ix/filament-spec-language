@@ -101,6 +101,7 @@ fn spy_for_with_diagnostic(
     let descriptor = fsl_route::descriptor_from_manifest(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(SMT)),
         fsl_route::ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Some(capability_wire(kind)), Some(Mode::Unbounded.to_wire()))],
         members,
     )
@@ -533,7 +534,13 @@ fn contract_package_keeps_unknown_names_and_candidate_refusals() {
 
 /// FSpec FR-290-AC-14 (TC-950), FR-335-AC-2: the package-route twin preserves
 /// the source route's recorded unbounded extent and `requires_bound` result.
-#[trace("FSpec-TC-950", "FSpec-FR-290-AC-14", "TC-845", "FR-335-AC-2", "FR-281-AC-11")]
+#[trace(
+    "FSpec-TC-950",
+    "FSpec-FR-290-AC-14",
+    "TC-845",
+    "FR-335-AC-2",
+    "FR-281-AC-11"
+)]
 #[test]
 fn unbounded_operation_contract_item_is_written_requires_bound() {
     let ws = Workspace::new("contract-requires-bound-wire");
@@ -873,6 +880,7 @@ mod admitted_real_cg {
         fsl_route::descriptor_from_manifest(
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
             fsl_route::ProviderOrigin::Linked,
+            fsl_route::ProviderParty::FirstParty,
             [
                 (Some("value-validity"), Some("bounded")),
                 (Some("value-validity"), Some("unbounded")),

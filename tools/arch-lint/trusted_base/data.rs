@@ -168,6 +168,7 @@ const CLASSES: Classes = Classes {
         "limits/plan_search.rs",
         "limits/spine_limits.rs",
         "limits/statistical_limits.rs",
+        "limits/zone_check.rs",
         "model_check/counterexample.rs",
         "model_check/digital_state_graph.rs",
         "model_check/existential_outcome.rs",

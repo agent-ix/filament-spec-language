@@ -36,7 +36,7 @@ pub(super) fn run(
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
-    let work = filament_exact::WorkScope::new(request.subject.simulation.meter);
+    let work = filament_exact::WorkScope::new(request.subject.simulation.limits.meter);
     run_in_scope(request, cancel, tamper, tamper_witness, work, accounting)
 }
 
@@ -79,8 +79,8 @@ pub(super) fn run_in_scope(
     };
     let limits = request.limits;
     let subject = SubjectLimits {
-        expansion: simulation.expansion,
-        meter: &simulation.meter,
+        expansion: simulation.limits.expansion,
+        meter: &simulation.limits.meter,
     };
     let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
@@ -104,7 +104,7 @@ pub(super) fn run_in_scope(
         states: limits.model.limits.max_states,
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
-        accounting: simulation.meter,
+        accounting: simulation.limits.meter,
     };
     let claims = probabilistic.claims();
     // The delay-weighted workload and the every-scheduler weighted form over a
@@ -1499,6 +1499,22 @@ fn components(
                 Some(rows)
             }
         };
+        let mut zero_weight = None;
+        for pair in &solution.zero_weight {
+            let pair: &ZeroWeightResult = pair;
+            if pair.component == component.states {
+                zero_weight = Some(zero_weight_pair(
+                    product,
+                    binding,
+                    pair,
+                    source_policy
+                        .map(|(system, _)| system)
+                        .ok_or(ProbabilityDocumentError::Malformed)?,
+                    budget,
+                )?);
+                break;
+            }
+        }
         components.push(LongRunProbabilityComponent {
             value: evidence.gain.clone(),
             gain: if centered_weight.is_some() {
@@ -1508,22 +1524,7 @@ fn components(
             },
             bias,
             policy,
-            zero_weight: solution
-                .zero_weight
-                .iter()
-                .find(|pair| pair.component == component.states)
-                .map(|pair| {
-                    zero_weight_pair(
-                        product,
-                        binding,
-                        pair,
-                        source_policy
-                            .map(|(system, _)| system)
-                            .ok_or(ProbabilityDocumentError::Malformed)?,
-                        budget,
-                    )
-                })
-                .transpose()?,
+            zero_weight,
         });
     }
     sort(

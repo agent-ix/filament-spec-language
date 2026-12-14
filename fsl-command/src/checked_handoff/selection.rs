@@ -14,6 +14,7 @@ use filament_contract_model::{
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+use super::source_file::{library_file, path_for_file, unit_file, Role};
 use super::{Error, SELECTION_FORMAT};
 use crate::package_inputs::{ClockSelection, EmittedPackageInputs, Inputs, Request};
 
@@ -61,6 +62,7 @@ struct ModelRow {
 #[serde(deny_unknown_fields)]
 struct LibraryRow {
     identity: String,
+    source_identity: SourceIdentityRow,
     file: String,
 }
 
@@ -301,8 +303,7 @@ impl fmt::Display for SelectionAxis {
 }
 
 /// A package the sidecar does not admit.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("the package departs from the selection on {axis} (clause {clause:?})")]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectionRefusal {
     /// The one axis of the departure.
     pub axis: SelectionAxis,
@@ -311,6 +312,25 @@ pub struct SelectionRefusal {
     pub clause: Option<String>,
 }
 
+/// The departing axis, and the clause by its authored name when the departure
+/// belongs to one.
+impl fmt::Display for SelectionRefusal {
+    #[implements("FR-665-AC-2")]
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "the package departs from the selection on {}",
+            self.axis
+        )?;
+        match &self.clause {
+            Some(clause) => write!(formatter, " (clause `{clause}`)"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for SelectionRefusal {}
+
 /// A sidecar that does not parse.
 #[derive(Debug, thiserror::Error)]
 pub enum SelectionReadError {
@@ -318,7 +338,7 @@ pub enum SelectionReadError {
     #[error("not a selection sidecar: {0}")]
     Malformed(#[from] serde_json::Error),
     /// The sidecar is of another format.
-    #[error("selection format {0:?} is not {SELECTION_FORMAT}")]
+    #[error("selection format `{0}` is not {SELECTION_FORMAT}")]
     Format(String),
 }
 
@@ -335,15 +355,6 @@ fn split_revision(identity: &str) -> (&str, &str) {
 #[ix_trace_rs::string_edge]
 fn is_selection_format(format: &str) -> bool {
     format == SELECTION_FORMAT
-}
-
-/// The path of the `sources/<kind><path>` file `file`, for the label kind
-/// `kind` (`source:` or `library:`) the writer gives it.
-#[ix_trace_rs::string_edge]
-fn labelled_path(file: &str, kind: &str) -> Option<std::path::PathBuf> {
-    file.strip_prefix("sources/")
-        .and_then(|label| label.strip_prefix(kind))
-        .map(std::path::PathBuf::from)
 }
 
 /// How many protocols have a clause node, and how many compensation nodes the
@@ -397,6 +408,7 @@ impl CheckedHandoffSelection {
     /// unit. `bytes` only joins each node to its wire id.
     #[ix_trace_rs::string_edge]
     #[implements("FR-940-AC-74")]
+    #[implements("FR-517-AC-34", "FR-517-AC-35")]
     pub(super) fn derive(
         compiled: &EmittedPackageInputs,
         request: &Request,
@@ -672,21 +684,24 @@ impl CheckedHandoffSelection {
         let mut libraries: Vec<_> = compiled
             .libraries
             .iter()
-            .map(|library| LibraryRow {
-                identity: text(&library.identity),
-                file: format!("sources/{}", library.source.identity),
+            .map(|library| {
+                Ok(LibraryRow {
+                    identity: text(&library.identity),
+                    source_identity: SourceIdentityRow {
+                        authority: library.source.authority.clone(),
+                        identity: library.source.identity.clone(),
+                    },
+                    file: library_file(&library.path)?,
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, Error>>()?;
         libraries.sort_by(|left, right| left.identity.cmp(&right.identity));
         Ok(Self {
             format: text(SELECTION_FORMAT),
             package: PackageRows {
                 contract_version: text(filament_contract_model::CHECKED_PACKAGE_V2),
                 package_name: text(&request.package_name),
-                unit: command_source_file.map_or_else(
-                    || format!("sources/{}", compiled.checked.source().identity().identity),
-                    |file| format!("sources/source:{file}"),
-                ),
+                unit: unit_file(&request.source, command_source_file)?,
                 source_identity: SourceIdentityRow {
                     authority: compiled.checked.source().identity().authority.clone(),
                     identity: compiled.checked.source().identity().identity.clone(),
@@ -707,25 +722,25 @@ impl CheckedHandoffSelection {
     /// the domain package documents, each read by `read` from its path inside
     /// the handoff directory, with the package name, the execution points and
     /// the clock selection of each binding row. A file label that is not the
-    /// `source:` or `library:` label the writer gives is [`Error::Label`].
+    /// `sources/source/…` or `sources/library/…` file the writer gives is [`Error::Label`].
+    #[implements("FR-517-AC-34", "FR-517-AC-35")]
     pub(super) fn inputs(
         &self,
         read: impl Fn(&str) -> Result<Vec<u8>, Error>,
     ) -> Result<Inputs, Error> {
-        let labelled = |file: &str, kind: &str| {
-            labelled_path(file, kind).ok_or_else(|| Error::Label {
-                label: file.to_owned(),
-            })
-        };
         let rows = &self.package;
         let libraries = rows
             .evidence
             .libraries
             .iter()
             .map(|row| {
-                let path = labelled(&row.file, "library:")?;
-                Ok(crate::package_inputs::supplied_library(
+                let path = path_for_file(&row.file, Role::Library)?;
+                Ok(crate::package_inputs::supplied_library_from(
                     row.identity.clone(),
+                    fsl_foundation::SourceIdentity::new(
+                        row.source_identity.authority.clone(),
+                        row.source_identity.identity.clone(),
+                    ),
                     &path,
                     read(&row.file)?,
                 ))
@@ -764,7 +779,7 @@ impl CheckedHandoffSelection {
             })
             .collect();
         Ok(Inputs {
-            source_path: labelled(&rows.unit, "source:")?,
+            source_path: path_for_file(&rows.unit, Role::Source)?,
             source_identity: Some(fsl_foundation::SourceIdentity::new(
                 rows.source_identity.authority.clone(),
                 rows.source_identity.identity.clone(),

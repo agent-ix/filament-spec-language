@@ -37,7 +37,7 @@ pub(super) fn search_parameters(
     constraint: Option<&str>,
 ) {
     super::accounting::update(accounting, |core| {
-        core.set_limit("max_candidates", simulation.expansion.max_candidates)?;
+        core.set_limit("max_candidates", simulation.limits.expansion.max_candidates)?;
         if let Some(constraint) = constraint.and_then(|name| simulation.input.constraint_node(name))
         {
             core.set_constraint(fsl_package::wire_id::structural_id(&constraint))?;
@@ -85,16 +85,18 @@ pub(super) fn hyper_item<'a>(
                     let simulation = ModelSimulationRequest {
                         input: input.clone(),
                         packages: binding.packages,
-                        normalization: limits.normalization,
                         snapshots: binding.snapshots,
                         initial: binding.initial.clone(),
                         universes: binding.universes.clone(),
-                        observation: limits.observation,
-                        expansion: ExpansionLimits {
-                            max_candidates: form.max_candidates,
+                        limits: fsl_eval::simulation::model::SubjectRunLimits {
+                            normalization: limits.subject.normalization,
+                            observation: limits.subject.observation,
+                            expansion: ExpansionLimits {
+                                max_candidates: form.max_candidates,
+                            },
+                            meter: limits.subject.meter,
+                            emit: limits.subject.emit,
                         },
-                        meter: limits.accounting,
-                        emit: limits.emit,
                     };
                     // One system per alias, over its own model (FR-173 "Event-position
                     // form": a trace is read over its own model), and the system of each
@@ -163,7 +165,7 @@ pub(super) fn hyper_item<'a>(
                             output_admission,
                         );
                     }
-                    let retained = limits.engines.item_budget(limits.accounting, cancel);
+                    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
                     search_parameters(
                         &mut accounting,
                         &simulation,
@@ -191,7 +193,7 @@ pub(super) fn hyper_item<'a>(
                             matcher: &matcher,
                             limits: form.limits,
                             max_depth: form.max_depth,
-                            meter: limits.accounting,
+                            meter: limits.subject.meter,
                             reductions: form.reductions.clone(),
                             retained: Some(&retained),
                         },
@@ -227,7 +229,7 @@ pub(super) fn hyper_item<'a>(
                             claim: replay_claim.clone(),
                             position_limit: crate::plan::MODEL_BASED_POSITIONS,
                         },
-                        meter: limits.accounting,
+                        meter: limits.subject.meter,
                     };
                     let settled = settle_hyper_check(
                         outcome,
@@ -245,7 +247,7 @@ pub(super) fn hyper_item<'a>(
                                         position_limit: crate::plan::MODEL_BASED_POSITIONS,
                                     },
                                     instance: payload.instance.clone(),
-                                    meter: limits.accounting,
+                                    meter: limits.subject.meter,
                                     max_witness_set: form.limits.max_witness_set,
                                     identity: form.limits.identity,
                                     max_states: u64::try_from(form.limits.limits.max_states)
@@ -321,6 +323,7 @@ struct SingleControl<'a, 'capture> {
 /// of the instance that decides it.
 #[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12", "FR-621-AC-25")]
 #[implements("FR-621-AC-37")]
+#[implements("FR-255-AC-1")]
 fn single(
     package: &fsl_package::CheckedPackage,
     (clause, evaluator_clause): (
@@ -362,7 +365,7 @@ fn single(
             limits: budgets,
             max_depth: form.max_depth,
             seed: form.seed,
-            meter: limits.accounting,
+            meter: limits.subject.meter,
         },
         output_owner,
         cancel,
@@ -392,7 +395,7 @@ fn single(
             },
             position_limit: crate::plan::MODEL_BASED_POSITIONS,
         },
-        meter: limits.accounting,
+        meter: limits.subject.meter,
     };
     let max_depth = match form.max_depth.map(u64::try_from).transpose() {
         Ok(depth) => depth,
@@ -477,6 +480,7 @@ fn single(
             let closed = clause.profile()
                 == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension;
             if let (Some(document), false) = (wire.as_ref(), closed) {
+                let unavailable = super::clause_item::UnavailableEmission::default();
                 let replay = ReplayEnvelope {
                     package,
                     provision,
@@ -487,6 +491,7 @@ fn single(
                     clause,
                     document,
                     cancel,
+                    unavailable: &unavailable,
                 };
                 match replay.run(accounting, output_owner) {
                     Ok(true) => {}
@@ -495,8 +500,19 @@ fn single(
                     {
                         return Err(super::AnalyzeRefusal::ReplayMaterialization(original))
                     }
-                    Ok(false) | Err(_) => {
-                        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
+                    Ok(false) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(original) => {
+                        if let Some(refusal) = unavailable.take() {
+                            return Ok(EngineReport::Refused(Refusal::UnavailableEmission(
+                                refusal,
+                            )));
+                        }
+                        return Ok(EngineReport::Refused(match *original {
+                            fsl_replay::ReplayRefusal::Request(
+                                fsl_replay::ReplayRequestRefusal::BoundExceeded(exceeded),
+                            ) => Refusal::ReplayInputBytes(exceeded),
+                            _ => Refusal::Failed(BROKEN),
+                        }));
                     }
                 }
             }
@@ -677,16 +693,18 @@ fn run_relation(
     let simulation = ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits {
-            max_candidates: form.max_candidates,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits {
+                max_candidates: form.max_candidates,
+            },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
-        meter: limits.accounting,
-        emit: limits.emit,
     };
     let subjects: Vec<_> = relation
         .aliases()
@@ -725,7 +743,7 @@ fn run_relation(
                         .collect(),
                     limits: form.limits,
                     max_depth: form.max_depth,
-                    meter: limits.accounting,
+                    meter: limits.subject.meter,
                 },
                 cancel,
                 Some(&mut accounting),
@@ -858,7 +876,7 @@ fn run_relation(
                 claim: relation.occurrence().clone(),
                 position_limit: crate::plan::MODEL_BASED_POSITIONS,
             },
-            meter: limits.accounting,
+            meter: limits.subject.meter,
         };
         let settled = fsl_replay::settle_model_relation_check(
             outcome,
@@ -876,7 +894,7 @@ fn run_relation(
                             position_limit: crate::plan::MODEL_BASED_POSITIONS,
                         },
                         instance: Vec::new(),
-                        meter: limits.accounting,
+                        meter: limits.subject.meter,
                         max_witness_set: form.limits.max_witness_set,
                         identity: form.limits.identity,
                         max_states: u64::try_from(form.limits.limits.max_states)
@@ -1017,6 +1035,7 @@ struct ReplayEnvelope<'r, 'a> {
     clause: &'r filament_checked::model::hyper::CheckedHyperClause,
     document: &'r serde_json::Value,
     cancel: &'r Cancel,
+    unavailable: &'r super::clause_item::UnavailableEmission,
 }
 
 #[implements("FR-621-AC-37")]
@@ -1056,13 +1075,16 @@ impl ReplayEnvelope<'_, '_> {
             .ok_or_else(|| fault("hyper-occurrence"))?;
         let node = occurrence.node().clone();
         let selections = super::clause_item::clock_selections(self.package, self.provision);
-        let package_provision = crate::provider::package_provision_for_analysis(
-            self.package,
-            &selections,
-            self.cancel,
-            self.limits.emit,
+        let package_provision = super::clause_item::complete_provision(
+            crate::provider::package_provision_for_analysis(
+                self.package,
+                &selections,
+                self.cancel,
+                self.limits.subject.emit,
+            ),
+            self.unavailable,
         )
-        .map_err(|_| fault("package-emission"))?;
+        .map_err(Box::new)?;
         let fsl_package_base::AnalysisEmission::Complete(emission) = &package_provision.emission
         else {
             return Err(fault("package-emission"));
@@ -1094,7 +1116,7 @@ impl ReplayEnvelope<'_, '_> {
             occurrence,
             node,
             Vec::<ProfileSelection>::new(),
-            self.limits.accounting,
+            self.limits.subject.meter,
             Vec::new(),
             fsl_foundation::BackendId::new(manifest::BACKEND_ID),
             document,
@@ -1112,7 +1134,7 @@ impl ReplayEnvelope<'_, '_> {
             obligation_identity: obligation,
             backend: manifest::BACKEND_ID.to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-            accounting_limits: self.limits.accounting,
+            accounting_limits: self.limits.subject.meter,
             stage_limits: self.limits.replay_stage_limits(),
             supplied_limits: None,
             object_environment: None,

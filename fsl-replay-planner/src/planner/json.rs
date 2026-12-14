@@ -413,7 +413,12 @@ fn write_canonical(value: &Value, out: &mut String) {
 pub(super) fn plugin_basis_admits(basis: &Value) -> Option<bool> {
     fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_basis(basis)
         .ok()
-        .map(|read| !matches!(read, fsl_replay_base::proof_result::ProofBasis::Reduced { .. }))
+        .map(|read| {
+            !matches!(
+                read,
+                fsl_replay_base::proof_result::ProofBasis::Reduced { .. }
+            )
+        })
 }
 
 #[cfg(test)]

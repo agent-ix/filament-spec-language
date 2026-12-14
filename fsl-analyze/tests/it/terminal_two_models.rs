@@ -148,18 +148,20 @@ impl Two {
         input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     ) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            emit: EmitLimits::fixture(),
             input,
             packages: &self.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial: self.initial.clone(),
             universes: self.universes(),
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: UNLIMITED,
+                emit: EmitLimits::fixture(),
             },
-            meter: UNLIMITED,
         }
     }
 }
@@ -238,21 +240,23 @@ impl OneIdentity {
         input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     ) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            emit: EmitLimits::fixture(),
             input,
             packages: &self.packages,
-            normalization: ModelNormalizationLimits::default(),
             snapshots: &self.snapshots,
             initial: self.initial.clone(),
             universes: vec![PopulationUniverse {
                 population: key("vaults"),
                 keys: self.vault_keys.clone(),
             }],
-            observation: ObservationLimits::default(),
-            expansion: ExpansionLimits {
-                max_candidates: 1_000_000,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: ModelNormalizationLimits::default(),
+                observation: ObservationLimits::default(),
+                expansion: ExpansionLimits {
+                    max_candidates: 1_000_000,
+                },
+                meter: UNLIMITED,
+                emit: EmitLimits::fixture(),
             },
-            meter: UNLIMITED,
         }
     }
 }
@@ -1741,9 +1745,7 @@ fn settled_items(
     world: &Two,
     items: Option<Vec<fsl_analyze::analyze::document::ItemSelection>>,
 ) -> Vec<serde_json::Value> {
-    use fsl_analyze::analyze::document::{
-        resolve_items, settle_run, AnalyzeRun, SubjectSelection,
-    };
+    use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun, SubjectSelection};
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the manifests register");
     let mut registry = fsl_route::Registry::new();
     for descriptor in engines.registrations() {

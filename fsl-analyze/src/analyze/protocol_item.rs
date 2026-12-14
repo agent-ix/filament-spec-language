@@ -32,6 +32,7 @@ use fsl_replay::{
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 
+use super::clause_item::UnavailableEmission;
 use super::clause_item::{
     clause_name, replay_wire_over, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
     WireParts, CLAUSE_TRANSCRIPT,
@@ -133,14 +134,16 @@ fn simulation<'a>(
     ModelSimulationRequest {
         input: input.clone(),
         packages: binding.packages,
-        normalization: limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: limits.observation,
-        expansion: ExpansionLimits { max_candidates },
-        meter: limits.accounting,
-        emit: limits.emit,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
+            expansion: ExpansionLimits { max_candidates },
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
+        },
     }
 }
 
@@ -166,11 +169,11 @@ pub(crate) fn subject_of<'a>(
             memory: protocol.memory.clone(),
             initial: binding.initial.clone(),
             universes: binding.universes.clone(),
-            normalization: limits.normalization,
-            observation: limits.observation,
+            normalization: limits.subject.normalization,
+            observation: limits.subject.observation,
             expansion: ExpansionLimits { max_candidates },
-            meter: limits.accounting,
-            emit: limits.emit,
+            meter: limits.subject.meter,
+            emit: limits.subject.emit,
         },
     )
 }
@@ -484,33 +487,23 @@ fn claim_for(node: Option<&CheckedTemporalClauseNode>, claim: &OccurrenceKey) ->
     )
 }
 
-/// The emission refusal a protocol item's replay met, if any.
-type UnavailableEmission = std::cell::RefCell<Option<Box<fsl_package_base::EmitRefusal>>>;
-
 /// The package emission a protocol replay reads. An emission the emitter
-/// refused for a missing temporal clock selection is kept in `unavailable`:
+/// refused with a typed cause (the emit output limit or a missing temporal clock
+/// selection) is kept in `unavailable`:
 /// the item needing it then reports that original typed refusal (FR-621
 /// "unavailable graph"); any other refusal is the replay's fault.
 #[implements("FR-621-AC-31")]
-fn replay_emission(
+#[implements("FR-255-AC-1")]
+pub(super) fn replay_emission(
     inputs: &ReplayInputs<'_, '_>,
     unavailable: &UnavailableEmission,
 ) -> Result<fsl_package_base::Emission, ReplayRefusal> {
     crate::provider::emit_selected(
         inputs.package,
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
-        inputs.limits.emit,
+        inputs.limits.subject.emit,
     )
-    .map_err(|refusal| {
-        if matches!(
-            refusal,
-            fsl_package_base::EmitRefusal::MissingTemporalClockSelection { .. }
-                | fsl_package_base::EmitRefusal::ClockSelection(_)
-        ) {
-            unavailable.replace(Some(Box::new(refusal)));
-        }
-        ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission"))
-    })
+    .map_err(|refusal| super::clause_item::emission_fault(refusal, unavailable))
 }
 
 /// FR-217's replay of `payload` over the same source and protocol subject.

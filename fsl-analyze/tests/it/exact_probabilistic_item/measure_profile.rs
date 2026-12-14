@@ -822,9 +822,9 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
     let item = claim_identity(world.claim("P95")).unwrap();
     let limits = fsl_replay::ProbabilitySourceLimits {
         spine: fsl_replay::spine::SpineLimits::default(),
-        observation: simulation.observation,
-        expansion: simulation.expansion,
-        scalar: simulation.meter,
+        observation: simulation.limits.observation,
+        expansion: simulation.limits.expansion,
+        scalar: simulation.limits.meter,
         document: fsl_replay::ProbabilityDocumentLimits {
             bytes: 1_000_000,
             storage_bytes: 8_000_000,

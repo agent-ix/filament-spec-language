@@ -274,9 +274,10 @@ impl Counter {
             &["c"],
             UNLIMITED,
         );
-        subject.simulation.emit.use_location_work_units = USE_LOCATION_WORK;
-        subject.simulation.emit.use_location_storage = USE_LOCATION_STORAGE;
-        subject.simulation.emit = subject.simulation.emit.with_read(deep_read_limits());
+        subject.simulation.limits.emit.use_location_work_units = USE_LOCATION_WORK;
+        subject.simulation.limits.emit.use_location_storage = USE_LOCATION_STORAGE;
+        subject.simulation.limits.emit =
+            subject.simulation.limits.emit.with_read(deep_read_limits());
         subject
     }
 
@@ -512,12 +513,12 @@ fn stack_safe_prove_provider_deep() {
         assert!(limits
             .engines
             .set(Setting::IdentityInputBytes, identity.input_bytes));
-        limits.emit.output_bytes = u64::try_from(deep_read_limits().artifact_bytes)
+        limits.subject.emit.output_bytes = u64::try_from(deep_read_limits().artifact_bytes)
             .expect("the finite artifact allowance fits the emission byte counter");
-        limits.emit.use_location_work_units = USE_LOCATION_WORK;
-        limits.emit.use_location_storage = USE_LOCATION_STORAGE;
+        limits.subject.emit.use_location_work_units = USE_LOCATION_WORK;
+        limits.subject.emit.use_location_storage = USE_LOCATION_STORAGE;
         limits.read = deep_read_limits();
-        limits.emit = limits.emit.with_read(limits.read);
+        limits.subject.emit = limits.subject.emit.with_read(limits.read);
         let mut results = fsl_analyze::provider::run(
             &world.package,
             &SubjectBinding {

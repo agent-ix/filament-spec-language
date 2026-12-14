@@ -11,9 +11,6 @@
 //! supplied document. The settlement is then the typed executors', over the
 //! trace the native subject established.
 
-use fsl_replay_base::outcome::counterexample::ProtocolCounterexampleWireExt as _;
-use fsl_replay_base::outcome::counterexample::ModelCounterexampleWireExt as _;
-use fsl_replay_base::reference_codec::StateLocusExt as _;
 use super::*;
 use crate::limits::CallerLimits;
 use crate::model_check::counterexample::{ModelStep, StepSite};
@@ -22,6 +19,9 @@ use crate::ModelCounterexampleWire;
 use filament_exact::{EffectiveId, ObjectReference};
 use fsl_eval::simulation::protocol::ProtocolState;
 use fsl_eval::simulation::StateKey;
+use fsl_replay_base::outcome::counterexample::ModelCounterexampleWireExt as _;
+use fsl_replay_base::outcome::counterexample::ProtocolCounterexampleWireExt as _;
+use fsl_replay_base::reference_codec::StateLocusExt as _;
 use fsl_semantics::model::key::PopulationKey;
 use serde_json::Value as Json;
 
@@ -45,14 +45,16 @@ impl<'a> CheckedItemSource<'a> {
         ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(self.package),
             packages: self.packages,
-            normalization: self.limits.spine.model,
             snapshots: self.snapshots,
             initial: subject.initial.clone(),
             universes: subject.universes.clone(),
-            observation: self.limits.observation,
-            expansion: subject.expansion,
-            meter: self.limits.accounting.0,
-            emit: self.limits.spine.package.emit(),
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: self.limits.spine.model,
+                observation: self.limits.observation,
+                expansion: subject.expansion,
+                meter: self.limits.accounting.0,
+                emit: self.limits.spine.package.emit(),
+            },
         }
     }
 
@@ -424,12 +426,15 @@ impl WireRun<'_> {
             .try_initial()
             .map_err(|error| refused(ModelTraceRefusal::Protocol(error.into())))?;
         let count = initial.len();
-        let mut current = initial.into_iter().nth(wire.initial_state()).ok_or_else(|| {
-            refused(ModelTraceRefusal::InitialState {
-                index: wire.initial_state(),
-                count,
-            })
-        })?;
+        let mut current = initial
+            .into_iter()
+            .nth(wire.initial_state())
+            .ok_or_else(|| {
+                refused(ModelTraceRefusal::InitialState {
+                    index: wire.initial_state(),
+                    count,
+                })
+            })?;
         let mut prefix: Vec<ModelStep<ProtocolTransition>> = Vec::with_capacity(wire.steps().len());
         for step in wire.steps() {
             let expansion = match expand(system, &current)? {
@@ -1142,7 +1147,9 @@ impl NativeProtocolPrefixScope<'_> {
             list.try_reserve_exact(capacity - list.len()).map_err(|_| {
                 NativeProtocolPrefixRefusal::Key(
                     fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                            requested: bytes,
+                        },
                     ),
                 )
             })?;
@@ -1260,7 +1267,9 @@ impl NativeProtocolPrefixScope<'_> {
                 text.try_reserve_exact(bytes).map_err(|_| {
                     NativeProtocolPrefixRefusal::Key(
                         fsl_eval::simulation::model::ModelKeyError::Encoding(
-                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                requested: bytes,
+                            },
                         ),
                     )
                 })?;
@@ -1315,7 +1324,9 @@ impl NativeProtocolPrefixScope<'_> {
                     filament_canonical::ReadError::Allocation { requested } => {
                         NativeProtocolPrefixRefusal::Key(
                             fsl_eval::simulation::model::ModelKeyError::Encoding(
-                                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                    requested,
+                                },
                             ),
                         )
                     }
@@ -1837,13 +1848,15 @@ pub fn read_native_protocol_step_owned<M: MemoryModel>(
         .work(12usize.saturating_mul((usize::BITS - map.len().leading_zeros()) as usize * 2 + 1))?;
     let send_record = map.remove("send_record");
     scope.poll()?;
-    Ok(fsl_replay_base::outcome::counterexample::ProtocolStepMembers {
-        pointer,
-        transition,
-        send_record,
-        post_state,
-    }
-    .into())
+    Ok(
+        fsl_replay_base::outcome::counterexample::ProtocolStepMembers {
+            pointer,
+            transition,
+            send_record,
+            post_state,
+        }
+        .into(),
+    )
 }
 
 /// Clone an immutable original recording result under its private read owner's

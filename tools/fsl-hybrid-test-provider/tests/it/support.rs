@@ -172,9 +172,15 @@ pub fn refuted(trace: Value) -> Value {
 
 /// The descriptor of the process fixture `id`.
 pub fn descriptor(id: &str) -> fsl_route::BackendDescriptor {
+    descriptor_of(id, fsl_route::ProviderParty::ThirdParty)
+}
+
+/// The descriptor of the process fixture `id`, registered by `party`.
+pub fn descriptor_of(id: &str, party: fsl_route::ProviderParty) -> fsl_route::BackendDescriptor {
     fsl_route::descriptor_from_manifest_with_dynamics(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
         fsl_route::ProviderOrigin::Process,
+        party,
         [
             (Some("temporal-satisfaction"), Some("bounded")),
             (Some("temporal-satisfaction"), Some("unbounded")),
@@ -196,8 +202,25 @@ pub fn descriptor(id: &str) -> fsl_route::BackendDescriptor {
 
 /// The process engine `id` that runs `script` on [`PROVIDER`] under `limits`.
 pub fn engine_at(id: &str, program: &Path, script: &Path, limits: ProviderLimits) -> Engine {
+    engine_of(
+        id,
+        fsl_route::ProviderParty::ThirdParty,
+        program,
+        script,
+        limits,
+    )
+}
+
+/// [`engine_at`] registered by `party`.
+pub fn engine_of(
+    id: &str,
+    party: fsl_route::ProviderParty,
+    program: &Path,
+    script: &Path,
+    limits: ProviderLimits,
+) -> Engine {
     Engine::hybrid_process(
-        descriptor(id),
+        descriptor_of(id, party),
         BackendTool::new("fsl-hybrid-test-provider", "1").expect("a tool"),
         Box::new(StdioHost::new(
             program.to_owned(),
@@ -261,6 +284,20 @@ fn settle(
     limits: ProviderLimits,
     cancel: &filament_exact::Cancel,
 ) -> Value {
+    settle_with(ws, unit, library, item, json!({}), engines, limits, cancel)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settle_with(
+    ws: &Workspace,
+    unit: &str,
+    library: Option<(&str, &str)>,
+    item: Value,
+    request_members: Value,
+    engines: Vec<Engine>,
+    limits: ProviderLimits,
+    cancel: &filament_exact::Cancel,
+) -> Value {
     ws.write("unit.fsl", unit.as_bytes());
     let multiple = item.is_array();
     let items = if multiple { item } else { json!([item]) };
@@ -268,6 +305,9 @@ fn settle(
         "program": {"source": {"file": "unit.fsl", "authority": "test",
             "identity": "hybrid-unit", "document": "HybridUnit", "formal_revision": 1}},
         "items": items});
+    for (name, member) in request_members.as_object().into_iter().flatten() {
+        members[name.as_str()] = member.clone();
+    }
     if let Some((identity, text)) = library {
         ws.write("library.fsl", text.as_bytes());
         members["libraries"] = json!([{"identity": identity, "source": {
@@ -315,6 +355,26 @@ pub fn run_with_library(
         unit,
         Some(library),
         item,
+        engines,
+        limits,
+        &filament_exact::Cancel::new(),
+    )
+}
+
+/// [`run`] under a request that requires certified proofs.
+pub fn run_required(
+    ws: &Workspace,
+    unit: &str,
+    item: Value,
+    engines: Vec<Engine>,
+    limits: ProviderLimits,
+) -> Value {
+    settle_with(
+        ws,
+        unit,
+        None,
+        item,
+        json!({"require_certified": true}),
         engines,
         limits,
         &filament_exact::Cancel::new(),

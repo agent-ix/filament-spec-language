@@ -699,6 +699,7 @@ fn read_routed(
         deadline_ms: request.deadline_ms,
         invocation: None,
         source_observation: None,
+        request: Vec::new(),
     }))
 }
 
@@ -972,7 +973,7 @@ fn drive(
                         // read would emit without the clock selections.
                         let _ = fsl_package::emit(
                             checked.package(),
-                            &fsl_package::EmitRequest::new(routed.limits.emit)
+                            &fsl_package::EmitRequest::new(routed.limits.subject.emit)
                                 .selections(selections)
                                 .cancel(&Cancel::new())
                                 .dependency(),

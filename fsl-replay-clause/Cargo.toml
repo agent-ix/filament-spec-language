@@ -17,7 +17,7 @@ fsl-replay-base = { workspace = true }
 fsl-replay-spine = { workspace = true }
 fsl-replay-engine = { workspace = true }
 fsl-replay-certificate-check = { workspace = true }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
 filament-exact = { workspace = true }
 filament-checked = { workspace = true }
 filament-semantic-value = { workspace = true }

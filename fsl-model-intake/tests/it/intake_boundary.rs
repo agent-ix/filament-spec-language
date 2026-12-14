@@ -485,6 +485,60 @@ fn model_intake_boundary_keeps_unresolved_construct_reader_locus() {
     );
 }
 
+/// TC-145 step 5: a relationship target end naming an artifact id absent
+/// from the package refuses `missing_declaration`/`missing-name` at the
+/// relationship, its origin and `targetEnd.type`; a target end naming a
+/// relationship node stays `invalid_model_binding`/`malformed-declaration`.
+#[trace("TC-145", "FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-154-AC-10")]
+#[test]
+fn model_intake_boundary_keeps_dangling_relationship_target_locus() {
+    let relationship = |identity: &str, target: &str| {
+        json!({
+            "identity": identity, "category": "structural", "composite": false,
+            "direction": "source-to-target",
+            "origin": {"source": {"sourceIdentity": "ix://acme/orders/spec",
+                "path": "orders/Gadget.md", "startLine": 4, "startColumn": 3}},
+            "sourceEnd": {"role": "holds", "type": "ix://acme/orders/Gadget",
+                "multiplicity": {"lower": 0, "ordered": false, "unique": true}},
+            "targetEnd": {"type": target,
+                "multiplicity": {"lower": 0, "ordered": false, "unique": true}},
+        })
+    };
+    let mut document = boundary_document();
+    document["types"][1]["relationships"] = json!([relationship(
+        "ix://acme/orders/relationship/Gadget-holds-Widget",
+        "ix://acme/orders/Widget"
+    )]);
+    package_input([document.to_string().as_bytes()]).expect("the resolved target is admitted");
+
+    let dangling = "ix://acme/orders/relationship/Gadget-holds-Absent";
+    document["types"][1]["relationships"] =
+        json!([relationship(dangling, "ix://acme/orders/Absent")]);
+    let refusal = package_input([document.to_string().as_bytes()])
+        .expect_err("the reader refuses a dangling relationship target");
+    assert_reader_missing(
+        &refusal,
+        dangling,
+        "ix://acme/orders/Absent",
+        "/types/1/relationships/0/targetEnd/type",
+        "TypeDefinition.relationships[0].targetEnd.type",
+        &document["types"][1]["relationships"][0]["origin"],
+        "UNRESOLVED_RELATIONSHIP_TARGET",
+    );
+
+    let to_relationship = "ix://acme/orders/relationship/Gadget-holds-Self";
+    document["types"][1]["relationships"] = json!([relationship(to_relationship, to_relationship)]);
+    let refusal = package_input([document.to_string().as_bytes()])
+        .expect_err("a target end naming a relationship node is malformed");
+    assert_eq!(refusal.code, Code::InvalidModelBinding, "{refusal:?}");
+    assert!(
+        matches!(&refusal.cause, ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+            if node == to_relationship
+                && member.to_string() == "TypeDefinition.relationships[0].targetEnd.type"),
+        "{refusal:?}"
+    );
+}
+
 #[trace("FR-056-AC-5", "FR-056-AC-19", "FSpec-FR-208-AC-12")]
 #[test]
 fn model_intake_boundary_keeps_dangling_clause_reader_locus() {

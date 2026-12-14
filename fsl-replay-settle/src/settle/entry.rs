@@ -27,10 +27,10 @@
     reason = "reader refusals retain the original native cause without allocating on refusal"
 )]
 
-use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
 use filament_contract_model::Std001Code;
 use filament_exact::CancelCause;
 use fsl_foundation::{BackendId, Code, RequestIndex};
+use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -107,32 +107,22 @@ impl ClaimKind {
 }
 /// The largest FR-331 count, 2^53 - 1.
 pub const MAX_COUNT: u64 = (1 << 53) - 1;
+use crate::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::TerminalRecord;
 use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
 use fsl_replay_base::outcome::recording::{
     is_recording_result_entry, is_recording_result_member, read_recording_result_entry,
 };
 use fsl_replay_base::outcome::recording_vocabulary::{OutcomeReadError, RecordingResultCause};
+use fsl_replay_base::proof_result::{
+    child, name_order, Certification, DeclineCode, InconclusiveCause, PluginResultRefusal,
+    ProofBasis, ProofRefusalCause, TerminalValue, UnavailabilityCause, ValueFault,
+};
+use fsl_replay_base::result::terminal_data::{IdleTailUndecided, IncompleteCause};
 use fsl_replay_certificate_check::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_certification, read_plugin_inconclusive_cause,
 };
-use crate::settling::{refuted_record, settled_record, SettledEvidence};
-use crate::TerminalRecord;
-use fsl_replay_base::proof_result::{
-    child, name_order, Certification, DeclineCode, InconclusiveCause,
-    PluginResultRefusal, ProofBasis, ProofRefusalCause, TerminalValue,
-    UnavailabilityCause, ValueFault,
-};
-use fsl_replay_base::result::terminal_data::{IncompleteCause, IdleTailUndecided};
-
-/// Who produced an entry. FR-331's Certification table fixes `trusted` for a
-/// backend loaded as a plugin (FR-305), so the reader needs to know.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EntryOrigin {
-    /// A first-party backend.
-    FirstParty,
-    /// A backend loaded as a plugin.
-    Plugin,
-}
+pub use fsl_route::ProviderParty;
 
 /// The limit a `limit-reached` cause names (FSpec FR-461), kept as written.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -388,10 +378,10 @@ impl From<PluginResultRefusal> for Defect {
             PluginResultRefusal::Unsupported { pointer, feature } => {
                 Self::unsupported(pointer, &feature)
             }
-            PluginResultRefusal::CertificationNotTrusted { received } => Self::new(
+            PluginResultRefusal::CertificationMismatch { expected, received } => Self::new(
                 "/certification",
                 EntryCause::CertificationMismatch {
-                    expected: Some(Certification::Trusted),
+                    expected: Some(expected),
                     actual: parse_certification(&received).unwrap_or(Certification::Uncertified),
                 },
             ),
@@ -401,7 +391,8 @@ impl From<PluginResultRefusal> for Defect {
 
 impl From<fsl_replay_base::proof_result::PluginInconclusiveRefused> for Defect {
     fn from(refused: fsl_replay_base::proof_result::PluginInconclusiveRefused) -> Self {
-        let fsl_replay_base::proof_result::PluginInconclusiveRefused { refusal, original } = refused;
+        let fsl_replay_base::proof_result::PluginInconclusiveRefused { refusal, original } =
+            refused;
         let mut defect: Self = refusal.into();
         defect.original_inconclusive = Some(original);
         defect
@@ -515,7 +506,7 @@ fn parse_certification(text: &str) -> Option<Certification> {
 pub fn read_result_entry(
     entry: &Value,
     item_index: usize,
-    origin: EntryOrigin,
+    origin: ProviderParty,
 ) -> Result<ResultEntry, ResultEntryRefusal> {
     read_entry(entry, origin).map_err(|defect| defect.into_refusal(item_index))
 }
@@ -537,7 +528,7 @@ pub fn read_analyze_record(
     record: &Value,
     request_index: u64,
     kind: &str,
-    origin: EntryOrigin,
+    origin: ProviderParty,
     counterexample: bool,
 ) -> Result<ResultEntry, ResultEntryRefusal> {
     let index = usize::try_from(request_index).map_err(|_| ResultEntryRefusal {
@@ -668,7 +659,7 @@ pub fn read_analyze_record(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
-fn read_entry(entry: &Value, origin: EntryOrigin) -> Result<ResultEntry, Defect> {
+fn read_entry(entry: &Value, origin: ProviderParty) -> Result<ResultEntry, Defect> {
     // Step 1.
     let Value::Object(members) = entry else {
         return Err(Defect::wrong_kind(String::new()));
@@ -699,12 +690,8 @@ fn read_entry(entry: &Value, origin: EntryOrigin) -> Result<ResultEntry, Defect>
             OutcomeReadError::Recording { cause, pointer, .. } => Defect::new(
                 pointer,
                 match cause {
-                    RecordingResultCause::MissingMember => {
-                        EntryCause::MissingMember
-                    }
-                    RecordingResultCause::UnknownMember => {
-                        EntryCause::UnknownMember
-                    }
+                    RecordingResultCause::MissingMember => EntryCause::MissingMember,
+                    RecordingResultCause::UnknownMember => EntryCause::UnknownMember,
                     RecordingResultCause::InvalidValue => EntryCause::InvalidValue,
                 },
             ),
@@ -818,8 +805,8 @@ fn check_defined(members: &Map<String, Value>, shape: &Shape) -> Result<(), Defe
 /// basis: `None` when it leaves the choice between `certified` and
 /// `uncertified` to a check the entry does not show.
 #[ix_trace_rs::string_edge]
-fn expected_certification(origin: EntryOrigin, basis: Option<&Value>) -> Option<Certification> {
-    if origin == EntryOrigin::Plugin {
+fn expected_certification(origin: ProviderParty, basis: Option<&Value>) -> Option<Certification> {
+    if origin == ProviderParty::ThirdParty {
         return Some(Certification::Trusted);
     }
     let basis = basis?.as_object()?;
@@ -850,12 +837,12 @@ fn expected_certification(origin: EntryOrigin, basis: Option<&Value>) -> Option<
 #[ix_trace_rs::string_edge]
 fn read_certification(
     members: &Map<String, Value>,
-    origin: EntryOrigin,
+    origin: ProviderParty,
 ) -> Result<Certification, Defect> {
     const POINTER: &str = "/certification";
     let value = member(members, "certification")?;
-    if origin == EntryOrigin::Plugin {
-        read_plugin_certification(Some(value))?;
+    if origin == ProviderParty::ThirdParty {
+        read_plugin_certification(Some(value), ProviderParty::ThirdParty)?;
         return Ok(Certification::Trusted);
     }
     let text = value
@@ -912,8 +899,8 @@ enum CauseValue {
 }
 
 #[ix_trace_rs::string_edge]
-fn read_basis(value: &Value, origin: EntryOrigin) -> Result<ProofBasis, Defect> {
-    if origin == EntryOrigin::FirstParty {
+fn read_basis(value: &Value, origin: ProviderParty) -> Result<ProofBasis, Defect> {
+    if origin == ProviderParty::FirstParty {
         if let Some(kind) = value.get("type").and_then(Value::as_str) {
             match kind {
                 "bounded-proof" => {
@@ -955,11 +942,7 @@ const INCOMPLETE: Table = &[
     ),
     ("bounded-search-incomplete", &["reason"], &[]),
     ("precision-budget", &["lower", "upper"], &[]),
-    (
-        IdleTailUndecided::CAUSE,
-        &["reason", "state"],
-        &[],
-    ),
+    (IdleTailUndecided::CAUSE, &["reason", "state"], &[]),
     ("cancelled", &["source"], &[]),
     ("timed-out", &[], &[]),
 ];
@@ -1668,7 +1651,7 @@ fn read_diagnostic(value: &Value, pointer: &str) -> Result<Diagnostic, Defect> {
 #[ix_trace_rs::string_edge]
 fn assemble(
     result: ResultValue,
-    origin: EntryOrigin,
+    origin: ProviderParty,
     certification: Option<Certification>,
     main: Main,
     rest: Rest,
@@ -1698,10 +1681,10 @@ fn assemble(
     let mut limit_reached = None;
     let record = match (result, main) {
         (ResultValue::Proved, Main::Basis(basis)) => match origin {
-            EntryOrigin::Plugin => {
+            ProviderParty::ThirdParty => {
                 TerminalRecord::from_plugin_proof(index, backend.clone(), basis)?
             }
-            EntryOrigin::FirstParty => settled_record(
+            ProviderParty::FirstParty => settled_record(
                 index,
                 backend.clone(),
                 TerminalValue::Proved {
@@ -1714,10 +1697,12 @@ fn assemble(
         (ResultValue::Tested, _) => TerminalRecord::tested(index, backend.clone()),
         (ResultValue::Refuted, _) => refuted_record(index, backend.clone(), None),
         (ResultValue::Inconclusive, Main::Cause(CauseValue::Inconclusive(cause))) => match origin {
-            EntryOrigin::Plugin => {
+            ProviderParty::ThirdParty => {
                 TerminalRecord::from_plugin_inconclusive(index, backend.clone(), cause)?
             }
-            EntryOrigin::FirstParty => TerminalRecord::inconclusive(index, backend.clone(), cause),
+            ProviderParty::FirstParty => {
+                TerminalRecord::inconclusive(index, backend.clone(), cause)
+            }
         },
         (
             ResultValue::Incomplete,
@@ -1816,7 +1801,7 @@ mod byte_certification_tests {
                     "certification": "certified"
                 }),
                 3,
-                EntryOrigin::FirstParty,
+                ProviderParty::FirstParty,
             )
             .expect("the strict first-party reader accepts this proof");
             assert_eq!(entry.certification, Some(Certification::Certified));
@@ -1825,8 +1810,12 @@ mod byte_certification_tests {
                 Some(Certification::Certified)
             );
             let source = if shared {
-                let mut owner = fsl_replay_base::proof_result::read_proof_cap_fixtures::owner(65_536);
-                let (record, source) = entry.record.try_share_value(&mut owner).expect("share proof");
+                let mut owner =
+                    fsl_replay_base::proof_result::read_proof_cap_fixtures::owner(65_536);
+                let (record, source) = entry
+                    .record
+                    .try_share_value(&mut owner)
+                    .expect("share proof");
                 entry.record = record;
                 Some(source)
             } else {
@@ -1890,7 +1879,7 @@ mod original_plugin_cause_tests {
         let original_basis = std::ptr::from_ref(basis.as_ref());
         let defect = assemble(
             ResultValue::Inconclusive,
-            EntryOrigin::Plugin,
+            ProviderParty::ThirdParty,
             None,
             Main::Cause(CauseValue::Inconclusive(
                 InconclusiveCause::ProofNotCertified {

@@ -329,7 +329,7 @@ impl Chain {
                 wire
             })
             .collect();
-        json!({
+        let mut request = json!({
             "format": fsl_replay::planner::FORMAT,
             "package": self.package.checked().package_name(),
             "item": {
@@ -337,7 +337,11 @@ impl Chain {
                 "node": node_wire(self.declaration.node()),
             },
             "slots": slots,
-        })
+        });
+        if self.declaration.role() == fsl_replay::planner::ItemRole::Composition {
+            request["documents"] = json!([]);
+        }
+        request
     }
 
     /// Admit `request`.

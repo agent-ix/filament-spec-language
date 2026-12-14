@@ -830,15 +830,22 @@ impl ProtocolSlotDescriptor {
     }
 
     /// The requested protocol node identity.
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) fn node(&self) -> &NodeKey {
+        &self.node
+    }
+    /// The requested protocol node identity.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn node(&self) -> &NodeKey {
         &self.node
     }
     /// The exact requested protocol member.
-    pub fn member(&self) -> &str {
+    pub(crate) fn member(&self) -> &str {
         &self.member
     }
     /// The requested list position, when the member is indexed.
-    pub fn index(&self) -> Option<usize> {
+    pub(crate) fn index(&self) -> Option<usize> {
         self.index
     }
 }

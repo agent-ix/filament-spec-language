@@ -221,30 +221,35 @@ fn assert_exploration_charge_parity(
             &mut budget,
         )
         .expect("actual supply joins");
-    let package_input =
-        PackageModelInput::of(&bare, compiled.packages(), input.limits.normalization)
-            .expect("package model input");
+    let package_input = PackageModelInput::of(
+        &bare,
+        compiled.packages(),
+        input.limits.subject.normalization,
+    )
+    .expect("package model input");
     let binding = input.subject.binding(compiled.packages(), &input.documents);
     let request = |model| ModelSimulationRequest {
         input: model,
         packages: binding.packages,
-        normalization: input.limits.normalization,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
         universes: binding.universes.clone(),
-        observation: input.limits.observation,
-        expansion: ExpansionLimits {
-            max_candidates: u64::MAX,
+        limits: fsl_eval::simulation::model::SubjectRunLimits {
+            normalization: input.limits.subject.normalization,
+            observation: input.limits.subject.observation,
+            expansion: ExpansionLimits {
+                max_candidates: u64::MAX,
+            },
+            meter: input.limits.subject.meter,
+            emit: input.limits.subject.emit,
         },
-        meter: input.limits.accounting,
-        emit: input.limits.emit,
     };
     let source = ModelSystem::new(request(ModelCheckInput::source(compiled.checked())))
         .expect("source system");
     let package = ModelSystem::new(request(package_input.input().clone())).expect("package system");
     for sample in [false, true] {
-        let mut source_meter = Meter::new(input.limits.accounting);
-        let mut package_meter = Meter::new(input.limits.accounting);
+        let mut source_meter = Meter::new(input.limits.subject.meter);
+        let mut package_meter = Meter::new(input.limits.subject.meter);
         if sample {
             let sampler = filament_semantic_value::selection::DefinitionRef::new(
                 "filament",

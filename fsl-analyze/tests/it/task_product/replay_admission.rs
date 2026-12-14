@@ -261,7 +261,7 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
         (100_000_000, 0, false),
     ] {
         let cancel = filament_exact::Cancel::new();
-        let mut limits = world.request().meter;
+        let mut limits = world.request().limits.meter;
         limits.work_units = allowance;
         let mut meter = Meter::new(limits).with_cancel(cancel.clone());
         if precharged != 0 {
@@ -342,7 +342,7 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
         );
         let (subject, claim) = replay_inputs(&world);
         let cancel = filament_exact::Cancel::new();
-        let mut meter = Meter::new(world.request().meter).with_cancel(cancel.clone());
+        let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
         let result = fsl_replay::replay_task_product_trace(
             &subject,
             &claim,

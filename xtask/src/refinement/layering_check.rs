@@ -14,9 +14,9 @@ use std::process::Command;
 use fsl_semantics::value::HeaderLayer;
 use serde::Deserialize;
 
-use super::compare::CaseResult;
-use super::report::Verdict;
 use crate::error::{Error, Result};
+use fsl_qualification::refinement::compare::CaseResult;
+use fsl_qualification::refinement::report::Verdict;
 
 /// The CLI exit code of FR-344's `unsupported` verdict.
 const UNSUPPORTED_EXIT: i32 = 21;
@@ -260,7 +260,7 @@ mod tests {
                 }],
             })
         }));
-        json!({"results": results, "verdict": "unsupported", "exit": 21})
+        json!({"results": results, "verdict": "unsupported", "exit": 21, "scope": "listed-cases"})
     }
 
     fn bytes(value: &Value) -> Vec<u8> {

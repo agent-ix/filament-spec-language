@@ -246,7 +246,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
                 }),
                 initial: request.initial.clone(),
                 universes: request.universes.clone(),
-                expansion: request.expansion,
+                expansion: request.limits.expansion,
                 stutter_closure: selected,
             },
             &crate::model_settle_support::envelope_at(
@@ -676,10 +676,13 @@ fn each_timed_verdict_row_settles_as_stated() {
         )
     );
     // V-7, a stopped check.
-    let record = settle_proof(&proof, fsl_replay::CertificateCheckLimits {
-        max_certificate_edges: 1,
-        ..Default::default()
-    });
+    let record = settle_proof(
+        &proof,
+        fsl_replay::CertificateCheckLimits {
+            max_certificate_edges: 1,
+            ..Default::default()
+        },
+    );
     assert!(matches!(
         record.value().incomplete_cause(),
         Some(IncompleteCause::LimitReached {
@@ -697,11 +700,7 @@ fn each_timed_verdict_row_settles_as_stated() {
         value: ModelTraceValue::Truth(false),
         trace_position: Some(3),
     };
-    let record = settle(
-        &mut output_admission,
-        &refuted,
-        Ok(reproduced),
-    );
+    let record = settle(&mut output_admission, &refuted, Ok(reproduced));
     assert!(matches!(
         (record.value()).native_value(),
         TerminalValue::Refuted
@@ -742,11 +741,7 @@ fn each_timed_verdict_row_settles_as_stated() {
     );
     let refused =
         ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::LoopZeroDelay { entry: 0 }));
-    let record = settle(
-        &mut output_admission,
-        &refuted,
-        Err(refused),
-    );
+    let record = settle(&mut output_admission, &refuted, Err(refused));
     assert!(matches!(
         (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
@@ -906,11 +901,7 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         "always holds(true)",
     );
     let outcome = claim(&stall, ZoneCheckLimits::default(), &Cancel::new());
-    let record = settle(
-        &mut output_admission,
-        &outcome,
-        Err(fault()),
-    );
+    let record = settle(&mut output_admission, &outcome, Err(fault()));
     assert!(matches!(
         (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoAdmittedBehaviour)
@@ -950,11 +941,7 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         ..ZoneCheckLimits::default()
     };
     let stopped = claim(&rpc(4), tight, &Cancel::new());
-    let record = settle(
-        &mut output_admission,
-        &stopped,
-        Err(fault()),
-    );
+    let record = settle(&mut output_admission, &stopped, Err(fault()));
     let limit = record
         .value()
         .incomplete_cause()
@@ -1021,11 +1008,7 @@ fn an_undefined_timed_evaluation_settles_refuted() {
     );
 
     let locked = claim(&ticker(true), ZoneCheckLimits::default(), &Cancel::new());
-    let record = settle(
-        &mut output_admission,
-        &locked,
-        Err(fault()),
-    );
+    let record = settle(&mut output_admission, &locked, Err(fault()));
     assert!(matches!(
         (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoAdmittedBehaviour)
@@ -1047,11 +1030,7 @@ fn a_window_short_of_data_settles_inconclusive() {
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
 
     let outcome = short_of_data_claim(&retried_at("rational(5, 2) ms"));
-    let record = settle(
-        &mut output_admission,
-        &outcome,
-        Err(fault()),
-    );
+    let record = settle(&mut output_admission, &outcome, Err(fault()));
     assert!(matches!(
         (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)
@@ -1457,11 +1436,7 @@ fn the_remaining_timed_rows_settle_as_stated() {
             stats: ZoneStats::default(),
             non_zeno: None,
         };
-        let record = settle(
-            &mut output_admission,
-            &outcome,
-                Err(fault()),
-        );
+        let record = settle(&mut output_admission, &outcome, Err(fault()));
         assert!(matches!(
             (record.value()).native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::LassoNotConcretized)
@@ -1752,11 +1727,7 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
         ),
         "{stopped:?}"
     );
-    let record = settle(
-        &mut output_admission,
-        &stopped,
-        Err(fault()),
-    );
+    let record = settle(&mut output_admission, &stopped, Err(fault()));
     assert!(matches!(
         (record.value()).incomplete_cause(),
         Some(IncompleteCause::LimitReached {

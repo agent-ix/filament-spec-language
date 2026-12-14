@@ -6,18 +6,15 @@
 
 #[cfg(feature = "test-support")]
 use filament_exact::CancelCause;
-use filament_exact::{Cancel, Rational, ScalarLimits, WorkScope};
+use filament_exact::{Cancel, Rational, WorkScope};
 use fsl_eval::simulation::model::{
-    ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
-    PopulationUniverse,
+    ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput, PopulationUniverse,
+    SubjectRunLimits,
 };
 use fsl_package_base::CheckedPackage;
 use fsl_package_base::ObligationIdentity;
-use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::model::observation::{
-    AdmissionFailure, DocumentProvision, DocumentRef, ObservationLimits,
-};
+use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision, DocumentRef};
 
 use super::{
     bind_claim, instancing_outcome, CertificateRole, ExactProbabilityCertificate,
@@ -39,22 +36,14 @@ use ix_trace_rs::implements;
 pub struct ProbabilitySubjectInput<'a> {
     /// FR-056's package input.
     pub packages: &'a ModelPackageInput,
-    /// The FR-106 normalization limits.
-    pub normalization: ModelNormalizationLimits,
     /// The snapshot provision.
     pub snapshots: &'a DocumentProvision,
     /// The initial documents.
     pub initial: Vec<DocumentRef>,
     /// The finite universes.
     pub universes: Vec<PopulationUniverse>,
-    /// The document limits.
-    pub observation: ObservationLimits,
-    /// The per-expansion bound.
-    pub expansion: ExpansionLimits,
-    /// The evaluation meter budget.
-    pub meter: ScalarLimits,
-    /// The package emission ceiling.
-    pub emit: fsl_package_base::EmitLimits,
+    /// The limits the subject's model system runs under.
+    pub limits: SubjectRunLimits,
 }
 
 #[cfg(feature = "test-support")]
@@ -148,14 +137,10 @@ impl<'p> ProbabilityCheckSubject<'p> {
         let request = ModelSimulationRequest {
             input,
             packages: rest.packages,
-            normalization: rest.normalization,
             snapshots: rest.snapshots,
             initial: rest.initial,
             universes: rest.universes,
-            observation: rest.observation,
-            expansion: rest.expansion,
-            meter: rest.meter,
-            emit: rest.emit,
+            limits: rest.limits,
         };
         ModelSystem::new_with_cancel(request, cancel)
     }

@@ -435,7 +435,7 @@ impl Case {
         absent: usize,
     ) -> ProtocolSubject<'_> {
         let mut subject = self.subject(selection);
-        subject.model.simulation.expansion.max_candidates = max_candidates;
+        subject.model.simulation.limits.expansion.max_candidates = max_candidates;
         let cells = subject
             .model
             .simulation
@@ -764,7 +764,7 @@ impl Case {
                 timed: None,
                 initial: vec![self.documents.initial.clone()],
                 universes: self.documents.universes(),
-                expansion: subject.model.simulation.expansion,
+                expansion: subject.model.simulation.limits.expansion,
                 stutter_closure: false,
             },
             protocol: "SB".to_owned(),

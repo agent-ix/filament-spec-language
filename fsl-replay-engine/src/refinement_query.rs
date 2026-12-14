@@ -31,13 +31,13 @@ use fsl_package::CheckedPackage;
 use ix_trace_rs::implements;
 
 use crate::application::CheckedClosureHandle;
-use fsl_replay_certificate_check::certificate::subject::{
-    CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
-};
+use fsl_eval::smt::SmtEncodingRefusal;
 use fsl_replay_base::limits::CertificateCheckLimits;
 use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
 use fsl_replay_certificate_check::certificate::smt::{RefinementSmtCertificate, SmtProofCheck};
-use fsl_eval::smt::SmtEncodingRefusal;
+use fsl_replay_certificate_check::certificate::subject::{
+    CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+};
 
 mod handoff;
 pub use handoff::RefinementHandoffRefusal;
@@ -265,12 +265,19 @@ impl<'a> RefinementQueryRequest<'a> {
         limits: &CertificateCheckLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<SmtProofCheck, CertificateRejection> {
-        fsl_replay_certificate_check::certificate::smt::check_refinement_smt_proof(&self.smt_request(), certificate, limits, cancel)
+        fsl_replay_certificate_check::certificate::smt::check_refinement_smt_proof(
+            &self.smt_request(),
+            certificate,
+            limits,
+            cancel,
+        )
     }
 
     /// The check entry's request: the retained package, the refinement and
     /// both subjects' bindings and limits.
-    fn smt_request(&self) -> fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest<'_> {
+    fn smt_request(
+        &self,
+    ) -> fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest<'_> {
         let package = self.closure.checked_package();
         let concrete = self.concrete.checked(package);
         let abstract_ = self.abstract_.checked(package);
@@ -344,7 +351,6 @@ fn query_subject<'a>(
         simulation: ModelSimulationRequest {
             input: ModelCheckInput::source(package),
             packages: subject.packages,
-            normalization: subject.normalization,
             snapshots: subject.snapshots,
             initial: subject.initial.clone(),
             universes: subject
@@ -355,12 +361,15 @@ fn query_subject<'a>(
                     keys: universe.keys.clone(),
                 })
                 .collect(),
-            observation: subject.observation,
-            expansion: ExpansionLimits {
-                max_candidates: subject.max_candidates,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: subject.normalization,
+                observation: subject.observation,
+                expansion: ExpansionLimits {
+                    max_candidates: subject.max_candidates,
+                },
+                meter: subject.meter,
+                emit: subject.emit,
             },
-            meter: subject.meter,
-            emit: subject.emit,
         },
         proof_bounds: Vec::new(),
     }

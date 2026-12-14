@@ -653,7 +653,7 @@ pub(super) fn prepare(
     let effective = super::overrides::effective_limits(
         super::overrides::RunRoute::ModelBasedTest,
         super::overrides::RequestLimits {
-            accounting: published.accounting,
+            accounting: published.subject.meter,
             observation: None,
         },
         overrides,
@@ -896,7 +896,9 @@ pub(super) fn prepare(
                 universes: universes.clone(),
             }
         }),
-        expansion: super::overrides::analyze_limits(published, overrides).expansion,
+        expansion: super::overrides::analyze_limits(published, overrides)
+            .subject
+            .expansion,
         accounting: effective.accounting.0,
         normalization: limits.model,
         observation: effective.observation,

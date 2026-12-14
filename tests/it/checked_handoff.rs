@@ -13,9 +13,9 @@ use filament_contract_model::{
     ProtocolForm, TemporalForm,
 };
 use fsl_command::checked_handoff::{
-    compile, evidence, write, write_with, CheckedHandoffRequest, CheckedHandoffSelection, Corpus,
-    Environment, Error, ErrorCode, Inventory, InventoryReadError, InventoryRow, RealEnvironment,
-    SelectionAxis, SelectionRefusal,
+    compile, evidence, verify, write, write_with, CheckedHandoffRequest, CheckedHandoffSelection,
+    Corpus, Environment, Error, ErrorCode, Inventory, InventoryReadError, InventoryRow,
+    RealEnvironment, SelectionAxis, SelectionRefusal,
 };
 use fsl_command::package_inputs::{self, ClockSelection, Request};
 use ix_trace_rs::trace;
@@ -230,7 +230,197 @@ pub(super) fn admitted(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<C
     }
 }
 
-const SOURCE_LABEL: &str = "sources/source:examples/checked-handoff/unit-event-position.native";
+const SOURCE_LABEL: &str = "sources/source/examples/checked-handoff/unit-event-position.native";
+
+/// Whether `segment` is a file name Windows accepts, and every `%` in it starts
+/// an escape of two upper-case hexadecimal digits.
+fn windows_portable(segment: &str) -> bool {
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    let device = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|n| {
+                matches!(
+                    n.chars().collect::<Vec<_>>()[..],
+                    ['1'..='9' | '\u{B9}' | '\u{B2}' | '\u{B3}']
+                )
+            })
+        });
+    let escapes = segment == "%"
+        || segment.match_indices('%').all(|(at, _)| {
+            segment
+                .get(at + 1..at + 3)
+                .is_some_and(|hex| hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')))
+        });
+    !segment.is_empty()
+        && !segment
+            .chars()
+            .any(|c| "<>:\"\\|?*".contains(c) || c.is_control())
+        && !segment.ends_with(['.', ' '])
+        && !device
+        && escapes
+}
+
+/// Every component of every path of `files` is a portable Windows file name.
+fn assert_portable(files: &std::collections::BTreeMap<String, Vec<u8>>) {
+    for path in files.keys() {
+        for component in Path::new(path).components() {
+            let name = component.as_os_str().to_str().unwrap();
+            assert!(windows_portable(name), "{path}: {name} is not portable");
+        }
+    }
+}
+
+/// FR-517-AC-34: no path under the handoff directory holds a character, a
+/// name or an ending Windows refuses; the written unit name is the exact
+/// escape of its request path; `compile` and `inspect --handoff` read the
+/// directory back; and the old colon name and a noncanonical spelling are
+/// refused.
+#[trace("FR-517-AC-34")]
+#[test]
+fn handoff_file_names_are_portable() {
+    let (_holder, out) = written("event_position", Corpus::None, &Double::default());
+    assert_portable(&tree(&out));
+
+    let holder = tempfile::tempdir().unwrap();
+    let directory = holder.path().join("100%").join("caf\u{e9} dir");
+    std::fs::create_dir_all(&directory).unwrap();
+    let unit = directory.join("unit-event-position.native");
+    std::fs::copy(format!("{DIR}/unit-event-position.native"), &unit).unwrap();
+    let mut request = request("event_position", Corpus::None);
+    request.emit.source = unit.clone();
+    let out = holder.path().join("handoff");
+    write(&request, &out).expect("the handoff is written");
+    let files = tree(&out);
+    assert_portable(&files);
+    let sidecar: Value = serde_json::from_slice(&files["selection.json"]).unwrap();
+    let unit_file = sidecar["package"]["unit"].as_str().unwrap();
+    // The request path is one segment per `/`: a host whose paths use another
+    // separator writes that separator as `%5C`.
+    let separator = if std::path::MAIN_SEPARATOR == '/' {
+        "/"
+    } else {
+        "%5C"
+    };
+    let suffix =
+        format!("{separator}100%25{separator}caf\u{e9} dir{separator}unit-event-position.native");
+    assert!(unit_file.ends_with(&suffix), "{unit_file}");
+    assert!(unit_file.starts_with("sources/source/"), "{unit_file}");
+    let on_disk = unit_file.replace('/', std::path::MAIN_SEPARATOR_STR);
+    assert_eq!(files[&on_disk], std::fs::read(&unit).unwrap());
+    compile(&out).expect("the directory reads back");
+    verify(&out).expect("the directory verifies");
+    let document = fsl_command::command::inspect_handoff_with_operand(&out, "handoff");
+    let outcome: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(outcome["category"], "success", "{outcome}");
+
+    let refused = |scratch: &str, unit: &str, moved: Option<(&str, &str)>| {
+        let copy = holder.path().join(scratch);
+        copy_tree(&out, &copy);
+        if let Some((from, to)) = moved {
+            let to = copy.join(to);
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::rename(copy.join(from), to).unwrap();
+        }
+        edit_sidecar(&copy, |sidecar| {
+            sidecar["package"]["unit"] = unit.into();
+        });
+        (
+            compile(&copy).unwrap_err().code(),
+            verify(&copy).unwrap_err().code(),
+        )
+    };
+    assert_eq!(
+        refused("old-name", "sources/source:unit.native", None),
+        (ErrorCode::Label, ErrorCode::Label)
+    );
+    let noncanonical = unit_file.replace("unit-event", "unit%2Devent");
+    assert_ne!(noncanonical, unit_file);
+    assert_eq!(
+        refused(
+            "noncanonical",
+            &noncanonical,
+            Some((&unit_file, &noncanonical))
+        ),
+        (ErrorCode::Label, ErrorCode::Label)
+    );
+    let lowercase = unit_file.replace("%25", "%2a");
+    assert_eq!(
+        refused("lowercase", &lowercase, Some((&unit_file, &lowercase))),
+        (ErrorCode::Label, ErrorCode::Label)
+    );
+}
+
+/// A request whose libraries are the given paths, the first under the
+/// identity the unit imports.
+fn request_with_libraries(paths: &[PathBuf]) -> CheckedHandoffRequest {
+    let mut request = request("event_position", Corpus::None);
+    request.emit.libraries = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let identity = if index == 0 {
+                "agent-ix/checked-handoff-library".to_owned()
+            } else {
+                format!("agent-ix/other-library-{index}")
+            };
+            (identity, path.clone())
+        })
+        .collect();
+    request
+}
+
+/// Copy the library fixture to every path of `paths`, creating each parent
+/// directory. A host that cannot hold all of them, because two names differ
+/// only in letter case there, gets `None`.
+fn library_copies(root: &Path, paths: &[&str]) -> Option<Vec<PathBuf>> {
+    let mut copies = Vec::new();
+    for relative in paths {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).ok()?;
+        std::fs::copy(format!("{DIR}/library.native"), &path).ok()?;
+        copies.push(path);
+    }
+    let held = copies.iter().all(|path| path.is_file());
+    held.then_some(copies)
+}
+
+/// FR-517-AC-35: two files of one handoff whose names differ only in letter
+/// case, or a file whose name is a directory prefix of another file's name
+/// once case is folded, are refused before anything is written; files that
+/// share a directory are written.
+#[trace("FR-517-AC-35")]
+#[test]
+fn names_that_clash_on_windows_write_nothing() {
+    let clashing: [&[&str]; 3] = [
+        &["libs/Lib.native", "libs/lib.native"],
+        &["libs/Lib.native", "libs/lib.native/helper.native"],
+        &["libs/lib.native/helper.native", "libs/Lib.native"],
+    ];
+    for (case, names) in clashing.iter().enumerate() {
+        let holder = tempfile::tempdir().unwrap();
+        let Some(paths) = library_copies(holder.path(), names) else {
+            continue; // a case-insensitive host cannot hold both inputs
+        };
+        let out = holder.path().join("handoff");
+        let error = write(&request_with_libraries(&paths), &out).unwrap_err();
+        assert_eq!(error.code(), ErrorCode::Label, "{names:?}: {error:?}");
+        assert!(!out.exists(), "case {case}");
+    }
+
+    let holder = tempfile::tempdir().unwrap();
+    let paths = library_copies(holder.path(), &["libs/a.native", "libs/b.native"]).unwrap();
+    let out = holder.path().join("handoff");
+    write(&request_with_libraries(&paths), &out).expect("files that share a directory are written");
+    compile(&out).expect("the directory reads back");
+}
 
 /// FR-517-AC-1: every path of the Outputs table, `inventory.json` included, and
 /// no `mutations/` for a `None` corpus. The package bytes are those
@@ -254,7 +444,7 @@ fn the_directory_holds_the_outputs_table() {
             "inventory.json",
             "models/0.json",
             "selection.json",
-            "sources/library:examples/checked-handoff/library.native",
+            "sources/library/examples/checked-handoff/library.native",
             SOURCE_LABEL,
         ]
     );
@@ -2910,7 +3100,7 @@ fn a_written_directory_compiles_back_and_a_changed_one_refuses() {
     assert_eq!(sidecar["package"]["package_name"], "switch");
     assert_eq!(
         sidecar["package"]["unit"],
-        "sources/source:examples/switch-transition/switch.native"
+        "sources/source/examples/switch-transition/switch.native"
     );
     assert_eq!(
         sidecar["package"]["execution_points"],
