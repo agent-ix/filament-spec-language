@@ -87,8 +87,8 @@ fn admitted_timed_clauses_compose_all_preconditions_and_postconditions() {
 #[test]
 fn admitted_urgencies_preserve_the_source_delay_boundary() {
     for declaration in [
-        "urgent Busy when { self.phase = 0 }",
-        "urgent Prompt M::Call::send",
+        "urgent Busy when { self.phase = 0 };",
+        "urgent Prompt M::Call::send;",
     ] {
         let world = crate::timed_world::world(
             &crate::timed_world::document(&["x"], &[("send", &[])]),
