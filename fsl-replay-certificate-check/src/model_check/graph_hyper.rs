@@ -1002,10 +1002,18 @@ fn product_halt_result(
     max_candidates: u64,
     accounting: ScalarLimits,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
-    use fsl_eval::hyper::HyperProductHalt;
     let halt = product
         .take_halt()
         .ok_or_else(|| fault("a-stopped-HP-5-product-records-its-halt"))?;
+    graph_halt_result(halt, max_candidates, accounting)
+}
+
+fn graph_halt_result(
+    halt: fsl_eval::hyper::HyperProductHalt,
+    max_candidates: u64,
+    accounting: ScalarLimits,
+) -> Result<GraphReplayResult, ReplayRefusal> {
+    use fsl_eval::hyper::HyperProductHalt;
     let reached = match halt {
         HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(outcome))
             if matches!(
@@ -1086,4 +1094,32 @@ fn stopped_result(limit: ModelCheckLimit, value: u64) -> GraphReplayResult {
         None,
         None,
     )
+}
+
+#[cfg(test)]
+mod identity_halt_tests {
+    use super::*;
+    use fsl_eval::hyper::HyperProductHalt;
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    use fsl_foundation::{Code, Setting};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-1", "FR-259-AC-7")]
+    fn a_graph_encoding_halt_reaches_the_typed_replay_projection() {
+        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
+        let Err(ReplayRefusal::ModelTrace(refusal)) = graph_halt_result(
+            HyperProductHalt::Encoding(EncodingRefusal::Limit(limit.clone())),
+            1,
+            ScalarLimits::default(),
+        ) else {
+            panic!("the graph halt must refuse with the typed identity limit");
+        };
+        assert_eq!(refusal.code(), Code::StageLimitExceeded);
+        assert_eq!(refusal.cause(), "input-bytes-exceeded");
+        let ModelTraceRefusal::Identity(EncodingRefusal::Limit(carried)) = *refusal else {
+            panic!("the graph halt must retain its original limit");
+        };
+        assert_eq!(carried, limit);
+    }
 }

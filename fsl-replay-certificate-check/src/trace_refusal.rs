@@ -622,7 +622,7 @@ mod identity_tests {
     /// the bound and the count reached, and settles `inconclusive`.
     #[test]
     #[trace("FR-255-AC-1", "FR-259-AC-7")]
-    fn a_replay_identity_limit_reports_the_stage_limit_with_its_detail() {
+    fn a_replay_identity_limit_keeps_its_detail_and_non_limits_stay_distinct() {
         let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
         let refusal = replay(EncodingRefusal::Limit(limit.clone()));
         assert_eq!(refusal.code(), Code::StageLimitExceeded);
@@ -645,25 +645,13 @@ mod identity_tests {
             TerminalValue::from(&refusal),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefusedAtLimit { .. })
         ));
-    }
-
-    /// FR-255-AC-1: a failed allocation keeps its requested bytes, so settlement
-    /// takes the native allocation path, not an ordinary inconclusive.
-    #[test]
-    #[trace("FR-255-AC-1")]
-    fn a_replay_identity_allocation_failure_keeps_its_requested_bytes() {
+        // Adverse cases: physical allocation and malformed values cannot be
+        // mislabeled as a reached setting.
         let refusal = replay(EncodingRefusal::Allocation { requested: 64 });
         assert_eq!(refusal.code(), Code::ResourceExhausted);
         assert_eq!(refusal.cause(), Some("allocation-failed"));
         assert!(refusal.to_string().contains("64 bytes"), "{refusal}");
         assert_eq!(refusal.native_allocation_requested(), Some(64));
-    }
-
-    /// FR-255-AC-1: a value with no canonical encoding is an input refusal,
-    /// not a denied charge, and carries no limit.
-    #[test]
-    #[trace("FR-255-AC-1")]
-    fn a_replay_identity_without_an_encoding_is_an_input_refusal() {
         let refusal = replay(EncodingRefusal::NoEncoding("a non-finite float".to_owned()));
         assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
         assert_eq!(refusal.cause(), Some("invalid-value"));

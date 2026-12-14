@@ -1212,7 +1212,14 @@ fn halted(
     replay: &HyperReplay<'_, '_>,
     product: &WitnessProduct<'_, '_>,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    match product.take_halt() {
+    witness_halt_result(product.take_halt(), replay.max_witness_set)
+}
+
+fn witness_halt_result(
+    halt: Option<HyperProductHalt>,
+    max_witness_set: u64,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    match halt {
         Some(HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause)))
         | Some(HyperProductHalt::ConstraintFamilyIncomplete(cause)) => {
             Ok(ModelTraceSettlement::FamilyIncomplete(*cause))
@@ -1220,7 +1227,7 @@ fn halted(
         Some(HyperProductHalt::WitnessSet(count)) => Ok(ModelTraceSettlement::Stopped {
             reached: ReachedLimit {
                 limit: ModelCheckLimit::MaxWitnessSet,
-                value: replay.max_witness_set,
+                value: max_witness_set,
             },
             count: Some(count),
         }),
@@ -2193,4 +2200,30 @@ fn closed(
             PartnerSearch::Cancelled => no_value(),
         },
     )
+}
+
+#[cfg(test)]
+mod identity_halt_tests {
+    use super::*;
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    use fsl_foundation::{Code, Setting};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-1", "FR-259-AC-7")]
+    fn a_witness_encoding_halt_reaches_the_typed_replay_projection() {
+        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
+        let Err(ReplayRefusal::ModelTrace(refusal)) = witness_halt_result(
+            Some(HyperProductHalt::Encoding(EncodingRefusal::Limit(limit.clone()))),
+            1,
+        ) else {
+            panic!("the witness halt must refuse with the typed identity limit");
+        };
+        assert_eq!(refusal.code(), Code::StageLimitExceeded);
+        assert_eq!(refusal.cause(), "input-bytes-exceeded");
+        let ModelTraceRefusal::Identity(EncodingRefusal::Limit(carried)) = *refusal else {
+            panic!("the witness halt must retain its original limit");
+        };
+        assert_eq!(carried, limit);
+    }
 }
