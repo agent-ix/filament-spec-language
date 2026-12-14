@@ -172,7 +172,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `i2.edges` | I2 v2 reader | edge count | the v2 read limits' edges | 100000 edges |
 | `i2.occurrences` | I2 v2 reader | occurrence count | the v2 read limits' occurrences | 100000 occurrences |
 | `i2.diagnostics` | I2 v2 reader | diagnostic count | the v2 read limits' diagnostics | 10000 diagnostics |
-| `i2.work_units` | I2 v2 reader and native identity join | work budget | the v2 read limits' work; native-join budget work | 16777216 units |
+| `i2.work_units` | I2 v2 reader, native identity joins and package input preparation | work budget | the v2 read limits' work and shared native-join/input-preparation budget work; not the checked views' separate formula-visit bound (FR-515) | 16777216 units |
 | `i2.native_join_storage` | I2 v2 reader native identity join | logical storage | `V2ReadLimits.storage`; native-join budget storage | 16777216 logical units |
 | `i2.read_storage_bytes` | I2 v2 strict read | input bytes | `V2ReadLimits.read_storage_bytes`; strict-read native budget | 16777216 bytes |
 | `emit.output_bytes` | E4 emit | input bytes | `fsl_package::EmitLimits` output_bytes; `fsl_replay::spine::PackageLimits` output_bytes | 16777216 bytes |
