@@ -70,6 +70,43 @@ pub fn admitted_fixture(
     Ok(read_wire(envelope, name, &evidence)?.admitted)
 }
 
+/// The grouped witness read from its authored bytes without operand repair.
+pub fn admitted_guard_family_witness(
+) -> Result<std::sync::Arc<filament_contract_model::CheckedPackageV2>, FixtureSupportError> {
+    let fixture = "fixtures/positive-guard-families.json";
+    admitted_fixture_bytes(
+        fixture,
+        include_bytes!("../../../tests/fixtures/guard-families-witness.canonical.json"),
+    )
+}
+
+/// Admit authored fixture bytes, with its published selected evidence only.
+pub fn admitted_fixture_bytes(
+    fixture: &str,
+    bytes: &[u8],
+) -> Result<std::sync::Arc<filament_contract_model::CheckedPackageV2>, FixtureSupportError> {
+    let envelope: Value = serde_json::from_slice(bytes).map_err(FixtureSupportError::Json)?;
+    let evidence = fixture_evidence(fixture, &envelope)?;
+    let name = LibraryName::new(
+        envelope["name"]
+            .as_str()
+            .ok_or(FixtureSupportError::MalformedPublication)?,
+    )
+    .map_err(FixtureSupportError::LibraryName)?;
+    let source = RawSourceRef::new("fixture", "guard-families")
+        .map_err(FixtureSupportError::SourceIdentity)?;
+    Ok(super::read_checked_package_v2_at(
+        bytes,
+        name,
+        source,
+        super::V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .map_err(FixtureSupportError::Read)?
+    .into_value()
+    .admitted)
+}
+
 pub fn admitted_fixture_graph(
     fixture: &str,
     patch: Option<&Value>,
@@ -299,7 +336,8 @@ fn published(path: &str) -> Option<Vec<u8>> {
         .find_map(|(published_path, bytes)| (published_path == path).then(|| bytes.to_vec()))
 }
 
-fn apply_json_patch(document: &mut Value, patch: &Value) -> Result<(), FixtureSupportError> {
+/// Apply the explicit operations of an authored fixture patch.
+pub fn apply_json_patch(document: &mut Value, patch: &Value) -> Result<(), FixtureSupportError> {
     let operations = patch.as_array().ok_or(FixtureSupportError::InvalidPatch)?;
     for operation in operations {
         let path = operation

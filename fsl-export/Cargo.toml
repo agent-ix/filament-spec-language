@@ -33,6 +33,9 @@ libproc = "0.14.11"
 [features]
 test-support = []
 
+[dev-dependencies]
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

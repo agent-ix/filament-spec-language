@@ -24,6 +24,8 @@ pub enum UnreadModelForm {
     State,
     /// A timed model, time source, clock place or timed clause.
     TimedModel,
+    /// Scoped timed guard families requiring per-slot union evaluation.
+    TimedGuardFamilies,
     /// A hybrid model.
     Hybrid,
     /// A variant without a complete model-enum shape or model-union row.
@@ -37,10 +39,12 @@ pub enum UnreadModelForm {
 
 impl UnreadModelForm {
     /// The form's name in a refusal record.
+    #[implements("FR-940-AC-80")]
     pub fn name(self) -> &'static str {
         match self {
             Self::State => "state",
             Self::TimedModel => "timed-model",
+            Self::TimedGuardFamilies => "timed-guard-families",
             Self::Hybrid => "hybrid",
             Self::Variant => "variant",
             Self::Enumeration => "enumeration",
