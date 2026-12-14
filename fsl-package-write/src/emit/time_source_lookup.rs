@@ -98,6 +98,219 @@ mod tests {
         }
     }
 
+    fn old_dependency_order(nodes: &mut [CheckedSemanticNodeV2]) -> Result<(), EmitRefusal> {
+        let graph = crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+            .map_err(|_| {
+                EmitRefusal::TimedModelWriterInvariant("the writer's graph ids resolve")
+            })?;
+        for node in nodes {
+            let Ok(mut keyed) = node
+                .dependencies
+                .iter()
+                .map(|id| graph.key(id).map(|key| (key, id.clone())))
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                continue;
+            };
+            keyed.sort_by(|(left, _), (right, _)| left.cmp(right));
+            node.dependencies = keyed.into_iter().map(|(_, id)| id).collect();
+        }
+        Ok(())
+    }
+
+    fn operand_pointer(id: &CheckedNodeId) -> *const CheckedNodeId {
+        let filament_contract_model::CheckedNodePathSegment::Node(operand) = &id.path[0] else {
+            panic!("a nested fixture identity")
+        };
+        std::sync::Arc::as_ptr(operand)
+    }
+
+    #[trace("FSpec-FR-322-AC-266")]
+    #[test]
+    fn source_dependency_order_matches_wire_oracle_and_keeps_alias_order_and_bad_lists() {
+        let ids = StructuralIds::default();
+        let a = ids.id(&key(0, "a"));
+        let b = ids.id(&key(0, "b"));
+        let alias_one = StructuralIds::default().id(&key(0, "a"));
+        let alias_two = StructuralIds::default().id(&key(0, "a"));
+        let foreign = StructuralIds::default().id(&NodeKey::new(
+            "foreign",
+            vec![PathSegment::Text("x".into())],
+            0,
+        )
+        .unwrap());
+        let missing = StructuralIds::default().id(&key(0, "missing"));
+        let bad = CheckedNodeId {
+            package: "".into(),
+            path: vec![filament_contract_model::CheckedNodePathSegment::Name(
+                "bad".into(),
+            )],
+            ordinal: 0,
+        };
+        let mut malformed = node(ids.id(&key(0, "bad-holder")), false);
+        malformed.dependencies = vec![b.clone(), a.clone(), bad];
+        let mut valid = node(ids.id(&key(0, "good-holder")), false);
+        valid.dependencies = vec![
+            b.clone(),
+            alias_one.clone(),
+            alias_two.clone(),
+            missing,
+            foreign,
+        ];
+        let original = vec![node(a.clone(), false), node(b, false), malformed, valid];
+        let mut expected = original.clone();
+        old_dependency_order(&mut expected).unwrap();
+        let mut actual = original.clone();
+        order_source_dependencies(&ids, &mut actual, EmitRefusal::TimedModelWriterInvariant)
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(
+            actual[2].dependencies, original[2].dependencies,
+            "the reversed valid prefix is not partly sorted"
+        );
+        assert_ne!(
+            actual[3].dependencies, original[3].dependencies,
+            "the next valid list still sorts"
+        );
+        let aliases: Vec<_> = actual[3]
+            .dependencies
+            .iter()
+            .filter(|id| **id == a)
+            .map(operand_pointer)
+            .collect();
+        assert_eq!(
+            aliases,
+            vec![operand_pointer(&alias_one), operand_pointer(&alias_two)],
+            "equal aliases keep original allocations and order"
+        );
+    }
+
+    #[trace("FSpec-FR-322-AC-266")]
+    #[test]
+    fn dependency_graph_validation_precedes_mutation_and_wire_indices_resolve_before_sort() {
+        use filament_contract_model::CheckedNodePathSegment as Segment;
+        let ids = StructuralIds::default();
+        let a = ids.id(&key(0, "a"));
+        let b = ids.id(&key(0, "b"));
+        let mut holder = node(ids.id(&key(0, "holder")), false);
+        holder.dependencies = vec![b.clone(), a];
+        let mut invalid = vec![
+            holder,
+            node(
+                CheckedNodeId {
+                    package: "".into(),
+                    path: vec![Segment::Name("bad".into())],
+                    ordinal: 0,
+                },
+                false,
+            ),
+        ];
+        let before = invalid.clone();
+        assert!(matches!(
+            order_source_dependencies(&ids, &mut invalid, EmitRefusal::TimedModelWriterInvariant),
+            Err(EmitRefusal::TimedModelWriterInvariant(
+                "the writer's graph ids resolve"
+            ))
+        ));
+        assert_eq!(invalid, before);
+        let mut old = before.clone();
+        assert!(old_dependency_order(&mut old).is_err());
+        assert_eq!(old, before);
+
+        let leaf = |name: &str| CheckedNodeId {
+            package: "pkg".into(),
+            path: vec![Segment::Name(name.into())],
+            ordinal: 0,
+        };
+        let indexed = |at| CheckedNodeId {
+            package: "pkg".into(),
+            path: vec![Segment::Index(at)],
+            ordinal: 0,
+        };
+        let mut holder = node(leaf("holder"), false);
+        holder.dependencies = vec![indexed(0), indexed(1)];
+        let mut wired = vec![node(leaf("z"), false), node(leaf("a"), false), holder];
+        order_dependencies(&mut wired, EmitRefusal::TimedModelWriterInvariant).unwrap();
+        assert_eq!(
+            wired[2].dependencies,
+            vec![indexed(1), indexed(0)],
+            "resolved name order flips raw index order"
+        );
+    }
+
+    fn dependency_pass_allocations(depth: usize) -> (allocation_counter::AllocationInfo, u64) {
+        let ids = StructuralIds::default();
+        let mut current = NodeKey::new("pkg", vec![PathSegment::Text("leaf".into())], 0).unwrap();
+        let mut held = vec![ids.id(&current)];
+        for _ in 0..depth {
+            current = NodeKey::new(
+                "pkg",
+                vec![PathSegment::Text("not".into()), PathSegment::Node(current)],
+                0,
+            )
+            .unwrap();
+            held.push(ids.id(&current));
+        }
+        let mut nodes: Vec<_> = held
+            .iter()
+            .enumerate()
+            .map(|(at, id)| {
+                let mut node = node(id.clone(), false);
+                if at >= 2 {
+                    node.dependencies = vec![held[at - 1].clone(), held[0].clone()];
+                }
+                node
+            })
+            .collect();
+        for node in &nodes[2..] {
+            assert_ne!(node.dependencies[0], held[0]);
+        }
+        let mut result = Ok(());
+        let observed = allocation_counter::measure(|| {
+            result =
+                order_source_dependencies(&ids, &mut nodes, EmitRefusal::TimedModelWriterInvariant);
+        });
+        result.expect("the full production dependency pass succeeds");
+        for (at, node) in nodes.iter().enumerate().skip(2) {
+            assert_eq!(
+                node.dependencies,
+                vec![held[0].clone(), held[at - 1].clone()],
+                "every fixed-width reversed list actually changes order"
+            );
+        }
+        (observed, 2 * (depth as u64 - 1))
+    }
+
+    #[trace("FSpec-FR-322-AC-266")]
+    #[test]
+    fn source_dependency_pass_allocation_per_dependency_stays_bounded_with_depth() {
+        let (small, small_edges) = dependency_pass_allocations(256);
+        let (large, large_edges) = dependency_pass_allocations(512);
+        assert!(
+            small.bytes_total > 0 && small.count_total > 0,
+            "the whole real pass allocated"
+        );
+        assert!(
+            large.bytes_total as u128 * small_edges as u128 * 10
+                <= small.bytes_total as u128 * large_edges as u128 * 11,
+            "bytes per dependency grow with depth: {}/{} then {}/{}",
+            small.bytes_total,
+            small_edges,
+            large.bytes_total,
+            large_edges
+        );
+        assert!(
+            large.count_total as u128 * small_edges as u128 * 10
+                <= small.count_total as u128 * large_edges as u128 * 11,
+            "allocations per dependency grow with depth: {}/{} then {}/{}",
+            small.count_total,
+            small_edges,
+            large.count_total,
+            large_edges
+        );
+        eprintln!("whole dependency pass: depth256 bytes={} allocations={} edges={}; depth512 bytes={} allocations={} edges={}", small.bytes_total, small.count_total, small_edges, large.bytes_total, large.count_total, large_edges);
+    }
+
     #[trace("FSpec-FR-322-AC-120", "FR-093-CON-2")]
     #[test]
     fn lookup_matches_ordered_oracle_for_nested_aliases_and_duplicate_results() {

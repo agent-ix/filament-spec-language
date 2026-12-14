@@ -6748,7 +6748,8 @@ fn settle_clock_predicates(
             None,
         )?;
     }
-    order_dependencies(
+    order_source_dependencies(
+        ids,
         nodes,
         fsl_package_base::EmitRefusal::TimedModelWriterInvariant,
     )?;
@@ -6759,21 +6760,43 @@ fn settle_clock_predicates(
 /// the nodes they name. A renamed entry changes the structural key of every
 /// node that holds it as an operand (a call of the entry), so the order of a
 /// node depending on two such calls can change; each list is sorted again by
-/// the final keys. A list naming a node this graph does not hold (a dependency
-/// package's node, which no rename reaches) keeps its order. Both re-encoding
-/// writers (the monitor plan and the timed models) share this function; each
-/// names its own invariant refusal.
+/// the final keys. A list with any unresolved identity keeps its complete
+/// original order. Both document re-encoding writers (the monitor plan and
+/// the timed models) use this decoder, with their own invariant refusal.
 fn order_dependencies(
     nodes: &mut [CheckedSemanticNodeV2],
     invariant: fn(&'static str) -> EmitRefusal,
 ) -> Result<(), EmitRefusal> {
     let graph = crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
         .map_err(|_| invariant("the writer's graph ids resolve"))?;
+    order_dependency_lists(nodes, |id| graph.key(id));
+    Ok(())
+}
+
+/// Source dependency lists retain structural identities until index encoding.
+/// Bodies can already hold foreign wire IDs, so this reader applies only to
+/// dependencies. Keep the producer's operand memo through the whole pass.
+fn order_source_dependencies(
+    ids: &StructuralIds,
+    nodes: &mut [CheckedSemanticNodeV2],
+    invariant: fn(&'static str) -> EmitRefusal,
+) -> Result<(), EmitRefusal> {
+    crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id))
+        .map_err(|_| invariant("the writer's graph ids resolve"))?;
+    let mut keys = ids.key_reader();
+    order_dependency_lists(nodes, |id| keys.key(id));
+    Ok(())
+}
+
+fn order_dependency_lists<E>(
+    nodes: &mut [CheckedSemanticNodeV2],
+    mut key_of: impl FnMut(&CheckedNodeId) -> Result<NodeKey, E>,
+) {
     for node in nodes.iter_mut() {
         let Ok(mut keyed) = node
             .dependencies
             .iter()
-            .map(|id| graph.key(id).map(|key| (key, id.clone())))
+            .map(|id| key_of(id).map(|key| (key, id.clone())))
             .collect::<Result<Vec<_>, _>>()
         else {
             continue;
@@ -6781,7 +6804,6 @@ fn order_dependencies(
         keyed.sort_by(|(left, _), (right, _)| left.cmp(right));
         node.dependencies = keyed.into_iter().map(|(_, id)| id).collect();
     }
-    Ok(())
 }
 
 /// The key `key` has now: the timed writer gives a `clock_constraint`, the
