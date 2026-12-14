@@ -1111,6 +1111,7 @@ object Cell { relationship owns: Cell [0, 2] inverse ownedBy [0, 2]; }
 }
 
 const RELATIONSHIP_PROTOCOL: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
 model M = "test/relationship-export";
 protocol Flow using p over (view: M::Cell) on origin {
@@ -1124,6 +1125,7 @@ protocol Flow using p over (view: M::Cell) on origin {
 fn relationship_export_request(directory: &Path, declarations: &str, format: &str) -> PathBuf {
     let primary = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
 model M = "test/other-relationship-export";
 function primary using v(): Boolean pure { true }
 "#;
