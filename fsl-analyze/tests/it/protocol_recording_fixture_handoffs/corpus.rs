@@ -4,7 +4,9 @@
 use super::{authored_checkpoint, export_recording_input, with_fixture_routes, FinalCheckpoint};
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::Value as NativeValue;
-use fsl_analyze::protocol_analysis::recording::{recording_assessment_native, RecordingVerdict};
+use fsl_analyze::protocol_analysis::recording::{
+    recording_assessment_native, RecordingCause, RecordingVerdict,
+};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::WorkflowInstanceKey;
 use fsl_replay::ConformanceRecoveryOutcome;
@@ -12,6 +14,145 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::path::Path;
+
+/// Extend a closed execution from the original native checkpoint. Keep all
+/// evidence indices fixed, including aliases in the retained-retry fixture.
+fn append_finish(
+    system: &super::ProtocolSystem<'_, super::Sc>,
+    budget: &super::ReferenceBudget,
+    cancel: &super::Cancel,
+    recording: &mut Value,
+    expected_summary: &str,
+) {
+    let lifecycle = &recording["lifecycle"];
+    let initial = usize::try_from(lifecycle["initial_state"].as_u64().unwrap()).unwrap();
+    let steps = lifecycle["prefix"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, step)| {
+            fsl_replay::read_protocol_step(step, &format!("/lifecycle/prefix/{i}")).unwrap()
+        })
+        .collect::<Vec<_>>();
+    let transition = steps.len();
+    let finish = fsl_engine_protocol::protocol_analysis::with_producer_native_protocol_prefix(
+        system,
+        budget,
+        initial,
+        &steps,
+        cancel,
+        |verified| {
+            let state = verified
+                .checkpoint(transition)
+                .expect("genuine final checkpoint");
+            let (finish, post) = super::advance(system, state, |step| {
+                step.kind() == super::StepKind::Finish
+                    && matches!(step.binder_record(), Some(NativeValue::Boolean(true)))
+            });
+            assert_eq!(finish.finished_recovery_summary(), Some(expected_summary));
+            super::raw_step(system, &finish, &post)
+        },
+    )
+    .expect("the full prefix matches this original subject");
+    let node = format!("{}::Done", system.protocol_name());
+    let mut observed = super::authored_observation("finish", &node, json!({}));
+    observed["record"] = json!(true);
+    let observations = recording["observations"].as_array_mut().unwrap();
+    let observation = observations.len();
+    observations.push(observed);
+    recording["local_order"]["w"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(observation));
+    let lifecycle = &mut recording["lifecycle"];
+    lifecycle["prefix"].as_array_mut().unwrap().push(finish);
+    lifecycle["bindings"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"observation": observation, "transition": transition}));
+    lifecycle["horizon"] = json!({"observations": observation + 1, "checkpoint": transition + 1});
+}
+
+#[test]
+#[trace("FR-217-AC-12", "FR-895-AC-52")]
+fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
+    super::with_fixture_routes_for(
+        super::await_window::SOURCE,
+        "P",
+        super::FixtureModel::Fill,
+        Some(("c", "s")),
+        |route, ws, system, budget, cancel, _| {
+            for (id, clock, verdict) in [
+                ("V1-PROT-019-positive", "1", RecordingVerdict::Satisfied),
+                ("V1-PROT-019-adverse", "2", RecordingVerdict::Violated),
+            ] {
+                let mut recording = super::await_window::checkpoint(system, true, true);
+                recording["identity"]["identity"] = json!("recording");
+                recording["observations"][1]["clocks"]["c"] = json!(clock);
+                append_finish(system, budget, cancel, &mut recording, "untriggered");
+                let selected = WorkflowInstanceKey::try_new(
+                    "test/workflow".into(),
+                    super::EXECUTION_INSTANCE.to_vec(),
+                )
+                .unwrap();
+                let assessed = recording_assessment_native(
+                    system,
+                    &serde_json::to_vec(&recording).unwrap(),
+                    &fsl_semantics::model::observation::DocumentRef {
+                        authority: "test".into(),
+                        identity: "recording".into(),
+                    },
+                    &Default::default(),
+                    Some(&selected),
+                    None,
+                    budget,
+                    cancel,
+                    NativeJoinLocus {
+                        source: NativeJoinLocusSource::PreparationOutput(0),
+                        form: "recording-window-candidate-input",
+                    },
+                )
+                .unwrap_or_else(|error| panic!("{route}/{id}: {error}"));
+                let row = assessed
+                    .obligations
+                    .iter()
+                    .find(|row| row.obligation.kind == "window")
+                    .unwrap();
+                assert_eq!(row.verdict, verdict);
+                assert_eq!(row.witness, [1]);
+                assert_eq!(
+                    row.cause,
+                    (clock == "2").then_some(RecordingCause::Unexpected)
+                );
+                let closure = assessed
+                    .obligations
+                    .iter()
+                    .find(|row| row.obligation.kind == "closure")
+                    .expect("execution closure");
+                assert_eq!(closure.verdict, RecordingVerdict::Satisfied);
+                let oracle = json!({"window": {"witness": [1],
+                    "verdict": if clock == "1" { "satisfied" } else { "violated" }},
+                    "closure": "satisfied"});
+                export_recording_input(
+                    route,
+                    ws,
+                    system,
+                    super::FixtureModel::Fill,
+                    &Path::new("/tmp/qsl4282-genuine-fixtures/corpus")
+                        .join(id)
+                        .join(route),
+                    &recording,
+                    &oracle,
+                    fsl_replay::ObservationIdentity {
+                        authority: "test/recording-claim".into(),
+                        identity: id.into(),
+                    },
+                );
+            }
+        },
+    );
+}
 
 fn inactive_replay_checkpoint(system: &super::ProtocolSystem<'_, super::Sc>) -> Value {
     let (selector, initial) = system.initial_iter().enumerate().next().unwrap();
@@ -531,9 +672,10 @@ fn source_and_package_retry_candidate_preserves_distinct_outcomes_and_replay_ind
                     _ => panic!("closed routes"),
                 },
         );
-        let recording = authored_retry_positions(super::authored_retry_checkpoint(
+        let mut recording = authored_retry_positions(super::authored_retry_checkpoint(
             system, budget, cancel, definition,
         ));
+        append_finish(system, budget, cancel, &mut recording, "recovered");
         let selected =
             WorkflowInstanceKey::try_new("test/workflow".into(), b"w-1".to_vec()).unwrap();
         let assessed = recording_assessment_native(
@@ -776,9 +918,12 @@ fn source_and_package_recovery_candidates_preserve_authored_indices_and_real_pre
                 "unrecovered",
             ),
         ] {
-            let recording = authored_recovery_positions(authored_checkpoint(
+            let mut recording = authored_recovery_positions(authored_checkpoint(
                 system, budget, cancel, definition, checkpoint,
             ));
+            if matches!(checkpoint, FinalCheckpoint::Recovered) {
+                append_finish(system, budget, cancel, &mut recording, spelling);
+            }
             let selected =
                 WorkflowInstanceKey::try_new("test/workflow".into(), b"w-1".to_vec()).unwrap();
             let assessed = recording_assessment_native(
