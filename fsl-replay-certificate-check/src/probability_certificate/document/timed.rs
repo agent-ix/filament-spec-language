@@ -3015,7 +3015,7 @@ struct GivenMeanChoice {
 /// fires at the drawn delay. Several racers, a law-free racer, or a quiescent
 /// state is `Unsupported`, never a guess.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-202-AC-8")]
+#[implements("FR-922-AC-16")]
 fn mean_given_choice(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

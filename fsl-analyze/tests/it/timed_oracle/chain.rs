@@ -207,7 +207,7 @@ fn qsl4565_given_numeric_values_preserve_the_delay_law() {
     }
 }
 
-#[trace("FR-922-AC-15")]
+#[trace("FR-922-AC-15", "FR-922-AC-16")]
 #[test]
 fn qsl4565_given_expected_elapsed_value_settlement_preserves_its_law() {
     for (law, bound, expected) in [
@@ -233,7 +233,7 @@ fn qsl4565_given_expected_elapsed_value_settlement_preserves_its_law() {
 
 /// The Given law's least expected elapsed time is 2 ms, so a bound of 3 ms
 /// does not hold and settles with no proof and no refuting chain.
-#[trace("FR-922-AC-15", "FR-202-AC-8")]
+#[trace("FR-922-AC-16")]
 #[test]
 fn qsl4600_given_expected_elapsed_bound_above_the_value_is_not_proved() {
     let world = declared_delay_world("delay M::Call::step ~ discrete { 2 ms: 1 };", ">= 3 ms");
@@ -246,7 +246,7 @@ fn qsl4600_given_expected_elapsed_bound_above_the_value_is_not_proved() {
 
 /// The checker solves the Given graph itself: one altered value breaks its
 /// one-step equation and the claim is not proved.
-#[trace("FR-922-AC-15", "FR-202-AC-8")]
+#[trace("FR-922-AC-16")]
 #[test]
 fn qsl4600_given_expected_elapsed_altered_value_is_rejected() {
     let world = declared_delay_world("delay M::Call::step ~ discrete { 2 ms: 1 };", ">= 2 ms");
@@ -1206,4 +1206,14 @@ fn qsl4565_a_mean_policy_subsystem_does_not_replay_on_a_declared_law_subject() {
         matches!(refused, Err(ProbabilityWitnessError::Refused)),
         "{refused:?}"
     );
+}
+
+/// The same claim over the free subject is refuted by a replayed chain, the
+/// route FR-922-AC-15 keeps for free delays.
+#[trace("FR-922-AC-15")]
+#[test]
+fn qsl4600_free_expected_elapsed_bound_above_the_value_is_refuted_by_chain() {
+    let world = declared_delay_world("", ">= 3 ms");
+    let answer = routes::exact(&world, "Late");
+    assert!(matches!(answer.verdict, Verdict::Refuted(_)), "{answer:?}");
 }
