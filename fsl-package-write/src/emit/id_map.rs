@@ -62,12 +62,15 @@ impl<V: Copy + Ord> IdMap<'_, V> {
     pub(in crate::emit) fn with_minimum_values(mut self) -> Self {
         for positions in self.by_digest.values() {
             for (offset, &at) in positions.iter().enumerate() {
-                let previous = positions[..offset]
-                    .iter()
-                    .rev()
-                    .find(|&&previous| self.entries[previous].0 == self.entries[at].0);
-                if let Some(&previous) = previous {
-                    self.entries[at].1 = self.entries[at].1.min(self.entries[previous].1);
+                let Some(&(key, _)) = self.entries.get(at) else {
+                    continue;
+                };
+                let previous = positions.iter().take(offset).rev().find_map(|&previous| {
+                    let &(candidate, value) = self.entries.get(previous)?;
+                    (candidate == key).then_some(value)
+                });
+                if let (Some(previous), Some((_, value))) = (previous, self.entries.get_mut(at)) {
+                    *value = (*value).min(previous);
                 }
             }
         }
