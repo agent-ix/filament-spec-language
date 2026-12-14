@@ -407,6 +407,55 @@ fn protocol_history_updates_on_both_override_and_fallback() {
     }
 }
 
+/// A genuine send returns to the same model value with a new queue.
+#[test]
+#[trace("FR-145-AC-4", "FR-141-AC-18")]
+fn protocol_lasso_with_drifting_queue_does_not_close() {
+    use fsl_replay::{
+        replay_refinement_trace, CounterexampleKind, Lasso, ModelStep, ModelTraceRefusal,
+        RefinementReplayRequest, ReplayRefusal, TemporalCounterexample,
+    };
+
+    let world = protocol_world("self.value");
+    let proof = protocol_certificate(&world);
+    let send = &proof.successors[0][0];
+    let post = &proof.positions[usize::try_from(send.post).unwrap()];
+    let payload = TemporalCounterexample {
+        initial_state: 0,
+        prefix: vec![ModelStep {
+            transition: send.transition.clone().expect("a send"),
+            post_state: post.concrete.clone(),
+            delay: None,
+        }],
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: CounterexampleKind::Formula,
+        lasso: Some(Lasso {
+            entry: 0,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        }),
+        refinement: Some(RefinementFailure::Divergence {
+            constraint: None,
+            protocol_class: Some("Transfer::Sent".into()),
+        }),
+        blocked: Vec::new(),
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let request = RefinementReplayRequest {
+        cancel: &Cancel::new(),
+        subject: protocol_request(&world),
+        limits: ModelCheckLimits::default(),
+        retained: None,
+    };
+    let Err(ReplayRefusal::ModelTrace(refusal)) = replay_refinement_trace(&request, &payload)
+    else {
+        panic!("a pending message prevents a loop")
+    };
+    assert_eq!(*refusal, ModelTraceRefusal::LoopDrifts { entry: 0 });
+}
+
 fn assert_accepted(check: TemporalCertificateCheck) {
     assert!(matches!(check, TemporalCertificateCheck::Accepted));
 }

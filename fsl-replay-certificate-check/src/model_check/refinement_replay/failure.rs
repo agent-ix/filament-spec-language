@@ -258,7 +258,7 @@ mod tests {
         let replay =
             |found| settle_failure(&recorded, &CounterexampleKind::Formula, found, Vec::new());
         assert!(
-            matches!(replay(Found::Nothing), Inconclusive(cause) if cause == disagreement(Category::Success))
+            matches!(replay(Found::Nothing), Inconclusive(DisagreementCause::Verdicts { proved, replayed }) if proved.category() == Category::Violation && replayed.category() == Category::Success)
         );
         assert!(matches!(
             replay(Found::Undetermined),
@@ -276,7 +276,7 @@ mod tests {
             Vec::new(),
         );
         assert!(
-            matches!(result, Inconclusive(cause) if cause == disagreement(Category::Violation))
+            matches!(result, Inconclusive(DisagreementCause::Verdicts { proved, replayed }) if proved.category() == Category::Violation && replayed.category() == Category::Violation)
         );
     }
 }

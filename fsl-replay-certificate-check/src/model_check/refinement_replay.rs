@@ -270,49 +270,32 @@ fn protocol_assumption_witness_on(
             ));
         }
 
-        if let Some(identity) = &step.protocol {
+        let protocol_transition = if let Some(identity) = &step.protocol {
             let expansion = protocol_successors(protocol, &candidate)
                 .map_err(|_| fault("assumption-replay-protocol-expansion-succeeds"))?;
-            let Some((_, next)) = expansion.successors.into_iter().find(|(transition, next)| {
-                protocol_transition_key(protocol, transition).is_ok_and(|key| key == *identity)
-                    && protocol_state_key(protocol, next)
-                        .is_ok_and(|(key, _)| key == step.protocol_post)
-            }) else {
+            let Some((transition, next)) =
+                expansion.successors.into_iter().find(|(transition, next)| {
+                    protocol_transition_key(protocol, transition).is_ok_and(|key| key == *identity)
+                        && protocol_state_key(protocol, next)
+                            .is_ok_and(|(key, _)| key == step.protocol_post)
+                })
+            else {
                 return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
                     disagreement(Category::Success),
                 ));
             };
             candidate = next;
-        } else if protocol_state_key(protocol, &candidate)
-            .map_or(true, |(key, _)| key != step.protocol_post)
-        {
-            return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
-                disagreement(Category::Success),
-            ));
-        }
-        let protocol_transition = step.protocol.as_ref().and_then(|identity| {
-            // The transition has already been selected by identity above.
-            protocol_states
-                .last()
-                .and_then(|before| protocol_successors(protocol, before).ok())
-                .and_then(|expansion| {
-                    expansion
-                        .successors
-                        .into_iter()
-                        .find_map(|(transition, next)| {
-                            (protocol_transition_key(protocol, &transition).ok().as_ref()
-                                == Some(identity)
-                                && protocol_state_key(protocol, &next)
-                                    .is_ok_and(|(key, _)| key == step.protocol_post))
-                            .then_some(transition)
-                        })
-                })
-        });
-        if step.protocol.is_some() && protocol_transition.is_none() {
-            return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
-                disagreement(Category::Success),
-            ));
-        }
+            Some(transition)
+        } else {
+            if !protocol_state_key(protocol, &candidate)
+                .is_ok_and(|(key, _)| key == step.protocol_post)
+            {
+                return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
+                    disagreement(Category::Success),
+                ));
+            }
+            None
+        };
         paired_transitions.push((concrete_transition, protocol_transition));
         concrete_states.push((concrete.clone(), concrete_candidate.clone()));
         protocol_states.push(candidate.clone());
@@ -3139,7 +3122,7 @@ mod tests {
             &initial,
             &ConcreteStep {
                 position: 1,
-                transition: Some(&concrete_transition),
+                transition: Some(&ConcreteTransition::Model(concrete_transition)),
                 post: &concrete_post,
             },
         )

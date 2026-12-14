@@ -200,6 +200,7 @@ fn package_fairness(
 /// enclosing declaration even when another protocol reuses the node name.
 #[implements("FR-149-AC-13", "FR-214-AC-8")]
 fn source_protocol(
+    view: RefinementView<'_>,
     package: &BarePackage<'_>,
     row: &filament_contract_model::RefinementStep,
 ) -> Result<Option<(filament_exact::NodeKey, String)>, PackageRefinementRefusal> {
@@ -217,6 +218,14 @@ fn source_protocol(
         .ok_or_else(unsupported)?;
     if !matches!(kind, CheckedNodeKind::Protocol(_)) {
         return Ok(None);
+    }
+    if !view.class_catalog().is_some_and(|catalog| {
+        catalog.concrete.iter().any(|class| matches!(
+        class, filament_contract_model::RefinementConcreteClass::Declared { class, node, .. }
+            if class == &row.source_class && node == id
+    ))
+    }) {
+        return Err(unsupported());
     }
     let name = &member
         .declaration
@@ -338,7 +347,7 @@ pub fn read_package_refinement<'a>(
     let mut concrete_protocol_name = None;
     let mut steps = Vec::new();
     for (ordinal, row) in view.steps().iter().enumerate() {
-        let concrete = if let Some((protocol, name)) = source_protocol(package, row)? {
+        let concrete = if let Some((protocol, name)) = source_protocol(view, package, row)? {
             if concrete_protocol
                 .as_ref()
                 .is_some_and(|selected| selected != &protocol)

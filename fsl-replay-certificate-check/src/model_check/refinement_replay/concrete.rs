@@ -154,6 +154,27 @@ fn reexecute_protocol<M: MemoryModel>(
         return Ok(None);
     };
     if let Some(lasso) = trace.lasso.as_ref() {
+        // The concrete model can return to the same value while the protocol
+        // still owes a delivery. That is product drift, distinct from a loop
+        // whose two model endpoints differ.
+        if !lasso.terminal_stutter {
+            if let (Some(entry), Some(last)) = (prefix.get(lasso.entry), prefix.last()) {
+                if entry.state_key != last.state_key {
+                    let model_key = |state: &ProtocolState<M>| {
+                        system
+                            .model()
+                            .state_key_of(state.model().state())
+                            .map(|(bytes, _)| bytes)
+                            .map_err(|_| fault("concrete-model-state-encodes"))
+                    };
+                    if model_key(&entry.state)? == model_key(&last.state)? {
+                        return Err(refused(ModelTraceRefusal::LoopDrifts {
+                            entry: lasso.entry,
+                        }));
+                    }
+                }
+            }
+        }
         close_loop(system, &prefix, lasso.clone())?;
         let Some(states) = loop_states_of(system, trace, &prefix, lasso.clone())? else {
             return Ok(None);

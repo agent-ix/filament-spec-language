@@ -444,7 +444,27 @@ fn bound_subject<'a>(
                         .package_owner()
                         .and_then(|owner| owner.package().node_key(selected))
                         .ok_or_else(mismatch)?;
-                    if Some(&key) != refinement.concrete_protocol() {
+                    let RefinementMemberView::Package(package) = refinement.member_view() else {
+                        return Err(mismatch().into());
+                    };
+                    // A shared spelling is insufficient. Each declared member must
+                    // occur in this protocol's admitted execution topology.
+                    let owns = |id: &filament_contract_model::CheckedNodeId| {
+                        id == selected
+                            || id == form.protocol.finish()
+                            || form.protocol.controls().contains(&id)
+                            || form.protocol.channels().contains(&id)
+                            || form.protocol.roles().contains(&id)
+                            || form.protocol.compensations().contains(&id)
+                    };
+                    if Some(&key) != refinement.concrete_protocol()
+                        || package
+                            .steps
+                            .iter()
+                            .filter(|row| row.class.is_none())
+                            .filter_map(|row| row.source_node)
+                            .any(|id| !owns(id))
+                    {
                         return Err(mismatch().into());
                     }
                 }
