@@ -636,10 +636,6 @@ impl SettingLimits for CommandLimits {
                     monitor.clause.max_window_values,
                 ),
                 (
-                    Setting::ProgressCoveredPositions,
-                    monitor.clause.covered_positions,
-                ),
-                (
                     Setting::MonitorRetainedPositions,
                     monitor.retained_positions,
                 ),
