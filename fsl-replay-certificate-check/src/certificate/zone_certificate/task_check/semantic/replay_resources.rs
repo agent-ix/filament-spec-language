@@ -75,6 +75,7 @@ impl Scope<'_, '_> {
             super::funding::Stop::Automaton(error) => Refused::Lowering(error),
             super::funding::Stop::Key(error) => Refused::TaskKey(error),
             super::funding::Stop::Work => Refused::Resources(self.denied()),
+            super::funding::Stop::IdentityCopy(original) => Refused::IdentityCopy(original),
             super::funding::Stop::Allocation => {
                 Refused::Resources(TaskReplayResourceRefusal::Allocation)
             }
@@ -464,6 +465,10 @@ impl Funding for Scope<'_, '_> {
 
     fn retain(&self, bytes: usize) -> bool {
         Scope::retain(self, bytes).is_ok()
+    }
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    fn poll(&self) -> bool {
+        Scope::poll(self).is_ok()
     }
 }
 

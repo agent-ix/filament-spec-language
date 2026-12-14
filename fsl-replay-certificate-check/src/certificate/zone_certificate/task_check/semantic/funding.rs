@@ -12,6 +12,7 @@ use super::super::super::super::task_product::TaskProductKeyRefusal;
 pub(in super::super) trait Funding {
     fn charge(&self) -> bool;
     fn retain(&self, bytes: usize) -> bool;
+    fn poll(&self) -> bool;
 }
 
 /// Semantic preparation stopped before producing an authoritative result.
@@ -19,6 +20,7 @@ pub(in super::super) trait Funding {
 pub(in super::super) enum Stop {
     Work,
     Allocation,
+    IdentityCopy(filament_exact::IdentityCopyError<core::convert::Infallible>),
     Automaton(TaskAutomatonRefusal),
     Plan(TaskProductPlanRefusal),
     Key(TaskProductKeyRefusal),
@@ -461,3 +463,56 @@ pub(in super::super) fn sort<T: Copy>(
     }
     Ok(())
 }
+
+/// Compare the original keys through Exact's canonical funded machine.
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
+pub(in super::super) fn same_key(
+    funding: &dyn Funding,
+    left: &filament_exact::NodeKey,
+    right: &filament_exact::NodeKey,
+) -> Checked<bool> {
+    left.compare_with_funding(right, &mut |request| {
+        use filament_exact::ValueFundingRequest;
+        if !funding.poll() {
+            return Err(Stop::Work);
+        }
+        match request {
+            ValueFundingRequest::Work { units } => spend(
+                funding,
+                usize::try_from(units).map_err(|_| Stop::Allocation)?,
+            ),
+            ValueFundingRequest::InitializePayload { initialized_bytes } => funding
+                .retain(initialized_bytes)
+                .then_some(())
+                .ok_or(Stop::Work),
+            ValueFundingRequest::Reserve { .. } => Ok(()),
+            ValueFundingRequest::InitializeInteger {
+                previous_limbs32,
+                initialized_limbs32,
+            } => {
+                let after = previous_limbs32
+                    .checked_add(initialized_limbs32)
+                    .ok_or(Stop::Allocation)?;
+                let bytes = after
+                    .div_ceil(2)
+                    .checked_sub(previous_limbs32.div_ceil(2))
+                    .and_then(|units| units.checked_mul(8))
+                    .ok_or(Stop::Allocation)?;
+                funding.retain(bytes).then_some(()).ok_or(Stop::Work)
+            }
+        }
+    })
+    .map(|order| order.is_eq())
+    .map_err(|failure| match failure {
+        filament_exact::ValueFundingError::Policy(original) => original,
+        filament_exact::ValueFundingError::Allocation { requested } => {
+            Stop::IdentityCopy(filament_exact::IdentityCopyError::Allocation { requested })
+        }
+        filament_exact::ValueFundingError::Capacity { requested } => {
+            Stop::IdentityCopy(filament_exact::IdentityCopyError::Capacity { requested })
+        }
+    })
+}
+
+#[cfg(test)]
+mod key_tests;

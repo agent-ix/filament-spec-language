@@ -135,6 +135,7 @@ fn complete_source_locks(
     "FR-621-AC-37"
 )]
 #[implements("FR-204-AC-49")]
+#[implements("FR-940-AC-39")]
 pub(in crate::analyze::exact) fn run_in_scope(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -448,8 +449,8 @@ pub(in crate::analyze::exact) fn run_in_scope(
         Ok(bytes) => bytes,
         Err(error) => return document_failure(error, subject),
     };
-    let claims = match simulation.source_package() {
-        Some(package) => package.checked().probabilistic_model().claims(),
+    let claims = match simulation.input.source_probabilistic {
+        Some(probabilistic) => probabilistic.claims(),
         None => return broken(),
     };
     let checked = checker.check_document_as_with_work_scope(

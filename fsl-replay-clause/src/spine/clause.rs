@@ -11,10 +11,10 @@
 //! Reuses FR-100's outcome mapping ([`fsl_replay_spine::spine::call::convert_outcome`]) by
 //! reference, rather than restating it.
 
-use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
+use filament_checked::node::{CheckedLiteral, Connective, NodeKind};
 use fsl_replay_spine::spine::call_requirements::CallRequirementsExt as _;
 use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
-use filament_checked::node::{CheckedLiteral, Connective, NodeKind};
+use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -65,8 +65,7 @@ pub use package_state::{
     package_function_claim_refusal, package_function_claim_report,
     package_function_claim_snapshot_refusal, run_package_state_clause, PackageStateClauseRequest,
 };
-pub(crate) use state_clause_derivation::derive_state_clause_witness
-    as derive_state_clause_witness_from_request;
+pub(crate) use state_clause_derivation::derive_state_clause_witness as derive_state_clause_witness_from_request;
 pub use state_clause_derivation::DerivationRefusal;
 pub use state_clause_replay::StateClauseReplayResult;
 pub use temporal::TemporalBounds;
@@ -86,30 +85,30 @@ pub use trace_subject::{
     TraceSubjectClauseRequest,
 };
 
+pub use fsl_foundation::consequent::{
+    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
+    ConsequentState,
+};
+use fsl_foundation::progress::ProgressContradiction;
+use fsl_replay_base::proof_result::SettlementBasis;
+use fsl_replay_base::result::SeparatingWitnessRecord;
+use fsl_replay_engine::model_check::derivation::derive_separating_witness;
 use fsl_replay_spine::spine::call::{
     convert_call_failure, convert_outcome, run_compiled as run_call_compiled, select,
 };
-pub(crate) use fsl_replay_spine::spine::{CallOutcome, CallValue, RunRefusal};
 use fsl_replay_spine::spine::clause_request::Unit;
 use fsl_replay_spine::spine::lifecycle as front_end;
 use fsl_replay_spine::spine::run_vocabulary::OperationContractViolation;
 use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::temporal_verdict::FiniteWindowAssessment;
+pub(crate) use fsl_replay_spine::spine::{CallOutcome, CallValue, RunRefusal};
 use fsl_replay_spine::spine::{
     ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
     NativeConstructionFailure, ProgressRefusal, TemporalIndeterminateReason,
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
-use fsl_foundation::progress::ProgressContradiction;
 use fsl_replay_spine::spine::{
     ClauseRunStage, CompileRefusal, DependencyInput, OperationName, RequestClocks, SpineLimits,
-};
-use fsl_replay_engine::model_check::derivation::derive_separating_witness;
-use fsl_replay_base::proof_result::SettlementBasis;
-use fsl_replay_base::result::SeparatingWitnessRecord;
-pub use fsl_foundation::consequent::{
-    ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentObservationLimits,
-    ConsequentState,
 };
 
 /// The number of clauses an extracted unit declares, or `None` for a program
@@ -1107,7 +1106,8 @@ pub struct ClauseRunReport {
     /// temporal `violation`, a `Completed(false)` or an `Undefined` that is
     /// a violation, built from what the entry ran; `None` for every other
     /// report.
-    pub counterexample: Option<fsl_replay_base::model_check::counterexample::ClauseRunCounterexample>,
+    pub counterexample:
+        Option<fsl_replay_base::model_check::counterexample::ClauseRunCounterexample>,
     /// FR-330 Outputs, FR-283: the decisive information of a temporal
     /// violation (`Completed(false)`) whose deciding `holds` atom FR-107's
     /// evaluator decides, beside `counterexample` and never inside it;
@@ -1709,8 +1709,12 @@ fn run_compiling(
         )?
         .into_value();
         let package_selections = if by_name {
-            fsl_replay_engine::spine::request_package_selections(&request.clocks, &checked, &[&parsed])
-                .map_err(front_end::FrontEndFailure::Refused)?
+            fsl_replay_engine::spine::request_package_selections(
+                &request.clocks,
+                &checked,
+                &[&parsed],
+            )
+            .map_err(front_end::FrontEndFailure::Refused)?
         } else {
             temporal_selections.to_vec()
         };
@@ -2058,6 +2062,10 @@ pub enum ValueInvariantsBatchFailure {
     /// The admitted package holds a model form the package route does not
     /// read yet.
     ModelInput(Box<ReplayPendingPackageForm>),
+    /// The original native input owner stopped before semantic preparation.
+    Preparation(fsl_package::input_preparation::InputPreparationFailure),
+    /// The original timed reader's declared-shape failure.
+    TimedProjection(fsl_package::TimedModelError),
     /// The strict reader refused the program's own complete emission: the
     /// reader's typed refusal.
     Read(Box<fsl_package::ImportViewRefusal>),
@@ -2068,6 +2076,8 @@ pub enum ValueInvariantsBatchFailure {
 /// The package route's typed reason that no model-check input could be built.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReplayPendingPackageFormKind {
+    /// Admitted task premises could not be joined to the selected model.
+    Task,
     /// The package has a value form the route does not read.
     Form,
     /// The dense timed reader found more than one matching precondition.
@@ -2099,11 +2109,20 @@ pub struct ReplayPendingPackageForm {
     pub message: String,
 }
 
-impl ReplayPendingPackageForm {
-    #[implements("FR-100-AC-8")]
-    fn from_evaluator(refusal: fsl_eval::simulation::model::PendingPackageForm) -> Self {
+impl ValueInvariantsBatchFailure {
+    #[implements("FR-100-AC-8", "FR-940-AC-76", "FR-940-AC-67")]
+    fn from_model_input(refusal: fsl_eval::simulation::model::PendingPackageForm) -> Self {
         use fsl_eval::simulation::model::PendingPackageForm as Pending;
+        let refusal = match refusal {
+            Pending::Preparation(original) => return Self::Preparation(original),
+            Pending::TimedProjection(original) => return Self::TimedProjection(original),
+            other => other,
+        };
         let kind = match &refusal {
+            Pending::Preparation(_) | Pending::TimedProjection(_) => {
+                unreachable!("the original reader failure returns directly")
+            }
+            Pending::Task(_) => ReplayPendingPackageFormKind::Task,
             Pending::Form { .. } => ReplayPendingPackageFormKind::Form,
             Pending::MultipleTimedPreconditions { .. } => {
                 ReplayPendingPackageFormKind::MultipleTimedPreconditions
@@ -2119,10 +2138,10 @@ impl ReplayPendingPackageForm {
             Pending::Reward(_) => ReplayPendingPackageFormKind::Reward,
             Pending::Probabilistic(_) => ReplayPendingPackageFormKind::Probabilistic,
         };
-        Self {
+        Self::ModelInput(Box::new(ReplayPendingPackageForm {
             kind,
             message: refusal.to_string(),
-        }
+        }))
     }
 }
 
@@ -2313,10 +2332,11 @@ fn run_program_batch_with_compile(
                 .and_then(|outcome| {
                     let requirements = if include_requirements {
                         Some(
-                            fsl_replay_spine::spine::call_requirements::call_requirements_for(&compiled.program.checked, &call)?
-                                .with_temporal_selections(
-                                    compiled.program.temporal_selections.clone(),
-                                ),
+                            fsl_replay_spine::spine::call_requirements::call_requirements_for(
+                                &compiled.program.checked,
+                                &call,
+                            )?
+                            .with_temporal_selections(compiled.program.temporal_selections.clone()),
                         )
                     } else {
                         None
@@ -2416,7 +2436,7 @@ fn run_compiled_value_invariants(
 ///
 /// [`ValueInvariantsBatchFailure::ModelInput`] for a model form the package
 /// route does not read; otherwise as [`run_value_invariants`].
-#[implements("FR-940-AC-68")]
+#[implements("FR-940-AC-68", "FR-940-AC-67")]
 pub fn run_bare_value_invariants(
     bare: &fsl_package::BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -2433,11 +2453,7 @@ pub fn run_bare_value_invariants(
         cancel,
         Some(&mut *budget),
     )
-    .map_err(|refusal| {
-        ValueInvariantsBatchFailure::ModelInput(Box::new(ReplayPendingPackageForm::from_evaluator(
-            refusal,
-        )))
-    })?;
+    .map_err(ValueInvariantsBatchFailure::from_model_input)?;
     let input = model.input();
     run_value_invariants(
         input.model_inputs(),
@@ -2595,8 +2611,9 @@ fn compile_program_parts(
             },
         )?
         .into_value();
-        let package_selections = fsl_replay_engine::spine::request_package_selections(clocks, &checked, &[&parsed])
-            .map_err(front_end::FrontEndFailure::Refused)?;
+        let package_selections =
+            fsl_replay_engine::spine::request_package_selections(clocks, &checked, &[&parsed])
+                .map_err(front_end::FrontEndFailure::Refused)?;
         let emitted = fsl_replay_engine::spine::package_with_temporal_selections(
             &checked,
             &package_selections,
@@ -3495,10 +3512,11 @@ fn settle_state_clause_report(
         }
     }
     if report.disposition.truth() == Some(false) {
-        report.state_clause_counterexample = Some(fsl_replay_base::result::StateClauseCounterexample {
-            observation: selection.input.clone(),
-            witness: report.witness.clone(),
-        });
+        report.state_clause_counterexample =
+            Some(fsl_replay_base::result::StateClauseCounterexample {
+                observation: selection.input.clone(),
+                witness: report.witness.clone(),
+            });
     }
     report
 }
@@ -3916,7 +3934,8 @@ fn run_canonical_function(
             });
         }
     };
-    let mut call = fsl_replay_spine::spine::Call::new(name.to_owned(), Vec::new(), run.accounting, supplied);
+    let mut call =
+        fsl_replay_spine::spine::Call::new(name.to_owned(), Vec::new(), run.accounting, supplied);
     call.canonical_values = true;
     call.wire_arguments = arguments.to_vec();
     call.snapshot = Some(fsl_replay_spine::spine::CallSnapshot {
@@ -3929,7 +3948,13 @@ fn run_canonical_function(
     });
     let mut meter = Meter::new(run.accounting).with_cancel(cancel.clone());
     let outcome = fsl_replay_spine::spine::call::evaluate_snapshot_call(
-        run.package, models, &call, &environment, run.sources, &mut meter, cancel,
+        run.package,
+        models,
+        &call,
+        &environment,
+        run.sources,
+        &mut meter,
+        cancel,
     );
     let disposition = match outcome {
         Ok(outcome) => ClauseDisposition::Evaluate(outcome),

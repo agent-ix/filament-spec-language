@@ -8,6 +8,7 @@ use fsl_eval::simulation::model::{ModelSystem, TimedState, TimedSystem};
 use fsl_replay::DigitalProductKeyRead as _;
 use fsl_replay::{NativeGeneralLongRunControl, NativeRegionKey};
 
+mod analysis_inputs;
 mod source_domains;
 mod workload;
 

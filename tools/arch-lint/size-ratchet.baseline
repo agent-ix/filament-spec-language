@@ -499,7 +499,6 @@ baseline	function	fsl-forms/src/value.rs	primary_node#1	351
 baseline	function	fsl-jit/src/kernel.rs	run#1	931
 baseline	function	fsl-model-intake/src/model_unit.rs	compile_model_unit_with_causes#1	935
 baseline	function	fsl-model-intake/src/model_unit.rs	read_object#1	350
-baseline	function	fsl-package-read/src/bare_timed.rs	direct_dense_tables#1	557
 baseline	function	fsl-package-read/src/bare_world.rs	world_of#1	327
 baseline	function	fsl-package-read/src/checked_views/hyper.rs	hyper_clause_form#1	401
 baseline	function	fsl-package-read/src/checked_views/hyper/normal.rs	expression#1	324

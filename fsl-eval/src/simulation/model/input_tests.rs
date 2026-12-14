@@ -4,7 +4,7 @@ mod tests {
     use super::{receiver_slots, ClauseBinder};
     use ix_trace_rs::trace;
 
-    fn owner_fixture(
+    pub(super) fn owner_fixture(
         profiles: &str,
         extra: &str,
     ) -> (

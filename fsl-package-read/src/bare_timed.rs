@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::observation::Observation;
-use filament_checked::model::operation::ClauseOperation;
+use filament_checked::model::operation::{ClauseOperation, OperationTable};
 use filament_checked::model::state_graph::PackagePredicate;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::TimeSourceKind;
@@ -17,8 +17,9 @@ use fsl_semantics::check::{
 };
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
-    package_alternative, package_constraint, package_guard, package_invariant, package_part,
-    package_predicate, package_reset, package_resets, PredicateEntry, TimedModelFacts,
+    package_alternative, package_constraint, package_guard, package_invariant,
+    package_parameter_constraint, package_parameter_reset, package_part, package_predicate,
+    package_reset, package_resets, PredicateEntry, TimedModelFacts,
 };
 use std::str::FromStr;
 
@@ -30,9 +31,16 @@ use crate::{
     protocol_view::{group_member, text},
     reader_protocol_projection::BareWalker,
     BarePackage, CheckedConstraintTarget, CheckedResetTarget, CheckedTimeSourceKind,
-    ClockComparison, ClockPathStep, TimedModelNodes,
+    ClockComparison, TimedModelNodes,
 };
 use ix_trace_rs::implements;
+
+mod bindings;
+mod clauses;
+mod parameters;
+mod paths;
+pub(crate) mod probability;
+mod tables;
 
 /// Whether a checked parameter's declared name is the receiver, `self`.
 #[ix_trace_rs::string_edge]
@@ -43,6 +51,15 @@ fn is_self_name(name: &str) -> bool {
 /// Why one admitted dense timed model cannot be reconstructed.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum BareTimedModelFailure {
+    /// The original native preparation allowance or cancellation stopped the read.
+    #[error(transparent)]
+    Stopped(crate::input_preparation::InputPreparationStop),
+    /// The original admitted expression or identity projection refusal.
+    #[error("timed model projection refused: {0:?}")]
+    Selection(Box<BareSelectionFailure>),
+    /// A selected timed operation did not join its admitted model identity.
+    #[error("timed operation join refused: {0}")]
+    Operation(fsl_semantics::source::PackageProbabilisticRefusal),
     /// The node is not in the directly supported dense timed subset.
     #[error("timed model form at {0:?} is not directly readable")]
     Unread(CheckedNodeId),
@@ -65,6 +82,57 @@ pub enum BareTimedModelFailure {
 }
 
 impl BarePackage<'_> {
+    /// Project an admitted model predicate using only its actual self binder.
+    #[implements("FR-940-AC-39")]
+    fn timed_self_predicate(
+        &self,
+        expression: &CheckedNodeId,
+        context: &filament_exact::EffectiveId,
+    ) -> Result<PredicateEntry, BareSelectionFailure> {
+        let mut pending = vec![expression.clone()];
+        let mut visited = BTreeSet::new();
+        let mut binders = Vec::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id.clone()) {
+                continue;
+            }
+            let key = self
+                .node_key(&id)
+                .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?;
+            let node = self
+                .node_by_key(&key)?
+                .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?;
+            if self.package().node_kind(&id) == Some(CheckedNodeKind::Value(ValueForm::Parameter)) {
+                if group_member(&node.body, "name")
+                    .and_then(text)
+                    .is_some_and(is_self_name)
+                {
+                    if self.protocol_parameter_type(&id)? != ValueType::Reference(context.clone()) {
+                        return Err(fault("timed-predicate-self-has-model-context"));
+                    }
+                    binders.push(key);
+                }
+                continue;
+            }
+            pending.extend(node.body.reference_targets().into_iter().cloned());
+        }
+        if binders.len() > 1 {
+            return Err(fault("timed-predicate-has-one-self-binder"));
+        }
+        let types = binders
+            .iter()
+            .map(|_| ValueType::Reference(context.clone()))
+            .collect();
+        self.checked_timed_predicate(
+            self.node_key(expression)
+                .ok_or_else(|| fault("timed-predicate-node-is-admitted"))?,
+            binders,
+            types,
+            None,
+            None,
+        )
+    }
+
     #[implements("FR-940-AC-29", "FR-940-AC-39")]
     fn timed_model_nodes(&self) -> Vec<&CheckedNodeId> {
         self.package()
@@ -165,16 +233,14 @@ impl BarePackage<'_> {
                 .and_then(text)
                 .ok_or_else(|| fault("timed-predicate-binder-has-a-name"))?
                 .to_owned();
-            let Some(slot) = projected.projection().local_slot(binder) else {
-                continue;
-            };
-            // Timed evaluation supplies self and quantified element bindings,
-            // not unused operation parameters. Keep only locals the predicate
-            // actually reads in the runtime binding frame.
-            if projected.projection().reads_local(slot) {
-                parameters.push((name, value_type));
-                runtime_binders.push(binder.clone());
-            }
+            projected
+                .projection()
+                .local_slot(binder)
+                .ok_or_else(|| fault("timed-predicate-binder-has-a-runtime-slot"))?;
+            // Preserve the admitted runtime parameter positions even when a
+            // conjunct does not read self or one of its element bindings.
+            parameters.push((name, value_type));
+            runtime_binders.push(binder.clone());
         }
         let reads_self = binders
             .first()
@@ -191,15 +257,18 @@ impl BarePackage<'_> {
         Ok(package_predicate(parameters, package, reads_self))
     }
 
-    /// Read every timed node into dense delay tables. Only a source-owned
-    /// base Time dimension, direct non-affine unit and required clock places
-    /// outside collection slots are supported. The error identifies an
-    /// unread timed node; no partially reconstructed tables are returned.
+    /// Read each admitted timed model through its original time source,
+    /// clock-place identities and shared provider clause tables. The error
+    /// identifies an unread node; no partial tables are returned.
     #[implements("FR-940-AC-39")]
     #[implements("FR-940-AC-29")]
     pub fn direct_dense_tables(
         &self,
         state: &StateModel,
+        operation_table: &OperationTable,
+        roots: &[TimedModelNodes],
+        keys: &fsl_package_base::wire_id::WireGraph,
+        preparation: &mut crate::input_preparation::InputPreparation<'_>,
     ) -> Result<
         (
             Vec<(ProviderTimedModel, TimedModelFacts)>,
@@ -207,17 +276,19 @@ impl BarePackage<'_> {
         ),
         BareTimedModelFailure,
     > {
-        let timed = self.timed_model_nodes();
-        let Some(first) = timed.first() else {
+        preparation
+            .work(1)
+            .map_err(BareTimedModelFailure::Stopped)?;
+        let Some(first) = roots.first().map(|root| &root.metadata.node_id) else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let failure = || BareTimedModelFailure::Unread((*first).clone());
-        let roots = TimedModelNodes::from_admitted(self.package()).map_err(|_| failure())?;
-        let declarations = self.clock_declarations().map_err(|_| failure())?;
-        let state_clauses = self.state_clause_declarations().map_err(|_| failure())?;
-        let operation_table = state
-            .operation_table(&std::collections::BTreeMap::new())
-            .map_err(|_| failure())?;
+        let failure = || BareTimedModelFailure::Unread(first.clone());
+        let declarations = self
+            .clock_declarations()
+            .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
+        let state_clauses = self
+            .state_clause_declarations()
+            .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
         let graph_nodes: std::collections::BTreeMap<_, _> = self
             .package()
             .resolved_graph()
@@ -225,472 +296,65 @@ impl BarePackage<'_> {
             .iter()
             .map(|node| (&node.node_id, node))
             .collect();
-        let graph_ids_by_key: std::collections::BTreeMap<_, _> = graph_nodes
-            .values()
-            .filter_map(|node| {
-                self.node_key(&node.node_id)
-                    .map(|key| (key, node.node_id.clone()))
-            })
-            .collect();
+        let mut graph_ids_by_key = std::collections::BTreeMap::new();
+        for node in graph_nodes.values() {
+            let key = keys
+                .try_key_native(&node.node_id, preparation)
+                .map_err(|_| {
+                    preparation
+                        .first_stop()
+                        .map(BareTimedModelFailure::Stopped)
+                        .unwrap_or_else(|| failure())
+                })?;
+            preparation
+                .storage(
+                    1,
+                    std::mem::size_of::<(filament_exact::NodeKey, CheckedNodeId)>() as u128,
+                )
+                .map_err(BareTimedModelFailure::Stopped)?;
+            graph_ids_by_key.insert(key, node.node_id.clone());
+        }
         let mut consumed = BTreeSet::new();
         let mut selections = BTreeSet::new();
         let mut models = Vec::new();
         let mut sources = Vec::new();
         for root in roots {
+            preparation
+                .work(1)
+                .map_err(BareTimedModelFailure::Stopped)?;
             let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
-            if root.source.kind != CheckedTimeSourceKind::Dense || !root.urgencies.is_empty() {
-                return Err(bad());
-            }
-            let model_node = self.node_key(&root.model).ok_or_else(bad)?;
+            let model_node = keys.try_key_native(&root.model, preparation).map_err(|_| {
+                preparation
+                    .first_stop()
+                    .map(BareTimedModelFailure::Stopped)
+                    .unwrap_or_else(bad)
+            })?;
             let model = state.direct_dense_model(&model_node).ok_or_else(bad)?;
             if !selections.insert(model.model().to_owned()) {
                 return Err(bad());
             }
-            let unit_node = self.node_key(&root.source.unit).ok_or_else(bad)?;
-            let time_dimension = self.node_key(&root.time_dimension).ok_or_else(bad)?;
-            let (unit, nominal_nodes) = self
-                .units
-                .direct_time_nodes(self.package(), &unit_node, &time_dimension)
-                .ok_or_else(bad)?;
-            let mut regions = self
-                .package()
-                .source_map()
-                .iter()
-                .filter(|entry| {
-                    entry.node_id == root.source.metadata.node_id
-                        && entry.role == CheckedOccurrenceRole::Expression
-                })
-                .flat_map(|entry| &entry.regions);
-            let region = regions.next().ok_or_else(bad)?;
-            if regions.next().is_some() {
-                return Err(bad());
-            }
-            let region = crate::read::source_region(region).map_err(|_| bad())?;
-            let Some(filament_contract_model::CheckedNodeOwner::Source {
-                authority,
-                identity,
-            }) = root.metadata.owner.as_ref()
-            else {
-                return Err(bad());
+            let source = self.timed_source(root, &model, &model_node, state, operation_table)?;
+            let (places, place_clocks, joined) = self.timed_places(root, &model, &declarations)?;
+            let parameter_ranges =
+                self.timed_parameter_ranges(root, &model, state, operation_table, &state_clauses)?;
+            let clauses = clauses::TimedClauses {
+                package: self,
+                root,
+                state,
+                operation_table,
+                model: &model,
+                state_clauses: &state_clauses,
+                place_clocks: &place_clocks,
+                graph_nodes: &graph_nodes,
+                graph_ids_by_key: &graph_ids_by_key,
             };
-            if region.source().authority() != authority.as_ref()
-                || region.source().identity() != identity.as_ref()
-            {
-                return Err(bad());
-            }
-            let source = ModelTimeSource {
-                model: model.model().to_owned(),
-                model_node: model_node.clone(),
-                span: fsl_foundation::Span {
-                    start: usize::try_from(region.start()).map_err(|_| bad())?,
-                    end: usize::try_from(region.end()).map_err(|_| bad())?,
-                },
-                declared_in: Some(region.source().clone()),
-                tick_operation_key: None,
-                tick_operation_span: None,
-                tick_operation_anchor: None,
-                source: TimeSourceKind::Dense,
-                unit,
-                unit_node,
-                time_dimension,
-                nominal_nodes,
-            };
-            let mut places = Vec::new();
-            let mut place_clocks = std::collections::BTreeMap::new();
-            let mut joined = BTreeSet::new();
-            for clock in model.clocks() {
-                let template = declarations
-                    .source()
-                    .clock_template_rows(clock.path(), clock.resolved_path())
-                    .map_err(|_| bad())?;
-                let origin = declarations
-                    .source()
-                    .clock_origin_rows(clock.path(), clock.resolved_path())
-                    .map_err(|_| bad())?;
-                let mut matching = Vec::new();
-                for place in &root.clock_places {
-                    if place.model != root.model
-                        || place
-                            .path
-                            .iter()
-                            .any(|step| matches!(step, ClockPathStep::Slot { .. }))
-                    {
-                        return Err(BareTimedModelFailure::Unread(
-                            place.metadata.node_id.clone(),
-                        ));
-                    }
-                    if declarations.clock_template(place).map_err(|_| bad())? == template
-                        && declarations.clock_origin(place).map_err(|_| bad())? == origin
-                    {
-                        matching.push(place);
-                    }
-                }
-                let [place] = matching.as_slice() else {
-                    return Err(bad());
-                };
-                if !joined.insert(place.metadata.node_id.clone()) {
-                    return Err(bad());
-                }
-                places.push(self.node_key(&place.metadata.node_id).ok_or_else(bad)?);
-                place_clocks.insert(
-                    place.metadata.node_id.clone(),
-                    ClockId::from_index(places.len() - 1),
-                );
-            }
-            if joined.len() != root.clock_places.len() {
-                return Err(bad());
-            }
-            let constraint = |id: &CheckedNodeId| {
-                let checked = root
-                    .constraints
-                    .iter()
-                    .find(|constraint| &constraint.metadata.node_id == id)
-                    .ok_or_else(bad)?;
-                let CheckedConstraintTarget::Place { place, slots, .. } = &checked.target else {
-                    return Err(bad());
-                };
-                if !slots.is_empty() {
-                    return Err(bad());
-                }
-                let clock = *place_clocks.get(place).ok_or_else(bad)?;
-                let operation = match checked.comparison {
-                    ClockComparison::Lt => ClockOp::Less,
-                    ClockComparison::Le => ClockOp::LessOrEqual,
-                    ClockComparison::Eq => ClockOp::Equal,
-                    ClockComparison::Ge => ClockOp::GreaterOrEqual,
-                    ClockComparison::Gt => ClockOp::Greater,
-                };
-                let bound = package_rational(&checked.bound).ok_or_else(bad)?;
-                Ok(package_constraint(
-                    clock,
-                    Vec::new(),
-                    Vec::new(),
-                    None,
-                    operation,
-                    bound,
-                    self.node_key(&checked.metadata.node_id).ok_or_else(bad)?,
-                    None,
-                ))
-            };
-            let operation = |anchor: &CheckedNodeId,
-                             observation: Observation|
-             -> Result<
-                (
-                    ClauseOperation,
-                    usize,
-                    String,
-                    filament_exact::EffectiveId,
-                    filament_exact::NodeKey,
-                ),
-                BareTimedModelFailure,
-            > {
-                let frame = self.protocol_operation(anchor).map_err(|_| bad())?;
-                let matching = state_clauses
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, clause)| {
-                        clause.operation.as_ref().is_some_and(|operation| {
-                            operation.declaring == frame.declaring
-                                && operation.operation == frame.operation
-                        }) && clause.observation == observation
-                    })
-                    .collect::<Vec<_>>();
-                let [(index, clause)] = matching.as_slice() else {
-                    if matching.len() > 1 {
-                        return Err(match observation {
-                            Observation::Pre => BareTimedModelFailure::MultiplePreconditions {
-                                node: anchor.clone(),
-                                count: matching.len(),
-                            },
-                            Observation::Post => BareTimedModelFailure::MultiplePostconditions {
-                                node: anchor.clone(),
-                                count: matching.len(),
-                            },
-                            Observation::Current => {
-                                BareTimedModelFailure::Unread(root.metadata.node_id.clone())
-                            }
-                        });
-                    }
-                    return Err(bad());
-                };
-                let declaration = operation_table
-                    .declared_by(frame.declaring.clone())
-                    .iter()
-                    .find(|declaration| declaration.name() == frame.operation)
-                    .cloned()
-                    .ok_or_else(bad)?;
-                Ok((
-                    package_clause_operation(frame.declaring, declaration),
-                    *index,
-                    clause.name.clone(),
-                    clause.context.clone(),
-                    clause.identity.clone(),
-                ))
-            };
-            let mut guards = Vec::new();
-            for guard in &root.guards {
-                if guard.point_anchor.is_some() {
-                    return Err(bad());
-                }
-                let (operation, index, clause, context, clause_node) =
-                    operation(&guard.operation, Observation::Pre)?;
-                let mut parts = Vec::with_capacity(guard.parts.len());
-                for part in &guard.parts {
-                    if !part.binders.is_empty() || part.quantifier.is_some() {
-                        return Err(bad());
-                    }
-                    let predicate = self.node_key(&part.predicate).ok_or_else(bad)?;
-                    let state_clause = self
-                        .project_state_clause(&clause_node, &clause)
-                        .map_err(|_| bad())?;
-                    let predicate_owner = (clause.clone(), state_clause.owner_index());
-                    let predicate_node = graph_nodes.get(&part.predicate).ok_or_else(bad)?;
-                    let mut pending = predicate_node
-                        .body
-                        .reference_targets()
-                        .into_iter()
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    let mut visited = BTreeSet::new();
-                    let mut predicate_binders = Vec::new();
-                    while let Some(reference) = pending.pop() {
-                        if !visited.insert(reference.clone()) {
-                            continue;
-                        }
-                        if self.package().node_kind(&reference)
-                            == Some(CheckedNodeKind::Value(ValueForm::Parameter))
-                        {
-                            let node = graph_nodes.get(&reference).ok_or_else(bad)?;
-                            let level = group_member(&node.body, "level")
-                                .and_then(crate::protocol_view::integer)
-                                .ok_or_else(bad)?;
-                            predicate_binders.push((level, reference));
-                            continue;
-                        }
-                        if let Some(node) = graph_nodes.get(&reference) {
-                            pending.extend(node.body.reference_targets().into_iter().cloned());
-                        }
-                    }
-                    let has_self = predicate_binders.iter().any(|(level, binder)| {
-                        *level == 0
-                            && graph_nodes
-                                .get(binder)
-                                .and_then(|node| group_member(&node.body, "name"))
-                                .and_then(text)
-                                == Some("self")
-                    });
-                    if !has_self {
-                        if let Some(source_self) = state_clause
-                            .binders()
-                            .first()
-                            .and_then(|key| graph_ids_by_key.get(key))
-                        {
-                            let node = graph_nodes.get(source_self).ok_or_else(bad)?;
-                            let level = group_member(&node.body, "level")
-                                .and_then(crate::protocol_view::integer)
-                                .ok_or_else(bad)?;
-                            if level != 0
-                                || group_member(&node.body, "name").and_then(text) != Some("self")
-                            {
-                                return Err(bad());
-                            }
-                            predicate_binders.push((level, source_self.clone()));
-                        }
-                    }
-                    predicate_binders.sort_by_key(|(level, _)| *level);
-                    if predicate_binders
-                        .windows(2)
-                        .any(|pair| pair[0].0 == pair[1].0)
-                    {
-                        return Err(bad());
-                    }
-                    let predicate_binder_ids = predicate_binders
-                        .into_iter()
-                        .map(|(_, binder)| binder)
-                        .collect::<Vec<_>>();
-                    let predicate_binders = predicate_binder_ids
-                        .iter()
-                        .map(|binder| self.node_key(binder).ok_or_else(bad))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let parameter_types = predicate_binder_ids
-                        .iter()
-                        .map(|binder| self.protocol_parameter_type(binder).map_err(|_| bad()))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let data = self
-                        .checked_timed_predicate(
-                            predicate,
-                            predicate_binders,
-                            parameter_types,
-                            Some(predicate_owner),
-                            None,
-                        )
-                        .map_err(|_| bad())?;
-                    let clocks = part
-                        .constraints
-                        .iter()
-                        .map(constraint)
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let part = package_part(
-                        Some(data),
-                        Vec::new(),
-                        Vec::new(),
-                        Vec::new(),
-                        Vec::new(),
-                        false,
-                        clocks,
-                    )
-                    .ok_or_else(bad)?;
-                    parts.push(part);
-                }
-                guards.push(
-                    package_guard(
-                        clause,
-                        operation,
-                        parts,
-                        index,
-                        context,
-                        self.node_key(&guard.metadata.node_id).ok_or_else(bad)?,
-                        None,
-                    )
-                    .ok_or_else(bad)?,
-                );
-            }
-            let mut resets = Vec::new();
-            for reset in &root.resets {
-                if reset.point_anchor.is_some() {
-                    return Err(bad());
-                }
-                let (operation, index, clause, context, _clause_node) =
-                    operation(&reset.operation, Observation::Post)?;
-                let CheckedResetTarget::Place { place, slots, .. } = &reset.target else {
-                    return Err(bad());
-                };
-                if !slots.is_empty() {
-                    return Err(bad());
-                }
-                let clock = *place_clocks.get(place).ok_or_else(bad)?;
-                let value = package_rational(&reset.value).ok_or_else(bad)?;
-                let reset_origin = self.node_key(&reset.metadata.node_id).ok_or_else(bad)?;
-                let reset = package_reset(clock, value, reset_origin.clone(), None, Vec::new());
-                resets.push(
-                    package_resets(
-                        clause,
-                        operation,
-                        vec![reset],
-                        Vec::new(),
-                        Vec::new(),
-                        Vec::new(),
-                        index,
-                        context,
-                        reset_origin,
-                        None,
-                    )
-                    .ok_or_else(bad)?,
-                );
-            }
-            let mut invariants = Vec::new();
-            let invariant_context = state
+            let guards = clauses.guards()?;
+            let resets = clauses.resets()?;
+            let context = state
                 .direct_dense_model_context(&model_node)
                 .ok_or_else(bad)?;
-            for invariant in &root.invariants {
-                if !invariant.binders.is_empty() {
-                    return Err(bad());
-                }
-                let expression = self.node_key(&invariant.predicate).ok_or_else(bad)?;
-                // Resolve the invariant's implicit self binder from the
-                // predicate's own references. State-clause binders have
-                // unrelated identities and cannot stand in for this one.
-                let predicate = self
-                    .package()
-                    .resolved_graph()
-                    .nodes
-                    .iter()
-                    .find(|node| node.node_id == invariant.predicate)
-                    .ok_or_else(bad)?;
-                let mut pending = predicate
-                    .body
-                    .reference_targets()
-                    .into_iter()
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let mut visited = BTreeSet::new();
-                let mut referenced_parameters = Vec::new();
-                while let Some(reference) = pending.pop() {
-                    if !visited.insert(reference.clone()) {
-                        continue;
-                    }
-                    if self.package().node_kind(&reference)
-                        == Some(CheckedNodeKind::Value(ValueForm::Parameter))
-                    {
-                        referenced_parameters.push(reference);
-                        continue;
-                    }
-                    if let Some(node) = self
-                        .package()
-                        .resolved_graph()
-                        .nodes
-                        .iter()
-                        .find(|node| node.node_id == reference)
-                    {
-                        pending.extend(node.body.reference_targets().into_iter().cloned());
-                    }
-                }
-                let mut self_binders = referenced_parameters
-                    .into_iter()
-                    .filter_map(|id| {
-                        let node = self
-                            .package()
-                            .resolved_graph()
-                            .nodes
-                            .iter()
-                            .find(|node| node.node_id == id)?;
-                        let name = group_member(&node.body, "name").and_then(text)?;
-                        if !is_self_name(name) {
-                            return None;
-                        }
-                        let parameter_type = self.protocol_parameter_type(&id).ok()?;
-                        let ValueType::Reference(context) = &parameter_type else {
-                            return None;
-                        };
-                        Some((id.clone(), context.clone()))
-                    })
-                    .collect::<Vec<_>>();
-                self_binders.sort_by(|left, right| left.0.cmp(&right.0));
-                self_binders.dedup_by(|left, right| left.0 == right.0);
-                let [(self_binder, context)] = self_binders.as_slice() else {
-                    return Err(bad());
-                };
-                if context != &invariant_context {
-                    return Err(bad());
-                }
-                let context = context.clone();
-                let self_binder = self.node_key(self_binder).ok_or_else(bad)?;
-                let data = self
-                    .checked_timed_predicate(
-                        expression,
-                        vec![self_binder],
-                        vec![ValueType::Reference(context.clone())],
-                        None,
-                        None,
-                    )
-                    .map_err(|_| bad())?;
-                let bounds = invariant
-                    .bounds
-                    .iter()
-                    .map(constraint)
-                    .collect::<Result<Vec<_>, _>>()?;
-                let alternative = package_alternative(Vec::new(), data);
-                invariants.push(
-                    package_invariant(
-                        context,
-                        vec![alternative],
-                        bounds,
-                        Vec::new(),
-                        self.node_key(&invariant.metadata.node_id).ok_or_else(bad)?,
-                    )
-                    .ok_or_else(bad)?,
-                );
-            }
+            let invariants = clauses.invariants(&context)?;
+            let (urgencies, urgency_nodes) = clauses.urgencies(&context)?;
             let consumed_model_nodes = std::iter::once(root.metadata.node_id.clone())
                 .chain(std::iter::once(root.source.metadata.node_id.clone()))
                 .chain(
@@ -713,6 +377,7 @@ impl BarePackage<'_> {
                         .iter()
                         .map(|constraint| constraint.metadata.node_id.clone()),
                 )
+                .chain(urgency_nodes)
                 .chain(joined);
             for id in consumed_model_nodes {
                 if !consumed.insert(id) {
@@ -720,6 +385,9 @@ impl BarePackage<'_> {
                 }
             }
             let model = model.with_package_places(places).ok_or_else(bad)?;
+            let model = model
+                .with_package_clock_parameters(&parameter_ranges)
+                .ok_or_else(bad)?;
             models.push(
                 model
                     .with_package_clauses(
@@ -737,12 +405,22 @@ impl BarePackage<'_> {
                             .collect(),
                     )
                     .ok_or_else(bad)?
+                    .with_package_urgencies(urgencies)
                     .publish(),
             );
             sources.push(source);
         }
-        if let Some(node) = timed.iter().find(|node| !consumed.contains(**node)) {
-            return Err(BareTimedModelFailure::Unread((*node).clone()));
+        for node in &self.package().resolved_graph().nodes {
+            preparation
+                .work(1)
+                .map_err(BareTimedModelFailure::Stopped)?;
+            if matches!(
+                self.package().node_kind(&node.node_id),
+                Some(CheckedNodeKind::TimedModel(_))
+            ) && !consumed.contains(&node.node_id)
+            {
+                return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
+            }
         }
         Ok((models, sources))
     }

@@ -164,7 +164,9 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
 
     fn admitted<T>(&self, result: Result<T, Stop>) -> Check<T, R::Stop> {
         result.map_err(|stop| match stop {
-            Stop::Allocation => ReplayStop::Resource(self.resources.allocation()),
+            Stop::Allocation | Stop::IdentityCopy(_) => {
+                ReplayStop::Resource(self.resources.allocation())
+            }
             Stop::Work => ReplayStop::Resource(self.resources.denied()),
             Stop::Automaton(_) | Stop::Plan(_) | Stop::Key(_) => {
                 ReplayStop::Product(TaskProductReplayRefusal::Transition)
