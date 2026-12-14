@@ -506,7 +506,7 @@ fn settle_item(subject: &Subject<'_>, outcome: RefinementOutcome) -> RefinementR
 #[trace("FR-144-AC-12", "FR-145-AC-10", "FR-630-AC-14")]
 fn protocol_refinement_replay_disagreement_retains_target_assumptions_and_failures() {
     use crate::refinement_certificate::{protocol_outcome, protocol_request, protocol_world};
-    let world = protocol_world("1");
+    let world = protocol_world(1);
     let mut safety = protocol_outcome(&world);
     let SafetyOutcome::Violated { counterexample, .. } = &mut safety else {
         panic!("a mapped value of one differs from the abstract initial zero");
