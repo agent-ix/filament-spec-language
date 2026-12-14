@@ -82,7 +82,10 @@ fn replay(
     )
 }
 
-fn settle(world: &World<'_>, outcome: SafetyOutcome) -> ModelCheckRecord {
+fn settle(
+    world: &World<'_>,
+    outcome: SafetyOutcome,
+) -> ModelCheckRecord<fsl_replay::ConcreteTransition> {
     let certified = SimulationCertificateRequest {
         concrete_protocol_binding: None,
         abstract_protocol_binding: None,

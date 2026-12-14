@@ -3,6 +3,7 @@
 //! checks it and FR-148 decides a model refinement against an abstract
 //! protocol subject, with protocol-state replay inputs kept explicit.
 
+mod concrete_rows;
 mod concrete_scheduler;
 mod false_claim;
 
@@ -1076,6 +1077,7 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
     assert!(witness.path.steps[loop_entry..].iter().any(|step| {
         step.concrete
             .as_ref()
+            .and_then(fsl_replay::ConcreteTransition::application)
             .is_some_and(|transition| transition.operation() == peek)
     }));
     let commit = operation_identity_text(&key(crate::refinement_fixture::CAS, "Counter/commitA"))
@@ -1083,6 +1085,7 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
     assert!(!witness.path.steps[loop_entry..].iter().any(|step| {
         step.concrete
             .as_ref()
+            .and_then(fsl_replay::ConcreteTransition::application)
             .is_some_and(|transition| transition.operation() == commit)
     }));
     let native_replay_cancel = Cancel::new();
@@ -1320,16 +1323,19 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     assert!(witness.path.steps[loop_entry..].iter().any(|step| {
         step.concrete
             .as_ref()
+            .and_then(fsl_replay::ConcreteTransition::application)
             .is_some_and(|transition| transition.operation().contains("tick0"))
     }));
     assert!(witness.path.steps[loop_entry..].iter().any(|step| {
         step.concrete
             .as_ref()
+            .and_then(fsl_replay::ConcreteTransition::application)
             .is_some_and(|transition| transition.operation().contains("tick1"))
     }));
     assert!(!witness.path.steps[loop_entry..].iter().any(|step| {
         step.concrete
             .as_ref()
+            .and_then(fsl_replay::ConcreteTransition::application)
             .is_some_and(|transition| transition.operation().contains("inc"))
     }));
     assert!(matches!(
@@ -3503,8 +3509,8 @@ fn run_peeks(world: &World) -> SafetyOutcome {
 
 fn peek_source(first: &str, fallback: &str) -> String {
     protocol_refinement().replace("run sequence Main { }", "run sequence Main {
-        attempt A by w on Impl::Counter::peek contracts [] as (first: Impl::Counter) { true };
-        attempt B by w on Impl::Counter::peek contracts [] as (second: Impl::Counter) { true };
+        attempt A by w on Impl::Counter::peek contracts [] as (peekA: Impl::Counter) { true };
+        attempt B by w on Impl::Counter::peek contracts [] as (peekB: Impl::Counter) { true };
     }").replace("step Impl::Counter::peek -> stutter;", &format!("history Impl::Counter.touched : Boolean = false {{ on Impl::Counter::peek : not pre(self.touched); }}
         step Impl::Run::A -> {first};
         step Impl::Counter::peek -> {fallback};"))
@@ -3990,7 +3996,7 @@ fn a_protocol_enabled_class_the_concrete_loop_never_takes_is_hidden_unfair_and_r
                 unfair.concrete_request(AUX_UNLIMITED),
                 fsl_replay::RefinementRead::name(&unfair.refinement()),
                 vec![unfair.abstract_initial()],
-                forever_binding(&unit, &world),
+                forever_binding(&unit, &unfair),
                 &filament_exact::Cancel::new(),
             ),
             &counterexample,

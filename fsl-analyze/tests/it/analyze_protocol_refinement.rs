@@ -60,7 +60,9 @@ fn protocol_subject() -> Value {
 #[test]
 fn protocol_concrete_refinement_package_reads_back() {
     let item = analyze_handover("protocol-concrete-refinement", &unit(), None);
-    assert_eq!(item["category"], "proved", "{item}");
+    assert_eq!(item["category"], "success", "{item}");
+    assert_eq!(item["record"]["result"], "proved", "{item}");
+    assert_eq!(item["record"]["certification"], "certified", "{item}");
 }
 
 #[trace("FR-144-AC-11")]
@@ -68,8 +70,8 @@ fn protocol_concrete_refinement_package_reads_back() {
 fn protocol_concrete_refinement_max_states_is_incomplete() {
     let item = analyze_handover("protocol-concrete-refinement-limited", &unit(), Some(1));
     assert_eq!(item["category"], "incomplete", "{item}");
-    let evidence = json!({"limit":"max_states","value":"1","setting":"model_check.max_states"});
-    assert!(item.to_string().contains(&evidence.to_string()), "{item}");
+    let evidence = json!({"kind":"limit-reached","limit":"max_states","value":1,"setting":"model_check.max_states"});
+    assert_eq!(item["record"]["cause"], evidence, "{item}");
 }
 
 #[trace("FR-214-AC-6")]
