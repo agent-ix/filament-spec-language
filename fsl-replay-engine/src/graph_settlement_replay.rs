@@ -2,13 +2,13 @@
 //! Graph evidence acquisition bound to the settlement's checked owner.
 
 use filament_exact::Cancel;
-use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::certificate::subject::vocabulary::{
     CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay,
 };
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::request::package::ReplayPackage;
 use fsl_replay_base::result::replay_values::GraphReplayResult;
 use fsl_replay_base::result::{ReplayResult, ReplaySource};
@@ -45,7 +45,7 @@ impl GraphReplayData<'_> {
         claim: &OccurrenceKey,
         clocks: &[fsl_package_base::TemporalClockSelection],
         reading: Option<&TimedReplay>,
-        identity: IdentityLimits,
+        model_limits: ModelCheckLimits,
         cancel: &Cancel,
         owner: &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
@@ -123,6 +123,50 @@ impl GraphReplayData<'_> {
         };
         let (byte_provision, dependencies, emission_selections) =
             source_transport.unwrap_or_default();
+        // Only these model settings belong to graph replay's wire domain. The
+        // other stage entries retain their original reader/certificate owners.
+        let mut stage_limits = self.stage_limits;
+        let model_settings = [
+            (
+                "model_check.max_states",
+                u64::try_from(model_limits.limits.max_states).unwrap_or(u64::MAX),
+            ),
+            (
+                "model_check.max_transitions",
+                u64::try_from(model_limits.limits.max_transitions).unwrap_or(u64::MAX),
+            ),
+            (
+                "model_check.max_automaton_states",
+                model_limits.max_automaton_states,
+            ),
+            ("identity.input_bytes", model_limits.identity.input_bytes),
+        ];
+        for (name, value) in model_settings {
+            if let Some(claimed) = stage_limits.get(name) {
+                if *claimed != value {
+                    return Err(ReplayRefusal::Request(
+                        fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch,
+                    ));
+                }
+                continue;
+            }
+            owner
+                .admit_work(1)
+                .map_err(ReplayRefusal::OutputAdmission)?;
+            let requested = name
+                .len()
+                .checked_add(std::mem::size_of::<(String, u64)>())
+                .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+            owner
+                .admit_output_materialization(requested)
+                .map_err(ReplayRefusal::OutputAdmission)?;
+            let mut owned_name = String::new();
+            owned_name.try_reserve_exact(name.len()).map_err(|_| {
+                ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested }
+            })?;
+            owned_name.push_str(name);
+            stage_limits.insert(owned_name, value);
+        }
         let envelope = self.envelope;
         let wire = ReplayRequestWire {
             package: ReplayPackage::read(bytes, self.limits.input_bytes)
@@ -135,7 +179,7 @@ impl GraphReplayData<'_> {
             byte_provision,
             source: ReplaySource::ModelGraph(Box::new(envelope)),
             accounting_limits: selected.limits.meter,
-            stage_limits: self.stage_limits,
+            stage_limits,
             documents: crate::settlement_replay::documents(selected, &[], owner)?,
             certificate: None,
             replay_target: Default::default(),
@@ -151,12 +195,12 @@ impl GraphReplayData<'_> {
                 wire, selected.binding.packages, &subject, &emission_selections,
                 provision.as_ref().ok_or_else(|| fault("graph-source-provision"))?,
                 instance,
-                selected.reference_budget.clone(), identity, self.limits, cancel,
+                selected.reference_budget.clone(), model_limits.identity, self.limits, cancel,
             )?,
             Some((_, supply)) => fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_from_package(
                 wire, selected.binding.packages, supply, &subject,
                 instance,
-                selected.reference_budget.clone(), identity, self.limits, cancel,
+                selected.reference_budget.clone(), model_limits.identity, self.limits, cancel,
             )?,
         };
         match result {

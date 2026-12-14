@@ -2208,7 +2208,7 @@ fn replay_instance(
         claim,
         &[],
         Some(reading),
-        read.form.limits.identity,
+        read.form.limits,
         cancel,
         output_owner,
     )
