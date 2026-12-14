@@ -361,8 +361,8 @@ implementations.
 - `fsl_foundation::task_transition::TaskTransitionIdentity`
 
 The checker guard tests that these types are accepted while a method on one
-of them is still rejected. B-12 now holds 138 type items; B-15 holds 3; the
-combined count is 141.
+of them is still rejected. B-12 now holds 141 type items; B-15 holds 3; the
+combined count is 144.
 
 #### Native interface data (B-12)
 
