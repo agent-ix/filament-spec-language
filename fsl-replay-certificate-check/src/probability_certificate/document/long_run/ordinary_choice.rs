@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-412 source-transition choices, separate from FR-725 semantic action bodies.
 use super::*;
+use fsl_replay_base::product_action::ProductActionError;
 use ix_trace_rs::implements;
 
 #[implements("FR-201-AC-92")]
-fn action_error(error: crate::ProductActionError) -> ProbabilityDocumentError {
+fn action_error(error: ProductActionError) -> ProbabilityDocumentError {
     match error {
-        crate::ProductActionError::Stopped(stop) => stop.into(),
-        crate::ProductActionError::Schedule | crate::ProductActionError::Canonical => {
+        ProductActionError::Stopped(stop) => stop.into(),
+        ProductActionError::Schedule | ProductActionError::Canonical => {
             ProbabilityDocumentError::MalformedMember("policy")
         }
     }
