@@ -48,7 +48,7 @@
     },
     "protocolRefusal": {
       "type": "object", "required": ["stage", "category", "cause", "member", "message"],
-      "properties": {"stage": {"const": "request"}, "category": {"const": "refusal"}, "cause": {"type": "string"}, "member": {"type": "string"}, "message": {"type": "string"}},
+      "properties": {"stage": {"const": "request"}, "category": {"const": "refusal"}, "cause": {"type": "string"}, "member": {"type": "string"}, "message": {"type": "string"}, "setting": {"type": "string"}, "bound": {"type": "integer", "minimum": 0}, "actual": {"type": "integer", "minimum": 0}},
       "unevaluatedProperties": false
     },
     "protocolLimit": {

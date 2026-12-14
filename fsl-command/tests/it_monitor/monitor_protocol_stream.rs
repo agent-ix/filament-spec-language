@@ -259,7 +259,23 @@ fn assert_valid(compiled: &jsonschema::JSONSchema, value: &Value) {
     }
 }
 
+fn monitor_limits() -> command::CommandLimits {
+    command::CommandLimits::monitor(command::MonitorPreparationLimits {
+        work: 16_777_216,
+        storage: 268_435_456,
+    })
+}
+
 fn monitor_under(path: &Path, records: &[u8], cancel: &Cancel) -> Stream {
+    monitor_limited(path, records, cancel, &monitor_limits())
+}
+
+fn monitor_limited(
+    path: &Path,
+    records: &[u8],
+    cancel: &Cancel,
+    caller: &command::CommandLimits,
+) -> Stream {
     static EVENT: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
     static SUMMARY: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
     let event_schema = EVENT.get_or_init(|| schema(command::monitor::MONITOR_EVENT_SCHEMA_1));
@@ -278,10 +294,7 @@ fn monitor_under(path: &Path, records: &[u8], cancel: &Cancel) -> Stream {
             options: &ProviderOptions::default(),
         },
         RunLimits::default(),
-        &command::CommandLimits::monitor(command::MonitorPreparationLimits {
-            work: 16_777_216,
-            storage: 268_435_456,
-        }),
+        caller,
         cancel,
     );
     match result {
@@ -446,11 +459,30 @@ fn a_closure_stream_without_a_root_or_lifecycle_settles_as_the_finite_item() {
     assert!(summary["protocol"]["terminal"]
         .get("certification")
         .is_none());
-    let last_closure = events
+    // The closure record changes the pending closure row: its event is
+    // required before `settled` is read, and its row is the summary's row,
+    // the assessment of the whole recording.
+    let closure_rows = |record: Option<u64>| -> Vec<&Value> {
+        events
+            .iter()
+            .filter(|event| record.is_none_or(|at| event["record"] == at))
+            .filter(|event| event["row"]["obligation"]["kind"] == "closure")
+            .collect()
+    };
+    assert!(closure_rows(None)
         .iter()
-        .filter(|event| event["record"] == 4)
-        .collect::<Vec<_>>();
-    assert!(last_closure.iter().all(|event| event["settled"] == true));
+        .any(|event| event["row"]["verdict"] == "pending"));
+    let changed = closure_rows(Some(4));
+    assert_eq!(changed.len(), 1, "{events:?}");
+    assert_eq!(changed[0]["settled"], true);
+    assert_eq!(changed[0]["row"]["verdict"], "satisfied");
+    let summary_row = summary["protocol"]["obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["obligation"]["kind"] == "closure")
+        .expect("the summary's closure row");
+    assert_eq!(&changed[0]["row"], summary_row);
 }
 
 /// FR-644-AC-29: a node repeated outside a repeat settles violated on its
@@ -699,39 +731,6 @@ fn a_cancel_after_the_first_record_counts_one_completed_step() {
     assert_eq!(summary["cancelled"], "requested", "{summary}");
 }
 
-/// SR-002 FND-010: a refusal keeps the whole pointer, a second closure
-/// included.
-#[test]
-#[trace("FR-644-AC-32")]
-fn a_refusal_names_the_record_pointer_and_a_second_closure_is_refused() {
-    let case = Case::new(PROTOCOL);
-    let path = case.request(json!({}));
-    let stream = monitor(
-        &path,
-        &[
-            observe(send(), None),
-            observe(receive(), Some(7)),
-            json!({"closure": closure("closed")}),
-            json!({"closure": closure("closed")}),
-            json!({"end": true}),
-        ],
-    );
-    let (events, _) = completed(&stream, 20);
-    let members: Vec<(u64, &Value)> = events
-        .iter()
-        .filter(|event| event.get("refusal").is_some())
-        .map(|event| {
-            (
-                event["record"].as_u64().unwrap(),
-                &event["refusal"]["member"],
-            )
-        })
-        .collect();
-    assert_eq!(members.len(), 2, "{events:?}");
-    assert_eq!(members[0], (1, &json!("correlates")));
-    assert_eq!(members[1], (3, &json!("closure")));
-}
-
 /// FR-644-AC-36: a protocol request without `recording` is refused before
 /// any record, naming the member.
 #[test]
@@ -745,5 +744,285 @@ fn a_protocol_request_without_a_recording_is_refused_before_any_record() {
     assert!(
         document.to_string().contains("/request/protocol/recording"),
         "{document}"
+    );
+}
+
+fn limited(setting: fsl_foundation::setting::Setting, bound: u64) -> command::CommandLimits {
+    let mut limits = monitor_limits();
+    limits
+        .set(fsl_foundation::setting::SettingName::Stage(setting), bound)
+        .expect("monitor exposes the setting");
+    limits
+}
+
+fn lines_of(stream: &Stream) -> (&[Value], &Value) {
+    match stream {
+        Stream::Lines {
+            events, summary, ..
+        } => (events, summary),
+        Stream::Refused { document, .. } => panic!("refused: {document}"),
+    }
+}
+
+fn row_events(events: &[Value]) -> Vec<&Value> {
+    events
+        .iter()
+        .filter(|event| event.get("row").is_some())
+        .collect()
+}
+
+/// FR-895-AC-69: at `monitor.retained_positions` 2 the third observation
+/// settles the stream; the command reads nothing after it, so a malformed
+/// line and a closure change no count, row or closure and emit no event.
+#[test]
+#[trace("FR-895-AC-69", "FR-644-AC-32")]
+fn the_retention_limit_stops_the_command_before_any_later_record() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    let mut bytes = lines(&[
+        observe(send(), None),
+        observe(receive(), Some(0)),
+        observe(decide(), None),
+    ]);
+    bytes.extend(b"{not json\n");
+    bytes.extend(lines(&[
+        json!({"closure": closure("closed")}),
+        json!({"end": true}),
+    ]));
+    let capped = limited(
+        fsl_foundation::setting::Setting::MonitorRetainedPositions,
+        2,
+    );
+    let stream = monitor_limited(&path, &bytes, &Cancel::new(), &capped);
+    let (events, summary) = lines_of(&stream);
+    let limits: Vec<&Value> = events
+        .iter()
+        .filter(|event| event.get("limit").is_some())
+        .collect();
+    assert_eq!(limits.len(), 1, "{events:?}");
+    assert_eq!(limits[0]["record"], 2);
+    assert_eq!(limits[0]["settled"], true);
+    assert_eq!(
+        limits[0]["limit"],
+        json!({"limit": "node count", "value": 2, "setting": "monitor.retained_positions"})
+    );
+    assert_eq!(events.last(), Some(limits[0]), "no event after the limit");
+    assert!(events.iter().all(|event| event.get("refusal").is_none()));
+    assert_eq!(summary["records"], 3, "{summary}");
+    assert_eq!(summary["refused"], 0, "{summary}");
+    assert_eq!(summary["protocol"]["closure"], "open");
+    assert_eq!(summary["protocol"]["terminal"]["result"], "incomplete");
+    let two = monitor(&path, &[observe(send(), None), observe(receive(), Some(0))]);
+    let (two_events, two_summary) = lines_of(&two);
+    assert_eq!(
+        summary["protocol"]["obligations"],
+        two_summary["protocol"]["obligations"]
+    );
+    assert_eq!(row_events(events), row_events(two_events));
+}
+
+/// FR-644-AC-32: `end` is admitted only as `{"end": true}`. An `end` of
+/// another value, alone or beside an observation or a closure, and a nested
+/// member repeated so that its last value alone would be valid, each refuse
+/// that record; the stream continues and its rows are those of the good
+/// records alone.
+#[test]
+#[trace("FR-644-AC-32", "FR-644-AC-35")]
+fn every_mixed_or_repeated_record_is_refused_and_the_stream_continues() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    let mut bytes = lines(&[
+        json!({"observation": send(), "end": false}),
+        json!({"closure": closure("closed"), "end": null}),
+        json!({"end": false}),
+    ]);
+    let send_text = send().to_string();
+    let repeated = send_text.replacen(
+        "\"node\":\"Flow::Main::Placed\"",
+        "\"node\":\"Flow::Main::Nowhere\",\"node\":\"Flow::Main::Placed\"",
+        1,
+    );
+    assert_ne!(repeated, send_text, "the nested member is repeated");
+    bytes.extend(format!("{{\"observation\":{repeated}}}\n").into_bytes());
+    let good = [observe(send(), None), observe(receive(), Some(0))];
+    bytes.extend(lines(&good));
+    let stream = monitor_under(&path, &bytes, &Cancel::new());
+    let (events, summary) = lines_of(&stream);
+    let refusals: Vec<(u64, &Value)> = events
+        .iter()
+        .filter(|event| event.get("refusal").is_some())
+        .map(|event| {
+            (
+                event["record"].as_u64().unwrap(),
+                &event["refusal"]["member"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        refusals,
+        [
+            (0, &json!("end")),
+            (1, &json!("end")),
+            (2, &json!("end")),
+            (3, &json!("record")),
+        ],
+        "{events:?}"
+    );
+    assert_eq!(summary["refused"], 4);
+    let without = monitor(&path, &good);
+    let (without_events, without_summary) = lines_of(&without);
+    assert_eq!(
+        summary["protocol"]["obligations"],
+        without_summary["protocol"]["obligations"]
+    );
+    let rows = |events: &[Value]| -> Vec<Value> {
+        row_events(events)
+            .iter()
+            .map(|event| event["row"].clone())
+            .collect()
+    };
+    assert_eq!(rows(events), rows(without_events));
+}
+
+/// FR-895-AC-69: a raw line at `observation.input_bytes` is admitted; one
+/// whitespace byte over is refused `stage_limit_exceeded` naming the setting,
+/// with the state unchanged, and the next good record is admitted.
+#[test]
+#[trace("FR-895-AC-69", "FR-644-AC-32")]
+fn a_raw_line_one_byte_over_the_bound_is_refused_with_the_setting() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    let receive_line = observe(receive(), Some(0)).to_string();
+    let send_line = observe(send(), None).to_string();
+    // Pad the first record with whitespace to exactly the bound, the longer
+    // of the two records, so the next record fits.
+    let width = send_line.len().max(receive_line.len());
+    let exact = send_line.replacen(':', &format!(":{}", " ".repeat(width - send_line.len())), 1);
+    assert_eq!(exact.len(), width);
+    let bound = u64::try_from(width).unwrap();
+    let over = exact.replacen(':', ": ", 1);
+    assert_eq!(over.len(), exact.len() + 1);
+    let bytes = format!("{exact}\n{over}\n{receive_line}\n").into_bytes();
+    let capped = limited(
+        fsl_foundation::setting::Setting::ObservationInputBytes,
+        bound,
+    );
+    let stream = monitor_limited(&path, &bytes, &Cancel::new(), &capped);
+    let (events, summary) = lines_of(&stream);
+    let refusals: Vec<&Value> = events
+        .iter()
+        .filter(|event| event.get("refusal").is_some())
+        .collect();
+    assert_eq!(refusals.len(), 1, "{events:?}");
+    assert_eq!(refusals[0]["record"], 1);
+    let refusal = &refusals[0]["refusal"];
+    assert_eq!(refusal["cause"], "stage_limit_exceeded");
+    assert_eq!(refusal["setting"], "observation.input_bytes");
+    assert_eq!(refusal["bound"], bound);
+    assert_eq!(refusal["actual"], bound + 1);
+    assert!(events
+        .iter()
+        .any(|event| event["record"] == 2 && event.get("row").is_some()));
+    let without = monitor_limited(
+        &path,
+        format!("{exact}\n{receive_line}\n").as_bytes(),
+        &Cancel::new(),
+        &capped,
+    );
+    let (_, without_summary) = lines_of(&without);
+    assert_eq!(
+        summary["protocol"]["obligations"],
+        without_summary["protocol"]["obligations"]
+    );
+    assert_eq!(summary["records"], 3);
+    assert_eq!(summary["refused"], 1);
+}
+
+/// FR-644-AC-34: the handle is read after a record is fetched. A handle that
+/// fires while `end` is fetched gives the cancelled prefix summary and no
+/// settlement; one that fires while a malformed line is fetched emits no
+/// refusal.
+#[test]
+#[trace("FR-644-AC-34")]
+fn a_record_fetched_after_cancellation_is_neither_dispatched_nor_refused() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    for last in [
+        json!({"end": true}).to_string().into_bytes(),
+        b"{not json".to_vec(),
+    ] {
+        let cancel = Cancel::new();
+        let trip = cancel.clone();
+        let records = vec![observe(send(), None).to_string().into_bytes(), last]
+            .into_iter()
+            .enumerate()
+            .map(move |(index, line)| {
+                if index == 1 {
+                    trip.cancel(CancelCause::Requested);
+                }
+                Ok(line)
+            });
+        let mut events = Vec::new();
+        let summary = run_with(&path, records, &cancel, &mut |event| {
+            events.push(event.clone());
+        })
+        .expect("a cancelled stream still summarises");
+        assert_eq!(summary["cancelled"], "requested", "{summary}");
+        assert_eq!(summary["records"], 1, "{summary}");
+        assert_eq!(summary["refused"], 0, "{summary}");
+        assert!(summary["protocol"].get("item").is_none(), "{summary}");
+        assert!(
+            events
+                .iter()
+                .all(|event| event["record"] == 0 && event.get("refusal").is_none()),
+            "{events:?}"
+        );
+    }
+}
+
+/// FR-644-AC-32: an observation without its role is refused `missing-member`
+/// at `observation/role`, an unknown correlation names `correlates`; after a
+/// closure, a second closure and an
+/// observation are each refused `invalid-request` naming the record kind.
+#[test]
+#[trace("FR-644-AC-32")]
+fn a_refusal_carries_its_full_location_and_cause_and_a_closed_stream_refuses_by_kind() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    let mut roleless = send();
+    roleless.as_object_mut().unwrap().remove("role");
+    let stream = monitor(
+        &path,
+        &[
+            observe(roleless, None),
+            observe(send(), None),
+            observe(receive(), Some(7)),
+            json!({"closure": closure("closed")}),
+            json!({"closure": closure("closed")}),
+            observe(receive(), Some(1)),
+            json!({"end": true}),
+        ],
+    );
+    let (events, _) = lines_of(&stream);
+    let refusals: Vec<(u64, &Value, &Value)> = events
+        .iter()
+        .filter(|event| event.get("refusal").is_some())
+        .map(|event| {
+            (
+                event["record"].as_u64().unwrap(),
+                &event["refusal"]["member"],
+                &event["refusal"]["cause"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        refusals,
+        [
+            (0, &json!("observation/role"), &json!("missing-member")),
+            (2, &json!("correlates"), &json!("invalid-value")),
+            (4, &json!("closure"), &json!("invalid-request")),
+            (5, &json!("observation"), &json!("invalid-request")),
+        ],
+        "{events:?}"
     );
 }

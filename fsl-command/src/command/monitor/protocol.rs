@@ -80,6 +80,9 @@ enum Record {
 struct Declined {
     member: &'static str,
     message: String,
+    /// The raw line's byte count over `observation.input_bytes`: the record
+    /// is refused `stage_limit_exceeded` naming that setting (FR-895-AC-69).
+    over: Option<(u64, u64)>,
 }
 
 #[implements("FR-644-AC-35")]
@@ -87,12 +90,17 @@ fn read_record(line: &[u8], bound: u64) -> std::result::Result<Record, Declined>
     let declined = |member, message: &str| Declined {
         member,
         message: message.to_owned(),
+        over: None,
     };
-    if u64::try_from(line.len()).map_or(true, |length| length > bound) {
-        return Err(declined(
-            "record",
-            "exceeds the observation input byte bound",
-        ));
+    let actual = u64::try_from(line.len()).unwrap_or(u64::MAX);
+    if actual > bound {
+        return Err(Declined {
+            member: "record",
+            message: format!(
+                "the record has {actual} bytes, over the bound {bound} of observation.input_bytes"
+            ),
+            over: Some((bound, actual)),
+        });
     }
     // Inspect raw names before Value can discard a duplicate.
     if let Err(filament_canonical::ReadError::DuplicateName { .. }) =
@@ -121,10 +129,16 @@ fn read_record(line: &[u8], bound: u64) -> std::result::Result<Record, Declined>
         Some(extra) => Err(Declined {
             member: "record",
             message: format!("`{extra}` is not a member of this record"),
+            over: None,
         }),
         None => Ok(record),
     };
-    if members.remove("end") == Some(Value::Bool(true)) {
+    // `end` is admitted only as `{"end": true}`; its value is read before
+    // the key leaves the record, so an `end` of any other value is refused.
+    if let Some(end) = members.remove("end") {
+        if end != Value::Bool(true) {
+            return Err(declined("end", "is true"));
+        }
         return one(Record::End, members);
     }
     if let Some(closure) = members.remove("closure") {
@@ -171,6 +185,23 @@ fn refusal_body(cause: &str, member: &str, message: String) -> Value {
         "member": member,
         "message": message,
     })
+}
+
+/// The refusal body of a record the stream declined before stepping: an
+/// oversized raw line is FR-255's `stage_limit_exceeded` naming
+/// `observation.input_bytes`, any other an `invalid-request`.
+#[implements("FR-895-AC-69", "FR-644-AC-32")]
+fn declined_body(declined: Declined) -> Value {
+    let Some((bound, actual)) = declined.over else {
+        return refusal_body("invalid-request", declined.member, declined.message);
+    };
+    let mut body = refusal_body("stage_limit_exceeded", declined.member, declined.message);
+    if let Some(members) = body.as_object_mut() {
+        members.insert("setting".to_owned(), json!("observation.input_bytes"));
+        members.insert("bound".to_owned(), json!(bound));
+        members.insert("actual".to_owned(), json!(actual));
+    }
+    body
 }
 
 fn member_of(refusal: &RecordingRefusal) -> String {
@@ -367,6 +398,7 @@ struct Counts {
     stopped: Option<filament_exact::CancelCause>,
 }
 
+#[implements("FR-644-AC-32", "FR-644-AC-34", "FR-895-AC-69")]
 fn stream(
     monitor: &mut ProtocolMonitor<'_, '_>,
     name: &str,
@@ -391,6 +423,12 @@ fn stream(
         };
         // An unreadable record is an I/O failure of the stream, not a refusal.
         let line = line?;
+        // FR-853: a record fetched after the handle fired is neither stepped
+        // nor refused.
+        if let Some(cause) = cancel.cause() {
+            stopped = Some(cause);
+            break;
+        }
         let record = match read_record(&line, bound) {
             Ok(Record::End) => {
                 read = read.saturating_add(1);
@@ -413,10 +451,7 @@ fn stream(
                     index,
                     name,
                     false,
-                    (
-                        "refusal",
-                        refusal_body("invalid-request", declined.member, declined.message),
-                    ),
+                    ("refusal", declined_body(declined)),
                 ));
                 continue;
             }
@@ -424,6 +459,11 @@ fn stream(
         match monitor.step(record) {
             Ok(events) => {
                 read = read.saturating_add(1);
+                // FR-895-AC-69: the retention limit settles the stream; the
+                // command reads no later record.
+                let settled = events
+                    .iter()
+                    .any(|changed| matches!(changed, ProtocolEvent::Limit { .. }));
                 for changed in events {
                     emit(match changed {
                         ProtocolEvent::Row { row, settled } => event(
@@ -436,6 +476,9 @@ fn stream(
                             event(index, name, true, ("limit", limit_value(&limit)))
                         }
                     });
+                }
+                if settled {
+                    break;
                 }
             }
             Err(refusal) => {
@@ -452,7 +495,11 @@ fn stream(
                     (
                         "refusal",
                         refusal_body(
-                            refusal.code().cause(),
+                            if refusal.is_limit() {
+                                "stage_limit_exceeded"
+                            } else {
+                                refusal.code().cause()
+                            },
                             &member_of(&refusal),
                             refusal.to_string(),
                         ),

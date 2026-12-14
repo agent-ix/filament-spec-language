@@ -161,7 +161,7 @@ pub fn recording_prefixes_package(
 /// # Errors
 /// A cancelled [`RecordingRefusal`] when the caller's handle fired.
 #[implements("FR-895-AC-8", "FR-895-AC-68")]
-pub(super) fn monitor_requirement(
+pub fn monitor_requirement(
     run: RequirementRun<'_, '_>,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
     let RequirementRun {

@@ -152,13 +152,14 @@ fn stream(
 }
 
 /// The stream equals the finite item over `recording`: terminal record, rows,
-/// global result, closure, recovery and exit code. Returns the summary.
-fn stream_equals_finite(
+/// global result, closure, recovery and exit code. Returns the summary, the
+/// stream's events and the finite item.
+fn stream_equals_finite_with_events(
     ws: &Workspace,
     name: &str,
     recording: &Value,
     root: Option<&Value>,
-) -> Value {
+) -> (Value, Vec<Value>, Value) {
     let (item, finite_exit) = finite(ws, recording, root);
     let (events, summary, exit) = stream(ws, name, recording, root);
     assert!(
@@ -189,7 +190,16 @@ fn stream_equals_finite(
     if let Some(label) = item["global"].get("label") {
         assert_eq!(&summary["protocol"]["global"]["label"], label, "{summary}");
     }
-    summary
+    (summary, events, item)
+}
+
+fn stream_equals_finite(
+    ws: &Workspace,
+    name: &str,
+    recording: &Value,
+    root: Option<&Value>,
+) -> Value {
+    stream_equals_finite_with_events(ws, name, recording, root).0
 }
 
 /// FR-644-AC-28: a closure and admitted lifecycle prove `Uncertified`, equal
@@ -208,7 +218,38 @@ fn a_qualified_lifecycle_stream_proves_uncertified_as_the_finite_item_does() {
             }
             let root = caller_root(system);
             let recording = complete_recording(system);
-            let summary = stream_equals_finite(ws, "Complete", &recording, Some(&root));
+            let (summary, events, item) =
+                stream_equals_finite_with_events(ws, "Complete", &recording, Some(&root));
+            // The closure record changes the pending closure row;
+            // its event is required before `settled` is read, and its row is
+            // the finite item's.
+            let closure_rows = |record: Option<usize>| -> Vec<&Value> {
+                events
+                    .iter()
+                    .filter(|event| record.is_none_or(|at| event["record"] == at))
+                    .filter(|event| event["row"]["obligation"]["kind"] == "closure")
+                    .collect()
+            };
+            assert!(
+                closure_rows(None)
+                    .iter()
+                    .any(|event| event["row"]["verdict"] == "pending"),
+                "{events:?}"
+            );
+            let at_closure = recording["observations"].as_array().unwrap().len();
+            let changed = closure_rows(Some(at_closure));
+            assert_eq!(changed.len(), 1, "{events:?}");
+            assert_eq!(changed[0]["settled"], true);
+            assert_eq!(changed[0]["row"]["verdict"], "satisfied");
+            let finite_row = item["obligations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["obligation"]["kind"] == "closure")
+                .expect("the finite closure row");
+            for member in ["obligation", "verdict", "witness"] {
+                assert_eq!(changed[0]["row"][member], finite_row[member], "{member}");
+            }
             assert_eq!(
                 summary["protocol"]["terminal"],
                 json!({"result": "proved", "certification": "uncertified"}),
@@ -271,12 +312,53 @@ fn a_pending_failed_and_complete_compensation_stream_equals_the_finite_item() {
             return;
         }
         let root = caller_root(system);
-        for (checkpoint, recovery, attempts) in [
-            (FinalCheckpoint::Activated, "pending", 0),
-            (FinalCheckpoint::Unrecovered, "unrecovered", 1),
-            (FinalCheckpoint::Recovered, "recovered", 1),
-        ] {
-            let recording = authored_checkpoint(system, budget, cancel, definition, checkpoint);
+        // (recording, recovery outcome, compensation verdict, attempt outcomes)
+        let cases = [
+            (
+                authored_checkpoint(
+                    system,
+                    budget,
+                    cancel,
+                    definition,
+                    FinalCheckpoint::Activated,
+                ),
+                "pending",
+                "pending",
+                vec![],
+            ),
+            (
+                authored_checkpoint(
+                    system,
+                    budget,
+                    cancel,
+                    definition,
+                    FinalCheckpoint::Unrecovered,
+                ),
+                "unrecovered",
+                "satisfied",
+                vec!["successful"],
+            ),
+            (
+                authored_checkpoint(
+                    system,
+                    budget,
+                    cancel,
+                    definition,
+                    FinalCheckpoint::Recovered,
+                ),
+                "recovered",
+                "satisfied",
+                vec!["successful"],
+            ),
+            // A real failed attempt, then the qualified recovery.
+            (
+                authored_retry_checkpoint(system, budget, cancel, definition),
+                "recovered",
+                "satisfied",
+                vec!["failed", "successful"],
+            ),
+        ];
+        for (recording, recovery, verdict, attempts) in cases {
             let summary = stream_equals_finite(ws, "Pay", &recording, Some(&root));
             let item = &summary["protocol"]["item"];
             assert_eq!(
@@ -289,13 +371,17 @@ fn a_pending_failed_and_complete_compensation_stream_equals_the_finite_item() {
                 .iter()
                 .find(|row| row["obligation"]["kind"] == "compensation")
                 .expect("the Refund registration row");
-            let outcomes = compensation["attempt_outcomes"]
+            assert_eq!(compensation["verdict"], verdict, "{compensation}");
+            let outcomes: Vec<&str> = compensation["attempt_outcomes"]
                 .as_array()
-                .map_or(0, Vec::len);
+                .map(|outcomes| {
+                    outcomes
+                        .iter()
+                        .map(|outcome| outcome["outcome"].as_str().unwrap())
+                        .collect()
+                })
+                .unwrap_or_default();
             assert_eq!(outcomes, attempts, "{compensation}");
-            if attempts == 1 {
-                assert_eq!(compensation["attempt_outcomes"][0]["outcome"], "successful");
-            }
         }
     });
 }

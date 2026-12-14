@@ -17,8 +17,8 @@ use serde_json::{json, Value};
 
 use crate::protocol_recording::package::{flow, with_package_input};
 use crate::protocol_recording::{
-    complete_observations, compensation_attempt, paid_effect, paid_protocol, paid_recording,
-    recording, workflow_key,
+    compensation_attempt, complete_observations, paid_effect, paid_recording, recording,
+    workflow_key,
 };
 use crate::protocol_system::Case;
 
@@ -218,8 +218,8 @@ fn a_receive_before_its_send_is_refused_for_that_record_and_admitted_after() {
         let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
         let [receive, send, case_yes, finish] = [0, 1, 2, 3].map(|at| &run["observations"][at]);
         let before = rows(&monitor.summary().assessment);
-        let refusal = observation(&mut monitor, receive, Some(0))
-            .expect_err("the send is not admitted yet");
+        let refusal =
+            observation(&mut monitor, receive, Some(0)).expect_err("the send is not admitted yet");
         assert_eq!(refusal.pointer(), Some("/correlates"));
         assert_eq!(refusal.code().cause(), "invalid-value");
         assert_eq!(rows(&monitor.summary().assessment), before);
@@ -254,7 +254,8 @@ fn a_receive_before_its_send_is_refused_for_that_record_and_admitted_after() {
     });
 }
 
-const EVENT_PROFILE: &str = "profile ev = \"filament.temporal.event-position.false-extension/v1\";\n";
+const EVENT_PROFILE: &str =
+    "profile ev = \"filament.temporal.event-position.false-extension/v1\";\n";
 
 /// The order protocol requiring two clauses over `Ack`: `NeverRefused`, whose
 /// guard is false at every recorded `Ack`, and `Refused`, violated by any
@@ -271,6 +272,10 @@ fn requirement_case(extra: &str) -> Case {
 }
 
 fn requirement_case_of(requires: &str, clauses: &str, extra: &str) -> Case {
+    requirement_case_with("record Ack { ok: Boolean; }\n", requires, clauses, extra)
+}
+
+fn requirement_case_with(ack: &str, requires: &str, clauses: &str, extra: &str) -> Case {
     let mut case = flow_case();
     let protocol = flow().replacen(
         "run sequence Main {",
@@ -280,14 +285,16 @@ fn requirement_case_of(requires: &str, clauses: &str, extra: &str) -> Case {
     case.checked = crate::fill::package_with(
         &format!("{}{EVENT_PROFILE}", crate::fill::PROTOCOL_PROFILE),
         &format!(
-            "record Ack {{ ok: Boolean; }}\n{clauses}{}",
+            "{ack}{clauses}{}",
             protocol.replacen("record Ack { ok: Boolean; }\n", "", 1)
         ),
     );
     case
 }
 
-fn requirement_verdicts(assessment: &RecordingAssessment) -> Vec<(Option<String>, RecordingVerdict)> {
+fn requirement_verdicts(
+    assessment: &RecordingAssessment,
+) -> Vec<(Option<String>, RecordingVerdict)> {
     assessment
         .obligations
         .iter()
@@ -332,10 +339,9 @@ fn requirements_assess_equally_on_the_source_and_the_package_route() {
                 .find(|(node, _)| node.as_deref() == Some("temporal:0"))
                 .expect("the first requirement row");
             assert_eq!(never_refused.1, wanted);
-            let refused = package
-                .obligations
-                .iter()
-                .find(|row| row.obligation.kind == "requirement" && row.verdict == RecordingVerdict::Violated);
+            let refused = package.obligations.iter().find(|row| {
+                row.obligation.kind == "requirement" && row.verdict == RecordingVerdict::Violated
+            });
             assert!(
                 refused.is_some() || closure == "open",
                 "{:#?}",
@@ -375,22 +381,33 @@ fn a_satisfied_row_that_becomes_violated_is_provisional_then_settled() {
         };
         let first = requirement_events(observation(&mut monitor, &observations[0], None).unwrap());
         assert!(
-            first.iter().any(|(verdict, settled)| *verdict == RecordingVerdict::Satisfied && !settled),
+            first
+                .iter()
+                .any(|(verdict, settled)| *verdict == RecordingVerdict::Satisfied && !settled),
             "{first:?}"
         );
-        let second = requirement_events(
-            observation(&mut monitor, &observations[1], Some(0)).unwrap(),
+        let second =
+            requirement_events(observation(&mut monitor, &observations[1], Some(0)).unwrap());
+        assert!(
+            second.is_empty(),
+            "an unchanged row is not republished: {second:?}"
         );
-        assert!(second.is_empty(), "an unchanged row is not republished: {second:?}");
         let third = requirement_events(observation(&mut monitor, &later, Some(0)).unwrap());
         assert_eq!(
-            third.iter().find(|(verdict, _)| *verdict == RecordingVerdict::Violated),
+            third
+                .iter()
+                .find(|(verdict, _)| *verdict == RecordingVerdict::Violated),
             Some(&(RecordingVerdict::Violated, true)),
             "{third:?}"
         );
         let run = recording(complete_observations(), local_order(), "closed");
         let closed = close(&mut monitor, &run).expect("closure");
-        assert!(closed.iter().all(|event| matches!(event, ProtocolEvent::Row { settled: true, .. })), "{closed:?}");
+        assert!(
+            closed
+                .iter()
+                .all(|event| matches!(event, ProtocolEvent::Row { settled: true, .. })),
+            "{closed:?}"
+        );
         observation(&mut monitor, &observations[2], None)
             .expect_err("an observation record is refused once the closure is closed");
         assert!(monitor
@@ -419,7 +436,9 @@ fn a_fired_cancel_ends_a_step_and_a_requirement_evaluation_without_a_new_row() {
             observation(&mut monitor, &observations[1], Some(0)).expect_err("cancelled");
         assert!(matches!(
             refusal.native_prefix(),
-            Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(CancelCause::Requested))
+            Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(
+                CancelCause::Requested
+            ))
         ));
         assert_eq!(rows(&monitor.summary().assessment), before);
 
@@ -436,7 +455,9 @@ fn a_fired_cancel_ends_a_step_and_a_requirement_evaluation_without_a_new_row() {
         .expect_err("finite assessment under a cancelled handle");
         assert!(matches!(
             finite.native_prefix(),
-            Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(CancelCause::Requested))
+            Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(
+                CancelCause::Requested
+            ))
         ));
     });
 }
@@ -481,7 +502,9 @@ fn the_retained_positions_limit_settles_the_session_incomplete_without_refusing(
         // SR-002 FND-002: a closure after the limit is absorbed too, and the
         // stream published exactly one limit event.
         let run = recording(complete_observations(), local_order(), "closed");
-        assert!(close(&mut monitor, &run).expect("a closure is absorbed").is_empty());
+        assert!(close(&mut monitor, &run)
+            .expect("a closure is absorbed")
+            .is_empty());
         assert_eq!(rows(&monitor.summary().assessment), two);
         assert!(!monitor.is_closed(), "the absorbed closure closes nothing");
         assert!(monitor.summary().limit.is_some());
@@ -496,7 +519,10 @@ fn the_retained_positions_limit_settles_the_session_incomplete_without_refusing(
             .expect_err("an oversized observation record is refused");
         assert_eq!(
             refusal.code(),
-            filament_semantic_value::catalog::CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
+            filament_semantic_value::catalog::CatalogCode::new(
+                "stage_limit_exceeded",
+                "work-budget-exceeded"
+            )
         );
         assert_eq!(rows(&monitor.summary().assessment), empty);
         // The bound is exact: a record of exactly the bound's bytes is read.
@@ -530,7 +556,10 @@ fn no_stream_verdict_is_certified() {
             observation(&mut monitor, &value, correlates).unwrap();
             assert!(!matches!(
                 monitor.summary().terminal.value(),
-                TerminalValue::Proved { certification: Certification::Certified, .. }
+                TerminalValue::Proved {
+                    certification: Certification::Certified,
+                    ..
+                }
             ));
         }
         close(&mut monitor, &run).unwrap();
@@ -570,34 +599,71 @@ fn stream_equals_finite(case: &Case, name: &str, run: &Value) -> RecordingAssess
     })
 }
 
-fn compensation_of(assessment: &RecordingAssessment) -> (RecordingVerdict, Option<RecordingCause>) {
+fn compensation_of(
+    assessment: &RecordingAssessment,
+) -> (
+    RecordingVerdict,
+    Option<RecordingCause>,
+    Vec<(usize, String)>,
+) {
     let row = assessment
         .obligations
         .iter()
         .find(|row| row.obligation.kind == "compensation")
         .expect("a compensation row");
-    (row.verdict, row.cause)
+    let outcomes = row
+        .attempt_outcomes
+        .iter()
+        .flatten()
+        .map(|outcome| (outcome.observation, outcome.outcome.clone()))
+        .collect();
+    (row.verdict, row.cause, outcomes)
 }
 
 /// Trace: FR-644-AC-30 (the session half), FR-895-AC-64.
 #[test]
 #[trace("FR-644-AC-30", "FR-895-AC-64")]
-fn compensation_pending_and_failed_streams_equal_the_finite_item() {
+fn compensation_pending_failed_and_successful_attempt_streams_equal_the_finite_item() {
     let case = Case::new(&crate::protocol_compensation::pay("true"), &[0]);
     let effect = paid_effect("effect-1", "operation-1");
 
     let pending = paid_recording(json!([effect]));
     let assessed = stream_equals_finite(&case, "Pay", &pending);
-    assert_eq!(compensation_of(&assessed).0, RecordingVerdict::Pending);
+    assert_eq!(
+        compensation_of(&assessed),
+        (RecordingVerdict::Pending, None, vec![])
+    );
 
     let failed = paid_recording(json!([
         effect,
         compensation_attempt("comp-1", "failed", None)
     ]));
-    stream_equals_finite(&case, "Pay", &failed);
+    let assessed = stream_equals_finite(&case, "Pay", &failed);
+    assert_eq!(
+        compensation_of(&assessed),
+        (
+            RecordingVerdict::Pending,
+            None,
+            vec![(1, "failed".to_owned())]
+        )
+    );
 
-
-    let _ = paid_protocol;
+    // An open recording with a successful attempt still awaits its closure;
+    // the completed, recovered case is the fixture's qualified recovery
+    // (it_package monitor_stream).
+    let attempted = paid_recording(json!([
+        effect,
+        compensation_attempt("comp-1", "successful", None)
+    ]));
+    let assessed = stream_equals_finite(&case, "Pay", &attempted);
+    assert_eq!(
+        compensation_of(&assessed),
+        (
+            RecordingVerdict::Pending,
+            None,
+            vec![(1, "successful".to_owned())]
+        )
+    );
 }
 
 /// Trace: FR-644-AC-31, FR-895-AC-52.
@@ -625,7 +691,11 @@ fn a_window_without_a_reading_is_pending_until_the_closure_makes_it_missing() {
     let assessed = stream_equals_finite(&case, "Pay", &closed);
     assert_eq!(
         window(&assessed),
-        (RecordingVerdict::Violated, Some(RecordingCause::Missing), vec![])
+        (
+            RecordingVerdict::Violated,
+            Some(RecordingCause::Missing),
+            vec![]
+        )
     );
 }
 
@@ -672,7 +742,10 @@ fn a_cancel_tripped_during_requirement_evaluation_ends_the_step_with_no_row() {
             observation(&mut monitor, &observations[1], Some(0)).expect("admitted");
             polls.load(Ordering::SeqCst) - before
         };
-        assert!(charges > 2, "the step evaluates requirements under the handle: {charges}");
+        assert!(
+            charges > 2,
+            "the step evaluates requirements under the handle: {charges}"
+        );
         for at in [2, charges / 2, charges] {
             let (cancel, polls, trip) = tripping();
             let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
@@ -684,7 +757,9 @@ fn a_cancel_tripped_during_requirement_evaluation_ends_the_step_with_no_row() {
             assert!(
                 matches!(
                     refusal.native_prefix(),
-                    Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(CancelCause::Requested))
+                    Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(
+                        CancelCause::Requested
+                    ))
                 ),
                 "charge {at}: {refusal:?}"
             );
@@ -693,44 +768,287 @@ fn a_cancel_tripped_during_requirement_evaluation_ends_the_step_with_no_row() {
     });
 }
 
-/// SR-003 FND-003. Trace: FR-644-AC-31.
+fn await_case() -> Case {
+    let body = crate::protocol_replay_mode::await_protocol();
+    let mut case = Case::new(&body, &[0]);
+    case.checked = crate::fill::package_with(
+        &format!(
+            "{}profile t0 = \"filament.temporal.timed/v1\";\n",
+            crate::fill::PROTOCOL_PROFILE,
+        ),
+        &body,
+    );
+    case
+}
+
+/// The rows of `await` node `P::Main::W1` for the recording's instance.
+fn w1_windows(
+    assessment: &RecordingAssessment,
+) -> Vec<(RecordingVerdict, Option<RecordingCause>, Vec<usize>)> {
+    assessment
+        .obligations
+        .iter()
+        .filter(|row| {
+            row.obligation.kind == "window"
+                && row.obligation.node.as_deref() == Some("P::Main::W1")
+                && row.obligation.instance.as_ref() == Some(&workflow_key())
+        })
+        .map(|row| (row.verdict, row.cause, row.witness.clone()))
+        .collect()
+}
+
+/// Trace: FR-644-AC-31, FR-895-AC-52.
 #[test]
-#[trace("FR-644-AC-31")]
-fn an_unrelated_record_keeps_a_window_pending_and_a_late_reading_decides_it() {
-    let case = Case::new(&crate::protocol_compensation::pay("true"), &[0]);
-    let effect = paid_effect("effect-1", "operation-1");
-    let mut late = compensation_attempt("comp-1", "successful", None);
-    late["clocks"] = json!({"c": 130});
-    let run = paid_recording(json!([effect, late]));
-    let window = |assessment: &RecordingAssessment| {
-        assessment
-            .obligations
-            .iter()
-            .find(|row| row.obligation.kind == "window")
-            .map(|row| (row.verdict, row.cause, row.witness.clone()))
-    };
-    with_package_input(&case, "Pay", |input, _| {
+#[trace("FR-644-AC-31", "FR-895-AC-52")]
+fn an_await_stays_pending_through_unrelated_input_and_its_late_reading_settles_it_violated() {
+    let case = await_case();
+    let mut run =
+        crate::protocol_replay_mode::await_recording(&["Start", "W2::Seen2", "W1::Seen1"]);
+    run["closure"] = json!({"state": "open", "premises": []});
+    run["observations"][2]["clocks"] = json!({"c": 2});
+    with_package_input(&case, "P", |input, _| {
         let cancel = Cancel::new();
-        let mut monitor = open(input, "Pay", &cancel, ProtocolMonitorLimits::default());
-        observation(&mut monitor, &run["observations"][0], None).expect("the unrelated record");
-        let pending = window(&monitor.summary().assessment);
-        assert!(
-            pending.as_ref().is_none_or(|(verdict, _, _)| *verdict == RecordingVerdict::Pending),
-            "{pending:?}"
+        let mut monitor = open(input, "P", &cancel, ProtocolMonitorLimits::default());
+        for (at, unrelated) in run["observations"].as_array().unwrap()[..2]
+            .iter()
+            .enumerate()
+        {
+            observation(&mut monitor, unrelated, None).expect("unrelated input");
+            assert_eq!(
+                w1_windows(&monitor.summary().assessment),
+                [(RecordingVerdict::Pending, None, vec![])],
+                "after record {at}"
+            );
+        }
+        let events =
+            observation(&mut monitor, &run["observations"][2], None).expect("the late reading");
+        assert_eq!(
+            w1_windows(&monitor.summary().assessment),
+            [(
+                RecordingVerdict::Violated,
+                Some(RecordingCause::Unexpected),
+                vec![2]
+            )]
         );
-        let events = observation(&mut monitor, &run["observations"][1], None).expect("the late reading");
-        let decided = window(&monitor.summary().assessment).expect("a window row");
-        assert_eq!(decided.0, RecordingVerdict::Violated, "{decided:?}");
-        assert!(!decided.2.is_empty(), "the violation names its reading: {decided:?}");
         assert!(
             events.iter().any(|event| matches!(
                 event,
                 ProtocolEvent::Row { row, settled: true }
-                    if row.obligation.kind == "window" && row.verdict == RecordingVerdict::Violated
+                    if row.obligation.kind == "window"
+                        && row.obligation.node.as_deref() == Some("P::Main::W1")
+                        && row.verdict == RecordingVerdict::Violated
+                        && row.witness == [2]
             )),
             "{events:?}"
         );
     });
-    let finite = stream_equals_finite(&case, "Pay", &run);
-    assert_eq!(window(&finite).map(|(verdict, _, _)| verdict), Some(RecordingVerdict::Violated));
+    let finite = stream_equals_finite(&case, "P", &run);
+    assert_eq!(
+        w1_windows(&finite),
+        [(
+            RecordingVerdict::Violated,
+            Some(RecordingCause::Unexpected),
+            vec![2]
+        )]
+    );
+
+    // The closed control: no W1 reading on a closed recording is Missing.
+    let closed = crate::protocol_replay_mode::await_recording(&["Start", "W2::Seen2", "End"]);
+    let finite = stream_equals_finite(&case, "P", &closed);
+    assert_eq!(
+        w1_windows(&finite),
+        [(
+            RecordingVerdict::Violated,
+            Some(RecordingCause::Missing),
+            vec![]
+        )]
+    );
+}
+
+/// The flow's observations with a nested `flag` record field on each `Ack`.
+fn nested_observations() -> Value {
+    let mut observations = complete_observations();
+    for at in [0, 1] {
+        observations[at]["record"]["flag"] = json!({"up": true});
+    }
+    observations
+}
+
+fn nested_requirement_case() -> Case {
+    requirement_case_with(
+        "record Flag { up: Boolean; }\nrecord Ack { ok: Boolean; flag: Flag; }\n",
+        "requires temporal Refused;\n",
+        "temporal Refused using ev over (a: Ack) clock \"events\" \
+         on each (trigger: Ack) { always[0,0] holds(not a.ok) }\n",
+        "",
+    )
+}
+
+/// FR-895-AC-67: a requirement over a record with a nested record field. The
+/// source route reads both samples and the deciding one violates the clause;
+/// the package route cannot carry the sample and refuses it at its record,
+/// finite and streamed alike, never dropping it into a `Missing` row.
+#[test]
+#[trace("FR-895-AC-67")]
+fn a_nested_record_sample_decides_on_the_source_route_and_is_refused_on_the_package_route() {
+    let case = nested_requirement_case();
+    let run = recording(nested_observations(), local_order(), "closed");
+    let bytes = run.to_string();
+    let source = fsl_analyze::protocol_analysis::recording::assess_recording(
+        &case.checked,
+        bytes.as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("the source route reads the nested samples");
+    assert_eq!(
+        source
+            .obligations
+            .iter()
+            .filter(|row| row.obligation.kind == "requirement")
+            .map(|row| (row.verdict, row.cause))
+            .collect::<Vec<_>>(),
+        [(RecordingVerdict::Violated, Some(RecordingCause::Unexpected))],
+        "a dropped sample would leave the clause Missing"
+    );
+    with_package_input(&case, "Flow", |input, _| {
+        let refusal = recording_assessment_package(
+            input,
+            "Flow",
+            bytes.as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &Default::default(),
+        )
+        .expect_err("the package route refuses the nested sample");
+        assert!(refusal.is_unavailable(), "{refusal:?}");
+        assert_eq!(
+            refusal.pointer(),
+            Some("/observations/0/record"),
+            "{refusal:?}"
+        );
+
+        let cancel = Cancel::new();
+        let mut monitor = open(input, "Flow", &cancel, ProtocolMonitorLimits::default());
+        let before = rows(&monitor.summary().assessment);
+        let refusal = observation(&mut monitor, &nested_observations()[0], None)
+            .expect_err("the stream refuses the nested sample");
+        assert!(refusal.is_unavailable(), "{refusal:?}");
+        assert_eq!(
+            refusal.pointer(),
+            Some("/observations/0/record"),
+            "{refusal:?}"
+        );
+        assert_eq!(rows(&monitor.summary().assessment), before);
+    });
+}
+
+fn starved() -> filament_exact::ScalarLimits {
+    filament_exact::ScalarLimits {
+        work_units: 1,
+        ..fsl_analyze::protocol_analysis::recording::published_accounting()
+    }
+}
+
+/// The source route's assessment under `accounting`.
+fn source_under(
+    case: &Case,
+    bytes: &[u8],
+    accounting: filament_exact::ScalarLimits,
+) -> Result<RecordingAssessment, fsl_analyze::protocol_analysis::recording::RecordingRefusal> {
+    use fsl_analyze::protocol_analysis::recording::{
+        assess_selected_recording, monitor_requirement, RecordingSelection,
+    };
+    let cancel = Cancel::new();
+    assess_selected_recording(
+        &fsl_engine_protocol::protocol_analysis::recording_input::Input::Source(&case.checked),
+        "Flow",
+        bytes,
+        RecordingSelection {
+            monitor_requirement,
+            population: None,
+            capacities: &[],
+            compensation_limits: &Default::default(),
+            execution_instance: Some(&workflow_key()),
+            workflow_bindings: None,
+            cancel: &cancel,
+            accounting,
+        },
+    )
+}
+
+/// FR-895-AC-67: a present sample whose evaluation runs out of accounting is
+/// a typed limit stop on both routes, never a violated `Missing` row; a
+/// requirement with no sample at all is the genuine `Missing` control.
+#[test]
+#[trace("FR-895-AC-67")]
+fn insufficient_accounting_is_a_typed_stop_and_only_an_absent_sample_is_missing() {
+    let present = requirement_case("");
+    let run = recording(complete_observations(), local_order(), "closed");
+    let bytes = run.to_string();
+    let refusal = source_under(&present, bytes.as_bytes(), starved())
+        .expect_err("the source route stops at the accounting limit");
+    assert!(refusal.is_limit(), "{refusal:?}");
+    with_package_input(&present, "Flow", |input, _| {
+        let cancel = Cancel::new();
+        let limits = ProtocolMonitorLimits {
+            accounting: starved(),
+            ..ProtocolMonitorLimits::default()
+        };
+        let mut monitor = open(input, "Flow", &cancel, limits);
+        let before = rows(&monitor.summary().assessment);
+        let refusal = observation(&mut monitor, &complete_observations()[0], None)
+            .expect_err("the package route stops at the accounting limit");
+        assert!(refusal.is_limit(), "{refusal:?}");
+        assert_eq!(rows(&monitor.summary().assessment), before);
+        assert!(monitor
+            .summary()
+            .assessment
+            .obligations
+            .iter()
+            .all(|row| row.cause != Some(RecordingCause::Missing)));
+    });
+
+    let absent = requirement_case_of(
+        "requires temporal Gone;\n",
+        "record Gone { gone: Boolean; }\n\
+         temporal Gone using ev over (g: Gone) clock \"events\" \
+         on each (trigger: Gone) { always[0,0] holds(g.gone) }\n",
+        "",
+    );
+    let missing = vec![(RecordingVerdict::Violated, Some(RecordingCause::Missing))];
+    let requirement_rows = |assessment: &RecordingAssessment| -> Vec<_> {
+        assessment
+            .obligations
+            .iter()
+            .filter(|row| row.obligation.kind == "requirement")
+            .map(|row| (row.verdict, row.cause))
+            .collect()
+    };
+    let source =
+        source_under(&absent, bytes.as_bytes(), starved()).expect("no sample runs no evaluation");
+    assert_eq!(requirement_rows(&source), missing);
+    with_package_input(&absent, "Flow", |input, _| {
+        let finite = recording_assessment_package(
+            input,
+            "Flow",
+            bytes.as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &Default::default(),
+        )
+        .expect("the package route assesses");
+        assert_eq!(requirement_rows(&finite), missing);
+        let cancel = Cancel::new();
+        let limits = ProtocolMonitorLimits {
+            accounting: starved(),
+            ..ProtocolMonitorLimits::default()
+        };
+        let mut monitor = open(input, "Flow", &cancel, limits);
+        for (value, correlates) in the_flow_stream() {
+            observation(&mut monitor, &value, correlates).expect("admitted");
+        }
+        close(&mut monitor, &run).expect("closure");
+        assert_eq!(requirement_rows(&monitor.summary().assessment), missing);
+    });
 }
