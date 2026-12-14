@@ -201,8 +201,9 @@ pub enum PendingFamily {
     /// A value-validity parameter or body form has no package evaluator form.
     ValueShape,
     /// An operation contract whose admitted requirement row and record give
-    /// no item, or a named `pre` or `post` clause over a bounded extent routed
-    /// to the contract check, which has no package evaluator yet (QSL-2934).
+    /// no item. A named `pre` or `post` clause over a bounded extent routed to
+    /// the contract check is answered over a package as over its source; an
+    /// item naming a contract provider is not yet sent to it (QSL-2934).
     OperationContractRequirementRecord,
     /// A name the package carries no row for while it holds a claim whose
     /// name it does not carry ([`fsl_package::AnalysisView::unnamed_claims`]):
@@ -1852,6 +1853,7 @@ fn resolve_names<'s>(
                         detail.insert("node".to_owned(), json!(node));
                         return Ok(Named::Settled(ResolvedItem::Settled {
                             claim_name: Some(name.to_owned()),
+                            scoped: false,
                             record: Box::new(TerminalRecord::disposition_unsupported(
                                 index,
                                 CatalogCode::new("unsupported_construct", "not-yet-implemented"),
@@ -2307,6 +2309,7 @@ fn model_alias(index: RequestIndex, name: &str, identities: &[String]) -> Resolv
     detail.insert("identities".to_owned(), json!(identities));
     ResolvedItem::Settled {
         claim_name: Some(name.to_owned()),
+        scoped: false,
         record: Box::new(TerminalRecord::disposition_invalid_request(
             index,
             CatalogCode::new("invalid_capability", "model-alias"),
@@ -3290,6 +3293,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             detail.insert("member".to_owned(), json!("temporal.subject.protocol"));
             return Ok(Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(
                     TerminalRecord::disposition_declined(
                         index,
@@ -3456,6 +3460,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         {
             return Ok(Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(TerminalRecord::disposition_unsupported(
                     index,
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
@@ -3598,6 +3603,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let settled = |record| {
             Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(record),
             })
         };
@@ -3957,6 +3963,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             detail.insert("member".to_owned(), json!("temporal.max_depth"));
             return Ok(Resolution::Settled(ResolvedItem::Settled {
                 claim_name: Some(name.to_owned()),
+                scoped: false,
                 record: Box::new(TerminalRecord::disposition_invalid_request(
                     index,
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -4003,6 +4010,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             _ => {
                 return Ok(Resolution::Settled(ResolvedItem::Settled {
                     claim_name: Some(name.to_owned()),
+                    scoped: false,
                     record: Box::new(TerminalRecord::disposition_unsupported(
                         index,
                         fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),

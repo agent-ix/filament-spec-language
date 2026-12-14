@@ -5695,9 +5695,11 @@ fn run(
         );
     }
     // A supported item with no work is one whose item adapter built no
-    // evaluator for its target. On the package route that includes the
-    // operation-contract items `document::package_run`'s documentation lists
-    // as settling `unsupported` (QSL-2934).
+    // evaluator for its target. On the package route that includes an
+    // operation-contract item naming a contract provider, which the package
+    // route does not yet send to the provider (QSL-2934); a bounded `pre` or
+    // `post` item routed to the contract check has an evaluator and is
+    // answered.
     let Some(work) = work else {
         return disposed(DispositionKind::Unsupported, Some(unsupported_kind(kind)));
     };
