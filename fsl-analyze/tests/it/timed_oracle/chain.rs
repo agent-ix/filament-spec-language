@@ -16,9 +16,9 @@ use fsl_eval::simulation::model::TimedSystem;
 use fsl_foundation::RequestIndex;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
-    write_probability_certificate, ChainRefusal, ProbabilityCertificateDocument,
-    ProbabilityDocumentError, ProbabilityObjective, TimedChain, TimedChainBranch, TimedChainState,
-    TimedProbabilityForm, TimedProbabilityObjective,
+    read_value_bounds_probability_proof_document, write_probability_certificate, ChainRefusal,
+    ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityObjective, TimedChain,
+    TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
 };
 use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 use ix_trace_rs::trace;
@@ -1014,5 +1014,136 @@ fn row_half_loop_unattained_bound_off_a_whole_unit_stays_not_yet_implemented() {
     assert!(
         matches!(&answer.verdict, Verdict::Declined(text) if text == "unsupported:not-yet-implemented"),
         "{answer:?}"
+    );
+}
+
+/// The witness analysis refutes `claim` with.
+fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCounterexample {
+    let captured = std::cell::RefCell::new(None);
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let item = fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
+        RequestIndex::new(0),
+        ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim: crate::claims::claim_ref(world.package.checker_record(), claim),
+            limits: ExactProbLimits {
+                max_clock_cap: 2,
+                ..Default::default()
+            },
+        },
+        |witness| *captured.borrow_mut() = Some(witness.clone()),
+    );
+    let mut admission = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut admission,
+    )
+    .expect("the declared analysis output allowance admits this request")
+    .remove(0);
+    let terminal = record
+        .terminal()
+        .unwrap_or_else(|| panic!("the claim settles: {record:#?}"));
+    assert!(
+        matches!(terminal.value(), TerminalValue::Refuted),
+        "{:?}",
+        terminal.value()
+    );
+    captured.into_inner().expect("a refutation has a witness")
+}
+
+/// FR-922-AC-15: a mean-policy subsystem replays under free delays but not
+/// against a subject whose delays are declared laws. The same witness, with
+/// its identity, binding, initial state and `lower` admission intact, is
+/// reproduced (so it is `lower`) on the free subject and refused by the delay-class gate of the
+/// mean-policy replay on the declared-law subject: the refusal is the plain
+/// `Refused`, not a certificate rejection, a limit or a graph error that a
+/// later check would give.
+#[trace("FR-922-AC-15")]
+#[test]
+fn qsl4565_a_mean_policy_subsystem_does_not_replay_on_a_declared_law_subject() {
+    use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
+    // The one operation is never enabled, so the cap-two no-operation oracle
+    // applies on both subjects; only the declared law differs.
+    let subject = |law: &str| {
+        crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("step", &["phase"])]),
+            models::PROFILES,
+            &format!(
+                "{}pre Step using v on M::Call::step {{ false }}\n\
+                 post Done using v on M::Call::step {{ true }}\n{law}\n{}",
+                crate::timed_world::DENSE,
+                every(
+                    "MeanTime",
+                    "expected elapsed until holds(c.x >= 1 ms) <= 3 ms"
+                )
+            ),
+        )
+    };
+    let free = subject("");
+    let given = subject("delay M::Call::step ~ discrete { 1 ms: 1 };");
+    let witness = refuting_witness(&free, "MeanTime");
+    let exact = ExactProbLimits::default();
+    let replay = |world: &World, witness: &fsl_replay::ProbabilisticCounterexample| {
+        world
+            .checker()
+            .replay_witness(&witness.item, witness, &exact, &Cancel::new())
+    };
+    assert!(
+        matches!(
+            replay(&free, &witness),
+            Ok(ProbabilityWitnessReplay::Reproduced(_))
+        ),
+        "free control"
+    );
+    // The identity of a claim names its delay law, so the declared-law
+    // subject owns another identity. Carry the same evidence to it under that
+    // identity, in the witness and in the document, leaving every other member
+    // (binding, initial state, `lower` side, route, scale and values) as it
+    // was: only the delay class differs from the control.
+    let given_identity = fsl_analyze::analyze::claim_identity(crate::claims::claim_ref(
+        given.package.checker_record(),
+        "MeanTime",
+    ))
+    .expect("the declared-law claim has an identity");
+    let mut carried: serde_json::Value =
+        serde_json::from_slice(witness.subsystem.as_ref().unwrap().as_bytes()).unwrap();
+    let mut base = read_value_bounds_probability_proof_document(
+        witness.subsystem.as_ref().unwrap().as_bytes(),
+        limits(),
+        &Cancel::new(),
+    )
+    .expect("the control subsystem is a value-bounds document")
+    .document
+    .document()
+    .clone();
+    base.identity = given_identity.clone();
+    let base: serde_json::Value = serde_json::from_slice(
+        &write_probability_certificate(&base, limits(), &Cancel::new()).unwrap(),
+    )
+    .unwrap();
+    carried["identity"] = base["identity"].clone();
+    let mut carried_witness = witness.clone();
+    carried_witness.item = given_identity;
+    carried_witness.subsystem = Some(Box::new(
+        fsl_replay::subsystem_from_bytes(
+            &serde_json::to_vec(&carried).unwrap(),
+            limits(),
+            &Cancel::new(),
+        )
+        .expect("the carried subsystem is admitted"),
+    ));
+    let refused = replay(&given, &carried_witness);
+    assert!(
+        matches!(refused, Err(ProbabilityWitnessError::Refused)),
+        "{refused:?}"
     );
 }
