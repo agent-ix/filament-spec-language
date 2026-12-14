@@ -3506,13 +3506,30 @@ impl UseVisitor<'_> {
             syn::Expr::Paren(paren) => self.binding(&paren.expr),
             syn::Expr::Group(group) => self.binding(&group.expr),
             syn::Expr::Try(attempt) => self.binding(&attempt.expr),
-            syn::Expr::MethodCall(call)
-                if matches!(
-                    call.method.to_string().as_str(),
-                    "map_err" | "ok_or" | "ok_or_else" | "unwrap" | "expect"
-                ) =>
-            {
-                self.binding(&call.receiver)
+            syn::Expr::MethodCall(call) => {
+                let owner = self.binding(&call.receiver)?;
+                let mut member = owner.clone();
+                member.path.push(call.method.to_string());
+                if let Some(return_types) = self.value_types.get(&member) {
+                    return return_types
+                        .iter()
+                        .find(|reference| self.type_paths.contains(*reference))
+                        .cloned();
+                }
+                let declared = !self
+                    .resolver
+                    .resolve(&member.package, &member.path, UseNamespace::Value)
+                    .targets
+                    .is_empty();
+                // An `Option`/`Result` payload keeps its owner through these
+                // adapters; a provider method of the same name keeps only its
+                // declared return type.
+                (!declared
+                    && matches!(
+                        call.method.to_string().as_str(),
+                        "map_err" | "ok_or" | "ok_or_else" | "unwrap" | "expect"
+                    ))
+                .then_some(owner)
             }
             syn::Expr::Call(call) => {
                 let syn::Expr::Path(path) = call.func.as_ref() else {
@@ -3644,17 +3661,35 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
                 expression,
                 value,
             }),
-            syn::Pat::Tuple(tuple) => {
-                if let Some(syn::Expr::Tuple(expressions)) = expression {
-                    if tuple.elems.len() == expressions.elems.len() {
-                        for (pattern, expression) in tuple.elems.iter().zip(&expressions.elems) {
-                            children.push(PatternNode {
-                                pattern,
-                                expression: Some(expression),
-                                value: self.uses.binding_value(expression),
-                            });
-                        }
+            syn::Pat::Tuple(tuple) => match expression {
+                Some(syn::Expr::Tuple(expressions))
+                    if tuple.elems.len() == expressions.elems.len() =>
+                {
+                    for (pattern, expression) in tuple.elems.iter().zip(&expressions.elems) {
+                        children.push(PatternNode {
+                            pattern,
+                            expression: Some(expression),
+                            value: self.uses.binding_value(expression),
+                        });
                     }
+                }
+                _ => {
+                    for pattern in &tuple.elems {
+                        children.push(PatternNode {
+                            pattern,
+                            expression: None,
+                            value: PatternValue::default(),
+                        });
+                    }
+                }
+            },
+            syn::Pat::Slice(slice) => {
+                for pattern in &slice.elems {
+                    children.push(PatternNode {
+                        pattern,
+                        expression: None,
+                        value: PatternValue::default(),
+                    });
                 }
             }
             syn::Pat::Struct(structure) => {
@@ -3730,6 +3765,14 @@ impl<'ast> Walk for PatternBindings<'ast, '_> {
                                     .projected_type(owner, &format!("{variant}::{index}")),
                                 local_type: None,
                             },
+                        });
+                    }
+                } else {
+                    for pattern in &tuple.elems {
+                        children.push(PatternNode {
+                            pattern,
+                            expression: None,
+                            value: PatternValue::default(),
                         });
                     }
                 }
@@ -4014,11 +4057,6 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                 .collect();
             (!fields.is_empty()).then_some(fields)
         });
-        if let (Some(name), Some(scope)) =
-            (pattern_name(&local.pat), self.field_bindings.last_mut())
-        {
-            scope.insert(name, field_bindings);
-        }
         let local_type = match &local.pat {
             syn::Pat::Type(pattern) => self.local_type_from_type(&pattern.ty),
             _ => None,
@@ -4029,7 +4067,6 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                 .as_ref()
                 .and_then(|init| self.binding_value(&init.expr).local_type)
         });
-        self.bind_local_type(&local.pat, local_type.clone());
         let reference = match &local.pat {
             syn::Pat::Type(pattern) => self.resolve_type(&pattern.ty),
             _ => None,
@@ -4040,6 +4077,18 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                 .as_ref()
                 .and_then(|init| self.binding(&init.expr))
         });
+        if let Some(init) = &local.init {
+            self.visit_expr(&init.expr);
+            if let Some((_, diverge)) = &init.diverge {
+                self.visit_expr(diverge);
+            }
+        }
+        if let (Some(name), Some(scope)) =
+            (pattern_name(&local.pat), self.field_bindings.last_mut())
+        {
+            scope.insert(name, field_bindings);
+        }
+        self.bind_local_type(&local.pat, local_type.clone());
         self.bind_destructure(
             &local.pat,
             local.init.as_ref().map(|init| init.expr.as_ref()),
@@ -4048,7 +4097,10 @@ impl<'ast> Visit<'ast> for UseVisitor<'_> {
                 local_type,
             },
         );
-        syn::visit::visit_local(self, local);
+        for attribute in &local.attrs {
+            self.visit_attribute(attribute);
+        }
+        self.visit_pat(&local.pat);
     }
 
     #[implements("FR-060-AC-11")]
@@ -5375,6 +5427,43 @@ mod tests {
                 scan.unused.contains_key(&key),
                 unused,
                 "facade policy for {name}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_provider_methods_and_pattern_shadowing_keep_the_right_owner() {
+        let root = workspace_use_fixture(
+            "pub fn chain(w: &provider::Wrapper) { let actual = w.unwrap(); actual.read(); }\npub fn init(x: &provider::Token) { let (x, _) = (0u8, x.real()); let _ = x; }\npub fn body(x: &provider::Token, pair: (u8, u8)) { let _ = x; let (x, _) = pair; let _ = x.count_ones(); }\n",
+            "",
+        );
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "pub struct Wrapper; impl Wrapper { pub fn unwrap(&self) -> Actual { Actual } pub fn read(&self) {} }\npub struct Actual; impl Actual { pub fn read(&self) {} }\npub struct Token; impl Token { pub fn real(&self) {} pub fn count_ones(&self) -> u32 { 0 } }\n",
+        )
+        .expect("owner provider");
+        let scan = scan_public_surface(root.path()).expect("owner scan");
+        for (name, unused) in [
+            ("Wrapper::unwrap", false),
+            ("Wrapper::read", true),
+            ("Actual::read", false),
+            ("Token::real", false),
+            ("Token::count_ones", true),
+        ] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "method".into(),
+                path: name.into(),
+            };
+            assert!(
+                scan.items.contains(&key),
+                "{name} is inventoried"
+            );
+            assert_eq!(
+                scan.unused.contains_key(&key),
+                unused,
+                "owner policy for {name}"
             );
         }
     }
