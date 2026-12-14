@@ -9,10 +9,19 @@ const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
 
 fn source(file: &str) -> Value {
-    json!({"file": file, "authority": "agent-ix", "identity": format!("test:dependency:{file}"), "document": "DependencyHandoff", "formal_revision": 1})
+    source_labelled(file, &format!("test:dependency:{file}"))
+}
+
+fn source_labelled(file: &str, identity: &str) -> Value {
+    json!({"file": file, "authority": "agent-ix", "identity": identity, "document": "DependencyHandoff", "formal_revision": 1})
 }
 
 fn prepare(directory: &Path, diamond: bool) -> Value {
+    prepare_with(directory, diamond, |file| source(file))
+}
+
+/// The request of `prepare`, with each library's source labelled by `label`.
+fn prepare_with(directory: &Path, diamond: bool, label: impl Fn(&str) -> Value) -> Value {
     let libraries = if diamond {
         vec![("test/shared", "shared.native", "function answer using v(): Integer pure { 21 }".to_owned()),
             ("test/left", "left.native", "import \"test/shared\" as s; function answer using v(): Integer pure { s::answer() }".to_owned()),
@@ -43,7 +52,7 @@ fn prepare(directory: &Path, diamond: bool) -> Value {
     }
     let libraries: Vec<_> = libraries
         .into_iter()
-        .map(|(identity, file, _)| json!({"identity": identity, "source": source(file)}))
+        .map(|(identity, file, _)| json!({"identity": identity, "source": label(file)}))
         .collect();
     let request = json!({"models": [], "program": {"source": source("unit.native")}, "libraries": libraries,
         "handoff": {"directory": "handoff", "package_name": "dependency-root", "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
@@ -84,6 +93,55 @@ fn run_request(
     }) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
+    }
+}
+
+/// FR-517-AC-35: a command library's file name comes from its role and path,
+/// whatever source identity the caller gave it, and the directory reads back
+/// through `compile` and `inspect --handoff`.
+#[test]
+#[trace("FR-517-AC-35")]
+fn a_library_file_name_does_not_depend_on_its_source_identity() {
+    let identities: [fn(&str) -> String; 3] = [
+        |file| format!("test:dependency:{file}"),
+        |file| format!("unrelated-{file}"),
+        |_| "a:b:c".to_owned(),
+    ];
+    for identity in identities {
+        let directory = tempfile::tempdir().unwrap();
+        prepare_with(directory.path(), false, |file| {
+            source_labelled(file, &identity(file))
+        });
+        let handoff = directory.path().join("handoff");
+        let selection: Value =
+            serde_json::from_slice(&std::fs::read(handoff.join("selection.json")).unwrap())
+                .unwrap();
+        let rows = selection["package"]["evidence"]["libraries"]
+            .as_array()
+            .unwrap();
+        assert_eq!(rows.len(), 2, "{selection}");
+        for (row, file) in rows.iter().zip(["a.native", "z.native"]) {
+            assert_eq!(
+                row["file"],
+                format!("sources/library/{file}"),
+                "{selection}"
+            );
+            assert_eq!(
+                row["source_identity"],
+                json!({"authority": "agent-ix", "identity": identity(file)}),
+                "{selection}"
+            );
+            assert!(handoff.join(row["file"].as_str().unwrap()).is_file());
+        }
+        fsl_command::checked_handoff::compile(&handoff)
+            .expect("the handoff recompiles with each library's caller-selected identity");
+        fsl_command::checked_handoff::verify(&handoff).expect("the handoff verifies");
+        let document = fsl_command::command::inspect_handoff_with_operand(&handoff, "handoff");
+        let outcome: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(outcome["category"], "success", "{outcome}");
     }
 }
 

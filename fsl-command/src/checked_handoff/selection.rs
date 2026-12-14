@@ -14,7 +14,7 @@ use filament_contract_model::{
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-use super::source_file::{file_for_label, path_for_file, unit_file};
+use super::source_file::{library_file, path_for_file, unit_file, Role};
 use super::{Error, SELECTION_FORMAT};
 use crate::package_inputs::{ClockSelection, EmittedPackageInputs, Inputs, Request};
 
@@ -62,6 +62,7 @@ struct ModelRow {
 #[serde(deny_unknown_fields)]
 struct LibraryRow {
     identity: String,
+    source_identity: SourceIdentityRow,
     file: String,
 }
 
@@ -685,7 +686,11 @@ impl CheckedHandoffSelection {
             .map(|library| {
                 Ok(LibraryRow {
                     identity: text(&library.identity),
-                    file: file_for_label(&library.source.identity)?,
+                    source_identity: SourceIdentityRow {
+                        authority: library.source.authority.clone(),
+                        identity: library.source.identity.clone(),
+                    },
+                    file: library_file(&library.path)?,
                 })
             })
             .collect::<Result<Vec<_>, Error>>()?;
@@ -695,7 +700,7 @@ impl CheckedHandoffSelection {
             package: PackageRows {
                 contract_version: text(filament_contract_model::CHECKED_PACKAGE_V2),
                 package_name: text(&request.package_name),
-                unit: unit_file(compiled, command_source_file)?,
+                unit: unit_file(&request.source, command_source_file)?,
                 source_identity: SourceIdentityRow {
                     authority: compiled.checked.source().identity().authority.clone(),
                     identity: compiled.checked.source().identity().identity.clone(),
@@ -727,9 +732,13 @@ impl CheckedHandoffSelection {
             .libraries
             .iter()
             .map(|row| {
-                let path = path_for_file(&row.file, "library")?;
-                Ok(crate::package_inputs::supplied_library(
+                let path = path_for_file(&row.file, Role::Library)?;
+                Ok(crate::package_inputs::supplied_library_from(
                     row.identity.clone(),
+                    fsl_foundation::SourceIdentity::new(
+                        row.source_identity.authority.clone(),
+                        row.source_identity.identity.clone(),
+                    ),
                     &path,
                     read(&row.file)?,
                 ))
@@ -768,7 +777,7 @@ impl CheckedHandoffSelection {
             })
             .collect();
         Ok(Inputs {
-            source_path: path_for_file(&rows.unit, "source")?,
+            source_path: path_for_file(&rows.unit, Role::Source)?,
             source_identity: Some(fsl_foundation::SourceIdentity::new(
                 rows.source_identity.authority.clone(),
                 rows.source_identity.identity.clone(),
