@@ -17,7 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
-use filament_exact::{ChargePoint, Integer, LimitKind, Meter, ScalarLimits, UniverseId};
+use filament_exact::{
+    ChargePoint, Integer, LimitKind, Meter, NodeKey, ObjectId, ObjectReference,
+    OriginalDeclarationKey, PathSegment, ScalarLimits, UniverseId, Value,
+};
 use filament_semantic_value::absence::AbsenceMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
@@ -308,11 +311,21 @@ fn member_with_fields(
             .into_iter()
             .map(|(field, values)| MemberFieldValues {
                 field: DeclarationKey::fixture(field),
-                values: values.into_iter().map(str::to_owned).collect(),
+                values: values.into_iter().map(reference_value).collect(),
             })
             .collect(),
         ..member(object, type_identity)
     }
+}
+
+fn reference_value(object: &str) -> Value {
+    Value::Reference(ObjectReference::new(
+        UniverseId::new(
+            NodeKey::new("fixture", vec![PathSegment::Text("Root".to_owned())], 0).expect("node"),
+        ),
+        EffectiveId::new(None, OriginalDeclarationKey::new("test/orders", "model.A")),
+        ObjectId::new(object).expect("object identity"),
+    ))
 }
 
 /// FCD FR-121 document **P1**: members `a1`/`a2` of `model.A`, `b1` of `model.B`.
@@ -3175,7 +3188,7 @@ fn enforce_frame_refuses_a_field_write_at_a_package_the_declared_grant_does_not_
             type_identity: DeclarationKey::fixture("model.A"),
             field_values: vec![MemberFieldValues {
                 field: write_in_another_package.clone(),
-                values: vec!["a2".to_owned()],
+                values: vec![reference_value("a2")],
             }],
         }],
     };
@@ -3186,7 +3199,7 @@ fn enforce_frame_refuses_a_field_write_at_a_package_the_declared_grant_does_not_
             type_identity: DeclarationKey::fixture("model.A"),
             field_values: vec![MemberFieldValues {
                 field: write_in_another_package.clone(),
-                values: vec!["a9".to_owned()],
+                values: vec![reference_value("a9")],
             }],
         }],
     };
@@ -4757,7 +4770,7 @@ fn decide_frame_scopes_a_modifies_entry_to_the_receiver() {
             },
             &state(0),
             &state(1),
-            |_, before, after| before == after,
+            |_, before, after| Ok(before == after),
             &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
         )
         .map_err(|stop| match stop {

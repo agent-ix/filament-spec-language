@@ -341,9 +341,9 @@ fn run<'a>(
             &pre.frame,
             &post.frame,
             |_, left, right| {
-                typed_values_equal(left, right, &|identity, field| {
+                Ok(typed_values_equal(left, right, &|identity, field| {
                     record_field_type(context.types, &record_keys, identity, field)
-                })
+                }))
             },
             &mut |charge| {
                 let point = match charge {
@@ -484,9 +484,9 @@ pub(super) fn enforce_contexts<'a>(
         &[pre_object],
         &[post_object],
         |_, left, right| {
-            typed_values_equal(left, right, &|identity, field| {
+            Ok(typed_values_equal(left, right, &|identity, field| {
                 record_field_type(context.types, &record_keys, identity, field)
-            })
+            }))
         },
         &mut |charge| {
             let point = match charge {

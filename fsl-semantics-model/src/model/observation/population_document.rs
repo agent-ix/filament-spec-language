@@ -4,6 +4,7 @@
 use std::cmp::Ordering;
 
 use filament_exact::{FieldValue, Value};
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
@@ -156,12 +157,16 @@ fn retain_field_values(
     field: filament_checked::key::DeclarationKey,
     slot: &FieldValue,
 ) -> Result<MemberFieldValues, AdmissionFailure> {
-    Ok(MemberFieldValues {
-        field,
-        values: references(slot)?,
-    })
+    let elements = subset_elements(slot)?;
+    let mut values = Vec::new();
+    values.try_reserve(elements.len()).map_err(|_| {
+        allocation_failed(elements.len().saturating_mul(std::mem::size_of::<Value>()))
+    })?;
+    values.extend(elements.into_iter().cloned());
+    Ok(MemberFieldValues { field, values })
 }
 
+#[cfg(test)]
 fn references(slot: &FieldValue) -> Result<Vec<String>, AdmissionFailure> {
     match slot {
         FieldValue::Present(value) => {
@@ -204,11 +209,14 @@ pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<&Value>, Admissio
 /// one profile, collections by kind and members, and objects by reference.
 /// Nothing here compares a value itself.
 #[implements("FR-106-AC-91")]
-pub(super) fn elements_equal(left: &Value, right: &Value) -> Result<bool, AdmissionFailure> {
+pub(crate) fn elements_equal(left: &Value, right: &Value) -> Result<bool, InternalFault> {
     let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
     match filament_exact::planned_equality(left, right, &mut meter) {
         filament_exact::Outcome::Completed(equal) => Ok(equal),
-        _ => Err(fault("subset-element-comparison")),
+        _ => Err(InternalFault::new(
+            "observation-admission",
+            "subset-element-comparison",
+        )),
     }
 }
 

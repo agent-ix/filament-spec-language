@@ -1127,7 +1127,7 @@ fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type()
             },
             &objects(&["c1", "c2"]),
             &objects(remaining),
-            |_, before, after| before == after,
+            |_, before, after| Ok(before == after),
             &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
         )
         .map_err(|stop| match stop {

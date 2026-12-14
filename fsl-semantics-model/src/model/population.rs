@@ -148,13 +148,14 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_semantic_value::absence::AbsenceMode;
+use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
 use filament_exact::{
     length_amount, CardinalityBound, Charge as ScalarCharge, ChargePoint as ScalarChargePoint,
     Incomplete as ScalarIncomplete, Integer, LimitKind as ScalarLimitKind, Meter as ScalarMeter,
-    UniverseId,
+    UniverseId, Value,
 };
 
 /// The kernel's structural `PopulationId`: the population declaration's node
@@ -539,26 +540,25 @@ pub struct ReferenceKey {
 }
 
 /// One field's runtime values on a population member: the elements FR-151's
-/// subsetting check compares (each named object's declared identity, and each
-/// other leaf value by its typed rendering), in the document's declared order.
+/// subsetting check compares as whole admitted values, in declared order.
 /// `binding.subset-value` (see the module docs) is this rung's only consumer.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct MemberFieldValues {
     /// The field's own original producer key.
     pub field: DeclarationKey,
     /// The compared elements, in declared order.
-    pub values: Vec<String>,
+    pub values: Vec<Value>,
 }
 
 /// One member of an FCD FR-121 population document:
 /// `{object, type_identity, field_values}`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct PopulationMember {
     /// The object's own declared identity.
     pub object: String,
     /// The member's declared most-specific type, as its original producer key.
     pub type_identity: DeclarationKey,
-    /// This member's declared reference-valued field values, for FR-151's
+    /// This member's declared field values, for FR-151's
     /// runtime subsetting check. Empty for a member that declares no
     /// subsetting-relevant field.
     pub field_values: Vec<MemberFieldValues>,
@@ -569,7 +569,7 @@ pub struct PopulationMember {
 /// document; it is declared once, statically, on the domain package's own
 /// [`crate::model::domain_package::PopulationRecord`], which [`admit_binding`]
 /// resolves through the effective view by key.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct PopulationDocument {
     /// The document's own declared `modelIdentity`, which must name the
     /// binding's `DomainPackageRef` identity.
@@ -614,7 +614,7 @@ pub struct LookupKey {
 /// `member` declares no values for it. Shared by [`admit_binding`]'s
 /// `binding.subset-value` check and [`enforce_frame`]'s field-write check —
 /// both read exactly this same `PopulationMember.field_values` shape.
-fn values_of<'a>(member: &'a PopulationMember, field: &DeclarationKey) -> &'a [String] {
+fn values_of<'a>(member: &'a PopulationMember, field: &DeclarationKey) -> &'a [Value] {
     member
         .field_values
         .iter()
@@ -772,6 +772,8 @@ pub enum AdmissionOutcome {
     UnknownClosure(ModelRefusal),
     /// A `PopulationAdmissionLimitsV1` counter was exhausted; no binding.
     Incomplete(AdmissionIncomplete),
+    /// The admitted value comparison could not establish its invariant.
+    Fault(InternalFault),
 }
 
 /// Admits `document` against `view`/`population_key` into a
@@ -1043,14 +1045,12 @@ fn admit_binding_as(
             &ordered,
             meter,
             values_of,
-            |subsetting: &String, subsetted: &String| {
-                Ok::<_, std::convert::Infallible>(subsetting == subsetted)
-            },
-            String::clone,
+            super::observation::population_document::elements_equal,
+            |value| format!("{value:?}"),
         ) {
             Ok(None) => {}
             Ok(Some(outcome)) => return outcome,
-            Err(never) => match never {},
+            Err(fault) => return AdmissionOutcome::Fault(fault),
         }
     }
 
@@ -1082,8 +1082,7 @@ fn admit_binding_as(
 ///
 /// The check is generic over the element `E` a route holds: `values` reads one
 /// member's elements of one field, and `same` is that route's value equality
-/// (a binding document's elements are reference identities, compared as text;
-/// snapshot admission's are admitted values, compared by the kernel's
+/// (both routes retain admitted values and use the kernel's
 /// `planned_equality`). [`admit_binding`] and snapshot admission both call this
 /// one definition, so the charge order is shared.
 #[implements("FR-151-AC-10", "FR-106-AC-91")]
@@ -1394,7 +1393,10 @@ pub fn admit_invocation_bound(
     ) {
         Ok(()) => AdmissionOutcome::Admitted(post.with_pre_anchor(pre)),
         Err(FrameStop::Refused(refusal)) => AdmissionOutcome::Refused(refusal),
-        Err(FrameStop::Denied(incomplete)) => AdmissionOutcome::Incomplete(incomplete),
+        Err(FrameStop::Denied(BindingFrameFailure::Incomplete(incomplete))) => {
+            AdmissionOutcome::Incomplete(incomplete)
+        }
+        Err(FrameStop::Denied(BindingFrameFailure::Fault(fault))) => AdmissionOutcome::Fault(fault),
     }
 }
 
@@ -1443,23 +1445,43 @@ fn field_ordered(index: &ModelIndex, field: &DeclarationKey) -> bool {
 fn field_values_equal(
     index: &ModelIndex,
     field: &DeclarationKey,
-    pre: &[String],
-    post: &[String],
-) -> bool {
-    if field_ordered(index, field) {
-        return pre == post;
+    pre: &[Value],
+    post: &[Value],
+) -> Result<bool, InternalFault> {
+    if pre.len() != post.len() {
+        return Ok(false);
     }
-    let mut pre = pre.to_vec();
-    let mut post = post.to_vec();
-    pre.sort();
-    post.sort();
-    pre == post
+    if field_ordered(index, field) {
+        for (left, right) in pre.iter().zip(post) {
+            if !super::observation::population_document::elements_equal(left, right)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    let mut matched = vec![false; post.len()];
+    for left in pre {
+        let mut found = None;
+        for (position, right) in post.iter().enumerate() {
+            if !matched[position]
+                && super::observation::population_document::elements_equal(left, right)?
+            {
+                found = Some(position);
+                break;
+            }
+        }
+        let Some(position) = found else {
+            return Ok(false);
+        };
+        matched[position] = true;
+    }
+    Ok(true)
 }
 
 /// One object as [`decide_frame`] reads it: its declared identity, its
 /// most-specific type, and its declared field values keyed by the field's
 /// own [`DeclarationKey`]. `V` is the caller's own field-value form (a
-/// runtime population document's reference identities here, a wire value at
+/// runtime population document's admitted values here, a wire value at
 /// FR-106 admission); [`decide_frame`] only ever compares two `V`s through
 /// the caller's `values_equal`.
 pub struct FrameObject<'a, V> {
@@ -1504,12 +1526,12 @@ pub enum FrameCharge {
 }
 
 /// Why [`decide_frame`] stopped: a finding about the invocation, or a
-/// denied charge (`E` is the caller's own incomplete record).
+/// denied charge or failed comparison (`E` is the caller's own stop record).
 #[derive(Debug)]
 pub enum FrameStop<E> {
     /// A refusal or violation.
     Refused(ModelRefusal),
-    /// The first charge the caller's meter denied.
+    /// The first charge denied or comparison failure.
     Denied(E),
 }
 
@@ -1611,7 +1633,7 @@ pub fn decide_frame<V, E>(
     frame: &FrameDecision<'_>,
     pre: &[FrameObject<'_, V>],
     post: &[FrameObject<'_, V>],
-    values_equal: impl Fn(&DeclarationKey, Option<&V>, Option<&V>) -> bool,
+    values_equal: impl Fn(&DeclarationKey, Option<&V>, Option<&V>) -> Result<bool, E>,
     charge: &mut impl FnMut(FrameCharge) -> Result<(), E>,
 ) -> Result<FrameDelta, FrameStop<E>> {
     let pre_by_object: BTreeMap<&str, &FrameObject<'_, V>> =
@@ -1696,7 +1718,9 @@ pub fn decide_frame<V, E>(
                 field,
                 pre_object.fields.get(field),
                 post_object.fields.get(field),
-            ) {
+            )
+            .map_err(FrameStop::Denied)?
+            {
                 continue;
             }
             charge(FrameCharge::Write).map_err(FrameStop::Denied)?;
@@ -1737,6 +1761,11 @@ pub fn decide_frame<V, E>(
 /// `post_document` (the documents `pre`/`post` were admitted from, read for
 /// their `field_values`, which [`PopulationBinding`] does not retain),
 /// through [`decide_frame`].
+enum BindingFrameFailure {
+    Incomplete(AdmissionIncomplete),
+    Fault(InternalFault),
+}
+
 fn enforce_frame(
     pre: &PopulationBinding,
     pre_document: &PopulationDocument,
@@ -1744,7 +1773,7 @@ fn enforce_frame(
     declared: &InvocationDelta<'_>,
     binding: &InvocationBinding<'_>,
     meter: &mut AdmissionMeter,
-) -> Result<(), FrameStop<AdmissionIncomplete>> {
+) -> Result<(), FrameStop<BindingFrameFailure>> {
     let index = &*pre.index;
     let frame = FrameDecision {
         index,
@@ -1766,20 +1795,23 @@ fn enforce_frame(
                 pre_values.copied().unwrap_or(&[]),
                 post_values.copied().unwrap_or(&[]),
             )
+            .map_err(BindingFrameFailure::Fault)
         },
         &mut |charge| {
             let point = match charge {
                 FrameCharge::Write => AdmissionChargePoint::FrameWrite,
                 FrameCharge::RedefinesLink => AdmissionChargePoint::FrameRedefinesLink,
             };
-            meter.charge(AdmissionCharge::new(point))
+            meter
+                .charge(AdmissionCharge::new(point))
+                .map_err(BindingFrameFailure::Incomplete)
         },
     )
     .map(|_| ())
 }
 
 /// `document`'s members as [`decide_frame`] reads them, in document order.
-fn frame_objects(document: &PopulationDocument) -> Vec<FrameObject<'_, &[String]>> {
+fn frame_objects(document: &PopulationDocument) -> Vec<FrameObject<'_, &[Value]>> {
     document
         .members
         .iter()

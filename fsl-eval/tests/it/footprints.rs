@@ -954,11 +954,13 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
             },
             &frame_objects(before),
             &frame_objects(post),
-            |_, left, right| match (left, right) {
-                (Some(Value::Integer(left)), Some(Value::Integer(right))) => left == right,
-                (Some(Value::Reference(left)), Some(Value::Reference(right))) => left == right,
-                (None, None) => true,
-                _ => false,
+            |_, left, right| {
+                Ok(match (left, right) {
+                    (Some(Value::Integer(left)), Some(Value::Integer(right))) => left == right,
+                    (Some(Value::Reference(left)), Some(Value::Reference(right))) => left == right,
+                    (None, None) => true,
+                    _ => false,
+                })
             },
             &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
         )

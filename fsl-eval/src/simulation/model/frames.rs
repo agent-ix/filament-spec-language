@@ -2754,10 +2754,12 @@ impl Run<'_, '_, '_> {
             &frame,
             &frame_objects(before),
             &frame_objects(after),
-            |_, left, right| match (left, right) {
-                (None, None) => true,
-                (Some(left), Some(right)) => values_equal(left, right),
-                (Some(_), None) | (None, Some(_)) => false,
+            |_, left, right| {
+                Ok(match (left, right) {
+                    (None, None) => true,
+                    (Some(left), Some(right)) => values_equal(left, right),
+                    (Some(_), None) | (None, Some(_)) => false,
+                })
             },
             &mut |_| Ok::<(), Infallible>(()),
         );

@@ -5799,7 +5799,10 @@ pub(super) fn check_population_subsetting(
                     .get(&(member.object.clone(), field.clone()))
                     .map_or(&[][..], Vec::as_slice)
             },
-            |left, right| super::population_document::elements_equal(left, right),
+            |left, right| {
+                super::population_document::elements_equal(left, right)
+                    .map_err(AdmissionFailure::Fault)
+            },
             |value| format!("{value:?}"),
         )? {
             None => {}
