@@ -6155,15 +6155,15 @@ impl OutcomeDocument {
                         .collect()
                 }),
             };
-            Self::new(Operation::Check, last_stage, cause.code().category()).with_diagnostics(
-                vec![OutcomeDiagnostic::new(
+            Self::new(Operation::Check, last_stage, cause.code().category()).with_diagnostics(vec![
+                OutcomeDiagnostic::new(
                     cause.cause(),
                     cause.code().as_str(),
                     None,
                     cause.to_string(),
                 )
-                .with_details(details)],
-            )
+                .with_details(details),
+            ])
         };
         match failure {
             StageFailure::Refused(cause) => refused(cause),

@@ -115,9 +115,7 @@ impl OriginalLimit {
     /// The existing intake-limit projection for this whole-document size
     /// ceiling (FR-255 Behavior 1).
     #[implements("FR-255-AC-1")]
-    pub fn catalog_fields(
-        self,
-    ) -> Option<std::collections::BTreeMap<&'static str, String>> {
+    pub fn catalog_fields(self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         use fsl_semantics::model::normalize::{IntakeLimit, ModelRefusalCause};
         let (limit, bound, actual) = match self {
             Self::SourceBytes { actual, maximum } => (
