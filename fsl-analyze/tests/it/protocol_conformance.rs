@@ -558,11 +558,13 @@ protocol Handover using pp over (lock: L::Lock) on origin {
     assert_eq!(item["replay"]["reproduced"], true, "{item}");
 }
 
-/// FR-895-AC-5: a recorded run whose seller hears an order that was never
-/// placed gives the receive's enabledness row `violated`, cause `unexpected`.
-/// No native prefix covers it, so the item is declined `incomplete-input` with
-/// its rows kept, never an internal failure (QSL-4376).
-#[trace("FR-895-AC-5", "FSpec-FR-737-AC-12")]
+/// FSpec-FR-059-AC-17 (analogous to FR-895-AC-5, which specifies a send):
+/// a recorded run whose seller hears an order that was never placed keeps its
+/// raw deviation, the receive's enabledness row `violated`, cause
+/// `unexpected`. No native prefix covers it, so FSpec-FR-737-AC-12 declines the
+/// item `incomplete-input` with its rows and recording identity kept and no
+/// counterexample, global proof or instance recovery (QSL-4376).
+#[trace("FSpec-FR-059-AC-17", "FSpec-FR-737-AC-12")]
 #[test]
 fn a_receive_with_no_send_is_declined_with_its_rows_kept() {
     let item = conformance(
@@ -601,12 +603,65 @@ fn a_receive_with_no_send_is_declined_with_its_rows_kept() {
             && row["witness"] == json!([0])
     });
     assert!(unexpected, "the unasked receive keeps its violated row: {item}");
+    assert_no_authority(&item, &json!({"authority": "test", "identity": "recording"}));
 }
 
-/// FR-895-AC-5: the lock `protocol-recording-unasked` example, whose holder
-/// hears a request that was never sent, settles with a typed outcome and its
-/// violated rows, never an internal failure (QSL-4376).
-#[trace("FR-895-AC-5", "FSpec-FR-737-AC-12")]
+/// A declined recording item keeps its recording identity and claims no
+/// counterexample, global proof or instance recovery (FSpec-FR-737-AC-12).
+fn assert_no_authority(item: &Value, identity: &Value) {
+    assert_eq!(&item["recording"], identity, "{item}");
+    for member in ["counterexample", "global", "instance_recovery"] {
+        assert!(item[member].is_null(), "declined item has no {member}: {item}");
+    }
+}
+
+/// FSpec-FR-059-AC-17 positive control: the same order recording with its
+/// send `Placed` correlated before the receive `Got` gives `Got`'s
+/// enabledness row `satisfied`, where the unasked receive gives `violated`.
+/// The closed-success outcome stays with the ignored QSL-4360 fixture.
+#[trace("FSpec-FR-059-AC-17")]
+#[test]
+fn a_receive_after_its_correlated_send_is_enabled() {
+    let item = conformance(
+        "gc-asked-receive",
+        &order_protocol(true),
+        recording_member(),
+        &[(
+            "recording.json",
+            json!({
+                "format": "filament.protocol-recording/1",
+                "identity": crate::recording_fixture::recording_identity(),
+                "protocol": "Flow",
+                "observations": [
+                    {"kind": "send", "node": "Flow::Main::Placed", "role": "Buyer",
+                     "instance": crate::recording_fixture::observation_instance(),
+                     "keys": {"message": "m-1", "delivery": "d-1"}, "record": {"ok": true}},
+                    {"kind": "receive", "node": "Flow::Main::Got", "role": "Seller",
+                     "instance": crate::recording_fixture::observation_instance(),
+                     "keys": {"message": "m-1", "delivery": "d-1"}, "record": {"ok": true}},
+                    {"kind": "case", "node": "Flow::Main::Decide::yes", "role": "Seller",
+                     "instance": crate::recording_fixture::observation_instance(), "keys": {}},
+                    {"kind": "finish", "node": "Flow::Done", "role": "Seller",
+                     "instance": crate::recording_fixture::observation_instance(),
+                     "keys": {}, "record": {"zz": true}}
+                ],
+                "local_order": {"Buyer": [0], "Seller": [1, 2, 3]},
+                "correlations": [{"send": 0, "receive": 1}],
+                "closure": {"state": "closed", "premises": order_premises()}
+            }),
+        )],
+    );
+    let got = obligations(&item).iter().find(|row| {
+        row["obligation"]["kind"] == "enabledness" && row["obligation"]["node"] == "Flow::Main::Got"
+    });
+    assert_eq!(got.map(|row| &row["verdict"]), Some(&json!("satisfied")), "{item}");
+}
+
+/// FSpec-FR-059-AC-17 (analogous to FR-895-AC-5): the lock
+/// `protocol-recording-unasked` example, whose holder hears a request that was
+/// never sent, settles declined `incomplete-input` with its violated row and
+/// no proof or counterexample, never an internal failure (QSL-4376).
+#[trace("FSpec-FR-059-AC-17", "FSpec-FR-737-AC-12")]
 #[test]
 fn the_lock_unasked_recording_settles_with_a_typed_outcome() {
     const HANDOVER: &str = r#"language "ix:native" edition "1-draft";
@@ -696,6 +751,10 @@ protocol Handover using pp over (lock: L::Lock) on origin {
             && row["witness"] == json!([0])
     });
     assert!(unexpected, "the unasked receive keeps its violated row: {item}");
+    assert_no_authority(
+        &item,
+        &json!({"authority": "example", "identity": "example:lock/handover-unasked"}),
+    );
 }
 
 /// FR-990-AC-5: a run stopped by `max_states` leaves its undecided
