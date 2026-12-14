@@ -832,7 +832,7 @@ fn package_native_predicate_join_completes_and_preserves_original_undefined_caus
         };
         let text = NONEMPTY.replace("protocol Flow", &format!(
             "function q using v(x: Integer): Integer pure {{ 6 mod x }}\nfunction f using v(x: Boolean): Boolean pure {{ {predicate} }}\nprotocol Flow"
-        )).replace("run sequence Main {", "run sequence Main { parallel Both { branch a sequence Empty {} } join predicate(f) [a] outstanding cancel;");
+        )).replace("run sequence Main {", "run sequence Main { parallel Both { branch a sequence Empty {} branch b sequence Other {} } join predicate(f) [a] outstanding cancel;");
         super::super::over_domain_tests::fixture_source_with_models_and_check_mode(
             &text,
             &models,
