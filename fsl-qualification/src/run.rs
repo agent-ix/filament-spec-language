@@ -416,7 +416,7 @@ fn one_below_emitted(checked: &CheckedUnit) -> PackageEmissionLimits {
 /// function-call path the `fsl` CLI takes (FR-296). The typed call runs over
 /// a package checked with an uncancelled handle, so a pre-cancelled handle
 /// reaches the seam as `CallFailure::Cancelled`.
-#[implements("FR-279-AC-6")]
+#[implements("FR-279-AC-6", "FR-564-AC-3")]
 fn run_execute(
     input: &ExecuteInput,
     parameters: &RequestParameters,
