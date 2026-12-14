@@ -2450,6 +2450,103 @@ mod tests {
         }
     }
 
+    /// FR-255-AC-1: a protocol replay whose package emission the output limit
+    /// refuses keeps that typed refusal for the item (the unavailable-graph
+    /// disposition), not a fault. Run-level graph replacement can mask this
+    /// branch, so the replay emission is driven directly.
+    #[trace("FR-255-AC-1")]
+    #[test]
+    fn protocol_replay_emission_keeps_the_output_limit_typed() {
+        use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+        let model = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/spine-model.semantic-ir.json"
+        ));
+        let packages = fsl_model_intake::package_input([model.as_slice()])
+            .expect("the existing Widget model admits");
+        let text = r#"language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "acme/orders";
+protocol Flow using p over (input: M::Widget) on origin {
+    role R on M::Widget;
+    run sequence Main {
+        event Started by R as (started: Boolean) { true };
+    }
+    finish End as (outcome: Boolean) { true };
+}
+"#;
+        let source = fsl_foundation::SourceIdentity::new("agent-ix", "replay-limit");
+        let cancel = filament_exact::Cancel::new();
+        let spine = SpineLimits::default();
+        let parsed = parse(
+            &ParseRequest {
+                source: &source,
+                path: "replay-limit.native",
+                bytes: text.as_bytes(),
+            },
+            spine.source,
+            &cancel,
+        )
+        .expect("the source parses")
+        .into_value();
+        let models = select(&parsed, &packages, spine.model, &cancel)
+            .expect("the fixture model is selected")
+            .into_value();
+        let checked = check(
+            &parsed,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "replay-limit".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                spine,
+                &cancel,
+            ),
+        )
+        .expect("the real source passes checking")
+        .into_value();
+        let package = checked.package();
+        let provision = super::super::SourceProvision::single(
+            package.checker_record().source(),
+            text.as_bytes(),
+        );
+        let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
+        let binding = SubjectBinding {
+            universe_selectors: Vec::new(),
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: vec![],
+            universes: vec![],
+        };
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.emit = limits.emit.with_output_bytes(10);
+        let inputs = ReplayInputs {
+            cancel: &cancel,
+            reference_budget: None,
+            package,
+            binding: &binding,
+            limits: &limits,
+            provision: &provision,
+            max_candidates: 1024,
+            timed: None,
+            backend: en1::BACKEND_ID,
+            stutter_closure: false,
+            invocation: None,
+            source_observation: None,
+        };
+        let unavailable = UnavailableEmission::default();
+        let fault = super::super::protocol_item::replay_emission(&inputs, &unavailable)
+            .expect_err("a ten byte output limit refuses the package emission");
+        assert!(matches!(fault, ReplayRefusal::Fault(_)));
+        let kept = unavailable
+            .take()
+            .expect("the output limit stays typed for the item");
+        let limit = kept.limit().expect("an output limit refusal");
+        assert_eq!(limit.setting(), fsl_foundation::Setting::EmitOutputBytes);
+        assert_eq!(limit.configured_bound(), 10);
+        assert_eq!(limit.actual(), 11);
+    }
+
     /// Read the actual package produced at Source replay's emission seam. An
     /// untimed replay outcome alone cannot detect a substituted clock authority.
     #[trace("TC-2958", "FR-517-AC-33")]

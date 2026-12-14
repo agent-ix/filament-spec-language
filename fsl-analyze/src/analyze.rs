@@ -6796,8 +6796,13 @@ fn settle(
                         TerminalRecord::disposition_unavailable_graph(
                             index,
                             fsl_foundation::Code::StageLimitExceeded,
-                            CatalogCode::new("stage_limit_exceeded", "input-bytes-exceeded"),
-                            serde_json::Map::from_iter([("reason".to_owned(), serde_json::json!(exceeded.to_string()))]),
+                            filament_semantic_value::catalog::CatalogCoded::catalog_code(&exceeded),
+                            document::limit_detail(
+                                exceeded.to_string(),
+                                filament_semantic_value::catalog::CatalogCoded::catalog_fields(
+                                    &exceeded,
+                                ),
+                            ),
                         )
                     }),
                     None,

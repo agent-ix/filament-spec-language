@@ -415,54 +415,142 @@ fn analyze_with_limit(
     }
 }
 
-/// FR-264-AC-7, FR-255-AC-24: an emit limit (`emit.output_bytes`,
-/// `emit.use_location_work_units`) below the package's need settles the
-/// analyze request `incomplete` with `stage_limit_exceeded` naming the
-/// setting, exit 22, as `fsl compile` does; never `internal-failure`. The
-/// counter request emits at the source; the corpus hyper requests emit inside
-/// the item's replay.
+/// The item named `claim` in an analyze outcome document.
+fn item_named<'a>(document: &'a Value, claim: &str) -> &'a Value {
+    document["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["claim_name"] == claim)
+        .unwrap_or_else(|| panic!("no item {claim}: {document}"))
+}
+
+/// FR-255-AC-1: an emit or replay-read limit below the package's need settles
+/// the affected item `incomplete` with `stage_limit_exceeded` and its catalog
+/// record's `kind`, `bound`, `actual` and `setting`, and the request exits 22,
+/// as `fsl compile` does; never `internal-failure`. The counter request emits
+/// at the source; the corpus hyper requests emit inside the item's replay; the
+/// parts-saga protocol formula replays through the protocol route.
 #[test]
-#[trace("FR-264-AC-7", "FR-255-AC-24")]
+#[trace("FR-255-AC-1", "FR-255-AC-24")]
 fn analyze_emit_output_bytes_limit_is_incomplete_not_internal_failure() {
     use fsl_foundation::Setting;
 
     let corpus =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/corpus/refinement");
+    let saga = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/internal-failure-routes/parts-saga/requests/analyze");
     let (_case, counter_path) = counter(
         SOURCE.as_bytes(),
         &request(json!([{"claim": "WithinCapacity"}])),
     );
     let hyper_impossible = corpus.join("hyper-single-impossible.analyze.json");
     let hyper_reaches_three = corpus.join("hyper-single-reaches-three.analyze.json");
-    let rows = [
-        (&counter_path, Setting::EmitOutputBytes, 0),
-        (&counter_path, Setting::EmitOutputBytes, 10),
-        (&hyper_impossible, Setting::EmitOutputBytes, 0),
-        (&hyper_impossible, Setting::EmitOutputBytes, 10),
-        (&hyper_reaches_three, Setting::EmitOutputBytes, 0),
-        (&hyper_reaches_three, Setting::EmitOutputBytes, 10),
-        (&counter_path, Setting::EmitUseLocationWorkUnits, 1),
-        (&hyper_impossible, Setting::EmitUseLocationWorkUnits, 1),
-        (&hyper_reaches_three, Setting::EmitUseLocationWorkUnits, 1),
-        (&hyper_impossible, Setting::ReplayInputBytes, 0),
-        (&hyper_impossible, Setting::ReplayInputBytes, 1),
-        (&hyper_reaches_three, Setting::ReplayInputBytes, 0),
-        (&hyper_reaches_three, Setting::ReplayInputBytes, 1),
+    let protocol = saga.join("formula-selected-clock.json");
+    let items = [
+        (&counter_path, "WithinCapacity"),
+        (&hyper_impossible, "CanStayZero"),
+        (&hyper_reaches_three, "CanReachThree"),
+        (&protocol, "ReworkedAtOnce"),
     ];
-    for (path, setting, bound) in rows {
-        let outcome = analyze_with_limit(path, setting, bound);
+    // `emit.output_bytes`: the first unpaid byte is `bound + 1` (FR-264-AC-6).
+    for (path, claim) in items {
+        for bound in [0u64, 10] {
+            let outcome = analyze_with_limit(path, Setting::EmitOutputBytes, bound);
+            let document = outcome.expect("analyze", "incomplete", 22);
+            let diagnostic = &item_named(document, claim)["record"]["diagnostic"];
+            assert_eq!(
+                diagnostic["code"], "stage_limit_exceeded",
+                "{claim} {bound}: {document}"
+            );
+            assert_eq!(
+                diagnostic["cause"], "input-bytes-exceeded",
+                "{claim} {bound}: {diagnostic}"
+            );
+            let detail = &diagnostic["detail"];
+            assert_eq!(
+                detail["kind"], "input-bytes-exceeded",
+                "{claim} {bound}: {detail}"
+            );
+            assert_eq!(
+                detail["setting"], "emit.output_bytes",
+                "{claim} {bound}: {detail}"
+            );
+            assert_eq!(
+                detail["bound"],
+                bound.to_string(),
+                "{claim} {bound}: {detail}"
+            );
+            assert_eq!(
+                detail["actual"],
+                (bound + 1).to_string(),
+                "{claim} {bound}: {detail}"
+            );
+        }
+    }
+    // `emit.use_location_work_units`: the counter that crossed the bound.
+    for (path, claim) in items {
+        let outcome = analyze_with_limit(path, Setting::EmitUseLocationWorkUnits, 1);
         let document = outcome.expect("analyze", "incomplete", 22);
-        let limited = document["items"]
-            .as_array()
-            .expect("items")
-            .iter()
-            .map(|item| &item["record"]["diagnostic"])
-            .find(|diagnostic| diagnostic["code"] == "stage_limit_exceeded")
-            .unwrap_or_else(|| panic!("{setting}={bound} on {path:?}: no limit item: {document}"));
-        assert!(
-            limited.to_string().contains(&setting.to_string()),
-            "{setting}={bound} on {path:?}: {limited}"
+        let diagnostic = &item_named(document, claim)["record"]["diagnostic"];
+        assert_eq!(
+            diagnostic["code"], "stage_limit_exceeded",
+            "{claim}: {document}"
         );
+        let detail = &diagnostic["detail"];
+        assert_eq!(detail["kind"], "work-budget-exceeded", "{claim}: {detail}");
+        assert_eq!(
+            detail["setting"], "emit.use_location_work_units",
+            "{claim}: {detail}"
+        );
+        assert_eq!(detail["bound"], "1", "{claim}: {detail}");
+        let actual: u64 = detail["actual"]
+            .as_str()
+            .and_then(|text| text.parse().ok())
+            .expect("actual");
+        assert!(actual > 1, "{claim}: {detail}");
+    }
+    // `replay.input_bytes`: each refusal's `actual` is the encoded size the
+    // reader measured when the bound was crossed, so raising the bound to it
+    // is exactly what the reader accepts next, and the chain ends at a bound
+    // that no longer refuses.
+    for (path, claim) in [
+        (&hyper_impossible, "CanStayZero"),
+        (&hyper_reaches_three, "CanReachThree"),
+    ] {
+        let mut bound = 0u64;
+        let mut refusals = 0;
+        loop {
+            let outcome = analyze_with_limit(path, Setting::ReplayInputBytes, bound);
+            let diagnostic = &item_named(&outcome.document, claim)["record"]["diagnostic"];
+            if diagnostic["detail"]["setting"] != "replay.input_bytes" {
+                break;
+            }
+            outcome.expect("analyze", "incomplete", 22);
+            assert_eq!(
+                diagnostic["code"], "stage_limit_exceeded",
+                "{claim} {bound}: {diagnostic}"
+            );
+            let detail = &diagnostic["detail"];
+            assert_eq!(
+                detail["kind"], "input-bytes-exceeded",
+                "{claim} {bound}: {detail}"
+            );
+            assert_eq!(
+                detail["bound"],
+                bound.to_string(),
+                "{claim} {bound}: {detail}"
+            );
+            let actual: u64 = detail["actual"]
+                .as_str()
+                .and_then(|text| text.parse().ok())
+                .expect("actual");
+            assert!(actual > bound, "{claim} {bound}: {detail}");
+            bound = actual;
+            refusals += 1;
+            assert!(refusals <= 4, "{claim}: the reader never accepted a bound");
+        }
+        assert!(refusals >= 1 && bound > 1, "{claim}: {bound}");
     }
 }
 
