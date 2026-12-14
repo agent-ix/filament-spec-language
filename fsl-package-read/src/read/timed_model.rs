@@ -533,18 +533,21 @@ impl TimedModelNodes {
     /// IR admission has already checked each closed body and all typed edges;
     /// this projection nevertheless returns an error if its internal view no
     /// longer agrees with that admitted shape.
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-11")]
     pub fn from_admitted(package: &CheckedPackageV2) -> Result<Vec<Self>, TimedModelError> {
         Self::from_node_refs(package.resolved_graph().nodes.iter())
     }
 
     /// Reconstruct typed models from generated wire nodes in this crate's
     /// round-trip conformance tests.
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-11")]
     pub(crate) fn from_nodes(
         wire_nodes: &[CheckedSemanticNodeV2],
     ) -> Result<Vec<Self>, TimedModelError> {
         Self::from_node_refs(wire_nodes.iter())
     }
 
+    #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-11")]
     fn from_node_refs<'a>(
         wire_nodes: impl Iterator<Item = &'a CheckedSemanticNodeV2>,
     ) -> Result<Vec<Self>, TimedModelError> {
