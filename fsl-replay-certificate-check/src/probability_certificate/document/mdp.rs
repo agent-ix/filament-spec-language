@@ -2282,7 +2282,7 @@ fn progresses(
 /// Returns the selected action at each existential state, or the first failing rule and
 /// state in key order.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-#[implements("FSpec-FR-412-AC-5", "FR-1042-AC-4", "FR-1042-AC-22", "FR-1042-AC-35")]
+#[implements("FSpec-FR-412-AC-5", "FR-1042-AC-4", "FR-1042-AC-22", "FR-1042-AC-35", "FR-201-AC-44")]
 fn bound_failure(
     system: &ModelSystem<'_>,
     graph: &CheckerGraph,
@@ -2337,6 +2337,9 @@ fn bound_failure(
         }
         let value = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         if let Some(target) = state.terminal {
+            if cx.reward && side == SubsystemBoundKind::Upper && !target {
+                return Ok(Err((ProbabilityCertificateRule::RankBroken, key.clone())));
+            }
             let terminal_value = if cx.reward {
                 rational(0)
             } else {
