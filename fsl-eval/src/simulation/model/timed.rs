@@ -904,6 +904,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         Self::build(system, model, None, max_clocks)
     }
 
+    #[implements("FR-231-AC-5")]
     fn build(
         system: &'s ModelSystem<'a>,
         model: &str,
@@ -2977,6 +2978,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// Rebuild one admitted native invocation's guard and reset metadata.
+    #[implements("FR-231-AC-5")]
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
     pub fn guarded_steps_for_candidate(
         &self,
@@ -3024,6 +3026,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Derive one admitted transition's timed guard, reset, carry and task
     /// metadata. Both full expansions and candidate replay use this path.
+    #[implements("FR-231-AC-5")]
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
     fn guarded_step_for_candidate(
         &self,
@@ -3193,7 +3196,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }))
     }
 
-    #[implements("FR-231-AC-1")]
+    #[implements("FR-231-AC-1", "FR-231-AC-5")]
     fn compute_guarded_expansion(
         &self,
         state: &ModelSimState,
@@ -3970,6 +3973,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// `resource_exhausted`/`insufficient-next-charge` naming
     /// `max_candidates` when the alternatives, a product over the held
     /// slots, would exceed the expansion's `max_candidates`.
+    #[implements("FR-231-AC-5")]
     fn instantiated(
         &self,
         state: &ModelSimState,
@@ -4063,6 +4067,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// unused ones. Walk the invocation in declaration order to fill exactly
     /// the retained slots, followed by this part's element bindings. Clock
     /// arguments are resolved separately as places by `bound`.
+    #[implements("FR-231-AC-5")]
     fn guard_predicate(
         &self,
         state: &ModelSimState,
@@ -4119,6 +4124,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// The value the collection of `object` at `path` holds at `slot` at
     /// `state`; `None` when it does not hold the slot.
+    #[implements("FR-231-AC-5")]
     fn element<'t>(
         &self,
         state: &'t ModelSimState,
@@ -4213,6 +4219,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// `predicate` at `state` with `self` bound to `object` and the slots
     /// after it to `values`.
+    #[implements("FR-231-AC-5")]
     fn about_one(
         &self,
         state: &ModelSimState,
