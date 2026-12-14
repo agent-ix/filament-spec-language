@@ -100,7 +100,7 @@ impl TimedModelDraft {
                 || !shape.ordered()
                 || shape.unique()
                 || shape.is_map()
-                || shape.max().is_some()
+                || (*shape).max().is_some()
             {
                 return None;
             }
