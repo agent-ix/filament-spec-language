@@ -169,6 +169,11 @@ fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
     let owner = PackageModelInput::of(&bare, source.packages, ModelNormalizationLimits::default())
         .expect("task model input");
     let input = owner.input();
+    let selected = bare
+        .package()
+        .schedulability_claims()
+        .map(|claim| (claim.declaration().clone(), claim.occurrence().ordinal))
+        .collect::<std::collections::BTreeSet<_>>();
     for cause in [
         filament_exact::CancelCause::Requested,
         filament_exact::CancelCause::Deadline,
@@ -176,9 +181,10 @@ fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
         let cancel = filament_exact::Cancel::new();
         cancel.cancel(cause);
         let before = original.consumed();
-        let refusal = bare.task_product_input(
+        let refusal = bare.task_product_input_for_claims(
             owner.refinement_model(),
             input.operations,
+            &selected,
             Some(&mut original),
             &cancel,
         );
@@ -193,9 +199,10 @@ fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
     }
     let before = original.consumed();
     let tasks = bare
-        .task_product_input(
+        .task_product_input_for_claims(
             owner.refinement_model(),
             input.operations,
+            &selected,
             Some(&mut original),
             &filament_exact::Cancel::new(),
         )
@@ -212,9 +219,10 @@ fn admitted_task_input_preserves_original_cancellation_and_native_allowance() {
         "task preparation advances the original cumulative meter"
     );
     let mut exhausted = filament_contract_model::NativeJoinBudget::new(1, 1_000_000);
-    let refusal = bare.task_product_input(
+    let refusal = bare.task_product_input_for_claims(
         owner.refinement_model(),
         input.operations,
+        &selected,
         Some(&mut exhausted),
         &filament_exact::Cancel::new(),
     );

@@ -69,56 +69,24 @@ fn charge(
 }
 
 impl BarePackage<'_> {
-    /// Join admitted task and operation identities without compiling source.
-    ///
-    /// # Errors
-    /// Retains the task, operation, missing identity, cancellation or original
-    /// native-budget refusal that prevents constructing the selected input.
-    #[implements("FR-940-AC-76")]
-    pub fn task_product_input(
-        &self,
-        model: &StateModel,
-        operations: &OperationTable,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Vec<CheckedTaskSets>, TaskInputRefusal> {
-        self.task_product_input_selected(model, operations, None, budget, cancel)
-    }
-
     /// Join the explicitly available admitted claim occurrences.
     ///
     /// # Errors
-    /// Preserves the same typed joins, original allowance and cancellation as
-    /// [`Self::task_product_input`]. Unselected claims are not reconstructed.
+    /// Retains typed task/operation joins, the original native allowance and
+    /// cancellation. Unselected claims are not reconstructed.
     #[implements("FR-940-AC-76", "FR-940-AC-77")]
     pub fn task_product_input_for_claims(
         &self,
         model: &StateModel,
         operations: &OperationTable,
-        claims: &std::collections::BTreeSet<(filament_contract_model::CheckedNodeId, u64)>,
-        budget: Option<&mut NativeJoinBudget>,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Vec<CheckedTaskSets>, TaskInputRefusal> {
-        self.task_product_input_selected(model, operations, Some(claims), budget, cancel)
-    }
-
-    #[implements("FR-940-AC-76", "FR-940-AC-77")]
-    fn task_product_input_selected(
-        &self,
-        model: &StateModel,
-        operations: &OperationTable,
-        selected: Option<
-            &std::collections::BTreeSet<(filament_contract_model::CheckedNodeId, u64)>,
-        >,
+        selected: &std::collections::BTreeSet<(filament_contract_model::CheckedNodeId, u64)>,
         mut budget: Option<&mut NativeJoinBudget>,
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<CheckedTaskSets>, TaskInputRefusal> {
         let mut inputs = Vec::new();
         let names = self.package().claim_names().unwrap_or_default();
         for (row, claim) in self.package().schedulability_claims().enumerate() {
-            if selected.is_some_and(|selected| {
-                !selected.contains(&(claim.declaration().clone(), claim.occurrence().ordinal))
-            }) {
+            if !selected.contains(&(claim.declaration().clone(), claim.occurrence().ordinal)) {
                 continue;
             }
             let mut sets = Vec::new();
