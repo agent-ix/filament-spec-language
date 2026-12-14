@@ -692,7 +692,7 @@ pub(crate) fn trace_replay_data<'a>(
                 shape.members
             },
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.accounting),
+            run_limits: Some(limits.subject.meter),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),

@@ -74,11 +74,7 @@ fn identity_simulation<'a>(
         snapshots: subject.binding.snapshots,
         initial: subject.binding.initial.clone(),
         universes: subject.binding.universes.clone(),
-        normalization: subject.limits.normalization,
-        observation: subject.limits.observation,
-        expansion: subject.limits.expansion,
-        meter: subject.limits.meter,
-        emit: subject.limits.emit,
+        limits: subject.limits,
     }
 }
 

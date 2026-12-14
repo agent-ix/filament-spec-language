@@ -45,17 +45,38 @@ impl GlobalConformanceRequest<'_, '_> {
     fn bind(&self) -> Result<(), ReplayRefusal> {
         poll_cancel(self.cancel)?;
         let node = match self.subject.model.package {
-            SubjectPackage::Source { package, .. } => package.checked().protocol_node_keys(&self.subject.protocol).and_then(|keys| keys.clause()).cloned(),
-            SubjectPackage::Package(owner) => owner.input().protocol_definition(&self.subject.protocol).and_then(|definition| match definition {
-                fsl_eval::simulation::model::ProtocolDefinition::Package(form) => owner.package().node_key(form.protocol.clause()),
-                _ => None,
-            }),
-        }.ok_or_else(|| refused(ModelTraceRefusal::Protocol(ProtocolRefusal::UnknownProtocol { protocol: self.subject.protocol.clone() })))?;
-        let expected = OccurrenceKey::new(node.clone(), filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0));
+            SubjectPackage::Source { package, .. } => package
+                .checked()
+                .protocol_node_keys(&self.subject.protocol)
+                .and_then(|keys| keys.clause())
+                .cloned(),
+            SubjectPackage::Package(owner) => owner
+                .input()
+                .protocol_definition(&self.subject.protocol)
+                .and_then(|definition| match definition {
+                    fsl_eval::simulation::model::ProtocolDefinition::Package(form) => {
+                        owner.package().node_key(form.protocol.clause())
+                    }
+                    _ => None,
+                }),
+        }
+        .ok_or_else(|| {
+            refused(ModelTraceRefusal::Protocol(
+                ProtocolRefusal::UnknownProtocol {
+                    protocol: self.subject.protocol.clone(),
+                },
+            ))
+        })?;
+        let expected = OccurrenceKey::new(
+            node.clone(),
+            filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
+        );
         if self.claim != &expected {
             return Err(refused(ModelTraceRefusal::ItemIdentity {
-                clause_node: self.claim.node().clone(), occurrence_key: Box::new(self.claim.clone()),
-                expected_node: node, expected_key: Box::new(expected),
+                clause_node: self.claim.node().clone(),
+                occurrence_key: Box::new(self.claim.clone()),
+                expected_node: node,
+                expected_key: Box::new(expected),
             }));
         }
         Ok(())
@@ -85,9 +106,13 @@ impl GlobalConformanceRequest<'_, '_> {
 ///
 /// # Errors
 /// Refuses an unresolved checked protocol rather than certifying it.
-pub fn global_conformance_has_unchecked_premises(request: &GlobalConformanceRequest<'_, '_>) -> Result<bool, ReplayRefusal> {
+pub fn global_conformance_has_unchecked_premises(
+    request: &GlobalConformanceRequest<'_, '_>,
+) -> Result<bool, ReplayRefusal> {
     request.bind()?;
-    request.premises().map(|(pending, temporal)| pending || temporal)
+    request
+        .premises()
+        .map(|(pending, temporal)| pending || temporal)
 }
 
 /// Check every reachable state for a global pending-at-Finish violation.
@@ -98,25 +123,72 @@ pub fn check_global_conformance_pending(
     request: &GlobalConformanceRequest<'_, '_>,
     owner: &mut OutputAdmission,
 ) -> Result<GlobalConformanceScan, ReplayRefusal> {
+    match pending_check(request, owner) {
+        Err(ReplayRefusal::Cancelled(source)) => Ok(GlobalConformanceScan::Stopped {
+            cause: IncompleteCause::Cancelled { source },
+            limit: None,
+        }),
+        result => result,
+    }
+}
+
+/// Cancellation at a native admission or expansion poll is the same original cut.
+fn pending_check(
+    request: &GlobalConformanceRequest<'_, '_>,
+    owner: &mut OutputAdmission,
+) -> Result<GlobalConformanceScan, ReplayRefusal> {
     if let Some(source) = request.cancel.cause() {
-        return Ok(GlobalConformanceScan::Stopped { cause: IncompleteCause::Cancelled { source }, limit: None });
+        return Ok(GlobalConformanceScan::Stopped {
+            cause: IncompleteCause::Cancelled { source },
+            limit: None,
+        });
     }
     request.bind()?;
-    if !request.premises()?.0 { return Ok(GlobalConformanceScan::Absent); }
+    if !request.premises()?.0 {
+        return Ok(GlobalConformanceScan::Absent);
+    }
     let subject = crate::certificate::subject::protocol_subject(request.subject);
-    let model = ModelSystem::new_with_cancel(subject.model.simulation.clone(), request.cancel).map_err(ReplayRefusal::Admission)?
+    let model = ModelSystem::new_with_cancel(subject.model.simulation.clone(), request.cancel)
+        .map_err(ReplayRefusal::Admission)?
         .with_proof_bounds(&request.subject.model.proof_bounds)
         .with_identity_limits(request.limits.identity);
     model.cancel_plan_with(request.cancel);
     let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
     let live = live_instance_bound(request.max_live_instances);
-    let messages = request.max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
-    match SubjectMemory::of(&subject.memory, request.max_store_buffer, request.max_messages) {
-        SubjectMemory::Sc => scan(&crate::certificate::closure::new_protocol_system(model, &subject, Sc, None).map_err(built)?.with_channel_message_bound(messages).with_max_live_instances(live), request, owner),
-        SubjectMemory::Tso(memory) => scan(&crate::certificate::closure::new_protocol_system(model, &subject, memory, None).map_err(built)?.with_channel_message_bound(messages).with_max_live_instances(live), request, owner),
+    let messages = request
+        .max_messages
+        .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
+    match SubjectMemory::of(
+        &subject.memory,
+        request.max_store_buffer,
+        request.max_messages,
+    ) {
+        SubjectMemory::Sc => scan(
+            &crate::certificate::closure::new_protocol_system(model, &subject, Sc, None)
+                .map_err(built)?
+                .with_channel_message_bound(messages)
+                .with_max_live_instances(live),
+            request,
+            owner,
+        ),
+        SubjectMemory::Tso(memory) => scan(
+            &crate::certificate::closure::new_protocol_system(model, &subject, memory, None)
+                .map_err(built)?
+                .with_channel_message_bound(messages)
+                .with_max_live_instances(live),
+            request,
+            owner,
+        ),
         SubjectMemory::Ra(memory) => {
             let messages = memory.max_messages();
-            scan(&crate::certificate::closure::new_protocol_system(model, &subject, memory, None).map_err(built)?.with_channel_message_bound(messages).with_max_live_instances(live), request, owner)
+            scan(
+                &crate::certificate::closure::new_protocol_system(model, &subject, memory, None)
+                    .map_err(built)?
+                    .with_channel_message_bound(messages)
+                    .with_max_live_instances(live),
+                request,
+                owner,
+            )
         }
     }
 }
@@ -138,13 +210,19 @@ fn scan<M: MemoryModel>(
     for (initial, state) in system.initial_iter().enumerate() {
         poll_cancel(request.cancel)?;
         let state = state.map_err(|refusal| refused(ModelTraceRefusal::Protocol(refusal)))?;
-        let (key, _) = system.state_key(&state).map_err(|error| refused(ModelTraceRefusal::Encoding(error)))?;
+        let (key, _) = system
+            .state_key(&state)
+            .map_err(|error| refused(ModelTraceRefusal::Encoding(error)))?;
         if !seen.contains(&key) {
             reserve(&mut seen, owner)?;
             seen.push(key);
             let index = states.len();
             reserve(&mut states, owner)?;
-            states.push(Reached { initial, state, parent: None });
+            states.push(Reached {
+                initial,
+                state,
+                parent: None,
+            });
             reserve(&mut queue, owner)?;
             queue.push(index);
         }
@@ -155,16 +233,26 @@ fn scan<M: MemoryModel>(
     while let Some(&index) = queue.get(queued) {
         queued += 1;
         if let Some(source) = request.cancel.cause() {
-            return Ok(GlobalConformanceScan::Stopped { cause: IncompleteCause::Cancelled { source }, limit: None });
+            return Ok(GlobalConformanceScan::Stopped {
+                cause: IncompleteCause::Cancelled { source },
+                limit: None,
+            });
         }
         if expanded == request.limits.limits.max_states {
             return Ok(cut(ModelCheckLimit::MaxStates, expanded));
         }
         expanded += 1;
-        owner.admit_work(1).map_err(ReplayRefusal::OutputAdmission)?;
-        let (expansion, _) = system.successors_bounded(&states[index].state).map_err(ReplayRefusal::NativeExpansion)?;
+        owner
+            .admit_work(1)
+            .map_err(ReplayRefusal::OutputAdmission)?;
+        let (expansion, _) = system
+            .successors_bounded(&states[index].state)
+            .map_err(ReplayRefusal::NativeExpansion)?;
         if system.has_pending_exactly_once_delivery(&states[index].state)
-            && expansion.successors.iter().any(|(transition, _)| transition.kind() == StepKind::Finish)
+            && expansion
+                .successors
+                .iter()
+                .any(|(transition, _)| transition.kind() == StepKind::Finish)
         {
             let mut prefix = Vec::new();
             let mut cursor = index;
@@ -174,25 +262,47 @@ fn scan<M: MemoryModel>(
                 cursor = *parent;
             }
             prefix.reverse();
-            return Ok(GlobalConformanceScan::Pending(Box::new(TemporalCounterexample {
-                initial_state: states[index].initial, prefix, over_binding: None,
-                fairness: Vec::new(), kind: CounterexampleKind::Deadlock, lasso: None,
-                blocked: Vec::new(), refinement: None, final_delay: None, closure_stutters: Vec::new(),
-            })));
+            return Ok(GlobalConformanceScan::Pending(Box::new(
+                TemporalCounterexample {
+                    initial_state: states[index].initial,
+                    prefix,
+                    over_binding: None,
+                    fairness: Vec::new(),
+                    kind: CounterexampleKind::Deadlock,
+                    lasso: None,
+                    blocked: Vec::new(),
+                    refinement: None,
+                    final_delay: None,
+                    closure_stutters: Vec::new(),
+                },
+            )));
         }
         for (transition, state) in expansion.successors {
             if transitions == request.limits.limits.max_transitions {
                 return Ok(cut(ModelCheckLimit::MaxTransitions, transitions));
             }
             transitions += 1;
-            let (key, post_state) = system.state_key(&state).map_err(|error| refused(ModelTraceRefusal::Encoding(error)))?;
+            let (key, post_state) = system
+                .state_key(&state)
+                .map_err(|error| refused(ModelTraceRefusal::Encoding(error)))?;
             if !seen.contains(&key) {
                 reserve(&mut seen, owner)?;
                 seen.push(key);
                 let next = states.len();
                 let initial = states[index].initial;
                 reserve(&mut states, owner)?;
-                states.push(Reached { initial, state, parent: Some((index, ModelStep { transition, post_state, delay: None })) });
+                states.push(Reached {
+                    initial,
+                    state,
+                    parent: Some((
+                        index,
+                        ModelStep {
+                            transition,
+                            post_state,
+                            delay: None,
+                        },
+                    )),
+                });
                 reserve(&mut queue, owner)?;
                 queue.push(next);
             }
@@ -204,14 +314,21 @@ fn scan<M: MemoryModel>(
 fn cut(limit: ModelCheckLimit, value: usize) -> GlobalConformanceScan {
     GlobalConformanceScan::Stopped {
         cause: IncompleteCause::ResourceExhausted,
-        limit: Some(ReachedLimit { limit, value: u64::try_from(value).unwrap_or(u64::MAX) }),
+        limit: Some(ReachedLimit {
+            limit,
+            value: u64::try_from(value).unwrap_or(u64::MAX),
+        }),
     }
 }
 
 fn reserve<T>(values: &mut Vec<T>, owner: &mut OutputAdmission) -> Result<(), ReplayRefusal> {
     let requested = std::mem::size_of::<T>();
-    owner.admit_output_materialization(requested).map_err(ReplayRefusal::OutputAdmission)?;
-    values.try_reserve_exact(1).map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })
+    owner
+        .admit_output_materialization(requested)
+        .map_err(ReplayRefusal::OutputAdmission)?;
+    values
+        .try_reserve_exact(1)
+        .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })
 }
 
 /// Independently replay a global refutation without source text. Pending at
@@ -224,29 +341,67 @@ pub fn replay_global_conformance(
     payload: &TemporalCounterexample<ProtocolTransition>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     request.bind()?;
-    if payload.over_binding.as_ref().is_some_and(|over| over != &request.subject.over) {
+    if payload
+        .over_binding
+        .as_ref()
+        .is_some_and(|over| over != &request.subject.over)
+    {
         return Err(refused(ModelTraceRefusal::OverBinding));
     }
-    crate::bounds::BoundExceeded::check(payload.measured_bytes(), request.replay_limits)
-        .map_err(|bound| ReplayRefusal::Request(crate::request::ReplayRequestRefusal::BoundExceeded(bound)))?;
+    crate::bounds::BoundExceeded::check(payload.measured_bytes(), request.replay_limits).map_err(
+        |bound| ReplayRefusal::Request(crate::request::ReplayRequestRefusal::BoundExceeded(bound)),
+    )?;
     let subject = crate::certificate::subject::protocol_subject(request.subject);
-    let model = ModelSystem::new_with_cancel(subject.model.simulation.clone(), request.cancel).map_err(ReplayRefusal::Admission)?
-        .with_proof_bounds(&request.subject.model.proof_bounds).with_identity_limits(request.limits.identity);
+    let model = ModelSystem::new_with_cancel(subject.model.simulation.clone(), request.cancel)
+        .map_err(ReplayRefusal::Admission)?
+        .with_proof_bounds(&request.subject.model.proof_bounds)
+        .with_identity_limits(request.limits.identity);
     model.cancel_plan_with(request.cancel);
     let built = |refusal| refused(ModelTraceRefusal::Protocol(refusal));
     let live = live_instance_bound(request.max_live_instances);
-    let messages = request.max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
-    match SubjectMemory::of(&subject.memory, request.max_store_buffer, request.max_messages) {
-        SubjectMemory::Sc => replay_in(&crate::certificate::closure::new_protocol_system(model, &subject, Sc, None).map_err(built)?.with_channel_message_bound(messages).with_max_live_instances(live), payload, request.cancel),
-        SubjectMemory::Tso(memory) => replay_in(&crate::certificate::closure::new_protocol_system(model, &subject, memory, None).map_err(built)?.with_channel_message_bound(messages).with_max_live_instances(live), payload, request.cancel),
+    let messages = request
+        .max_messages
+        .unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
+    match SubjectMemory::of(
+        &subject.memory,
+        request.max_store_buffer,
+        request.max_messages,
+    ) {
+        SubjectMemory::Sc => replay_in(
+            &crate::certificate::closure::new_protocol_system(model, &subject, Sc, None)
+                .map_err(built)?
+                .with_channel_message_bound(messages)
+                .with_max_live_instances(live),
+            payload,
+            request.cancel,
+        ),
+        SubjectMemory::Tso(memory) => replay_in(
+            &crate::certificate::closure::new_protocol_system(model, &subject, memory, None)
+                .map_err(built)?
+                .with_channel_message_bound(messages)
+                .with_max_live_instances(live),
+            payload,
+            request.cancel,
+        ),
         SubjectMemory::Ra(memory) => {
             let messages = memory.max_messages();
-            replay_in(&crate::certificate::closure::new_protocol_system(model, &subject, memory, None).map_err(built)?.with_channel_message_bound(messages).with_max_live_instances(live), payload, request.cancel)
+            replay_in(
+                &crate::certificate::closure::new_protocol_system(model, &subject, memory, None)
+                    .map_err(built)?
+                    .with_channel_message_bound(messages)
+                    .with_max_live_instances(live),
+                payload,
+                request.cancel,
+            )
         }
     }
 }
 
-fn replay_in<M: MemoryModel>(system: &ProtocolSystem<'_, M>, payload: &TemporalCounterexample<ProtocolTransition>, cancel: &Cancel) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+fn replay_in<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    payload: &TemporalCounterexample<ProtocolTransition>,
+    cancel: &Cancel,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     refuse_closure_alphabet(payload)?;
     send_records_in_place(payload)?;
     let (positions, steps) = replay_prefix_stopped(system, payload, &PROTOCOL_STEPS)?
@@ -254,7 +409,8 @@ fn replay_in<M: MemoryModel>(system: &ProtocolSystem<'_, M>, payload: &TemporalC
     poll_cancel(cancel)?;
     if !payload.fairness.is_empty() {
         return Err(refused(ModelTraceRefusal::ProtocolFairnessSet {
-            payload: payload.fairness.clone(), recompiled: Vec::new(),
+            payload: payload.fairness.clone(),
+            recompiled: Vec::new(),
         }));
     }
     if let Some(lasso) = &payload.lasso {
@@ -262,17 +418,29 @@ fn replay_in<M: MemoryModel>(system: &ProtocolSystem<'_, M>, payload: &TemporalC
         let states = loop_states_stopped(system, payload, &positions, lasso.clone())?
             .map_err(ReplayRefusal::NativeExpansion)?;
         if let Some(constraint) = unfair_member(system, &states, lasso.clone(), &[])? {
-            return Err(refused(ModelTraceRefusal::UnfairProtocolLasso { constraint: Box::new(constraint) }));
+            return Err(refused(ModelTraceRefusal::UnfairProtocolLasso {
+                constraint: Box::new(constraint),
+            }));
         }
     }
-    let last = positions.last().ok_or_else(|| fault("global-replay-has-initial-state"))?;
-    let (expansion, cut) = system.successors_bounded(&last.state).map_err(ReplayRefusal::NativeExpansion)?;
+    let last = positions
+        .last()
+        .ok_or_else(|| fault("global-replay-has-initial-state"))?;
+    let (expansion, cut) = system
+        .successors_bounded(&last.state)
+        .map_err(ReplayRefusal::NativeExpansion)?;
     let pending = matches!(payload.kind, CounterexampleKind::Deadlock)
         && payload.lasso.is_none()
         && system.has_pending_exactly_once_delivery(&last.state)
-        && expansion.successors.iter().any(|(transition, _)| transition.kind() == StepKind::Finish);
+        && expansion
+            .successors
+            .iter()
+            .any(|(transition, _)| transition.kind() == StepKind::Finish);
     let settlement = if pending {
-        ModelTraceObservation::Reproduced { value: ModelTraceValue::Truth(false), trace_position: None }
+        ModelTraceObservation::Reproduced {
+            value: ModelTraceValue::Truth(false),
+            trace_position: None,
+        }
     } else {
         match payload.kind {
             CounterexampleKind::Deadlock => {
@@ -281,18 +449,36 @@ fn replay_in<M: MemoryModel>(system: &ProtocolSystem<'_, M>, payload: &TemporalC
                 match class {
                     TerminalClass::Deadlocked => {
                         let replayed = steps.iter().collect::<Vec<_>>();
-                        let blocked = system.blocked(&last.state, &replayed).map_err(ReplayRefusal::NativeExpansion)?;
+                        let blocked = system
+                            .blocked(&last.state, &replayed)
+                            .map_err(ReplayRefusal::NativeExpansion)?;
                         if blocked == payload.blocked {
-                            ModelTraceObservation::Reproduced { value: ModelTraceValue::Truth(false), trace_position: payload.trace_position() }
-                        } else { disagrees(filament_semantic_value::catalog::Category::Violation) }
+                            ModelTraceObservation::Reproduced {
+                                value: ModelTraceValue::Truth(false),
+                                trace_position: payload.trace_position(),
+                            }
+                        } else {
+                            disagrees(filament_semantic_value::catalog::Category::Violation)
+                        }
                     }
-                    TerminalClass::Undefined { model, cause } => ModelTraceObservation::Reproduced {
-                        value: ModelTraceValue::Undefined(UndefinedEvaluation {
-                            site: UndefinedSite { position: position_of(positions.len() - 1), state_key: last.state_key.clone(),
-                                locus: UndefinedLocus::Terminal(model), transition: None, time: None }, cause,
-                        }), trace_position: payload.trace_position(),
-                    },
-                    TerminalClass::NotTerminal | TerminalClass::Intended => disagrees(filament_semantic_value::catalog::Category::Success),
+                    TerminalClass::Undefined { model, cause } => {
+                        ModelTraceObservation::Reproduced {
+                            value: ModelTraceValue::Undefined(UndefinedEvaluation {
+                                site: UndefinedSite {
+                                    position: position_of(positions.len() - 1),
+                                    state_key: last.state_key.clone(),
+                                    locus: UndefinedLocus::Terminal(model),
+                                    transition: None,
+                                    time: None,
+                                },
+                                cause,
+                            }),
+                            trace_position: payload.trace_position(),
+                        }
+                    }
+                    TerminalClass::NotTerminal | TerminalClass::Intended => {
+                        disagrees(filament_semantic_value::catalog::Category::Success)
+                    }
                     TerminalClass::Undecided { .. } => no_value(),
                 }
             }
@@ -300,5 +486,9 @@ fn replay_in<M: MemoryModel>(system: &ProtocolSystem<'_, M>, payload: &TemporalC
         }
     };
     poll_cancel(cancel)?;
-    Ok(ModelTraceReplayResult { settlement, hints: Vec::new(), terminals: system.model().input().terminal_keys() })
+    Ok(ModelTraceReplayResult {
+        settlement,
+        hints: Vec::new(),
+        terminals: system.model().input().terminal_keys(),
+    })
 }

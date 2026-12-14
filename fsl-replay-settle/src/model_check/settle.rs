@@ -181,11 +181,27 @@ pub fn settle_global_conformance(
         max_live_instances: request.max_live_instances,
     };
     // Choose certification before retention can share the terminal value.
-    let certification = if holding
-        && global_conformance_has_unchecked_premises(request)
-            .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))?
-    {
-        Certification::Uncertified
+    let certification = if matches!(
+        &outcome,
+        ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. }
+    ) {
+        match global_conformance_has_unchecked_premises(request) {
+            Ok(true) => Certification::Uncertified,
+            Ok(false) => Certification::Certified,
+            Err(ReplayRefusal::Cancelled(source)) => {
+                outcome = ModelCheckOutcome::Stopped {
+                    stats: outcome.stats(),
+                    cause: IncompleteCause::Cancelled { source },
+                    limit: None,
+                };
+                Certification::Certified
+            }
+            Err(error) => {
+                return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
+                    error,
+                )))
+            }
+        }
     } else {
         Certification::Certified
     };
