@@ -157,7 +157,7 @@ settings! {
     I2Edges => "i2.edges", "I2 v2 reader", EdgeCount, Some(100_000);
     I2Occurrences => "i2.occurrences", "I2 v2 reader", OccurrenceCount, Some(100_000);
     I2Diagnostics => "i2.diagnostics", "I2 v2 reader", DiagnosticCount, Some(10_000);
-    I2WorkUnits => "i2.work_units", "I2 v2 reader", WorkBudget, Some(1_000_000);
+    I2WorkUnits => "i2.work_units", "I2 v2 reader", WorkBudget, Some(16_777_216);
     I2NativeJoinStorage => "i2.native_join_storage", "I2 v2 reader native identity join", LogicalStorage, Some(16_777_216);
     I2ReadStorageBytes => "i2.read_storage_bytes", "I2 v2 strict read", InputBytes, Some(DEFAULT_I2_READ_STORAGE_BYTES);
     EmitOutputBytes => "emit.output_bytes", "E4 emit", InputBytes, Some(16_777_216);
@@ -732,7 +732,7 @@ mod tests {
             ("i2.edges", Some(100000)),
             ("i2.occurrences", Some(100000)),
             ("i2.diagnostics", Some(10000)),
-            ("i2.work_units", Some(1000000)),
+            ("i2.work_units", Some(16777216)),
             ("i2.native_join_storage", Some(16777216)),
             ("i2.read_storage_bytes", Some(16777216)),
             ("emit.output_bytes", Some(16777216)),

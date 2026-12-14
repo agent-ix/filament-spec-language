@@ -580,13 +580,22 @@ mod tests {
     #[test]
     fn native_join_storage_uses_its_named_setting_and_default() {
         let mut limits = SpineLimits::default();
+        assert_eq!(limits.imports.work, 16_777_216);
+        assert_eq!(limits.imports.read_storage_bytes, 16_777_216);
+        assert!(limits
+            .bounds()
+            .contains(&(Setting::I2WorkUnits, 16_777_216)));
         assert_eq!(limits.imports.storage, 16_777_216);
         assert!(limits
             .bounds()
             .contains(&(Setting::I2NativeJoinStorage, 16_777_216)));
         assert!(limits.set_bound(Setting::I2NativeJoinStorage, 4096));
         assert_eq!(limits.imports.storage, 4096);
+        assert_eq!(limits.imports.work, 16_777_216);
+        assert!(limits.set_bound(Setting::I2WorkUnits, 1_000_000));
         assert_eq!(limits.imports.work, 1_000_000);
+        assert_eq!(limits.imports.storage, 4096);
+        assert_eq!(super::DEFAULT_WORK_UNITS, 1_000_000);
     }
 
     /// FR-255-AC-51: strict-read heap bytes have an independent setting.

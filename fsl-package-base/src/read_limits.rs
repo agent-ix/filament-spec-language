@@ -148,8 +148,8 @@ impl NativeJoinLimits {
 }
 
 impl V2ReadLimits {
-    /// The reader's ceilings at IR's bounded reader limits and 16 MiB of
-    /// input, with the caller's native-join `storage` ceiling.
+    /// The reader's published FSL work allowance, IR's bounded graph ceilings
+    /// and 16 MiB of input, with the caller's native-join `storage` ceiling.
     #[must_use]
     pub fn bounded(storage: u64) -> Self {
         let ir = CheckedPackageReadLimits::bounded();
@@ -159,13 +159,15 @@ impl V2ReadLimits {
             edges: ir.edges,
             occurrences: ir.occurrences,
             diagnostics: ir.diagnostics,
-            work: ir.work,
+            work: Setting::I2WorkUnits
+                .default_bound()
+                .expect("i2.work_units has a published default"),
             storage,
             read_storage_bytes: DEFAULT_I2_READ_STORAGE_BYTES,
         }
     }
 
-    /// Explicit finite limits for a fixture: IR's bounded reader limits and a
+    /// Explicit finite limits for a fixture: the bounded reader ceilings and a
     /// native-join storage ceiling of 2^24 logical units. Public only under
     /// `test-support` (and in this crate's tests); a production entry states
     /// its own ceilings through [`Self::bounded`].
