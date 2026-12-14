@@ -7,6 +7,8 @@ relationships:
     type: implements
   - target: ix://agent-ix/filament-spec-language/ADR-011
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/ADR-041
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-067
     type: traces_to
 ---
@@ -331,24 +333,37 @@ module not on it fails even when the module is not on the forbidden list.
   declared-type registry, `TypeEnvironment` and `ObjectTypeDeclaration`)
   and `containment`).
 - F: `fsl_foundation`.
-- Layer 2: `forms`.
+- Layer 2: `fsl_forms`, the `fsl-forms` crate (ADR-011 §6.1's layer-2 row;
+  ADR-041's crate graph places it below `fsl-semantics-value`).
 - Layer 3 before `check` core, per ADR-011 §6.1's order `semantic_value <
   model < library < check core`:
   - the `value` submodules ADR-011 §6.2 maps to 3 `semantic_value`:
     `value::definition`, `value::enumeration` and `value::unit` (their
     compile-side halves), `value::semantic_node`,
     `value::environment_stage` (the type environment's stage-limit
-    mapping) and `value::member` (ADR-013 O-06's structured member
-    identity, which FR-093's lowered operation members name);
+    mapping), `value::member` (ADR-013 O-06's structured member
+    identity, which FR-093's lowered operation members name), and the
+    rank-0 identity and limit vocabulary
+    [ADR-041](../decisions/ADR-041-split-fsl-semantics-into-ranked-crates.md)
+    moved down from `check` into `fsl-semantics-value`: `value::identity`
+    (the node identity types), `value::node_path` (the one definition of
+    each form's node path) and `value::limits` (the unlimited scalar-limit
+    constant);
+  - `value::layer` (FR-110's header-selectable layers) and
+    `value::nominal_payload` (FR-322's nominal declaration payloads), which
+    are in `fsl-semantics-value`, ADR-041's rank 0 (`value` without
+    `model_query`);
   - `model` (including `model::object_environment`, formerly
     `value::reference`, X-6a, and `model::operation`, the FR-103
-    operation table), and `value::model_query`, which §6.2 maps to 3
-    `model`;
+    operation table, and `model::model_query`, formerly `value::model_query`,
+    which ADR-041 moves to rank-1 `fsl-semantics-model`);
   - `library`.
-- Layer 3 `check` core itself: `check` and its descendants, and `family`
+- Layer 3 `check` core itself: `check` and its descendants, `family`
   (`FamilyContract` and `FamilyOutcome`, the family checker trait and
   outcome type ADR-011 §6.1 lists in `check` core; ADR-012 §2 defines the
-  contract).
+  contract), and `source` (`source.rs`, the checked source identities and
+  region metadata, which ADR-041 places with `check` and `family` in rank-3
+  `fsl-semantics-check`).
 - The crate-private `fault` module (`fsl-semantics/src/fault.rs`), a leaf below
   `check` and `model`: it builds fault identities and generic stage failures
   from foundation and SV types only
@@ -366,8 +381,9 @@ module not on it fails even when the module is not on the forbidden list.
 - layer 6: `replay`;
 - `lowering`.
 
-A `value` submodule this section does not name is unlisted, and an import into it fails. Adding it needs a layer placement in
-ADR-011 §6.2 and an edit to this list.
+A `value` submodule this section does not name is unlisted, and an import into it fails. Adding it needs a layer placement below
+`model` (ADR-011 §6.1's `semantic_value`, or ADR-041's rank 0) and an edit to this
+list.
 
 **Scope: shipped code.** The rule covers every `use` line and every
 `crate::`-rooted path outside `#[cfg(test)]` items under `fsl-semantics/src/check/`. A
@@ -380,7 +396,7 @@ by name (`use crate::library;`) is classified on that module. A
 `super::` or `self::` path is resolved relative to its file before it is
 classified. The rule
 classifies this crate's own modules and the workspace crates `filament_exact`,
-`filament_semantic_value` and `fsl_foundation`; `std` and third-party crates (`serde_json`,
+`filament_semantic_value`, `fsl_foundation` and `fsl_forms`; `std` and third-party crates (`serde_json`,
 `ix_trace_rs`) are governed by the Cargo manifest, not by this rule. Test code is excluded
 because the Cargo dependency graph that replaces this gate governs shipped
 code only; the S3-to-S4 handoff is tested in `fsl-package`, which links a
@@ -499,7 +515,7 @@ FR-068-AC-8, retired).
 | FR-068-AC-3 | The compiled crate's real `use` lines — not a table in the ADR or a prose claim — show that no module under `check` imports anything at all from `value::expression`, and that `check` and the pre-existing `checking` module (`src/checking.rs` and `src/checking/`) remain two distinct modules with no content moved between them. A source scan of every `use` statement in every file under `fsl-semantics/src/check/`, resolved at the post-macro-expansion level, fails this criterion if any import resolves into any part of `value::expression` — `Machine`, `Callable`, `Evaluation`, `InputRefusal`, `LocatedLoss` and `ValueLoss` are illustrative examples of such an import, not an exhaustive deny-list to match textually against — or if `src/checking.rs` or any file under `src/checking/` gained, lost, or changed content as part of this change. `CheckMode` is not one of these examples: it is defined in the layer-SV leaf `filament-semantic-value` (`checking`, see Outputs and FR-068-CON-3), and `check` imports it from there. **Amended (X-7).** `value::expression` and `checking` are modules of the root crate `filament-spec-language`, which depends on `fsl-semantics`, where `check` is. Cargo refuses a normal or build dependency from `fsl-semantics` back to the root crate as a cycle, and the policy-backed `layering::semantics_cannot_depend_on_the_root_crate_even_for_tests` regression in `tools/arch-lint/tests/it/layering.rs` refuses a dev-dependency, which Cargo would accept. Together they enforce this criterion's import half: no file under `fsl-semantics/src/check/` can import either module, so the source scan described above could never fire and is deleted. The `src/checking/` unchanged-content half was a one-time check on the M-5 diff and is historical. | Test (TC-172, TC-390) |
 | FR-068-AC-4 | `check` defines the nine check-cause types (`CheckCause`, `SemanticCheckRefusal`, `Obligation`, `MeasureObligation`, `CheckingStage`, `CheckingLimitKind`, `DispatchFunctionRole`, `InvalidDispatchDeclaration`, `ProvedInterval`). The layer-SV leaf `filament-semantic-value` defines the expression location `Location` and `Origin` (`location`), the runtime snapshot cause `WrongSnapshotCause` (`call`), the call-admission refusal `InputRefusal` with its catalog code string and cause tag (`call`), and the loss records `ValueLoss` and `LocatedLoss` (`loss`). `value::expression` maps `InputRefusal` to the catalog `Code` (`input_refusal_code`) beside `CheckedPackage::call`'s and `CheckedPackage::evaluate`'s admission code. A type-definition scan over every scanned source tree confirms each name is defined exactly once, in its owning module. It fails if a check-cause type is left in `value::expression`, if any `filament-semantic-value` name is defined anywhere else, or if any name is defined twice. | Test (TC-173) |
 | FR-068-AC-5 | Given a domain package with at least one pair of functions that differ from each other in parameter count, slot count and dispatch-table membership, whose functions and dispatch tables `PackageDeclarations::check` (now in `check`) admits without refusal, calling each function's `CheckedPackage::call` (still in `value::expression`) with valid arguments through an unchanged object environment and meter produces the same `Evaluation` result — including the correct function's own `slots` count reflected in the result — the pre-move code produced for the identical inputs; given a package `PackageDeclarations::check` refuses, the same `SemanticCheckRefusal` set is produced before and after the move. The discriminating fixture (two functions differing in shape, not one) is required because this criterion's own named wrong implementation — an accessor returning a different function's `slots` — is unobservable with only one function or with functions of identical shape; a before/after regression test run against such a fixture, comparing results field for field, fails on a split whose module-shape criteria (AC-1 through AC-4) pass but whose accessor plumbing silently swapped which function's `slots`, `body`, or dispatch table feeds `call`, `evaluate` or argument validation. | Test (TC-174) |
-| FR-068-AC-6 | Every shipped (non-`#[cfg(test)]`) import under `fsl-semantics/src/check/` and in the crate-private `fsl-semantics/src/fault.rs` into this crate's own modules or the workspace crates `filament_exact`, `filament_semantic_value` and `fsl_foundation`, whether a `use` line or a `crate::`-rooted inline path, resolves into a module `check` MAY import (Behavior, "`check`'s import rule: modules by layer"): `filament_exact`; `filament_semantic_value`; `fsl_foundation`; `forms`; `check`, `family` and `fault`; `model` and `value::model_query`; `library`; the §6.2 `semantic_value` modules `value::definition`, `value::enumeration`, `value::unit`, `value::semantic_node`, `value::environment_stage` and `value::member`. There is no `value` K-copy module; `check` reaches every kernel item through `filament_exact`. The bound is per module: any item of a permitted module may be imported. Every `value` import names its submodule (`crate::value::<submodule>::Name`), never `value`'s flat aggregate. No shipped import resolves into layer-4 `package` (the crate `fsl-package`), the root crate's SEAM-1 `package`, `value::expression`, `route`, `replay` or `lowering`: each is in a crate that depends on `fsl-semantics` (ADR-011 §7.3 X-6, X-7), so Cargo's dependency graph refuses the import. A scan of `fsl-semantics/src/check/` and `fsl-semantics/src/fault.rs` checks the order inside `fsl-semantics`, which Cargo does not see: it fails, naming file, line and resolved module, if a shipped import resolves into a module of `fsl-semantics` outside the permitted list or through `value`'s flat aggregate. It classifies a path rooted at `fsl_semantics` the same as a `crate::` path. **Amended by the layer-rule ruling (2026-09-22)**; the reasons are in Description, "Amendment (layer-rule ruling, 2026-09-22)". | Test (TC-175) |
+| FR-068-AC-6 | Every shipped (non-`#[cfg(test)]`) import under `fsl-semantics/src/check/` and in the crate-private `fsl-semantics/src/fault.rs` into this crate's own modules or the workspace crates `filament_exact`, `filament_semantic_value`, `fsl_foundation` and `fsl_forms`, whether a `use` line or a `crate::`-rooted inline path, resolves into a module `check` MAY import (Behavior, "`check`'s import rule: modules by layer"): `filament_exact`; `filament_semantic_value`; `fsl_foundation`; `fsl_forms`; `check`, `family`, `source` and `fault`; `model` (with `model::model_query`, formerly `value::model_query`); `library`; the §6.2 `semantic_value` modules `value::definition`, `value::enumeration`, `value::unit`, `value::semantic_node`, `value::environment_stage` and `value::member`, and ADR-041's rank-0 `value::identity`, `value::node_path`, `value::limits`, `value::layer` and `value::nominal_payload`. There is no `value` K-copy module; `check` reaches every kernel item through `filament_exact`. The bound is per module: any item of a permitted module may be imported. Every `value` import names its submodule (`crate::value::<submodule>::Name`), never `value`'s flat aggregate. No shipped import resolves into layer-4 `package` (the crate `fsl-package`), the root crate's SEAM-1 `package`, `value::expression`, `route`, `replay` or `lowering`: each is in a crate that depends on `fsl-semantics` (ADR-011 §7.3 X-6, X-7), so Cargo's dependency graph refuses the import. A scan of `fsl-semantics/src/check/` and `fsl-semantics/src/fault.rs` checks the order inside `fsl-semantics`, which Cargo does not see: it fails, naming file, line and resolved module, if a shipped import resolves into a module of `fsl-semantics` outside the permitted list or through `value`'s flat aggregate. It classifies a path rooted at `fsl_semantics` the same as a `crate::` path. **Amended by the layer-rule ruling (2026-09-22)**; the reasons are in Description, "Amendment (layer-rule ruling, 2026-09-22)". | Test (TC-175) |
 | FR-068-AC-7 | **RETIRED by FR-074 (ADR-011 §7.3 M-2, 2026-09-21).** After this requirement's implementation, `model::checked_dispatch` and `model::conformance::check_field_refinement_obligation` remain defined in `model`, unchanged, and are absent from `check`. A type/function-definition scan over `check` confirms neither symbol appears there; this criterion fails on an implementation that moves either one into `check` ahead of M-2, even if every other criterion in this requirement passes. This criterion asserted FR-068's own scope boundary (M-5 before M-2). FR-074 is M-2: both symbols are now defined in `check` and absent from `model`, the exact inverse of what this criterion required. This criterion is false by design from FR-074 onward and is retired, not amended: see FR-074-AC-1/FR-074-AC-2 and TC-261, its closer. | Test (TC-175), superseded by TC-261 |
 | FR-068-AC-8 | **RETIRED (2026-09-23): `value/outcome.rs` is deleted.** `value::outcome.rs`'s import of `WrongSnapshotCause` resolves to `crate::check::WrongSnapshotCause` after this requirement's implementation, and the crate compiles with this one import path updated and no other change to `value::outcome.rs`. This criterion was satisfied by the path update alone; it did not require, and a correct implementation did not attempt, removing the K→3 direction of this edge (ADR-011 §6.1's X-1 obligation). `value/outcome.rs` no longer exists: the module is deleted and every caller repointed onto `filament_exact::{Outcome, Refusal, Undefined}` directly (TC-390), so the file and the one import path this criterion named are both gone, not relocated. The criterion's claim was true when made and is now permanently unfalsifiable rather than false; it is retired, not amended, since there is no successor file or edge for it to describe. | Test (TC-173), retired |
 | FR-068-AC-9 | **RETIRED by FR-074 (ADR-011 §7.3 M-2, 2026-09-21).** The resolved import graph shows `model` → `check` bounded to exactly two files and exactly thirteen names: `model/checked_dispatch.rs` importing `DispatchCandidate`, `DispatchOperation`, `DispatchTable`, `PackageDeclarations` directly from `crate::check`, and `model/conformance.rs` importing `established_field_fact`, `Connective`, `Established`, `Location`, `Node`, `NodeKind`, `OrderedKind`, `Origin`, `ProvedInterval` directly from `crate::check` — neither file routed through `crate::value`'s aggregate re-export for these thirteen names. This criterion fails if a third `model` file gains a `check` import, if either named file's import list grows beyond its own name count (`checked_dispatch.rs`: four; `conformance.rs`: nine), or if either file reaches these names indirectly through `crate::value` instead of directly, since the indirect form would satisfy a textual `use`-line scan of `model` while hiding the edge from it — this criterion requires the resolved-level check to also hold, not only the textual one. FR-074 closed the edge this criterion bounded: `model/checked_dispatch.rs` and `model/conformance.rs` no longer exist as import sites for `crate::check` at all (the code that needed the import moved to `check` itself), so the resolved `model` → `check` edge is now bounded to zero files and zero names, not two and thirteen. This criterion is false by design from FR-074 onward and is retired, not amended: see FR-074-AC-3 and TC-262, its closer. | Test (TC-176), superseded by TC-262 |

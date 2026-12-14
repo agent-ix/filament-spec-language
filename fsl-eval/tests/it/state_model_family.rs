@@ -448,7 +448,8 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
         &mut meter,
         &mut run,
         &filament_exact::Cancel::new(),
-    )?;
+    )
+    .map(|executed| executed.evaluation)?;
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) = evaluation.outcome else {
         panic!(
             "expected state-model Undefined, got {:?}",

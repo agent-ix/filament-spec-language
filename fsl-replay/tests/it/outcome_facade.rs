@@ -202,7 +202,8 @@ mod determinism {
             &call,
             &Default::default(),
             &Cancel::new(),
-        ));
+        ))
+        .map(|execution| execution.outcome);
         let document = OutcomeDocument::from_run(&mut result, None)
             .expect("non-semantic run outcome produces an outcome");
         super::typed_projection(&document)
@@ -241,7 +242,7 @@ mod determinism {
             .into_iter()
             .map(|item| match item {
                 ProgramBatchItemResult::Call(Ok(mut call)) => {
-                    let document = OutcomeDocument::from_call(&mut call.outcome, None)
+                    let document = OutcomeDocument::from_call(&mut call.outcome.outcome, None)
                         .expect("non-semantic call outcome produces an outcome");
                     super::typed_projection(&document)
                 }
@@ -306,7 +307,9 @@ mod determinism {
             &call,
             &Default::default(),
             &Cancel::new(),
-        )) {
+        ))
+        .map(|execution| execution.outcome)
+        {
             Ok(CallOutcome::Completed(value)) => Some(value),
             _ => None,
         }

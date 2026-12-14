@@ -582,7 +582,7 @@ mod tests {
             &call,
             &ObjectEnvironment::default(),
             &cancel,
-        ));
+        )).map(|execution| execution.outcome);
         assert!(
             matches!(&source_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::UnboundParameter { .. })),
             "source route: {source_result:?}"

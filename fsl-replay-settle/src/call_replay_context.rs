@@ -329,7 +329,7 @@ fn run_with_replay_context_using_allocator(
     Ok(RunWithReplayContext {
         package_name,
         package_id: package_id.clone(),
-        outcome,
+        outcome: outcome.outcome,
         requirements: CallRequirements::new(call, members.clone()),
         context: CallReplayContext {
             package_id,
@@ -454,7 +454,7 @@ mod tests {
             &fsl_eval::execution::PrepareLimits::default(),
             &cancel,
         )
-        .expect("the call runs");
+        .expect("the call runs").outcome;
         let library_name = package_name_of("fixture").expect("library name");
         let members = fsl_replay_spine::spine::call_requirements::associate(
             checked.package().checker_record().requirements(),

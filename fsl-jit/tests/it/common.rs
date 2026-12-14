@@ -140,14 +140,17 @@ pub fn jitted(
     let mut meter = Meter::new(limits);
     let cancel = Cancel::new();
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
-    let result = prepared.call_metered(
-        &name(function),
+    let result = prepared.call_metered(PreparedCall {
+        entry: &name(function),
         arguments,
-        &ObjectEnvironment::default(),
-        &mut meter,
-        &mut run,
-        &cancel,
-    );
+        environment: &ObjectEnvironment::default(),
+        limits: &fsl_eval::execution::CallLimits {
+            session: filament_eval::SessionLimits::default(),
+        },
+        meter: &mut meter,
+        run: &mut run,
+        cancel: &cancel,
+    });
     Run {
         result: rendered(result),
         charges: meter.admitted_charges().to_vec(),

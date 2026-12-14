@@ -67,6 +67,12 @@ supplies.
 
 ## Outputs
 
+Execution identity travels beside the evaluation (FR-279), and beside the
+outcome in the command's outer run report (FR-100); it is absent from the
+FR-286 outcome document. Source package and clause command routes that cannot
+execute a chosen non-interpreter backend refuse that choice explicitly before
+evaluation. They never discard it and run the interpreter.
+
 `execute`'s outcome from the chosen backend, or an unsupported refusal
 before any stage.
 
@@ -75,9 +81,11 @@ before any stage.
 - The `execute` request shall name its backend from the closed set
   `interpreter`, `aot`, `jit`, and shall default to `interpreter`.
 - If the chosen backend is `aot` or `jit` and its `SuppliedBackends` member
-  is `None`, then `execute` shall return `CallFailure::Unsupported` with
+  is `None` or declares a different implementation kind, then `execute` shall return `CallFailure::Unsupported` with
   `UnsupportedEntry { backend, cause: NotSupplied }`, naming the backend,
-  before any stage.
+  before any stage. Backend kind is declared by the implementation and checked
+  against the selected slot before preparation; successful execution metadata
+  comes from that checked implementation.
 - If the chosen backend lists the entry `unsupported` (FR-294), then
   `execute` shall return `CallFailure::Unsupported` with that entry's
   `UnsupportedEntry`.
@@ -91,6 +99,8 @@ before any stage.
 | FR-296-AC-2 | An `execute` request choosing `jit` with `SuppliedBackends::default()` returns `CallFailure::Unsupported(UnsupportedEntry { backend: Jit, cause: NotSupplied })`, category unsupported (exit 21), and no stage runs. | Test (TC-781) |
 | FR-296-AC-3 | With a test JIT that lists one entry `unsupported` with cause `Untranslatable`, and with a test JIT that lists the entry with cause `EnvironmentRefused(ExecutableMemoryRefused)`, `execute` of that entry returns `CallFailure::Unsupported` with that `UnsupportedEntry`, category unsupported (exit 21), and the interpreter is never called. | Test (TC-781) |
 | FR-296-AC-4 | `ExecutionBackendChoice::default()` is `Interpreter`; a test JIT passed as `SuppliedBackends { aot: None, jit: Some(&jit) }` through the blanket `SuppliedBackend` implementation runs `seven` when `jit` is chosen and is the only backend whose `prepare` is called, and the call completes with 7; the same holds when the call runs through `fsl_replay::spine::run` with `RunRequest::execution`. | Test (TC-781) |
+| FR-296-AC-6 | Interpreter supplied in either the Jit or Aot slot returns typed Unsupported with cause NotSupplied naming the requested backend before preparation or evaluation, for plain and requirement-bearing function calls. It produces no executed-backend metadata. | Test |
+| FR-296-AC-5 | A package, clause (including extracted source), or item-batch command request with RunExecution choosing Jit or Aot returns typed Unsupported naming that choice before evaluating; it never reports an interpreter completion. This covers source and package batches. An interpreter choice retains the existing result. | Test |
 
 ## Dependencies
 

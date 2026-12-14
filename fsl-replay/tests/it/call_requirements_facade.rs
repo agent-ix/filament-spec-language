@@ -260,6 +260,7 @@ fn package_name_and_outcome_equal_run() {
             &ObjectEnvironment::default(),
             &Cancel::new(),
         ))
+        .map(|execution| execution.outcome)
         .expect("run runs");
         let result = with_requirements(&source, &call, &Cancel::new()).expect("the call runs");
         assert_eq!(result.package_name().as_str(), "fixture");

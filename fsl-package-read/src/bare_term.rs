@@ -1561,7 +1561,7 @@ impl BarePackage<'_> {
                 return Err(malformed());
             };
             let read = operation.read().map_err(|_| malformed())?;
-            let Some(CheckedOperationMember::StateClause { clause: kind }) = read.member else {
+            let Some(CheckedOperationMember::StateClause { clause: kind, .. }) = read.member else {
                 return Err(malformed());
             };
             let observation = match kind {
@@ -1781,7 +1781,7 @@ impl<'p> BarePackage<'p> {
             return Err(malformed());
         };
         let read = operation.read().map_err(|_| malformed())?;
-        let Some(CheckedOperationMember::StateClause { clause: kind }) = read.member else {
+        let Some(CheckedOperationMember::StateClause { clause: kind, .. }) = read.member else {
             return Err(malformed());
         };
         let observation = match kind {
@@ -1920,7 +1920,7 @@ impl<'p> BarePackage<'p> {
             return Err(malformed());
         };
         let read = operation.read().map_err(|_| malformed())?;
-        let Some(CheckedOperationMember::StateClause { clause: kind }) = read.member else {
+        let Some(CheckedOperationMember::StateClause { clause: kind, .. }) = read.member else {
             return Err(malformed());
         };
         let observation = match kind {
