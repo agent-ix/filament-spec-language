@@ -2000,3 +2000,57 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
     assert!(held > 0, "the claim's node holds a requirement record");
     assert_eq!(listed(&node_data, "requirements"), held, "{node_data}");
 }
+
+/// FR-255-AC-1: `identity.input_bytes` below the need of the canonical
+/// product key, on the `hyper-single-reaches-three` request, settles the item
+/// `incomplete` with the typed `limit-reached` cause naming the setting, the
+/// configured bound and the count the refused charge reached, exit 22. The
+/// limit reached inside the independent checker is not a checker fault, so
+/// the run is never `internal-failure` (exit 30), `proved` or `refuted`.
+#[test]
+#[trace("FR-255-AC-1")]
+fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_failure() {
+    use fsl_command::command::{self, CommandLimits};
+    use fsl_foundation::SettingName;
+
+    let request = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/corpus/refinement/hyper-single-reaches-three.analyze.json");
+    for bound in [0_u64, 1] {
+        let mut caller = CommandLimits::analyze();
+        caller
+            .set(
+                SettingName::from_name("identity.input_bytes").expect("a published setting"),
+                bound,
+            )
+            .expect("analyze exposes identity.input_bytes");
+        let result = command::analyze_with_providers_and_limits(
+            &request,
+            RunLimits::default(),
+            &caller,
+            &crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &Cancel::new(),
+        )
+        .expect("the request admits");
+        let outcome = super::Outcome::from_value(result.value.as_value(), result.exit_code);
+        let document = &outcome.document;
+        assert_eq!(outcome.exit, 22, "bound {bound}: {document}");
+        assert_eq!(
+            document["category"], "incomplete",
+            "bound {bound}: {document}"
+        );
+        let item = document["items"]
+            .as_array()
+            .and_then(|all| {
+                all.iter()
+                    .find(|item| item["claim_name"] == "CanReachThree")
+            })
+            .unwrap_or_else(|| panic!("no CanReachThree item: {document}"));
+        assert_eq!(item["record"]["result"], "incomplete", "{item}");
+        let cause = &item["record"]["cause"];
+        assert_eq!(cause["kind"], "limit-reached", "{item}");
+        assert_eq!(cause["setting"], "identity.input_bytes", "{item}");
+        assert_eq!(cause["value"], bound, "{item}");
+    }
+}
