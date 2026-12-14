@@ -82,7 +82,7 @@ fn task_native_accessors_do_not_readmit_producer_behavior() {
             negative
                 .findings
                 .iter()
-                .any(|finding| finding.contains("shared semantics")
+                .any(|finding| finding.contains("is shared outside the trusted base")
                     && finding.contains("Guard::holds")),
             "{}",
             negative.report()
