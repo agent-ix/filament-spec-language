@@ -29,6 +29,8 @@ use crate::refinement_aux::{
 fn run(world: &World<'_>) -> SafetyOutcome {
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -38,7 +40,6 @@ fn run(world: &World<'_>) -> SafetyOutcome {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -49,7 +50,7 @@ fn run(world: &World<'_>) -> SafetyOutcome {
     safety
 }
 
-fn violated(outcome: SafetyOutcome) -> TemporalCounterexample {
+fn violated(outcome: SafetyOutcome) -> TemporalCounterexample<fsl_replay::ConcreteTransition> {
     let SafetyOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the refinement is violated: {outcome:?}");
     };
@@ -58,12 +59,14 @@ fn violated(outcome: SafetyOutcome) -> TemporalCounterexample {
 
 fn replay(
     world: &World<'_>,
-    payload: &TemporalCounterexample,
+    payload: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
 ) -> Result<RefinementTraceSettlement, fsl_replay::ReplayRefusal> {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
             cancel: &filament_exact::Cancel::new(),
             subject: SimulationCertificateRequest {
+                concrete_protocol_binding: None,
+                abstract_protocol_binding: None,
                 concrete: fsl_analyze::analyze::checked_subject(
                     &world.concrete_request(UNLIMITED),
                     Vec::new(),
@@ -72,7 +75,6 @@ fn replay(
                 refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
                 abstract_initial: vec![world.abstract_initial()].into(),
             },
-            abstract_protocol_binding: None,
             limits: ModelCheckLimits::default(),
             retained: None,
         },
@@ -82,6 +84,8 @@ fn replay(
 
 fn settle(world: &World<'_>, outcome: SafetyOutcome) -> ModelCheckRecord {
     let certified = SimulationCertificateRequest {
+        concrete_protocol_binding: None,
+        abstract_protocol_binding: None,
         concrete: fsl_analyze::analyze::checked_subject(
             &world.concrete_request(UNLIMITED),
             Vec::new(),
@@ -103,7 +107,10 @@ fn settle(world: &World<'_>, outcome: SafetyOutcome) -> ModelCheckRecord {
     .expect("the fixture native construction succeeds")
 }
 
-fn reproduced(world: &World<'_>, payload: &TemporalCounterexample) -> RefinementFailure {
+fn reproduced(
+    world: &World<'_>,
+    payload: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
+) -> RefinementFailure {
     match replay(world, payload).expect("the trace replays") {
         RefinementTraceSettlement::Reproduced { failure, .. } => failure,
         other => panic!("the failure reproduces: {other:?}"),
@@ -259,7 +266,12 @@ fn a_hidden_side_holds_and_a_mapped_side_is_refuted() {
     let operations: Vec<&str> = counterexample
         .prefix
         .iter()
-        .map(|step| step.transition.operation())
+        .map(|step| {
+            step.transition
+                .application()
+                .expect("model step")
+                .operation()
+        })
         .collect();
     assert_eq!(
         operations,
@@ -383,6 +395,8 @@ fn the_product_key_holds_the_candidate_set() {
     let world = unit.world(&coin_refines_extended(""));
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -392,7 +406,6 @@ fn the_product_key_holds_the_candidate_set() {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: Some(1),
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -419,6 +432,8 @@ fn a_certificate_position_carries_its_history() {
         panic!("the refinement holds");
     };
     let request = SimulationCertificateRequest {
+        concrete_protocol_binding: None,
+        abstract_protocol_binding: None,
         concrete: fsl_analyze::analyze::checked_subject(
             &world.concrete_request(UNLIMITED),
             Vec::new(),
@@ -499,6 +514,8 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
     );
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &hidden.refinement(),
@@ -508,7 +525,6 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
             },
             abstract_package: hidden.package(),
             abstract_initial: fsl_replay::AbstractInitial::Mapped,
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -533,6 +549,8 @@ fn the_open_field_assignments_count_against_the_candidate_bound() {
     concrete.limits.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 };
     let RefinementOutcome { safety, liveness } = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -542,7 +560,6 @@ fn the_open_field_assignments_count_against_the_candidate_bound() {
             },
             abstract_package: world.package(),
             abstract_initial: fsl_replay::AbstractInitial::Mapped,
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,

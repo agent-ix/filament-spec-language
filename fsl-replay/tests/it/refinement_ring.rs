@@ -400,6 +400,7 @@ fn position(world: &RingWorld, concrete: &ModelState) -> RefinementPosition {
     )
     .expect("the state maps");
     RefinementPosition {
+        concrete_protocol: None,
         concrete: concrete.clone(),
         history: HistoryValues::default(),
         abstract_states: vec![mapped.visible],
@@ -426,7 +427,7 @@ fn verdict_with(
         &position(world, pre),
         &ConcreteStep {
             position: 1,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
     )
@@ -513,7 +514,7 @@ fn composite_reference_lifting_survives_evaluated_steps() {
             &position(&world, &pre),
             &ConcreteStep {
                 position: 1,
-                transition: Some(&transition),
+                transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
                 post: &reached,
             },
         );
