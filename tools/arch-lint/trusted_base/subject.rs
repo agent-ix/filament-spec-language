@@ -39,6 +39,7 @@ impl Check<'_> {
 
     fn fresh_walk(&self, value: &ValueItem, signature: &syn::Signature) -> Taken {
         Taken {
+            reject_replay_decisions: false,
             generics: generics_of(value.impl_generics.as_ref(), &signature.generics),
             self_type: value.self_type,
             seen: BTreeSet::new(),
@@ -214,6 +215,7 @@ impl Check<'_> {
                     .map(|segment| segment.ident.to_string())
                     .unwrap_or_default();
                 let mut walk = Taken {
+                    reject_replay_decisions: false,
                     generics: generics_of(
                         Some(&implementation.generics),
                         &syn::Generics::default(),

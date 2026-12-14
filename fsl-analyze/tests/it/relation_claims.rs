@@ -18,7 +18,7 @@ use fsl_eval::simulation::model::ModelRelationDescriptor;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{
     replay_model_relation_tuple, CheckedProductSubject, HyperCounterexampleKind,
-    HyperReplayRequest, ModelCheckLimit, ModelCheckLimits, ModelTraceSettlement, ModelTraceValue,
+    HyperReplayRequest, ModelCheckLimit, ModelCheckLimits, ModelTraceObservation, ModelTraceValue,
 };
 use ix_trace_rs::trace;
 
@@ -208,8 +208,8 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
     )
     .expect("the step tuple replays");
     assert!(matches!(
-        replay,
-        ModelTraceSettlement::Reproduced {
+        replay.observation(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             ..
         }
@@ -267,8 +267,8 @@ fn relation_tuple_witness_preserves_coalesced_operation_results() {
     )
     .expect("the result-specific transition tuple replays");
     assert!(matches!(
-        replay,
-        ModelTraceSettlement::Reproduced {
+        replay.observation(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             ..
         }
@@ -319,8 +319,8 @@ fn an_undefined_relation_tuple_is_replayed_as_undefined() {
     )
     .expect("the undefined tuple replays");
     assert!(matches!(
-        replay,
-        ModelTraceSettlement::Reproduced {
+        replay.observation(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::HyperUndefined(_),
             ..
         }
@@ -443,17 +443,17 @@ fn fingerprinted_relation_refutations_replay_with_exact_keys() {
             &counterexample,
         )
         .expect("counterexample replays against exact model keys");
-        match (undefined, replay) {
+        match (undefined, replay.into_observation()) {
             (
                 false,
-                ModelTraceSettlement::Reproduced {
+                ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::Truth(false),
                     ..
                 },
             ) => {}
             (
                 true,
-                ModelTraceSettlement::Reproduced {
+                ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::HyperUndefined(_),
                     ..
                 },
@@ -593,17 +593,17 @@ fn admitted_fingerprinted_relation_refutation_replays_exactly() {
             &counterexample,
         )
         .expect("admitted-route counterexample replays with exact keys");
-        match (&counterexample.kind, replay) {
+        match (&counterexample.kind, replay.into_observation()) {
             (
                 fsl_replay::HyperCounterexampleKind::StepTuple,
-                ModelTraceSettlement::Reproduced {
+                ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::Truth(false),
                     ..
                 },
             ) if !undefined => {}
             (
                 fsl_replay::HyperCounterexampleKind::Undefined(_),
-                ModelTraceSettlement::Reproduced {
+                ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::HyperUndefined(_),
                     ..
                 },
@@ -649,8 +649,8 @@ fn an_earlier_false_tuple_wins_over_later_undefined_tuples() {
     )
     .expect("the false tuple replays");
     assert!(matches!(
-        replay,
-        ModelTraceSettlement::Reproduced {
+        replay.observation(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             ..
         }

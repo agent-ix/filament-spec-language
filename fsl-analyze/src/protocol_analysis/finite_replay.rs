@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyzer-owned finite replay settlement over raw engine findings.
-use fsl_engine_protocol::protocol_analysis::finite_replay as engine;
-pub use engine::{FiniteReplayLimits, ReplaySubject, ReplayFault, SuppliedTrace, RefutedClaim, ClaimReport, FiniteReplayReport, PackageFiniteReplay, RequiredClause, ReplayVerdict, UndefinedStep, Claimed, TraceDefect};
+pub(crate) use engine::{
+    ClaimReport, Claimed, FiniteReplayLimits, FiniteReplayReport, PackageFiniteReplay,
+    RefutedClaim, ReplayFault, ReplaySubject, ReplayVerdict, RequiredClause, SuppliedTrace,
+    TraceDefect, UndefinedStep,
+};
 use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_engine_protocol::protocol_analysis::finite_replay as engine;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{live_instance_bound, over_reference, ProtocolTransition};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
 use fsl_foundation::QualifiedName;
-use fsl_replay::{ModelTraceSubject, SubjectBinding, CounterexampleKind, TemporalCounterexample,
-    UndefinedLocus, ModelCheckItem, ModelCheckOutcome, ProtocolTraceSubject,
-    ReplayTargetMembers, RequestTargetWire};
-use fsl_replay::shared_wire::StateLocus;
 use fsl_package::AnalysisView;
 use fsl_replay::outcome::ProtocolWire;
+use fsl_replay::shared_wire::StateLocus;
+use fsl_replay::{
+    CounterexampleKind, ModelCheckItem, ModelCheckOutcome, ModelTraceSubject, ProtocolTraceSubject,
+    ReplayTargetMembers, RequestTargetWire, SubjectBinding, TemporalCounterexample, UndefinedLocus,
+};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -26,25 +31,48 @@ pub(crate) enum FiniteReplayAcquisition<'a> {
     Package(&'a super::item::PackageFiniteReplayMaterializer<'a>),
 }
 impl<'a> FiniteReplayAcquisition<'a> {
-    fn data(&self, shape: FiniteReplayShape, occurrence: Option<OccurrenceKey>) -> Result<fsl_replay::TraceReplayData<'a>, fsl_replay::ReplayRefusal> {
+    fn data(
+        &self,
+        shape: FiniteReplayShape,
+        occurrence: Option<OccurrenceKey>,
+    ) -> Result<fsl_replay::TraceReplayData<'a>, fsl_replay::ReplayRefusal> {
         let shape = crate::analyze::ReplayShape {
-            target: shape.target, members: shape.members,
-            node: occurrence.as_ref().map_or(shape.node, |key| key.node().clone()),
-            occurrence: occurrence.unwrap_or(shape.occurrence), transcript: shape.transcript,
+            target: shape.target,
+            members: shape.members,
+            node: occurrence
+                .as_ref()
+                .map_or(shape.node, |key| key.node().clone()),
+            occurrence: occurrence.unwrap_or(shape.occurrence),
+            transcript: shape.transcript,
         };
         match self {
             Self::Source(source) => crate::analyze::trace_replay_data(
                 fsl_replay::TraceReplayRoute::Source {
                     bytes: source.provision.wire_entries(),
                     dependencies: crate::analyze::request::dependency_wires(source.package),
-                }, source.binding, source.limits, shape, source.backend, None,
-                crate::analyze::clock_selections(source.package, source.provision),
-                source.invocation, source.source_observation,
+                    emission_selections: crate::analyze::acquire_clock_selections(
+                        source.package,
+                        source.provision,
+                    ),
+                },
+                source.binding,
+                source.limits,
+                shape,
+                source.backend,
+                source.invocation,
+                source.source_observation,
             ),
             Self::Package(package) => crate::analyze::trace_replay_data(
-                fsl_replay::TraceReplayRoute::Package { bytes: package.bytes, supply: package.supply },
-                package.binding, package.limits, shape, super::manifest::BACKEND_ID, None, Vec::new(),
-                package.invocation, package.source_observation,
+                fsl_replay::TraceReplayRoute::Package {
+                    bytes: package.bytes,
+                    supply: package.supply,
+                },
+                package.binding,
+                package.limits,
+                shape,
+                super::manifest::BACKEND_ID,
+                package.invocation,
+                package.source_observation,
             ),
         }
     }
@@ -82,7 +110,6 @@ impl engine::FiniteReplayEvaluator for NativeEvaluation {
     > {
         super::item::finite_replay_evaluation(evaluated)
     }
-
 }
 /// The replay transcript a finite-replay counterexample carries: the claim's
 /// own, with no values (FR-128).
@@ -90,7 +117,7 @@ const TRANSCRIPT: &str = "<<<assertion|model_check|clause|>>>";
 
 /// The replay target and claim identity the analyzer adapter must materialize
 /// for a protocol counterexample.
-pub struct FiniteReplayShape {
+pub(crate) struct FiniteReplayShape {
     pub target: RequestTargetWire,
     pub members: ReplayTargetMembers,
     pub node: filament_exact::NodeKey,
@@ -122,7 +149,7 @@ fn undefined_where(counterexample: &TemporalCounterexample<ProtocolTransition>) 
 }
 
 /// Everything a finite-replay item needs once its trace has been read.
-pub struct Run<'a, 'b> {
+pub(crate) struct Run<'a, 'b> {
     pub binding: &'b SubjectBinding<'a>,
     pub limits: &'b FiniteReplayLimits,
     pub protocol: &'a CheckedProtocol,
@@ -143,8 +170,11 @@ impl Run<'_, '_> {
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
         cancel: &filament_exact::Cancel,
         acquisition: &FiniteReplayAcquisition<'_>,
-    ) -> Result<RefutedClaim<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>> {
-        let subject = self.subject.subject::<fsl_replay::ModelCheckSettlementError>(over.clone())?;
+    ) -> Result<RefutedClaim<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>>
+    {
+        let subject = self
+            .subject
+            .subject::<fsl_replay::ModelCheckSettlementError>(over.clone())?;
         let roles: Vec<(String, String)> = subject
             .roles
             .iter()
@@ -184,17 +214,17 @@ impl Run<'_, '_> {
             },
             _ => ModelCheckItem::DeadlockFreedom,
         };
-        let certificate =
-            crate::model_check::protocol_certificate_request(
-                self.subject.subject::<fsl_replay::ModelCheckSettlementError>(over.clone())?,
-                &[],
-                item,
-                None,
-                None,
-                None,
-                None,
-            )
-            .ok_or(ReplayFault::Broken)?;
+        let certificate = crate::model_check::protocol_certificate_request(
+            self.subject
+                .subject::<fsl_replay::ModelCheckSettlementError>(over.clone())?,
+            &[],
+            item,
+            None,
+            None,
+            None,
+            None,
+        )
+        .ok_or(ReplayFault::Broken)?;
         let shape = match clause {
             Some(node) => {
                 let name = QualifiedName::new(vec![
@@ -243,9 +273,13 @@ impl Run<'_, '_> {
         let record = fsl_replay::settle_protocol_check(
             outcome,
             fsl_replay::ProtocolSettlementRequest {
-                certificate: &certificate, limits: &self.limits.model_check, cancel,
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                certificate: &certificate,
+                limits: &self.limits.model_check,
+                cancel,
                 replay: acquisition.data(shape, None),
-            }, output_owner,
+            },
+            output_owner,
         );
         let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
         let on_each = self.protocol_activates_on_each();
@@ -291,7 +325,8 @@ pub(crate) fn replay_trace(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     cancel: &filament_exact::Cancel,
     acquisition: &FiniteReplayAcquisition<'_>,
-) -> Result<FiniteReplayReport<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>> {
+) -> Result<FiniteReplayReport<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>>
+{
     let subject = run.subject;
     Ok(match subject.replay::<NativeEvaluation>(trace)? {
         ReplayVerdict::Replayed(steps) => {
@@ -343,7 +378,7 @@ pub(crate) fn replay_trace(
                         output_owner,
                         cancel,
                         acquisition,
-                            )?)
+                    )?)
                 }
                 None => None,
             };
@@ -356,200 +391,238 @@ pub(crate) fn replay_trace(
     })
 }
 
-    #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-941-AC-8", "FR-850-AC-2")]
+#[implements("FR-941-AC-4", "FR-941-AC-5", "FR-941-AC-8", "FR-850-AC-2")]
 fn refute_package<'a>(
-        run: &PackageFiniteReplay<'a>,
-        subject: ProtocolSubject<'a>,
-        required: Option<&RequiredClause<'_>>,
-        payload: TemporalCounterexample<ProtocolTransition>,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-        cancel: &filament_exact::Cancel,
-        acquisition: &FiniteReplayAcquisition<'_>,
-        no_letters: &dyn ModelLetters,
-    ) -> Result<RefutedClaim<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>> {
-        let model = ModelSystem::new(run.simulation())
-            .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
-        let clause = match required {
-            Some(RequiredClause::Package { clause, .. }) => Some(clause),
-            Some(RequiredClause::Source(_)) => return Err((ReplayFault::Broken).into()),
-            None => None,
-        };
-        let clause_letters = match required {
-            Some(RequiredClause::Package { clause, occurrence }) => Some(
-                model
-                    .package_clause_letters_for_use_with_identity(
-                        clause,
-                        occurrence,
-                        model.identity_limits(),
-                    )
-                    .map_err(ReplayFault::letters)?,
-            ),
-            _ => None,
-        };
-        let letters: &dyn ModelLetters = clause_letters
-            .as_ref()
-            .map_or(no_letters, |letters| letters);
-        let protocol_key = run
-            .package
-            .package()
-            .protocol_execution_named(&subject.protocol)
-            .map_err(|_| ReplayFault::Broken)?
-            .and_then(|form| run.package.package().node_key(form.protocol.clause()))
-            .ok_or(ReplayFault::Broken)?;
-        let (shape, claim) = match required {
-            Some(RequiredClause::Package { occurrence, clause }) => {
-                let name = QualifiedName::new(vec![
-                    Identifier::new(clause.name()).map_err(|_| ReplayFault::Broken)?
-                ])
-                .map_err(|_| ReplayFault::Broken)?;
-                let claim = occurrence.clone();
-                (
-                    FiniteReplayShape {
-                        target: RequestTargetWire::state_clause(name.clone()),
-                        members: ReplayTargetMembers::state_clause(name),
-                        node: occurrence.node().clone(),
-                        occurrence: claim.clone(),
-                        transcript: TRANSCRIPT,
-                    },
-                    Some(claim),
+    run: &PackageFiniteReplay<'a>,
+    subject: ProtocolSubject<'a>,
+    required: Option<&RequiredClause<'_>>,
+    payload: TemporalCounterexample<ProtocolTransition>,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    cancel: &filament_exact::Cancel,
+    acquisition: &FiniteReplayAcquisition<'_>,
+    no_letters: &dyn ModelLetters,
+) -> Result<RefutedClaim<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>> {
+    let model = ModelSystem::new(run.simulation())
+        .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?;
+    let clause = match required {
+        Some(RequiredClause::Package { clause, .. }) => Some(clause),
+        Some(RequiredClause::Source(_)) => return Err((ReplayFault::Broken).into()),
+        None => None,
+    };
+    let clause_letters = match required {
+        Some(RequiredClause::Package { clause, occurrence }) => Some(
+            model
+                .package_clause_letters_for_use_with_identity(
+                    clause,
+                    occurrence,
+                    model.identity_limits(),
                 )
-            }
-            _ => {
-                let target = run
-                    .limits
-                    .derived_target
-                    .clone()
-                    .ok_or(ReplayFault::Broken)?;
-                (
-                    FiniteReplayShape {
-                        target: RequestTargetWire::function(
-                            target.clone(),
-                            OccurrenceKey::declaration(protocol_key.clone()),
-                        ),
-                        members: ReplayTargetMembers::function(target),
-                        occurrence: OccurrenceKey::declaration(protocol_key.clone()),
-                        node: protocol_key,
-                        transcript: TRANSCRIPT,
-                    },
-                    None,
-                )
-            }
-        };
-        let model_subject_occurrence = if required.is_none() {
-            run.simulation()
-                .input
-                .model_selections
-                .iter()
-                .find(|selection| selection.identity == subject.over.population.package)
-                .and_then(|selection| fsl_semantics::check::model_root_key(selection).ok())
-                .map(|root| {
-                    OccurrenceKey::new(
-                        root,
-                        filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
-                    )
-                })
-        } else {
-            None
-        };
-        if required.is_none() && model_subject_occurrence.is_none() {
-            return Err(ReplayFault::Broken.into());
-        }
-        let item = match clause {
-            Some(clause) => ModelCheckItem::Clause { clause, letters },
-            None => ModelCheckItem::DeadlockFreedom,
-        };
-        let trace = ProtocolTraceSubject {
-            model: ModelTraceSubject {
-                timed: None,
-                initial: run.binding.initial.clone(),
-                universes: run.binding.universes.clone(),
-                expansion: run.limits.expansion,
-                stutter_closure: false,
-            },
-            protocol: subject.protocol.clone(),
-            over: subject.over.clone(),
-            roles: subject.roles.clone(),
-            capacities: subject.capacities.clone(),
-            memory: subject.memory.clone(),
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        };
-        let certificate =
-            crate::model_check::protocol_certificate_request(
-                subject,
-                &[],
-                item,
-                None,
-                None,
-                None,
-                claim.as_ref(),
+                .map_err(ReplayFault::letters)?,
+        ),
+        _ => None,
+    };
+    let letters: &dyn ModelLetters = clause_letters
+        .as_ref()
+        .map_or(no_letters, |letters| letters);
+    let protocol_key = run
+        .package
+        .package()
+        .protocol_execution_named(&subject.protocol)
+        .map_err(|_| ReplayFault::Broken)?
+        .and_then(|form| run.package.package().node_key(form.protocol.clause()))
+        .ok_or(ReplayFault::Broken)?;
+    let (shape, claim) = match required {
+        Some(RequiredClause::Package { occurrence, clause }) => {
+            let name = QualifiedName::new(vec![
+                Identifier::new(clause.name()).map_err(|_| ReplayFault::Broken)?
+            ])
+            .map_err(|_| ReplayFault::Broken)?;
+            let claim = occurrence.clone();
+            (
+                FiniteReplayShape {
+                    target: RequestTargetWire::state_clause(name.clone()),
+                    members: ReplayTargetMembers::state_clause(name),
+                    node: occurrence.node().clone(),
+                    occurrence: claim.clone(),
+                    transcript: TRANSCRIPT,
+                },
+                Some(claim),
             )
-            .ok_or(ReplayFault::Broken)?;
-        let outcome = ModelCheckOutcome::Violated {
-            counterexample: Box::new(payload),
-            stats: Default::default(),
-        };
-        let record = fsl_replay::settle_protocol_check(
-            outcome,
-            fsl_replay::ProtocolSettlementRequest {
-                certificate: &certificate, limits: &run.limits.model_check, cancel,
-                replay: acquisition.data(shape, model_subject_occurrence),
-            }, output_owner,
-        );
-        if let Some(failure) = clause_letters
-            .as_ref()
-            .and_then(|letters| letters.take_use_failure())
-        {
-            return Err((ReplayFault::PackageUse(Box::new(failure))).into());
         }
-        let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
-        let wire = record.counterexample.as_deref()
-            .and_then(|_| over_reference(run.simulation(), &trace.protocol, &trace.over))
-            .map(|over| ProtocolWire {
-                protocol: trace.protocol,
-                over,
-                roles: trace
-                    .roles
-                    .into_iter()
-                    .map(|role| (role.role, role.model))
-                    .collect(),
-                capacities: Vec::new(),
-                max_live_instances: None,
-            });
-        Ok(RefutedClaim {
-            record: Box::new(record),
-            subject: wire,
-        })
+        _ => {
+            let target = run
+                .limits
+                .derived_target
+                .clone()
+                .ok_or(ReplayFault::Broken)?;
+            (
+                FiniteReplayShape {
+                    target: RequestTargetWire::function(
+                        target.clone(),
+                        OccurrenceKey::declaration(protocol_key.clone()),
+                    ),
+                    members: ReplayTargetMembers::function(target),
+                    occurrence: OccurrenceKey::declaration(protocol_key.clone()),
+                    node: protocol_key,
+                    transcript: TRANSCRIPT,
+                },
+                None,
+            )
+        }
+    };
+    let model_subject_occurrence = if required.is_none() {
+        run.simulation()
+            .input
+            .model_selections
+            .iter()
+            .find(|selection| selection.identity == subject.over.population.package)
+            .and_then(|selection| fsl_semantics::check::model_root_key(selection).ok())
+            .map(|root| {
+                OccurrenceKey::new(
+                    root,
+                    filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
+                )
+            })
+    } else {
+        None
+    };
+    if required.is_none() && model_subject_occurrence.is_none() {
+        return Err(ReplayFault::Broken.into());
     }
+    let item = match clause {
+        Some(clause) => ModelCheckItem::Clause { clause, letters },
+        None => ModelCheckItem::DeadlockFreedom,
+    };
+    let trace = ProtocolTraceSubject {
+        model: ModelTraceSubject {
+            timed: None,
+            initial: run.binding.initial.clone(),
+            universes: run.binding.universes.clone(),
+            expansion: run.limits.expansion,
+            stutter_closure: false,
+        },
+        protocol: subject.protocol.clone(),
+        over: subject.over.clone(),
+        roles: subject.roles.clone(),
+        capacities: subject.capacities.clone(),
+        memory: subject.memory.clone(),
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+    };
+    let certificate = crate::model_check::protocol_certificate_request(
+        subject,
+        &[],
+        item,
+        None,
+        None,
+        None,
+        claim.as_ref(),
+    )
+    .ok_or(ReplayFault::Broken)?;
+    let outcome = ModelCheckOutcome::Violated {
+        counterexample: Box::new(payload),
+        stats: Default::default(),
+    };
+    let record = fsl_replay::settle_protocol_check(
+        outcome,
+        fsl_replay::ProtocolSettlementRequest {
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            certificate: &certificate,
+            limits: &run.limits.model_check,
+            cancel,
+            replay: acquisition.data(shape, model_subject_occurrence),
+        },
+        output_owner,
+    );
+    if let Some(failure) = clause_letters
+        .as_ref()
+        .and_then(|letters| letters.take_use_failure())
+    {
+        return Err((ReplayFault::PackageUse(Box::new(failure))).into());
+    }
+    let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
+    let wire = record
+        .counterexample
+        .as_deref()
+        .and_then(|_| over_reference(run.simulation(), &trace.protocol, &trace.over))
+        .map(|over| ProtocolWire {
+            protocol: trace.protocol,
+            over,
+            roles: trace
+                .roles
+                .into_iter()
+                .map(|role| (role.role, role.model))
+                .collect(),
+            capacities: Vec::new(),
+            max_live_instances: None,
+        });
+    Ok(RefutedClaim {
+        record: Box::new(record),
+        subject: wire,
+    })
+}
 
 pub(crate) fn package_replay_trace<'a>(
-    run: &PackageFiniteReplay<'a>, protocol: &str, trace: &SuppliedTrace,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission, cancel: &filament_exact::Cancel,
-    acquisition: &FiniteReplayAcquisition<'_>, no_letters: &dyn ModelLetters,
-) -> Result<FiniteReplayReport<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>> {
+    run: &PackageFiniteReplay<'a>,
+    protocol: &str,
+    trace: &SuppliedTrace,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    cancel: &filament_exact::Cancel,
+    acquisition: &FiniteReplayAcquisition<'_>,
+    no_letters: &dyn ModelLetters,
+) -> Result<FiniteReplayReport<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>>
+{
     let finding = engine::package_replay_trace::<NativeEvaluation>(run, protocol, trace)?;
     Ok(match finding.verdict {
-        ReplayVerdict::Replayed(steps) => FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX)),
-        ReplayVerdict::StaleStep(position) => replay_declined("invalid-value", Some(position), None),
-        ReplayVerdict::NoInitialState => replay_declined("invalid-value", None, Some("/initial_state".to_owned())),
+        ReplayVerdict::Replayed(steps) => {
+            FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))
+        }
+        ReplayVerdict::StaleStep(position) => {
+            replay_declined("invalid-value", Some(position), None)
+        }
+        ReplayVerdict::NoInitialState => {
+            replay_declined("invalid-value", None, Some("/initial_state".to_owned()))
+        }
         ReplayVerdict::Undefined(step) => {
             let at = undefined_where(&step.counterexample).ok_or(ReplayFault::Broken)?;
             let subject = finding.subject.ok_or(ReplayFault::Broken)?;
-            let refuted = refute_package(run, subject, None, step.counterexample, output_owner, cancel, acquisition, no_letters)?;
-            FiniteReplayReport::UndefinedStep { refuted: Box::new(refuted), at }
+            let refuted = refute_package(
+                run,
+                subject,
+                None,
+                step.counterexample,
+                output_owner,
+                cancel,
+                acquisition,
+                no_letters,
+            )?;
+            FiniteReplayReport::UndefinedStep {
+                refuted: Box::new(refuted),
+                at,
+            }
         }
         ReplayVerdict::Claimed(claimed) => {
             let refuted = match claimed.counterexample {
-                Some(payload) => Some(refute_package(run, finding.subject.ok_or(ReplayFault::Broken)?,
-                    claimed.deciding.and_then(|index| finding.required.get(index)), payload,
-                    output_owner, cancel, acquisition, no_letters)?),
+                Some(payload) => Some(refute_package(
+                    run,
+                    finding.subject.ok_or(ReplayFault::Broken)?,
+                    claimed
+                        .deciding
+                        .and_then(|index| finding.required.get(index)),
+                    payload,
+                    output_owner,
+                    cancel,
+                    acquisition,
+                    no_letters,
+                )?),
                 None => None,
             };
             FiniteReplayReport::Claim(Box::new(ClaimReport {
-                steps: u64::try_from(claimed.steps).unwrap_or(u64::MAX), evaluation: claimed.evaluation, refuted,
+                steps: u64::try_from(claimed.steps).unwrap_or(u64::MAX),
+                evaluation: claimed.evaluation,
+                refuted,
             }))
         }
     })
 }
-

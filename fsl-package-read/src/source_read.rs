@@ -61,7 +61,8 @@ pub mod selected_rows;
 pub use clause_root::emitted_identity as emitted_clause_identity;
 pub(crate) use clause_root::resolve_clause_root_base;
 pub use clause_root::{
-    clause_roots, resolve_clause_root, retained_temporal_over, ClauseRoot, ClauseRootUnresolved,
+    clause_roots, resolve_clause_root, retained_temporal_over, validate_temporal_clock_selection,
+    ClauseRoot, ClauseRootUnresolved,
 };
 mod hybrid;
 #[cfg(all(test, not(feature = "test-support")))]
@@ -573,7 +574,8 @@ impl AdmittedPackageRead<'_> {
                     Code::UnsupportedExactType => fault(),
                 }
             })?;
-        let dependencies = self.dependency_emissions
+        let dependencies = self
+            .dependency_emissions
             .iter()
             .map(|(identity, emission)| {
                 let admitted = self.dependencies.package(identity).ok_or_else(fault)?;
@@ -698,7 +700,10 @@ pub fn supply_closure(
 /// Every library of `root`'s dependency closure, by recomputed library name,
 /// as `root` linked it.
 #[implements("FR-640-AC-17")]
-fn hold_closure<'p>(root: &'p CheckedPackage, held: &mut BTreeMap<LibraryName, &'p CheckedPackage>) {
+fn hold_closure<'p>(
+    root: &'p CheckedPackage,
+    held: &mut BTreeMap<LibraryName, &'p CheckedPackage>,
+) {
     let mut pending = vec![root];
     while let Some(package) = pending.pop() {
         for (id, dependency) in package.dependencies() {

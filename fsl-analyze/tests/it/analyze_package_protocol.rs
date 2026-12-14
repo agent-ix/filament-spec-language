@@ -592,7 +592,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     use fsl_foundation::diagnostic::Code;
     use fsl_replay::{
         replay_protocol_trace_from_package, HandoffSupply, ModelCheckItem, ModelCheckLimits,
-        ModelCheckOutcome, ModelTraceRefusal, ModelTraceSettlement, ProtocolTraceSubject,
+        ModelCheckOutcome, ModelTraceObservation, ModelTraceRefusal, ProtocolTraceSubject,
         ReplayLimits, ReplayRefusal,
     };
 
@@ -749,8 +749,8 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     )
     .expect("the real source witness replays");
     assert!(matches!(
-        legitimate.settlement,
-        ModelTraceSettlement::Reproduced { .. }
+        legitimate.settlement(),
+        ModelTraceObservation::Reproduced { .. }
     ));
     let forged: Vec<_> = [other, unknown]
         .into_iter()
@@ -813,8 +813,8 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     assert!(matches!(
         replay_package(valid)
             .expect("the source-absent package witness replays")
-            .settlement,
-        ModelTraceSettlement::Reproduced { .. }
+            .settlement(),
+        ModelTraceObservation::Reproduced { .. }
     ));
     for (payload, source_refusal) in forged.into_iter().zip(source_refusals) {
         assert_eq!(refuse(replay_package(payload)), source_refusal);
@@ -2650,7 +2650,7 @@ fn analyze_unbound_symbolic_capacity_requires_bound_with_channels() {
 fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
     use fsl_eval::model_subject::CapacityBinding;
     use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal};
-    use fsl_replay::{ModelCheckOutcome, ModelTraceRefusal, ModelTraceSettlement, ReplayRefusal};
+    use fsl_replay::{ModelCheckOutcome, ModelTraceObservation, ModelTraceRefusal, ReplayRefusal};
     let ws = Workspace::new("package-symbolic-capacity-replay");
     let path = symbolic_capacity_request(&ws, Some(1), false);
     with_capacity_subjects(&ws, &path, |mut source, _, checked, documents| {
@@ -2716,13 +2716,15 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
             )
         };
         assert!(matches!(
-            replay(&subject).expect("native replay").settlement,
-            ModelTraceSettlement::Reproduced { .. }
+            replay(&subject).expect("native replay").settlement(),
+            ModelTraceObservation::Reproduced { .. }
         ));
         subject.capacities[0].value = 2;
         assert!(matches!(
-            replay(&subject).expect("changed bound rechecks").settlement,
-            ModelTraceSettlement::Inconclusive(_)
+            replay(&subject)
+                .expect("changed bound rechecks")
+                .settlement(),
+            ModelTraceObservation::Inconclusive(_)
         ));
         for (bindings, expected) in [
             (

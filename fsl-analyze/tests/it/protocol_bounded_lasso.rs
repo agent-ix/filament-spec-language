@@ -32,9 +32,9 @@ use fsl_eval::temporal::{
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, ClosureRule, ClosureStutter,
-    CounterexampleKind, DisagreementCause, Lasso, ModelCheckOutcome, ModelStep, ModelTraceRefusal,
-    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, StepSite,
+    CounterexampleKind, DisagreementCause, Lasso, ModelCheckOutcome, ModelStep,
+    ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSubject,
+    ModelTraceValue, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, StepSite,
     TemporalCounterexample,
 };
 use ix_trace_rs::trace;
@@ -145,8 +145,8 @@ fn refutation(
 
 /// The replay of `payload` reproduced a violation at `position`.
 fn assert_reproduced_at(result: Result<ModelTraceReplayResult, ReplayRefusal>, position: u64) {
-    match result.expect("the lasso replays").settlement {
-        ModelTraceSettlement::Reproduced {
+    match result.expect("the lasso replays").into_observations().0 {
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position,
         } => assert_eq!(trace_position, Some(position)),
@@ -158,8 +158,8 @@ fn assert_reproduced_at(result: Result<ModelTraceReplayResult, ReplayRefusal>, p
 /// the refutation it was handed.
 fn assert_clause_holds(result: Result<ModelTraceReplayResult, ReplayRefusal>) {
     use filament_semantic_value::catalog::Category;
-    match result.expect("the lasso replays").settlement {
-        ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { replayed, .. }) => {
+    match result.expect("the lasso replays").into_observations().0 {
+        ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { replayed, .. }) => {
             assert_eq!(
                 replayed,
                 fsl_replay::ReplayResultVerdict::from_category(Category::Success)
@@ -415,8 +415,8 @@ fn replaying_a_counted_protocol_lasso_under_a_bounded_clause_gives_no_value() {
     let bounded = counted_loop(false);
     // The bounded clause carries the package's scheduler set as the lasso does.
     let result = replay(&bounded, &payload).expect("the lasso replays");
-    match result.settlement {
-        ModelTraceSettlement::Inconclusive(DisagreementCause::NoValue { .. }) => {}
+    match result.into_observations().0 {
+        ModelTraceObservation::Inconclusive(DisagreementCause::NoValue { .. }) => {}
         other => panic!("expected no value, got {other:?}"),
     }
 }
@@ -459,11 +459,11 @@ fn replaying_a_counted_protocol_lasso_refuses_an_unfair_scheduler_loop() {
     let result = replay(&bounded, &payload).expect("the fair lasso replays");
     assert!(
         matches!(
-            result.settlement,
-            ModelTraceSettlement::Inconclusive(DisagreementCause::NoValue { .. })
+            result.settlement(),
+            ModelTraceObservation::Inconclusive(DisagreementCause::NoValue { .. })
         ),
         "a fair counted loop has no bounded truth value: {:?}",
-        result.settlement
+        result.settlement()
     );
 
     let default = case(false, "");

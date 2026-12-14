@@ -16,6 +16,39 @@ use ix_trace_rs::implements;
 use super::{PackageReadRefusal, ReplayRefusal};
 use crate::outcome::hint::MissingSelection;
 use crate::request::ReplayRequestRefusal;
+
+fn native_clause_catalog(
+    original: &fsl_eval::simulation::model::PendingClauseForm,
+) -> filament_semantic_value::catalog::CatalogCode {
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_eval::simulation::model::PendingClauseForm as Pending;
+    use fsl_package_read::BareClauseFormRefusal as Form;
+    use fsl_semantics::check::PackageClauseRefusal as Build;
+    match original {
+        Pending::Use(Form::Use(error)) => error.catalog_code(),
+        Pending::Use(Form::Native(error)) => {
+            fsl_package_read::occurrence_source::UseSourceRefusal::Native(*error).catalog_code()
+        }
+        Pending::Use(Form::Allocation(_) | Form::NativeAllocation { .. }) => {
+            fsl_foundation::diagnostic::ALLOCATION_FAILED
+        }
+        Pending::BudgetUnavailable => {
+            CatalogCode::new("runtime_invariant", "invocation-ledger-unavailable")
+        }
+        Pending::Build(
+            Build::Horizon(limit)
+            | Build::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)),
+        ) => limit.catalog_code(),
+        Pending::Build(Build::Domains(fsl_semantics::family::ClassifyFailure::Fault(error))) => {
+            error.catalog_code()
+        }
+        Pending::Read(fsl_package_read::BareClauseRefusal::Pending { .. })
+        | Pending::Build(Build::Profile(_)) => {
+            CatalogCode::new("unsupported_construct", "not-yet-implemented")
+        }
+        _ => CatalogCode::new("invalid_package", "invalid-value"),
+    }
+}
 use crate::shared_wire::diagnostic::output_admission_catalog;
 use crate::spine;
 
@@ -25,7 +58,7 @@ fn refinement_package_catalog(
 ) -> (Code, Option<&'static str>) {
     use fsl_eval::simulation::model::PendingPackageForm as Input;
     use fsl_package_read::bare_slot::BareSelectionFailure as Selection;
-use fsl_package_read::protocol_selection::SlotSelectionFailure as Slot;
+    use fsl_package_read::protocol_selection::SlotSelectionFailure as Slot;
     match refusal {
         Input::World(Selection::NativeJoin(failure))
         | Input::Reward(Selection::NativeJoin(failure)) => failure.limit().map_or(
@@ -152,7 +185,9 @@ impl super::ReplayAllocation for ReplayRefusal {
                 .allocation_stop()
                 .and_then(|stop| stop.allocation_requested),
             Self::ModelTrace(refusal) => match refusal.as_ref() {
-                crate::trace_refusal::ModelTraceRefusal::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }) => Some(*requested),
+                crate::trace_refusal::ModelTraceRefusal::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                ) => Some(*requested),
                 crate::trace_refusal::ModelTraceRefusal::NotSimulated(refusal) => {
                     refusal.allocation_requested()
                 }
@@ -172,7 +207,11 @@ impl ReplayRefusal {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
-            Self::NativeExpansion(stop) => Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant),
+            Self::NativeClause(original) => Code::from_code(native_clause_catalog(original).code())
+                .unwrap_or(Code::RuntimeInvariant),
+            Self::NativeExpansion(stop) => {
+                Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
+            }
             Self::Provision(refusal) => refusal.code(),
             Self::FamilyIncomplete(cause) => {
                 Code::from_code(&cause.code).unwrap_or(Code::RuntimeInvariant)
@@ -232,8 +271,12 @@ impl ReplayRefusal {
             }
             Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => match error {
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
-                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => Code::InvalidRuntimeInput,
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
+                    Code::ResourceExhausted
+                }
+                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => {
+                    Code::InvalidRuntimeInput
+                }
             },
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => Code::RuntimeInvariant,
             Self::ObservedTemporalRefusal(_) => Code::InvalidRuntimeInput,
@@ -342,6 +385,7 @@ impl ReplayRefusal {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::NativeClause(original) => Some(native_clause_catalog(original).cause()),
             Self::NativeExpansion(stop) => Some(stop.cause.cause()),
             Self::Provision(_) => None,
             Self::FamilyIncomplete(cause) => Some(&cause.cause),
@@ -410,7 +454,9 @@ impl ReplayRefusal {
             }
             Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => Some(match error {
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => "input-bytes-exceeded",
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => "allocation-failed",
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
+                    "allocation-failed"
+                }
                 fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => "invalid-value",
             }),
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => None,
@@ -498,6 +544,7 @@ impl ReplayRefusal {
     #[implements("FR-531-AC-69")]
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
+            Self::NativeClause(_) => None,
             Self::NativeExpansion(_) => None,
             Self::Provision(_) => None,
             Self::ConsumingUse { .. } => Some(Cow::Borrowed("/checked_term_data/use_locations")),

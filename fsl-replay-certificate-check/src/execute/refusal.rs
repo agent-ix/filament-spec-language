@@ -18,13 +18,13 @@ use ix_trace_rs::implements;
 use crate::hybrid_replay::TraceRefusal;
 use crate::identity::ProfileSelection;
 use crate::limits::spine_limits::LimitAboveReader;
-use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 use crate::request::ReplayRequestRefusal;
 use crate::shared_wire::LocatedReason;
 use crate::spine::{self, CompileRefusal, DependencyInputRefusal};
 use crate::target::{ReplayEntry, ReplayTarget, TargetMember};
 use crate::witness::{DecodeRefusal, FrameOperation};
 use fsl_foundation::QualifiedName;
+use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 
 /// Internal operations on [`ReplayTarget`] used by higher replay layers.
 trait ReplayTargetExt: Sized {
@@ -67,6 +67,9 @@ pub(crate) use causes::{
 /// refusal, with its typed cause; none carries a partial result.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplayRefusal {
+    /// Original checked-package clause admission refusal and native ledger denial.
+    #[error("native checked clause refused: {0}")]
+    NativeClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
     /// Original native expansion refusal, before any replay observation exists.
     #[error("native replay expansion stopped: {0:?}")]
     NativeExpansion(fsl_eval::simulation::ExpansionStop),
@@ -109,14 +112,11 @@ pub enum ReplayRefusal {
     /// A replayed state constraint produced a semantic family incomplete cause.
     #[error("semantic family evaluation incomplete: {0:?}")]
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
-    /// Exact consuming-use projection failed; preserve the native replay result
-    /// or original refusal without publishing it as a completed verdict.
+    /// Exact consuming-use projection failed before publishing a completed verdict.
     #[error("consuming-use source projection refused: {failure}")]
     ConsumingUse {
         /// The original typed projection failure.
         failure: Box<fsl_package_read::occurrence_source::UseSourceRefusal>,
-        /// Replay's original result, retained for diagnosis.
-        original: Result<Box<crate::ModelTraceReplayResult>, Box<ReplayRefusal>>,
     },
     /// FR-071: the request did not decode -- an unknown version, an input
     /// absent from the byte provision, or an encoding above the reader

@@ -30,10 +30,10 @@ use fsl_foundation::Setting;
 use fsl_replay::{
     replay_model_trace, settle_model_check, CounterexampleKind, DisagreementCause, Execution,
     IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
-    ModelTraceValue, ReachedLimit, ReplayLimits, ReplayRefusal, ResultLabel, RunStats,
-    SettlementBasis, TemporalCounterexample, TerminalValue, Truth, UndecidedCause, UndefinedLocus,
-    EXPLICIT_STATE,
+    ModelCheckOutcome, ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult,
+    ModelTraceSettlement, ModelTraceValue, ReachedLimit, ReplayLimits, ReplayRefusal, ResultLabel,
+    RunStats, SettlementBasis, TemporalCounterexample, TerminalValue, Truth, UndecidedCause,
+    UndefinedLocus, EXPLICIT_STATE,
 };
 use ix_trace_rs::trace;
 
@@ -87,29 +87,30 @@ fn a_deadlock_counterexample_reproduces_and_a_truncated_one_disagrees() {
     let payload = counterexample(&case);
     let replayed = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
     assert!(matches!(
-        &replayed.settlement,
-        ModelTraceSettlement::Reproduced {
+        replayed.settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None
         }
     ));
     let repeated = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
     assert!(matches!(
-        &repeated.settlement,
-        ModelTraceSettlement::Reproduced {
+        repeated.settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None
         }
     ));
-    assert_eq!(repeated.hints, replayed.hints);
-    assert_eq!(repeated.terminals, replayed.terminals);
+    assert_eq!(repeated.hints(), replayed.hints());
+    assert_eq!(repeated.terminals(), replayed.terminals());
 
     let mut truncated = payload;
     truncated.prefix.pop();
-    let ModelTraceSettlement::Inconclusive(cause) =
+    let ModelTraceObservation::Inconclusive(cause) =
         replay(&case, truncated, &filament_exact::Cancel::new())
             .expect("replays")
-            .settlement
+            .into_observations()
+            .0
     else {
         panic!("a truncated deadlock disagrees");
     };
@@ -232,8 +233,9 @@ fn a_counterexample_resolves_its_item_by_clause_node_and_occurrence_key() {
     assert!(matches!(
         replay_at(payload.clone(), node.clone(), occurrence.clone())
             .expect("replays")
-            .settlement,
-        ModelTraceSettlement::Reproduced { .. }
+            .into_observations()
+            .0,
+        ModelTraceObservation::Reproduced { .. }
     ));
 
     let authored = crate::fixture_ids::node_key([7]);
@@ -303,10 +305,10 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
     let replayed = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
-    let ModelTraceSettlement::Reproduced {
+    let ModelTraceObservation::Reproduced {
         value,
         trace_position,
-    } = &replayed.settlement
+    } = replayed.settlement()
     else {
         panic!("the original undefined guard reproduces");
     };
@@ -316,8 +318,8 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
         matches!(
             replay(&case, payload, &filament_exact::Cancel::new())
                 .expect("replays")
-                .settlement,
-            ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+                .settlement(),
+            ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
         )
     };
     let mut moved = payload.clone();
@@ -335,52 +337,6 @@ fn an_undefined_guard_counterexample_reproduces_only_where_it_is_undefined() {
     assert!(disagrees(truncated), "truncated to value 1");
 }
 
-/// A replay that a limit stopped settles `failed`, execution
-/// `resource-incomplete`, `Incomplete(LimitReached{limit, value})` naming the
-/// limit it reached, and carries no counterexample (FR-127). No liveness replay
-/// stops on a limit today; the map reads the stop of one that will, so the
-/// result is injected.
-#[trace("TC-522", "FR-127-AC-1")]
-#[test]
-fn a_replay_a_limit_stopped_settles_incomplete_naming_the_limit() {
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let case = case(CONTRACT, &[0]);
-    let record = settle_model_check(
-        ModelCheckOutcome::Violated {
-            counterexample: Box::new(counterexample(&case)),
-            stats: RunStats::default(),
-        },
-        &ModelCheckLimits::default(),
-        &case.request(),
-        &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| {
-            let mut result = replay(&case, payload.clone(), &filament_exact::Cancel::new())?;
-            result.settlement = ModelTraceSettlement::Stopped {
-                reached: ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates,
-                    value: 2,
-                },
-                count: None,
-            };
-            Ok(result)
-        },
-    )
-    .expect("the fixture native construction succeeds");
-    assert!(matches!(
-        record.value.incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-            required: None
-        })
-    ));
-    assert_eq!(record.execution, Execution::ResourceIncomplete);
-    assert_eq!(record.counterexample, None);
-}
-
 fn settle(
     case: &Case,
     outcome: ModelCheckOutcome,
@@ -388,11 +344,15 @@ fn settle(
 ) -> fsl_replay::ModelCheckRecord {
     settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &case.request(),
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+        },
         output_admission,
-        &Cancel::new(),
-        |_, _output_owner| panic!("only a violation is replayed"),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -634,21 +594,25 @@ fn a_deadlock_violation_settles_refuted_through_its_replay() {
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let case = case(CONTRACT, &[0]);
-    let mut replayed = false;
     let record = settle_model_check(
         check_model(case.model_item().request, &Cancel::new())
             .expect("the original case request runs"),
-        &ModelCheckLimits::default(),
-        &case.request(),
-        &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| {
-            replayed = true;
-            replay(&case, payload.clone(), &filament_exact::Cancel::new())
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
         },
+        &mut output_admission,
     )
     .expect("the fixture native construction succeeds");
-    assert!(replayed, "the map replays the counterexample");
+    assert_eq!(
+        record.counterexample.as_deref(),
+        Some(&counterexample(&case)),
+        "the independently reproduced native evidence is retained"
+    );
     assert!(matches!(
         record.value.native_value(),
         TerminalValue::Refuted
@@ -789,10 +753,10 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
     );
     let witness = ModelTraceValue::Undefined(evaluation.clone());
     let replayed = replay(&case, payload.clone(), &filament_exact::Cancel::new()).expect("replays");
-    let ModelTraceSettlement::Reproduced {
+    let ModelTraceObservation::Reproduced {
         value,
         trace_position,
-    } = &replayed.settlement
+    } = replayed.settlement()
     else {
         panic!("the original undefined terminal reproduces");
     };
@@ -801,10 +765,11 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
 
     let mut deadlock = payload;
     deadlock.kind = CounterexampleKind::Deadlock;
-    let ModelTraceSettlement::Reproduced { value, .. } =
+    let ModelTraceObservation::Reproduced { value, .. } =
         replay(&case, deadlock.clone(), &filament_exact::Cancel::new())
             .expect("replays")
-            .settlement
+            .into_observations()
+            .0
     else {
         panic!("the deadlock kind reproduces");
     };
@@ -935,8 +900,8 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
     };
     let reproduced = run(payload.clone()).expect("the counterexample replays");
     assert!(matches!(
-        &reproduced.settlement,
-        ModelTraceSettlement::Reproduced {
+        reproduced.settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: Some(3)
         }
@@ -944,11 +909,11 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
 
     let mut truncated = payload.clone();
     truncated.prefix.pop();
-    let settlement = run(truncated).expect("replays").settlement;
+    let settlement = run(truncated).expect("replays").into_observations().0;
     assert!(
         matches!(
             settlement,
-            ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+            ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
         ),
         "{settlement:?}"
     );
@@ -1188,15 +1153,15 @@ fn an_undefined_guard_wire_replays_over_the_native_subject() {
             .expect("the native subject replays the wire");
     let replayed = replay(&case, payload, &Cancel::new()).expect("replays");
     let (
-        ModelTraceSettlement::Reproduced {
+        ModelTraceObservation::Reproduced {
             value: native_value,
             trace_position: native_position,
         },
-        ModelTraceSettlement::Reproduced {
+        ModelTraceObservation::Reproduced {
             value: replayed_value,
             trace_position: replayed_position,
         },
-    ) = (&native.settlement, &replayed.settlement)
+    ) = (native.settlement(), replayed.settlement())
     else {
         panic!("both authentic undefined-guard replay routes must reproduce");
     };

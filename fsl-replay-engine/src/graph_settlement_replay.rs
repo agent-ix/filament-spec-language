@@ -6,10 +6,12 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_base::certificate::subject::vocabulary::{CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay};
+use fsl_replay_base::certificate::subject::vocabulary::{
+    CheckedSubject, ModelTraceSubject, SubjectPackage, TimedReplay,
+};
 use fsl_replay_base::request::package::ReplayPackage;
-use fsl_replay_base::result::{ReplayResult, ReplaySource};
 use fsl_replay_base::result::replay_values::GraphReplayResult;
+use fsl_replay_base::result::{ReplayResult, ReplaySource};
 use fsl_replay_certificate_check::execute::ReplayRefusal;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 
@@ -23,12 +25,12 @@ pub struct GraphReplayData<'a> {
     pub stage_limits: std::collections::BTreeMap<String, u64>,
     /// Original replay ceilings.
     pub limits: ReplayLimits,
-    /// Original native timing selection for the graph run.
-    pub timed: Option<TimedReplay>,
 }
 
 fn fault(cause: &'static str) -> ReplayRefusal {
-    ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new("replay", cause))
+    ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+        "replay", cause,
+    ))
 }
 
 impl GraphReplayData<'_> {
@@ -42,6 +44,7 @@ impl GraphReplayData<'_> {
         instance: Option<&fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
         claim: &OccurrenceKey,
         clocks: &[fsl_package_base::TemporalClockSelection],
+        reading: Option<&TimedReplay>,
         identity: IdentityLimits,
         cancel: &Cancel,
         owner: &mut OutputAdmission,
@@ -49,58 +52,108 @@ impl GraphReplayData<'_> {
         fsl_replay_certificate_check::model_check::replay::poll_cancel(cancel)?;
         use crate::settlement_replay::TraceReplayRoute;
         if self.envelope.occurrence_key() != claim {
-            return Err(ReplayRefusal::ModelGraphMismatch { member: "claim_identity" });
+            return Err(ReplayRefusal::ModelGraphMismatch {
+                member: "claim_identity",
+            });
         }
         let subject = ModelTraceSubject {
-            initial: selected.binding.initial.clone(), universes: selected.binding.universes.clone(),
-            expansion: selected.limits.expansion, timed: self.timed, stutter_closure: false,
+            initial: selected.binding.initial.clone(),
+            universes: selected.binding.universes.clone(),
+            expansion: selected.limits.expansion,
+            timed: reading.cloned(),
+            stutter_closure: false,
         };
-        let provision = match (&self.route, selected.package) {
-            (TraceReplayRoute::Source { .. }, SubjectPackage::Source { package, .. }) => Some(
-                fsl_package::provide_package(package, clocks, selected.limits.emit, cancel)
-                    .map_err(|error| ReplayRefusal::Provision(Box::new(error)))?),
-            (TraceReplayRoute::Package { .. }, SubjectPackage::Package(_)) => None,
+        let (provision, source_transport, package_transport) = match (self.route, selected.package)
+        {
+            (
+                TraceReplayRoute::Source {
+                    bytes,
+                    dependencies,
+                    emission_selections,
+                },
+                SubjectPackage::Source { package, .. },
+            ) => {
+                let emission_selections =
+                    emission_selections.map_err(|refusal| ReplayRefusal::Recompile {
+                        refusal,
+                        pointer: None,
+                    })?;
+                let provision = fsl_package::provide_package(
+                    package,
+                    &emission_selections,
+                    selected.limits.emit,
+                    cancel,
+                )
+                .map_err(|error| ReplayRefusal::Provision(Box::new(error)))?;
+                (
+                    Some(provision),
+                    Some((bytes, dependencies, emission_selections)),
+                    None,
+                )
+            }
+            (TraceReplayRoute::Package { bytes, supply }, SubjectPackage::Package(package)) => {
+                if Some(bytes) != package.package().canonical_bytes() {
+                    return Err(ReplayRefusal::Request(
+                        fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch,
+                    ));
+                }
+                (None, None, Some((bytes, supply)))
+            }
             _ => return Err(fault("graph-route-matches-checked-owner")),
         };
-        let (bytes, dependencies, byte_provision) = match (&self.route, &provision) {
-            (TraceReplayRoute::Source { bytes, dependencies }, Some(provision)) => {
-                let fsl_package_base::AnalysisEmission::Complete(emission) = &provision.emission else {
-                    return Err(fault("graph-source-package-emission"));
-                };
-                (emission.package().bytes(), dependencies.clone(), bytes.clone())
-            }
-            (TraceReplayRoute::Package { bytes, .. }, None) => {
-                let SubjectPackage::Package(package) = selected.package else { unreachable!() };
-                if Some(*bytes) != package.package().canonical_bytes() {
-                    return Err(ReplayRefusal::Request(fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch));
+        let bytes = if let Some(provision) = &provision {
+            match &provision.emission {
+                fsl_package_base::AnalysisEmission::Complete(emission) => {
+                    emission.package().bytes()
                 }
-                (*bytes, Vec::new(), Vec::new())
+                fsl_package_base::AnalysisEmission::GraphOnly { refusal, .. }
+                | fsl_package_base::AnalysisEmission::Refused(refusal) => {
+                    return Err(ReplayRefusal::Provision(Box::new(
+                        fsl_package::ImportViewRefusal::RootEmission {
+                            refusal: Box::new(refusal.clone()),
+                        },
+                    )))
+                }
             }
-            _ => return Err(fault("graph-provision-matches-route")),
+        } else {
+            package_transport
+                .as_ref()
+                .ok_or_else(|| fault("graph-package-transport"))?
+                .0
         };
+        let (byte_provision, dependencies, emission_selections) =
+            source_transport.unwrap_or_default();
         let envelope = self.envelope;
         let wire = ReplayRequestWire {
-            package: ReplayPackage::read(bytes, self.limits.input_bytes).map_err(|_| fault("graph-package-read"))?,
+            package: ReplayPackage::read(bytes, self.limits.input_bytes)
+                .map_err(|_| fault("graph-package-read"))?,
             obligation_identity: envelope.claim_triple().clone(),
             profile_selections: envelope.profile_selections().to_vec(),
             declared_domains: envelope.declared_domains().to_vec(),
             backend: envelope.backend().as_str().to_owned(),
-            dependencies, byte_provision,
+            dependencies,
+            byte_provision,
             source: ReplaySource::ModelGraph(Box::new(envelope)),
-            accounting_limits: selected.limits.meter, stage_limits: self.stage_limits,
+            accounting_limits: selected.limits.meter,
+            stage_limits: self.stage_limits,
             documents: crate::settlement_replay::documents(selected, &[], owner)?,
-            certificate: None, replay_target: Default::default(), invocation: None, observation: None,
-            source_invocation: None, state_environment: fsl_replay_base::request::StateEnvironment::new(Vec::new()),
-            supplied_limits: None, object_environment: None,
+            certificate: None,
+            replay_target: Default::default(),
+            invocation: None,
+            observation: None,
+            source_invocation: None,
+            state_environment: fsl_replay_base::request::StateEnvironment::new(Vec::new()),
+            supplied_limits: None,
+            object_environment: None,
         };
-        let result = match self.route {
-            TraceReplayRoute::Source { .. } => crate::source_replay::replay_model_graph_with_cancel_and_temporal_selections(
-                wire, selected.binding.packages, &subject, clocks,
+        let result = match package_transport {
+            None => crate::source_replay::replay_model_graph_with_cancel_and_temporal_selections(
+                wire, selected.binding.packages, &subject, &emission_selections,
                 provision.as_ref().ok_or_else(|| fault("graph-source-provision"))?,
                 instance,
                 selected.reference_budget.clone(), identity, self.limits, cancel,
             )?,
-            TraceReplayRoute::Package { supply, .. } => fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_from_package(
+            Some((_, supply)) => fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_from_package(
                 wire, selected.binding.packages, supply, &subject,
                 instance,
                 selected.reference_budget.clone(), identity, self.limits, cancel,

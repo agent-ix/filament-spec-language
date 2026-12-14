@@ -97,12 +97,12 @@ use fsl_eval::simulation::protocol::{
     ResolvedMemory, Sc, StepReads, SubjectMemory,
 };
 use fsl_eval::simulation::{
-    ConstraintError, ConstraintValue, Cut, Expansion, ExpansionStop, NotSimulated,
-    SubjectSystem, SubjectTransition, TransitionSystem, BOUND_POSITIONS,
+    ConstraintError, ConstraintValue, Cut, Expansion, ExpansionStop, NotSimulated, SubjectSystem,
+    SubjectTransition, TransitionSystem, BOUND_POSITIONS,
 };
-use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use crate::certificate::check::{
@@ -117,13 +117,15 @@ use crate::certificate::subject::{
 };
 use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
+use fsl_package_base::{PackageProvision, TemporalClockSelection};
 use fsl_replay_base::model_check::identity::ClauseRootRefusal;
 use fsl_replay_base::model_check::item::{CheckItem, ItemRefusal, ModelCheckItem};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-pub(crate) use fsl_replay_base::proof_result::proof_certificate::{ClosureCertificate, ProductStateRef};
+pub(crate) use fsl_replay_base::proof_result::proof_certificate::{
+    ClosureCertificate, ProductStateRef,
+};
 use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_package_base::{PackageProvision, TemporalClockSelection};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 mod captures;
@@ -149,6 +151,9 @@ pub enum ClosureRefusal {
     /// The item has no canonical translation.
     #[error(transparent)]
     Item(#[from] ItemRefusal),
+    /// Original admitted-package clause reconstruction denial.
+    #[error(transparent)]
+    NativeClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
     /// An owned key operation stopped before certificate acceptance.
     #[error(transparent)]
     KeyConstruction(ModelKeyError),

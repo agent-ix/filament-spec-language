@@ -8,24 +8,31 @@
 //! checked. The caller provides the original subject and replay operation.
 //! Settlement alone submits the stored proof to the certificate checker.
 
-use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
+use crate::model_check::refinement_settle::undetermined_cause;
+use filament_exact::Cancel;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_replay_base::limits::CertificateCheckLimits;
+use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
+use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
+use fsl_replay_base::proof_result::{
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
+    UnavailabilityCause,
+};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
 use fsl_replay_certificate_check::certificate::zone_certificate::{
     check_zone_certificate, read_stored_certificate, StoredZoneCertificate, ZoneCertificateRequest,
 };
-use crate::model_check::refinement_settle::undetermined_cause;
-use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue, UnavailabilityCause};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
-use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
-use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
-use fsl_replay_certificate_check::certificate::zone_certificate::{NonZeno, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateVerdict};
-use fsl_replay_certificate_check::model_check::replay::{ModelTraceReplayResult, ModelTraceObservation};
+use fsl_replay_certificate_check::certificate::zone_certificate::{
+    NonZeno, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateVerdict,
+};
+use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
+use fsl_replay_certificate_check::model_check::replay::{
+    ModelTraceObservation, ModelTraceReplayResult,
+};
 use fsl_replay_engine::execute::ReplayRefusal;
-use filament_exact::Cancel;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::implements;
@@ -63,12 +70,12 @@ pub(crate) const ZONE_CERTIFIED: &str = "zone-certified";
 /// writer's disposition of an item it routed to no engine, or EN-6's
 /// outcome.
 #[derive(Clone, Copy, Debug)]
-pub enum ZoneItem<'o, S> {
+pub enum ZoneItem<'o> {
     /// V-8: the request writer disposed the item `Unsupported`, and it ran
     /// on no engine.
     Unsupported(&'o UnsupportedItem),
     /// EN-6's outcome.
-    Outcome(&'o ZoneCheckOutcome<S>),
+    Outcome(&'o ZoneCheckOutcome<serde_json::Value>),
 }
 
 /// One EN-6 item's terminal record (FR-235 Outputs).
@@ -89,7 +96,9 @@ pub struct ZoneCheckRecord {
 
 impl ZoneCheckRecord {
     /// Whether the independent certificate checker read the stored proof.
-    pub fn certificate_checked(&self) -> bool { self.certificate_checked }
+    pub fn certificate_checked(&self) -> bool {
+        self.certificate_checked
+    }
     /// The terminal value.
     pub fn value(&self) -> &TerminalValue {
         &self.value
@@ -235,22 +244,28 @@ impl ZoneCheckRecord {
 
 /// Original subject, obligation and checker limits, supplied lazily for a proof.
 /// Only settlement selects the certificate and invokes the checker.
-type CheckInputs<'a, S> = Result<
-    (ZoneCertificateRequest<'a>, ItemObligation<S>, CertificateCheckLimits),
-    ZoneCertificateRefusal<ItemObligation<S>>,
+type CheckInputs<'a> = Result<
+    (
+        ZoneCertificateRequest<'a>,
+        ItemObligation<serde_json::Value>,
+        CertificateCheckLimits,
+    ),
+    ZoneCertificateRefusal<ItemObligation<serde_json::Value>>,
 >;
 
 /// The original zone item, resources and replay transport. Settlement owns
 /// proof provision and calls the independent checker itself.
-pub struct ZoneSettlementRequest<'a, S> {
+pub struct ZoneSettlementRequest<'a> {
     /// One authoritative checked subject, timed reading and item.
     pub certificate: ZoneCertificateRequest<'a>,
     /// The run's original item identity.
-    pub obligation: ItemObligation<S>,
+    pub obligation: ItemObligation<serde_json::Value>,
     /// The original checker ceilings.
     pub limits: CertificateCheckLimits,
-    /// Original explicit temporal clock selections for proof and replay.
-    pub temporal_clock_selections: &'a [fsl_package_base::TemporalClockSelection],
+    /// Original item-scoped native clock authority.
+    pub clocks: fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
+    /// Original finite endpoint exploration ceiling.
+    pub exploration: fsl_eval::simulation::ExplorationLimits,
     /// Replay acquisition data, consulted only for a violation.
     pub replay: Result<fsl_replay_engine::settlement_replay::TraceReplayData<'a>, ReplayRefusal>,
     /// Original cancellation handle.
@@ -261,6 +276,11 @@ pub struct ZoneSettlementRequest<'a, S> {
 pub struct TimedRefinementProofData {
     /// The original live-clock ceiling of the timed run.
     pub max_clocks: std::num::NonZeroU64,
+    /// Original package-wide emission acquisition, separate from native clocks.
+    pub emission_selections: Result<
+        Vec<fsl_package_base::TemporalClockSelection>,
+        Box<fsl_replay_base::outcome::front_end_refusal::CompileRefusal>,
+    >,
     /// Original abstract package bytes and reader join evidence.
     pub abstract_package: Result<
         fsl_replay_certificate_check::certificate::zone_certificate::AbstractPackageProvision,
@@ -269,49 +289,81 @@ pub struct TimedRefinementProofData {
 }
 
 /// One authoritative refinement request shared by proof and trace checking.
-pub struct TimedRefinementSettlementRequest<'a, 'p, 'r, S> {
+pub struct TimedRefinementSettlementRequest<'a, 'p, 'r> {
     /// Existing native refinement selection and original resources.
-    pub replay: &'a fsl_replay_certificate_check::model_check::refinement_replay::RefinementReplayRequest<'p, 'r>,
+    pub replay:
+        &'a fsl_replay_certificate_check::model_check::refinement_replay::RefinementReplayRequest<
+            'p,
+            'r,
+        >,
     /// Original proof acquisition data.
     pub proof: TimedRefinementProofData,
     /// Original symbolic item identity.
-    pub obligation: ItemObligation<S>,
+    pub obligation: ItemObligation<serde_json::Value>,
     /// Original certificate checker ceilings.
     pub limits: CertificateCheckLimits,
-    /// The same explicit clock selections for both subjects.
-    pub temporal_clock_selections: &'a [fsl_package_base::TemporalClockSelection],
+    /// The same item-scoped native clock authority for both subjects.
+    pub clocks: fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
 }
 
-fn refinement_inputs<'a, S>(
-    request: TimedRefinementSettlementRequest<'a, 'a, '_, S>,
-) -> CheckInputs<'a, S> {
+fn refinement_inputs<'a>(
+    request: TimedRefinementSettlementRequest<'a, 'a, '_>,
+) -> Result<CheckInputs<'a>, ReplayRefusal> {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     use fsl_replay_certificate_check::certificate::zone_certificate::CertifiedItem;
     let native = &request.replay.subject;
     let SubjectPackage::Source { package, .. } = native.concrete.package else {
-        return Err(ZoneCertificateRefusal::UnsupportedItem);
+        return Ok(Err(ZoneCertificateRefusal::UnsupportedItem));
     };
     let graph = package.checker_record();
-    let refinement = graph.checked().refinements().iter().zip(graph.refinement_facts())
+    let Some(refinement) = graph
+        .checked()
+        .refinements()
+        .iter()
+        .zip(graph.refinement_facts())
         .find(|(refinement, _)| refinement.name() == native.refinement)
         .map(|(refinement, facts)| fsl_semantics::source::SourceRefinement::new(refinement, facts))
-        .ok_or(ZoneCertificateRefusal::UnsupportedItem)?;
+    else {
+        return Ok(Err(ZoneCertificateRefusal::UnsupportedItem));
+    };
     let abstract_initial = match &native.abstract_initial {
-        fsl_replay_base::refinement::vocabulary::AbstractInitial::Snapshots(initial) => initial.as_slice(),
+        fsl_replay_base::refinement::vocabulary::AbstractInitial::Snapshots(initial) => {
+            initial.as_slice()
+        }
         fsl_replay_base::refinement::vocabulary::AbstractInitial::Mapped => &[],
     };
     let model = refinement.refinement().concrete_model();
+    if !matches!(
+        request.clocks,
+        fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection::RetainedNative
+    ) {
+        return Err(ReplayRefusal::Request(
+            fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch,
+        ));
+    }
     let certificate = ZoneCertificateRequest {
         identity: request.replay.limits.identity,
-        subject: native.concrete.clone(), package_provision: Ok(None), model,
+        subject: native.concrete.clone(),
+        package_provision: Ok(None),
+        model,
         max_clocks: request.proof.max_clocks,
         item: CertifiedItem::Refinement {
-            refinement, abstract_package: request.proof.abstract_package, abstract_initial,
+            refinement,
+            abstract_package: request.proof.abstract_package,
+            abstract_initial,
         },
     };
-    provision(certificate, request.temporal_clock_selections, request.replay.cancel)
+    let selections =
+        request
+            .proof
+            .emission_selections
+            .map_err(|refusal| ReplayRefusal::Recompile {
+                refusal,
+                pointer: None,
+            })?;
+    Ok(provision(certificate, &selections, request.replay.cancel)
         .map(|certificate| (certificate, request.obligation, request.limits))
-        .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))
+        .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal))))
 }
 
 fn provision<'a>(
@@ -319,23 +371,33 @@ fn provision<'a>(
     clocks: &[fsl_package_base::TemporalClockSelection],
     cancel: &Cancel,
 ) -> Result<ZoneCertificateRequest<'a>, fsl_package::ImportViewRefusal> {
-    if let fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source { package, .. } = request.subject.package {
-        request.package_provision = fsl_package::provide_package(package, clocks, request.subject.limits.emit, cancel).map(Some);
+    if let fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
+        package,
+        ..
+    } = request.subject.package
+    {
+        request.package_provision =
+            fsl_package::provide_package(package, clocks, request.subject.limits.emit, cancel)
+                .map(Some);
     }
     Ok(request)
 }
 
 /// Read the stored shape before requesting the provision, preserving refusal order.
 #[implements("FR-235-AC-2", "FR-430-AC-8")]
-fn settle_certificate<'a, S: Clone + Eq>(
-    stored: &StoredZoneCertificate<ItemObligation<S>>,
-    inputs: impl FnOnce() -> CheckInputs<'a, S>,
+fn settle_certificate<'a>(
+    stored: &StoredZoneCertificate<ItemObligation<serde_json::Value>>,
+    inputs: impl FnOnce() -> Result<CheckInputs<'a>, ReplayRefusal>,
     non_zeno: Option<NonZeno>,
     cancel: &Cancel,
     owner: &mut OutputAdmission,
 ) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let proof = checked_form(stored)?;
-    let verdict = inputs().and_then(|(request, item, limits)| {
+    let inputs = match inputs() {
+        Ok(inputs) => inputs,
+        Err(refusal) => return replay_refusal(refusal),
+    };
+    let verdict = inputs.and_then(|(request, item, limits)| {
         check_zone_certificate(request, &item, &proof, limits, cancel)
     });
     certified(verdict, non_zeno, owner)
@@ -377,19 +439,54 @@ fn settle_certificate<'a, S: Clone + Eq>(
 /// use fsl_replay_settle::settle::zone_check::{settle_zone_check, ZoneItem};
 /// use ix_trace_rs::trace;
 /// #[trace("FR-235-AC-2")]
-/// fn substitute(item: ZoneItem<'_, &'static str>, owner: &mut OutputAdmission) {
+/// fn substitute(item: ZoneItem<'_>, owner: &mut OutputAdmission) {
 ///     let _ = settle_zone_check(item, owner, &Cancel::new(),
 ///         |_| Ok(ZoneCertificateVerdict::Accepted), |_, _| unreachable!());
 /// }
 /// ```
+///
+/// Settlement scopes are concrete data even when a caller's type implements
+/// `Clone` and `Eq`.
+///
+/// ```compile_fail,E0308
+/// use fsl_route::deadlock::ItemObligation;
+/// use fsl_replay_settle::settle::zone_check::ZoneSettlementRequest;
+/// use ix_trace_rs::trace;
+/// #[derive(Clone, Eq, PartialEq)]
+/// struct Scope { callback: fn() }
+/// #[trace("FR-1051-AC-42")]
+/// fn custom_scope(request: &mut ZoneSettlementRequest<'_>, scope: ItemObligation<Scope>) {
+///     request.obligation = scope;
+/// }
+/// ```
+///
+/// ```compile_fail,E0308
+/// use fsl_route::deadlock::ItemObligation;
+/// use fsl_replay_settle::settle::zone_check::TimedRefinementSettlementRequest;
+/// use ix_trace_rs::trace;
+/// #[derive(Clone, Eq, PartialEq)]
+/// struct Scope { callback: fn() }
+/// #[trace("FR-1051-AC-42")]
+/// fn custom_scope(request: &mut TimedRefinementSettlementRequest<'_, '_, '_>, scope: ItemObligation<Scope>) {
+///     request.obligation = scope;
+/// }
+/// ```
 #[implements("FR-235-AC-1", "FR-235-AC-2", "FR-235-AC-3")]
 #[implements("FR-235-AC-10")]
-pub fn settle_zone_check<'a, S: Clone + Eq>(
-    item: ZoneItem<'_, S>,
-    request: ZoneSettlementRequest<'a, S>,
+pub fn settle_zone_check<'a>(
+    item: ZoneItem<'_>,
+    request: ZoneSettlementRequest<'a>,
     output_owner: &mut OutputAdmission,
 ) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
-    let ZoneSettlementRequest { certificate, obligation, limits, temporal_clock_selections, replay, cancel } = request;
+    let ZoneSettlementRequest {
+        certificate,
+        obligation,
+        limits,
+        clocks,
+        exploration,
+        replay,
+        cancel,
+    } = request;
     let outcome = match item {
         ZoneItem::Unsupported(disposed) => {
             return Ok(ZoneCheckRecord::row(
@@ -403,11 +500,26 @@ pub fn settle_zone_check<'a, S: Clone + Eq>(
         ZoneItem::Outcome(outcome) => outcome,
     };
     Ok(match outcome {
-        ZoneCheckOutcome::Holds { certificate: stored, .. } => {
+        ZoneCheckOutcome::Holds {
+            certificate: stored,
+            ..
+        } => {
             let proof = checked_form(stored)?;
-            let verdict = provision(certificate, temporal_clock_selections, cancel)
+            let item = match &certificate.item {
+                fsl_replay_certificate_check::certificate::zone_certificate::CertifiedItem::Clause { claim } =>
+                    Some(fsl_replay_base::model_check::item::CheckItem::Clause { claim }),
+                _ => None,
+            };
+            if let Some(item) = item {
+                fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
+                    &certificate.subject, item, clocks.rows(), &clocks,
+                ).map_err(|error| ZoneSettleRefusal::ReplayMaterialization(Box::new(error)))?;
+            }
+            let verdict = provision(certificate, clocks.rows(), cancel)
                 .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))
-                .and_then(|certificate| check_zone_certificate(certificate, &obligation, &proof, limits, cancel));
+                .and_then(|certificate| {
+                    check_zone_certificate(certificate, &obligation, &proof, limits, cancel)
+                });
             certified(verdict, stored.non_zeno, output_owner)?
         }
         // FR-160 (FSpec FR-430): a symmetry-reduced proof, which no core
@@ -460,13 +572,19 @@ pub fn settle_zone_check<'a, S: Clone + Eq>(
             counterexample,
             non_zeno,
             ..
-        } => match replay.and_then(|data| {
-            if data.clocks != temporal_clock_selections {
-                return Err(ReplayRefusal::Request(fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch));
-            }
-            data.zone(&certificate, counterexample, output_owner, cancel)
-        })
-            .map(|result| result.into_observations().0) {
+        } => match replay
+            .and_then(|data| {
+                data.zone(
+                    &certificate,
+                    &clocks,
+                    exploration,
+                    counterexample,
+                    output_owner,
+                    cancel,
+                )
+            })
+            .map(|result| result.into_observations().0)
+        {
             Ok(ModelTraceObservation::Reproduced { .. }) => {
                 let basis = match counterexample.kind {
                     CounterexampleKind::TimeLock => SettlementBasis::ClosedScope,
@@ -488,15 +606,19 @@ pub fn settle_zone_check<'a, S: Clone + Eq>(
                     )
                 }
             }
-            Ok(ModelTraceObservation::Inconclusive(cause)) => ZoneCheckRecord::inconclusive(InconclusiveCause::ReplayParity(cause)),
-            Ok(ModelTraceObservation::Stopped { reached, .. }) => ZoneCheckRecord::incomplete(IncompleteCause::LimitReached {
-                limit: reached.limit,
-                value: reached.value,
-                required: None,
-            }),
-            Ok(ModelTraceObservation::FamilyIncomplete(cause)) => ZoneCheckRecord::incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(
-                cause,
-            ))),
+            Ok(ModelTraceObservation::Inconclusive(cause)) => {
+                ZoneCheckRecord::inconclusive(InconclusiveCause::ReplayParity(cause))
+            }
+            Ok(ModelTraceObservation::Stopped { reached, .. }) => {
+                ZoneCheckRecord::incomplete(IncompleteCause::LimitReached {
+                    limit: reached.limit,
+                    value: reached.value,
+                    required: None,
+                })
+            }
+            Ok(ModelTraceObservation::FamilyIncomplete(cause)) => ZoneCheckRecord::incomplete(
+                IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+            ),
             Ok(ModelTraceObservation::FamilyIncompleteShared(cause)) => {
                 ZoneCheckRecord::incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause))
             }
@@ -582,7 +704,10 @@ fn certified<O>(
             Truth::Satisfied,
         ),
         Ok(ZoneCertificateVerdict::Rejected(CertificateRejection { rule, at })) => {
-            let at = match fsl_replay_base::proof_result::SharedCertificateLocus::try_new(at, output_owner) {
+            let at = match fsl_replay_base::proof_result::SharedCertificateLocus::try_new(
+                at,
+                output_owner,
+            ) {
                 Ok(at) => at,
                 Err((at, failure)) => {
                     return Err(ZoneSettleRefusal::CertificateRetention {
@@ -659,16 +784,27 @@ fn certified<O>(
 /// lasso; an `Unsupported` one is V-8 with its cause (ADR-020 AX-5); and
 /// otherwise it takes the safety half's rows.
 #[implements("FR-430-AC-8", "FR-144-AC-4")]
-pub fn settle_timed_refinement<'a, S: Clone + Eq>(
-    outcome: &TimedRefinementOutcome<S>,
-    request: TimedRefinementSettlementRequest<'a, 'a, '_, S>,
+pub fn settle_timed_refinement<'a>(
+    outcome: &TimedRefinementOutcome<serde_json::Value>,
+    request: TimedRefinementSettlementRequest<'a, 'a, '_>,
     output_owner: &mut OutputAdmission,
 ) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let native = request.replay;
     let max_clocks = request.proof.max_clocks;
     let cancel = native.cancel;
+    let retained_clocks = matches!(
+        request.clocks,
+        fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection::RetainedNative
+    );
     let replay = |payload: &TemporalCounterexample, _: &mut OutputAdmission| {
-        fsl_replay_certificate_check::model_check::refinement_replay::replay_timed_refinement_trace(native, payload, max_clocks)
+        if !retained_clocks {
+            return Err(ReplayRefusal::Request(
+                fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch,
+            ));
+        }
+        fsl_replay_certificate_check::model_check::refinement_replay::replay_timed_refinement_trace(
+            native, payload, max_clocks,
+        )
     };
     let inputs = || refinement_inputs(request);
     let liveness = match (&outcome.safety, &outcome.liveness) {
@@ -714,11 +850,11 @@ pub fn settle_timed_refinement<'a, S: Clone + Eq>(
 
 /// The safety half's record, by FR-144's rows over EN-6's causes.
 #[implements("FR-430-AC-8")]
-fn timed_safety<'a, S: Clone + Eq>(
-    outcome: &TimedSafetyOutcome<S>,
+fn timed_safety<'a>(
+    outcome: &TimedSafetyOutcome<serde_json::Value>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    inputs: impl FnOnce() -> CheckInputs<'a, S>,
+    inputs: impl FnOnce() -> Result<CheckInputs<'a>, ReplayRefusal>,
     replay: impl FnOnce(
         &TemporalCounterexample,
         &mut OutputAdmission,
@@ -738,9 +874,9 @@ fn timed_safety<'a, S: Clone + Eq>(
 }
 
 /// The checker's reading of the certificate an engine stored.
-fn checked_form<S: Clone>(
-    certificate: &StoredZoneCertificate<ItemObligation<S>>,
-) -> Result<ZoneCertificate<ItemObligation<S>>, ZoneSettleRefusal> {
+fn checked_form(
+    certificate: &StoredZoneCertificate<ItemObligation<serde_json::Value>>,
+) -> Result<ZoneCertificate<ItemObligation<serde_json::Value>>, ZoneSettleRefusal> {
     read_stored_certificate(certificate)
         .map_err(|_| ZoneCheckRefusal::Fault("zone-certificate-shape").into())
 }
@@ -785,8 +921,17 @@ fn violated(
 #[implements("FR-235-AC-3", "FR-144-AC-4")]
 fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let refusal = match refusal {
-        ReplayRefusal::NativeExpansion(stop) if stop.allocation_requested.is_some() => return Err(ZoneCheckRefusal::NativeConstruction(stop).into()),
-        ReplayRefusal::NativeExpansion(stop) => return Err(ZoneSettleRefusal::ReplayMaterialization(Box::new(ReplayRefusal::NativeExpansion(stop)))),
+        original @ ReplayRefusal::NativeClause(_) => {
+            return Err(ZoneSettleRefusal::ReplayMaterialization(Box::new(original)))
+        }
+        ReplayRefusal::NativeExpansion(stop) if stop.allocation_requested.is_some() => {
+            return Err(ZoneCheckRefusal::NativeConstruction(stop).into())
+        }
+        ReplayRefusal::NativeExpansion(stop) => {
+            return Err(ZoneSettleRefusal::ReplayMaterialization(Box::new(
+                ReplayRefusal::NativeExpansion(stop),
+            )))
+        }
         other => other,
     };
     if is_replay_materialization_failure(&refusal) {
@@ -852,13 +997,17 @@ mod tests {
             work_units: 1024,
             output_bytes: 1024,
         });
-        for at in [CertificateLocus::Entry { index: 0 }, CertificateLocus::ZoneNode { node: 0 }] {
+        for at in [
+            CertificateLocus::Entry { index: 0 },
+            CertificateLocus::ZoneNode { node: 0 },
+        ] {
             let entry = matches!(&at, CertificateLocus::Entry { .. });
             let verdict = ZoneCertificateVerdict::Rejected(CertificateRejection {
                 rule: CertificateRule::BadState,
                 at,
             });
-            let record = certified::<()>(Ok(verdict), None, &mut owner).expect("retained rejection");
+            let record =
+                certified::<()>(Ok(verdict), None, &mut owner).expect("retained rejection");
             let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
                 record.value.native_value()
             else {
@@ -866,9 +1015,15 @@ mod tests {
             };
             assert_eq!(*rule, CertificateRule::BadState);
             if entry {
-                assert!(matches!(at.as_locus(), CertificateLocus::Entry { index: 0 }));
+                assert!(matches!(
+                    at.as_locus(),
+                    CertificateLocus::Entry { index: 0 }
+                ));
             } else {
-                assert!(matches!(at.as_locus(), CertificateLocus::ZoneNode { node: 0 }));
+                assert!(matches!(
+                    at.as_locus(),
+                    CertificateLocus::ZoneNode { node: 0 }
+                ));
             }
         }
         let stop = ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
@@ -877,11 +1032,14 @@ mod tests {
             required: None,
         });
         let record = certified::<()>(Ok(stop), None, &mut owner).expect("retained stop");
-        assert!(matches!(record.value.incomplete_cause(), Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ZoneMaxSymbolicStates,
-            value: 9,
-            required: None,
-        })));
+        assert!(matches!(
+            record.value.incomplete_cause(),
+            Some(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ZoneMaxSymbolicStates,
+                value: 9,
+                required: None,
+            })
+        ));
     }
 
     #[test]

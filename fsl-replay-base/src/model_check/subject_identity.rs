@@ -11,6 +11,8 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_foundation::bound::{DomainKind, FiniteBound, ProofBound};
 use ix_trace_rs::implements;
 
+mod settlement_scope;
+
 /// An initial state's document, as the identity reads it: the four source
 /// labels.
 type InitialState = (String, String);
@@ -88,9 +90,6 @@ impl SubjectIdentity {
             proof_bounds: subject.proof_bounds.iter().map(bound_key).collect(),
         }
     }
-
-
-
     /// The keys of `population`'s universe, in their listed order; `None`
     /// when the subject supplies none.
     pub fn universe(&self, population: &DeclarationKey) -> Option<&[String]> {

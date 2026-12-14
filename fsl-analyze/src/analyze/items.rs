@@ -19,10 +19,10 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    settle_hyper_form, CertificateCheckLimits, CertificateRequest,
-    DeclineCode, ModelTraceRefusal, ModelTraceReplayResult, ProofRefusalCause,
-    RefinementTraceSettlement, ReplayRefusal, SubjectRefusal, TemporalCounterexample,
-    TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode, ModelTraceRefusal,
+    ModelTraceReplayResult, ProofRefusalCause, RefinementTraceSettlement, ReplayRefusal,
+    SubjectRefusal, TemporalCounterexample, TerminalValue, UnavailabilityCause,
+    ZoneCertificateRequest,
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
@@ -34,9 +34,12 @@ use fsl_route::Mode;
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
+use serde_json::Value;
 
 use filament_exact::{Cancel, ObjectReference, ValueType};
-use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check, ZoneItem, ZoneSettlementRequest};
+use fsl_replay::settle::zone_check::{
+    settle_timed_refinement, settle_zone_check, ZoneItem, ZoneSettlementRequest,
+};
 
 use super::settlement::zone_settle_refusal;
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
@@ -110,6 +113,8 @@ pub(super) const INVALID_VALUE: CatalogCode =
 /// counterexample (FR-128), which in production is `replay_model_trace` over
 /// the same source.
 pub struct ModelItem<'a> {
+    /// Original item-scoped clock authority used by native and replay checks.
+    pub clocks: fsl_replay::SettlementClockSelection,
     /// The EN-1 run.
     pub request: ModelCheckRequest<'a>,
     /// Whether this temporal liveness item is checked over the abstract
@@ -225,6 +230,7 @@ fn settle_model_item_inner(
     claim_context: Option<Option<&OccurrenceKey>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let ModelItem {
+        clocks,
         request,
         stutter_closure,
         certificate,
@@ -273,23 +279,17 @@ fn settle_model_item_inner(
         Ok(match checked {
             Ok((outcome, system)) => {
                 let settlement = fsl_replay::ModelSettlementRequest {
+                    clocks,
+                    reading: None,
                     certificate: &certificate,
                     limits: &limits,
                     cancel,
                     replay,
                 };
                 let record = if stutter_closure {
-                    fsl_replay::settle_model_check_over_stutter_closure(
-                        outcome,
-                        settlement,
-                        owner,
-                    )
+                    fsl_replay::settle_model_check_over_stutter_closure(outcome, settlement, owner)
                 } else {
-                    fsl_replay::settle_model_check(
-                        outcome,
-                        settlement,
-                        owner,
-                    )
+                    fsl_replay::settle_model_check(outcome, settlement, owner)
                 };
                 let mut record = match record {
                     Ok(record) => record,
@@ -353,6 +353,8 @@ fn settle_model_item_inner(
 /// (FR-217), which in production is `replay_protocol_trace_with_temporal_selections` over the same
 /// source.
 pub struct ProtocolItem<'a> {
+    /// Original item-scoped clock authority, separate from emission rows.
+    pub clocks: fsl_replay::SettlementClockSelection,
     /// The EN-1 run over the protocol subject.
     pub request: ProtocolCheckRequest<'a>,
     /// The protocol closure checker's request over the same subject and
@@ -500,6 +502,7 @@ where
     'a: 'scope,
 {
     let ProtocolItem {
+        clocks,
         request,
         certificate,
         replay,
@@ -535,22 +538,17 @@ where
         Ok(match result {
             Ok(outcome) => {
                 let settlement = fsl_replay::ProtocolSettlementRequest {
+                    clocks,
                     certificate: &certificate,
                     limits: &limits,
                     cancel,
                     replay,
                 };
                 let record = if legacy_diagnostics {
-                    fsl_replay::settle_protocol_check(
-                        outcome,
-                        settlement,
-                        owner,
-                    )
+                    fsl_replay::settle_protocol_check(outcome, settlement, owner)
                 } else {
                     fsl_replay::settle_protocol_verdict_before_diagnostics(
-                        outcome,
-                        settlement,
-                        owner,
+                        outcome, settlement, owner,
                     )
                 };
                 let mut record = match record {
@@ -945,6 +943,8 @@ fn counterexample_wire_refusal(error: fsl_replay::CounterexampleWireError) -> Re
 /// counterexample (FR-237), which in production is
 /// `replay_timed_counterexample` over the same source.
 pub struct TimedItem<'a, S> {
+    /// Original configured finite replay exploration ceiling.
+    pub exploration: fsl_eval::simulation::ExplorationLimits,
     /// The EN-6 run.
     pub request: ZoneCheckRequest<'a, 'a, 'a, S>,
     /// The checker's request over the same subject and item.
@@ -965,9 +965,9 @@ pub struct TimedItem<'a, S> {
 /// [`DerivedItemMismatch::DerivedRun`] when `item` runs a derived item
 /// (deadlock or time-lock freedom): it settles only through
 /// [`derived_zone_item`] (FR-411, FSpec FR-368).
-pub fn zone_item<'a, S: Clone + Eq + 'a>(
+pub fn zone_item<'a>(
     index: RequestIndex,
-    item: TimedItem<'a, S>,
+    item: TimedItem<'a, Value>,
 ) -> Result<AnalyzeItem<'a>, DerivedItemMismatch> {
     match item.request.item {
         ZoneCheckItem::Clause { .. } => Ok(run_zone_item(index, CLAUSE_FAMILY, item)),
@@ -978,10 +978,10 @@ pub fn zone_item<'a, S: Clone + Eq + 'a>(
 }
 
 /// [`zone_item`] with no check of what `item` runs.
-fn run_zone_item<'a, S: Clone + Eq + 'a>(
+fn run_zone_item<'a>(
     index: RequestIndex,
     family: Option<DeclarationFamily>,
-    item: TimedItem<'a, S>,
+    item: TimedItem<'a, Value>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -1022,14 +1022,15 @@ pub(super) fn zone_certificate_with_provision<'a>(
 #[implements("FR-621-AC-40")]
 #[implements("FR-632-AC-1")]
 #[implements("FR-235-AC-2")]
-pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
+pub(super) fn settle_zone_item_with_claim(
     index: RequestIndex,
-    item: TimedItem<'_, S>,
+    item: TimedItem<'_, Value>,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
     claim: Option<&OccurrenceKey>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let TimedItem {
+        exploration,
         request,
         certificate,
         certificate_limits,
@@ -1055,11 +1056,13 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                 let record = match settle_zone_check(
                     ZoneItem::Outcome(&outcome),
                     ZoneSettlementRequest {
-                        temporal_clock_selections: &match certificate.subject.package {
-                            SubjectPackage::Source { package, .. } => super::clause_item::model_selections(package),
-                            SubjectPackage::Package(_) => Vec::new(),
-                        },
-                        certificate, obligation, limits: certificate_limits, replay, cancel,
+                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                        exploration,
+                        certificate,
+                        obligation,
+                        limits: certificate_limits,
+                        replay,
+                        cancel,
                     },
                     owner,
                 ) {
@@ -1572,9 +1575,9 @@ pub fn derived_protocol_item<'a, S>(
 /// over a package that does not hold `derived`'s anchor refuses
 /// [`DerivedItemMismatch::OtherAnchor`].
 #[implements("FSpec-FR-368-AC-17", "FR-1051-AC-4")]
-pub fn derived_zone_item<'a, S: Clone + Eq + 'a>(
+pub fn derived_zone_item<'a>(
     derived: &RequestItem,
-    mut item: TimedItem<'a, S>,
+    mut item: TimedItem<'a, Value>,
 ) -> Result<AnalyzeItem<'a>, DerivedItemMismatch> {
     let index = derived.index();
     let (Some(kind), Some(limits)) = (derived.item_kind(), derived.derived_limits()) else {
@@ -1678,9 +1681,9 @@ pub struct TimedRefinementItem<'a, S> {
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-430-AC-8")]
-pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
+pub fn timed_refinement_item<'a>(
     index: RequestIndex,
-    item: TimedRefinementItem<'a, S>,
+    item: TimedRefinementItem<'a, Value>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -1722,11 +1725,11 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                 let record = settle_timed_refinement(
                     &run.outcome,
                     fsl_replay::settle::zone_check::TimedRefinementSettlementRequest {
-                        replay: &replay, proof: certificate, obligation, limits: certificate_limits,
-                        temporal_clock_selections: &match replay.subject.concrete.package {
-                            SubjectPackage::Source { package, .. } => super::clause_item::model_selections(package),
-                            SubjectPackage::Package(_) => Vec::new(),
-                        },
+                        replay: &replay,
+                        proof: certificate,
+                        obligation,
+                        limits: certificate_limits,
+                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                     },
                     owner,
                 );

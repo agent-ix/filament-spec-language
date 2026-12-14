@@ -10,7 +10,7 @@ use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
-    AppliedReduction, HyperOutcome, HyperReductionCause, ModelCheckLimits, ModelTraceSettlement,
+    AppliedReduction, HyperOutcome, HyperReductionCause, ModelCheckLimits, ModelTraceObservation,
     RunStats, SymmetryBrokenCause, SymmetryRefusal,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
@@ -197,8 +197,10 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
     let counterexample = refuted(leaky.run_selecting(symmetry()).expect("not refused"));
     assert_eq!(counterexample.traces.len(), 2);
     assert!(matches!(
-        leaky.replay(&counterexample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        leaky
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
 
@@ -528,8 +530,10 @@ fn a_finite_reduced_refutation_is_deterministic_and_replays_concretely() {
     assert_eq!(first.traces[1].variable, "b");
     assert!(first.traces.iter().all(|trace| trace.steps.len() == 1));
     assert!(matches!(
-        world.replay(&first),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&first)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
 
@@ -626,8 +630,10 @@ fn a_finite_constraint_preserves_false_extension_and_terminal_replay() {
         fsl_replay::HyperCounterexampleKind::Closed
     );
     assert!(matches!(
-        world.replay(&counterexample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
 
@@ -748,8 +754,10 @@ fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
     assert_eq!(crate::hyper_support::inputs(&ample, 0), vec![0]);
     assert_eq!(crate::hyper_support::inputs(&ample, 1), vec![1]);
     assert!(matches!(
-        world.replay(&ample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&ample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
     let bounded = run(2);
     assert!(
@@ -759,8 +767,10 @@ fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
     let bounded = refuted(bounded);
     assert_eq!(bounded, ample, "the first canonical tuple is stable");
     assert!(matches!(
-        world.replay(&bounded),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&bounded)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
     let short = run(1);
     assert!(
@@ -809,8 +819,10 @@ fn a_finite_selected_closed_refutation_precedes_later_orbit_budget_work() {
     assert_eq!(crate::hyper_support::inputs(&bounded, 0), vec![0]);
     assert_eq!(crate::hyper_support::inputs(&bounded, 1), vec![1]);
     assert!(matches!(
-        world.replay(&bounded),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&bounded)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
     let short = run(1);
     assert!(
@@ -851,8 +863,10 @@ fn a_finite_stream_keeps_component_cartesian_order_across_joint_depths() {
     assert_eq!(crate::hyper_support::inputs(&counterexample, 0), vec![0, 0]);
     assert_eq!(crate::hyper_support::inputs(&counterexample, 1), vec![1, 0]);
     assert!(matches!(
-        world.replay(&counterexample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        world
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
 
@@ -1350,8 +1364,10 @@ fn a_key_symmetry_with_a_nontrivial_stabiliser_keeps_the_verdict() {
     let leaky = interference_over(Vault::Leaky, &keys);
     let counterexample = refuted(leaky.run_selecting(class_of(&keys)).expect("not refused"));
     assert!(matches!(
-        leaky.replay(&counterexample),
-        Ok(ModelTraceSettlement::Reproduced { .. })
+        leaky
+            .replay(&counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }
 

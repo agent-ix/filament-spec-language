@@ -31,9 +31,9 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     settle_model_check, CertificateRule, Certification, CounterexampleKind, IncompleteCause,
-    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
-    ModelTraceValue, ProofBasis, RunStats, TemporalCounterexample, TerminalValue,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
+    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
+    ModelTraceSettlement, ModelTraceValue, ProofBasis, RunStats, TemporalCounterexample,
+    TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition};
 use fsl_route::{Candidate, EvidenceKind, ManifestMembers, Mode, ProviderOrigin};
@@ -205,14 +205,14 @@ fn a_broken_item_settles_refuted_and_its_counterexample_replays() {
         .expect("the counterexample replays");
     assert!(
         matches!(
-            replayed.settlement,
-            ModelTraceSettlement::Reproduced {
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 ..
             }
         ),
         "{:?}",
-        replayed.settlement
+        replayed.settlement()
     );
 }
 

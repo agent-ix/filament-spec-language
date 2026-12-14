@@ -78,9 +78,9 @@ use crate::certificate::package_binding as identity;
 mod letters;
 mod observations;
 pub use observations::{ModelTraceObservation, ModelTraceReplayResult, ModelTraceSettlement};
+pub mod global_conformance;
 pub mod native_wire;
 mod task_product;
-pub mod global_conformance;
 mod timed;
 mod undefined;
 use fsl_replay_base::proof_result::native_prefix_refusal::{
@@ -122,8 +122,7 @@ use fsl_replay_base::witness_payload::FamilyPayload;
 
 use fsl_replay_base::model_check::replay::vocabulary;
 pub use vocabulary::{
-    HandoffSupply, ModelTraceValue, ProtocolTraceEnd,
-    ProtocolTraceRun, ProtocolTraceSubject,
+    HandoffSupply, ModelTraceValue, ProtocolTraceEnd, ProtocolTraceRun, ProtocolTraceSubject,
 };
 
 pub use crate::trace_refusal::{ClosureRule, DelayBar, ModelTraceRefusal};
@@ -1886,7 +1885,8 @@ fn replay_protocol_trace_from_package_with_target<
         meter,
         emit: limits.spine.package.emit(),
     };
-    let model = ModelSystem::new_with_cancel(simulation.clone(), cancel).map_err(ReplayRefusal::Admission)?;
+    let model = ModelSystem::new_with_cancel(simulation.clone(), cancel)
+        .map_err(ReplayRefusal::Admission)?;
     model.cancel_plan_with(cancel);
     let protocol_subject = ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
@@ -2843,7 +2843,6 @@ fn finish_own_letters(
     match letters.and_then(ClauseLetters::take_use_failure) {
         Some(failure) => Err(ReplayRefusal::ConsumingUse {
             failure: Box::new(failure),
-            original: original.map(Box::new).map_err(Box::new),
         }),
         None => original,
     }
@@ -3957,10 +3956,12 @@ fn undefined<S: SubjectSystem>(
     }
     Ok(
         match first_undefined(system, constraints, positions, reads, constraint)? {
-            FirstUndefined::Found(found) if found == *claimed => ModelTraceObservation::Reproduced {
-                value: ModelTraceValue::Undefined(found),
-                trace_position: payload.trace_position(),
-            },
+            FirstUndefined::Found(found) if found == *claimed => {
+                ModelTraceObservation::Reproduced {
+                    value: ModelTraceValue::Undefined(found),
+                    trace_position: payload.trace_position(),
+                }
+            }
             FirstUndefined::Found(_) => disagrees(Category::Violation),
             FirstUndefined::Settled(settlement) => settlement,
             FirstUndefined::None => disagrees(Category::Success),

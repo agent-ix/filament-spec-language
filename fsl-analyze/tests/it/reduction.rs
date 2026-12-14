@@ -33,7 +33,7 @@ use fsl_foundation::ReductionKind;
 use fsl_replay::{
     settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
     InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceSettlement, ModelTraceValue, ProofBasis, ReachedLimit, ReductionCause, ResultLabel,
+    ModelTraceObservation, ModelTraceValue, ProofBasis, ReachedLimit, ReductionCause, ResultLabel,
     RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal, TerminalValue,
     UnavailabilityCause, UndefinedLocus,
 };
@@ -1125,16 +1125,18 @@ fn an_authored_clauses_letter_is_read_before_a_state_constraint() {
     };
     assert!(matches!(claimed.site.locus, UndefinedLocus::Atom(_)));
     assert_eq!(claimed.site.position, 2);
-    assert!(matches!(world.replay_clause(0, payload.clone()),
-        ModelTraceSettlement::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
-            if actual == claimed && trace_position == payload.trace_position()));
+    assert!(
+        matches!(world.replay_clause(0, payload.clone()).into_observation(),
+        ModelTraceObservation::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
+            if actual == claimed && trace_position == payload.trace_position())
+    );
     let mut at_constraint = payload.clone();
     let mut constrained = claimed;
     constrained.site.locus = UndefinedLocus::Constraint("Odd".to_owned());
     at_constraint.kind = CounterexampleKind::UndefinedEvaluation(constrained);
     assert!(matches!(
-        world.replay_clause(0, at_constraint),
-        ModelTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Verdicts { .. })
+        world.replay_clause(0, at_constraint).into_observation(),
+        ModelTraceObservation::Inconclusive(fsl_replay::DisagreementCause::Verdicts { .. })
     ));
 }
 
@@ -1190,9 +1192,11 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
         claimed.site.locus,
         UndefinedLocus::Constraint("Odd".to_owned())
     );
-    assert!(matches!(world.replay(counterexample.clone()),
-        ModelTraceSettlement::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
-            if actual == *claimed && trace_position == counterexample.trace_position()));
+    assert!(
+        matches!(world.replay(counterexample.clone()).into_observation(),
+        ModelTraceObservation::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
+            if actual == *claimed && trace_position == counterexample.trace_position())
+    );
     match world.run(
         Some(0),
         wide(),
@@ -1840,9 +1844,11 @@ fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
         );
         let positions = world.positions(counterexample);
         assert_eq!(positions.last().map(|state| value(state, "a")), Some(2));
-        assert!(matches!(world.replay_clause(0, counterexample.clone()),
-            ModelTraceSettlement::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
-                if actual == *evaluation && trace_position == counterexample.trace_position()));
+        assert!(
+            matches!(world.replay_clause(0, counterexample.clone()).into_observation(),
+            ModelTraceObservation::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
+                if actual == *evaluation && trace_position == counterexample.trace_position())
+        );
     }
     let (record, replay_calls) =
         world.settle_clause_with_replay_count(0, undefined(), reduced, &mut output_owner);
@@ -1878,8 +1884,8 @@ fn a_reduced_prefix_concretises_to_a_subject_path() {
     assert_eq!(states.first(), Some(&(0, 0, 0)));
     assert_eq!(states.last(), Some(&(2, 2, 2)));
     assert!(matches!(
-        world.replay(violation(&reduced).clone()),
-        ModelTraceSettlement::Reproduced {
+        world.replay(violation(&reduced).clone()).into_observation(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None
         }

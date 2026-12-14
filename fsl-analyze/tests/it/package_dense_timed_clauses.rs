@@ -209,8 +209,8 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                 subject
                     .replay_counterexample(&counterexample, &cancel, &mut output_owner)
                     .expect("native timed package replay")
-                    .settlement,
-                fsl_replay::ModelTraceSettlement::Reproduced {
+                    .settlement(),
+                fsl_replay::ModelTraceObservation::Reproduced {
                     value: fsl_replay::ModelTraceValue::Truth(false),
                     ..
                 }

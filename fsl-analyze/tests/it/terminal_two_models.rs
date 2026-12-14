@@ -887,22 +887,24 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
     )
     .expect("the bytes replay");
     let (
-        fsl_replay::ModelTraceSettlement::Reproduced {
+        fsl_replay::ModelTraceObservation::Reproduced {
             value: source_value,
             trace_position: source_position,
         },
-        fsl_replay::ModelTraceSettlement::Reproduced {
+        fsl_replay::ModelTraceObservation::Reproduced {
             value: package_value,
             trace_position: package_position,
         },
-    ) = (&source_replay.settlement, &package_replay.settlement)
+    ) = (source_replay.settlement(), package_replay.settlement())
     else {
         panic!("both original model replays must reproduce their native result");
     };
     assert_eq!(source_value, package_value);
     assert_eq!(source_position, package_position);
     assert_eq!(
-        source_replay.terminals.mismatch(&package_replay.terminals),
+        source_replay
+            .terminals()
+            .mismatch(package_replay.terminals()),
         None
     );
     assert!(world.text.contains("model N"));
@@ -1741,9 +1743,7 @@ fn settled_items(
     world: &Two,
     items: Option<Vec<fsl_analyze::analyze::document::ItemSelection>>,
 ) -> Vec<serde_json::Value> {
-    use fsl_analyze::analyze::document::{
-        resolve_items, settle_run, AnalyzeRun, SubjectSelection,
-    };
+    use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun, SubjectSelection};
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the manifests register");
     let mut registry = fsl_route::Registry::new();
     for descriptor in engines.registrations() {

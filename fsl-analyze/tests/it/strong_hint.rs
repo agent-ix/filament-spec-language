@@ -13,7 +13,7 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity,
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_replay::{
     settle_model_check, CounterexampleKind, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    ModelCheckRecord, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
+    ModelCheckRecord, ModelTraceObservation, ModelTraceReplayResult, ModelTraceSubject,
     ReplayLimits, ResultLabel, StrongFairnessHint, TemporalCounterexample, TerminalValue,
 };
 
@@ -129,8 +129,8 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
     let counterexample = violated(&outcome).clone();
     let (replayed, record) = settled(&world, &counterexample, outcome.expect("checked"));
     assert_eq!(receiver(&counterexample.prefix[0]), 'b');
-    assert_eq!(replayed.hints.len(), 1, "{:?}", replayed.hints);
-    let hint = &replayed.hints[0];
+    assert_eq!(replayed.hints().len(), 1, "{:?}", replayed.hints());
+    let hint = &replayed.hints()[0];
     assert_eq!(
         hint.suggested,
         strong(&world.extra.clauses[0], FairnessGranularity::Each)
@@ -181,7 +181,7 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
     assert!(matches!(&record.value, TerminalValue::Refuted));
     assert_eq!(record.label, ResultLabel::Refuted);
     assert_eq!(record.counterexample.as_deref(), Some(&counterexample));
-    assert_eq!(record.hints, replayed.hints);
+    assert_eq!(record.hints, replayed.hints());
 }
 
 /// FR-133 "Behavior": an operation enabled at a loop state and taken by no
@@ -273,10 +273,10 @@ fn a_stutter_loop_a_bounded_prefix_and_a_deadlock_carry_no_hint() {
     assert_eq!(deadlock.kind, CounterexampleKind::Deadlock);
     let replayed = model_settle_support::replay(&case, deadlock, &Cancel::new()).expect("replays");
     assert!(matches!(
-        replayed.settlement,
-        ModelTraceSettlement::Reproduced { .. }
+        replayed.settlement(),
+        ModelTraceObservation::Reproduced { .. }
     ));
-    assert!(replayed.hints.is_empty());
+    assert!(replayed.hints().is_empty());
 }
 
 /// FR-133-AC-1's `weak each` half over ADR-019 section 6's mutex, written

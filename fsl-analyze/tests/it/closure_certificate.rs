@@ -89,11 +89,20 @@ fn settle_without_replay(
     SettledModelCheckForTest(
         fsl_replay::settle_model_check_with_source(
             outcome,
-            limits,
-            request,
+            fsl_replay::ModelSettlementRequest {
+                certificate: request,
+                limits,
+                cancel,
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                reading: None,
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "fixture",
+                        "proof-does-not-demand-replay",
+                    ),
+                )),
+            },
             output_owner,
-            cancel,
-            |_, _output_owner| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds"),
     )
@@ -1354,14 +1363,28 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
     let cancel = Cancel::new();
     for kind in [SubjectKind::Ordinary, SubjectKind::Protocol] {
         let instances = item
-            .instances_for(fsl_package::provide_package, &model_subject, &system, &[], &cancel, kind, 64)
+            .instances_for(
+                fsl_package::provide_package,
+                &model_subject,
+                &system,
+                &[],
+                &cancel,
+                kind,
+                64,
+            )
             .expect("a stated subject kind translates");
         assert!(
             matches!(instances[0].translation, Translation::Monitored(_)),
             "{kind:?}"
         );
     }
-    let refused = item.instances(fsl_package::provide_package, &model_subject, &system, &[], &cancel);
+    let refused = item.instances(
+        fsl_package::provide_package,
+        &model_subject,
+        &system,
+        &[],
+        &cancel,
+    );
     assert!(
         matches!(
             refused,

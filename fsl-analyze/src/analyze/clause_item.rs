@@ -293,17 +293,11 @@ impl<'a> ClauseSubject<'a> {
                 };
                 certificate_subject.binding.universe_selectors =
                     subject.binding.universe_selectors.clone();
-                let package_provision = crate::provider::package_provision_for_analysis(
-                    subject.package,
-                    &subject.selections,
-                    cancel,
-                    subject.limits.emit,
-                )
-                .map(Some);
                 let certificate_claim = fsl_replay::node_occurrence(subject.node);
                 let report = settle_model_item(
                     index,
                     ModelItem {
+                        clocks: subject.settlement_clocks(),
                         request: ModelCheckRequest {
                             fingerprint: subject.limits.model_check_search.fingerprint,
                             spill_memory_ceiling_bytes: subject
@@ -343,7 +337,7 @@ impl<'a> ClauseSubject<'a> {
                         certificate: CertificateRequest {
                             temporal_clock_selections: &subject.selections,
                             subject: certificate_subject,
-                            package_provision,
+                            package_provision: Ok(None),
                             item: fsl_replay::CheckItem::Clause {
                                 claim: &certificate_claim,
                             },
@@ -425,15 +419,55 @@ impl<'a> ClauseSubject<'a> {
             proof_bounds: self.proof_bounds.clone(),
         }
     }
-    fn settlement_replay_data(&self, timed: Option<fsl_replay::TimedReplay>) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
-        let name = clause_name(self.node).map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")))?;
+    fn settlement_clocks(&self) -> fsl_replay::SettlementClockSelection {
+        let record = self.package.checker_record();
+        let facts = record.temporal_clause_facts_of(self.node);
+        let region = record
+            .checked()
+            .occurrences()
+            .resolve(self.node.identity(), self.node.claim())
+            .and_then(|location| record.region(location));
+        fsl_replay::SettlementClockSelection::Configured(
+            self.selections
+                .iter()
+                .filter(|row| {
+                    facts.is_some_and(|facts| facts.span() == row.declaration_span)
+                        && region
+                            .as_ref()
+                            .is_some_and(|region| region.source() == &row.source)
+                })
+                .cloned()
+                .collect(),
+        )
+    }
+
+    fn settlement_replay_data(
+        &self,
+        timed: Option<fsl_replay::TimedReplay>,
+    ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+        let name = clause_name(self.node)
+            .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")))?;
         trace_replay_data(
-            fsl_replay::TraceReplayRoute::Source { bytes: self.provision.wire_entries(), dependencies: super::request::dependency_wires(self.package) },
-            &self.binding, &self.limits,
+            fsl_replay::TraceReplayRoute::Source {
+                bytes: self.provision.wire_entries(),
+                dependencies: super::request::dependency_wires(self.package),
+                emission_selections: acquire_clock_selections(self.package, self.provision),
+            },
+            &self.binding,
+            &self.limits,
             ReplayShape {
-                target: RequestTargetWire::state_clause(name.clone()), members: ReplayTargetMembers::state_clause(name),
-                node: self.node.identity().clone(), occurrence: OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone()), transcript: CLAUSE_TRANSCRIPT,
-            }, en1::BACKEND_ID, timed, self.selections.clone(), None, None,
+                target: RequestTargetWire::state_clause(name.clone()),
+                members: ReplayTargetMembers::state_clause(name),
+                node: self.node.identity().clone(),
+                occurrence: OccurrenceKey::new(
+                    self.node.identity().clone(),
+                    self.node.claim().clone(),
+                ),
+                transcript: CLAUSE_TRANSCRIPT,
+            },
+            en1::BACKEND_ID,
+            None,
+            None,
         )
     }
     /// FR-128's replay of `payload` over the same source and subject.
@@ -617,16 +651,16 @@ pub(crate) fn trace_replay_data<'a>(
     limits: &AnalyzeLimits,
     shape: ReplayShape,
     backend: &'static str,
-    timed: Option<fsl_replay::TimedReplay>,
-    clocks: Vec<fsl_package_base::TemporalClockSelection>,
     invocation: Option<&filament_semantic_value::value_path::InvocationDocumentRef>,
     observation: Option<&fsl_semantics::model::observation::DocumentRef>,
 ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
-    let witness = Witness::parse(shape.transcript).map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "replay-transcript")))?;
+    let witness = Witness::parse(shape.transcript)
+        .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "replay-transcript")))?;
     let mut excluded_documents = Vec::new();
     for (name, bytes) in binding.snapshots {
         if super::document::effect_decision::is_receipt(bytes)
-            .map_err(super::document::effect_decision::ReceiptError::into_replay_error)? {
+            .map_err(super::document::effect_decision::ReceiptError::into_replay_error)?
+        {
             excluded_documents.push(name.clone());
         }
     }
@@ -634,33 +668,57 @@ pub(crate) fn trace_replay_data<'a>(
     let is_function = !is_model && shape.members.function.is_some();
     let identity = if is_model {
         let model = fsl_package::ModelIdentity::new(shape.node.package().to_owned());
-        let ordinal = u32::try_from(shape.occurrence.origin().ordinal()).map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "model-subject-obligation-ordinal")))?;
+        let ordinal = u32::try_from(shape.occurrence.origin().ordinal()).map_err(|_| {
+            ReplayRefusal::Fault(InternalFault::new(
+                "analyze",
+                "model-subject-obligation-ordinal",
+            ))
+        })?;
         ObligationIdentity::new(shape.node.clone(), Some(model), ordinal)
-    } else { ObligationIdentity::new(shape.node.clone(), None, 0) };
+    } else {
+        ObligationIdentity::new(shape.node.clone(), None, 0)
+    };
     Ok(fsl_replay::TraceReplayData {
         route,
         packet: WitnessPacket {
             obligation_identity: Some(identity),
             occurrence_key: Some(shape.occurrence),
             clause_node: Some(shape.node),
-            replay_target: if is_model { Default::default() } else { shape.members },
+            replay_target: if is_model {
+                Default::default()
+            } else {
+                shape.members
+            },
             profile_selections: Some(Vec::new()),
             run_limits: Some(limits.accounting),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
-            source: Some(if is_model { EnvelopeSource::ModelTrace } else { EnvelopeSource::Witness(witness) }),
+            source: Some(if is_model {
+                EnvelopeSource::ModelTrace
+            } else {
+                EnvelopeSource::Witness(witness)
+            }),
             family_payload: Some(fsl_replay::NoPayload),
         },
-        target: if is_model { RequestTargetWire::default() } else { shape.target },
-        clocks,
-        timed,
+        target: if is_model {
+            RequestTargetWire::default()
+        } else {
+            shape.target
+        },
         limits: limits.replay,
         stage_limits: limits.replay_stage_limits(),
         invocation: is_function.then(|| invocation.cloned()).flatten(),
-        observation: if is_function { observation.map(|source| filament_semantic_value::value_path::ObservationIdentity {
-            authority: source.authority.clone(), identity: source.identity.clone(),
-        }) } else { None },
+        observation: if is_function {
+            observation.map(
+                |source| filament_semantic_value::value_path::ObservationIdentity {
+                    authority: source.authority.clone(),
+                    identity: source.identity.clone(),
+                },
+            )
+        } else {
+            None
+        },
         excluded_documents,
         terminals: None,
     })
@@ -675,9 +733,14 @@ pub(crate) fn source_replay_data<'a>(
         fsl_replay::TraceReplayRoute::Source {
             bytes: inputs.provision.wire_entries(),
             dependencies: super::request::dependency_wires(inputs.package),
+            emission_selections: acquire_clock_selections(inputs.package, inputs.provision),
         },
-        inputs.binding, inputs.limits, shape, inputs.backend, inputs.timed.clone(),
-        clock_selections(inputs.package, inputs.provision), inputs.invocation, inputs.source_observation,
+        inputs.binding,
+        inputs.limits,
+        shape,
+        inputs.backend,
+        inputs.invocation,
+        inputs.source_observation,
     )
 }
 
@@ -836,6 +899,24 @@ pub(crate) fn selected_model_subject_occurrence(
 
 /// Preserve the checked acquisition's selections, deriving only model-owned rows
 /// not already supplied by that acquisition.
+pub(crate) fn acquire_clock_selections(
+    package: &CheckedPackage,
+    provision: &super::SourceProvision,
+) -> Result<Vec<fsl_package::TemporalClockSelection>, Box<fsl_replay::spine::CompileRefusal>> {
+    let mut selections = provision.temporal_selections().to_vec();
+    for derived in fsl_replay::spine::request_model_selections(package)? {
+        if !selections.iter().any(|held| {
+            held.source == derived.source
+                && held.declaration_span == derived.declaration_span
+                && held.trace == derived.trace
+        }) {
+            selections.push(derived);
+        }
+    }
+    Ok(selections)
+}
+
+/// Legacy emission acquisition for callers outside the settlement boundary.
 pub(crate) fn clock_selections(
     package: &CheckedPackage,
     provision: &super::SourceProvision,
@@ -1361,6 +1442,7 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_zone_item_with_claim(
                     request_index,
                     TimedItem {
+                        exploration: ExplorationLimits::default(),
                         request: ZoneCheckRequest {
                             subject: &timed,
                             item: ZoneCheckItem::Clause {
@@ -1368,7 +1450,7 @@ impl<'a> PackageClauseSubject<'a> {
                                 letters: &letters,
                             },
                             obligation: ItemObligation {
-                                subject: (),
+                                subject: serde_json::Value::Null,
                                 kind: ObligationKind::Authored(subject.occurrence.clone()),
                                 reductions: ObligationReductions::default(),
                             },
@@ -1464,6 +1546,7 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_model_item(
                     index,
                     ModelItem {
+                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request: ModelCheckRequest {
                             fingerprint: subject.limits.model_check_search.fingerprint,
                             spill_memory_ceiling_bytes: subject
@@ -1593,6 +1676,10 @@ impl<'a> PackageClauseSubject<'a> {
         self.replay_with_timing(payload, self.replay_timing(), cancel, output_owner)
     }
 
+    fn settlement_clocks(&self) -> fsl_replay::SettlementClockSelection {
+        fsl_replay::SettlementClockSelection::RetainedNative
+    }
+
     fn replay_timing(&self) -> Option<fsl_replay::TimedReplay> {
         self.facts
             .time_binding()
@@ -1608,16 +1695,34 @@ impl<'a> PackageClauseSubject<'a> {
             })
     }
 
-    fn settlement_replay_data(&self, timed: Option<fsl_replay::TimedReplay>) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
-        let name = named(self.source_clause.name()).map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")))?;
-        let backend = if timed.is_some() { crate::zone_check::manifest::BACKEND_ID } else { en1::BACKEND_ID };
+    fn settlement_replay_data(
+        &self,
+        timed: Option<fsl_replay::TimedReplay>,
+    ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+        let name = named(self.source_clause.name())
+            .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")))?;
+        let backend = if timed.is_some() {
+            crate::zone_check::manifest::BACKEND_ID
+        } else {
+            en1::BACKEND_ID
+        };
         trace_replay_data(
-            fsl_replay::TraceReplayRoute::Package { bytes: self.package_bytes, supply: self.supply },
-            &self.binding, &self.limits,
+            fsl_replay::TraceReplayRoute::Package {
+                bytes: self.package_bytes,
+                supply: self.supply,
+            },
+            &self.binding,
+            &self.limits,
             ReplayShape {
-                target: RequestTargetWire::state_clause(name.clone()), members: ReplayTargetMembers::state_clause(name),
-                node: self.key.clone(), occurrence: self.occurrence.clone(), transcript: CLAUSE_TRANSCRIPT,
-            }, backend, timed, Vec::new(), self.invocation.as_ref(), None,
+                target: RequestTargetWire::state_clause(name.clone()),
+                members: ReplayTargetMembers::state_clause(name),
+                node: self.key.clone(),
+                occurrence: self.occurrence.clone(),
+                transcript: CLAUSE_TRANSCRIPT,
+            },
+            backend,
+            self.invocation.as_ref(),
+            None,
         )
     }
 
@@ -2040,6 +2145,7 @@ impl<'a> PackageProtocolWork<'a> {
                 let report = settle_protocol_item(
                     index,
                     ProtocolItem {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request,
                         certificate,
                         engines: self.limits.engines,
@@ -2085,27 +2191,48 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
         "FR-620-AC-22",
         "FR-730-AC-2"
     )]
-    fn settlement_replay_data(&self, trace: &ProtocolTraceSubject) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+    fn settlement_replay_data(
+        &self,
+        trace: &ProtocolTraceSubject,
+    ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
         let fault = |cause| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let shape = match self.clause.as_ref() {
             Some(clause) => {
                 let name = named(clause.name()).map_err(|_| fault("clause-name"))?;
                 ReplayShape {
-                    target: RequestTargetWire::state_clause(name.clone()), members: ReplayTargetMembers::state_clause(name),
-                    node: self.key.clone(), occurrence: self.occurrence.clone(), transcript: CLAUSE_TRANSCRIPT,
+                    target: RequestTargetWire::state_clause(name.clone()),
+                    members: ReplayTargetMembers::state_clause(name),
+                    node: self.key.clone(),
+                    occurrence: self.occurrence.clone(),
+                    transcript: CLAUSE_TRANSCRIPT,
                 }
             }
             None => {
-                let occurrence = selected_model_subject_occurrence(&self.input, &trace.over.population.package)
-                    .ok_or_else(|| fault("model-subject-root"))?;
-                ReplayShape { target: RequestTargetWire::default(), members: Default::default(), node: occurrence.node().clone(), occurrence, transcript: CLAUSE_TRANSCRIPT }
+                let occurrence =
+                    selected_model_subject_occurrence(&self.input, &trace.over.population.package)
+                        .ok_or_else(|| fault("model-subject-root"))?;
+                ReplayShape {
+                    target: RequestTargetWire::default(),
+                    members: Default::default(),
+                    node: occurrence.node().clone(),
+                    occurrence,
+                    transcript: CLAUSE_TRANSCRIPT,
+                }
             }
         };
-        trace_replay_data(fsl_replay::TraceReplayRoute::Package { bytes: self.package_bytes, supply: self.supply },
-            &self.binding, &self.limits, shape, en1::BACKEND_ID, None, Vec::new(), self.invocation.as_ref(), self.source_observation.as_ref())
+        trace_replay_data(
+            fsl_replay::TraceReplayRoute::Package {
+                bytes: self.package_bytes,
+                supply: self.supply,
+            },
+            &self.binding,
+            &self.limits,
+            shape,
+            en1::BACKEND_ID,
+            self.invocation.as_ref(),
+            self.source_observation.as_ref(),
+        )
     }
-
-
 }
 
 /// The `state_clause` target of a checked temporal clause: its name.

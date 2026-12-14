@@ -36,7 +36,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_eval::temporal::{AtomReading, LetterStop, TemporalPosition};
 use fsl_replay::{
     settle_model_check, CounterexampleKind, DisagreementCause, IncompleteCause, ModelCheckItem,
-    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceSettlement,
+    ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceObservation,
     ModelTraceSubject, ModelTraceValue, ProofCertificate, ReachedLimit, ReplayLimits,
     SmtEncodingLimits, TemporalCounterexample, TerminalValue, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
@@ -2112,10 +2112,11 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             &filament_exact::Cancel::new(),
         )
         .expect("replays")
-        .settlement
+        .into_observations()
+        .0
     };
     let settlement = replay(counterexample.clone());
-    let ModelTraceSettlement::Reproduced {
+    let ModelTraceObservation::Reproduced {
         value,
         trace_position,
     } = settlement
@@ -2138,7 +2139,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
     assert!(
         matches!(
             settled,
-            ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+            ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
         ),
         "{settled:?}"
     );

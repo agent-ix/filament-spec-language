@@ -414,16 +414,38 @@ pub(super) fn protocol_clause_item<'a>(
                     source_observation: source_observation.as_ref(),
                 };
                 let shape = match node {
-                    Some(node) => clause_name(node).map(|name| ReplayShape {
-                        target: RequestTargetWire::state_clause(name.clone()), members: ReplayTargetMembers::state_clause(name),
-                        node: node.identity().clone(), occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()), transcript: CLAUSE_TRANSCRIPT,
-                    }).map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name"))),
-                    None => model_subject_occurrence.clone().map(|occurrence| ReplayShape {
-                        target: RequestTargetWire::default(), members: Default::default(),
-                        node: occurrence.node().clone(), occurrence, transcript: CLAUSE_TRANSCRIPT,
-                    }).ok_or_else(|| ReplayRefusal::Fault(InternalFault::new("analyze", "model-subject-root"))),
+                    Some(node) => clause_name(node)
+                        .map(|name| ReplayShape {
+                            target: RequestTargetWire::state_clause(name.clone()),
+                            members: ReplayTargetMembers::state_clause(name),
+                            node: node.identity().clone(),
+                            occurrence: OccurrenceKey::new(
+                                node.identity().clone(),
+                                node.claim().clone(),
+                            ),
+                            transcript: CLAUSE_TRANSCRIPT,
+                        })
+                        .map_err(|_| {
+                            ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name"))
+                        }),
+                    None => model_subject_occurrence
+                        .clone()
+                        .map(|occurrence| ReplayShape {
+                            target: RequestTargetWire::default(),
+                            members: Default::default(),
+                            node: occurrence.node().clone(),
+                            occurrence,
+                            transcript: CLAUSE_TRANSCRIPT,
+                        })
+                        .ok_or_else(|| {
+                            ReplayRefusal::Fault(InternalFault::new(
+                                "analyze",
+                                "model-subject-root",
+                            ))
+                        }),
                 };
-                let replay = shape.and_then(|shape| super::clause_item::source_replay_data(&inputs, shape));
+                let replay =
+                    shape.and_then(|shape| super::clause_item::source_replay_data(&inputs, shape));
                 let Some(certificate) = crate::model_check::protocol_certificate_request(
                     certificate_subject,
                     &[],
@@ -438,6 +460,7 @@ pub(super) fn protocol_clause_item<'a>(
                 settle_protocol_item(
                     index,
                     ProtocolItem {
+                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request: ProtocolCheckRequest {
                             fingerprint: limits.model_check_search.fingerprint,
                             spill_memory_ceiling_bytes: limits
@@ -477,4 +500,3 @@ fn claim_for(node: Option<&CheckedTemporalClauseNode>, claim: &OccurrenceKey) ->
         |node| OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
     )
 }
-

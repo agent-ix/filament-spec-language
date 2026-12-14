@@ -621,8 +621,10 @@ fn a_co_safety_body_is_decided_and_its_counterexample_replays() {
         }
         assert!(
             matches!(
-                world.replay(&counterexample),
-                Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. })
+                world
+                    .replay(&counterexample)
+                    .map(fsl_replay::ModelTraceSettlement::into_observation),
+                Ok(fsl_replay::ModelTraceObservation::Reproduced { .. })
             ),
             "{body} replays"
         );
@@ -640,8 +642,10 @@ fn secure_verdict(quantifiers: &str, body: &str) -> Result<(), Box<HyperCountere
         HyperOutcome::Violated { counterexample, .. } => {
             assert!(
                 matches!(
-                    world.replay(&counterexample),
-                    Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. })
+                    world
+                        .replay(&counterexample)
+                        .map(fsl_replay::ModelTraceSettlement::into_observation),
+                    Ok(fsl_replay::ModelTraceObservation::Reproduced { .. })
                 ),
                 "{body}: the counterexample replays"
             );
@@ -1109,8 +1113,10 @@ fn each_and_strong_constraints_are_read_per_identity_in_the_scoped_filter() {
             (HyperOutcome::Holds { .. }, true) => {}
             (HyperOutcome::Violated { counterexample, .. }, false) => assert!(
                 matches!(
-                    world.replay(&counterexample),
-                    Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. })
+                    world
+                        .replay(&counterexample)
+                        .map(fsl_replay::ModelTraceSettlement::into_observation),
+                    Ok(fsl_replay::ModelTraceObservation::Reproduced { .. })
                 ),
                 "{fairness}"
             ),

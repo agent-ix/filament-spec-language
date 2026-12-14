@@ -54,8 +54,8 @@ mod reduction_item;
 pub(crate) mod reference_output;
 mod refinement_item;
 pub(crate) mod request;
-pub use request::AssessmentMode;
 pub(crate) use request::dependency_packages;
+pub use request::AssessmentMode;
 mod schedule_item;
 mod settle_frames;
 use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, terminal_by};
@@ -111,8 +111,8 @@ use crate::engine_kernel::admission_refusal::admission_refusal;
 pub use crate::engine_kernel::claim_identity::claim_identity;
 pub(crate) use clause_item::replay_budget;
 pub(crate) use clause_item::{
-    read_package, request_and_envelope, request_and_envelope_model_subject,
-    clock_selections, trace_replay_data, ReplayShape, WireParts,
+    acquire_clock_selections, clock_selections, read_package, request_and_envelope,
+    request_and_envelope_model_subject, trace_replay_data, ReplayShape, WireParts,
 };
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
@@ -1337,13 +1337,16 @@ fn typed_probabilistic_limit_stated(
         F::MaxClockCap => exact.max_clock_cap.is_some(),
         F::MaxSamples | F::MaxDraws | F::MaxCycleSteps | F::MaxSampleSteps => false,
     });
-    let statistical = limits.statistical.as_ref().is_ok_and(|statistical| match field {
-        F::MaxSamples => statistical.max_samples.is_some(),
-        F::MaxDraws => statistical.max_draws.is_some(),
-        F::MaxCycleSteps => statistical.max_cycle_steps.is_some(),
-        F::MaxSampleSteps => false,
-        _ => false,
-    });
+    let statistical = limits
+        .statistical
+        .as_ref()
+        .is_ok_and(|statistical| match field {
+            F::MaxSamples => statistical.max_samples.is_some(),
+            F::MaxDraws => statistical.max_draws.is_some(),
+            F::MaxCycleSteps => statistical.max_cycle_steps.is_some(),
+            F::MaxSampleSteps => false,
+            _ => false,
+        });
     exact || statistical
 }
 
@@ -1980,9 +1983,12 @@ impl ItemDetail {
                 .or_else(|| record.state_graph.as_ref().and_then(|graph| graph.checker))
                 .or_else(|| protocol.and_then(|protocol| protocol.checker)),
             replayed_steps: record.replayed_steps,
-            non_zeno: record
-                .non_zeno
-                .or_else(|| record.zone_check.as_deref().and_then(|zone| zone.non_zeno())),
+            non_zeno: record.non_zeno.or_else(|| {
+                record
+                    .zone_check
+                    .as_deref()
+                    .and_then(|zone| zone.non_zeno())
+            }),
             memory_bound: protocol.and_then(|protocol| protocol.memory_bound),
             finite_replay: record.finite_replay.take().map(|detail| *detail),
             unusable_counterexample: record.unusable_counterexample,
@@ -4865,7 +4871,9 @@ impl AnalyzeRecord {
                 over: self.over_reference.take(),
             });
         }
-        if let Some(found) = self.zone_check.take_if(|record| record.counterexample().is_some())
+        if let Some(found) = self
+            .zone_check
+            .take_if(|record| record.counterexample().is_some())
             .and_then(|record| record.into_counterexample())
         {
             return Some(Counterexample::Temporal {
@@ -6513,11 +6521,12 @@ fn settle(
             })
         })?,
         EngineReport::Zone(zone, zone_over, output) => fallible_arm(|| {
-            let (zone, terminal_value) = zone.try_split_for_retention(output_admission)
-                .map_err(|(original, failure)| AnalyzeRefusal::ZoneValueRetention {
-                    original,
-                    failure,
-                })?;
+            let (zone, terminal_value) =
+                zone.try_split_for_retention(output_admission)
+                    .map_err(|(original, failure)| AnalyzeRefusal::ZoneValueRetention {
+                        original,
+                        failure,
+                    })?;
             // A refuted value without its reproduced counterexample is an
             // engine fault, never a verdict.
             let settlement = terminal(
@@ -6615,7 +6624,9 @@ fn settle(
                     settle_reference_output_error(index, backend, error)
                 }
                 Refusal::TaskReplay(error) => return Err(AnalyzeRefusal::TaskReplay(error)),
-                Refusal::TaskCounterexampleWire(error) => return Err(AnalyzeRefusal::TaskCounterexampleWire(error)),
+                Refusal::TaskCounterexampleWire(error) => {
+                    return Err(AnalyzeRefusal::TaskCounterexampleWire(error))
+                }
                 Refusal::ReplayMaterialization(original) => {
                     return Err(AnalyzeRefusal::ReplayMaterialization(original))
                 }
@@ -7329,15 +7340,14 @@ mod host_allocation_tests {
             assert_eq!(bounds.temporal_item().limits.identity.input_bytes, bound);
         }
     }
-
 }
 
 #[cfg(test)]
 mod probabilistic_engine_bounds_tests {
     use super::{EngineBounds, Setting};
     use crate::analyze::document::{
-        ExactLimitsSelection, ItemSelection, ProbabilisticLimitField,
-        ProbabilisticLimitsSelection, ProbabilisticSelection, ProbabilisticSelectionInput,
+        ExactLimitsSelection, ItemSelection, ProbabilisticLimitField, ProbabilisticLimitsSelection,
+        ProbabilisticSelection, ProbabilisticSelectionInput,
     };
     use ix_trace_rs::trace;
     use serde_json::json;

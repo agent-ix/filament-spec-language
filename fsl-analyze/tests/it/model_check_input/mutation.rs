@@ -9,7 +9,7 @@ use fsl_analyze::analyze::{
     TemporalItem,
 };
 use fsl_certificate_mutation::{check_document, Fixture, MutationCheckVerdict};
-use fsl_replay::{CounterexampleKind, ModelCheckOutcome, ModelTraceSettlement, ModelTraceValue};
+use fsl_replay::{CounterexampleKind, ModelCheckOutcome, ModelTraceObservation, ModelTraceValue};
 use fsl_route::request::{DerivedLimits, ItemKind};
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -82,8 +82,8 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
             baseline,
             Ok(ref replayed)
                 if matches!(
-                    &replayed.settlement,
-                    ModelTraceSettlement::Reproduced {
+                    replayed.settlement(),
+                    ModelTraceObservation::Reproduced {
                         value: ModelTraceValue::Truth(false),
                         ..
                     }
@@ -120,8 +120,8 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
             ) {
                 Ok(replayed)
                     if matches!(
-                        replayed.settlement,
-                        ModelTraceSettlement::Reproduced {
+                        replayed.settlement(),
+                        ModelTraceObservation::Reproduced {
                             value: ModelTraceValue::Truth(false),
                             ..
                         }

@@ -776,8 +776,8 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
         if refuted {
             assert!(
                 matches!(
-                    replayed.settlement,
-                    fsl_replay::ModelTraceSettlement::Reproduced {
+                    replayed.settlement(),
+                    fsl_replay::ModelTraceObservation::Reproduced {
                         value: fsl_replay::ModelTraceValue::Truth(false),
                         ..
                     }
@@ -787,8 +787,8 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
         } else {
             assert!(
                 matches!(
-                    replayed.settlement,
-                    fsl_replay::ModelTraceSettlement::Inconclusive(
+                    replayed.settlement(),
+                    fsl_replay::ModelTraceObservation::Inconclusive(
                         fsl_replay::DisagreementCause::Verdicts { .. }
                     )
                 ),

@@ -30,7 +30,7 @@ use fsl_replay::node_occurrence;
 use fsl_replay::SubjectIdentity;
 use fsl_replay::{
     CertificateCheckLimits, CertifiedItem, IncompleteCause, InconclusiveCause, ModelCheckLimit,
-    ModelTraceSettlement, TerminalValue, ZoneCertificateRequest,
+    ModelTraceObservation, TerminalValue, ZoneCertificateRequest,
 };
 use fsl_route::deadlock::{ModelTemporalItem, NoAnchor, ProtocolTemporalItem};
 use fsl_route::model_request::{ModelRequest, WrittenRequest};
@@ -676,11 +676,11 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
     .expect("replays");
     assert!(
         matches!(
-            reproduced.settlement,
-            ModelTraceSettlement::Reproduced { .. }
+            reproduced.settlement(),
+            ModelTraceObservation::Reproduced { .. }
         ),
         "the refutation reproduces under the other declaration: {:?}",
-        reproduced.settlement
+        reproduced.settlement()
     );
     assert!(matches!(
         (run(derived_model_item(none_item, none_obligation, stale).expect("the run")))

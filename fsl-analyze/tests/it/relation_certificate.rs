@@ -877,8 +877,8 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
     )
     .expect("nonleast result edge replays");
     assert!(matches!(
-        replay,
-        fsl_replay::ModelTraceSettlement::Reproduced {
+        replay.observation(),
+        fsl_replay::ModelTraceObservation::Reproduced {
             value: fsl_replay::ModelTraceValue::Truth(false),
             ..
         }

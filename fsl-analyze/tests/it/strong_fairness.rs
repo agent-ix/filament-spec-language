@@ -20,8 +20,8 @@ use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     settle_model_check, DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckItem,
-    ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceRefusal, ModelTraceSettlement,
-    ReplayRefusal, ResultLabel, RunStats, TemporalCounterexample, TerminalValue,
+    ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceObservation,
+    ModelTraceRefusal, ReplayRefusal, ResultLabel, RunStats, TemporalCounterexample, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -355,8 +355,8 @@ fn a_loop_that_enables_nothing_starved_and_a_stutter_loop_are_fair() {
         .is_some_and(|lasso| lasso.terminal_stutter));
     let result = replay_with(&stutter, payload).expect("reproduces");
     assert!(matches!(
-        result.settlement,
-        ModelTraceSettlement::Reproduced { .. }
+        result.settlement(),
+        ModelTraceObservation::Reproduced { .. }
     ));
 }
 

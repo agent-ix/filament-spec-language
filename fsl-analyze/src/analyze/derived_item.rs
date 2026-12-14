@@ -165,14 +165,26 @@ pub fn deadlock_model_item<'a>(
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
     let replay = super::clause_item::trace_replay_data(
-        fsl_replay::TraceReplayRoute::Source { bytes: provision.wire_entries(), dependencies: super::request::dependency_wires(package) },
-        &binding, &limits,
+        fsl_replay::TraceReplayRoute::Source {
+            bytes: provision.wire_entries(),
+            dependencies: super::request::dependency_wires(package),
+            emission_selections: super::clause_item::acquire_clock_selections(package, provision),
+        },
+        &binding,
+        &limits,
         super::clause_item::ReplayShape {
-            target: fsl_replay::RequestTargetWire::default(), members: Default::default(),
-            node: claim.node().clone(), occurrence: claim.clone(), transcript: super::clause_item::CLAUSE_TRANSCRIPT,
-        }, en1::BACKEND_ID, None, super::clause_item::clock_selections(package, provision), None, None,
+            target: fsl_replay::RequestTargetWire::default(),
+            members: Default::default(),
+            node: claim.node().clone(),
+            occurrence: claim.clone(),
+            transcript: super::clause_item::CLAUSE_TRANSCRIPT,
+        },
+        en1::BACKEND_ID,
+        None,
+        None,
     );
     Some(ModelItem {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request,
         stutter_closure: false,
         certificate,
@@ -350,17 +362,28 @@ impl<'a> PackageDeadlockSubject<'a> {
             smt_encoding: self.form.smt_encoding.unwrap_or_default(),
         };
         ModelItem {
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request,
             stutter_closure: false,
             certificate,
             engines: self.limits.engines,
             replay: super::clause_item::trace_replay_data(
-                fsl_replay::TraceReplayRoute::Package { bytes: self.package_bytes, supply: self.supply },
-                &self.binding, &self.limits,
+                fsl_replay::TraceReplayRoute::Package {
+                    bytes: self.package_bytes,
+                    supply: self.supply,
+                },
+                &self.binding,
+                &self.limits,
                 super::clause_item::ReplayShape {
-                    target: fsl_replay::RequestTargetWire::default(), members: Default::default(),
-                    node: self.claim.node().clone(), occurrence: self.claim.clone(), transcript: super::clause_item::CLAUSE_TRANSCRIPT,
-                }, en1::BACKEND_ID, None, Vec::new(), None, None,
+                    target: fsl_replay::RequestTargetWire::default(),
+                    members: Default::default(),
+                    node: self.claim.node().clone(),
+                    occurrence: self.claim.clone(),
+                    transcript: super::clause_item::CLAUSE_TRANSCRIPT,
+                },
+                en1::BACKEND_ID,
+                None,
+                None,
             ),
         }
     }

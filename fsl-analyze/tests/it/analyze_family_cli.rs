@@ -1444,8 +1444,9 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
     replay.max_witness_set = limits.max_witness_set;
     replay.max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
     assert!(matches!(
-        replay_hyper_trace_tuple(&replay, counterexample),
-        Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. })
+        replay_hyper_trace_tuple(&replay, counterexample)
+            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        Ok(fsl_replay::ModelTraceObservation::Reproduced { .. })
     ));
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,

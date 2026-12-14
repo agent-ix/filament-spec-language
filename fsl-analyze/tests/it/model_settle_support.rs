@@ -100,6 +100,7 @@ impl Case {
     /// counterexample replay of [`replay`] over this case's source.
     pub(crate) fn model_item(&self) -> fsl_analyze::analyze::ModelItem<'_> {
         fsl_analyze::analyze::ModelItem {
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request: ModelCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
@@ -122,7 +123,48 @@ impl Case {
             stutter_closure: false,
             certificate: self.request(),
             engines: Default::default(),
-            replay: Box::new(|payload, cancel, _output_owner| replay(self, payload, cancel)),
+            replay: Ok(self.replay_data()),
+        }
+    }
+
+    /// Original source transport; settlement supplies the actual native payload.
+    pub(crate) fn replay_data(&self) -> fsl_replay::TraceReplayData<'_> {
+        let (node, occurrence) = deadlock_freedom_clause();
+        let source = self.checked.checker_record().source();
+        fsl_replay::TraceReplayData {
+            route: fsl_replay::TraceReplayRoute::Source {
+                bytes: vec![(
+                    source.authority().to_owned(),
+                    source.identity().to_owned(),
+                    self.unit.clone(),
+                )],
+                dependencies: Vec::new(),
+                emission_selections: fsl_replay::spine::request_model_selections(&self.checked),
+            },
+            packet: WitnessPacket {
+                obligation_identity: Some(fsl_replay::ObligationIdentity::new(
+                    node.clone(),
+                    Some(fsl_replay::ModelIdentity::new(node.package().to_owned())),
+                    u32::try_from(occurrence.origin().ordinal()).expect("fixture ordinal"),
+                )),
+                occurrence_key: Some(occurrence),
+                clause_node: Some(node),
+                replay_target: Default::default(),
+                profile_selections: Some(Vec::new()),
+                run_limits: Some(UNLIMITED),
+                declared_domains: Some(Vec::new()),
+                backend: Some("fsl-en-1".to_owned()),
+                trace_position: Some(None),
+                source: Some(EnvelopeSource::ModelTrace),
+                family_payload: Some(fsl_replay::NoPayload),
+            },
+            target: fsl_replay::RequestTargetWire::default(),
+            limits: ReplayLimits::default(),
+            stage_limits: std::collections::BTreeMap::new(),
+            invocation: None,
+            observation: None,
+            excluded_documents: Vec::new(),
+            terminals: None,
         }
     }
 

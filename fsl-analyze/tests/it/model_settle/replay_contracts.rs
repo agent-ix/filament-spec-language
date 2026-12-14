@@ -116,8 +116,8 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
             assert!(matches!(
                 replay(&case, &witness, &filament_exact::Cancel::new())
                     .expect("the returned witness admits")
-                    .settlement,
-                ModelTraceSettlement::Reproduced {
+                    .settlement(),
+                ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::Truth(false),
                     ..
                 }
@@ -228,8 +228,8 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
             &filament_exact::Cancel::new()
         )
         .expect("the recorded mode is preserved")
-        .settlement,
-        ModelTraceSettlement::Reproduced {
+        .settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Undefined(_),
             trace_position: Some(1)
         }
@@ -312,20 +312,20 @@ fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity
         .expect("the other recorded successor is chosen");
     assert!(
         matches!(
-            taken.settlement,
-            ModelTraceSettlement::Reproduced {
+            taken.settlement(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 ..
             }
         ),
         "{:?}",
-        taken.settlement
+        taken.settlement()
     );
     // Value 2 still enables `inc`, so the deadlock claim disagrees there: the
     // replay reached the other successor rather than refusing the key.
     assert!(
-        matches!(result.settlement, ModelTraceSettlement::Inconclusive(_)),
+        matches!(result.settlement(), ModelTraceObservation::Inconclusive(_)),
         "{:?}",
-        result.settlement
+        result.settlement()
     );
 }

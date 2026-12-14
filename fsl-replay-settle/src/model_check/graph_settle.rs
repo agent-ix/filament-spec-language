@@ -13,34 +13,36 @@
 //! built by FR-127's own row builders, so the two maps settle each shared
 //! row alike.
 
-use fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcomeExt as _;
 use filament_exact::Cancel;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcomeExt as _;
 use ix_trace_rs::implements;
 
-use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
-use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
-use fsl_replay_certificate_check::certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
-use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
-use fsl_replay_engine::execute::ReplayRefusal;
-use fsl_replay_base::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
-use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::settle::{
     row_failed, row_incomplete, row_inconclusive, row_of_check, row_proof, row_proved, row_refused,
     row_refuted, row_stopped_run, row_stopped_shared_run,
 };
+use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+use fsl_replay_base::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use fsl_replay_base::model_check::settle::vocabulary::Row;
-use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::model_check::state_graph::{
     GraphUndefined, GraphWitness, OpenCause, RunEnd, StateGraphInstanceOutcome, StateGraphOutcome,
     WitnessSource,
 };
-use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
+use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
+use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
+use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
+use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
+use fsl_replay_certificate_check::certificate::state_graph::{
+    check_state_graph, StateGraphCertificateRequest,
+};
+use fsl_replay_engine::execute::ReplayRefusal;
 
 use fsl_replay_base::model_check::graph_settle::vocabulary;
 pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
@@ -48,6 +50,37 @@ pub use vocabulary::{StateGraphMethod, StateGraphSettlementContext};
 pub use fsl_replay_base::proof_result::state_graph_record::StateGraphRecord;
 
 pub use fsl_replay_engine::graph_settlement_replay::GraphReplayData;
+
+/// Rebuild only the source identity lookup's input from its checked owner.
+/// The certificate and evidence checkers build their own semantic systems.
+fn identity_simulation<'a>(
+    subject: &fsl_replay_base::certificate::subject::vocabulary::CheckedSubject<'a>,
+) -> fsl_eval::simulation::model::ModelSimulationRequest<'a> {
+    use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
+    let mut input = match subject.package {
+        SubjectPackage::Source { package, read } => {
+            let mut input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+            input.source_read = read;
+            input
+        }
+        SubjectPackage::Package(owner) => owner.input(),
+    };
+    if let Some((ledger, identity)) = &subject.reference_budget {
+        input = input.with_reference_budget(std::sync::Arc::clone(ledger), *identity);
+    }
+    fsl_eval::simulation::model::ModelSimulationRequest {
+        input,
+        packages: subject.binding.packages,
+        snapshots: subject.binding.snapshots,
+        initial: subject.binding.initial.clone(),
+        universes: subject.binding.universes.clone(),
+        normalization: subject.limits.normalization,
+        observation: subject.limits.observation,
+        expansion: subject.limits.expansion,
+        meter: subject.limits.meter,
+        emit: subject.limits.emit,
+    }
+}
 
 /// One original graph item and raw replay evidence, without a replay decision.
 pub struct GraphSettlementRequest<'a, 's, 'p> {
@@ -99,18 +132,30 @@ pub fn settle_state_graph(
             )
         })?;
     let (method, subject, claim, clocks) = vocabulary::settlement_inputs(request.context);
-    let checked = fsl_replay_certificate_check::certificate::subject::checked_subject(
-        &subject.simulation, subject.proof_bounds.clone(),
-    );
-    let result = settle_shared_state_graph(&instance,
-        StateGraphSettlementContext::new(method, subject, claim, clocks), output, request.cancel,
+    let result = settle_shared_state_graph(
+        &instance,
+        StateGraphSettlementContext::new(method, subject, claim, clocks),
+        output,
+        request.cancel,
         |instance, owner| {
-            let checked = checked.ok_or_else(|| ReplayRefusal::Fault(
-                filament_semantic_value::catalog::InternalFault::new("replay", "graph-checked-owner")))?;
-            let occurrence = claim.occurrence().ok_or_else(|| ReplayRefusal::Fault(
-                filament_semantic_value::catalog::InternalFault::new("replay", "graph-claim-occurrence")))?;
-            request.replay?.check(&checked, Some(instance), occurrence, clocks, method.limits.identity, request.cancel, owner)
-        });
+            let occurrence = claim.occurrence().ok_or_else(|| {
+                ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "replay",
+                    "graph-claim-occurrence",
+                ))
+            })?;
+            request.replay?.check(
+                subject,
+                Some(instance),
+                occurrence,
+                clocks,
+                None,
+                method.limits.identity,
+                request.cancel,
+                owner,
+            )
+        },
+    );
     match result {
         Ok(record) => Ok((record, instance)),
         Err(error) => Err((instance, error)),
@@ -130,9 +175,11 @@ fn settle_shared_state_graph(
         &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal>,
 ) -> Result<StateGraphRecord, ModelCheckSettlementError> {
-    let (method, subject, claim, temporal_clock_selections) = vocabulary::settlement_inputs(context);
+    let (method, subject, claim, temporal_clock_selections) =
+        vocabulary::settlement_inputs(context);
     let walks_stopped = instance.walks_stopped;
-    let initial = subject.simulation.initial.len();
+    let initial = subject.binding.initial.len();
+    let simulation = identity_simulation(subject);
     // FR-410 "Behavior": a claim the request's recompiled package gives no
     // root is a fault of the request. The item settles `Failed` (or
     // `Incomplete` when `cancel` stopped the emission) before any
@@ -143,22 +190,24 @@ fn settle_shared_state_graph(
     // The package route's claim is the package form of the occurrence its
     // own bytes name ([`PackageModelInput::state_graph_claim`]): there is no
     // recompiled declaration to compare it with.
-    match subject.simulation.source_package() {
-        None if subject.simulation.input.admitted_package().is_some() => {}
-        None => return Ok(record_of(row_failed(), walks_stopped, method, None, None)),
-        Some(package) => {
+    match subject.package {
+        fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Package(_) => {}
+        fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
+            package,
+            ..
+        } => {
             let held = package
                 .checked()
                 .state_graph_claims()
                 .iter()
                 .find(|own| own.name() == claim.name())
-                .is_some_and(|own| own.occurrence() == claim.occurrence());
+                .is_some_and(|own| std::ptr::eq(own, claim));
             if !held {
                 return Ok(record_of(row_failed(), walks_stopped, method, None, None));
             }
             if let Err(refusal) = StateGraphIdentity::resolve_for_run(
                 fsl_package::provide_package,
-                &subject.simulation,
+                &simulation,
                 package,
                 claim,
                 temporal_clock_selections,
@@ -195,15 +244,9 @@ fn settle_shared_state_graph(
     // The checker reads its own model input from the package the run's
     // input names (FR-1051 "No producer objects"); the run's input itself
     // is not passed.
-    let Some(checked) = fsl_replay_certificate_check::certificate::subject::checked_subject(
-        &subject.simulation,
-        subject.proof_bounds.clone(),
-    ) else {
-        return Ok(record_of(row_failed(), walks_stopped, method, None, None));
-    };
     let check = Certified {
         request: StateGraphCertificateRequest {
-            subject: checked,
+            subject: subject.clone(),
             claim,
             over: instance.over.clone(),
         },

@@ -35,7 +35,6 @@ pub enum ModelTraceObservation {
     },
 }
 
-
 /// A replay settlement constructed only by the independent checker.
 ///
 /// An observation is readable but cannot be promoted to a checker settlement.
@@ -96,6 +95,23 @@ impl ModelTraceSettlement {
 ///     };
 /// }
 /// ```
+///
+/// A consumer also cannot overwrite the checker's recorded observation.
+///
+/// ```compile_fail,E0616
+/// use fsl_replay_certificate_check::model_check::replay::{
+///     ModelTraceReplayResult, ModelTraceObservation,
+/// };
+/// use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-41")]
+/// fn replace_result(mut result: ModelTraceReplayResult) {
+///     result.settlement = ModelTraceObservation::Stopped {
+///         reached: ReachedLimit { limit: ModelCheckLimit::MaxStates, value: 2 },
+///         count: None,
+///     };
+/// }
+/// ```
 #[derive(Debug)]
 pub struct ModelTraceReplayResult {
     pub(crate) settlement: ModelTraceObservation,
@@ -130,4 +146,3 @@ impl ModelTraceReplayResult {
         (self.settlement, self.hints, self.terminals)
     }
 }
-

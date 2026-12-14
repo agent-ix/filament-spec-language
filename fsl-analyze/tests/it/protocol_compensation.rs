@@ -27,7 +27,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_package::TemporalClockSelection;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelStep, ModelTraceSettlement, ReachedLimit, ResultLabel,
+    ModelCheckOutcome, ModelStep, ModelTraceObservation, ReachedLimit, ResultLabel,
     TemporalCounterexample,
 };
 use ix_trace_rs::trace;
@@ -1069,7 +1069,10 @@ fn a_prefix_through_a_compensation_replays() {
         .replay_with_clock_selections("Pay", counterexample, &[selection])
         .expect("the prefix replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }

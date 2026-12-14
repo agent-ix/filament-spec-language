@@ -35,8 +35,8 @@ use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::{
     settle_protocol_check, CounterexampleKind, InconclusiveCause, ModelCheckItem, ModelCheckLimits,
-    ModelCheckOutcome, ModelCheckRecord, ModelStep, ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceSubject, ProofBasis, ProtocolTraceSubject, ReplayLimits,
+    ModelCheckOutcome, ModelCheckRecord, ModelStep, ModelTraceObservation, ModelTraceRefusal,
+    ModelTraceReplayResult, ModelTraceSubject, ProofBasis, ProtocolTraceSubject, ReplayLimits,
     ReplayRefusal, ResultLabel, TemporalCounterexample, TerminalValue, UndefinedLocus,
 };
 use fsl_route::deadlock::ProtocolTemporalItem;
@@ -1969,7 +1969,10 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
         .replay("Fill", counterexample.clone())
         .expect("the counterexample replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "reproduced-with-evaluated-witness: {replayed:?}"
     );
     let record = case.settle("Fill", outcome, &mut protocol_output_owner);
@@ -3015,11 +3018,10 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
 
     let payload = violated(&refuted).clone();
     assert!(matches!(
-        at_one.replay("P", payload.clone()),
-        Ok(ModelTraceReplayResult {
-            settlement: ModelTraceSettlement::Reproduced { .. },
-            ..
-        })
+        at_one
+            .replay("P", payload.clone())
+            .map(|result| result.into_observations().0),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
     let ModelCheckOutcome::Violated { stats, .. } = &refuted else {
         panic!("a violation");
@@ -3223,7 +3225,10 @@ fn a_protocol_replay_refuses_a_stale_or_disabled_step() {
         .replay("Fill", counterexample.clone())
         .expect("the counterexample replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
     let mut stale = counterexample.clone();
@@ -3323,7 +3328,10 @@ fn a_protocol_replay_checks_each_send_record() {
         .replay("P", counterexample.clone())
         .expect("the counterexample replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 

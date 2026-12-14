@@ -100,21 +100,30 @@ pub(super) fn invariant_item<'a>(
     let max_candidates = form.max_candidates;
     let occurrence = claim.clone();
     let replay = super::clause_item::trace_replay_data(
-                fsl_replay::TraceReplayRoute::Source { bytes: provision.wire_entries(), dependencies: super::request::dependency_wires(package) },
-                binding, &limits, ReplayShape {
-                    target: RequestTargetWire::state_clause(name.clone()),
-                    members: ReplayTargetMembers::state_clause(name.clone()),
-                    node: occurrence.node().clone(),
-                    occurrence: occurrence.clone(),
-                    transcript: CLAUSE_TRANSCRIPT,
-                },
-                en1::BACKEND_ID, None, super::clause_item::clock_selections(package, provision), None, None,
+        fsl_replay::TraceReplayRoute::Source {
+            bytes: provision.wire_entries(),
+            dependencies: super::request::dependency_wires(package),
+            emission_selections: super::clause_item::acquire_clock_selections(package, provision),
+        },
+        binding,
+        &limits,
+        ReplayShape {
+            target: RequestTargetWire::state_clause(name.clone()),
+            members: ReplayTargetMembers::state_clause(name.clone()),
+            node: occurrence.node().clone(),
+            occurrence: occurrence.clone(),
+            transcript: CLAUSE_TRANSCRIPT,
+        },
+        en1::BACKEND_ID,
+        None,
+        None,
     );
     Some(
         run_model_item(
             index,
             Some(DeclarationFamily::StateModel),
             ModelItem {
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 request,
                 stutter_closure: false,
                 certificate,
@@ -256,6 +265,7 @@ impl<'a> PackageInvariantSubject<'a> {
             index,
             Some(DeclarationFamily::StateModel),
             ModelItem {
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 request,
                 stutter_closure: false,
                 certificate,
@@ -266,16 +276,36 @@ impl<'a> PackageInvariantSubject<'a> {
         .claimed(claim)
     }
 
-    fn settlement_replay_data(&self) -> Result<fsl_replay::TraceReplayData<'a>, fsl_replay::ReplayRefusal> {
-        let fault = || fsl_replay::ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new("analyze", "invariant-name"));
-        let name = QualifiedName::new(vec![filament_exact::Identifier::new(&self.clause.name).map_err(|_| fault())?]).map_err(|_| fault())?;
+    fn settlement_replay_data(
+        &self,
+    ) -> Result<fsl_replay::TraceReplayData<'a>, fsl_replay::ReplayRefusal> {
+        let fault = || {
+            fsl_replay::ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "analyze",
+                "invariant-name",
+            ))
+        };
+        let name = QualifiedName::new(vec![
+            filament_exact::Identifier::new(&self.clause.name).map_err(|_| fault())?
+        ])
+        .map_err(|_| fault())?;
         super::clause_item::trace_replay_data(
-            fsl_replay::TraceReplayRoute::Package { bytes: self.package_bytes, supply: self.supply },
-            &self.binding, &self.limits,
+            fsl_replay::TraceReplayRoute::Package {
+                bytes: self.package_bytes,
+                supply: self.supply,
+            },
+            &self.binding,
+            &self.limits,
             ReplayShape {
-                target: RequestTargetWire::state_clause(name.clone()), members: ReplayTargetMembers::state_clause(name),
-                node: self.claim.node().clone(), occurrence: self.claim.clone(), transcript: CLAUSE_TRANSCRIPT,
-            }, en1::BACKEND_ID, None, Vec::new(), None, None,
+                target: RequestTargetWire::state_clause(name.clone()),
+                members: ReplayTargetMembers::state_clause(name),
+                node: self.claim.node().clone(),
+                occurrence: self.claim.clone(),
+                transcript: CLAUSE_TRANSCRIPT,
+            },
+            en1::BACKEND_ID,
+            None,
+            None,
         )
     }
 

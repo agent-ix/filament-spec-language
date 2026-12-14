@@ -1,0 +1,512 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Concrete metadata for the data-only settlement scope boundary.
+
+use core::mem::size_of;
+
+use filament_exact::{
+    Integer, IntegerDecimalBudget, IntegerDecimalBudgetError, IntegerDecimalError, NodeKey,
+    NodePathIter, Reservation, ReservationDenied, ValueFundingError,
+};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
+use serde_json::Value;
+
+use super::{Bound, DomainKey, SubjectIdentity};
+
+type Error = ValueFundingError<OutputAdmissionFailure>;
+
+impl SubjectIdentity {
+    /// Project this identity into concrete settlement metadata.
+    ///
+    /// `model-subject/v1` arrays retain every identity component and tag.
+    /// Set and map rows follow their canonical ordering; universe keys and
+    /// variant members retain their listed order. Exact integers use decimal
+    /// strings. This is metadata, not a new native identity or native decoder.
+    ///
+    /// # Errors
+    /// The original output owner's refusal or the requested allocation failure.
+    pub fn to_settlement_scope(&self, owner: &mut OutputAdmission) -> Result<Value, Error> {
+        let mut output = Projection { owner };
+        let mut root = output.array(5)?;
+        root.push(output.text("model-subject/v1")?);
+        let mut initial = output.array(self.initial.len())?;
+        for (authority, identity) in &self.initial {
+            let mut row = output.array(2)?;
+            row.push(output.text(authority)?);
+            row.push(output.text(identity)?);
+            initial.push(Value::Array(row));
+        }
+        root.push(Value::Array(initial));
+        let mut universes = output.array(self.universes.len())?;
+        for (key, members) in &self.universes {
+            let mut row = output.array(3)?;
+            row.push(output.text(&key.package)?);
+            row.push(output.text(&key.node)?);
+            row.push(output.strings(members)?);
+            universes.push(Value::Array(row));
+        }
+        root.push(Value::Array(universes));
+        let mut packages = output.array(self.packages.len())?;
+        for package in &self.packages {
+            packages.push(output.text(package)?);
+        }
+        root.push(Value::Array(packages));
+        let mut bounds = output.array(self.proof_bounds.len())?;
+        for (domain, kind, bound) in &self.proof_bounds {
+            let mut row = output.array(3)?;
+            row.push(output.domain(domain)?);
+            row.push(match kind {
+                Some(kind) => output.text(kind.to_wire())?,
+                None => Value::Null,
+            });
+            row.push(output.bound(bound)?);
+            bounds.push(Value::Array(row));
+        }
+        root.push(Value::Array(bounds));
+        Ok(Value::Array(root))
+    }
+}
+
+/// All retained values and traversal storage debit the caller's owner before
+/// reservation. Structural capacity overflow remains distinct from admission.
+struct Projection<'a> {
+    owner: &'a mut OutputAdmission,
+}
+
+impl Projection<'_> {
+    fn reserve<T>(&mut self, values: &mut Vec<T>, additional: usize) -> Result<(), Error> {
+        self.owner.admit_work(1).map_err(Error::Policy)?;
+        let requested = values
+            .len()
+            .checked_add(additional)
+            .and_then(|length| length.checked_mul(size_of::<T>()))
+            .ok_or(Error::Capacity {
+                requested: usize::MAX,
+            })?;
+        self.owner
+            .admit_output_materialization(requested)
+            .map_err(Error::Policy)?;
+        values
+            .try_reserve_exact(additional)
+            .map_err(|_| Error::Allocation { requested })
+    }
+
+    fn array(&mut self, length: usize) -> Result<Vec<Value>, Error> {
+        let mut values = Vec::new();
+        self.reserve(&mut values, length)?;
+        Ok(values)
+    }
+
+    fn text(&mut self, text: &str) -> Result<Value, Error> {
+        self.owner
+            .admit_work(u64::try_from(text.len()).unwrap_or(u64::MAX))
+            .map_err(Error::Policy)?;
+        self.owner
+            .admit_output_materialization(text.len())
+            .map_err(Error::Policy)?;
+        let mut owned = String::new();
+        owned
+            .try_reserve_exact(text.len())
+            .map_err(|_| Error::Allocation {
+                requested: text.len(),
+            })?;
+        owned.push_str(text);
+        Ok(Value::String(owned))
+    }
+
+    fn unsigned(&mut self, value: u64) -> Result<Value, Error> {
+        // Twenty digits hold every u64 without an intermediate allocation.
+        let mut bytes = [0_u8; 20];
+        let mut at = bytes.len();
+        let mut remaining = value;
+        loop {
+            at -= 1;
+            bytes[at] = b'0' + (remaining % 10) as u8;
+            remaining /= 10;
+            if remaining == 0 {
+                break;
+            }
+        }
+        self.text(std::str::from_utf8(&bytes[at..]).expect("decimal digits are UTF-8"))
+    }
+
+    fn strings(&mut self, members: &[String]) -> Result<Value, Error> {
+        let mut values = self.array(members.len())?;
+        for member in members {
+            values.push(self.text(member)?);
+        }
+        Ok(Value::Array(values))
+    }
+
+    fn integer(&mut self, integer: &Integer) -> Result<Value, Error> {
+        let mut budget = DecimalBudget {
+            owner: self.owner,
+            failure: None,
+        };
+        integer
+            .try_to_decimal_string_with_budget(usize::MAX, &mut budget)
+            .map(Value::String)
+            .map_err(|error| match error {
+                IntegerDecimalBudgetError::Denied => Error::Policy(
+                    budget
+                        .failure
+                        .expect("the concrete budget retains every denial"),
+                ),
+                IntegerDecimalBudgetError::Decimal(IntegerDecimalError::Allocation {
+                    requested,
+                }) => Error::Allocation { requested },
+                IntegerDecimalBudgetError::Decimal(IntegerDecimalError::ByteLimit {
+                    required,
+                    ..
+                }) => Error::Capacity {
+                    requested: required,
+                },
+                IntegerDecimalBudgetError::Decimal(IntegerDecimalError::OutputSizeOverflow) => {
+                    Error::Capacity {
+                        requested: usize::MAX,
+                    }
+                }
+            })
+    }
+
+    fn bound(&mut self, bound: &Bound) -> Result<Value, Error> {
+        let mut values = self.array(if matches!(bound, Bound::IntegerRange(..)) {
+            3
+        } else {
+            2
+        })?;
+        match bound {
+            Bound::Cardinality(maximum) => {
+                values.push(self.text("cardinality")?);
+                values.push(self.unsigned(*maximum)?);
+            }
+            Bound::IntegerRange(lower, upper) => {
+                values.push(self.text("integer-range")?);
+                values.push(self.integer(lower)?);
+                values.push(self.integer(upper)?);
+            }
+            Bound::Depth(maximum) => {
+                values.push(self.text("depth")?);
+                values.push(self.unsigned(*maximum)?);
+            }
+            Bound::Variants(members) => {
+                values.push(self.text("variants")?);
+                values.push(self.strings(members)?);
+            }
+        }
+        Ok(Value::Array(values))
+    }
+
+    fn domain(&mut self, domain: &DomainKey) -> Result<Value, Error> {
+        let mut values = self.array(3)?;
+        match domain {
+            DomainKey::Node { node, path } => {
+                values.push(self.text("node")?);
+                values.push(self.node(node)?);
+                let mut entries = self.array(path.len())?;
+                for entry in path {
+                    entries.push(self.unsigned(u64::from(*entry))?);
+                }
+                values.push(Value::Array(entries));
+            }
+            DomainKey::Population {
+                member_type,
+                ordinal,
+            } => {
+                values.push(self.text("population")?);
+                values.push(self.node(member_type)?);
+                values.push(self.unsigned(u64::from(*ordinal))?);
+            }
+        }
+        Ok(Value::Array(values))
+    }
+
+    fn node(&mut self, node: &NodeKey) -> Result<Value, Error> {
+        let mut sink = NodeProjection {
+            output: self,
+            frames: Vec::new(),
+            root: None,
+        };
+        project_node_key(node, &mut sink)?;
+        Ok(sink
+            .root
+            .expect("a node projection emits one complete root"))
+    }
+}
+
+/// A concrete owner adapter retains the native policy failure while the
+/// integer library uses its existing reservation-denied marker.
+struct DecimalBudget<'a> {
+    owner: &'a mut OutputAdmission,
+    failure: Option<OutputAdmissionFailure>,
+}
+
+impl Reservation for DecimalBudget<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        self.owner
+            .admit_output_materialization(bytes)
+            .map_err(|failure| {
+                self.failure = Some(failure);
+                ReservationDenied
+            })
+    }
+}
+
+impl IntegerDecimalBudget for DecimalBudget<'_> {
+    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        self.owner.admit_work(units).map_err(|failure| {
+            self.failure = Some(failure);
+            ReservationDenied
+        })
+    }
+}
+
+/// The existing structural node projector supplies every node component.
+/// Objects become tagged-by-position arrays, distinct from text path members.
+struct NodeProjection<'p, 'o> {
+    output: &'p mut Projection<'o>,
+    frames: Vec<Vec<Value>>,
+    root: Option<Value>,
+}
+
+impl NodeProjection<'_, '_> {
+    fn push(&mut self, value: Value) -> Result<(), Error> {
+        if let Some(frame) = self.frames.last_mut() {
+            self.output.reserve(frame, 1)?;
+            frame.push(value);
+        } else {
+            self.root = Some(value);
+        }
+        Ok(())
+    }
+}
+
+impl NodeIdentitySink for NodeProjection<'_, '_> {
+    type Error = Error;
+    fn visit(&mut self) -> Result<(), Error> {
+        self.output.owner.admit_work(1).map_err(Error::Policy)
+    }
+    fn begin_object(&mut self) -> Result<(), Error> {
+        self.begin_array()
+    }
+    fn name(&mut self, _name: &'static str) -> Result<(), Error> {
+        Ok(())
+    }
+    fn ordinal(&mut self, ordinal: u64) -> Result<(), Error> {
+        let value = self.output.unsigned(ordinal)?;
+        self.push(value)
+    }
+    fn text(&mut self, text: &str) -> Result<(), Error> {
+        let value = self.output.text(text)?;
+        self.push(value)
+    }
+    fn begin_array(&mut self) -> Result<(), Error> {
+        self.output.reserve(&mut self.frames, 1)?;
+        self.frames.push(Vec::new());
+        Ok(())
+    }
+    fn end_array(&mut self) -> Result<(), Error> {
+        let frame = self
+            .frames
+            .pop()
+            .expect("the native projector balances arrays");
+        self.push(Value::Array(frame))
+    }
+    fn end_object(&mut self) -> Result<(), Error> {
+        self.end_array()
+    }
+    fn push_path<'a>(
+        &mut self,
+        stack: &mut Vec<NodePathIter<'a>>,
+        path: NodePathIter<'a>,
+    ) -> Result<(), Error> {
+        self.output.reserve(stack, 1)?;
+        stack.push(path);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::PathSegment;
+    use fsl_foundation::bound::DomainKind;
+    use fsl_foundation::budget::OutputAdmissionLimits;
+    use ix_trace_rs::trace;
+
+    fn owner() -> OutputAdmission {
+        OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_000_000,
+        })
+    }
+
+    fn node(package: &str, path: &str, ordinal: u64) -> NodeKey {
+        NodeKey::new(package, vec![PathSegment::Text(path.to_owned())], ordinal).unwrap()
+    }
+
+    fn domain() -> DomainKey {
+        DomainKey::Node {
+            node: node("p", "N", 7),
+            path: vec![1, 2],
+        }
+    }
+
+    fn scope(identity: &SubjectIdentity) -> Value {
+        identity.to_settlement_scope(&mut owner()).unwrap()
+    }
+
+    #[trace("FR-336-AC-6", "FR-1051-AC-42", "FR-1051-AC-43")]
+    #[test]
+    fn scope_metadata_preserves_each_identity_component_and_exact_bound() {
+        let empty = SubjectIdentity::default();
+        let baseline = scope(&empty);
+        let mut variants = Vec::new();
+        let mut identity = empty.clone();
+        identity
+            .initial
+            .insert(("authority".into(), "identity".into()));
+        variants.push(identity);
+        let mut identity = empty.clone();
+        identity.universes.insert(
+            DeclarationKey {
+                package: "p".into(),
+                node: "N".into(),
+            },
+            vec!["a".into(), "b".into()],
+        );
+        variants.push(identity);
+        let mut identity = empty.clone();
+        identity.packages.insert("domain-package".into());
+        variants.push(identity);
+        let huge: Integer = "184467440737095516160000000000000000001".parse().unwrap();
+        for bound in [
+            Bound::Cardinality(u64::MAX),
+            Bound::Depth(u64::MAX),
+            Bound::Variants(vec!["a".into(), "b".into()]),
+            Bound::IntegerRange(-huge.clone(), huge.clone()),
+        ] {
+            let mut identity = empty.clone();
+            identity.proof_bounds.insert((domain(), None, bound));
+            variants.push(identity);
+        }
+        let projected: Vec<_> = variants.iter().map(scope).collect();
+        for (at, value) in projected.iter().enumerate() {
+            assert_ne!(value, &baseline, "component {at}");
+            for other in &projected[..at] {
+                assert_ne!(value, other);
+            }
+            let bytes = serde_json::to_vec(value).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), *value);
+        }
+        assert!(projected
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("184467440737095516160000000000000000001"));
+        let mut identified = variants.last().unwrap().clone();
+        let original = scope(&identified);
+        identified.proof_bounds.clear();
+        identified.proof_bounds.insert((
+            domain(),
+            Some(DomainKind::Integer),
+            Bound::IntegerRange(-huge.clone(), huge),
+        ));
+        assert_ne!(
+            scope(&identified),
+            original,
+            "None and Some domain kinds differ"
+        );
+        let mut population = identified.clone();
+        let (_, kind, bound) = population.proof_bounds.pop_first().unwrap();
+        population.proof_bounds.insert((
+            DomainKey::Population {
+                member_type: node("p", "N", 7),
+                ordinal: 1,
+            },
+            kind,
+            bound,
+        ));
+        assert_ne!(
+            scope(&population),
+            scope(&identified),
+            "domain variants differ"
+        );
+    }
+
+    #[trace("FR-336-AC-6", "FR-1051-AC-42", "FR-1051-AC-43")]
+    #[test]
+    fn scope_metadata_keeps_set_order_irrelevant_and_list_order_significant() {
+        let mut first = SubjectIdentity::default();
+        first
+            .initial
+            .extend([("b".into(), "2".into()), ("a".into(), "1".into())]);
+        first.packages.extend(["z".into(), "a".into()]);
+        let mut other = SubjectIdentity::default();
+        other.initial.extend(first.initial.iter().rev().cloned());
+        other.packages.extend(first.packages.iter().rev().cloned());
+        assert_eq!(scope(&first), scope(&other));
+        let key = DeclarationKey {
+            package: "p".into(),
+            node: "N".into(),
+        };
+        first
+            .universes
+            .insert(key.clone(), vec!["a".into(), "b".into()]);
+        other.universes.insert(key, vec!["b".into(), "a".into()]);
+        assert_ne!(scope(&first), scope(&other));
+        first.universes.clear();
+        other.universes.clear();
+        first.proof_bounds.insert((
+            domain(),
+            None,
+            Bound::Variants(vec!["a".into(), "b".into()]),
+        ));
+        other.proof_bounds.insert((
+            domain(),
+            None,
+            Bound::Variants(vec!["b".into(), "a".into()]),
+        ));
+        assert_ne!(scope(&first), scope(&other));
+    }
+
+    #[trace("FR-1051-AC-42", "FR-1051-AC-43")]
+    #[test]
+    fn scope_metadata_debits_the_original_owner_and_preserves_its_denial() {
+        let identity = SubjectIdentity::default();
+        let mut measured = owner();
+        identity.to_settlement_scope(&mut measured).unwrap();
+        let required = measured.output_bytes();
+        let mut exact = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: required + 17,
+        });
+        exact.admit_output_materialization(17).unwrap();
+        assert_eq!(
+            identity.to_settlement_scope(&mut exact).unwrap(),
+            scope(&identity)
+        );
+        assert_eq!(exact.output_bytes(), required + 17);
+        let mut short = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: required + 16,
+        });
+        short.admit_output_materialization(17).unwrap();
+        assert!(
+            matches!(identity.to_settlement_scope(&mut short), Err(Error::Policy(OutputAdmissionFailure::OutputBytes { limit, .. })) if limit == required + 16)
+        );
+        let mut stopped = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        });
+        assert!(matches!(
+            identity.to_settlement_scope(&mut stopped),
+            Err(Error::Policy(OutputAdmissionFailure::Work {
+                limit: 0,
+                consumed: 0,
+                requested: 1
+            }))
+        ));
+    }
+}

@@ -146,6 +146,29 @@ pub fn retained_temporal_over(
     identity: &fsl_package_base::EmissionIdentity,
     selections: &[fsl_package_base::TemporalClockSelection],
 ) -> Result<NodeKey, ClauseRootUnresolved> {
+    let unresolved = || ClauseRootUnresolved {
+        root: occurrence.clone(),
+    };
+    if *occurrence != OccurrenceKey::new(node.identity().clone(), node.claim().clone())
+        || identity.over() != Some(node.over())
+    {
+        return Err(unresolved());
+    }
+    validate_temporal_clock_selection(package, node, occurrence, selections)?;
+    Ok(node.over().clone())
+}
+
+/// Validate the selected declaration's clock even when root lookup uses a held
+/// read, package view or reference literal instead of the retained graph route.
+///
+/// # Errors
+/// Preserves the unresolved declaration and required configuration identity.
+pub fn validate_temporal_clock_selection(
+    package: &fsl_package_base::CheckedPackage,
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+    occurrence: &OccurrenceKey,
+    selections: &[fsl_package_base::TemporalClockSelection],
+) -> Result<(), ClauseRootUnresolved> {
     use filament_checked::model::temporal::TemporalProfile;
     use filament_contract_model::ClockConfiguration;
     let unresolved = || ClauseRootUnresolved {
@@ -155,9 +178,7 @@ pub fn retained_temporal_over(
     let facts = record
         .temporal_clause_facts_of(node)
         .ok_or_else(unresolved)?;
-    if *occurrence != OccurrenceKey::new(node.identity().clone(), node.claim().clone())
-        || identity.over() != Some(node.over())
-    {
+    if *occurrence != OccurrenceKey::new(node.identity().clone(), node.claim().clone()) {
         return Err(unresolved());
     }
     let profile = node.clause().profile();
@@ -203,10 +224,8 @@ pub fn retained_temporal_over(
             }
         }
     }
-    Ok(node.over().clone())
+    Ok(())
 }
-
-/// The clause root of `node`'s `claim` occurrence `occurrence`.
 fn root(
     node: NodeKey,
     occurrence: &CheckedOccurrence,

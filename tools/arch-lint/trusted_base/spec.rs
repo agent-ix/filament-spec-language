@@ -355,10 +355,26 @@ pub(super) fn settlement_entry_differences(text: &str, policy: &Policy) -> Vec<S
 }
 
 /// Every difference between FR-1051's text and `policy`.
+pub(super) fn replay_decision_type_differences(text: &str, policy: &Policy) -> Vec<String> {
+    let mut differences = Vec::new();
+    compare(
+        &mut differences,
+        "replay decision type",
+        &names(section(
+            text,
+            "### Replay decisions excluded from settlement inputs",
+        )),
+        &owned(policy.replay_decision_types),
+    );
+    differences
+}
+
+/// Every difference between FR-1051's text and `policy`.
 #[implements("FR-1051-AC-9", "FR-1051-AC-20", "FR-1051-AC-22")]
 pub(super) fn differences(text: &str, policy: &Policy) -> Vec<String> {
     let mut differences = Vec::new();
     differences.extend(settlement_entry_differences(text, policy));
+    differences.extend(replay_decision_type_differences(text, policy));
     class_differences(&mut differences, text, policy);
     base_differences(&mut differences, text, policy);
     exception_differences(&mut differences, text, policy);

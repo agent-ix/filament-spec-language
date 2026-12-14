@@ -36,9 +36,9 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay::{
-    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject, ReplayLimits,
-    ReplayRefusal, ResultLabel, TemporalCounterexample,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation, ModelTraceRefusal,
+    ModelTraceReplayResult, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject,
+    ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
 
 use filament_checked::model::protocol::CheckedProtocolTarget;
@@ -568,7 +568,10 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
         .replay(counterexample.as_ref())
         .expect("the lasso replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 

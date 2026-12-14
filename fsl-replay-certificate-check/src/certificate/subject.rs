@@ -28,8 +28,8 @@ use ix_trace_rs::implements;
 
 use fsl_replay_base::certificate::subject::vocabulary;
 pub use vocabulary::{
-    CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject, SubjectBinding,
-    SubjectPackage, SubjectRunLimits, TimedReplay,
+    CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject,
+    SettlementClockSelection, SubjectBinding, SubjectPackage, SubjectRunLimits, TimedReplay,
 };
 
 use fsl_replay_base::model_check::identity::{node_occurrence, ClauseRootRefusal};

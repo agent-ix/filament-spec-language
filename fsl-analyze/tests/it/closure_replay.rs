@@ -15,7 +15,7 @@ use fsl_replay::{
     replay_checked_source_model_trace, replay_model_trace_with_temporal_selections,
     settle_model_check_over_stutter_closure, ClosureRule, ClosureStutter, CounterexampleKind,
     DisagreementCause, InconclusiveCause, Lasso, ModelCheckLimits, ModelCheckOutcome, ModelStep,
-    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
+    ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSubject,
     ModelTraceValue, ReplayLimits, ReplayRefusal, RunStats, StepSite, TemporalCounterexample,
     TerminalValue,
 };
@@ -188,8 +188,8 @@ fn both_routes(
 }
 
 fn reproduced_at(result: Result<ModelTraceReplayResult, ReplayRefusal>) -> Option<u64> {
-    match result.expect("replays").settlement {
-        ModelTraceSettlement::Reproduced {
+    match result.expect("replays").into_observations().0 {
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position,
         } => trace_position,
@@ -471,7 +471,9 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
     let payload = closure_lasso(&fixture, stem, key);
 
     for result in both_routes(&fixture, &payload, true) {
-        let ModelTraceSettlement::Inconclusive(cause) = result.expect("replays").settlement else {
+        let ModelTraceObservation::Inconclusive(cause) =
+            result.expect("replays").into_observations().0
+        else {
             panic!("a true claim disagrees with the refutation");
         };
         assert!(
@@ -490,7 +492,9 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
     let (stem, key) = walk(&partial, &[]);
     let partial_payload = closure_lasso(&partial, stem, key);
     for result in both_routes(&partial, &partial_payload, true) {
-        let ModelTraceSettlement::Inconclusive(cause) = result.expect("replays").settlement else {
+        let ModelTraceObservation::Inconclusive(cause) =
+            result.expect("replays").into_observations().0
+        else {
             panic!("an undefined atom completes no value");
         };
         assert!(
@@ -572,8 +576,8 @@ fn model_and_checked_source_replay_rederive_the_authored_atom() {
             if refuted {
                 assert!(
                     matches!(
-                        replayed.settlement,
-                        ModelTraceSettlement::Reproduced {
+                        replayed.settlement(),
+                        ModelTraceObservation::Reproduced {
                             value: ModelTraceValue::Truth(false),
                             ..
                         }
@@ -583,8 +587,8 @@ fn model_and_checked_source_replay_rederive_the_authored_atom() {
             } else {
                 assert!(
                     matches!(
-                        replayed.settlement,
-                        ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+                        replayed.settlement(),
+                        ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
                     ),
                     "{replayed:?}"
                 );
@@ -635,7 +639,9 @@ fn a_mixed_loop_is_written_without_its_closure_stutter_and_never_refutes() {
     assert!(written.closure_stutters.is_empty());
     written.over_binding = engine.over_binding.clone();
     for result in both_routes(&fixture, &written, true) {
-        let ModelTraceSettlement::Inconclusive(cause) = result.expect("replays").settlement else {
+        let ModelTraceObservation::Inconclusive(cause) =
+            result.expect("replays").into_observations().0
+        else {
             panic!("the written lasso is true, so it never reproduces");
         };
         assert!(

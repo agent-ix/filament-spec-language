@@ -47,6 +47,45 @@ fn checked_transfer_settlement_rejects_a_producer_built_parameter() {
     }
 }
 
+#[trace("FR-1051-AC-41", "FR-1051-AC-44")]
+#[test]
+fn settlement_inputs_reject_replay_decisions_through_errors_aliases_and_traits() {
+    let fixture = Fixture::new();
+    fixture
+        .write("fsl-replay/src/lib.rs", "pub mod planner;\n")
+        .write("fsl-replay/src/planner.rs", "pub mod transfer;\n");
+    let policy = Policy {
+        settlement_entries: &["fsl_replay::planner::transfer::settle_transfer"],
+        ..BARE
+    };
+    for decision in data::FSL.replay_decision_types {
+        for carried in [
+            format!("pub fn settle_transfer(value: {decision}) {{}}"),
+            format!("type Alias = {decision}; pub fn settle_transfer(value: Vec<Option<Alias>>) {{}}"),
+            format!("pub enum NativeError {{ ConsumingUse {{ original: Option<Box<{decision}>> }} }} pub fn settle_transfer(value: Result<(), NativeError>) {{}}"),
+            format!("pub trait Carry {{ type Evidence; }} pub fn settle_transfer<T: Carry<Evidence = {decision}>>(value: T) {{}}"),
+        ] {
+            fixture.write("fsl-replay/src/planner/transfer.rs", &format!("pub struct {decision}; {carried}\n"));
+            let outcome = fixture.run(&policy);
+            assert!(outcome.errors.is_empty(), "{}", outcome.report());
+            assert!(outcome.findings.iter().any(|finding| finding.contains(decision)), "{decision}: {}", outcome.report());
+        }
+    }
+    for carried in [
+        "pub struct NativeError { pub callback: fn() } pub fn settle_transfer(value: Result<(), NativeError>) {}",
+        "pub struct HarmlessName { pub callback: Box<dyn Fn()> } pub fn settle_transfer(value: HarmlessName) {}",
+    ] {
+        fixture.write("fsl-replay/src/planner/transfer.rs", carried);
+        let outcome = fixture.run(&policy);
+        assert!(!outcome.findings.is_empty(), "{}", outcome.report());
+    }
+    fixture.write("fsl-replay/src/planner/transfer.rs", "pub struct ReplayRequest { pub model: String, pub indices: Vec<usize> } pub fn settle_transfer(value: ReplayRequest) {}\n");
+    assert!(
+        fixture.run(&policy).passed(),
+        "concrete request data is admitted"
+    );
+}
+
 #[trace("FR-1051-AC-8", "FR-1051-AC-39")]
 #[test]
 fn actual_settlement_inventory_keeps_all_required_decision_functions() {
@@ -151,6 +190,7 @@ const BARE: Policy = Policy {
     producer_types: data::FSL.producer_types,
     check_entries: &[],
     settlement_entries: &[],
+    replay_decision_types: data::FSL.replay_decision_types,
     codec: &[],
     codec_classes: data::FSL.codec_classes,
     entries: &[],
@@ -2805,6 +2845,24 @@ fn checked_settlement_entries_match_the_requirement_and_detect_omissions() {
     );
 }
 
+#[trace("FR-1051-AC-9", "FR-1051-AC-41")]
+#[test]
+fn replay_decision_types_match_the_requirement_and_detect_omissions() {
+    let requirement = read(REQUIREMENT);
+    assert!(spec::replay_decision_type_differences(&requirement, &data::FSL).is_empty());
+    for name in data::FSL.replay_decision_types {
+        let omitted = requirement.replace(&format!("| `{name}` |"), "");
+        assert!(spec::replay_decision_type_differences(&omitted, &data::FSL)
+            .iter()
+            .any(|difference| difference.contains(name)));
+    }
+    let missing = Policy {
+        replay_decision_types: &[],
+        ..data::FSL
+    };
+    assert!(!spec::replay_decision_type_differences(&requirement, &missing).is_empty());
+}
+
 #[trace("FR-1051-AC-9")]
 #[test]
 fn plan_certificate_base_items_match_the_requirement() {
@@ -3120,6 +3178,7 @@ fn a_closure_under_100000_trait_objects_is_found_on_a_small_stack() {
                 codec: std::collections::BTreeSet::new(),
             };
             let mut walk = super::Taken {
+                reject_replay_decisions: false,
                 generics: std::collections::HashMap::new(),
                 self_type: None,
                 seen: std::collections::BTreeSet::new(),

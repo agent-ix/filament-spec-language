@@ -176,6 +176,7 @@ fn run(
     let Ok(name) = clause_name(node) else {
         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
     };
+    let replay_exploration = fsl_eval::simulation::ExplorationLimits::default();
     let inputs = ReplayInputs {
         cancel,
         reference_budget: super::clause_item::replay_budget(system.input()),
@@ -187,7 +188,7 @@ fn run(
         max_candidates: form.max_candidates,
         timed: Some(TimedReplay {
             model: model.to_owned(),
-            exploration: fsl_eval::simulation::ExplorationLimits::default(),
+            exploration: replay_exploration,
             max_clocks,
             digital: false,
         }),
@@ -203,6 +204,7 @@ fn run(
         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
     };
     let item = TimedItem {
+        exploration: replay_exploration,
         request: ZoneCheckRequest {
             subject: &timed,
             item: ZoneCheckItem::Clause {
@@ -210,7 +212,7 @@ fn run(
                 letters: &letters,
             },
             obligation: ItemObligation {
-                subject: (),
+                subject: serde_json::Value::Null,
                 kind: ObligationKind::Authored(fsl_replay::node_occurrence(node)),
                 reductions: ObligationReductions::default(),
             },
@@ -229,15 +231,15 @@ fn run(
         },
         certificate_limits: certificate_limits(&limits.engines),
         replay: super::clause_item::source_replay_data(
-                &inputs,
-                ReplayShape {
-                    target: RequestTargetWire::state_clause(name.clone()),
-                    members: ReplayTargetMembers::state_clause(name.clone()),
-                    node: node.identity().clone(),
-                    occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
-                    transcript: CLAUSE_TRANSCRIPT,
-                },
-            ),
+            &inputs,
+            ReplayShape {
+                target: RequestTargetWire::state_clause(name.clone()),
+                members: ReplayTargetMembers::state_clause(name.clone()),
+                node: node.identity().clone(),
+                occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
+                transcript: CLAUSE_TRANSCRIPT,
+            },
+        ),
     };
     settle_zone_item_with_claim(index, item, output_owner, cancel, claim)
 }
@@ -446,6 +448,7 @@ pub(super) fn zone_derived_item<'a>(
                     Ok(timed) => timed,
                     Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
                 };
+                let replay_exploration = fsl_eval::simulation::ExplorationLimits::default();
                 let inputs = ReplayInputs {
                     cancel,
                     reference_budget: super::clause_item::replay_budget(system.input()),
@@ -457,7 +460,7 @@ pub(super) fn zone_derived_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: Some(TimedReplay {
                         model: model.clone(),
-                        exploration: fsl_eval::simulation::ExplorationLimits::default(),
+                        exploration: replay_exploration,
                         max_clocks,
                         digital: false,
                     }),
@@ -485,11 +488,12 @@ pub(super) fn zone_derived_item<'a>(
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let item = TimedItem {
+                    exploration: replay_exploration,
                     request: ZoneCheckRequest {
                         subject: &timed,
                         item: zone_item,
                         obligation: ItemObligation {
-                            subject: (),
+                            subject: serde_json::Value::Null,
                             kind: obligation,
                             reductions: ObligationReductions::default(),
                         },
@@ -506,10 +510,16 @@ pub(super) fn zone_derived_item<'a>(
                     },
                     certificate_limits: certificate_limits(&limits.engines),
                     replay: joined_replay(
-                        super::clause_item::source_replay_data(&inputs, ReplayShape {
-                            target: RequestTargetWire::default(), members: Default::default(),
-                            node: claim.node().clone(), occurrence: claim.clone(), transcript: CLAUSE_TRANSCRIPT,
-                        }),
+                        super::clause_item::source_replay_data(
+                            &inputs,
+                            ReplayShape {
+                                target: RequestTargetWire::default(),
+                                members: Default::default(),
+                                node: claim.node().clone(),
+                                occurrence: claim.clone(),
+                                transcript: CLAUSE_TRANSCRIPT,
+                            },
+                        ),
                         package.checked().terminal_keys(),
                     ),
                 };

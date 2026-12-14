@@ -2,11 +2,13 @@
 //! Typed model trace refusals shared by replay and its failure catalog.
 use filament_checked::model::terminal::TerminalMismatch;
 use filament_exact::{NodeKey, Rational};
-use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::catalog::CatalogCoded;
+use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::protocol::{CarriedComponent, ProtocolFairness, ProtocolRefusal, ProtocolTransition, SendRecord};
+use fsl_eval::simulation::protocol::{
+    CarriedComponent, ProtocolFairness, ProtocolRefusal, ProtocolTransition, SendRecord,
+};
 use fsl_eval::simulation::NotSimulated;
 use fsl_foundation::diagnostic::Code;
 
@@ -69,6 +71,9 @@ impl std::fmt::Display for ClosureRule {
 /// Why `replay_model_trace` settled no result (FR-128).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ModelTraceRefusal {
+    /// The original item's selected clock configuration does not bind its checked declaration.
+    #[error("stale_dependency/content-mismatch: selected clock does not bind {0}")]
+    ClockSelection(Box<fsl_package_read::source_read::ClauseRootUnresolved>),
     /// FSL FR-243: an `always possible` or `unique path` claim replayed under
     /// digital-clock timing, whose integer-clock graph does not visit every
     /// timed state either form quantifies over.
@@ -438,6 +443,7 @@ impl ModelTraceRefusal {
     /// The refusal's catalog code.
     pub fn code(&self) -> Code {
         match self {
+            Self::ClockSelection(_) => Code::StaleDependency,
             Self::UnknownTemporalClause { .. }
             | Self::ItemIdentity { .. }
             | Self::TerminalDeclaration(_)
@@ -447,9 +453,15 @@ impl ModelTraceRefusal {
             Self::FairnessSet { .. } | Self::ProtocolFairnessSet { .. } => Code::StaleDependency,
             Self::HyperProjected | Self::PendingClauseForm { .. } => Code::UnsupportedConstruct,
             Self::Protocol(refusal) => refusal.code(),
-            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(_)) => Code::StageLimitExceeded,
-            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. }) => Code::ResourceExhausted,
-            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_)) => Code::RuntimeInvariant,
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(_)) => {
+                Code::StageLimitExceeded
+            }
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. }) => {
+                Code::ResourceExhausted
+            }
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_)) => {
+                Code::RuntimeInvariant
+            }
             Self::NotSimulated(refusal) => not_simulated_code(refusal),
             Self::Automaton(fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
@@ -510,6 +522,7 @@ impl ModelTraceRefusal {
     /// The refusal's catalog cause.
     pub fn cause(&self) -> &'static str {
         match self {
+            Self::ClockSelection(_) => "content-mismatch",
             Self::UnknownTemporalClause { .. }
             | Self::ItemIdentity { .. }
             | Self::TerminalDeclaration(_)
@@ -520,9 +533,15 @@ impl ModelTraceRefusal {
             | Self::MemoryComponent { .. } => "content-mismatch",
             Self::HyperProjected | Self::PendingClauseForm { .. } => "not-yet-implemented",
             Self::Protocol(refusal) => refusal.cause(),
-            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => limit.catalog_code().cause(),
-            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. }) => "allocation-failed",
-            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_)) => "established-invariant-broken",
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => {
+                limit.catalog_code().cause()
+            }
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. }) => {
+                "allocation-failed"
+            }
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_)) => {
+                "established-invariant-broken"
+            }
             Self::NotSimulated(refusal) => match refusal.catalog_code() {
                 Some(code) => code.cause(),
                 None => "invalid-value",

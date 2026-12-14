@@ -17,7 +17,7 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceSettlement,
+    CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceObservation,
     ModelTraceValue, TerminalValue,
 };
 use ix_trace_rs::trace;
@@ -224,14 +224,14 @@ fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample()
         .expect("the counterexample replays");
     assert!(
         matches!(
-            &replay.settlement,
-            ModelTraceSettlement::Reproduced {
+            replay.settlement(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 ..
             }
         ),
         "{:?}",
-        replay.settlement
+        replay.settlement()
     );
 }
 
@@ -272,14 +272,14 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
         .expect("the counterexample replays");
     assert!(
         matches!(
-            &replay.settlement,
-            ModelTraceSettlement::Reproduced {
+            replay.settlement(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Undefined(reproduced),
                 ..
             } if reproduced.cause == evaluation.cause && reproduced.site == evaluation.site
         ),
         "{:?}",
-        replay.settlement
+        replay.settlement()
     );
     let (mut terminals, found) = {
         let subject = subject(&world, ClauseExplorationLimits::default());
@@ -605,8 +605,8 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         .replay_with_fixture_output(counterexample, &filament_exact::Cancel::new())
         .expect("the supplied sources replay");
     assert!(matches!(
-        replayed.settlement,
-        ModelTraceSettlement::Reproduced {
+        replayed.settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             ..
         }
@@ -1153,8 +1153,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
         "the sibling's refusal contributes its severity"
     );
     crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
-    let bytes = fsl_foundation::canonical_json::encode(&limited.document)
-        .expect("outcome bytes");
+    let bytes = fsl_foundation::canonical_json::encode(&limited.document).expect("outcome bytes");
     fsl_replay::read_outcome_document(&bytes)
         .expect("item-local graph stops retain the strict outcome shape");
 }
@@ -1393,15 +1392,15 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
     let from_package = package(true).expect("the package route replays the closure lasso");
     for replay in [&from_source, &from_package] {
         assert!(matches!(
-            replay.settlement,
-            ModelTraceSettlement::Reproduced {
+            replay.settlement(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 trace_position: Some(0),
             }
         ));
     }
-    assert_eq!(from_source.hints, from_package.hints);
-    assert_eq!(from_source.terminals, from_package.terminals);
+    assert_eq!(from_source.hints(), from_package.hints());
+    assert_eq!(from_source.terminals(), from_package.terminals());
 
     for refused in [source(false), package(false)] {
         let Err(ReplayRefusal::ModelTrace(refusal)) = refused else {
@@ -1516,8 +1515,8 @@ fn closure_round_trip(formula: &str, stem: usize) {
         |replayed: Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>| {
             assert!(
                 matches!(
-                    replayed.expect("the read-back lasso replays").settlement,
-                    ModelTraceSettlement::Reproduced {
+                    replayed.expect("the read-back lasso replays").settlement(),
+                    ModelTraceObservation::Reproduced {
                         value: ModelTraceValue::Truth(false),
                         ..
                     }
@@ -1635,9 +1634,12 @@ fn the_callers_i2_work_units_bounds_the_replay_re_read_and_a_refusal_names_it() 
 
     let replay = replay_under_work(&world, &cx, 5_000_000).expect("a raised bound replays");
     assert!(
-        matches!(replay.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replay.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{:?}",
-        replay.settlement
+        replay.settlement()
     );
 }
 
@@ -1770,8 +1772,8 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
         source
             .replay_with_fixture_output(payload, &Cancel::new())
             .expect("the uncancelled source witness replays")
-            .settlement,
-        ModelTraceSettlement::Reproduced { .. }
+            .settlement(),
+        ModelTraceObservation::Reproduced { .. }
     ));
     for cause in [
         filament_exact::CancelCause::Requested,
@@ -1800,8 +1802,8 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
             package
                 .replay_with_fixture_output(payload, &Cancel::new())
                 .expect("the uncancelled package witness replays")
-                .settlement,
-            ModelTraceSettlement::Reproduced { .. }
+                .settlement(),
+            ModelTraceObservation::Reproduced { .. }
         ));
         for cause in [
             filament_exact::CancelCause::Requested,

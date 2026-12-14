@@ -183,6 +183,8 @@ pub(crate) struct Policy {
     pub(crate) check_entries: &'static [(&'static str, &'static [&'static str])],
     /// Settlement boundaries with checked inputs, separate from certificate routes.
     pub(crate) settlement_entries: &'static [&'static str],
+    /// Replay observations and decisions excluded from settlement evidence inputs.
+    pub(crate) replay_decision_types: &'static [&'static str],
     /// Each codec function with its codec class.
     pub(crate) codec: &'static [(&'static str, &'static str)],
     pub(crate) codec_classes: &'static [&'static str],
@@ -706,7 +708,11 @@ impl Check<'_> {
             return;
         }
         let name = self.index.name_of(id);
-        let producer = |name: &str| self.policy.producer_types.contains(&name);
+        let producer = |name: &str| {
+            self.policy.producer_types.contains(&name)
+                || (walk.reject_replay_decisions
+                    && self.policy.replay_decision_types.contains(&name))
+        };
         // An implementation of a producer trait carries the trait's behaviour,
         // unless the checker defines it or it is the checked package.
         let implementation = record.implements.iter().any(|name| producer(name))
@@ -806,6 +812,7 @@ impl Check<'_> {
                     continue;
                 };
                 let mut walk = Taken {
+                    reject_replay_decisions: self.policy.settlement_entries.contains(path),
                     generics: generics_of(value.impl_generics.as_ref(), &signature.generics),
                     self_type: value.self_type,
                     seen: BTreeSet::new(),
@@ -1135,6 +1142,7 @@ struct Sites {
 
 /// The walk of one check entry's parameter types.
 struct Taken {
+    reject_replay_decisions: bool,
     generics: HashMap<String, Vec<syn::TypeParamBound>>,
     self_type: Option<usize>,
     seen: BTreeSet<usize>,
