@@ -18,6 +18,7 @@ impl PlanLedger {
     /// Keep one item meter across all finite replay admissions and executions.
     /// Protocol expressions taking a separate scalar view draw work from the
     /// same item and observe the same cancellation.
+    #[implements("FR-255-AC-68", "FR-255-AC-69")]
     pub fn for_finite_replay(item: &fsl_foundation::budget::Budget) -> Self {
         let meter = item.meter();
         Self {
@@ -29,6 +30,7 @@ impl PlanLedger {
     }
 
     /// Borrow the item meter without resetting its admitted prefix.
+    #[implements("FR-255-AC-68", "FR-255-AC-69")]
     pub fn meter(&self) -> std::sync::MutexGuard<'_, Meter> {
         self.meter.lock().expect("evaluation meter lock")
     }

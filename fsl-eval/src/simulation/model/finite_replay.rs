@@ -12,6 +12,7 @@ use filament_checked::key::DeclarationKey;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision, DocumentRef};
 use fsl_semantics::model::state::StatePopulation;
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type SetupBudget<'a> = fsl_eval_kernel::policy_budget::Budget<'a, PolicyStateError>;
@@ -29,6 +30,7 @@ pub enum FiniteReplayAdmissionError {
 
 /// Pay for a complete copy before allocating even its outer vectors. The
 /// worker request and each protocol subject retain separate owned copies.
+#[implements("FR-255-AC-68")]
 pub(super) fn admit_copy(
     budget: &SetupBudget<'_>,
     universes: &[PopulationUniverse],
@@ -57,6 +59,7 @@ pub(super) fn admit_copy(
 
 /// Check the population and key order once on every construction path.
 /// Only finite replay supplies a paid visitor.
+#[implements("FR-120-AC-7", "FR-255-AC-68")]
 pub(super) fn admit_universes(
     supplied: Vec<PopulationUniverse>,
     populations: &[StatePopulation],
@@ -138,6 +141,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The first structural failure, accounting denial or cancellation.
+    #[implements("FR-255-AC-68")]
     pub fn for_finite_replay(
         input: ModelCheckInput<'a>,
         packages: &'a ModelPackageInput,
@@ -199,6 +203,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The original accounting stop or cancellation before the copy.
+    #[implements("FR-255-AC-68")]
     pub fn finite_replay_simulation(&self) -> Result<ModelSimulationRequest<'a>, PolicyStateError> {
         let request = &self.worker_request;
         admit_copy(

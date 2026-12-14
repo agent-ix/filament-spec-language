@@ -3195,6 +3195,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
     #[implements("FR-226-AC-13")]
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-255-AC-68")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -5776,6 +5777,7 @@ impl<'a> ModelSystem<'a> {
     /// The original instance admission, scalar accounting, cancellation or
     /// allocation/encoding refusal; no partial instance list is returned.
     #[implements("FR-125-AC-8", "FR-125-AC-10")]
+    #[implements("FR-255-AC-69")]
     pub fn instances_with_meter(
         &self,
         over: &ValueType,
@@ -5905,6 +5907,7 @@ impl<'a> ModelSystem<'a> {
         Ok(None)
     }
 
+    #[implements("FR-255-AC-69")]
     fn overlaps_with_budget(
         &self,
         population: &fsl_semantics::model::state::StatePopulation,
