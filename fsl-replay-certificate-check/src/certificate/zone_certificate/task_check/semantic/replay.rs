@@ -15,7 +15,7 @@ use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     AllowancePhase, ModelSimState, TaskProductJob, TaskProductPlan, TaskProductReplayRefusal,
-    TaskProductStateKeyRefusal, TaskProductTrace, TimedState, TimedSystem,
+    TaskProductStateKeyRefusal, TimedState, TimedSystem,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::task_transition::{
@@ -61,6 +61,18 @@ pub(in super::super) enum ReplayStop<E> {
 
 type Check<T, E> = Result<T, ReplayStop<E>>;
 
+/// Borrowed native steps: admission need not clone an immutable input path.
+pub(super) struct Sequence<'a> {
+    pub initial_state: usize,
+    pub steps: Vec<Step<'a>>,
+    pub lasso_entry: Option<usize>,
+}
+
+pub(super) struct Step<'a> {
+    pub delay: &'a Rational,
+    pub transition: &'a TaskProductTransition,
+}
+
 /// Internal execution registers. Slots, activation counts and pending indices
 /// are algorithm storage; native jobs and transition identities remain shared.
 struct Frame {
@@ -84,7 +96,7 @@ struct Candidate {
     jobs: Vec<TaskProductJob>,
     changes: Vec<(usize, ModelTransition)>,
     high: bool,
-    activations: Vec<TaskTransitionIdentity>,
+    activations: Vec<usize>,
 }
 
 struct Scheduled {
@@ -118,7 +130,7 @@ pub(in super::super) fn replay<R: ReplayResources>(
     source: &TimedSystem<'_, '_>,
     plan: &TaskProductPlan<'_>,
     source_ceilings: &[Rational],
-    trace: &TaskProductTrace,
+    trace: &Sequence<'_>,
     post_keys: &[&StateKey],
     resources: &R,
 ) -> Check<(), R::Stop> {
@@ -287,42 +299,6 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             .ok_or(ReplayStop::Product(TaskProductReplayRefusal::Transition))
     }
 
-    fn transition(
-        &self,
-        job: &TaskProductJob,
-        action: TaskTransitionAction,
-    ) -> Check<TaskTransitionIdentity, R::Stop> {
-        self.charge(1)?;
-        let task = self.task(job.task_index)?;
-        self.charge(
-            task.name()
-                .len()
-                .saturating_add(self.plan.task_set.name().len()),
-        )?;
-        if !self.resources.retain(
-            task.name()
-                .len()
-                .saturating_add(self.plan.task_set.name().len()),
-        ) {
-            return Err(ReplayStop::Resource(self.resources.denied()));
-        }
-        Ok(TaskTransitionIdentity {
-            action,
-            task_set: self.plan.task_set.name().to_owned(),
-            task: task.name().to_owned(),
-            job: job.occurrence,
-            slot: job.slot,
-            generation: job.generation,
-            release: self.clone_transition(&job.release)?,
-            source_transition: None,
-            demand: self.copy_rational(&job.demand)?,
-            jitter: self.copy_rational(&job.jitter)?,
-            deadline: self.copy_rational(&job.deadline)?,
-            priority: task.priority(),
-            budget_delta: None,
-        })
-    }
-
     fn static_identity(
         &self,
         step: usize,
@@ -388,17 +364,21 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         &self,
         step: usize,
         supplied: &TaskTransitionIdentity,
-        derived: &TaskTransitionIdentity,
+        job: &TaskProductJob,
+        source_transition: Option<&ModelTransition>,
+        budget_delta: Option<&Rational>,
     ) -> Check<(), R::Stop> {
+        let task = self.task(job.task_index)?;
         macro_rules! field {
-            ($name:literal, $field:ident, $kind:ident) => {{
+            ($name:literal, $field:ident, $actual:expr, $kind:ident) => {{
                 self.charge(1)?;
-                if supplied.$field != derived.$field {
+                let actual = $actual;
+                if supplied.$field != actual {
                     return self.member(
                         Some(step),
                         concat!("/transition/", $name),
                         self.shown(Diagnostic::$kind(&supplied.$field))?,
-                        self.shown(Diagnostic::$kind(&derived.$field))?,
+                        self.shown(Diagnostic::$kind(&actual))?,
                     );
                 }
             }};
@@ -407,28 +387,28 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             supplied
                 .task_set
                 .len()
-                .saturating_add(derived.task_set.len()),
+                .saturating_add(self.plan.task_set.name().len()),
         )?;
-        field!("taskset", task_set, Text);
-        self.charge(supplied.task.len().saturating_add(derived.task.len()))?;
-        field!("task", task, Text);
-        field!("job", job, Count);
-        field!("slot", slot, Count);
-        field!("generation", generation, Count);
+        field!("taskset", task_set, self.plan.task_set.name(), Text);
+        self.charge(supplied.task.len().saturating_add(task.name().len()))?;
+        field!("task", task, task.name(), Text);
+        field!("job", job, job.occurrence, Count);
+        field!("slot", slot, job.slot, Count);
+        field!("generation", generation, job.generation, Count);
         if !self.admitted(funding::same_transition(
             self.resources,
             &supplied.release,
-            &derived.release,
+            &job.release,
         ))? {
             return self.member(
                 Some(step),
                 "/transition/release",
                 self.shown(Diagnostic::Transition(&supplied.release))?,
-                self.shown(Diagnostic::Transition(&derived.release))?,
+                self.shown(Diagnostic::Transition(&job.release))?,
             );
         }
         self.charge(1)?;
-        let same_source = match (&supplied.source_transition, &derived.source_transition) {
+        let same_source = match (supplied.source_transition.as_ref(), source_transition) {
             (None, None) => true,
             (Some(left), Some(right)) => {
                 self.admitted(funding::same_transition(self.resources, left, right))?
@@ -440,13 +420,13 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 Some(step),
                 "/transition/source_transition",
                 self.shown(Diagnostic::OptionalTransition(&supplied.source_transition))?,
-                self.shown(Diagnostic::OptionalTransition(&derived.source_transition))?,
+                self.shown(Diagnostic::BorrowedTransition(source_transition))?,
             );
         }
         for (name, a, b) in [
-            ("demand", &supplied.demand, &derived.demand),
-            ("jitter", &supplied.jitter, &derived.jitter),
-            ("deadline", &supplied.deadline, &derived.deadline),
+            ("demand", &supplied.demand, &job.demand),
+            ("jitter", &supplied.jitter, &job.jitter),
+            ("deadline", &supplied.deadline, &job.deadline),
         ] {
             self.charge(1)?;
             if !self.cmp(a, b)?.is_eq() {
@@ -458,11 +438,21 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 );
             }
         }
-        field!("priority", priority, Priority);
-        if let (Some(left), Some(right)) = (&supplied.budget_delta, &derived.budget_delta) {
-            self.cmp(left, right)?;
+        field!("priority", priority, task.priority(), Priority);
+        self.charge(1)?;
+        let same_budget = match (supplied.budget_delta.as_ref(), budget_delta) {
+            (None, None) => true,
+            (Some(left), Some(right)) => self.cmp(left, right)?.is_eq(),
+            _ => false,
+        };
+        if !same_budget {
+            return self.member(
+                Some(step),
+                "/transition/budget_delta",
+                self.shown(Diagnostic::Budget(&supplied.budget_delta))?,
+                self.shown(Diagnostic::BorrowedBudget(budget_delta))?,
+            );
         }
-        field!("budget_delta", budget_delta, Budget);
         Ok(())
     }
 
@@ -584,22 +574,19 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         }))
     }
 
-    fn scheduled_identity(
+    fn scheduled_budget(
         &self,
         frame: &Frame,
         selected: &Scheduled,
-    ) -> Check<TaskTransitionIdentity, R::Stop> {
+    ) -> Check<Option<Rational>, R::Stop> {
         let job = &frame.live[selected.index];
-        let mut identity = self.transition(job, selected.action)?;
         if selected.action == TaskTransitionAction::BudgetChange {
-            let source = &frame.changes[0].1;
-            identity.source_transition = Some(self.clone_transition(source)?);
             let Wcet::Dual { lo, hi } = self.task(job.task_index)?.wcet() else {
                 return Err(ReplayStop::Product(TaskProductReplayRefusal::Transition));
             };
-            identity.budget_delta = Some(self.sub(hi, lo)?);
+            return Ok(Some(self.sub(hi, lo)?));
         }
-        Ok(identity)
+        Ok(None)
     }
 
     fn commit_scheduler(&self, frame: &mut Frame, selected: Scheduled) -> Check<(), R::Stop> {
@@ -883,17 +870,19 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         AllowancePhase::Lo
                     },
                 };
-                let mut identity = self.transition(&job, TaskTransitionAction::Activate)?;
-                identity.source_transition = Some(self.clone_transition(step.transition())?);
-                self.push(&mut activations, identity)?;
+                self.push(&mut activations, jobs.len())?;
                 self.push(&mut jobs, job)?;
             }
             if !enabled {
                 continue;
             }
             self.sort(&mut activations, |a, b| {
-                self.charge(a.task.len().saturating_add(b.task.len()).saturating_add(1))?;
-                Ok(a.task.cmp(&b.task))
+                let (a, b) = (
+                    self.task(jobs[*a].task_index)?.name(),
+                    self.task(jobs[*b].task_index)?.name(),
+                );
+                self.charge(a.len().saturating_add(b.len()).saturating_add(1))?;
+                Ok(a.cmp(b))
             })?;
             self.push(
                 &mut candidates,
@@ -939,13 +928,23 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                 equal,
             } => {
                 self.charge(1)?;
-                let end = at.checked_add(value.len()).ok_or(ReplayStop::Resource(self.resources.allocation()))?;
-                let recorded = expected.get(*at..end).unwrap_or_else(|| expected.get(*at..).unwrap_or_default());
+                let end = at
+                    .checked_add(value.len())
+                    .ok_or(ReplayStop::Resource(self.resources.allocation()))?;
+                let recorded = expected
+                    .get(*at..end)
+                    .unwrap_or_else(|| expected.get(*at..).unwrap_or_default());
                 // This sink emits no duplicate bytes. Use the same native
                 // paired-byte comparison as transition identity admission;
                 // fragment construction and retained cache bytes are funded
                 // by their respective encoders, including on a mismatch.
-                *equal &= self.admitted(funding::compare_bytes(self.resources, value.as_bytes(), recorded))?.is_eq();
+                *equal &= self
+                    .admitted(funding::compare_bytes(
+                        self.resources,
+                        value.as_bytes(),
+                        recorded,
+                    ))?
+                    .is_eq();
                 *at = end;
                 Ok(())
             }
@@ -1190,7 +1189,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         Ok(text)
     }
 
-    fn run(&self, trace: &TaskProductTrace, keys: &[&StateKey]) -> Check<(), R::Stop> {
+    fn run(&self, trace: &Sequence<'_>, keys: &[&StateKey]) -> Check<(), R::Stop> {
         self.charge(1)?;
         let synthetic = matches!(
             trace.steps.last().map(|step| &step.transition),
@@ -1274,12 +1273,16 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         self.charge(candidates.len())?;
                         self.commit_source(&mut state, candidates.remove(index))?;
                     } else if let Some(index) = activating {
-                        let first = &candidates[index].activations[0];
+                        let first = &candidates[index].jobs[candidates[index].activations[0]];
                         return self.member(
                             Some(at),
                             "/transition/type",
                             "transition".to_owned(),
-                            format!("task-transition activate {}#{}", first.task, first.job),
+                            format!(
+                                "task-transition activate {}#{}",
+                                self.task(first.task_index)?.name(),
+                                first.occurrence
+                            ),
                         );
                     } else {
                         return self.member(
@@ -1301,17 +1304,17 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     let mut exact = None;
                     for (index, candidate) in candidates.iter().enumerate() {
                         for activation in &candidate.activations {
+                            let activation = &candidate.jobs[*activation];
+                            let task = self.task(activation.task_index)?.name();
                             self.charge(
-                                activation
-                                    .task
-                                    .len()
+                                task.len()
                                     .saturating_add(identity.task.len())
                                     .saturating_add(1),
                             )?;
                             first.get_or_insert(index);
-                            if activation.task == identity.task {
+                            if task == identity.task {
                                 named.get_or_insert(index);
-                                if activation.job == identity.job {
+                                if activation.occurrence == identity.job {
                                     exact.get_or_insert(index);
                                 }
                             }
@@ -1327,6 +1330,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                     };
                     let chosen = &candidates[index];
                     for (offset, derived) in chosen.activations.iter().enumerate() {
+                        let derived = &chosen.jobs[*derived];
                         self.charge(1)?;
                         let index = at
                             .checked_add(offset)
@@ -1336,7 +1340,11 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                                 Some(index),
                                 "/transition",
                                 "end of trace".to_owned(),
-                                format!("activate {}#{}", derived.task, derived.job),
+                                format!(
+                                    "activate {}#{}",
+                                    self.task(derived.task_index)?.name(),
+                                    derived.occurrence
+                                ),
                             );
                         };
                         let TaskProductTransition::Task(supplied) = &step.transition else {
@@ -1344,7 +1352,11 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                                 Some(index),
                                 "/transition",
                                 self.shown(Diagnostic::Step(&step.transition))?,
-                                format!("activate {}#{}", derived.task, derived.job),
+                                format!(
+                                    "activate {}#{}",
+                                    self.task(derived.task_index)?.name(),
+                                    derived.occurrence
+                                ),
                             );
                         };
                         if supplied.action != TaskTransitionAction::Activate {
@@ -1352,7 +1364,11 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                                 Some(index),
                                 "/transition",
                                 self.shown(Diagnostic::Step(&step.transition))?,
-                                format!("activate {}#{}", derived.task, derived.job),
+                                format!(
+                                    "activate {}#{}",
+                                    self.task(derived.task_index)?.name(),
+                                    derived.occurrence
+                                ),
                             );
                         }
                         if offset > 0 {
@@ -1366,7 +1382,7 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             }
                             self.static_identity(index, supplied)?;
                         }
-                        self.compare(index, supplied, derived)?;
+                        self.compare(index, supplied, derived, Some(&chosen.source), None)?;
                     }
                     let consumed = chosen.activations.len();
                     self.charge(candidates.len())?;
@@ -1383,8 +1399,8 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             "no enabled step with this action".to_owned(),
                         );
                     };
-                    let derived = self.scheduled_identity(&state, &selected)?;
-                    if supplied.action != derived.action {
+                    let budget = self.scheduled_budget(&state, &selected)?;
+                    if supplied.action != selected.action {
                         return self.member(
                             Some(at),
                             "/transition",
@@ -1392,7 +1408,15 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                             "no enabled step with this action".to_owned(),
                         );
                     }
-                    self.compare(at, supplied, &derived)?;
+                    let source = (selected.action == TaskTransitionAction::BudgetChange)
+                        .then(|| &state.changes[0].1);
+                    self.compare(
+                        at,
+                        supplied,
+                        &state.live[selected.index],
+                        source,
+                        budget.as_ref(),
+                    )?;
                     self.commit_scheduler(&mut state, selected)?;
                     1
                 }

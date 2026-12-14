@@ -25,7 +25,9 @@ pub(in super::super) enum Diagnostic<'a> {
     Priority(&'a Option<u64>),
     Transition(&'a ModelTransition),
     OptionalTransition(&'a Option<ModelTransition>),
+    BorrowedTransition(Option<&'a ModelTransition>),
     Budget(&'a Option<Rational>),
+    BorrowedBudget(Option<&'a Rational>),
     Step(&'a TaskProductTransition),
     Action(&'a TaskTransitionAction),
 }
@@ -55,64 +57,29 @@ impl Scope<'_, '_> {
         }
     }
 
-    /// Admit the native storage of one supplied task step before cloning it.
+    /// Admit the native representations of one borrowed immutable task step.
     #[implements("FR-237-AC-16")]
-    pub(crate) fn copy_task_transition(
+    fn admit_task_transition(
         &self,
         transition: &TaskProductTransition,
-    ) -> Result<TaskProductTransition, TaskReplayResourceRefusal> {
+    ) -> Result<(), TaskReplayResourceRefusal> {
         self.work(1)?;
         match transition {
             TaskProductTransition::Source(source) => {
                 self.canonical_text(source)?;
-                super::funding::transition_clone_work(self, source).map_err(|stop| match stop {
-                    super::funding::Stop::Allocation => TaskReplayResourceRefusal::Allocation,
-                    _ => self.denied(),
-                })?;
-                self.retain(source.retained_bytes())?;
-                Ok(TaskProductTransition::Source(source.clone()))
             }
             TaskProductTransition::Task(task) => {
                 // Admit exact scalar representations without constructing and
                 // discarding the entire human-readable step diagnostic.
                 self.task_debug(task)?;
-                self.retain(size_of::<TaskTransitionIdentity>())?;
-                self.work((task.task_set.len() + task.task.len()) as u64)?;
-                self.retain(task.task_set.len() + task.task.len())?;
                 if let Some(source) = &task.source_transition {
                     self.canonical_text(source)?;
-                    super::funding::transition_clone_work(self, source)
-                        .map_err(|_| self.denied())?;
-                    self.retain(source.retained_bytes())?;
                 }
                 self.canonical_text(&task.release)?;
-                super::funding::transition_clone_work(self, &task.release)
-                    .map_err(|_| self.denied())?;
-                self.retain(task.release.retained_bytes())?;
-                Ok(TaskProductTransition::Task(Box::new(
-                    TaskTransitionIdentity {
-                        action: task.action,
-                        task_set: task.task_set.clone(),
-                        task: task.task.clone(),
-                        job: task.job,
-                        slot: task.slot,
-                        generation: task.generation,
-                        release: task.release.clone(),
-                        source_transition: task.source_transition.clone(),
-                        demand: self.copy_rational(&task.demand)?,
-                        jitter: self.copy_rational(&task.jitter)?,
-                        deadline: self.copy_rational(&task.deadline)?,
-                        priority: task.priority,
-                        budget_delta: task
-                            .budget_delta
-                            .as_ref()
-                            .map(|delta| self.copy_rational(delta))
-                            .transpose()?,
-                    },
-                )))
             }
-            TaskProductTransition::TerminalStutter => Ok(TaskProductTransition::TerminalStutter),
+            TaskProductTransition::TerminalStutter => {}
         }
+        Ok(())
     }
 
     #[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
@@ -121,20 +88,79 @@ impl Scope<'_, '_> {
         &self,
         source: &TimedSystem<'_, '_>,
         claim: &filament_checked::model::task::CheckedScheduleClaim,
-        trace: &fsl_eval::simulation::model::TaskProductTrace,
-        post_keys: &[&StateKey],
+        counterexample: &fsl_replay_base::model_check::counterexample::TemporalCounterexample<
+            TaskProductTransition,
+        >,
     ) -> Result<(), TaskProductTraceReplayRefusal> {
         use TaskProductTraceReplayRefusal as Refused;
+        let mut steps = Vec::new();
+        let mut keys = Vec::new();
+        for (index, step) in counterexample.prefix.iter().enumerate() {
+            self.work(1).map_err(Refused::Resources)?;
+            let delay = step.delay.as_ref().ok_or_else(|| Refused::MissingDelay {
+                pointer: format!("/prefix/{index}/delay"),
+            })?;
+            self.admit_delay(delay).map_err(Refused::Resources)?;
+            self.admit_task_transition(&step.transition)
+                .map_err(Refused::Resources)?;
+            self.push_task_replay_value(
+                &mut steps,
+                super::replay::Step {
+                    delay,
+                    transition: &step.transition,
+                },
+            )?;
+            self.push_task_replay_value(&mut keys, &step.post_state)?;
+        }
+        if let Some(lasso) = counterexample
+            .lasso
+            .as_ref()
+            .filter(|lasso| lasso.terminal_stutter)
+        {
+            let delay =
+                lasso
+                    .terminal_stutter_delay
+                    .as_ref()
+                    .ok_or_else(|| Refused::MissingDelay {
+                        pointer: "/loop/0/delay".to_owned(),
+                    })?;
+            self.admit_delay(delay).map_err(Refused::Resources)?;
+            self.push_task_replay_value(
+                &mut steps,
+                super::replay::Step {
+                    delay,
+                    transition: &TaskProductTransition::TerminalStutter,
+                },
+            )?;
+        }
+        let trace = super::replay::Sequence {
+            initial_state: counterexample.initial_state,
+            steps,
+            lasso_entry: counterexample.lasso.as_ref().map(|lasso| lasso.entry),
+        };
         let plan =
             super::plan::select(source, claim, self).map_err(|stop| self.task_replay_stop(stop))?;
         let ceilings = self.source_ceilings(source).map_err(Refused::Resources)?;
-        super::replay::replay(source, &plan, &ceilings, trace, post_keys, self).map_err(|error| {
+        super::replay::replay(source, &plan, &ceilings, &trace, &keys, self).map_err(|error| {
             match error {
                 ReplayStop::Product(error) => Refused::Product(error),
                 ReplayStop::StateKey(error) => Refused::StateKey(error),
                 ReplayStop::Resource(error) => Refused::Resources(error),
             }
         })
+    }
+
+    fn admit_delay(&self, value: &Rational) -> Result<(), TaskReplayResourceRefusal> {
+        for part in [value.numerator(), value.denominator()] {
+            self.work(1)?;
+            self.charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::GraphResultRetain).size(
+                    filament_exact::LimitKind::IntegerBits,
+                    part.magnitude_bits(),
+                ),
+            )?;
+        }
+        Ok(())
     }
 
     #[implements("FR-237-AC-16")]
@@ -211,6 +237,10 @@ impl Scope<'_, '_> {
             Diagnostic::Priority(value) => self.format(value),
             Diagnostic::Transition(value) => self.format(value),
             Diagnostic::OptionalTransition(value) => self.format(value),
+            Diagnostic::BorrowedTransition(value) => self.format(&value),
+            Diagnostic::BorrowedBudget(value) => {
+                self.format(&value.map(|value| self.rational_debug(value)).transpose()?)
+            }
             Diagnostic::Budget(value) => self.format(
                 &value
                     .as_ref()
