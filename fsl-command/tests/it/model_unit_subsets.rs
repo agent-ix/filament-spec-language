@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-106-AC-91: a snapshot of a model unit is checked against the
+//! FR-106-AC-91 and AC-92: a snapshot of a model unit is checked against the
 //! `subsets` its objects declare, after completeness and closure.
 
 use fsl_command::command;
@@ -12,7 +12,11 @@ use crate::model_unit_request::source;
 const SUBSETS: &str = "language \"ix:native\" edition \"1-draft\";
 domain \"example/subsets\";
 object Item { }
-object Box { labels: Item [0, 3]; warnings: Item [0, 3] subsets labels; }
+object Box {
+  labels: Item [0, 3];
+  warnings: Item [0, 3] subsets labels;
+  operation touch(): Boolean modifies self.labels;
+}
 population items: Item;
 population boxes: Box;
 ";
@@ -21,6 +25,7 @@ const SUBSETS_PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";
 profile P = \"filament.model.complete/v1\";
 model M = \"example/subsets\";
 invariant Holds using P on M::Box at current { true }
+post AfterTouch using P on M::Box::touch { true }
 ";
 
 /// FR-106-AC-91's scalar case: the `Child` of the inheritance fixture, whose
@@ -38,6 +43,20 @@ model M = \"example/scalars\";
 invariant Holds using P on M::Child at current { true }
 ";
 
+/// FR-106-AC-91's record case: the held values are whole records.
+const PAIRS: &str = "language \"ix:native\" edition \"1-draft\";
+domain \"example/pairs\";
+record Pair { a: Integer; b: Integer; }
+object Holder { pairs: Pair [0, 3]; chosen: Pair [0, 3] subsets pairs; }
+population holders: Holder;
+";
+
+const PAIRS_PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";
+profile P = \"filament.model.complete/v1\";
+model M = \"example/pairs\";
+invariant Holds using P on M::Holder at current { true }
+";
+
 fn references(keys: &[&str]) -> Value {
     json!({"set": keys.iter().map(|key| json!({"reference":
         {"population": "ix://example/subsets/items", "key": key}})).collect::<Vec<_>>()})
@@ -47,29 +66,56 @@ fn integers(values: &[&str]) -> Value {
     json!({"set": values.iter().map(|value| json!({"integer": value})).collect::<Vec<_>>()})
 }
 
-/// A snapshot of the `subsets` model: the `items` row lists `item_keys` and is
-/// `items_complete`; the one box `b1` holds the given `labels` and `warnings`.
-fn subsets_snapshot(
+fn pair(a: &str, b: &str) -> Value {
+    json!({"record": {"type": "ix://example/pairs/Pair",
+        "fields": {"a": {"integer": a}, "b": {"integer": b}}}})
+}
+
+/// One box of a `subsets` snapshot: its key, `labels` and `warnings`.
+type BoxRow<'a> = (&'a str, &'a [&'a str], &'a [&'a str]);
+
+/// A snapshot of the `subsets` model taken as `observation`: the `items` row
+/// lists `item_keys` and is `items_complete`, and `boxes` are the objects of
+/// the `boxes` row in the given order.
+fn boxes_snapshot(
+    observation: &str,
     items_complete: bool,
     item_keys: &[&str],
-    labels: &[&str],
-    warnings: &[&str],
+    boxes: &[BoxRow<'_>],
 ) -> Value {
     let item = |key: &&str| json!({"key": key, "type": "ix://example/subsets/Item", "fields": {}});
+    let row = |(key, labels, warnings): &BoxRow<'_>| {
+        json!({"key": key, "type": "ix://example/subsets/Box",
+            "fields": {"labels": references(labels), "warnings": references(warnings)}})
+    };
     json!({
         "format": "filament.state.snapshot/v1",
-        "identity": {"authority": "agent-ix", "identity": "test:subsets:current"},
-        "observation": "current",
+        "identity": {"authority": "agent-ix", "identity": format!("test:subsets:{observation}")},
+        "observation": observation,
         "anchor": {"kind": "handler", "name": "validate"},
         "model": {"identity": "example/subsets"},
         "populations": [
             {"population": "ix://example/subsets/items", "complete": items_complete,
              "objects": item_keys.iter().map(item).collect::<Vec<_>>()},
             {"population": "ix://example/subsets/boxes", "complete": true,
-             "objects": [{"key": "b1", "type": "ix://example/subsets/Box",
-                "fields": {"labels": references(labels), "warnings": references(warnings)}}]},
+             "objects": boxes.iter().map(row).collect::<Vec<_>>()},
         ],
     })
+}
+
+/// A `current` snapshot of the `subsets` model with the one box `b1`.
+fn subsets_snapshot(
+    items_complete: bool,
+    item_keys: &[&str],
+    labels: &[&str],
+    warnings: &[&str],
+) -> Value {
+    boxes_snapshot(
+        "current",
+        items_complete,
+        item_keys,
+        &[("b1", labels, warnings)],
+    )
 }
 
 /// A snapshot of the `scalars` model: one child `c1` holding the given
@@ -89,31 +135,46 @@ fn scalars_snapshot(items: &[&str], few: &[&str]) -> Value {
     })
 }
 
-/// Runs the `Holds` clause of `program` over `population`'s object `key` in
-/// `snapshot` through `fsl run`: the exit code and the result document.
-fn run_clause(
+/// A snapshot of the `pairs` model: one holder `h1` with the given records.
+fn pairs_snapshot(pairs: &[Value], chosen: &[Value]) -> Value {
+    json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:pairs:current"},
+        "observation": "current",
+        "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "example/pairs"},
+        "populations": [
+            {"population": "ix://example/pairs/holders", "complete": true,
+             "objects": [{"key": "h1", "type": "ix://example/pairs/Holder",
+                "fields": {"pairs": {"set": pairs}, "chosen": {"set": chosen}}}]},
+        ],
+    })
+}
+
+/// Writes `files` and a `native-run/1` request over them and runs it: the
+/// exit code and the result document.
+fn run_files(
     model: &str,
     program: &str,
-    (population, key): (&str, &str),
-    snapshot: &Value,
+    files: &[(&str, Value)],
+    observations: Value,
+    selection: Value,
 ) -> (u8, Value) {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
     std::fs::write(dir.join("model.fsl"), model).unwrap();
     std::fs::write(dir.join("program.fsl"), program).unwrap();
     std::fs::create_dir_all(dir.join("data")).unwrap();
-    std::fs::write(
-        dir.join("data/current.json"),
-        serde_json::to_vec(snapshot).unwrap(),
-    )
-    .unwrap();
+    for (name, document) in files {
+        std::fs::write(
+            dir.join("data").join(name),
+            serde_json::to_vec(document).unwrap(),
+        )
+        .unwrap();
+    }
     let request = json!({"format": "native-run/1", "request": {
         "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
-        "clause": {
-            "selection": {"clause": {"name": "Holds", "observation": "current",
-                "self": {"population": population, "key": key},
-                "anchor": {"kind": "handler", "name": "validate"}}},
-            "observations": {"current": "data/current.json"}},
+        "clause": {"selection": selection, "observations": observations},
         "program": {"source": source("program.fsl")}}});
     let path = dir.join("run.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -135,21 +196,76 @@ fn run_clause(
     }
 }
 
-fn run_subsets(snapshot: &Value) -> (u8, Value) {
-    run_clause(
-        SUBSETS,
-        SUBSETS_PROGRAM,
-        ("ix://example/subsets/boxes", "b1"),
+/// Runs the `Holds` invariant over `population`'s object `key` in the
+/// `current` `snapshot`.
+fn run_current(
+    (model, program): (&str, &str),
+    (population, key): (&str, &str),
+    snapshot: &Value,
+) -> (u8, Value) {
+    run_files(
+        model,
+        program,
+        &[("current.json", snapshot.clone())],
+        json!({"current": "data/current.json"}),
+        json!({"clause": {"name": "Holds", "observation": "current",
+            "self": {"population": population, "key": key},
+            "anchor": {"kind": "handler", "name": "validate"}}}),
+    )
+}
+
+fn run_subsets(snapshot: &Value, key: &str) -> (u8, Value) {
+    run_current(
+        (SUBSETS, SUBSETS_PROGRAM),
+        ("ix://example/subsets/boxes", key),
         snapshot,
     )
 }
 
 fn run_scalars(snapshot: &Value) -> (u8, Value) {
-    run_clause(
-        SCALARS,
-        SCALARS_PROGRAM,
+    run_current(
+        (SCALARS, SCALARS_PROGRAM),
         ("ix://example/scalars/children", "c1"),
         snapshot,
+    )
+}
+
+fn run_pairs(snapshot: &Value) -> (u8, Value) {
+    run_current(
+        (PAIRS, PAIRS_PROGRAM),
+        ("ix://example/pairs/holders", "h1"),
+        snapshot,
+    )
+}
+
+/// Runs the `AfterTouch` postcondition of `b1.touch()` over the invocation
+/// of `pre` and `post`.
+fn run_invocation(pre: &Value, post: &Value) -> (u8, Value) {
+    let identity = |observation: &str| json!({"authority": "agent-ix", "identity": format!("test:subsets:{observation}")});
+    let invocation = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:subsets:invocation"},
+        "model": {"identity": "example/subsets"},
+        "context": "ix://example/subsets/Box",
+        "operation": "touch",
+        "self": {"population": "ix://example/subsets/boxes", "key": "b1"},
+        "pre": {"identity": identity("pre")},
+        "post": {"identity": identity("post")},
+        "parameters": {},
+        "result": {"boolean": true},
+        "created": [],
+        "deleted": [],
+    });
+    run_files(
+        SUBSETS,
+        SUBSETS_PROGRAM,
+        &[
+            ("invocation.json", invocation),
+            ("pre.json", pre.clone()),
+            ("post.json", post.clone()),
+        ],
+        json!({"i": "data/invocation.json", "pre": "data/pre.json", "post": "data/post.json"}),
+        json!({"clause": {"name": "AfterTouch", "observation": "i"}}),
     )
 }
 
@@ -163,17 +279,23 @@ fn assert_refusal(outcome: &(u8, Value), exit_code: u8, code: &str, cause: &str)
     refusal.clone()
 }
 
+fn assert_violation(outcome: &(u8, Value), object: &str) -> Value {
+    let refusal = assert_refusal(outcome, 20, "invalid_runtime_input", "subsetting-violation");
+    assert_eq!(refusal["fields"]["object"], object, "{refusal}");
+    refusal
+}
+
 #[test]
 #[trace("FR-106-AC-91")]
 fn run_refuses_subsets_violation_in_snapshot() {
-    let refusal = assert_refusal(
-        &run_subsets(&subsets_snapshot(true, &["i1", "i2"], &["i1"], &["i2"])),
-        20,
-        "invalid_runtime_input",
-        "subsetting-violation",
+    let refusal = assert_violation(
+        &run_subsets(
+            &subsets_snapshot(true, &["i1", "i2"], &["i1"], &["i2"]),
+            "b1",
+        ),
+        "b1",
     );
     let fields = &refusal["fields"];
-    assert_eq!(fields["object"], "b1", "{refusal}");
     assert!(
         fields["field"].as_str().unwrap().ends_with("/warnings"),
         "the subsetting field: {refusal}"
@@ -183,14 +305,11 @@ fn run_refuses_subsets_violation_in_snapshot() {
         "the subsetted field: {refusal}"
     );
 
-    let (exit, value) = run_subsets(&subsets_snapshot(
-        true,
-        &["i1", "i2"],
-        &["i1", "i2"],
-        &["i2"],
-    ));
+    let valid = subsets_snapshot(true, &["i1", "i2"], &["i1", "i2"], &["i2"]);
+    let (exit, value) = run_subsets(&valid, "b1");
     assert_eq!(exit, 0, "a valid subset admits: {value}");
-    let (exit, value) = run_subsets(&subsets_snapshot(true, &["i1", "i2"], &["i1"], &[]));
+    let empty = subsets_snapshot(true, &["i1", "i2"], &["i1"], &[]);
+    let (exit, value) = run_subsets(&empty, "b1");
     assert_eq!(exit, 0, "an empty subset admits: {value}");
 }
 
@@ -200,17 +319,37 @@ fn run_refuses_subsets_violation_in_snapshot() {
 #[trace("FR-106-AC-91", "FR-106-AC-4")]
 fn a_subsets_violation_follows_completeness_and_closure() {
     assert_refusal(
-        &run_subsets(&subsets_snapshot(false, &["i1", "i2"], &["i1"], &["i2"])),
+        &run_subsets(
+            &subsets_snapshot(false, &["i1", "i2"], &["i1"], &["i2"]),
+            "b1",
+        ),
         22,
         "incomplete_population",
         "incomplete-scope",
     );
     assert_refusal(
-        &run_subsets(&subsets_snapshot(true, &["i1"], &["i1"], &["i2"])),
+        &run_subsets(&subsets_snapshot(true, &["i1"], &["i1"], &["i2"]), "b1"),
         20,
         "dangling_reference",
         "absent-target-in-complete-population",
     );
+}
+
+/// FR-106-AC-91: snapshot admission reports the first violation in document
+/// order, so with `z1` listed before `a1` it names `z1`.
+#[test]
+#[trace("FR-106-AC-91", "FR-106-AC-93")]
+fn snapshot_admission_names_the_first_violating_object_in_document_order() {
+    let items = ["i1", "i2"];
+    let violating: &[&str] = &["i1"];
+    let outside: &[&str] = &["i2"];
+    let snapshot = boxes_snapshot(
+        "current",
+        true,
+        &items,
+        &[("z1", violating, outside), ("a1", violating, outside)],
+    );
+    assert_violation(&run_subsets(&snapshot, "a1"), "z1");
 }
 
 /// FR-106-AC-91: a scalar subset is compared by value, as a reference subset
@@ -218,16 +357,67 @@ fn a_subsets_violation_follows_completeness_and_closure() {
 #[test]
 #[trace("FR-106-AC-91")]
 fn run_refuses_a_scalar_subsets_violation_in_snapshot() {
-    let refusal = assert_refusal(
-        &run_scalars(&scalars_snapshot(&["1"], &["2"])),
-        20,
-        "invalid_runtime_input",
-        "subsetting-violation",
-    );
-    assert_eq!(refusal["fields"]["object"], "c1", "{refusal}");
+    assert_violation(&run_scalars(&scalars_snapshot(&["1"], &["2"])), "c1");
 
     let (exit, value) = run_scalars(&scalars_snapshot(&["1", "2"], &["2"]));
     assert_eq!(exit, 0, "a valid scalar subset admits: {value}");
     let (exit, value) = run_scalars(&scalars_snapshot(&["1"], &[]));
     assert_eq!(exit, 0, "an empty scalar subset admits: {value}");
+}
+
+/// FR-106-AC-91: a record is compared whole, so `Pair(1, 2)` is not
+/// `Pair(2, 1)`.
+#[test]
+#[trace("FR-106-AC-91")]
+fn run_compares_whole_records_in_a_subsets_check() {
+    let swapped = pairs_snapshot(&[pair("2", "1")], &[pair("1", "2")]);
+    assert_violation(&run_pairs(&swapped), "h1");
+
+    let equal = pairs_snapshot(&[pair("1", "2")], &[pair("1", "2")]);
+    let (exit, value) = run_pairs(&equal);
+    assert_eq!(exit, 0, "an equal pair admits: {value}");
+}
+
+/// FR-106-AC-92: an invocation's pre and post snapshots are each checked,
+/// pre before post, after both closures.
+#[test]
+#[trace("FR-106-AC-92")]
+fn an_invocation_checks_its_pre_and_post_snapshots_for_subsets() {
+    let items = ["i1", "i2"];
+    let good: &[&str] = &["i1"];
+    let none: &[&str] = &[];
+    let outside: &[&str] = &["i2"];
+    let valid =
+        |observation: &str| boxes_snapshot(observation, true, &items, &[("b1", good, none)]);
+    let bad = |observation: &str, key: &str| {
+        boxes_snapshot(
+            observation,
+            true,
+            &items,
+            &[("b1", good, none), (key, good, outside)],
+        )
+    };
+
+    let (exit, value) = run_invocation(&valid("pre"), &valid("post"));
+    assert_eq!(exit, 0, "a valid pair admits: {value}");
+    assert_violation(
+        &run_invocation(&bad("pre", "pre-bad"), &valid("post")),
+        "pre-bad",
+    );
+    assert_violation(
+        &run_invocation(&valid("pre"), &bad("post", "post-bad")),
+        "post-bad",
+    );
+    assert_violation(
+        &run_invocation(&bad("pre", "pre-bad"), &bad("post", "post-bad")),
+        "pre-bad",
+    );
+
+    let dangling = boxes_snapshot("post", true, &["i1"], &[("b1", good, outside)]);
+    assert_refusal(
+        &run_invocation(&bad("pre", "pre-bad"), &dangling),
+        20,
+        "dangling_reference",
+        "absent-target-in-complete-population",
+    );
 }

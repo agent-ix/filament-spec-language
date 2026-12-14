@@ -4073,6 +4073,21 @@ fn admit_invocation_documents(
         &post_values.clock_references,
     )?;
     document::check_context_closure(&[&pre_values, &post_values])?;
+    let mut subsetting_meter = document::subsetting_meter(ancestor_steps);
+    document::check_population_subsetting(
+        views,
+        types,
+        pre_snapshot,
+        &pre_values,
+        &mut subsetting_meter,
+    )?;
+    document::check_population_subsetting(
+        views,
+        types,
+        post_snapshot,
+        &post_values,
+        &mut subsetting_meter,
+    )?;
 
     // Check 9: self and context.
     let (pre_admitted, post_admitted, self_reference, receiver_pre, receiver_post) =
@@ -4490,6 +4505,13 @@ fn admit_pre_call(
         &values.clock_references,
     )?;
     document::check_context_closure(&[&values])?;
+    document::check_population_subsetting(
+        context.views,
+        context.types,
+        snapshot,
+        &values,
+        &mut document::subsetting_meter(context.ancestor_steps),
+    )?;
 
     // Check 9: self and context.
     let (admitted, self_reference, receiver_pre) = if state_machine {

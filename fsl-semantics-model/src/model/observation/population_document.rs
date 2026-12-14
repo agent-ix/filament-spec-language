@@ -155,42 +155,42 @@ fn copy(value: &str) -> Result<String, AdmissionFailure> {
     Ok(retained)
 }
 
-/// The elements FR-151's subsetting check compares for one field slot, in
-/// the slot's canonical order: each object reference by its object key, and
-/// each other leaf value (an integer, a text, an enumeration member) by its
-/// typed rendering, so a scalar subset is compared as a reference subset is.
-/// A reference and a scalar never compare equal.
+/// The elements FR-151's subsetting check compares for one field slot, in the
+/// slot's declared order: an option contributes its payload and a collection
+/// each of its elements, and every other value is one whole element. An
+/// object reference is compared by its object, and any other element by its
+/// whole typed value (a record's every field, a union's variant and payload,
+/// a scalar), so `Pair(a: 1, b: 2)` and `Pair(a: 2, b: 1)` differ and a
+/// nullary union member is one element. A reference and another value never
+/// compare equal.
 pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<String>, AdmissionFailure> {
     let FieldValue::Present(value) = slot else {
         return Ok(Vec::new());
     };
-    map_leaves(value, |leaf| {
-        let element = match leaf {
-            Value::Reference(reference) => format!("ref:{}", reference.object().as_str()),
-            other => format!("value:{other:?}"),
-        };
-        Ok(Some(element))
-    })
+    let mut elements = Vec::new();
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Option(option) => pending.extend(option.payload()),
+            Value::Collection(collection) => pending.extend(collection.elements().iter().rev()),
+            element => {
+                let rendered = match element {
+                    Value::Reference(reference) => format!("ref:{}", reference.object().as_str()),
+                    other => format!("value:{other:?}"),
+                };
+                elements
+                    .try_reserve(1)
+                    .map_err(|_| allocation_failed(std::mem::size_of::<String>()))?;
+                elements.push(rendered);
+            }
+        }
+    }
+    Ok(elements)
 }
-
 /// Map references in the same canonical order used for population documents.
 pub(super) fn map_references<T>(
     value: &Value,
     mut map: impl FnMut(&filament_exact::ObjectReference) -> Result<T, AdmissionFailure>,
-) -> Result<Vec<T>, AdmissionFailure> {
-    map_leaves(value, |leaf| match leaf {
-        Value::Reference(reference) => map(reference).map(Some),
-        _ => Ok(None),
-    })
-}
-
-/// Map the leaves of `value` in the canonical order used for population
-/// documents: options, collections, maps (by FSpec FR-144's key order),
-/// composites and unions are walked, and every other value is a leaf `leaf`
-/// maps or skips by returning `None`.
-fn map_leaves<T>(
-    value: &Value,
-    mut leaf: impl FnMut(&Value) -> Result<Option<T>, AdmissionFailure>,
 ) -> Result<Vec<T>, AdmissionFailure> {
     let mut values = Vec::new();
     let mut pending = Vec::new();
@@ -200,6 +200,12 @@ fn map_leaves<T>(
     pending.push(value);
     while let Some(value) = pending.pop() {
         match value {
+            Value::Reference(reference) => {
+                values
+                    .try_reserve(1)
+                    .map_err(|_| allocation_failed(std::mem::size_of::<T>()))?;
+                values.push(map(reference)?);
+            }
             Value::Option(option) => {
                 if let Some(payload) = option.payload() {
                     pending
@@ -279,8 +285,7 @@ fn map_leaves<T>(
                 })?;
                 pending.extend(union.payload().iter().rev());
             }
-            Value::Reference(_)
-            | Value::Boolean(_)
+            Value::Boolean(_)
             | Value::Integer(_)
             | Value::Rational(_)
             | Value::Decimal(_)
@@ -297,14 +302,7 @@ fn map_leaves<T>(
             | Value::ClockReference(_)
             | Value::Population(_)
             // The unavailable marker has no ObjectReference payload.
-            | Value::UnavailableSequenceOccurrence => {
-                if let Some(leaf) = leaf(value)? {
-                    values
-                        .try_reserve(1)
-                        .map_err(|_| allocation_failed(std::mem::size_of::<T>()))?;
-                    values.push(leaf);
-                }
-            }
+            | Value::UnavailableSequenceOccurrence => {}
         }
     }
     Ok(values)
@@ -326,7 +324,7 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
-    use super::subset_elements;
+    use super::{copy, map_references};
     use filament_exact::{FieldValue, Value};
 
     fn reference(name: &str, universe: &UniverseId, object_type: &EffectiveId) -> Value {
@@ -366,9 +364,10 @@ mod tests {
             ],
         )
         .expect("distinct integer keys admit");
-        let integer_references = subset_elements(&FieldValue::Present(integer_map))
-            .expect("walk integer map references");
-        assert_eq!(integer_references, ["ref:value-9", "ref:value-10"]);
+        let integer_references =
+            map_references(&integer_map, |reference| copy(reference.object().as_str()))
+                .expect("walk integer map references");
+        assert_eq!(integer_references, ["value-9", "value-10"]);
 
         let decimal_map_type = MapType::new(
             ValueType::Decimal(
@@ -399,8 +398,9 @@ mod tests {
             ],
         )
         .expect("distinct decimal keys admit");
-        let decimal_references = subset_elements(&FieldValue::Present(decimal_map))
-            .expect("walk decimal map references");
-        assert_eq!(decimal_references, ["ref:value-9", "ref:value-10"]);
+        let decimal_references =
+            map_references(&decimal_map, |reference| copy(reference.object().as_str()))
+                .expect("walk decimal map references");
+        assert_eq!(decimal_references, ["value-9", "value-10"]);
     }
 }

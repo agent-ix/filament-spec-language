@@ -2319,7 +2319,7 @@ fn r06_subsetting_violation_refuses_after_the_charged_subset_value() {
 /// comparison, so the result is `Incomplete`, not a refusal; four units reach
 /// the comparison and refuse `subsetting-violation`.
 #[test]
-#[trace("FR-151-AC-10", "FR-106-AC-91")]
+#[trace("FR-151-AC-10", "FR-106-AC-91", "FR-106-AC-93")]
 fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficient_one() {
     let domain_package = r06_bundle();
     let view = view_of(&domain_package);
@@ -2365,7 +2365,7 @@ fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficie
 /// each of ten runs. The admission walks its members in ascending
 /// reference-key order, so the lookup map's order reaches no refusal.
 #[test]
-#[trace("FR-403-AC-8", "TC-1121")]
+#[trace("FR-403-AC-8", "TC-1121", "FR-106-AC-93")]
 fn the_subsetting_refusal_names_the_lowest_violating_member_in_any_listing_order() {
     let domain_package = r06_bundle();
     let view = view_of(&domain_package);

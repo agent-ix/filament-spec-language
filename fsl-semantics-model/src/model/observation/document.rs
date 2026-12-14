@@ -5503,7 +5503,13 @@ pub(super) fn admit_populations(
         &values.extents,
         &values.clock_references,
     )?;
-    check_population_subsetting(views, types, snapshot, &values, ancestor_steps)?;
+    check_population_subsetting(
+        views,
+        types,
+        snapshot,
+        &values,
+        &mut subsetting_meter(ancestor_steps),
+    )?;
     finish_populations(types, values)
 }
 
@@ -5574,7 +5580,13 @@ pub(super) fn admit_initial_populations(
         &values.extents,
         &values.clock_references,
     )?;
-    check_population_subsetting(views, types, snapshot, &values, ancestor_steps)?;
+    check_population_subsetting(
+        views,
+        types,
+        snapshot,
+        &values,
+        &mut subsetting_meter(ancestor_steps),
+    )?;
     let mut admitted: Vec<(String, AdmittedPopulation)> = Vec::new();
     for entry in populations {
         if admitted.iter().any(|(name, _)| *name == entry.population) {
@@ -5678,6 +5690,21 @@ fn slot_name(
         .map(|attribute| attribute.field().name().to_owned())
 }
 
+/// The meter of one snapshot admission's subsetting check: the published
+/// population admission limits with the caller's `ancestor_steps`. Clause and
+/// initial-state routes take no population admission override, so this is
+/// their limit source; the caller-metered binding route reaches
+/// [`crate::model::population::check_subsetting`] through `admit_binding`
+/// with its own meter.
+pub(super) fn subsetting_meter(ancestor_steps: u64) -> crate::model::population::AdmissionMeter {
+    crate::model::population::AdmissionMeter::new(
+        crate::model::population::PopulationAdmissionLimits {
+            ancestor_steps,
+            ..crate::model::population::PopulationAdmissionLimits::default()
+        },
+    )
+}
+
 /// FR-106 check 8's successor for FR-151: once every required population is
 /// complete and every reference closed, the declared `subsets` are checked
 /// over the admitted field values, population by population in document
@@ -5687,23 +5714,20 @@ fn slot_name(
 /// denied charge is the result. The meter's limits are the published
 /// population admission defaults with the caller's `ancestor_steps`.
 #[implements("FR-106-AC-91")]
-fn check_population_subsetting(
+pub(super) fn check_population_subsetting(
     views: &[ModelView],
     types: &TypeEnvironment,
     snapshot: &SnapshotDocument,
     values: &PopulationValues<'_>,
-    ancestor_steps: u64,
+    meter: &mut crate::model::population::AdmissionMeter,
 ) -> Result<(), AdmissionFailure> {
     use crate::model::domain_package::DomainPackageRecord;
     use crate::model::population::{
-        check_subsetting, AdmissionMeter, AdmissionOutcome, MemberFieldValues,
-        PopulationAdmissionLimits, PopulationMember,
+        check_subsetting, AdmissionOutcome, MemberFieldValues, PopulationMember,
     };
 
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits {
-        ancestor_steps,
-        ..PopulationAdmissionLimits::default()
-    });
+    // The caller's meter: one per admission, so a pre and a post snapshot
+    // share one cumulative budget.
     let mut done = BTreeSet::new();
     for entry in &snapshot.populations {
         if !done.insert(entry.population.as_str()) {
@@ -5769,7 +5793,7 @@ fn check_population_subsetting(
             view.view.domain_package(),
             view.view.model_index(),
             &ordered,
-            &mut meter,
+            meter,
         ) {
             None => {}
             Some(AdmissionOutcome::Incomplete(incomplete)) => {
