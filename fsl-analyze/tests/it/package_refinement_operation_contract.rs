@@ -731,7 +731,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
                 declaring: declaring.clone(),
                 name: name.to_owned(),
                 anchor: world
-                    .package
+                    .package()
                     .checker_record()
                     .operation_anchor_of(declaring, name)
                     .expect("the original operation anchor")
@@ -744,7 +744,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let explicit = fsl_replay::contract_check::ContractSimulationData {
         refinement: &explicit_refinement,
         proof_eligible: explicit_refinement.facts().proof_eligible(),
-        world: &world.package,
+        world: world.package(),
         operations: &operations,
         abstract_initial: &explicit_initial,
     };
