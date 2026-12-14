@@ -99,7 +99,11 @@ mod family_incomplete_call_wire_tests {
                         .expect("ordinary clause guidance");
                     assert!(message.contains("only unit state clauses"), "{message}");
                     assert!(message.contains("FR-366"), "{message}");
-                    assert!(message.contains("items.value_invariants"), "{message}");
+                    assert!(message.contains("items.selections"), "{message}");
+                    assert!(
+                        message.contains(r#"{"value_invariants":{"snapshot":"current"}}"#),
+                        "{message}"
+                    );
                 } else {
                     assert!(refusal.get("message").is_none(), "{document}");
                 }

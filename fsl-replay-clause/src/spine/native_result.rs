@@ -49,7 +49,8 @@ fn missing_name_refusal(
     ) {
         refusal.message = Some(format!(
             "`{name}` names no unit state clause; only unit state clauses are selected by name \
-             (FR-366). Use items.value_invariants for model type invariants."
+             (FR-366). For model type invariants, put \
+             {{\"value_invariants\":{{\"snapshot\":\"current\"}}}} in items.selections."
         ));
     }
     refusal

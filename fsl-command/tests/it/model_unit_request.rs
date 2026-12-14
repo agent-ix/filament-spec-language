@@ -1556,10 +1556,9 @@ fn model_unit_object_invariant_selectable_by_name() {
             "{item}"
         );
         assert_eq!(item["path"]["root"]["subject"]["tag"], "object", "{item}");
-        assert!(
-            item["path"]["root"]["subject"]["object_identity"]
-                .as_str()
-                .is_some_and(|identity| !identity.is_empty()),
+        assert_eq!(
+            item["path"]["root"]["subject"]["object_identity"],
+            snapshot["populations"][0]["objects"][0]["key"],
             "{item}"
         );
         assert_eq!(
@@ -1595,7 +1594,11 @@ fn model_unit_object_invariant_selectable_by_name() {
             .expect("the refusal explains the selection rule");
         assert!(message.contains("only unit state clauses"), "{message}");
         assert!(message.contains("FR-366"), "{message}");
-        assert!(message.contains("items.value_invariants"), "{message}");
+        assert!(message.contains("items.selections"), "{message}");
+        assert!(
+            message.contains(r#"{"value_invariants":{"snapshot":"current"}}"#),
+            "{message}"
+        );
     }
 }
 
