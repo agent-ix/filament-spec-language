@@ -42,6 +42,7 @@ impl Body {
     }
 
     /// The skeleton as the whole module `module`.
+    #[implements("FSpec-FR-811-AC-7")]
     pub(super) fn module(mut self, module: &str) -> Result<Module> {
         let count = self.count()?;
         let definitions = self.definitions.join("\n\n");
@@ -61,6 +62,7 @@ impl Body {
     /// moved, for the caller's output regions. A Lean skeleton keeps its
     /// own namespace, and each name it defines is mapped by its name in
     /// the enclosing module, `<scope>.<name>`.
+    #[implements("FSpec-FR-811-AC-7")]
     #[ix_trace_rs::string_edge]
     pub(super) fn join(self, lowered: Module, shift: &mut usize) -> Result<Module> {
         let count = self.count()?;
@@ -122,6 +124,7 @@ impl Body {
 /// each once. A consumer keys an entry by its name and binding (FSpec
 /// FR-817), so two entries that share both and name different nodes or
 /// regions are a mapper failure, never one of them dropped.
+#[implements("FSpec-FR-817-AC-19")]
 fn sort_names(names: &mut Vec<Value>) -> Result<()> {
     names.sort_by(|left, right| {
         left["name"]
