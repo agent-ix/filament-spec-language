@@ -1627,15 +1627,15 @@ fn two_packages_timed_under_one_alias() -> fsl_semantics::check::SourceCheckedGr
 #[trace("FR-093-CON-2", "FR-480-AC-22")]
 #[test]
 fn shared_alias_preserves_checked_owner_bytes() {
+    mod old {
+        include!("checked_owner_bytes/shared_alias.rs");
+    }
     let graph = two_packages_timed_under_one_alias();
     for (index, expected_ordinal) in [0, 1].into_iter().enumerate() {
         let key = graph.time_source_root_key(index).unwrap().unwrap();
         assert_eq!(key.ordinal(), expected_ordinal);
     }
-    super::emission::assert_checked_owner_bytes(
-        &CheckedPackage::link(graph),
-        include!("checked_owner_bytes/shared_alias.rs"),
-    );
+    super::emission::assert_checked_owner_bytes(&CheckedPackage::link(graph), old::BYTES);
 }
 
 /// FR-230-AC-60 (TC-1334), FSpec FR-322 "Population references": a time

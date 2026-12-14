@@ -407,14 +407,14 @@ fn model_correspondence_emission_is_byte_deterministic() {
 #[trace("FR-093-CON-2", "FR-400-AC-14", "FSpec-FR-322-AC-553")]
 #[test]
 fn correspondence_preserves_checked_owner_bytes() {
+    mod old {
+        include!("checked_owner_bytes/correspondence.rs");
+    }
     let (package, _) = checked_correspondence_unit(
         false,
         "model M = \"test/orders\";\nfunction keep(): Boolean pure { true }\n",
     );
-    super::emission::assert_checked_owner_bytes(
-        &package,
-        include!("checked_owner_bytes/correspondence.rs"),
-    );
+    super::emission::assert_checked_owner_bytes(&package, old::BYTES);
 }
 
 pub(super) fn read_correspondence(

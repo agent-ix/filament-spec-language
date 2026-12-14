@@ -87,8 +87,7 @@ pub(in crate::check) fn assemble(
                 .iter()
                 .filter(|earlier| earlier.model == source.model)
                 .count() as u64;
-            crate::value::node_path::timed_root_path(&source.model)
-            .and_then(|path| {
+            crate::value::node_path::timed_root_path(&source.model).and_then(|path| {
                 crate::value::node_path::node_key(&environment.package_name, path, ordinal)
             })
         })
