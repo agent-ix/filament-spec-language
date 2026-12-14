@@ -354,12 +354,11 @@ fn conditional_clause_settles_typed_unsupported_not_success() {
 }
 
 /// Case 3, unrepresented obligation. The hybrid clause the contract model
-/// cannot represent settles before negotiation; beside a represented sibling,
-/// both items keep request order and their typed settlements, exit 21 (not
-/// the internal failure, exit 30, of fsl v0.3.0), and no artifact exists.
+/// cannot represent settles before negotiation with its typed refusal, exit
+/// 21 (not the internal failure, exit 30, of fsl v0.3.0), and no artifact
+/// exists.
 #[test]
 #[trace("FSpec-FR-834-AC-6")]
-#[trace("FSpec-FR-834-AC-8")]
 fn unrepresented_hybrid_clause_settles_typed_unsupported() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let request = package_request(
@@ -411,12 +410,25 @@ fn an_ungenerated_required_monitor_is_an_aggregate_gap() {
     let optional_result =
         run(&mut driver(DriverArm::NoGeneratorArm), &request, None).expect("settled");
     let optional_outcome = document(&optional_result);
+    let optional_item = &optional_outcome["items"][0];
+    assert_eq!(optional_item["required"], false, "{optional_outcome}");
+    assert_typed_unsupported(
+        optional_item,
+        "Bounded",
+        &claim_locus(optional.path(), "Bounded"),
+        Some(BACKEND),
+    );
+    assert_eq!(
+        optional_outcome["aggregate"]["status"], "complete",
+        "{optional_outcome}"
+    );
     assert_eq!(
         optional_outcome["aggregate"]["gaps"],
         json!([]),
         "{optional_outcome}"
     );
-    assert_eq!(optional_result.exit_code, result.exit_code);
+    assert_eq!(result.exit_code, 21, "{outcome}");
+    assert_eq!(optional_result.exit_code, 21, "{optional_outcome}");
 }
 
 /// Case 5, source-map identity. FR-834-AC-1 requires each source-map entry to
