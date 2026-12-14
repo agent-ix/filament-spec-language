@@ -2578,6 +2578,10 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         }
         form.pending_reductions.clone_from(&selection.reductions);
         let own_subject = self.own_subject(index, selection)?;
+        form.protocol = match protocol_binding(&own_subject, input) {
+            Ok(binding) => binding,
+            Err(refusal) => return Ok(Resolution::Settled(refusal.settled(index, name))),
+        };
         let item = ClaimItem {
             request_index: index,
             claim,

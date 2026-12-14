@@ -696,6 +696,12 @@ impl FinishState<'_, '_> {
             form.protocol = protocol.clone();
             if let Some(refinement) = super::super::refinement_item::refinement_at(package, &claim)
             {
+                if let Some(selected) = own_subject.protocol.as_ref() {
+                    form.protocol = match selected.binding(package, &own_subject.memory) {
+                        Ok(binding) => Some(binding),
+                        Err(refusal) => return refusal.settled(index, name),
+                    };
+                }
                 match refinement.facts().abstract_side() {
                     fsl_semantics::check::AbstractSide::Model => {
                         if form.abstract_protocol_selection.is_some() {
@@ -764,11 +770,23 @@ impl FinishState<'_, '_> {
                                 "temporal.abstract_subject.protocol.over",
                             );
                         };
-                        form.abstract_protocol_binding =
-                            Some(fsl_replay::AbstractProtocolBinding {
-                                over: super::super::protocol_item::over_instance(binding, &over),
-                                capacities: selected.capacities,
-                            });
+                        let Ok(memory) = fsl_eval::simulation::protocol::ResolvedMemory::resolve(
+                            protocol,
+                            &selected.memory,
+                        ) else {
+                            return invalid_member(
+                                index,
+                                name,
+                                "temporal.abstract_subject.protocol",
+                            );
+                        };
+                        form.abstract_protocol_binding = Some(fsl_replay::ProtocolBindingData {
+                            protocol: selected.protocol,
+                            roles: selected.roles,
+                            memory,
+                            over: super::super::protocol_item::over_instance(binding, &over),
+                            capacities: selected.capacities,
+                        });
                     }
                 }
             }
