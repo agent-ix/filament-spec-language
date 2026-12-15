@@ -3815,6 +3815,7 @@ fn step_profile_plan_tails_preserve_certificate_demotion_and_named_limits() {
 /// A natively valid, independently certified one-step candidate still fails
 /// replay when the requested policy excludes its post-state.
 #[test]
+#[trace("FR-1012-AC-15")]
 fn step_profile_plan_tails_reject_a_policy_breaking_reported_candidate() {
     use fsl_replay::plan_certificate::CheckedPlanReader;
 
