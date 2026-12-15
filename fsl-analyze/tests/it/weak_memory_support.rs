@@ -73,13 +73,14 @@ impl Case {
     pub(crate) fn diagnostic_terminal<'s>(
         &'s self,
         subject: impl FnMut() -> ProtocolSubject<'s>,
+        work_units: u64,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> (
         fsl_replay::TerminalRecord,
         fsl_foundation::budget::DiagnosticGrant,
         bool,
     ) {
-        self.diagnostic_terminal_with_limits(subject, 1_000_000_000, 268_435_456, output_owner)
+        self.diagnostic_terminal_with_limits(subject, work_units, 1_073_741_824, output_owner)
     }
 
     pub(crate) fn diagnostic_terminal_with_limits<'s>(
@@ -147,13 +148,16 @@ impl Case {
                 matches!(&original.1, Some(Ok(_))),
                 "main outcome prepares before H"
             );
+            let stream = original
+                .0
+                .terminal_holder()
+                .and_then(|terminal| terminal.load_buffering_diagnostics())
+                .expect("RA has a native diagnostic stream");
             assert!(
-                original
-                    .0
-                    .terminal_holder()
-                    .and_then(|terminal| terminal.load_buffering_diagnostics())
-                    .is_some_and(|native| native.is_complete()),
-                "the actual native frontier must Complete on these unchanged SIX fixtures"
+                stream.is_complete(),
+                "incomplete native frontier, usage={:?}, budget_stop={:?}",
+                stream.usage(),
+                stream.budget_stop()
             );
             let (record, outcome, previous, reservation) = original;
             let native = fsl_analyze::analyze::try_project_native_protocol_record((
@@ -1136,7 +1140,11 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
         let complete = produced
             .try_into_complete::<fsl_replay::RecordedDiagnosticCause>()
             .unwrap_or_else(|original| {
-                panic!("the actual native frontier must Complete: {original:?}")
+                panic!(
+                    "incomplete native frontier, usage={:?}, budget_stop={:?}",
+                    original.usage(),
+                    original.budget_stop()
+                )
             });
         if !applicable {
             let fsl_foundation::budget::DiagnosticWarningStream::Complete { warnings, .. } =

@@ -2466,7 +2466,7 @@ impl<'wire> BareWalker<'wire> {
         let result = result.map_err(|original| self.preparation_failure(original, caller));
         preparation_finish(caller, result)
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(crate) fn project_with(
         &self,
         root: &NodeKey,
@@ -2487,6 +2487,14 @@ impl<'wire> BareWalker<'wire> {
                 Some(caller),
             )?;
             if refusal.is_none() {
+                // A direct binder projects as a Local leaf without a key.
+                // Transfer the already funded selection so the native frame
+                // can authenticate its root before moving any binder values.
+                if let Some(node) = projection.nodes.get_mut(projection.root) {
+                    if node.key.is_none() && matches!(node.kind, NodeKind::Local(_)) {
+                        node.key = Some(request.root);
+                    }
+                }
                 projection.prepare_pre_reads(caller)?;
             }
             Ok::<_, BuildError>((projection, refusal))
