@@ -111,6 +111,24 @@ impl Layout {
 }
 
 impl TimedSystem<'_, '_> {
+    /// Original operation key and checked signature for each effective
+    /// application. A declaration inherited by several types can occur again.
+    #[implements("FR-244-AC-9")]
+    pub fn source_signatures(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &DeclarationKey,
+            &filament_checked::model::operation::OperationDeclaration,
+        ),
+    > {
+        self.system()
+            .applications
+            .values()
+            .flatten()
+            .map(|application| (&application.key, &application.declaration))
+    }
+
     /// Whether some clock coordinates must be resolved in a discrete state.
     #[implements("FR-230-AC-78")]
     pub fn has_nested_banks(&self) -> bool {
