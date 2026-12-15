@@ -1815,6 +1815,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     }
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements("FR-1012-AC-19")]
     fn objective_bound(&self, plan: &PlanView<'_>) -> Option<(Rational, bool)> {
         if !self.objective_is_elapsed {
             return None;
