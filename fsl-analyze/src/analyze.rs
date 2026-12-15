@@ -3889,7 +3889,7 @@ pub(crate) enum Refusal {
     },
     /// A graph replay allocation diagnostic and its original failing native instance.
     NativeGraphAllocation {
-        original: fsl_replay::StateGraphInstanceOutcome,
+        _original: fsl_replay::StateGraphInstanceOutcome,
         record: Box<fsl_semantics::model::observation::AdmissionRecord>,
     },
     /// Original physical allocation evidence, with its producer-owned point when available.
@@ -5850,18 +5850,6 @@ pub(crate) fn split_records_over(
 }
 
 #[implements("FR-621-AC-42")]
-pub(crate) fn split_records_retaining(
-    records: Vec<AnalyzeRecord>,
-    package: &CheckedPackage,
-) -> (
-    Vec<TerminalRecord>,
-    Vec<ItemCounterexample>,
-    Vec<RecordingSettlement>,
-) {
-    split_records_over_retaining(records, Some(package))
-}
-
-#[implements("FR-621-AC-42")]
 pub(crate) fn split_records_over_retaining(
     records: Vec<AnalyzeRecord>,
     package: Option<&CheckedPackage>,
@@ -7192,7 +7180,7 @@ fn settle(
                     output_admission,
                 )?,
                 Refusal::NativeGraphAllocation {
-                    original: _,
+                    _original: _,
                     record: allocation,
                 }
                 | Refusal::NativeReplayAllocation(allocation) => {

@@ -709,8 +709,8 @@ struct SnapshotRead {
     #[serde(rename = "model")]
     _model: SnapshotModel,
     anchor: SnapshotAnchor,
-    #[serde(default)]
-    populations: Vec<SnapshotPopulation>,
+    #[serde(default, rename = "populations")]
+    _populations: Vec<SnapshotPopulation>,
 }
 
 impl SnapshotRead {
@@ -733,8 +733,10 @@ struct SnapshotAnchor {
 
 #[derive(Deserialize)]
 struct SnapshotPopulation {
-    population: PopulationKey,
-    complete: bool,
+    #[serde(rename = "population")]
+    _population: PopulationKey,
+    #[serde(rename = "complete")]
+    _complete: bool,
     #[serde(default, rename = "objects")]
     _objects: Vec<SnapshotObject>,
 }

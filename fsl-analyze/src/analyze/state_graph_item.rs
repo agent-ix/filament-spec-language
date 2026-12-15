@@ -362,7 +362,10 @@ fn run_with_accounting(
             return match refusal {
                 fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
                     Ok(EngineReport::Refused(match allocation {
-                        Some(record) => Refusal::NativeGraphAllocation { original, record },
+                        Some(record) => Refusal::NativeGraphAllocation {
+                            _original: original,
+                            record,
+                        },
                         None => Refusal::NativeGraphConstruction { original, stop },
                     }))
                 }
@@ -374,7 +377,7 @@ fn run_with_accounting(
         }
         Err(StateGraphPipelineRefusal::ReplayAllocation { original, record }) => {
             return Ok(EngineReport::Refused(Refusal::NativeGraphAllocation {
-                original,
+                _original: original,
                 record,
             }));
         }
