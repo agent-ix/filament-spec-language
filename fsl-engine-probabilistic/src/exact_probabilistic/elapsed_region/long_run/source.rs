@@ -19,6 +19,8 @@ use filament_exact::{
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::model_subject::ModelInstance;
+#[cfg(any(test, feature = "test-support"))]
+use fsl_eval::simulation::model::ModelKeyBudget;
 use fsl_eval::simulation::model::{
     ClockValuation, ModelKeyError, ModelSimState, ModelSystem, PredicateReading,
     TimedState, TimedStop, TimedSystem,
