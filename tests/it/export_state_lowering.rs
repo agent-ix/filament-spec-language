@@ -1023,3 +1023,6 @@ fn an_optional_self_reference_is_lowered_under_every_floor() {
         }
     }
 }
+
+#[path = "export_state_lowering/snapshot_inputs.rs"]
+mod snapshot_inputs;
