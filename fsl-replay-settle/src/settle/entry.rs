@@ -524,6 +524,7 @@ pub fn read_result_entry(
 /// Returns the original native record refusal, including unsupported native forms.
 #[ix_trace_rs::string_edge]
 #[implements("FR-621-AC-34")]
+#[implements("FR-621-AC-33", "FR-255-AC-12")]
 pub fn read_analyze_record(
     record: &Value,
     request_index: u64,
