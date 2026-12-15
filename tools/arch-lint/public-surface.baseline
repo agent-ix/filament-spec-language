@@ -544,7 +544,6 @@ baseline	fsl-analyze	function	plan_adapter::check_plan_policy_populations
 baseline	fsl-analyze	function	plan_adapter::search_plan
 baseline	fsl-analyze	function	plan_adapter::select_plan_policies
 baseline	fsl-analyze	function	plan_search::search
-baseline	fsl-analyze	function	protocol_analysis::conformance::replay_counterexample
 baseline	fsl-analyze	function	protocol_analysis::item::projection_item
 baseline	fsl-analyze	function	protocol_analysis::item::realizability_item
 baseline	fsl-analyze	function	protocol_analysis::project::project
@@ -13377,20 +13376,10 @@ baseline	fsl-replay-base	field	model_check::hyper_smt_outcome::HyperQueryRequest
 baseline	fsl-replay-base	field	model_check::hyper_smt_outcome::HyperQueryRequest::subjects
 # QSL-4555; coordinator 170d7281; fsl-replay-engine/src/model_check/hyper_smt_query.rs:38
 baseline	fsl-replay-base	field	model_check::hyper_smt_outcome::HyperQueryRequest::instance
-# QSL-4555; coordinator 170d7281; fsl-analyze/src/model_check/graph_settlement.rs:114
-baseline	fsl-replay-settle	struct	model_check::graph_settle::GraphSettlementRequest
-# QSL-4555; coordinator 170d7281; fsl-analyze/src/model_check/graph_settlement.rs:114
-baseline	fsl-replay-settle	field	model_check::graph_settle::GraphSettlementRequest::cancel
-# QSL-4555; coordinator 170d7281; fsl-analyze/src/model_check/graph_settlement.rs:114
-baseline	fsl-replay-settle	field	model_check::graph_settle::GraphSettlementRequest::context
-# QSL-4555; coordinator 170d7281; fsl-analyze/src/model_check/graph_settlement.rs:114
-baseline	fsl-replay-settle	field	model_check::graph_settle::GraphSettlementRequest::replay
 # QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:299
 baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::RefutedClaim
 # QSL-4555; coordinator 170d7281; fsl-replay-certificate-check/src/certificate/clock_selection.rs:80
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::temporal_clause_with_source
-# QSL-4555; coordinator 170d7281; fsl-analyze/src/model_check/graph_settlement.rs:112
-baseline	fsl-replay-settle	function	model_check::graph_settle::settle_state_graph
 # QSL-4555; coordinator 170d7281; TYPE-ONLY ModelTraceRefusal; fsl-replay-certificate-check/src/trace_refusal.rs:77
 baseline	fsl-replay-certificate-check	reexport	model_check::replay::ModelTraceRefusal::ClockSelection
 # QSL-4555; coordinator 170d7281; TYPE-ONLY ModelTraceRefusal; fsl-replay-certificate-check/src/trace_refusal.rs:409
