@@ -62,6 +62,7 @@ pub trait StateModelAssembly {
 }
 
 impl StateModelAssembly for StateModel {
+    #[implements("FR-940-AC-67", "FR-940-AC-78")]
     fn dense_data_declaration_count(
         &self,
         sources: &[ModelTimeSource],
@@ -83,6 +84,7 @@ impl StateModelAssembly for StateModel {
     /// to its actual selected object node and source declaration region.
     /// Clock places remain outside the data environment. No model is
     /// re-normalized and the admitted views and their allowances are retained.
+    #[implements("FR-940-AC-67", "FR-940-AC-78")]
     fn read_dense_data_types(
         &mut self,
         sources: &[crate::check::ModelTimeSource],

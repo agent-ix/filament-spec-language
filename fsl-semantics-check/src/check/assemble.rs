@@ -4246,7 +4246,7 @@ fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeSh
         })
 }
 
-#[implements("FR-940-AC-29")]
+#[implements("FR-940-AC-29", "FR-940-AC-67", "FR-940-AC-78")]
 pub(crate) fn dense_model_data_environment(
     view: &crate::model::normalize::EffectiveView,
     span: Span,

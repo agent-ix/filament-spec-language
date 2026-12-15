@@ -106,6 +106,7 @@ impl BareWorld {
     /// Restore dense-model data declarations through S3's production
     /// assembly over the already admitted model views and authenticated time
     /// declarations. The model retains its normalization owners and meters.
+    #[implements("FR-940-AC-67", "FR-940-AC-78")]
     pub fn read_dense_model_data(
         &mut self,
         model: &mut fsl_semantics::model::state::StateModel,

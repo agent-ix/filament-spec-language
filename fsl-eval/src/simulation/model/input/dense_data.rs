@@ -8,11 +8,13 @@ use filament_exact::{Cancel, UnitId};
 use fsl_package_read::{BareSelectionFailure, BareStateObjectFailure, BareWorld};
 use fsl_semantics::check::ModelTimeSource;
 use fsl_semantics::model::state::StateModel;
+use ix_trace_rs::implements;
 
 #[cfg(test)]
 use super::dense_limits_tests::{Observer, Stage};
 use super::PendingPackageForm;
 
+#[implements("FR-940-AC-67", "FR-940-AC-78")]
 pub(super) fn restore(
     world: &mut BareWorld,
     model: &mut StateModel,
