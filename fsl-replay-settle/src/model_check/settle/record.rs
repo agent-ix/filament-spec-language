@@ -132,6 +132,7 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
         self.canonical_refusal.as_ref()
     }
     /// Borrow the native terminal value without exposing replacement.
+    #[implements("FR-289-AC-3")]
     pub fn value(&self) -> &TerminalValue {
         &self.value
     }
@@ -168,6 +169,7 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
         self.limit_reached
     }
     /// The independently reproduced candidate, without mutable evidence access.
+    #[implements("FR-289-AC-3")]
     pub fn counterexample(&self) -> Option<&TemporalCounterexample<T>> {
         self.counterexample.as_deref()
     }
