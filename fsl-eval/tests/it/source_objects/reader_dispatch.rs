@@ -8,6 +8,19 @@ use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
 use fsl_semantics::library::LibraryName;
 
+// Preparation funds the full admitted wire graph including structural-key
+// comparisons. Keep its work separate from the expression's fixture limits.
+fn preparation(retained: u64, work_units: u64) -> DiagnosticBudget {
+    DiagnosticBudget::new(
+        retained,
+        ScalarLimits {
+            work_units,
+            ..UNLIMITED
+        },
+        &Cancel::new(),
+    )
+}
+
 fn both(
     bare: &BarePackage<'_>,
     name: &str,
@@ -29,7 +42,7 @@ fn both(
     inspect(&clause, result.evaluation, &mut ordinary);
     let mut paid = Meter::new(UNLIMITED);
     paid.enable_charge_capture(256, 256);
-    let owner = DiagnosticBudget::new(1 << 30, UNLIMITED, &Cancel::new());
+    let owner = preparation(1 << 30, u64::MAX);
     let (clause, result) =
         fsl_eval::value::evaluate_funded_state_clause(bare, name, observations, &owner, &mut paid)
             .unwrap();
@@ -148,7 +161,7 @@ pub(super) fn with_dispatch(unit: &Unit, inspect: impl FnOnce(&BarePackage<'_>))
 }
 
 #[test]
-#[trace("FR-940-AC-86", "FR-390-AC-41", "FR-096-AC-7")]
+#[trace("FR-940-AC-86", "FR-390-AC-41", "FR-096-AC-7", "FR-226-AC-13")]
 fn a_foreign_model_guard_without_its_body_locations_refuses_dispatch() {
     // QSL-4832 owns foreign model function body locations.
     let mut unit = Unit::new(Twin::Model, "");
@@ -156,7 +169,7 @@ fn a_foreign_model_guard_without_its_body_locations_refuses_dispatch() {
     with_dispatch(&unit, |bare| {
         let observations = unit.current("V5", &current, "o1").unwrap();
         assert_refusal(&unit, bare, &observations, "V5", "Order", true);
-        let owner = DiagnosticBudget::new(1 << 30, UNLIMITED, &Cancel::new());
+        let owner = preparation(1 << 30, u64::MAX);
         let run = |owner: &DiagnosticBudget| {
             fsl_eval::value::evaluate_funded_state_clause(
                 bare,
@@ -170,7 +183,22 @@ fn a_foreign_model_guard_without_its_body_locations_refuses_dispatch() {
             fsl_package::ReaderProtocolProjection::dispatch_retention(&owner, || {
                 run(&owner).unwrap();
             });
-        let short = DiagnosticBudget::new(before, UNLIMITED, &Cancel::new());
+        let required = owner.usage();
+        let exact = preparation(required.retained_bytes, required.work_units);
+        run(&exact).unwrap();
+        assert_eq!(exact.usage(), required);
+        let work_short = preparation(required.retained_bytes, required.work_units - 1);
+        let Err(BudgetStop::Accounting(original)) = run(&work_short) else {
+            panic!("the first unpaid preparation work charge must survive");
+        };
+        assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
+        assert_eq!(original.limit, required.work_units - 1);
+        assert_eq!(original.consumed, work_short.usage().work_units);
+        assert_eq!(
+            original.next_charge,
+            filament_exact::Integer::from(required.work_units - original.consumed)
+        );
+        let short = preparation(before, required.work_units);
         let Err(BudgetStop::Limit(limit)) = run(&short) else {
             panic!("original key retention denial must survive preparation");
         };
@@ -208,14 +236,35 @@ fn dispatch_refuses_only_on_entry_to_the_selected_body() {
 #[test]
 #[trace("FR-940-AC-86", "FR-390-AC-41")]
 fn a_false_guard_prevents_entry_to_the_unavailable_body() {
+    // Select Order itself. Sub redefines scaled and would supply its own
+    // implicit true guard in the absence of a Sub precondition.
+    const BODY: &str = "
+        body First using P on M::Order::scaled(n) { n + 1 }
+        body Second using P on M::Sub::scaled(m) { 1 }
+        invariant Mixed using P on M::Order at current { self.scaled(3) = 1 }
+    ";
+    let mut unguarded = Unit::new(Twin::Model, BODY);
+    let current = unguarded.snapshot("current", "current", &POPULATION);
+    with_dispatch(&unguarded, |bare| {
+        let order = unguarded.current("Mixed", &current, "o1").unwrap();
+        assert_refusal(&unguarded, bare, &order, "Mixed", "Order", false);
+    });
     let mut unit = Unit::new(
         Twin::Model,
-        &format!("{MIXED}pre Block using P on M::Order::scaled {{ false }}"),
+        &format!("{BODY}pre Block using P on M::Order::scaled {{ false }}"),
     );
     let current = unit.snapshot("current", "current", &POPULATION);
     with_dispatch(&unit, |bare| {
-        let child = unit.current("Mixed", &current, "o2").unwrap();
-        both(bare, "Mixed", &child, |_, result, _| {
+        let order = unit.current("Mixed", &current, "o1").unwrap();
+        let (source, charges) = unit.evaluate("Mixed", &order);
+        let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(source)) = source else {
+            panic!("the source guard must stop the Order call");
+        };
+        assert_eq!(
+            source.undefined_record().reason,
+            filament_semantic_value::catalog::UndefinedReason::PreconditionFalse
+        );
+        both(bare, "Mixed", &order, |_, result, meter| {
             let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) = result.outcome
             else {
                 panic!("false guard should stop dispatch: {:?}", result.outcome);
@@ -224,6 +273,12 @@ fn a_false_guard_prevents_entry_to_the_unavailable_body() {
                 cause.undefined_record().reason,
                 filament_semantic_value::catalog::UndefinedReason::PreconditionFalse
             );
+            let actual: Vec<_> = meter
+                .admitted_charges()
+                .iter()
+                .map(|c| format!("{c:?}"))
+                .collect();
+            assert_eq!(actual, charges);
         });
     });
 }
