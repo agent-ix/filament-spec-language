@@ -686,7 +686,16 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
     let system = original.system();
     let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "TwoFp").unwrap();
     let payload = refutation_of(&product);
-    for foreign in [false, true] {
+    // Only M declares time. Even the first release can name N, and no
+    // release needs to use the clock owner's spelling.
+    for (aliases, foreign) in [
+        (["M", "N"], false),
+        (["N", "M"], false),
+        (["N", "N"], false),
+        (["M", "N"], true),
+        (["N", "M"], true),
+    ] {
+        let [a, b] = aliases;
         let doc = document(&[], &[("tick", &["phase"])]);
         let other = crate::timed_world::renamed_package(&doc, "test/other");
         let identity = if foreign { "test/other" } else { "test/timed" };
@@ -700,7 +709,7 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
              post TickFired using v on M::Call::tick {{ self.phase = 1 }}\n\
              taskset Two {{ task a sporadic 10 ms deadline 2 ms bcet 3 ms wcet 3 ms priority 1 lo; \
              task b sporadic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 2 lo; }}\n\
-             release Two.a on M::Call::tick;\nrelease Two.b on N::Call::tick;\n\
+             release Two.a on {a}::Call::tick;\nrelease Two.b on {b}::Call::tick;\n\
              schedulable TwoFp on Two under fixed_priority;\n"
             ),
         );
@@ -726,13 +735,36 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
                         fsl_eval::simulation::model::TaskProductPlanRefusal::UnknownTimedOperation
                     ))
                 ),
-                "{result:?}"
+                "foreign binding under aliases {aliases:?}: {result:?}"
             );
         } else {
             assert!(
                 result.is_ok(),
-                "same checked model under another alias: {result:?}"
+                "same checked model under aliases {aliases:?}: {result:?}"
             );
+            // Observe the source plan separately. Replay above always uses
+            // the original M-only counterexample, never this plan's output.
+            let system = world.system();
+            let timed = TimedSystem::new(&system, "M").unwrap();
+            let plan = fsl_eval::simulation::model::TaskProductPlan::new(&timed, "TwoFp")
+                .expect("both checked aliases belong to M's timed model");
+            assert_eq!(plan.releases.len(), 2);
+            for (i, alias) in aliases.into_iter().enumerate() {
+                let retained = &plan.releases[i];
+                let original = &product.plan().releases[i];
+                assert_eq!(retained.task.name(), ["a", "b"][i]);
+                assert_eq!(retained.release.operation().model(), alias);
+                assert_eq!(
+                    retained.release.operation().key(),
+                    original.release.operation().key()
+                );
+                assert_eq!(
+                    retained.release.operation().declaring(),
+                    original.release.operation().declaring()
+                );
+                assert_eq!(retained.operation, original.operation);
+                assert_eq!(plan.tasks[i].releases, [i]);
+            }
         }
     }
 }

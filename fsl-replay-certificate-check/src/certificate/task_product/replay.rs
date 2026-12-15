@@ -151,6 +151,44 @@ impl TaskProductTraceReplayRefusal {
     }
 }
 
+/// A release alias need not be the name under which time was declared.
+/// Resolve one checked declaration without consulting the producer's plan.
+fn timed_release_model<'a>(
+    input: &'a fsl_eval::simulation::model::ModelCheckInput<'_>,
+    model: &'a str,
+    package: &str,
+    identity: &str,
+    scope: &crate::certificate::resources::Scope<'_, '_>,
+) -> Result<&'a str, TaskProductTraceReplayRefusal> {
+    use fsl_eval::simulation::model::TaskProductPlanRefusal::UnknownTimedOperation;
+    use TaskProductTraceReplayRefusal as Refused;
+    let mut selected = None;
+    for timed in input.timed_models {
+        let owner = timed.model_node().package();
+        for _ in 0..1usize
+            .saturating_add(owner.len())
+            .saturating_add(package.len())
+            .saturating_add(timed.model().len())
+        {
+            scope.work(1).map_err(Refused::Resources)?;
+        }
+        if owner != package {
+            continue;
+        }
+        let Some(candidate) = input.model_identity(timed.model()) else {
+            continue;
+        };
+        for _ in 0..candidate.len().saturating_add(identity.len()) {
+            scope.work(1).map_err(Refused::Resources)?;
+        }
+        if candidate == identity && selected.replace(timed.model()).is_some() {
+            return Err(UnknownTimedOperation.into());
+        }
+    }
+    // Leave the ordinary missing-time refusal to TimedSystem.
+    Ok(selected.unwrap_or(model))
+}
+
 /// Replay a typed temporal trace with the caller's existing resource scope.
 /// The independent task executor reconstructs every selected binding and
 /// compares the recorded state keys. The producer's task plan is never read.
@@ -283,7 +321,8 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         }
     }
     let task_set = task_set.ok_or(Refused::Claim)?;
-    let mut first = None;
+    use fsl_eval::simulation::model::TaskProductPlanRefusal::UnknownTimedOperation;
+    let mut first: Option<(&str, &str, &str)> = None;
     for release in tasks.releases() {
         scope.work(1).map_err(Refused::Resources)?;
         for _ in 0..release
@@ -296,36 +335,39 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
         if release.task_set() != task_set.name() {
             continue;
         }
-        if let Some(held) = first {
-            let held: &filament_checked::model::task::CheckedRelease = held;
-            for _ in 0..release
-                .operation()
-                .model()
+        let model = release.operation().model();
+        let package = release.operation().key().package.as_str();
+        for _ in 0..model.len() {
+            scope.work(1).map_err(Refused::Resources)?;
+        }
+        let identity = simulation
+            .input
+            .model_identity(model)
+            .ok_or(UnknownTimedOperation)?;
+        if let Some((held, owner, selected)) = first {
+            for _ in 0..held
                 .len()
-                .saturating_add(held.operation().model().len())
-                .saturating_add(release.operation().key().package.len())
-                .saturating_add(held.operation().key().package.len())
+                .saturating_add(owner.len())
+                .saturating_add(package.len())
+                .saturating_add(identity.len())
+                .saturating_add(selected.len())
             {
                 scope.work(1).map_err(Refused::Resources)?;
             }
-            if release.operation().model() != held.operation().model()
-                || release.operation().key().package != held.operation().key().package
-            {
-                return Err(Refused::Claim);
+            if identity != selected || package != owner {
+                return Err(UnknownTimedOperation.into());
             }
         } else {
-            first = Some(release);
+            first = Some((model, package, identity));
         }
     }
-    let first = first.ok_or(Refused::Claim)?;
+    let (first, package, identity) = first.ok_or(Refused::Claim)?;
+    let model = timed_release_model(&simulation.input, first, package, identity, &scope)?;
     let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone())?
         .with_proof_bounds(&subject.proof_bounds)
         .with_identity_limits(scope.identity());
     let timed = fsl_eval::simulation::model::TimedSystem::in_package_with_max_clocks(
-        &system,
-        first.operation().model(),
-        &first.operation().key().package,
-        max_clocks,
+        &system, model, package, max_clocks,
     )?;
     let trace = (counterexample as &dyn Any)
         .downcast_ref::<TemporalCounterexample<TaskProductTransition>>()
