@@ -312,6 +312,16 @@ impl<'p> ValueTarget<'p> {
             .occurrences()
             .resolve(&claim.node().clone(), claim.origin())
             .cloned();
+        // A shared body node can carry a sibling property's occurrence.
+        if form == ClaimForm::Clause && !graph.inductions().is_empty() {
+            use filament_semantic_value::location::ExpressionOwner;
+            if !matches!(
+                claim_location.as_ref().map(|location| &location.origin),
+                Some(ExpressionOwner::Body { function: owner, .. }) if owner == function
+            ) {
+                return Err(ValueCheckSelection::NoForm);
+            }
+        }
         let result_bound = graph
             .requirements()
             .get(claim)

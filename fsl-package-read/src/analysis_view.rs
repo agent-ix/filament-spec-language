@@ -349,8 +349,8 @@ pub trait AnalysisView: sealed::Sealed {
         own_claim_row(self.claim_names(), name)
     }
 
-    /// FR-940 "Claim names": the pure function a request name selects, with
-    /// its `declaration` occurrence. The name is matched by the rule
+    /// FR-940 "Claim names": the pure function or checked induction predicate
+    /// a request name selects, with its `declaration` occurrence. The name is matched by the rule
     /// `claim_name` applies ([`qualified_name_matches`]): whole, or by a bare
     /// last segment. `None` for a name no pure function carries, one that
     /// names two, a FR-094 clause function (a source model's `pre` or `post`
@@ -366,8 +366,7 @@ pub trait AnalysisView: sealed::Sealed {
                 let qualified: Vec<&str> =
                     declared.qualified_name.iter().map(AsRef::as_ref).collect();
                 qualified_name_matches(&qualified, name)
-            }) && self.package().node_kind(&node.node_id)
-                == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
+            }) && selectable_function(self.package(), &node.node_id)
                 && !is_clause_function(node)
         });
         let node = found.next()?;
@@ -492,7 +491,23 @@ pub trait AnalysisView: sealed::Sealed {
     }
 }
 
-/// The pure function a request name selects (FR-940 "Claim names").
+/// The checked induction roles are also needed when replay calls the base
+/// and step predicates by name. No unrelated predicate enters that route.
+pub(crate) fn selectable_function(package: &CheckedPackageV2, id: &CheckedNodeId) -> bool {
+    match package.node_kind(id) {
+        Some(CheckedNodeKind::Function(FunctionForm::PureFunction)) => true,
+        Some(CheckedNodeKind::Function(FunctionForm::Predicate)) => package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .filter(|node| node.semantic_form.as_ref() == "induction")
+            .filter_map(|node| package.induction_body(&node.node_id))
+            .any(|body| [body.property(), body.base(), body.step()].contains(&id)),
+        _ => false,
+    }
+}
+
+/// The pure function or checked induction predicate a request name selects (FR-940 "Claim names").
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValueFunction {
     /// The function node.
