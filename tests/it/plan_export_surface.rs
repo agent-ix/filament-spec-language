@@ -2483,7 +2483,7 @@ fn probabilistic_plans_compute_exact_probabilities() {
     "FR-1012-AC-5",
     "FSpec-FR-803-AC-5",
     "FSpec-FR-809-AC-1",
-    "FSpec-FR-809-AC-2"
+    "FSpec-FR-809-AC-3"
 )]
 fn probabilistic_plan_policies_keep_native_replay_and_independent_certificates() {
     for (formula, status) in [
