@@ -274,7 +274,26 @@ impl World {
         Self::build(
             domain,
             body,
-            ("", CheckMode::Linked, |_| {}),
+            ("", "", CheckMode::Linked, |_| {}),
+            profile,
+            clauses,
+            start,
+        )
+    }
+
+    /// Compile with additional authored profile selections before the model.
+    pub(crate) fn with_profiles(
+        domain: Domain,
+        body: &str,
+        profile: &str,
+        profiles: &str,
+        clauses: &[Clause<'_>],
+        start: &[(&str, Json)],
+    ) -> Self {
+        Self::build(
+            domain,
+            body,
+            (profiles, "", CheckMode::Linked, |_| {}),
             profile,
             clauses,
             start,
@@ -295,7 +314,7 @@ impl World {
         Self::build(
             domain,
             body,
-            ("", CheckMode::Linked, edit),
+            ("", "", CheckMode::Linked, edit),
             profile,
             clauses,
             start,
@@ -316,7 +335,7 @@ impl World {
         Self::build(
             domain,
             body,
-            (functions, CheckMode::Kernel, |_| {}),
+            ("", functions, CheckMode::Kernel, |_| {}),
             profile,
             clauses,
             start,
@@ -326,7 +345,7 @@ impl World {
     fn build(
         domain: Domain,
         body: &str,
-        (functions, mode, edit): (&str, CheckMode, fn(&mut SourceCheckedGraph)),
+        (profiles, functions, mode, edit): (&str, &str, CheckMode, fn(&mut SourceCheckedGraph)),
         profile: &str,
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
@@ -336,6 +355,7 @@ impl World {
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
              profile t = \"{profile}\";\n\
+             {profiles}\n\
              model M = \"{}\";\n{body}{functions}",
             domain.package
         );
