@@ -886,6 +886,7 @@ fn unit_tables(graph: &SourceCheckedGraph) -> Result<UnitTables, FaultEnvelope> 
 /// minted for the package's admitted composites. A union's members are read
 /// from the sealed declaration the checked `TypeEnvironment` holds under the
 /// kernel key.
+#[implements("FR-396-AC-2", "FR-396-AC-11")]
 fn composite_table(
     graph: &SourceCheckedGraph,
 ) -> Result<BTreeMap<NodeKey, AdmittedComposite>, FaultEnvelope> {
@@ -927,6 +928,7 @@ fn composite_table(
 /// Lowering retains a source declaration's name on its semantic node.
 /// For a model declaration it retains the original owner there and the
 /// selected name on the checked type. The alias never determines either key.
+#[implements("FR-396-AC-11")]
 fn composite_name(
     graph: &SourceCheckedGraph,
     node: &NodeKey,
