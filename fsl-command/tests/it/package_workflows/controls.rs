@@ -17,7 +17,8 @@ fn plan_steps_share_the_existing_spill_admission_and_exact_ceiling() {
         let directory = fixture_with_program(&program);
         let root = directory.path();
         let request = if state_search {
-            plan_request()
+            json!({"verification_plan":{"plan":"Release","initial":"initial.json"},
+                "requirements":{"backend":fsl_route::tie::EN1}})
         } else {
             json!({"verification_plan":{"plan":"Release"}})
         };
