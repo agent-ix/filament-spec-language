@@ -198,7 +198,7 @@ fn a_deadlock_free_model_of_two_proves_as_the_source_route() {
 
 /// Reading both models leaves no anchor for the temporal claim. Resolution
 /// settles it before negotiation, so there is no echoed request to supply scope.
-#[trace("FR-124-AC-12", "FR-850-AC-2", "FR-622-AC-3", "FSpec-FR-521-AC-2")]
+#[trace("FR-124-AC-12", "FR-622-AC-3", "FSpec-FR-521-AC-2")]
 #[test]
 fn a_settled_unsupported_temporal_item_carries_unavailable_axes() {
     let (source, package) = both_routes(

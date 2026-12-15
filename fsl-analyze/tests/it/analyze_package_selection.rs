@@ -283,7 +283,7 @@ fn an_unknown_claim_over_a_package_settles_unknown_claim() {
 
 /// The same unpublished option prevents either request from being echoed.
 /// Only the inferred temporal capability has an activation scope.
-#[trace("FR-622-AC-3", "FSpec-FR-521-AC-2", "FR-850-AC-2")]
+#[trace("FSpec-FR-521-AC-2")]
 #[test]
 fn unknown_option_preserves_the_resolved_claim_scope_on_both_routes() {
     let ws = Workspace::new("package-option-axes");
