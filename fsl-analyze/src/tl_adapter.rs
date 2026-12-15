@@ -560,6 +560,7 @@ pub struct LowerPackageClauseRequest<'a, 'package> {
 
 /// Convert a checked package's selected temporal clause and lower it using
 /// the same evaluator as a source-route valuation.
+#[implements("FR-1039-AC-12")]
 pub fn lower_package_clause(
     request: LowerPackageClauseRequest<'_, '_>,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
