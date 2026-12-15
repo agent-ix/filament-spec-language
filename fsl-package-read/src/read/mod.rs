@@ -43,7 +43,7 @@ mod schedulability_root;
 mod task_product_input;
 pub use task_product_input::{TaskInputRefusal, TaskProductInputs};
 mod state_graph_root;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub(crate) mod test_support;
 #[cfg(test)]
 pub mod tests;

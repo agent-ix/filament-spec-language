@@ -14,7 +14,7 @@ fn fixture(check: impl FnOnce(&BarePackage<'_>)) {
         .find(|(name, _)| *name == path)
         .unwrap();
     let envelope = serde_json::from_slice(&bytes).unwrap();
-    let admitted = crate::read::test_support::admitted_fixture(
+    let admitted = crate::source_read::tests::admitted_fixture(
         "fixtures/positive-timed-clause-nodes.json",
         &envelope,
     )

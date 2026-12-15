@@ -713,7 +713,7 @@ impl<'a> ModelCheckInput<'a> {
 #[implements("FR-940-AC-77")]
 fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> PendingPackageForm {
     match failure {
-        fsl_package_read::BareTimedModelFailure::SourceInput(original) => original.into(),
+        fsl_package_read::BareTimedModelFailure::SourceInput(original) => (*original).into(),
         fsl_package_read::BareTimedModelFailure::Stopped(original) => {
             PendingPackageForm::Preparation(original.into())
         }
@@ -866,7 +866,13 @@ impl<'p> ProbabilisticParts<'p> {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
-    #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72", "FR-940-AC-67", "FR-940-AC-77")]
+    #[implements(
+        "FR-940-AC-61",
+        "FR-1044-AC-16",
+        "FR-106-AC-72",
+        "FR-940-AC-67",
+        "FR-940-AC-77"
+    )]
     fn read(
         package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -1693,18 +1699,19 @@ impl<'p> PackageModelInput<'p> {
                     form: "timed-model-input",
                 },
             );
-            unavailable_sources.prepare_timed_models(&mut preparation)
-            .map_err(|error| match error {
-                fsl_package_read::TimedModelReadFailure::Shape(original) => {
-                    PendingPackageForm::TimedProjection(original)
-                }
-                fsl_package_read::TimedModelReadFailure::Stopped(original) => {
-                    PendingPackageForm::Preparation(original.into())
-                }
-                fsl_package_read::TimedModelReadFailure::Preparation(original) => {
-                    PendingPackageForm::Preparation(original)
-                }
-            })?;
+            unavailable_sources
+                .prepare_timed_models(&mut preparation)
+                .map_err(|error| match error {
+                    fsl_package_read::TimedModelReadFailure::Shape(original) => {
+                        PendingPackageForm::TimedProjection(original)
+                    }
+                    fsl_package_read::TimedModelReadFailure::Stopped(original) => {
+                        PendingPackageForm::Preparation(original.into())
+                    }
+                    fsl_package_read::TimedModelReadFailure::Preparation(original) => {
+                        PendingPackageForm::Preparation(original)
+                    }
+                })?;
             preparation
                 .storage(1, 0)
                 .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
@@ -1732,12 +1739,7 @@ impl<'p> PackageModelInput<'p> {
                 },
             );
             unavailable_sources
-                .direct_dense_tables(
-                    &model,
-                    &operations,
-                    &timed_keys,
-                    &mut preparation,
-                )
+                .direct_dense_tables(&model, &operations, &timed_keys, &mut preparation)
                 .map_err(pending_timed_model)
                 .map(|(tables, sources)| {
                     (

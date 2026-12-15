@@ -38,16 +38,7 @@ impl UnavailableSourceModels<'_> {
         operations: &OperationTable,
         keys: &WireGraph,
         preparation: &mut InputPreparation<'_>,
-    ) -> Result<
-        (
-            Vec<(
-                filament_checked::model::timed::CheckedTimedModel,
-                fsl_semantics::source::TimedModelFacts,
-            )>,
-            Vec<fsl_semantics::check::ModelTimeSource>,
-        ),
-        BareTimedModelFailure,
-    > {
+    ) -> Result<crate::bare_timed::DenseTimedTables, BareTimedModelFailure> {
         self.package.direct_dense_tables_for_owner(
             state,
             operations,
@@ -112,8 +103,8 @@ impl UnavailableSourceModels<'_> {
             preparation
                 .work(1)
                 .map_err(BareTimedModelFailure::Stopped)?;
-            let original =
-                copy_id(preparation, 0, node).map_err(BareTimedModelFailure::SourceInput)?;
+            let original = copy_id(preparation, 0, node)
+                .map_err(|original| BareTimedModelFailure::SourceInput(Box::new(original)))?;
             preparation
                 .storage(1, std::mem::size_of::<CheckedNodeId>() as u128)
                 .map_err(BareTimedModelFailure::Stopped)?;
@@ -121,9 +112,9 @@ impl UnavailableSourceModels<'_> {
                 for _ in 0..2 {
                     fsl_package_base::wire_id::compare_node_ids_native(previous, node, preparation)
                         .map_err(|original| {
-                            BareTimedModelFailure::SourceInput(
+                            BareTimedModelFailure::SourceInput(Box::new(
                                 InputPreparationFailure::from(original).into(),
-                            )
+                            ))
                         })?;
                 }
             }

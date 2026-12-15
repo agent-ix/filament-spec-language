@@ -53,7 +53,7 @@ fn is_self_name(name: &str) -> bool {
 pub enum BareTimedModelFailure {
     /// The original availability-index codec or preparation failure.
     #[error(transparent)]
-    SourceInput(crate::source_model_read::SourceModelInputReadError),
+    SourceInput(Box<crate::source_model_read::SourceModelInputReadError>),
     /// A scoped guard family needs selected-slot union evaluation.
     #[error("timed guard families at {0:?} are not directly readable")]
     GuardFamilies(CheckedNodeId),
@@ -86,6 +86,11 @@ pub enum BareTimedModelFailure {
         count: usize,
     },
 }
+
+pub(crate) type DenseTimedTables = (
+    Vec<(ProviderTimedModel, TimedModelFacts)>,
+    Vec<ModelTimeSource>,
+);
 
 impl BarePackage<'_> {
     /// Project an admitted model predicate using only its actual self binder.
@@ -277,13 +282,7 @@ impl BarePackage<'_> {
         roots: &[TimedModelNodes],
         keys: &fsl_package_base::wire_id::WireGraph,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
-    ) -> Result<
-        (
-            Vec<(ProviderTimedModel, TimedModelFacts)>,
-            Vec<ModelTimeSource>,
-        ),
-        BareTimedModelFailure,
-    > {
+    ) -> Result<DenseTimedTables, BareTimedModelFailure> {
         self.direct_dense_tables_for_owner(state, operation_table, roots, keys, preparation, None)
     }
 
@@ -296,14 +295,19 @@ impl BarePackage<'_> {
         keys: &fsl_package_base::wire_id::WireGraph,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
         owner: Option<&crate::source_model_availability::UnavailableSourceModels<'_>>,
-    ) -> Result<(Vec<(ProviderTimedModel, TimedModelFacts)>, Vec<ModelTimeSource>), BareTimedModelFailure> {
+    ) -> Result<DenseTimedTables, BareTimedModelFailure> {
         preparation
             .work(1)
             .map_err(BareTimedModelFailure::Stopped)?;
         let Some(first) = roots.first().map(|root| &root.metadata.node_id) else {
             for node in &self.package().resolved_graph().nodes {
-                preparation.work(1).map_err(BareTimedModelFailure::Stopped)?;
-                if matches!(self.package().node_kind(&node.node_id), Some(CheckedNodeKind::TimedModel(_))) {
+                preparation
+                    .work(1)
+                    .map_err(BareTimedModelFailure::Stopped)?;
+                if matches!(
+                    self.package().node_kind(&node.node_id),
+                    Some(CheckedNodeKind::TimedModel(_))
+                ) {
                     return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
                 }
             }
@@ -333,7 +337,9 @@ impl BarePackage<'_> {
                             preparation
                                 .storage(
                                     1,
-                                    std::mem::size_of::<filament_contract_model::CheckedNodePathSegment>() as u128,
+                                    std::mem::size_of::<
+                                        filament_contract_model::CheckedNodePathSegment,
+                                    >() as u128,
                                 )
                                 .map_err(BareTimedModelFailure::Stopped)?;
                         }
@@ -365,7 +371,7 @@ impl BarePackage<'_> {
                     preparation
                         .first_stop()
                         .map(BareTimedModelFailure::Stopped)
-                        .unwrap_or_else(|| failure())
+                        .unwrap_or_else(&failure)
                 })?;
             preparation
                 .storage(
@@ -385,8 +391,10 @@ impl BarePackage<'_> {
                 .map_err(BareTimedModelFailure::Stopped)?;
             let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
             if let Some(owner) = owner {
-                if owner.timed_root_unavailable(root, keys, preparation)
-                    .map_err(BareTimedModelFailure::SourceInput)? {
+                if owner
+                    .timed_root_unavailable(root, keys, preparation)
+                    .map_err(|original| BareTimedModelFailure::SourceInput(Box::new(original)))?
+                {
                     owner.consume_timed_root(root, &mut consumed, preparation)?;
                     continue;
                 }
