@@ -109,7 +109,14 @@ fn both_routes_with(
                 })
                 .collect(),
             capacities: Vec::new(),
-            memory: Default::default(),
+            memory: fsl_eval::simulation::protocol::ResolvedMemory::resolve(
+                checked
+                    .checked()
+                    .protocol("Flow")
+                    .expect("the checked protocol exists"),
+                &[],
+            )
+            .expect("the original checked protocol resolves its declared parallel memory"),
         }
     };
     check("source", read.admitted(), subject(source_input), &root);
