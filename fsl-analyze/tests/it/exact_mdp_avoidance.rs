@@ -469,42 +469,26 @@ fn long_run_results_do_not_depend_on_the_component_member_order() {
         .expect("the cycle is one maximal end component")
     };
     let cycle = |forward: bool| {
-        let mut product = ProbProduct {
-            states: (0..3).map(key).collect(),
-            kind: ProductKind::Mdp,
-            edges: Vec::new(),
-            initial: Vec::new(),
-            decided: Vec::new(),
-            labels: Vec::new(),
-            fairness_operations: Vec::new(),
-            fairness: Vec::new(),
-        };
-        let ids = product.ids().collect::<Vec<_>>();
-        for state in 0..3_usize {
-            let next = if forward {
-                (state + 1) % 3
-            } else {
-                (state + 2) % 3
-            };
-            for (to, n, d, action) in [
-                (next, 1, 1, 1_u8),
-                (next, 1, 2, 2),
-                (state, 1, 2, 2),
-                (next, 1, 1, 3),
-            ] {
-                product.edges.push(ProbEdge {
-                    from: ids[state],
-                    choice: ProductAction::PostState(Box::new(key(action))),
-                    action: None,
-                    draw: None,
-                    to: ids[to],
-                    probability: ratio(n, d),
-                    elapsed: ratio(0, 1),
-                    rewards: Vec::new(),
-                });
-            }
+        let mut cycle = product(
+            (0..3)
+                .flat_map(|state| {
+                    let next = (state + if forward { 1 } else { 2 }) % 3;
+                    [
+                        edge(state, next, 1, 1, 1),
+                        edge(state, next, 1, 2, 2),
+                        edge(state, state, 1, 2, 2),
+                        edge(state, next, 1, 1, 3),
+                    ]
+                })
+                .collect(),
+        );
+        // This closed kernel fixture has no entry, terminal or reward rows.
+        cycle.initial.clear();
+        cycle.decided.clear();
+        for edge in &mut cycle.edges {
+            edge.rewards.clear();
         }
-        product
+        cycle
     };
     let mut forward_values = Vec::new();
     for forward in [true, false] {
