@@ -1301,6 +1301,8 @@ pub enum RunCause {
         detail: String,
         /// The package node the gap is at, in words, when the gap has one.
         locus: Option<String>,
+        /// The selected item when one declaration stopped package admission.
+        item: Option<Box<fsl_analyze::analyze::document::PendingPackageItem>>,
     },
     /// A timed package operation joins one clock clause to more than one
     /// matching state precondition. This is an explicit unsupported shape,
@@ -2608,17 +2610,8 @@ impl RunError {
                 OutcomeDocument::new(operation, None, self.category())
                     .with_diagnostics(vec![diagnostic])
             }
-            RunCause::AnalyzeNotYetImplemented { locus, .. } => {
-                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
-                    OutcomeDiagnostic::new(
-                        Some("not-yet-implemented"),
-                        self.cause.code().as_str(),
-                        locus.as_ref().map(|occurrence| OutcomeLocus::Occurrence {
-                            occurrence: occurrence.clone(),
-                        }),
-                        self.outcome_message(),
-                    ),
-                ])
+            RunCause::AnalyzeNotYetImplemented { locus, item, .. } => {
+                self.unsupported_selection(locus.as_deref(), item.as_deref())
             }
             RunCause::AnalyzeAmbiguousTimedPrecondition { .. }
             | RunCause::AnalyzeAmbiguousTimedPostcondition { .. } => {
@@ -2648,6 +2641,28 @@ impl RunError {
                     ),
                 ])
             }
+        }
+    }
+
+    fn unsupported_selection(
+        &self,
+        locus: Option<&str>,
+        item: Option<&fsl_analyze::analyze::document::PendingPackageItem>,
+    ) -> fsl_replay::OutcomeDocument {
+        use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
+        let diagnostic = OutcomeDiagnostic::new(
+            Some("not-yet-implemented"),
+            self.cause.code().as_str(),
+            locus.map(|occurrence| OutcomeLocus::Occurrence {
+                occurrence: occurrence.to_owned(),
+            }),
+            self.outcome_message(),
+        );
+        let document = OutcomeDocument::new(self.operation, None, self.category())
+            .with_diagnostics(vec![diagnostic]);
+        match item {
+            Some(item) => document.with_items(vec![item.outcome()]),
+            None => document,
         }
     }
 

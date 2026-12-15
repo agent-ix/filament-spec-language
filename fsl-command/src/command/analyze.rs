@@ -447,6 +447,7 @@ fn prepare_bytes(directory: &Path, bytes: &[u8], limits: RunLimits) -> Result<Pr
         // has none to prepare (FR-850).
         Readout::Package(_) => Err(RunCause::AnalyzeNotYetImplemented {
             member: "package",
+            item: None,
             detail: ": a prepared run holds a program source".to_owned(),
             locus: None,
         }),
@@ -689,6 +690,7 @@ pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunC
             member: "package",
             detail: pending.detail(),
             locus: pending.locus(),
+            item: pending.item.map(Box::new),
         },
         PackageRunError::Document(error) => document_cause(error),
         PackageRunError::Composition { node, refusal } => {
@@ -710,6 +712,7 @@ fn package_clause_refusal(
         PackageClauseRefusal::Profile(_) => {
             return RunCause::AnalyzeNotYetImplemented {
                 member: "package",
+                item: None,
                 detail: format!(": {message}"),
                 locus: None,
             };
