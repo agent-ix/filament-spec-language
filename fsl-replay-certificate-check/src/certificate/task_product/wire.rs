@@ -206,6 +206,7 @@ pub(crate) fn shared_defect(pointer: &str, defect: WireDefect) -> TaskProductSha
 }
 
 /// A source transition identity. Only direct arguments can bind clock places.
+#[implements("FSpec-FR-418-AC-23")]
 pub(crate) fn source_transition(
     value: &Value,
     pointer: &str,

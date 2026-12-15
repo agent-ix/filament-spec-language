@@ -3,6 +3,7 @@
 //! already has coverage elsewhere in the certificate.
 
 use filament_exact::{Charge, ChargePoint, Integer};
+use ix_trace_rs::implements;
 use serde::Deserialize;
 
 use super::{
@@ -34,6 +35,7 @@ impl<O> Checker<'_, '_, O> {
     /// A match in reach() already compared the complete recomputed argument
     /// identity, including the source object's live slot coordinates. Require
     /// such a match even for a surplus edge or one from an unreached node.
+    #[implements("FR-245-AC-20", "FSpec-FR-418-AC-23")]
     pub(super) fn check_unmatched_places(&self) -> Step<(), O> {
         let mut meter = self.shape_meter();
         for (index, edge) in self.certificate.edges.iter().enumerate() {

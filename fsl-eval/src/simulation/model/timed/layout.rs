@@ -113,6 +113,7 @@ impl Layout {
 impl TimedSystem<'_, '_> {
     /// Source operation node spelling and checked signature for each effective
     /// application. A declaration inherited by several types can occur again.
+    #[implements("FR-244-AC-9")]
     pub fn source_signatures(
         &self,
     ) -> impl Iterator<

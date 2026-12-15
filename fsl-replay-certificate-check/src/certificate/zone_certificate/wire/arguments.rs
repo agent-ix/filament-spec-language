@@ -8,6 +8,7 @@ use filament_semantic_value::model_transition::{ModelTransition, TransitionFundi
 use fsl_eval::simulation::model::ModelKeyError;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
+use ix_trace_rs::implements;
 
 use super::{
     banks::Admission, TaskProductCertificate, TaskProductShapeReason, TaskProductShapeRefusal,
@@ -54,6 +55,7 @@ fn copy_text(budget: Budget<'_>, input: &str) -> Result<String, ModelKeyError> {
 struct Order(Vec<usize>);
 
 impl Order {
+    #[implements("FR-244-AC-9")]
     fn checked(
         budget: Budget<'_>,
         data: usize,
@@ -77,6 +79,7 @@ impl Order {
         Ok(Self(indices))
     }
 
+    #[implements("FR-244-AC-9")]
     fn restore(
         &self,
         budget: Budget<'_>,
@@ -111,6 +114,7 @@ impl Order {
         })
     }
 
+    #[implements("FR-244-AC-9")]
     fn write(&self, budget: Budget<'_>, arguments: &mut Vec<Value>) -> Result<(), ModelKeyError> {
         let mut result = vector(budget, arguments.len())?;
         result.resize_with(arguments.len(), || Value::Null);
@@ -128,6 +132,7 @@ enum Direction<'a> {
 }
 
 impl Direction<'_> {
+    #[implements("FR-244-AC-9", "FSpec-FR-418-AC-23")]
     fn apply(
         self,
         source: &TimedSystem<'_, '_>,
@@ -188,6 +193,7 @@ impl Direction<'_> {
         Ok(None)
     }
 
+    #[implements("FR-244-AC-9", "FSpec-FR-418-AC-23")]
     fn bind<E: From<ZoneCertificateWireError>>(
         self,
         source: &TimedSystem<'_, '_>,
@@ -212,6 +218,7 @@ impl Direction<'_> {
     }
 }
 
+#[implements("FR-244-AC-9")]
 pub(super) fn write<E: From<ZoneCertificateWireError>>(
     source: &TimedSystem<'_, '_>,
     value: &mut Value,
@@ -229,6 +236,7 @@ pub(super) fn write<E: From<ZoneCertificateWireError>>(
     }
 }
 
+#[implements("FR-244-AC-9")]
 pub(super) fn read<E: From<ZoneCertificateWireError>>(
     source: &TimedSystem<'_, '_>,
     value: &Value,
@@ -254,6 +262,7 @@ pub(super) fn read<E: From<ZoneCertificateWireError>>(
     Ok(())
 }
 
+#[implements("FSpec-FR-418-AC-23")]
 pub(super) fn write_subtractions<E: From<ZoneCertificateWireError>>(
     source: &TimedSystem<'_, '_>,
     value: &mut Value,
@@ -269,6 +278,7 @@ pub(super) fn write_subtractions<E: From<ZoneCertificateWireError>>(
     Ok(())
 }
 
+#[implements("FSpec-FR-418-AC-23")]
 pub(super) fn read_subtractions<E: From<ZoneCertificateWireError>>(
     source: &TimedSystem<'_, '_>,
     value: &Value,

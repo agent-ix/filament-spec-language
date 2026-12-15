@@ -364,6 +364,7 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
 }
 
 #[implements("FR-277-AC-14")]
+#[implements("FR-244-AC-9")]
 pub(super) fn write_references<O>(
     certificate: &ZoneCertificate<O>,
     identity: Value,
@@ -413,6 +414,7 @@ pub(super) fn write_references<O>(
 }
 
 #[implements("FR-230-AC-78")]
+#[implements("FR-244-AC-9", "FSpec-FR-418-AC-23")]
 fn write_wire<O, E: From<ZoneCertificateWireError>>(
     certificate: &ZoneCertificate<O>,
     identity: Value,
@@ -609,6 +611,7 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
 }
 
 #[implements("FR-230-AC-78")]
+#[implements("FR-244-AC-9", "FSpec-FR-418-AC-23")]
 fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal>>(
     value: &Value,
     obligation: O,

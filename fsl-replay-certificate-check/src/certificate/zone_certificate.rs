@@ -1818,6 +1818,7 @@ impl<O> Checker<'_, '_, O> {
 
     // Not named `check`: CK-1's checked-input gate reads any `.check(..)`
     // call in a stage crate as the S3 stage constructor (TC-745).
+    #[implements("FR-245-AC-20")]
     fn verify(
         &mut self,
         limits: CertificateCheckLimits,
