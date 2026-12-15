@@ -1742,6 +1742,25 @@ pub enum ProviderVerdict {
     Unknown,
 }
 
+/// A checked index into the original plugin result array.
+///
+/// Construct this from the result slice inspected by the owner reader so an
+/// offset cannot be paired with an unrelated count.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProviderResultArrayOffset(usize);
+
+impl ProviderResultArrayOffset {
+    /// Constructs an offset only when it identifies an entry in `results`.
+    #[implements("FR-290-AC-11")]
+    pub fn new<T>(results: &[T], index: usize) -> Option<Self> {
+        results.get(index).map(|_| Self(index))
+    }
+
+    fn index(self) -> usize {
+        self.0
+    }
+}
+
 /// The typed owner input a provider supplies with an admitted terminal.
 /// FSL selects the terminal and associates it with the routed native item.
 #[derive(Debug)]
@@ -1765,11 +1784,7 @@ pub enum ProviderPluginInput {
         /// The index in the provider's result array. The enclosing answer's
         /// accounting record separately identifies its provider-local request
         /// position.
-        result_index: usize,
-        /// The length of the original provider result array that the owner
-        /// reader inspected. This bounds `result_index`; it is not the number
-        /// of routed requests or answers.
-        result_count: usize,
+        result_index: ProviderResultArrayOffset,
         /// The spelling or JSON kind received by the reader.
         received: String,
     },
@@ -2066,10 +2081,10 @@ pub(crate) fn plugin_result_refusal(
     refusal: fsl_replay::PluginResultRefusal,
     request_index: RequestIndex,
     backend: BackendId,
-    result_index: usize,
+    result_index: ProviderResultArrayOffset,
     received: &str,
 ) -> ProviderReport {
-    let diagnostic = refusal.diagnostic(result_index, received);
+    let diagnostic = refusal.diagnostic(result_index.index(), received);
     let record = refusal.record(request_index, backend);
     admitted_owner_result(record, Some(diagnostic))
 }
@@ -2880,24 +2895,6 @@ pub(crate) fn settle_items(
                     continue;
                 }
             };
-            let result_offset_outside_array = match answer.plugin.as_ref() {
-                Some(ProviderPluginInput::ResultRefusal {
-                    result_index,
-                    result_count,
-                    ..
-                }) => result_index >= result_count,
-                _ => false,
-            };
-            if result_offset_outside_array {
-                settled.insert(
-                    index,
-                    Err(Refusal::Failed(CatalogCode::new(
-                        "invalid_result",
-                        "invalid-value",
-                    ))),
-                );
-                continue;
-            }
             let refusal_request_position = match answer.plugin.as_ref() {
                 Some(ProviderPluginInput::EntryRefusal { refusal, .. }) => Some(refusal.item_index),
                 Some(
@@ -3228,7 +3225,6 @@ fn settle_plugin_input(
             refusal,
             result_index,
             received,
-            ..
         } => Ok(plugin_result_refusal(
             refusal,
             index,

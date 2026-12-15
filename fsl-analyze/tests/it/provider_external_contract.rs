@@ -24,7 +24,7 @@ use fsl_analyze::analyze::{
 use fsl_analyze::provider::{self, ProviderResults};
 use fsl_analyze::provider::{
     ExternalProvider, ProviderAnswer, ProviderLimit, ProviderPluginInput, ProviderRequest,
-    ProviderVerdict,
+    ProviderResultArrayOffset, ProviderVerdict,
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
@@ -211,9 +211,9 @@ enum PluginFactory {
     },
     NoInstanceInconclusive,
     ResultRefusal {
-        spelling: String,
-        result_index: usize,
-        result_count: usize,
+        refusal: fsl_replay::PluginResultRefusal,
+        result_index: ProviderResultArrayOffset,
+        received: String,
     },
     EntryRefusal {
         feature: String,
@@ -221,6 +221,19 @@ enum PluginFactory {
 }
 
 impl PluginFactory {
+    fn result_refusal(results: &[serde_json::Value], index: usize) -> Option<Self> {
+        let cause = results.get(index)?.get("cause")?;
+        let received = cause.get("type")?.as_str()?.to_owned();
+        let refusal = fsl_replay::read_plugin_inconclusive_cause(cause)
+            .expect_err("fixture spelling is an FSL-only or unknown cause");
+        let result_index = ProviderResultArrayOffset::new(results, index)?;
+        Some(Self::ResultRefusal {
+            refusal,
+            result_index,
+            received,
+        })
+    }
+
     fn build(&self) -> ProviderPluginInput {
         match self {
             Self::DeclinedRuntime { message } => ProviderPluginInput::Terminal {
@@ -246,17 +259,13 @@ impl PluginFactory {
                 diagnostic: None,
             },
             Self::ResultRefusal {
-                spelling,
+                refusal,
                 result_index,
-                result_count,
+                received,
             } => ProviderPluginInput::ResultRefusal {
-                refusal: fsl_replay::read_plugin_inconclusive_cause(&serde_json::json!({
-                    "type": spelling,
-                }))
-                .expect_err("fixture spelling is an FSL-only or unknown cause"),
+                refusal: refusal.clone(),
                 result_index: *result_index,
-                result_count: *result_count,
-                received: spelling.clone(),
+                received: received.clone(),
             },
             Self::EntryRefusal { feature } => ProviderPluginInput::EntryRefusal {
                 refusal: fsl_replay::planner::ResultEntryRefusal {
@@ -1206,15 +1215,15 @@ fn plugin_result_refusals_keep_the_owner_readers_typed_diagnostic() {
         "kani_vacuous_proof",
         "kani-vacuous-proof",
     ] {
+        let results = vec![serde_json::json!({"cause": {"type": spelling}})];
         let engines = engines_for(
             Box::new(SequenceProvider {
                 answers: vec![(
                     ProviderVerdict::Unknown,
-                    Some(PluginFactory::ResultRefusal {
-                        spelling: spelling.to_owned(),
-                        result_index: 0,
-                        result_count: 1,
-                    }),
+                    Some(
+                        PluginFactory::result_refusal(&results, 0)
+                            .expect("offset zero is in the one-result array"),
+                    ),
                 )],
             }),
             false,
@@ -1290,18 +1299,14 @@ fn plugin_no_instance_inconclusive_keeps_the_owner_cause() {
 #[test]
 fn sparse_plugin_result_refusal_keeps_array_offset_and_other_item() {
     let fixture = Fixture::new(UNBOUNDED);
+    let results = vec![serde_json::json!({"cause": {"type": "replay-parity"}})];
+    let refusal =
+        PluginFactory::result_refusal(&results, 0).expect("offset zero is in the one-result array");
     let engines = engines_for(
         Box::new(SequenceProvider {
             answers: vec![
                 (ProviderVerdict::Unknown, None),
-                (
-                    ProviderVerdict::Unknown,
-                    Some(PluginFactory::ResultRefusal {
-                        spelling: "replay-parity".to_owned(),
-                        result_index: 0,
-                        result_count: 1,
-                    }),
-                ),
+                (ProviderVerdict::Unknown, Some(refusal)),
             ],
         }),
         false,
@@ -1349,24 +1354,24 @@ fn sparse_plugin_result_refusal_keeps_array_offset_and_other_item() {
         .is_some_and(|message| message.contains("/cause/type")));
 }
 
-/// An offset equal to the original one-result array length is rejected before
-/// it can publish a diagnostic for a nonexistent result item.
+/// Result offsets must be constructed from the inspected result array. An
+/// out-of-range offset has no typed input to publish, while a valid offset
+/// still settles at provider-local request position one and preserves its
+/// valid neighbor.
 #[trace("FR-290-AC-11", "FR-281-AC-27")]
 #[test]
-fn sparse_plugin_result_refusal_rejects_offset_at_result_count() {
+fn sparse_plugin_result_refusal_requires_an_offset_in_the_actual_result_slice() {
     let fixture = Fixture::new(UNBOUNDED);
+    let results = vec![serde_json::json!({"cause": {"type": "replay-parity"}})];
+    assert!(ProviderResultArrayOffset::new(&results, 1).is_none());
+    assert!(PluginFactory::result_refusal(&results, 1).is_none());
+    let refusal =
+        PluginFactory::result_refusal(&results, 0).expect("offset zero is in the one-result array");
     let engines = engines_for(
         Box::new(SequenceProvider {
             answers: vec![
                 (ProviderVerdict::Proved, None),
-                (
-                    ProviderVerdict::Unknown,
-                    Some(PluginFactory::ResultRefusal {
-                        spelling: "replay-parity".to_owned(),
-                        result_index: 1,
-                        result_count: 1,
-                    }),
-                ),
+                (ProviderVerdict::Unknown, Some(refusal)),
             ],
         }),
         false,
@@ -1393,14 +1398,10 @@ fn sparse_plugin_result_refusal_rejects_offset_at_result_count() {
         TerminalValue::Proved { .. }
     ));
     assert!(matches!(outcome.records[1].value(), TerminalValue::Failed));
-    assert!(outcome.diagnostics.is_empty());
-    assert_eq!(
-        outcome.records[1].diagnostic(),
-        Some(filament_semantic_value::catalog::CatalogCode::new(
-            "invalid_result",
-            "invalid-value"
-        ))
-    );
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(outcome.diagnostics[0].0, RequestIndex::new(8));
+    assert!(outcome.diagnostics[0].1.message().contains("result item 0"));
+    assert!(!outcome.diagnostics[0].1.message().contains("result item 1"));
 
     let document: serde_json::Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(
@@ -1409,8 +1410,11 @@ fn sparse_plugin_result_refusal_rejects_offset_at_result_count() {
         .expect("document writes"),
     )
     .expect("document serializes");
-    assert_eq!(document["diagnostics"].as_array().map(Vec::len), Some(0));
-    assert!(document.to_string().find("result item 1").is_none());
+    assert_eq!(document["diagnostics"].as_array().map(Vec::len), Some(1));
+    assert!(document["diagnostics"][0]["message"]
+        .as_str()
+        .is_some_and(|message| message.contains("result item 0")));
+    assert!(!document.to_string().contains("result item 1"));
 }
 
 /// A real disposition-only item stays unchanged while the supported neighbor's
@@ -1419,16 +1423,12 @@ fn sparse_plugin_result_refusal_rejects_offset_at_result_count() {
 #[test]
 fn sparse_plugin_result_refusal_preserves_disposition_only_item() {
     let fixture = Fixture::new(UNBOUNDED);
+    let results = vec![serde_json::json!({"cause": {"type": "replay-parity"}})];
+    let refusal =
+        PluginFactory::result_refusal(&results, 0).expect("offset zero is in the one-result array");
     let engines = engines_for(
         Box::new(SequenceProvider {
-            answers: vec![(
-                ProviderVerdict::Unknown,
-                Some(PluginFactory::ResultRefusal {
-                    spelling: "replay-parity".to_owned(),
-                    result_index: 0,
-                    result_count: 1,
-                }),
-            )],
+            answers: vec![(ProviderVerdict::Unknown, Some(refusal))],
         }),
         false,
         ProviderOrigin::Process,
