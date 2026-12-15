@@ -3059,18 +3059,34 @@ pub enum ConformanceReplay {
 }
 
 /// Why a global-conformance counterexample could not be replayed.
-#[derive(Clone, Debug, thiserror::Error)]
-#[error("{code:?}/{cause}: {detail}")]
+#[derive(Clone, Debug)]
 pub struct ConformanceReplayRefusal {
     code: CatalogCode,
     cause: String,
     position: Option<usize>,
     detail: String,
     bound: Option<Box<fsl_replay::BoundExceeded>>,
-    #[source]
     recording: Option<super::recording::RecordingRefusal>,
     checker: Option<std::sync::Arc<fsl_replay::ReplayRefusal>>,
     checker_result: Option<std::sync::Arc<fsl_replay::ModelTraceReplayResult>>,
+}
+
+impl std::fmt::Display for ConformanceReplayRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}/{}: {}", self.code, self.cause, self.detail)
+    }
+}
+
+impl std::error::Error for ConformanceReplayRefusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        if let Some(original) = &self.recording {
+            Some(original)
+        } else {
+            self.checker
+                .as_deref()
+                .map(|original| original as &(dyn std::error::Error + 'static))
+        }
+    }
 }
 
 impl PartialEq for ConformanceReplayRefusal {

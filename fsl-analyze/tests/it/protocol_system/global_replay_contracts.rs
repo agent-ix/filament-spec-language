@@ -490,6 +490,7 @@ fn global_replay_funds_the_original_tso_and_ra_owners_on_both_routes() {
     use filament_contract_model::{
         NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
     };
+    use std::error::Error as _;
     use std::sync::{Arc, Mutex};
     for memory in ["tso", "ra"] {
         let body = fill_unit("self.v = 0", "")
@@ -612,6 +613,33 @@ fn global_replay_funds_the_original_tso_and_ra_owners_on_both_routes() {
                                     NativeJoinChargeKind::Storage
                                 }
                             );
+                            let original = error
+                                .source()
+                                .and_then(|original| original.downcast_ref::<ReplayRefusal>())
+                                .expect(
+                                    "the diagnostic error retains the original typed checker cause",
+                                );
+                            let ReplayRefusal::NativeProtocolKey(original) = original else {
+                                panic!(
+                                    "the native key denial is not recoded as parity: {original:?}"
+                                );
+                            };
+                            let fsl_replay::NativeProtocolPrefixRefusal::Budget {
+                                denied,
+                                consumed,
+                                limits: native_limits,
+                                locus,
+                            } = original.as_ref()
+                            else {
+                                panic!("the original native ledger retains its exact denial: {original:?}");
+                            };
+                            let ledger = budget.lock().unwrap();
+                            assert_eq!(*denied, unpaid);
+                            assert_eq!(*consumed, ledger.consumed());
+                            assert_eq!(native_limits.work, ledger.work_limit());
+                            assert_eq!(native_limits.storage, ledger.storage_limit());
+                            assert_eq!(*locus, ledger.first_unpaid_locus());
+                            assert_eq!(locus.as_ref().unwrap().form, "global-protocol-state-key");
                         }
                     }
                 }
