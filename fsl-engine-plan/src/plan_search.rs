@@ -1378,7 +1378,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                         })?;
                     match self
                         .ops
-                        .policy_advance(self.rules, policy, previous, &outcome.state)
+                        .policy_advance(self.rules, policy, previous, &step, &outcome.state)
                         .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
                     {
                         MonitorStep::Continue(monitor) => {

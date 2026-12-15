@@ -275,29 +275,6 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                     .to_owned(),
             });
         };
-        for scenario in &mut reached {
-            for outcome in &mut scenario.outcomes {
-                match super::admission(system, &outcome.state)
-                    .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
-                {
-                    super::Admission::Admitted => {}
-                    super::Admission::Violated => return Err(rejected()),
-                    super::Admission::Undetermined(invariant) => {
-                        return Err(PlanSearchError::InvariantUndetermined(invariant));
-                    }
-                }
-                for policy in 0..ops.policy_count(rules) {
-                    let previous = outcome.monitors.get(policy).ok_or_else(rejected)?;
-                    match ops
-                        .policy_advance(rules, policy, previous, &outcome.state)
-                        .map_err(PlanSearchError::rule_stopped)?
-                    {
-                        MonitorStep::Continue(next) => outcome.monitors[policy] = next,
-                        MonitorStep::Reject => return Err(rejected()),
-                    }
-                }
-            }
-        }
         let representative = reached
             .first()
             .and_then(|scenario| scenario.outcomes.first())
@@ -320,6 +297,29 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                     .unwrap_or(ops.invocation(recorded).operation())
                     .to_owned(),
             });
+        }
+        for scenario in &mut reached {
+            for outcome in &mut scenario.outcomes {
+                match super::admission(system, &outcome.state)
+                    .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
+                {
+                    super::Admission::Admitted => {}
+                    super::Admission::Violated => return Err(rejected()),
+                    super::Admission::Undetermined(invariant) => {
+                        return Err(PlanSearchError::InvariantUndetermined(invariant));
+                    }
+                }
+                for policy in 0..ops.policy_count(rules) {
+                    let previous = outcome.monitors.get(policy).ok_or_else(rejected)?;
+                    match ops
+                        .policy_advance(rules, policy, previous, &prepared, &outcome.state)
+                        .map_err(PlanSearchError::rule_stopped)?
+                    {
+                        MonitorStep::Continue(next) => outcome.monitors[policy] = next,
+                        MonitorStep::Reject => return Err(rejected()),
+                    }
+                }
+            }
         }
         steps.push(prepared);
         states.push(representative);
@@ -592,9 +592,10 @@ fn check_rules<R, O: PlanOperations<R>>(
                 MonitorStep::Continue(monitor) => monitor,
                 MonitorStep::Reject => return Err(rejected()),
             };
-            for state in &plan.states[1..] {
+            for (index, state) in plan.states[1..].iter().enumerate() {
+                let step = plan.steps.get(index).ok_or_else(rejected)?;
                 monitor = match ops
-                    .policy_advance(rules, policy, &monitor, state)
+                    .policy_advance(rules, policy, &monitor, step, state)
                     .map_err(PlanSearchError::rule_stopped)?
                 {
                     MonitorStep::Continue(next) => next,

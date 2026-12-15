@@ -125,9 +125,11 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
         rules: &mut CheckedPlanReader<'a>,
         policy: usize,
         monitor: &[u8],
+        step: &Self::Step,
         state: &ModelSimState,
     ) -> Result<MonitorStep, Self::Stop> {
-        PlanRules::policy_advance(rules, policy, monitor, state)
+        let elapsed = PlanRules::policy_elapsed(rules, policy, step)?;
+        PlanRules::policy_advance(rules, policy, monitor, elapsed.as_ref(), state)
     }
     #[implements("FR-1012-AC-15")]
     fn policy_accepts(
@@ -270,6 +272,9 @@ pub(crate) fn stop_cause(
     stop: RuleStop,
 ) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
+        RuleStop::NativeCopy(original) => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(original))),
+        )),
         RuleStop::NativeUse(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeUse(original))),
         )),
@@ -324,6 +329,9 @@ pub(crate) fn checker_stop_cause(
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
+            }
+            Failure::NativeCopy(original) => {
+                PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(original)))
             }
             Failure::NativeUse(original) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::NativeUse(original)))

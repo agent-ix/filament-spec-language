@@ -499,8 +499,9 @@ fn check_deterministic_successors<R: PlanRules>(
         let mut next_monitors = rules.policy_states().map_err(stop_cause)?;
         let mut rejected = false;
         for (policy, monitor) in entry.monitors.iter().enumerate() {
+            let elapsed = rules.policy_elapsed(policy, &step).map_err(stop_cause)?;
             match rules
-                .policy_advance(policy, monitor, &state)
+                .policy_advance(policy, monitor, elapsed.as_ref(), &state)
                 .map_err(stop_cause)?
             {
                 MonitorStep::Continue(next) => next_monitors.push(next),
@@ -706,42 +707,6 @@ fn check_probabilistic_successors<R: PlanRules>(
             }
             Err(super::distribution::AdvanceError::StateKey) => return Ok(false),
         };
-        let mut admissible = true;
-        for scenario in &mut scenarios {
-            for outcome in &mut scenario.outcomes {
-                match invariants_hold(system, &outcome.state)? {
-                    Some(true) => {}
-                    Some(false) => {
-                        admissible = false;
-                        break;
-                    }
-                    None => return Ok(false),
-                }
-                let mut next = rules.policy_states().map_err(stop_cause)?;
-                for (policy, monitor) in outcome.monitors.iter().enumerate() {
-                    match rules
-                        .policy_advance(policy, monitor, &outcome.state)
-                        .map_err(stop_cause)?
-                    {
-                        MonitorStep::Continue(state) => next.push(state),
-                        MonitorStep::Reject => {
-                            admissible = false;
-                            break;
-                        }
-                    }
-                }
-                if !admissible {
-                    break;
-                }
-                outcome.monitors = next;
-            }
-            if !admissible {
-                break;
-            }
-        }
-        if !admissible {
-            continue;
-        }
         let representative = scenarios
             .first()
             .and_then(|scenario| scenario.outcomes.first())
@@ -763,6 +728,43 @@ fn check_probabilistic_successors<R: PlanRules>(
         else {
             continue;
         };
+        let mut admissible = true;
+        for scenario in &mut scenarios {
+            for outcome in &mut scenario.outcomes {
+                match invariants_hold(system, &outcome.state)? {
+                    Some(true) => {}
+                    Some(false) => {
+                        admissible = false;
+                        break;
+                    }
+                    None => return Ok(false),
+                }
+                let mut next = rules.policy_states().map_err(stop_cause)?;
+                for (policy, monitor) in outcome.monitors.iter().enumerate() {
+                    let elapsed = rules.policy_elapsed(policy, &step).map_err(stop_cause)?;
+                    match rules
+                        .policy_advance(policy, monitor, elapsed.as_ref(), &outcome.state)
+                        .map_err(stop_cause)?
+                    {
+                        MonitorStep::Continue(state) => next.push(state),
+                        MonitorStep::Reject => {
+                            admissible = false;
+                            break;
+                        }
+                    }
+                }
+                if !admissible {
+                    break;
+                }
+                outcome.monitors = next;
+            }
+            if !admissible {
+                break;
+            }
+        }
+        if !admissible {
+            continue;
+        }
         let mut extended_states = states.to_vec();
         extended_states.push(representative);
         let mut extended_steps = steps.to_vec();

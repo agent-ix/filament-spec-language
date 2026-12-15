@@ -106,8 +106,8 @@ pub fn append_policy_state(
     Ok(())
 }
 
-/// The original history index, keyed by policy and complete state-key sequence.
-pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>), usize)>;
+/// The original history index, keyed by policy, full state keys and actual stamps.
+pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>, Vec<Rational>), usize)>;
 
 /// Retain an original history using its complete native state-key sequence.
 /// Index growth, compared bytes, insertion movement and the returned monitor
@@ -120,10 +120,14 @@ pub fn retain_policy_trace(
     system: &ModelSystem<'_>,
     policy: usize,
     prefix: Vec<ModelSimState>,
+    stamps: Vec<Rational>,
     traces: &mut Vec<Vec<ModelSimState>>,
     index: &mut PolicyTraceIndex,
     meter: &mut Meter,
 ) -> Result<Vec<u8>, PolicyStateError> {
+    if !stamps.is_empty() && stamps.len() != prefix.len() {
+        return Err(PolicyStateError::Invalid);
+    }
     let cancel = cancellation(system, meter);
     let budget = Budget::new(meter);
     let mut keys = Vec::new();
@@ -137,7 +141,7 @@ pub fn retain_policy_trace(
     let mut upper = index.len();
     while lower < upper {
         let middle = lower + (upper - lower) / 2;
-        let ((stored_policy, stored_keys), id) = &index[middle];
+        let ((stored_policy, stored_keys, stored_stamps), id) = &index[middle];
         budget.work(1)?;
         let mut order = stored_policy.cmp(&policy);
         if order == std::cmp::Ordering::Equal {
@@ -152,6 +156,9 @@ pub fn retain_policy_trace(
                 order = stored_keys.len().cmp(&keys.len());
             }
         }
+        if order.is_eq() && !(stored_stamps.is_empty() && stamps.is_empty()) {
+            order = compare_policy_stamps(&budget, &cancel, stored_stamps, &stamps)?;
+        }
         match order {
             std::cmp::Ordering::Equal => return monitor_bytes(*id, &budget),
             std::cmp::Ordering::Less => lower = middle + 1,
@@ -163,7 +170,7 @@ pub fn retain_policy_trace(
     budget.growth(traces, 1)?;
     budget.growth(index, 1)?;
     budget.work(index.len() - lower)?;
-    index.insert(lower, ((policy, keys), id));
+    index.insert(lower, ((policy, keys, stamps), id));
     traces.push(prefix);
     Ok(monitor)
 }
@@ -244,4 +251,123 @@ impl ModelKeyBudget for Admission<'_, '_> {
         let bytes = usize::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?;
         self.reserve(bytes).map_err(|_| ModelKeyError::Denied)
     }
+}
+
+fn stamp_funding(
+    budget: &Budget<'_, PolicyStateError>,
+    cancel: &Cancel,
+    request: filament_exact::ValueFundingRequest,
+) -> Result<(), PolicyStateError> {
+    cancel.poll();
+    if let Some(cause) = cancel.tripped() {
+        return Err(PolicyStateError::Cancelled(cause));
+    }
+    fsl_foundation::budget::admit_value_funding_request_using(
+        request,
+        &mut |units| {
+            budget.pay(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(units)))
+        },
+        &mut |_initialized| Ok(()),
+        &mut |bytes| budget.reserve(bytes),
+        &mut || PolicyStateError::Invalid,
+    )
+}
+
+fn stamp_native_failure(
+    original: filament_exact::ValueFundingError<PolicyStateError>,
+) -> PolicyStateError {
+    match original {
+        filament_exact::ValueFundingError::Policy(original) => original,
+        filament_exact::ValueFundingError::Allocation { requested } => {
+            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation {
+                requested,
+            })
+        }
+        filament_exact::ValueFundingError::Capacity { requested } => {
+            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Capacity { requested })
+        }
+    }
+}
+
+/// Append actual prepared elapsed time through the original numeric owner.
+///
+/// # Errors
+/// Original accounting/cancellation or native capacity/allocation failure.
+pub fn append_policy_stamp(
+    system: &ModelSystem<'_>,
+    stamps: &mut Vec<Rational>,
+    elapsed: &Rational,
+    meter: &mut Meter,
+) -> Result<(), PolicyStateError> {
+    let cancel = cancellation(system, meter);
+    let budget = Budget::new(meter);
+    budget.growth(stamps, 1)?;
+    let zero = Rational::from_integer(Integer::zero());
+    let previous = stamps.last().unwrap_or(&zero);
+    let next = previous
+        .add_with_funding(elapsed, &mut |event| stamp_funding(&budget, &cancel, event))
+        .map_err(stamp_native_failure)?;
+    stamps.push(next);
+    Ok(())
+}
+
+fn compare_policy_stamps(
+    budget: &Budget<'_, PolicyStateError>,
+    cancel: &Cancel,
+    left: &[Rational],
+    right: &[Rational],
+) -> Result<std::cmp::Ordering, PolicyStateError> {
+    for (left, right) in left.iter().zip(right) {
+        budget.work(1)?;
+        let order = left
+            .compare_with_funding(right, &mut |event| stamp_funding(budget, cancel, event))
+            .map_err(stamp_native_failure)?;
+        if !order.is_eq() {
+            return Ok(order);
+        }
+    }
+    budget.work(1)?;
+    Ok(left.len().cmp(&right.len()))
+}
+
+/// Copy the exact timestamps belonging to an actual retained monitor id.
+///
+/// # Errors
+/// Original session stop, native copy refusal or unknown monitor identity.
+pub fn copy_policy_stamps(
+    system: &ModelSystem<'_>,
+    policy: usize,
+    monitor: &[u8],
+    index: &PolicyTraceIndex,
+    meter: &mut Meter,
+) -> Result<Vec<Rational>, PolicyStateError> {
+    let cancel = cancellation(system, meter);
+    let budget = Budget::new(meter);
+    budget.work(monitor.len())?;
+    let bytes = <[u8; 8]>::try_from(monitor).map_err(|_| PolicyStateError::Invalid)?;
+    let id = usize::try_from(u64::from_le_bytes(bytes)).map_err(|_| PolicyStateError::Invalid)?;
+    for ((stored_policy, _, stamps), stored_id) in index {
+        budget.work(1)?;
+        if *stored_id != id {
+            continue;
+        }
+        budget.work(1)?;
+        if *stored_policy != policy {
+            return Err(PolicyStateError::Invalid);
+        }
+        let mut copied = Vec::new();
+        budget.growth(&mut copied, stamps.len())?;
+        for stamp in stamps {
+            copied.push(native(&budget, |admission| {
+                system.clone_rational_with_budget(
+                    stamp,
+                    IdentityLimits::default(),
+                    admission,
+                    &cancel,
+                )
+            })?);
+        }
+        return Ok(copied);
+    }
+    Err(PolicyStateError::Invalid)
 }

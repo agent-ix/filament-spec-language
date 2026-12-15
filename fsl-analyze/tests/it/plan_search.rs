@@ -118,9 +118,11 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
         rules: &mut R,
         policy: usize,
         monitor: &[u8],
+        step: &Self::Step,
         state: &ModelSimState,
     ) -> Result<MonitorStep, Self::Stop> {
-        PlanRules::policy_advance(rules, policy, monitor, state)
+        let elapsed = PlanRules::policy_elapsed(rules, policy, step)?;
+        PlanRules::policy_advance(rules, policy, monitor, elapsed.as_ref(), state)
     }
     fn policy_accepts(
         &self,
@@ -251,6 +253,9 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
 /// The `incomplete` cause of a stopped rule evaluation.
 fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
+        RuleStop::NativeCopy(original) => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(original))),
+        )),
         RuleStop::NativeUse(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeUse(original))),
         )),
@@ -304,6 +309,9 @@ fn checker_stop_cause(
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
+            }
+            Failure::NativeCopy(original) => {
+                PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(original)))
             }
             Failure::NativeUse(original) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::NativeUse(original)))
@@ -547,13 +555,14 @@ impl PlanRules for Counter<'_> {
         policy: usize,
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop> {
-        self.policy_advance(policy, &[0], state)
+        self.policy_advance(policy, &[0], &integer(0), state)
     }
 
     fn policy_advance(
         &mut self,
         policy: usize,
         monitor: &[u8],
+        _elapsed: &Rational,
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop> {
         let value = self.value(state);
@@ -1577,7 +1586,9 @@ fn source_policy_reads_share_the_request_work_counter() {
         };
         let stopped = match next {
             "other-policy" => rules.policy_start(1, &state).map(|_| ()),
-            "advance" => rules.policy_advance(0, &monitor, &state).map(|_| ()),
+            "advance" => rules
+                .policy_advance(0, &monitor, &integer(0), &state)
+                .map(|_| ()),
             "terminal" => rules
                 .policy_accepts(
                     0,
@@ -3236,13 +3247,21 @@ impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
     ) -> Result<MonitorStep, RuleStop> {
         self.source.policy_start(policy, state)
     }
+    fn policy_elapsed<'step>(
+        &mut self,
+        policy: usize,
+        step: &'step PlanStep,
+    ) -> Result<std::borrow::Cow<'step, Rational>, RuleStop> {
+        self.source.policy_elapsed(policy, step)
+    }
     fn policy_advance(
         &mut self,
         policy: usize,
         monitor: &[u8],
+        elapsed: &Rational,
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop> {
-        self.source.policy_advance(policy, monitor, state)
+        self.source.policy_advance(policy, monitor, elapsed, state)
     }
     fn policy_accepts(
         &mut self,
@@ -4756,7 +4775,7 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
             system.cancel_plan_with(&cancel);
             cancel.cancel(cause);
             assert!(matches!(
-                rules.policy_advance(0, &bytes, &initial),
+                rules.policy_advance(0, &bytes, &integer(0), &initial),
                 Err(RuleStop::Cancelled(actual)) if actual == cause
             ));
             assert!(matches!(
@@ -5002,11 +5021,15 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
         panic!("initial safety")
     };
     assert_eq!(
-        rules.policy_advance(0, &before, &violating).unwrap(),
+        rules
+            .policy_advance(0, &before, &integer(0), &violating)
+            .unwrap(),
         MonitorStep::Reject
     );
     assert!(matches!(
-        rules.policy_advance(0, &before, &initial).unwrap(),
+        rules
+            .policy_advance(0, &before, &integer(0), &initial)
+            .unwrap(),
         MonitorStep::Continue(_)
     ));
 }
@@ -5053,7 +5076,9 @@ fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
             .evaluation_meter()
             .enable_charge_capture(10_000, 10_000);
         assert_eq!(
-            rules.policy_advance(0, &before, &state).unwrap(),
+            rules
+                .policy_advance(0, &before, &integer(0), &state)
+                .unwrap(),
             MonitorStep::Continue(before.clone())
         );
         let end = preparation_totals(&system);
@@ -5162,6 +5187,7 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
             .policy_advance(
                 0,
                 &before,
+                &integer(0),
                 &system
                     .try_initial()
                     .expect("the fixture native initial domain constructs")[0],
@@ -5202,6 +5228,7 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
         let result = rules.policy_advance(
             0,
             &before,
+            &integer(0),
             &system
                 .try_initial()
                 .expect("the fixture native initial domain constructs")[0],
@@ -5254,7 +5281,7 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
             };
             assert!(used <= bound && used + requested > bound);
             assert!(
-                matches!(rules.policy_advance(0, &before, &system.try_initial()
+                matches!(rules.policy_advance(0, &before, &integer(0), &system.try_initial()
                     .expect("the fixture native initial domain constructs")[0]),
                     Err(RuleStop::Accounting { counter, value })
                     if counter == kind.as_str() && value == bound),
@@ -5325,7 +5352,9 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 if diagnostic { paid } else { (0, 0) }
             );
             assert_eq!(
-                rules.policy_advance(0, &before, &state).unwrap(),
+                rules
+                    .policy_advance(0, &before, &integer(0), &state)
+                    .unwrap(),
                 MonitorStep::Continue(before.clone())
             );
             let after = preparation_totals(&system);
@@ -5337,7 +5366,7 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
                 cancel.cancel(cause);
             }
             assert!(matches!(
-                rules.policy_advance(0, &before, &state),
+                rules.policy_advance(0, &before, &integer(0), &state),
                 Err(RuleStop::Cancelled(actual)) if actual == cause
             ));
             assert!(matches!(
@@ -5349,13 +5378,13 @@ fn prepared_policy_readers_keep_replay_grants_and_original_cancellation() {
             if diagnostic {
                 assert_eq!(preparation_totals(&system), after);
                 assert!(matches!(
-                    rules.policy_advance(0, &before, &state),
+                    rules.policy_advance(0, &before, &integer(0), &state),
                     Err(RuleStop::Cancelled(actual)) if actual == cause
                 ));
             } else {
                 assert_eq!(preparation_totals(&system), (0, 0));
                 assert!(matches!(
-                    rules.policy_advance(0, &before, &state),
+                    rules.policy_advance(0, &before, &integer(0), &state),
                     Ok(MonitorStep::Continue(_))
                 ));
             }
@@ -5450,7 +5479,7 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
         .is_err());
     for _ in 0..2 {
         let start = preparation_totals(&system);
-        assert!(rules.policy_advance(0, &[0], &state).is_err());
+        assert!(rules.policy_advance(0, &[0], &integer(0), &state).is_err());
         let end = preparation_totals(&system);
         assert_eq!(
             end.0 - start.0,
@@ -5642,4 +5671,106 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
         )
         .unwrap();
     assert_eq!(undefined, [("Gap".to_owned(), true)]);
+}
+
+/// A clock-free native transition may occur at different dense times. Those
+/// actual stamps must distinguish policy histories with the same native states.
+#[test]
+#[trace("FR-1011-AC-2", "FR-1012-AC-19")]
+fn native_policy_timestamps_keep_distinct_times_and_original_stops() {
+    use fsl_eval::automaton::{
+        append_policy_stamp, append_policy_state, copy_policy_stamps, copy_policy_trace,
+        retain_policy_trace, PolicyStateError,
+    };
+    use fsl_eval::simulation::TransitionSystem as _;
+    let world = native_plan_world_with_profile(
+        POLICY_DIAMOND_MODEL,
+        "dimension Time; unit ms : Time = rational(1,1); time M dense unit ms; type Lengths = Int[1,1]; synthesis Reach using t grammar M::Counter domain Lengths satisfies { true };",
+        "filament.temporal.complete/v1",
+        &[],
+        &[("c", json!({"number":{"integer":"0"}}))],
+    );
+    let system = world_system(&world);
+    let initial = system.try_initial().unwrap().remove(0);
+    let post = system.successors(&initial).unwrap().successors.remove(0).1;
+    system.share_evaluation_meter(UNLIMITED);
+    let mut states = Vec::new();
+    for state in [&initial, &post] {
+        append_policy_state(&system, &mut states, state, &mut system.evaluation_meter()).unwrap();
+    }
+    let mut traces = Vec::new();
+    let mut index = Vec::new();
+    let mut ids = Vec::new();
+    for delay in [1, 2, 1] {
+        let mut stamps = Vec::new();
+        for increment in [0, delay] {
+            append_policy_stamp(
+                &system,
+                &mut stamps,
+                &integer(increment),
+                &mut system.evaluation_meter(),
+            )
+            .unwrap();
+        }
+        let prefix = copy_policy_trace(&system, &states, &mut system.evaluation_meter()).unwrap();
+        let id = retain_policy_trace(
+            &system,
+            0,
+            prefix,
+            stamps,
+            &mut traces,
+            &mut index,
+            &mut system.evaluation_meter(),
+        )
+        .unwrap();
+        assert_eq!(
+            copy_policy_stamps(&system, 0, &id, &index, &mut system.evaluation_meter()).unwrap(),
+            [integer(0), integer(delay)],
+        );
+        ids.push(id);
+    }
+    assert_ne!(ids[0], ids[1], "different original times cannot merge");
+    assert_eq!(
+        ids[0], ids[2],
+        "identical original histories retain their stable identity"
+    );
+    assert_eq!(traces.len(), 2);
+    for (limits, counter) in [
+        (
+            ScalarLimits {
+                work_units: 0,
+                ..UNLIMITED
+            },
+            "work_units",
+        ),
+        (
+            ScalarLimits {
+                result_units: 0,
+                ..UNLIMITED
+            },
+            "result_units",
+        ),
+    ] {
+        system.share_evaluation_meter(limits);
+        let result = append_policy_stamp(
+            &system,
+            &mut Vec::new(),
+            &integer(1),
+            &mut system.evaluation_meter(),
+        );
+        assert!(
+            matches!(result, Err(PolicyStateError::Accounting(original)) if original.limit_kind.as_str() == counter)
+        );
+    }
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        system.share_evaluation_meter(UNLIMITED);
+        let cancel = Cancel::new();
+        system.cancel_plan_with(&cancel);
+        cancel.cancel(cause);
+        assert!(matches!(
+            append_policy_stamp(&system, &mut Vec::new(), &integer(1), &mut system.evaluation_meter()),
+            Err(PolicyStateError::Cancelled(actual)) if actual == cause,
+        ));
+        assert_eq!(preparation_totals(&system), (0, 0));
+    }
 }

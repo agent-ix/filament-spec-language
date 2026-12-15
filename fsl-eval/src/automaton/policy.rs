@@ -101,6 +101,9 @@ pub enum PolicyStateError {
         /// The existing bound in force.
         value: u64,
     },
+    /// Original native arithmetic/copy capacity or allocation failure.
+    #[error("native policy value operation stopped: {0:?}")]
+    NativeCopy(filament_exact::IdentityCopyError<std::convert::Infallible>),
     /// Original native model key or state-copy refusal.
     #[error(transparent)]
     NativeKey(#[from] crate::simulation::model::ModelKeyError),
@@ -142,7 +145,9 @@ impl PolicyStateError {
             Self::NativeKey(crate::simulation::model::ModelKeyError::Encoding(
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(_),
             )) => PolicyStateCode::IdentityLimit,
-            Self::Encoding(_) | Self::NativeKey(_) => PolicyStateCode::Encoding,
+            Self::Encoding(_) | Self::NativeKey(_) | Self::NativeCopy(_) => {
+                PolicyStateCode::Encoding
+            }
         }
     }
 }
