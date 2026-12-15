@@ -3,6 +3,8 @@
 //! conformance claim (FR-896), its join with the model check's outcome and
 //! the replay of its counterexample.
 
+mod bounded;
+
 use filament_exact::Cancel;
 use fsl_engine_kernel::model_check::spill::{Frontier, SeenSet, SpillStorageError};
 use fsl_eval::model_subject::ProtocolSubject;
@@ -42,6 +44,12 @@ pub(super) enum PendingFinishError {
     Initial(Box<ProtocolRefusal>),
     Key(EncodingRefusal),
     Storage(SpillStorageError),
+}
+
+impl From<SpillStorageError> for PendingFinishError {
+    fn from(error: SpillStorageError) -> Self {
+        Self::Storage(error)
+    }
 }
 
 impl PendingFinishError {
@@ -172,7 +180,7 @@ impl<S, E> PendingSearch<S, E> {
 
     /// Only a winning path needs a prefix. Move the original edges into it.
     #[implements("FR-126-AC-32", "FR-896-AC-2")]
-    fn prefix(mut self, mut handle: usize) -> Vec<E> {
+    fn prefix(&mut self, mut handle: usize) -> Vec<E> {
         let mut prefix = Vec::new();
         while let Some((parent, step)) = self.nodes[handle].incoming.take() {
             prefix.push(*step);
@@ -229,19 +237,69 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
         }
         Ok(())
     });
-    let mut search = PendingSearch::new();
+    let Some(ceiling) = options.spill_memory_ceiling_bytes else {
+        return scan(
+            system,
+            limits,
+            cancel,
+            options,
+            accounting,
+            &mut Store::Memory(PendingSearch::new()),
+        );
+    };
+    let resident = fsl_engine_kernel::model_check::spill::Resident::new(Some(ceiling));
+    let Some(_reservation) = resident.try_reserve(bounded::WORKSPACE) else {
+        return Ok(PendingFinish::Cut {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+                value: ceiling,
+            }),
+        });
+    };
+    let mut store = Store::Disk(bounded::Bounded::new(ceiling));
+    let result = scan(system, limits, cancel, options, accounting, &mut store);
+    if let Store::Disk(disk) = &mut store {
+        let closed = disk.close();
+        if !matches!(&result, Err(PendingFinishError::Storage(_))) {
+            closed?;
+        }
+    }
+    result
+}
+
+enum Store<S> {
+    Memory(PendingSearch<S, fsl_replay::ModelStep<ProtocolTransition>>),
+    Disk(bounded::Bounded),
+}
+
+fn cancelled(cancel: &Cancel) -> PendingFinish {
+    PendingFinish::Cut {
+        cause: fsl_replay::IncompleteCause::Cancelled {
+            source: cancel.cause().expect("recovery observed cancellation"),
+        },
+        limit: None,
+    }
+}
+
+#[implements("FR-896-AC-13", "FR-896-AC-14", "FR-896-AC-15", "FR-126-AC-34")]
+fn scan<M: fsl_eval::simulation::protocol::MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    limits: fsl_replay::ModelCheckLimits,
+    cancel: &Cancel,
+    options: ModelCheckSearchOptions,
+    accounting: &mut AccountingCapture,
+    search: &mut Store<fsl_eval::simulation::protocol::ProtocolState<M>>,
+) -> Result<PendingFinish, PendingFinishError> {
     for (initial_state, state) in system.initial_iter().enumerate() {
         let state = state.map_err(|refusal| PendingFinishError::Initial(Box::new(refusal)))?;
         let (bytes, _) = system.state_key(&state).map_err(PendingFinishError::Key)?;
         let identity = lookup_identity(&bytes, options, accounting);
-        search
-            .discover(
-                identity.as_deref().unwrap_or(&bytes),
-                state,
-                initial_state,
-                None,
-            )
-            .map_err(PendingFinishError::Storage)?;
+        let lookup = identity.as_deref().unwrap_or(&bytes);
+        match search {
+            Store::Memory(memory) => memory.discover(lookup, state, initial_state, None)?,
+            Store::Disk(disk) => disk.discover(lookup, &bytes, initial_state, None)?,
+        }
     }
     let max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
     let max_transitions = u64::try_from(limits.limits.max_transitions).unwrap_or(u64::MAX);
@@ -251,8 +309,10 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     };
     let mut expanded = 0_u64;
     let mut transitions = 0_u64;
-    while let Some((handle, state)) = search.pop().map_err(PendingFinishError::Storage)? {
-        let initial_state = search.nodes[handle].initial_state;
+    while !match search {
+        Store::Memory(memory) => memory.frontier.is_empty(),
+        Store::Disk(disk) => disk.frontier.is_empty(),
+    } {
         if let Some(source) = cancel.cause() {
             return Ok(PendingFinish::Cut {
                 cause: fsl_replay::IncompleteCause::Cancelled { source },
@@ -262,8 +322,21 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
         if expanded >= max_states {
             return Ok(reached(fsl_replay::ModelCheckLimit::MaxStates, max_states));
         }
+        let (handle, initial_state, state) = match search {
+            Store::Memory(memory) => {
+                let (handle, state) = memory.pop()?.expect("nonempty frontier");
+                (handle, memory.nodes[handle].initial_state, *state)
+            }
+            Store::Disk(disk) => {
+                let handle = disk.frontier.pop_front()?.expect("nonempty frontier");
+                let Some((root, state)) = disk.restore(system, handle, cancel, None)? else {
+                    return Ok(cancelled(cancel));
+                };
+                (handle, root, state)
+            }
+        };
         expanded += 1;
-        let result = system.successors_bounded(&state);
+        let result = system.successors_with_transition_keys(&state);
         #[cfg(test)]
         let result = crate::model_check::scripted::apply_for_test(
             system.atom_state(&state).as_ref(),
@@ -274,11 +347,26 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
             && expansion
                 .successors
                 .iter()
-                .any(|(transition, _)| transition.kind() == StepKind::Finish)
+                .any(|((_, transition), _)| transition.kind() == StepKind::Finish)
         {
+            drop(expansion);
+            drop(state);
+            let prefix = match search {
+                Store::Memory(memory) => memory.prefix(handle),
+                Store::Disk(disk) => {
+                    let mut prefix = Vec::new();
+                    if disk
+                        .restore(system, handle, cancel, Some(&mut prefix))?
+                        .is_none()
+                    {
+                        return Ok(cancelled(cancel));
+                    }
+                    prefix
+                }
+            };
             return Ok(PendingFinish::Found(Box::new(TemporalCounterexample {
                 initial_state,
-                prefix: search.prefix(handle),
+                prefix,
                 over_binding: None,
                 fairness: Vec::new(),
                 kind: CounterexampleKind::Deadlock,
@@ -289,7 +377,8 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
                 closure_stutters: Vec::new(),
             })));
         }
-        for (transition, next) in expansion.successors {
+        for (ordinal, ((encoded, transition), next)) in expansion.successors.into_iter().enumerate()
+        {
             if transitions >= max_transitions {
                 return Ok(reached(
                     fsl_replay::ModelCheckLimit::MaxTransitions,
@@ -304,14 +393,18 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
                 delay: None,
             };
             let identity = lookup_identity(&bytes, options, accounting);
-            search
-                .discover(
-                    identity.as_deref().unwrap_or(&bytes),
-                    next,
+            let lookup = identity.as_deref().unwrap_or(&bytes);
+            match search {
+                Store::Memory(memory) => {
+                    memory.discover(lookup, next, initial_state, Some((handle, step)))?
+                }
+                Store::Disk(disk) => disk.discover(
+                    lookup,
+                    &bytes,
                     initial_state,
-                    Some((handle, step)),
-                )
-                .map_err(PendingFinishError::Storage)?;
+                    Some((handle, ordinal, &encoded)),
+                )?,
+            }
         }
     }
     Ok(PendingFinish::Absent)
