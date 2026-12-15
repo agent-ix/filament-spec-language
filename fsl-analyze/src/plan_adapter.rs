@@ -354,6 +354,7 @@ pub fn plan_lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, PlanLengt
     "FSpec-FR-808-AC-2",
     "FSpec-FR-808-AC-3"
 )]
+#[implements("FR-1012-AC-19", "FSpec-FR-802-AC-6")]
 pub fn objective(
     package: &CheckedPackage,
     package_name: &str,
