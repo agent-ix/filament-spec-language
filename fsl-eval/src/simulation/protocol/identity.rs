@@ -7,6 +7,8 @@
 //! tree's controls from the root down to it, joined by `/`, or the
 //! `finish` node's own name.
 
+mod send_record;
+
 use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_exact::ObjectReference;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -258,17 +260,6 @@ impl IdentityProjection for ChannelIdentity<'_> {
 struct SendEntryIdentity<'a> {
     outcome: SendOutcome,
     displaced: Option<&'a Enc>,
-}
-
-impl IdentityProjection for SendEntryIdentity<'_> {
-    const TAG: Option<&'static str> = None;
-    fn fields<'a, E>(
-        &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
-    ) -> Result<(), E> {
-        emit("outcome", IdentityValue::Text(self.outcome.text()))?;
-        emit("displaced", encoded(self.displaced))
-    }
 }
 
 struct RecommendationIdentity<'a>(&'a ProtocolTransition);
@@ -2535,29 +2526,6 @@ impl IdentityProjection for RestIdentity<'_> {
             "node",
             self.node.map_or(IdentityValue::Null, IdentityValue::Text),
         )
-    }
-}
-
-impl IdentityProjection for SendRecord {
-    const TAG: Option<&'static str> = Some("send-record");
-    fn fields<'a, E>(
-        &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
-    ) -> Result<(), E> {
-        emit("channel", IdentityValue::Text(&self.channel))?;
-        emit("payload", IdentityValue::Tree(&self.payload))?;
-        if let Some(interval) = &self.interval {
-            emit("count", IdentityValue::Ordinal(interval.count))?;
-            emit(
-                "entries",
-                IdentityValue::Entries(&interval.outcomes, &interval.displacements),
-            )?;
-            emit("pending", IdentityValue::Ordinal(interval.pending))?;
-        } else {
-            emit("outcome", IdentityValue::Text(self.outcome.text()))?;
-            emit("displaced", encoded(self.displaced.as_ref()))?;
-        }
-        Ok(())
     }
 }
 
