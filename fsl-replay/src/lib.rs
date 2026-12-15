@@ -1158,6 +1158,8 @@ pub use crate::proof_result::solver_basis::SolverMethod;
 pub use crate::proof_result::solver_basis::SolverOutcome;
 pub use crate::proof_result::solver_basis::SolverStop;
 pub use compile_entry::{
+    prepare_frame_replay_selection, FrameReplayAssociationReason,
+    FrameReplayPreparationRefusal, PreparedFrameReplaySelection,
     acquire_checked_closure, acquire_checked_closure_with_integer_division, compile_admitted,
     compile_package,
 };

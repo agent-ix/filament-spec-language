@@ -17,6 +17,16 @@ use filament_exact::Integer;
 
 use super::value::{QuantityMagnitude, WitnessField, WitnessSlot, WitnessValue};
 
+/// Original native witness fault or its caller-selected encoded byte bound.
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum BoundedWitnessReadError {
+    /// The native witness codec refused the value.
+    Value(EntryFault),
+    /// Native converted bytes exceeded the replay reader ceiling.
+    Bound(crate::bounds::BoundExceeded),
+}
+
 /// Why a value text did not encode.
 #[derive(Debug, thiserror::Error)]
 #[error("a witness value does not encode: {0}")]
@@ -694,6 +704,29 @@ impl WitnessValue {
             to_vec(&document.root(), Limits::new(u64::MAX)).map_err(|_| EntryFault::Json)?;
         let value = build(document.root())?;
         check_collections(&canonical)?;
+        Ok(value)
+    }
+
+    /// Read converted native witness bytes under the actual replay ceiling.
+    #[doc(hidden)]
+    pub fn from_wire_bytes_bounded(
+        written: &[u8],
+        limits: crate::bounds::ReplayLimits,
+    ) -> Result<Self, BoundedWitnessReadError> {
+        use BoundedWitnessReadError::{Bound, Value};
+        crate::bounds::BoundExceeded::check(written.len(), limits).map_err(Bound)?;
+        let document = read(written, limits.input_bytes).map_err(|_| Value(EntryFault::Json))?;
+        let canonical = to_vec(&document.root(), Limits::new(limits.input_bytes)).map_err(
+            |error| match error {
+                CanonicalError::Limit(limit) => Bound(crate::bounds::BoundExceeded {
+                    bound: limits.input_bytes,
+                    actual: u128::from(limit.required),
+                }),
+                _ => Value(EntryFault::Json),
+            },
+        )?;
+        let value = build(document.root()).map_err(Value)?;
+        check_collections(&canonical).map_err(Value)?;
         Ok(value)
     }
 

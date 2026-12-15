@@ -33,7 +33,7 @@ pub fn prepare_frame_source<W: SourceWriter>(
         Some(target) => {
             return Err(ReplayRefusal::WrongReplayTarget {
                 target: Box::new(target),
-                entry: ReplayEntry::Frame,
+                entry: ReplayEntry::ReplayFrame,
                 member: TargetMember::FrameOperation,
             })
         }

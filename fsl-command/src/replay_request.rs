@@ -24,6 +24,124 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use fsl_foundation::unique_json::Deep;
+use fsl_replay::{BoundExceeded, Cancel, CancelCause, ReplayLimits};
+
+/// A corpus leaf refusal retaining its caller's exact outer pointer.
+#[derive(Debug, thiserror::Error)]
+pub enum ReplayLeafReadError {
+    /// The original mapping or duplicate-free reader defect.
+    #[error("{defect}")]
+    Request {
+        pointer: String,
+        defect: RequestDefect,
+    },
+    /// The original replay encoded-byte bound.
+    #[error("{bound} at {pointer}")]
+    Bound {
+        pointer: String,
+        bound: BoundExceeded,
+    },
+    /// The supplied operation token was cancelled.
+    #[error("cancelled at {pointer}: {cause:?}")]
+    Cancelled { pointer: String, cause: CancelCause },
+}
+
+impl ReplayLeafReadError {
+    /// The exact pointer passed to the leaf reader.
+    pub fn pointer(&self) -> &str {
+        match self {
+            Self::Request { pointer, .. }
+            | Self::Bound { pointer, .. }
+            | Self::Cancelled { pointer, .. } => pointer,
+        }
+    }
+}
+
+#[derive(Debug)]
+enum LeafFailure {
+    Request(RequestDefect),
+    Bound(BoundExceeded),
+    Cancelled(CancelCause),
+}
+impl From<RequestDefect> for LeafFailure {
+    fn from(defect: RequestDefect) -> Self {
+        Self::Request(defect)
+    }
+}
+impl LeafFailure {
+    fn request(self, pointer: &str) -> RequestDefect {
+        match self {
+            Self::Request(defect) => defect,
+            Self::Bound(bound) => RequestDefect::new(pointer, bound.to_string()),
+            Self::Cancelled(cause) => RequestDefect::new(pointer, format!("cancelled: {cause:?}")),
+        }
+    }
+    fn located(self, pointer: &str) -> ReplayLeafReadError {
+        let pointer = pointer.to_owned();
+        match self {
+            Self::Request(defect) => ReplayLeafReadError::Request { pointer, defect },
+            Self::Bound(bound) => ReplayLeafReadError::Bound { pointer, bound },
+            Self::Cancelled(cause) => ReplayLeafReadError::Cancelled { pointer, cause },
+        }
+    }
+}
+
+struct LeafRead<'a> {
+    limits: ReplayLimits,
+    cancel: &'a Cancel,
+}
+impl LeafRead<'_> {
+    fn poll(&self) -> Result<(), LeafFailure> {
+        self.cancel.poll();
+        self.cancel
+            .cause()
+            .map_or(Ok(()), |cause| Err(LeafFailure::Cancelled(cause)))
+    }
+}
+
+/// Read one lexical corpus witness against the original request's proved graph.
+///
+/// # Errors
+/// Original mapping defect, replay input-byte bound or supplied cancellation.
+pub fn read_corpus_witness_value(
+    raw: &[u8],
+    pointer: &str,
+    proved_graph: &fsl_replay::WireGraph,
+    limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<WitnessValue, ReplayLeafReadError> {
+    let read = LeafRead { limits, cancel };
+    let result = (|| {
+        BoundExceeded::check(raw.len(), limits).map_err(LeafFailure::Bound)?;
+        read.poll()?;
+        let value = fsl_foundation::unique_json::read(raw)
+            .map_err(|error| RequestDefect::new(pointer, error.to_string()))?;
+        witness_with(&value, pointer, proved_graph, &read)
+    })();
+    result.map_err(|error: LeafFailure| error.located(pointer))
+}
+
+/// Read one lexical ordered corpus domain against the original proved graph.
+///
+/// # Errors
+/// Original mapping defect, replay input-byte bound or supplied cancellation.
+pub fn read_corpus_declared_domain(
+    raw: &[u8],
+    pointer: &str,
+    proved_graph: &fsl_replay::WireGraph,
+    limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<DeclaredDomain, ReplayLeafReadError> {
+    let read = LeafRead { limits, cancel };
+    let result = (|| {
+        BoundExceeded::check(raw.len(), limits).map_err(LeafFailure::Bound)?;
+        read.poll()?;
+        let value = fsl_foundation::unique_json::read(raw)
+            .map_err(|error| RequestDefect::new(pointer, error.to_string()))?;
+        declared_domain_with(&value, pointer, proved_graph, &read)
+    })();
+    result.map_err(|error: LeafFailure| error.located(pointer))
+}
 
 /// FSpec FR-336's common top-level replay request members, in the order a
 /// missing member is reported. `invocation` and `observation` are conditional
@@ -105,7 +223,7 @@ pub fn read<E: From<RequestDefect>>(
         .map_err(|error| RequestDefect::new("/package", error.to_string()))?;
     let value = fsl_foundation::unique_json::read(request)
         .map_err(|error| RequestDefect::new("", error.to_string()))?;
-    decode(&value, provide, package, documents)
+    decode(&value, provide, package, documents, input_bytes)
 }
 
 /// Refuse a `clocks` member, any other member outside [`MEMBERS`] and the
@@ -311,6 +429,7 @@ fn decode<E: From<RequestDefect>>(
     mut provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
     raw_package: fsl_replay::ReplayPackage,
     mut documents: Vec<Vec<u8>>,
+    input_bytes: u64,
 ) -> Result<ReplayRequestWire, E> {
     let package = &value["package"];
     let graph = fsl_replay::WireGraph::of_package_value(package)
@@ -365,11 +484,18 @@ fn decode<E: From<RequestDefect>>(
                             &format!("/source/assignments/{index}/parameter"),
                             &graph,
                         )?,
-                        value: witness(
+                        value: witness_with(
                             &assignment["value"],
                             &format!("/source/assignments/{index}/value"),
                             &graph,
-                        )?,
+                            &LeafRead {
+                                limits: ReplayLimits { input_bytes },
+                                cancel: &Cancel::new(),
+                            },
+                        )
+                        .map_err(|error| {
+                            error.request(&format!("/source/assignments/{index}/value"))
+                        })?,
                     })
                 })
                 .collect::<Result<Vec<_>, RequestDefect>>()?,
@@ -653,6 +779,25 @@ fn declared_domain(
     pointer: &str,
     graph: &fsl_replay::WireGraph,
 ) -> Result<DeclaredDomain, RequestDefect> {
+    declared_domain_with(
+        value,
+        pointer,
+        graph,
+        &LeafRead {
+            limits: ReplayLimits::default(),
+            cancel: &Cancel::new(),
+        },
+    )
+    .map_err(|error| error.request(pointer))
+}
+
+fn declared_domain_with(
+    value: &Value,
+    pointer: &str,
+    graph: &fsl_replay::WireGraph,
+    read: &LeafRead<'_>,
+) -> Result<DeclaredDomain, LeafFailure> {
+    read.poll()?;
     let key = &value["domain"];
     let integer32 = |value, pointer: &str| {
         u32::try_from(unsigned(value, pointer)?)
@@ -663,14 +808,17 @@ fn declared_domain(
             node: node(&key["node"], pointer, graph)?,
             path: array(&key["path"], pointer)?
                 .iter()
-                .map(|value| integer32(value, pointer))
-                .collect::<Result<_, _>>()?,
+                .map(|value| {
+                    read.poll()?;
+                    Ok(integer32(value, pointer)?)
+                })
+                .collect::<Result<_, LeafFailure>>()?,
         },
         "population" => DomainKey::Population {
             member_type: node(&key["member_type"], pointer, graph)?,
             ordinal: integer32(&key["ordinal"], pointer)?,
         },
-        _ => return Err(RequestDefect::new(pointer, "unknown domain key")),
+        _ => return Err(RequestDefect::new(pointer, "unknown domain key").into()),
     };
     let kind = optional(&value["kind"], |kind| {
         DomainKind::from_wire(&text(&kind["kind"], pointer)?.replace('_', "-"))
@@ -689,15 +837,18 @@ fn declared_domain(
         "variants" => FiniteBound::variants(
             array(&bound["members"], pointer)?
                 .iter()
-                .map(|member| text(member, pointer).map(str::to_owned))
-                .collect::<Result<Vec<_>, _>>()?,
+                .map(|member| {
+                    read.poll()?;
+                    Ok(text(member, pointer)?.to_owned())
+                })
+                .collect::<Result<Vec<_>, LeafFailure>>()?,
         )
         .map_err(|error| RequestDefect::new(pointer, error.to_string()))?,
-        _ => return Err(RequestDefect::new(pointer, "unknown finite bound")),
+        _ => return Err(RequestDefect::new(pointer, "unknown finite bound").into()),
     };
     ProofBound::new(domain, kind, bound)
         .map(DeclaredDomain::new)
-        .map_err(|error| RequestDefect::new(pointer, error.to_string()))
+        .map_err(|error| RequestDefect::new(pointer, error.to_string()).into())
 }
 
 fn integer(value: &Value, pointer: &str) -> Result<Integer, RequestDefect> {
@@ -782,11 +933,31 @@ fn slot_form(value: &Value, pointer: &str) -> Result<SlotForm, RequestDefect> {
     })
 }
 
+#[cfg(test)]
 fn witness(
     value: &Value,
     pointer: &str,
     graph: &fsl_replay::WireGraph,
 ) -> Result<WitnessValue, RequestDefect> {
+    witness_with(
+        value,
+        pointer,
+        graph,
+        &LeafRead {
+            limits: ReplayLimits::default(),
+            cancel: &Cancel::new(),
+        },
+    )
+    .map_err(|error| error.request(pointer))
+}
+
+fn witness_with(
+    value: &Value,
+    pointer: &str,
+    graph: &fsl_replay::WireGraph,
+    read: &LeafRead<'_>,
+) -> Result<WitnessValue, LeafFailure> {
+    read.poll()?;
     let form = witness_form(value, pointer)?;
     match form {
         WitnessForm::Boolean => {
@@ -804,12 +975,29 @@ fn witness(
             pointer,
         )?)),
         _ => {
-            let typed = witness_json(value, pointer, graph, form)?;
-            let bytes =
-                filament_canonical::to_vec(&*typed, filament_canonical::Limits::new(u64::MAX))
-                    .map_err(|error| RequestDefect::new(pointer, error.to_string()))?;
-            WitnessValue::from_wire_bytes(&bytes)
-                .map_err(|error| RequestDefect::new(pointer, format!("{error:?}")))
+            let typed = witness_json(value, pointer, graph, form, read)?;
+            let bytes = filament_canonical::to_vec(
+                &*typed,
+                filament_canonical::Limits::new(read.limits.input_bytes),
+            )
+            .map_err(|error| match error {
+                filament_canonical::Error::Limit(limit) => LeafFailure::Bound(BoundExceeded {
+                    bound: read.limits.input_bytes,
+                    actual: u128::from(limit.required),
+                }),
+                other => LeafFailure::Request(RequestDefect::new(pointer, other.to_string())),
+            })?;
+            read.poll()?;
+            WitnessValue::from_wire_bytes_bounded(&bytes, read.limits).map_err(
+                |error| match error {
+                    fsl_replay::witness::BoundedWitnessReadError::Bound(bound) => {
+                        LeafFailure::Bound(bound)
+                    }
+                    fsl_replay::witness::BoundedWitnessReadError::Value(error) => {
+                        LeafFailure::Request(RequestDefect::new(pointer, format!("{error:?}")))
+                    }
+                },
+            )
         }
     }
 }
@@ -849,18 +1037,28 @@ fn witness_json(
     pointer: &str,
     graph: &fsl_replay::WireGraph,
     form: WitnessForm,
-) -> Result<Deep, RequestDefect> {
+    read: &LeafRead<'_>,
+) -> Result<Deep, LeafFailure> {
     enum Task<'a> {
-        Read(&'a Value),
-        Parsed(&'a Value, WitnessForm),
-        Finish(&'a Value, usize, Option<String>, WitnessForm, Vec<SlotForm>),
+        Read(&'a Value, String),
+        Parsed(&'a Value, WitnessForm, String),
+        Finish(
+            &'a Value,
+            usize,
+            Option<String>,
+            WitnessForm,
+            Vec<SlotForm>,
+            String,
+        ),
     }
-    let mut tasks = vec![Task::Parsed(value, form)];
+    let mut tasks = vec![Task::Parsed(value, form, pointer.to_owned())];
     let mut values = Vec::<Deep>::new();
     while let Some(task) = tasks.pop() {
+        read.poll()?;
         match task {
-            Task::Read(value) => {
-                tasks.push(Task::Parsed(value, witness_form(value, pointer)?));
+            Task::Read(value, path) => {
+                let form = witness_form(value, &path)?;
+                tasks.push(Task::Parsed(value, form, path));
                 continue;
             }
             Task::Parsed(value, form) => {
@@ -869,37 +1067,53 @@ fn witness_json(
                 // the owner adapter. Preserve that refusal order while
                 // moving the recursive walk onto the explicit stack.
                 let declaration = if matches!(form, WitnessForm::Tuple | WitnessForm::Union) {
-                    Some(node_text(&value["declaration"], pointer, graph)?)
+                    Some(node_text(
+                        &value["declaration"],
+                        &format!("{pointer}/declaration"),
+                        graph,
+                    )?)
                 } else {
                     None
                 };
                 let children = match form {
-                    WitnessForm::Quantity => vec![&value["magnitude"]],
+                    WitnessForm::Quantity => {
+                        vec![(&value["magnitude"], format!("{pointer}/magnitude"))]
+                    }
                     WitnessForm::Option => {
                         if value["value"].is_null() {
                             Vec::new()
                         } else {
-                            vec![&value["value"]]
+                            vec![(&value["value"], format!("{pointer}/value"))]
                         }
                     }
                     WitnessForm::Record => {
                         let mut children = Vec::new();
-                        for field in array(&value["fields"], pointer)? {
+                        for (index, field) in array(&value["fields"], pointer)?.iter().enumerate() {
+                            read.poll()?;
                             let slot = &field["slot"];
                             let form = slot_form(slot, pointer)?;
                             if form == SlotForm::Present {
-                                children.push(&slot["value"]);
+                                children.push((
+                                    &slot["value"],
+                                    format!("{pointer}/fields/{index}/slot/value"),
+                                ));
                             }
                             slots.push(form);
                         }
                         children
                     }
                     WitnessForm::Tuple | WitnessForm::Union => {
-                        array(&value["components"], pointer)?.iter().collect()
+                        array(&value["components"], pointer)?
+                            .iter()
+                            .enumerate()
+                            .map(|(index, value)| (value, format!("{pointer}/components/{index}")))
+                            .collect()
                     }
-                    WitnessForm::Collection(_) => {
-                        array(&value["elements"], pointer)?.iter().collect()
-                    }
+                    WitnessForm::Collection(_) => array(&value["elements"], pointer)?
+                        .iter()
+                        .enumerate()
+                        .map(|(index, value)| (value, format!("{pointer}/elements/{index}")))
+                        .collect(),
                     _ => {
                         values.push(witness_leaf(value, pointer, graph, form)?);
                         continue;
@@ -911,10 +1125,17 @@ fn witness_json(
                     declaration,
                     form,
                     slots,
+                    path,
                 ));
-                tasks.extend(children.into_iter().rev().map(Task::Read));
+                tasks.extend(
+                    children
+                        .into_iter()
+                        .rev()
+                        .map(|(value, path)| Task::Read(value, path)),
+                );
             }
-            Task::Finish(value, count, declaration, form, slots) => {
+            Task::Finish(value, count, declaration, form, slots, path) => {
+                let pointer = path.as_str();
                 let start = values
                     .len()
                     .checked_sub(count)
@@ -930,7 +1151,7 @@ fn witness_json(
                         let mut magnitude = next(&mut children)?;
                         let unit = format!(
                             "{{\"declared\":{}}}",
-                            node_text(&value["unit"], pointer, graph)?
+                            node_text(&value["unit"], &format!("{pointer}/unit"), graph)?
                         );
                         magnitude
                             .as_object_mut()
@@ -1003,10 +1224,9 @@ fn witness_json(
                         ("elements", wire_array(children)),
                     ]),
                     _ => {
-                        return Err(RequestDefect::new(
-                            pointer,
-                            "unknown composite witness value",
-                        ))
+                        return Err(
+                            RequestDefect::new(pointer, "unknown composite witness value").into(),
+                        )
                     }
                 };
                 values.push(converted);
@@ -1015,7 +1235,7 @@ fn witness_json(
     }
     values
         .pop()
-        .ok_or_else(|| RequestDefect::new(pointer, "missing witness value"))
+        .ok_or_else(|| RequestDefect::new(pointer, "missing witness value").into())
 }
 
 fn witness_leaf(

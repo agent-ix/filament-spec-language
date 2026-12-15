@@ -81,7 +81,7 @@ pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, Mode
                     children
                         .into_iter()
                         .rev()
-                        .map(|(index, child)| (pointer.key(&index.to_string()), child)),
+                        .map(|(index, child)| (pointer.clone().key(&index.to_string()), child)),
                 );
             }
             Node::Object(members) => {
@@ -90,7 +90,7 @@ pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, Mode
                     children
                         .into_iter()
                         .rev()
-                        .map(|(name, child)| (pointer.key(name), child)),
+                        .map(|(name, child)| (pointer.clone().key(name), child)),
                 );
             }
             Node::Null | Node::Bool(_) | Node::String(_) => {}

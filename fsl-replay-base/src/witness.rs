@@ -36,7 +36,7 @@ use ix_trace_rs::implements;
 mod value;
 mod value_text;
 pub use value::{QuantityMagnitude, WitnessField, WitnessSlot, WitnessValue};
-pub use value_text::{EntryFault, ValueTextError};
+pub use value_text::{BoundedWitnessReadError, EntryFault, ValueTextError};
 
 // ---------------------------------------------------------------------------
 // `Witness`: the one-stored-field transcript carrier (ADR-013 O-25, QC-13).
@@ -179,7 +179,6 @@ impl Witness {
         self.decode_optional(bindings, |_| false)
             .map(|values| values.into_iter().flatten().collect())
     }
-
 }
 
 /// Internal operations on [`Witness`] used by higher replay layers.
