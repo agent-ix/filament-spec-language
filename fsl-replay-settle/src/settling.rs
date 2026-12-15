@@ -230,6 +230,16 @@ pub(crate) fn checked_record_value(
     record
 }
 
+/// Retain native protocol observations without copying its structural key.
+pub(crate) fn protocol_metadata(
+    mut record: TerminalRecord,
+    key: std::sync::Arc<fsl_replay_base::proof_result::protocol_key::ProtocolAnalysisKey>,
+    root: Option<filament_semantic_value::value_path::RuntimeValuePath>,
+) -> TerminalRecord {
+    record.write_settlement(Authority(()), SettlementWrite::ProtocolMetadata(key, root));
+    record
+}
+
 /// `record` with the members `provenance` names.
 #[implements(
     "FR-226-AC-6",

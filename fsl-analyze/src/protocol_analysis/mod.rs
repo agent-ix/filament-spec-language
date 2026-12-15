@@ -16,7 +16,6 @@ pub(crate) use fsl_engine_protocol::protocol_analysis::{
 pub(crate) use item::finite_replay_item;
 pub(crate) use item::finite_replay_limits;
 pub(crate) use item::package_finite_replay_item;
-pub(crate) use item::settle;
 pub use item::ProtocolAnalysisArtifact;
 pub use item::{projection_item, realizability_item};
 pub(crate) use item::{projection_item_owned, realizability_item_owned};

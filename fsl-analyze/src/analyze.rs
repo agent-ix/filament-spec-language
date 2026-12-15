@@ -3921,8 +3921,6 @@ pub(crate) enum EngineReport {
         Box<task_product_item::TaskProductReport>,
         Option<TerminalValue>,
     ),
-    /// The protocol analysis engine's report, settled by FR-573's map.
-    ProtocolAnalysis(Box<crate::protocol_analysis::ProtocolAnalysisArtifact>),
     /// The protocol analysis engine's replay of a supplied finite trace.
     FiniteReplay(Box<crate::protocol_analysis::FiniteReplayReport>),
     /// FR-896's result with the typed FR-990 item output.
@@ -6223,7 +6221,11 @@ fn run(
         )?,
     };
     let report = match report {
-        EngineReport::Settled(record) => return Ok(*record),
+        EngineReport::Settled(mut record) => {
+            record.claim = claim;
+            record.diagnostic_route = diagnostic_route;
+            return Ok(*record);
+        }
         report => report,
     };
     let report = match (report, kind, operation_contract_finite_bound_available) {
@@ -6958,13 +6960,6 @@ fn settle(
                 ..record(terminal(settled_record), None)
             })
         })?,
-        EngineReport::ProtocolAnalysis(report) => boxed_arm(|| {
-            let (settled_record, artifact) =
-                crate::protocol_analysis::settle(*report, index, backend);
-            let mut settled = record(terminal(settled_record), None);
-            settled.protocol_analysis = Some(Box::new(artifact));
-            settled
-        }),
         EngineReport::GlobalConformance(report)
             if report.output.is_some() && report.shared_recording_output.is_some() =>
         {

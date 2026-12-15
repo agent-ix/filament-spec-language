@@ -431,15 +431,23 @@ fn observation_capacity(requested: usize) -> ArenaError {
 }
 
 fn observation_storage<T>(count: usize, owner: &mut OutputAdmission) -> Result<Vec<T>, ArenaError> {
-    owner.admit_work(1)?;
+    observation_storage_funded(count, owner).map_err(|error| match error {
+        filament_exact::ValueFundingError::Policy(failure) => ArenaError::Admission(failure),
+        original => ArenaError::ValueCopy(original),
+    })
+}
+
+fn observation_storage_funded<T>(count: usize, owner: &mut OutputAdmission) -> Result<Vec<T>, filament_exact::ValueFundingError<OutputAdmissionFailure>> {
+    use filament_exact::ValueFundingError;
+    owner.admit_work(1).map_err(ValueFundingError::Policy)?;
     let bytes = count
         .checked_mul(std::mem::size_of::<T>())
-        .ok_or_else(|| observation_capacity(usize::MAX))?;
-    std::alloc::Layout::array::<T>(count).map_err(|_| observation_capacity(bytes))?;
-    owner.admit_output_materialization(bytes)?;
+        .ok_or(ValueFundingError::Capacity { requested: usize::MAX })?;
+    std::alloc::Layout::array::<T>(count).map_err(|_| ValueFundingError::Capacity { requested: bytes })?;
+    owner.admit_output_materialization(bytes).map_err(ValueFundingError::Policy)?;
     let mut storage = Vec::new();
     storage.try_reserve_exact(count).map_err(|_| {
-        ArenaError::ValueCopy(filament_exact::ValueFundingError::Allocation { requested: bytes })
+        ValueFundingError::Allocation { requested: bytes }
     })?;
     Ok(storage)
 }
@@ -453,13 +461,23 @@ fn copy_observation_payload(
     Ok(copied)
 }
 
-pub(super) fn copy_observation_node(
+fn copy_observation_node(
     node: &CheckedNodeId,
     owner: &mut OutputAdmission,
 ) -> Result<CheckedNodeId, ArenaError> {
-    let mut path = observation_storage(node.path.len(), owner)?;
+    copy_observation_node_funded(node, owner).map_err(|error| match error {
+        filament_exact::ValueFundingError::Policy(failure) => ArenaError::Admission(failure),
+        original => ArenaError::ValueCopy(original),
+    })
+}
+
+pub(super) fn copy_observation_node_funded(
+    node: &CheckedNodeId,
+    owner: &mut OutputAdmission,
+) -> Result<CheckedNodeId, filament_exact::ValueFundingError<OutputAdmissionFailure>> {
+    let mut path = observation_storage_funded(node.path.len(), owner)?;
     for segment in &node.path {
-        owner.admit_work(1)?;
+        owner.admit_work(1).map_err(filament_exact::ValueFundingError::Policy)?;
         path.push(segment.clone());
     }
     Ok(CheckedNodeId {

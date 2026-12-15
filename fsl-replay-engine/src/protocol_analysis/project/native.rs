@@ -7,11 +7,12 @@ use crate::protocol_analysis::{
     ChoiceBasis, DecisionKind, GlobalEvent, GlobalEventKind, GlobalStructure, MissingMember,
     ProjectionCounterexample, RunBudget, RunLimit, WalkDisagreement,
 };
-use crate::spine::{protocol_premises_from_view, StructureError};
+use crate::spine::protocol_premises::protocol_premises_from_view;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use filament_exact::{Cancel, CancelCause};
 use fsl_package::protocol_view::PortRef;
 use fsl_replay_base::result::SeparatingWitnessRecord;
+use fsl_replay_base::spine::protocol_structure::vocabulary::StructureError;
 use ix_trace_rs::implements;
 
 use super::{ProjectionOutcome, ProjectionRefusal, ProjectionRequest};

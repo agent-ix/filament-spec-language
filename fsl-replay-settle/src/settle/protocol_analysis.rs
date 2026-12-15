@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Original-request native protocol execution and one-time publication.
+
+use std::sync::Arc;
+
+use filament_contract_model::CheckedPackageV2;
+use filament_exact::{Cancel, ValueFundingError};
+use filament_semantic_value::value_path::{
+    ObservationIdentity, RuntimeValuePath, ValuePathSubject,
+};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, VerdictCancellation};
+use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::proof_result::TerminalValue;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::SeparatingWitnessRecord;
+use fsl_replay_certificate_check::execute::ReplayRefusal;
+use fsl_replay_engine::protocol_analysis::project::{
+    ProjectionOutcome, ProjectionRefusal, ProjectionRequest,
+};
+use fsl_replay_engine::protocol_analysis::realize::{
+    RealizabilityOutcome, RealizabilityRefusal, RealizabilityRequest,
+};
+use fsl_replay_engine::protocol_analysis::{
+    projection_counterexample_wire, realizability_counterexample_wire, AnalysisOutcome,
+    ProjectionCounterexample, ProjectionWitness, ProtocolAnalysisCounterexample,
+    ProtocolAnalysisKey, RealizabilityCounterexample, RealizabilityWitness, RunBudget, RunLimit,
+};
+use fsl_replay_spine::spine::{
+    ProtocolAnalysisRecord, ProtocolAnalysisSettlement, ProtocolRecordError,
+};
+
+use crate::TerminalRecord;
+use map::SettleProtocolAnalysis as _;
+
+mod map;
+
+#[derive(Debug)]
+enum Observations {
+    Projection(AnalysisOutcome<ProjectionWitness, ProjectionCounterexample>),
+    Realizability(AnalysisOutcome<RealizabilityWitness, RealizabilityCounterexample>),
+}
+
+/// Read-only observations of an already issued native terminal.
+/// No constructor or consuming conversion grants settlement standing.
+#[derive(Debug)]
+pub struct ProtocolAnalysisArtifact {
+    key: Arc<ProtocolAnalysisKey>,
+    observations: Observations,
+    settlement: ProtocolAnalysisSettlement,
+}
+
+impl ProtocolAnalysisArtifact {
+    /// The actual immutable structural selection.
+    pub fn key(&self) -> &ProtocolAnalysisKey {
+        &self.key
+    }
+
+    /// The settlement already issued by the original native operation.
+    pub fn settlement(&self) -> &ProtocolAnalysisSettlement {
+        &self.settlement
+    }
+
+    /// The decisive counterexample, relinquishing these readback observations.
+    pub fn into_counterexample(self) -> Option<ProtocolAnalysisCounterexample> {
+        match self.observations {
+            Observations::Projection(AnalysisOutcome::Refuted(found)) => {
+                Some(ProtocolAnalysisCounterexample::Projection(Box::new(found)))
+            }
+            Observations::Realizability(AnalysisOutcome::Refuted(found)) => Some(
+                ProtocolAnalysisCounterexample::Realizability(Box::new(found)),
+            ),
+            _ => None,
+        }
+    }
+
+    /// Encode the original decisive counterexample for output.
+    pub fn counterexample_wire(
+        &self,
+    ) -> Option<
+        Result<
+            serde_json::Value,
+            fsl_replay_base::outcome::counterexample::CounterexampleWireError,
+        >,
+    > {
+        match &self.observations {
+            Observations::Projection(AnalysisOutcome::Refuted(found)) => {
+                Some(projection_counterexample_wire(found))
+            }
+            Observations::Realizability(AnalysisOutcome::Refuted(found)) => {
+                Some(realizability_counterexample_wire(found))
+            }
+            _ => None,
+        }
+    }
+
+    /// Encode the readback record of this actual issued result.
+    pub fn record(&self) -> Result<ProtocolAnalysisRecord, ProtocolRecordError> {
+        ProtocolAnalysisRecord::new(
+            self.key.as_ref().clone(),
+            &self.settlement,
+            self.separating_witness(),
+        )
+    }
+
+    fn separating_witness(&self) -> Option<&SeparatingWitnessRecord> {
+        match &self.observations {
+            Observations::Projection(AnalysisOutcome::Refuted(found)) => {
+                Some(&found.separating_witness)
+            }
+            Observations::Realizability(AnalysisOutcome::Refuted(found)) => {
+                Some(found.separating_witness())
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Execute and publish a native projection under one exclusive original owner.
+pub fn settle_protocol_projection(
+    index: RequestIndex,
+    backend: BackendId,
+    package: &CheckedPackageV2,
+    request: &ProjectionRequest,
+    cancel: &Cancel,
+    output: &mut OutputAdmission,
+) -> (
+    Result<
+        (TerminalRecord, Option<ProtocolAnalysisArtifact>),
+        (Option<ProjectionOutcome>, ProjectionRefusal),
+    >,
+    (Option<RunBudget>, Option<RunLimit>),
+) {
+    let (completed, budget) = fsl_replay_engine::protocol_analysis::project::project_native(
+        package, request, cancel, output,
+    );
+    let completed = match completed {
+        Ok(completed) => completed,
+        Err(error) => return (Err((None, error)), (budget, None)),
+    };
+    let reached = reached(completed.outcome());
+    let cancellation = VerdictCancellation::capture(completed.cancel());
+    let (key, outcome) = completed.into_observations();
+    if cancellation.cause().is_some() {
+        return (
+            Ok((cancelled(index, backend, cancellation), None)),
+            (budget, reached),
+        );
+    }
+    let settlement = ProtocolAnalysisSettlement::of(&key, &outcome);
+    let result = publish(
+        index,
+        backend,
+        key,
+        Observations::Projection(outcome),
+        settlement,
+        cancellation,
+        output,
+    )
+    .map_err(|(key, observations, error)| {
+        let Observations::Projection(outcome) = observations else {
+            unreachable!("projection retains its own observation kind")
+        };
+        (Some((key, outcome)), ProjectionRefusal::Retention(error))
+    });
+    (
+        result.map(|(terminal, artifact)| (terminal, Some(artifact))),
+        (budget, reached),
+    )
+}
+
+/// Execute and publish a native realizability search under its original owner.
+pub fn settle_protocol_realizability<'p>(
+    index: RequestIndex,
+    backend: BackendId,
+    package: &'p CheckedPackageV2,
+    request: &RealizabilityRequest<'p>,
+    cancel: &Cancel,
+    output: &mut OutputAdmission,
+) -> (
+    Result<
+        (TerminalRecord, Option<ProtocolAnalysisArtifact>),
+        (
+            Option<RealizabilityOutcome>,
+            RealizabilityRefusal<ReplayRefusal>,
+        ),
+    >,
+    (Option<RunBudget>, Option<RunLimit>),
+) {
+    let (completed, budget) = fsl_replay_engine::protocol_analysis::realize::realize_native(
+        package, request, cancel, output,
+    );
+    let completed = match completed {
+        Ok(completed) => completed,
+        Err(error) => return (Err((None, error)), (budget, None)),
+    };
+    let reached = reached(completed.outcome());
+    let cancellation = VerdictCancellation::capture(completed.cancel());
+    let (key, outcome) = completed.into_observations();
+    if cancellation.cause().is_some() {
+        return (
+            Ok((cancelled(index, backend, cancellation), None)),
+            (budget, reached),
+        );
+    }
+    let settlement = ProtocolAnalysisSettlement::of(&key, &outcome);
+    let result = publish(
+        index,
+        backend,
+        key,
+        Observations::Realizability(outcome),
+        settlement,
+        cancellation,
+        output,
+    )
+    .map_err(|(key, observations, error)| {
+        let Observations::Realizability(outcome) = observations else {
+            unreachable!("realizability retains its own observation kind")
+        };
+        (
+            Some((key, outcome)),
+            RealizabilityRefusal::Comparison(ReplayRefusal::ValueMaterialization(error)),
+        )
+    });
+    (
+        result.map(|(terminal, artifact)| (terminal, Some(artifact))),
+        (budget, reached),
+    )
+}
+
+fn reached<A, C>(outcome: &AnalysisOutcome<A, C>) -> Option<RunLimit> {
+    match outcome {
+        AnalysisOutcome::Failed(limit) => Some(limit.clone()),
+        _ => None,
+    }
+}
+
+fn cancelled(
+    index: RequestIndex,
+    backend: BackendId,
+    cancellation: VerdictCancellation,
+) -> TerminalRecord {
+    let terminal = crate::settling::checked_record_value(
+        index,
+        backend,
+        TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: cancellation
+                .cause()
+                .expect("the captured native decision was cancelled"),
+        }),
+    );
+    crate::settling::record_provenance(
+        terminal,
+        crate::settling::RetainedProvenance {
+            verdict_cancellation: Some(cancellation),
+            ..Default::default()
+        },
+    )
+}
+
+fn publish(
+    index: RequestIndex,
+    backend: BackendId,
+    key: ProtocolAnalysisKey,
+    observations: Observations,
+    mut settlement: ProtocolAnalysisSettlement,
+    cancellation: VerdictCancellation,
+    output: &mut OutputAdmission,
+) -> Result<
+    (TerminalRecord, ProtocolAnalysisArtifact),
+    (
+        ProtocolAnalysisKey,
+        Observations,
+        ValueFundingError<OutputAdmissionFailure>,
+    ),
+> {
+    let retained = (|| {
+        output.admit_work(1).map_err(ValueFundingError::Policy)?;
+        output
+            .admit_output_materialization(
+                std::mem::size_of::<ProtocolAnalysisArtifact>()
+                    + std::mem::size_of::<ProtocolAnalysisKey>()
+                    + 2 * std::mem::size_of::<usize>(),
+            )
+            .map_err(ValueFundingError::Policy)?;
+        let witness = match &observations {
+            Observations::Projection(AnalysisOutcome::Refuted(found)) => {
+                Some(&found.separating_witness)
+            }
+            Observations::Realizability(AnalysisOutcome::Refuted(found)) => {
+                Some(found.separating_witness())
+            }
+            _ => None,
+        };
+        witness
+            .map(|witness| copy_root(&witness.value_path, output))
+            .transpose()
+    })();
+    let root = match retained {
+        Ok(root) => root,
+        Err(error) => return Err((key, observations, error)),
+    };
+    let (native, terminal) = match settlement.value.try_split_for_retention(output) {
+        Ok(values) => values,
+        Err((_original, error)) => {
+            return Err((key, observations, ValueFundingError::Policy(error)))
+        }
+    };
+    settlement.value = native;
+    let key = Arc::new(key);
+    let terminal = crate::settling::checked_record_value(index, backend, terminal);
+    let terminal = crate::settling::protocol_metadata(terminal, Arc::clone(&key), root);
+    let terminal = crate::settling::record_provenance(
+        terminal,
+        crate::settling::RetainedProvenance {
+            verdict_cancellation: Some(cancellation),
+            ..Default::default()
+        },
+    );
+    Ok((
+        terminal,
+        ProtocolAnalysisArtifact {
+            key,
+            observations,
+            settlement,
+        },
+    ))
+}
+
+fn copy_root(
+    path: &RuntimeValuePath,
+    output: &mut OutputAdmission,
+) -> Result<RuntimeValuePath, ValueFundingError<OutputAdmissionFailure>> {
+    let ValuePathSubject::Object(object) = &path.subject else {
+        unreachable!("the native assessed root is an object")
+    };
+    assert!(
+        path.steps.is_empty(),
+        "native assessed roots have no traversal steps"
+    );
+    let mut text = |value: &str| {
+        output
+            .admit_work(value.len() as u64)
+            .map_err(ValueFundingError::Policy)?;
+        output
+            .admit_output_materialization(value.len())
+            .map_err(ValueFundingError::Policy)?;
+        let mut copied = String::new();
+        copied
+            .try_reserve_exact(value.len())
+            .map_err(|_| ValueFundingError::Allocation {
+                requested: value.len(),
+            })?;
+        copied.push_str(value);
+        Ok::<_, ValueFundingError<OutputAdmissionFailure>>(copied)
+    };
+    let observation = ObservationIdentity {
+        authority: text(&path.observation.authority)?,
+        identity: text(&path.observation.identity)?,
+    };
+    let object =
+        object.try_clone_with_funding(&mut |request| output.admit_value_funding(request))?;
+    Ok(RuntimeValuePath {
+        observation,
+        subject: ValuePathSubject::Object(object),
+        steps: Vec::new(),
+    })
+}

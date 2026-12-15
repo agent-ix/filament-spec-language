@@ -52,7 +52,7 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations {
         package: &CheckedPackageV2,
         protocol: &filament_contract_model::CheckedNodeId,
     ) -> Result<ProtocolPremises, RealizabilityRefusal> {
-        crate::spine::protocol_premises_from_view(package, protocol)
+        crate::spine::protocol_premises::protocol_premises_from_view(package, protocol)
             .map_err(RealizabilityRefusal::Premises)
     }
 
@@ -63,7 +63,8 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations {
         protocol: &filament_contract_model::CheckedNodeId,
         premises: &ProtocolPremises,
     ) -> Result<ArenaNames, RealizabilityRefusal> {
-        crate::spine::arena_names(package, protocol, premises).map_err(RealizabilityRefusal::View)
+        crate::spine::protocol_structure::arena_names(package, protocol, premises)
+            .map_err(RealizabilityRefusal::View)
     }
 
     #[implements("FSpec-FR-331-AC-87")]

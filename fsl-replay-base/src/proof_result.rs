@@ -1920,7 +1920,7 @@ pub struct TerminalStorage<A, D = RecordedDiagnosticStream> {
     /// Genuine authority captured at verdict settlement; never read from wire.
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
-    protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
+    protocol_analysis_key: Option<std::sync::Arc<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
     protocol_analysis_root: Option<RuntimeValuePath>,
     transfer_context: Option<transfer_context::TransferCustody<A>>,
     /// The one diagnostic a `failed` record carries, when its settlement
@@ -1962,7 +1962,7 @@ pub struct TerminalStorageParts<A, D = RecordedDiagnosticStream> {
     load_buffering_diagnostics: Option<D>,
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
-    protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
+    protocol_analysis_key: Option<std::sync::Arc<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
     protocol_analysis_root: Option<RuntimeValuePath>,
     transfer_context: Option<transfer_context::TransferCustody<A>>,
     diagnostic: Option<CatalogCode>,
@@ -2480,7 +2480,7 @@ impl<A> TerminalStorage<A> {
         root: Option<RuntimeValuePath>,
     ) -> Self {
         let mut record = Self::with_backend(request_index, backend, value);
-        record.protocol_analysis_key = key;
+        record.protocol_analysis_key = key.map(std::sync::Arc::new);
         record.protocol_analysis_root = root;
         record
     }
@@ -3214,7 +3214,7 @@ impl<A> TerminalStorage<A> {
     pub fn protocol_analysis_key(
         &self,
     ) -> Option<&crate::proof_result::protocol_key::ProtocolAnalysisKey> {
-        self.protocol_analysis_key.as_ref()
+        self.protocol_analysis_key.as_deref()
     }
 
     /// The assessed root retained from the original decisive protocol witness.

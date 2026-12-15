@@ -191,9 +191,6 @@ pub enum ProjectionRefusal {
     /// The original owner refused a retained native request copy.
     #[error("projection request copy refused: {0:?}")]
     Retention(filament_exact::ValueFundingError<fsl_foundation::budget::OutputAdmissionFailure>),
-    /// An original checked-node copy retained its exact native refusal.
-    #[error(transparent)]
-    NativeCopy(Box<super::arena::ArenaError>),
     /// The checked native selection differs from its requested binding.
     #[error("projection request binding differs: {0}")]
     Binding(&'static str),
@@ -252,7 +249,7 @@ pub fn project_native<'r, 'p>(
         cancel,
         &mut |value| budget = Some(value),
         &native::NativeProjectionOperations,
-        crate::spine::protocol_premises_from_view,
+        crate::spine::protocol_premises::protocol_premises_from_view,
         Some(output),
     )
     .and_then(|observations| {
@@ -387,11 +384,11 @@ fn project_inner<O: ProjectionOperations>(
     if !view.roles().iter().any(|role| **role == request.role) {
         let role = match request {
             std::borrow::Cow::Owned(request) => request.role,
-            std::borrow::Cow::Borrowed(request) => super::arena::copy_observation_node(
+            std::borrow::Cow::Borrowed(request) => super::arena::copy_observation_node_funded(
                 &request.role,
                 output.as_deref_mut().expect("native request owner"),
             )
-            .map_err(|error| ProjectionRefusal::NativeCopy(Box::new(error)))?,
+            .map_err(ProjectionRefusal::Retention)?,
         };
         return Err(ProjectionRefusal::UnknownRole(role));
     }
