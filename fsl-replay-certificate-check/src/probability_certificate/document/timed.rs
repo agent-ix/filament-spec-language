@@ -4066,6 +4066,7 @@ impl Watch<'_> {
     #[allow(clippy::too_many_arguments)]
     #[implements("FR-204-AC-21", "FR-204-AC-39", "FR-204-AC-57")]
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
+    #[implements("FR-921-AC-29")]
     fn observe(
         &self,
         system: &ModelSystem<'_>,
@@ -4435,6 +4436,7 @@ fn single_digital_initial_state(
 #[implements("FR-204-AC-21")]
 #[implements("FR-921-AC-16", "FR-924-AC-5")]
 #[implements("FR-204-AC-31", "FR-204-AC-57")]
+#[implements("FR-921-AC-29")]
 fn enumerate_digital_deadline(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -8074,6 +8076,7 @@ fn digital_tie_choices(
 /// result is each branch's probability and state.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-877-AC-10", "FR-877-AC-16", "FR-877-AC-17")]
+#[implements("FR-921-AC-29")]
 fn digital_fire_chain<'a>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -8342,6 +8345,7 @@ impl WorkloadRun<'_, '_> {
 
     /// The states one race outcome reaches: the state after `delay` units,
     /// then the tied identities in each weighted order while enabled.
+    #[implements("FR-921-AC-29")]
     fn race_states(
         &self,
         trajectory: &DigitalTrajectory,
@@ -8411,6 +8415,7 @@ impl WorkloadRun<'_, '_> {
 
     /// `states` as one choice's edges, each target admitted to the graph.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-921-AC-7", "FR-921-AC-29")]
     fn choice_of(
         &self,
         states: Vec<(Rational, RegionState)>,
@@ -8529,6 +8534,7 @@ type DigitalWorkloadChoices = (Vec<Vec<ProbabilityEdge>>, Vec<Vec<crate::Product
 /// enumerated free-delay assignments to rederive infinite-time certificates.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-5", "FR-204-AC-24", "FR-921-AC-7")]
+#[implements("FR-921-AC-29")]
 fn digital_workload_choices(
     run: &WorkloadRun<'_, '_>,
     current: &RegionState,
@@ -9094,6 +9100,7 @@ fn append_checker_edge(
 
 /// Read only the cause observed by the evaluator. A new poll here could
 /// replace a refusal that occurred before cancellation.
+#[implements("FR-921-AC-29")]
 fn expansion_error(cancel: &Cancel) -> ProbabilityDocumentError {
     match cancel.tripped() {
         Some(cause) => ProbabilityDocumentError::Cancelled(cause),
@@ -9101,6 +9108,7 @@ fn expansion_error(cancel: &Cancel) -> ProbabilityDocumentError {
     }
 }
 
+#[implements("FR-921-AC-29")]
 fn digital_actions(
     system: &ModelSystem<'_>,
     state: &TimedState,
@@ -9115,6 +9123,7 @@ fn digital_actions(
     Ok(actions)
 }
 
+#[implements("FR-921-AC-29")]
 fn digital_enabled_actions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

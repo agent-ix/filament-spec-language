@@ -3,6 +3,7 @@
 
 use super::*;
 use fsl_eval::simulation::model::ScheduledIdentity;
+use ix_trace_rs::implements;
 use std::mem::size_of;
 
 type Order<T> = (Vec<T>, Rational);
@@ -23,6 +24,7 @@ pub(super) fn tied_given(
 
 /// Fund the tied identities and their weighted copies once per draw.
 /// Each retained permutation then holds only positions in this table.
+#[implements("FR-921-AC-29")]
 pub(super) fn admit_tie(
     work: &mut window::Arithmetic<'_>,
     draws: &[u64],
@@ -52,6 +54,7 @@ pub(super) fn weighted_orderings(
 
 /// Fund the next draw before constructing its remaining indices, operation
 /// counts, shares and stack frame. A completed order retains its own prefix.
+#[implements("FR-921-AC-29")]
 fn admit_draw<T>(
     work: &mut window::Arithmetic<'_>,
     remaining: usize,
@@ -78,6 +81,7 @@ struct Frame {
 /// Every ordering of the tied identities with its probability times
 /// `probability`: drawn without replacement by the operations' weights, and
 /// uniformly within an operation (ADR-026 SD-3).
+#[implements("FR-921-AC-29")]
 pub(super) fn orders<T: Clone>(
     tied: &[Weighted],
     probability: &Rational,
@@ -171,6 +175,7 @@ pub(super) fn orders<T: Clone>(
 
 /// Conditioned draw vectors in canonical order. Fund every new prefix
 /// before cloning it on the direct MeanTime route.
+#[implements("FR-921-AC-29")]
 pub(super) fn joint_draws(
     racers: &[(usize, Vec<(u64, Rational)>)],
     work: &mut window::Arithmetic<'_>,
