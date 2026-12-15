@@ -59,16 +59,55 @@ fn protocol_subject() -> Value {
 #[trace("FR-940-AC-81", "FR-136-AC-15", "FR-214-AC-7")]
 #[test]
 fn protocol_concrete_refinement_package_reads_back() {
-    let item = analyze_handover("protocol-concrete-refinement", &unit(), None);
+    let (item, package) = analyze_handover("protocol-concrete-refinement", &unit(), None);
+    let binder_types = handover_binders(&package);
+    let boolean = binder_types("Done");
+    assert_eq!(boolean.len(), 1);
+    for name in ["Asked", "Heard", "GrantedNotice", "ObservedGrant"] {
+        assert_eq!(
+            binder_types(name),
+            boolean,
+            "effective Boolean field of {name}"
+        );
+    }
     assert_eq!(item["category"], "success", "{item}");
     assert_eq!(item["record"]["result"], "proved", "{item}");
     assert_eq!(item["record"]["certification"], "certified", "{item}");
 }
 
+#[trace("FR-214-AC-7")]
+#[test]
+fn protocol_send_and_receive_preserve_declared_field_order() {
+    // Done and the single-field Grant provide independent type IDs. Sorting
+    // Request by name would put attempt_number before granted.
+    let source = unit()
+        .replace(
+            "Request { granted: Boolean; }",
+            "Request { granted: Boolean; attempt_number: Int[0, 1]; }",
+        )
+        .replace(
+            "Grant { granted: Boolean; }",
+            "Grant { number: Int[0, 1]; }",
+        );
+    let (item, package) = analyze_handover("protocol-declared-field-order", &source, None);
+    let binder_types = handover_binders(&package);
+    let [boolean] = binder_types("Done") else {
+        panic!("one Boolean")
+    };
+    let [number] = binder_types("GrantedNotice") else {
+        panic!("one bounded integer")
+    };
+    assert_ne!(boolean, number);
+    let expected = [boolean.clone(), number.clone()];
+    assert_eq!(binder_types("Asked"), expected);
+    assert_eq!(binder_types("Heard"), expected);
+    assert_eq!(item["record"]["result"], "proved", "{item}");
+}
+
 #[trace("FR-144-AC-11")]
 #[test]
 fn protocol_concrete_refinement_max_states_is_incomplete() {
-    let item = analyze_handover("protocol-concrete-refinement-limited", &unit(), Some(1));
+    let (item, _) = analyze_handover("protocol-concrete-refinement-limited", &unit(), Some(1));
     assert_eq!(item["category"], "incomplete", "{item}");
     let evidence = json!({"kind":"limit-reached","limit":"max_states","value":1,"setting":"model_check.max_states"});
     assert_eq!(item["record"]["cause"], evidence, "{item}");
@@ -83,7 +122,7 @@ fn protocol_concrete_refinement_names_unenumerable_record() {
             "step L::Handover::Asked",
             "step activate L::Handover -> stutter;\nstep L::Handover::Asked",
         );
-    let item = analyze_handover("protocol-concrete-refinement-unenumerable", &source, None);
+    let (item, _) = analyze_handover("protocol-concrete-refinement-unenumerable", &source, None);
     assert_eq!(item["category"], "unsupported", "{item}");
     assert!(
         item.to_string()
@@ -92,7 +131,7 @@ fn protocol_concrete_refinement_names_unenumerable_record() {
     );
 }
 
-fn analyze_handover(name: &str, source: &str, max_states: Option<u64>) -> Value {
+fn analyze_handover(name: &str, source: &str, max_states: Option<u64>) -> (Value, Value) {
     let ws = Workspace::new(name);
     ws.write("model/lock.json", LOCK_MODEL.as_bytes());
     ws.write(
@@ -124,31 +163,6 @@ fn analyze_handover(name: &str, source: &str, max_states: Option<u64>) -> Value 
     let (members, bytes) = package_selection_named(&ws, &request["request"], "handover");
     request["request"] = members;
     let package: Value = serde_json::from_slice(&bytes).expect("checked package");
-    let node = package["semantic_graph"]["nodes"]
-        .as_array()
-        .expect("nodes")
-        .iter()
-        .find(|node| node["semantic_form"] == "refinement")
-        .expect("refinement node");
-    let catalog = node["body"]["class_catalog"]["concrete"]
-        .as_array()
-        .expect("catalog");
-    let binder_types = |name: &str| {
-        catalog
-            .iter()
-            .find(|row| row["class"] == format!("Handover::{name}"))
-            .and_then(|row| row["binder_types"].as_array())
-            .expect("class binder types")
-    };
-    let boolean = binder_types("Done");
-    assert_eq!(boolean.len(), 1);
-    for name in ["Asked", "Heard", "GrantedNotice", "ObservedGrant"] {
-        assert_eq!(
-            binder_types(name),
-            boolean,
-            "effective Boolean field of {name}"
-        );
-    }
     let path = ws.write("analyze.json", request.to_string().as_bytes());
     let run = analyze(&path);
     let document = run.document();
@@ -164,7 +178,27 @@ fn analyze_handover(name: &str, source: &str, max_states: Option<u64>) -> Value 
         "the package reads back: exit {}: {document}",
         run.exit
     );
-    document["items"][0].clone()
+    (document["items"][0].clone(), package)
+}
+
+fn handover_binders<'a>(package: &'a Value) -> impl Fn(&str) -> &'a [Value] {
+    let node = package["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .find(|node| node["semantic_form"] == "refinement")
+        .expect("refinement node");
+    let catalog = node["body"]["class_catalog"]["concrete"]
+        .as_array()
+        .expect("catalog");
+    move |name: &str| {
+        catalog
+            .iter()
+            .find(|row| row["class"] == format!("Handover::{name}"))
+            .and_then(|row| row["binder_types"].as_array())
+            .expect("class binder types")
+            .as_slice()
+    }
 }
 
 fn protocol_subject_request() -> Value {
