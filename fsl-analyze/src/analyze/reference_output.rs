@@ -33,7 +33,7 @@ pub(super) fn hyper(
 ) -> Result<Option<fsl_replay::ReferenceOutput>, Box<super::Refusal>> {
     use super::items::BROKEN;
     use fsl_replay::{HyperCounterexampleKind, ReferenceOutputKind};
-    let Some(found) = &record.counterexample else {
+    let Some(found) = record.counterexample() else {
         return Ok(None);
     };
     if systems

@@ -483,9 +483,10 @@ mod tests {
                     retained_bytes: 0,
                 },
             };
-            let terminal = TerminalRecord::from_value(
+            let terminal = TerminalRecord::incomplete(
                 index,
-                TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked),
+                BackendId::new("en-1"),
+                IncompleteCause::CertificateUnchecked,
             );
             let record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
             let original = record

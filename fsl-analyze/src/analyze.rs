@@ -1998,7 +1998,7 @@ impl ItemDetail {
                     record
                         .hyper_check
                         .as_ref()
-                        .and_then(|hyper| hyper.exploration)
+                        .and_then(|hyper| hyper.exploration())
                 })
                 .or_else(|| protocol.and_then(|protocol| protocol.exploration()))
                 .or_else(|| record.state_graph.as_ref().map(|graph| graph.exploration)),
@@ -2022,7 +2022,7 @@ impl ItemDetail {
                 })
                 .or_else(|| {
                     record.hyper_check.as_ref().and_then(|hyper| {
-                        (!hyper.certificates.is_empty())
+                        (!hyper.certificates().is_empty())
                             .then_some(fsl_replay::CertificateChecker::ProductClosure)
                     })
                 })
@@ -4936,7 +4936,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .hyper_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_ref())
+            .and_then(|record| record.counterexample())
         {
             return Some(fsl_replay::hyper_counterexample_wire(found, claim));
         }
@@ -5061,8 +5061,8 @@ impl AnalyzeRecord {
         }
         if let Some(found) = self
             .hyper_check
-            .as_mut()
-            .and_then(|record| record.counterexample.take())
+            .take()
+            .and_then(|record| record.into_counterexample())
         {
             return Some(Counterexample::Hyper(Box::new(found)));
         }

@@ -5,6 +5,7 @@ use std::num::NonZeroU64;
 
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::certificate::subject::vocabulary::{CheckedSubject, SubjectPackage};
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
@@ -15,7 +16,6 @@ use fsl_replay_certificate_check::certificate::zone_certificate::TaskReplayResou
 use fsl_replay_certificate_check::model_check::replay::{
     replay_task_product_counterexample, ModelTraceObservation,
 };
-use fsl_foundation::task_transition::TaskProductTransition;
 use ix_trace_rs::implements;
 
 /// The original independent replay or terminal-retention refusal.

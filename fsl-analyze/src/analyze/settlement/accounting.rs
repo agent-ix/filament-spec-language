@@ -131,7 +131,7 @@ pub(crate) fn set_fingerprint_collision(
         fingerprint_bits,
         fingerprint_seed,
         fingerprint_key_inputs,
-    }) = hyper.value.native_value()
+    }) = hyper.value().native_value()
     {
         accounting.set_fingerprint(*fingerprint_bits, fingerprint_seed, *fingerprint_key_inputs)?;
     }
@@ -146,16 +146,16 @@ pub(crate) fn hyper_parameters(
     form: Option<&filament_checked::model::hyper::HyperForm>,
     used_reductions: bool,
 ) -> Result<(), AccountingError> {
-    let method = if hyper.method == fsl_replay::K_INDUCTION {
+    let method = if hyper.method() == fsl_replay::K_INDUCTION {
         AccountingMethod::Induction
     } else if used_reductions {
         AccountingMethod::ReducedExploration
     } else {
-        exploration_method(&hyper.value)
+        exploration_method(hyper.value())
     };
-    accounting.set_method(method, hyper.depth)?;
+    accounting.set_method(method, hyper.depth())?;
     set_fingerprint_collision(accounting, hyper)?;
-    for used in &hyper.limits {
+    for used in hyper.limits() {
         match used.limit {
             fsl_replay::ModelCheckLimit::MaxWitnessSet
                 if !matches!(
@@ -170,7 +170,7 @@ pub(crate) fn hyper_parameters(
         }
         accounting.set_limit(used.limit.as_str(), used.value)?;
     }
-    super::super::accounting::reached(accounting, hyper.limit_reached)
+    super::super::accounting::reached(accounting, hyper.limit_reached())
 }
 
 /// Apply model-result metadata after the engine returns its terminal value.
