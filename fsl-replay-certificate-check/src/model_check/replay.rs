@@ -1213,6 +1213,32 @@ fn original_cancellation(cancel: &Cancel, error: ReplayRefusal) -> ReplayRefusal
     error
 }
 
+#[cfg(test)]
+mod cancellation_precedence_tests {
+    use super::{original_cancellation, Cancel, ReplayRefusal};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1051-AC-43", "FR-128-AC-20")]
+    fn a_real_native_reader_denial_precedes_a_later_latched_cancellation() {
+        for cause in [
+            filament_exact::CancelCause::Requested,
+            filament_exact::CancelCause::Deadline,
+        ] {
+            let native = filament_canonical::read(b"{}", 0)
+                .expect_err("the real native reader refuses its zero-byte ceiling");
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            let original = original_cancellation(&cancel, ReplayRefusal::PackageWireRead(native));
+            assert!(matches!(original, ReplayRefusal::PackageWireRead(
+                filament_canonical::ReadError::Limit(limit)
+            ) if limit.kind == filament_canonical::LimitKind::InputBytes
+                && limit.bound == 0 && limit.required == 2));
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
+    }
+}
+
 /// Check the root and the occurrence before compilation.
 #[implements("FR-071-AC-34")]
 fn validate_model_subject_target<P: FamilyPayload>(

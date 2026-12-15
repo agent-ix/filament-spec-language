@@ -1524,6 +1524,7 @@ fn work<'a>(
                             } else {
                                 crate::protocol_analysis::conformance::global_behavior_item(
                                     item.request_index,
+                                    item.kind,
                                     analysis,
                                     binding.clone(),
                                     *limits,

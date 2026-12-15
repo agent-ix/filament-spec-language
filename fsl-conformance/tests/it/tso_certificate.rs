@@ -427,7 +427,7 @@ fn certificate_request<'a>(
     package: &'a CheckedPackage,
     selection: &'a [MemorySelection],
 ) -> ProtocolCertificateRequest<'a> {
-    fsl_analyze::model_check::protocol_certificate_request(
+    let mut request = fsl_analyze::model_check::protocol_certificate_request(
         documents.subject(package, selection),
         &[],
         item(package),
@@ -436,7 +436,15 @@ fn certificate_request<'a>(
         None,
         None,
     )
-    .expect("the protocol item names its package")
+    .expect("the protocol item names its package");
+    request.package_provision = fsl_package::provide_package(
+        package,
+        &[],
+        request.subject.model.limits.emit,
+        &Cancel::new(),
+    )
+    .map(Some);
+    request
 }
 
 fn flush(branch: &str) -> ProtocolFairness {

@@ -20670,7 +20670,7 @@ origin	fsl-replay-engine	method	settlement_replay::TraceReplayData::protocol
 origin	fsl-replay-engine	method	settlement_replay::TraceReplayData::zone
 # QSL-4555; coordinator 170d7281; fsl-replay-certificate-check/src/model_check/hyper_replay.rs:139
 origin	fsl-replay-base	method	model_check::subject_identity::settlement_scope::SubjectIdentity::to_settlement_scope
-# QSL-4555; coordinator 170d7281; fsl-replay-engine/src/settlement_replay.rs:509
+# QSL-4555; coordinator 170d7281; fsl-replay-engine/src/settlement_replay.rs:512
 origin	fsl-replay-certificate-check	method	model_check::replay::observations::ModelTraceReplayResult::terminals
 # QSL-4555; coordinator 170d7281; fsl-analyze/src/analyze/items.rs:1094
 origin	fsl-replay-settle	method	settle::zone_check::ZoneCheckRecord::certificate_checked
@@ -20716,7 +20716,7 @@ origin	fsl-replay-settle	field	model_check::graph_settle::GraphSettlementRequest
 origin	fsl-replay-settle	field	model_check::graph_settle::GraphSettlementRequest::replay
 # QSL-4555; coordinator 170d7281; TYPE-ONLY ModelTraceRefusal; fsl-replay-certificate-check/src/trace_refusal.rs:77
 origin	fsl-replay-certificate-check	reexport	model_check::replay::ModelTraceRefusal::ClockSelection
-# QSL-4555; coordinator 170d7281; TYPE-ONLY ModelTraceRefusal; fsl-replay-certificate-check/src/trace_refusal.rs:409
+# QSL-4555; coordinator 170d7281; TYPE-ONLY ModelTraceRefusal; fsl-replay-certificate-check/src/trace_refusal.rs:415
 origin	fsl-replay-certificate-check	reexport	model_check::replay::ModelTraceRefusal::Encoding
 # QSL-4555; coordinator 170d7281; EXACT MARKER TEST INTERFACE fsl-analyze/tests/it/state_graph_settle.rs:545
 origin	fsl-analyze	function	model_check::graph_settlement::settle_state_graph_run

@@ -2500,6 +2500,18 @@ pub(crate) fn model_settlement_refusal(
             Err(AnalyzeRefusal::CertificateRetention { rejection, failure })
         }
         fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) => match *original {
+            fsl_replay::ReplayRefusal::Provision(original) => match *original {
+                fsl_package::ImportViewRefusal::RootEmission { refusal }
+                | fsl_package::ImportViewRefusal::Emission {
+                    refusal: Some(refusal),
+                    ..
+                } => Ok(Refusal::UnavailableEmission(refusal)),
+                original => Err(AnalyzeRefusal::ModelSettlement(
+                    fsl_replay::ModelCheckSettlementError::ReplayMaterialization(Box::new(
+                        fsl_replay::ReplayRefusal::Provision(Box::new(original)),
+                    )),
+                )),
+            },
             fsl_replay::ReplayRefusal::Admission(
                 fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
             ) if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED => {

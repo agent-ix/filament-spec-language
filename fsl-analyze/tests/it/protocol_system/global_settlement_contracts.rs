@@ -5,6 +5,9 @@ use super::*;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{GlobalConformanceRequest, ProofCertificate, RunStats};
 
+#[path = "global_replay_contracts.rs"]
+mod replay_contracts;
+
 fn holding_candidates(
     proof: ProofCertificate,
     stats: RunStats,
@@ -109,6 +112,8 @@ fn pending_finish_is_checked_for_all_four_holding_candidates_on_source_and_packa
                 let request = GlobalConformanceRequest {
                     subject: &certificate.subject,
                     claim: &claim,
+                    kind: filament_checked::model::capability::Capability::GlobalConformance,
+                    item_kind: fsl_route::request::ItemKind::Formula,
                     limits: &limits,
                     replay_limits: ReplayLimits::default(),
                     max_store_buffer: None,
@@ -188,6 +193,8 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     let mut request = GlobalConformanceRequest {
         subject: &certificate.subject,
         claim: &claim,
+        kind: filament_checked::model::capability::Capability::GlobalConformance,
+        item_kind: fsl_route::request::ItemKind::Formula,
         limits: &limits,
         replay_limits: ReplayLimits::default(),
         max_store_buffer: None,
@@ -371,6 +378,8 @@ fn complete_absence_keeps_each_holding_candidates_ordinary_policy_on_both_routes
                 let request = GlobalConformanceRequest {
                     subject: &certificate.subject,
                     claim: &claim,
+                    kind: filament_checked::model::capability::Capability::GlobalConformance,
+                    item_kind: fsl_route::request::ItemKind::Formula,
                     limits: &limits,
                     replay_limits: ReplayLimits::default(),
                     max_store_buffer: None,

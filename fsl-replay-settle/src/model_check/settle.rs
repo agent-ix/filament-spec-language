@@ -144,7 +144,13 @@ pub use fsl_replay_certificate_check::model_check::replay::global_conformance::G
 ///
 /// # Errors
 /// Returns original native checker refusals and request-owner denials.
-#[implements("FR-1051-AC-42", "FR-1051-AC-43", "FR-896-AC-13", "FR-896-AC-14", "FR-896-AC-15")]
+#[implements(
+    "FR-1051-AC-42",
+    "FR-1051-AC-43",
+    "FR-896-AC-13",
+    "FR-896-AC-14",
+    "FR-896-AC-15"
+)]
 pub fn settle_global_conformance(
     mut outcome: ModelCheckOutcome<ProtocolTransition>,
     request: &GlobalConformanceRequest<'_, '_>,
@@ -2126,7 +2132,9 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
                 original,
             )));
         }
-        original @ (ReplayRefusal::NativeClause(_) | ReplayRefusal::InitialMapping(_)) => {
+        original @ (ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::InitialMapping(_)
+        | ReplayRefusal::Provision(_)) => {
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 original,
             )))

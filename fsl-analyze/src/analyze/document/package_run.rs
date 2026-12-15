@@ -4669,6 +4669,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     }
                     None => crate::protocol_analysis::conformance::package_global_behavior_item(
                         item.request_index,
+                        item.kind,
                         self.input.input().clone(),
                         self.binding.clone(),
                         self.limits,

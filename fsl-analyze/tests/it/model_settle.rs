@@ -1316,3 +1316,40 @@ fn an_undefined_guard_wire_replays_over_the_native_subject() {
             if matches!(&*refusal, ModelTraceRefusal::NativeWire { pointer } if pointer == "/prefix/1/post_state")
     ));
 }
+
+#[test]
+#[trace("FR-255-AC-1", "FR-1051-AC-43")]
+fn source_model_replay_retains_the_original_emission_output_denial() {
+    let case = case(CONTRACT, &[0]);
+    let payload = counterexample(&case);
+    let mut certificate = case.request();
+    certificate.subject.limits.emit = certificate.subject.limits.emit.with_output_bytes(10);
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    let error = settle_model_check(
+        ModelCheckOutcome::Violated {
+            counterexample: Box::new(payload),
+            stats: RunStats::default(),
+        },
+        fsl_replay::ModelSettlementRequest {
+            certificate: &certificate,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+        },
+        &mut output,
+    )
+    .expect_err("the original source emission denial stays typed");
+    let Some(ReplayRefusal::Provision(original)) = error.replay_refusal() else {
+        panic!("the native provision failure is preserved: {error:?}");
+    };
+    let fsl_package::ImportViewRefusal::RootEmission { refusal } = original.as_ref() else {
+        panic!("the original root emission refused");
+    };
+    let limit = refusal.limit().expect("the emitter's actual output limit");
+    assert_eq!(limit.setting(), Setting::EmitOutputBytes);
+    assert_eq!(limit.configured_bound(), 10);
+    assert_eq!(limit.actual(), 11);
+}

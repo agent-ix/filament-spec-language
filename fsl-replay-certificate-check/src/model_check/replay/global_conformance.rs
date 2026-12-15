@@ -12,6 +12,10 @@ pub struct GlobalConformanceRequest<'p, 'r> {
     pub subject: &'r crate::certificate::subject::ProtocolCheckSubject<'p>,
     /// The checked protocol occurrence requested as global conformance.
     pub claim: &'r OccurrenceKey,
+    /// The original admitted capability, not the subordinate deadlock item.
+    pub kind: filament_checked::model::capability::Capability,
+    /// The original run selection; derived deadlock is a different item.
+    pub item_kind: fsl_route::request::ItemKind,
     /// Original exploration and identity ceilings.
     pub limits: &'r crate::ModelCheckLimits,
     /// Original replay input and step ceilings.
@@ -45,6 +49,13 @@ impl GlobalConformanceRequest<'_, '_> {
     #[implements("FR-1051-AC-43")]
     fn bind(&self) -> Result<(), ReplayRefusal> {
         poll_cancel(self.cancel)?;
+        if self.kind != filament_checked::model::capability::Capability::GlobalConformance
+            || self.item_kind != fsl_route::request::ItemKind::Formula
+        {
+            return Err(ReplayRefusal::Request(
+                crate::request::ReplayRequestRefusal::AdmissionMismatch,
+            ));
+        }
         let node = match self.subject.model.package {
             SubjectPackage::Source { package, .. } => package
                 .checked()
@@ -126,7 +137,9 @@ pub fn check_global_conformance_pending(
     request: &GlobalConformanceRequest<'_, '_>,
     owner: &mut OutputAdmission,
 ) -> Result<GlobalConformanceScan, ReplayRefusal> {
-    match pending_check(request, owner) {
+    match pending_check(request, owner)
+        .map_err(|error| original_cancellation(request.cancel, error))
+    {
         Err(ReplayRefusal::Cancelled(source)) => Ok(GlobalConformanceScan::Stopped {
             cause: IncompleteCause::Cancelled { source },
             limit: None,
@@ -270,7 +283,7 @@ fn scan<M: MemoryModel>(
                 TemporalCounterexample {
                     initial_state: states[index].initial,
                     prefix,
-                    over_binding: None,
+                    over_binding: Some(retain_binding(&request.subject.over, owner)?),
                     fairness: Vec::new(),
                     kind: CounterexampleKind::Deadlock,
                     lasso: None,
@@ -313,6 +326,36 @@ fn scan<M: MemoryModel>(
         }
     }
     Ok(GlobalConformanceScan::Absent)
+}
+
+/// Retain the native instance in the witness under the same output owner.
+fn retain_binding(
+    binding: &ModelInstance,
+    owner: &mut OutputAdmission,
+) -> Result<ModelInstance, ReplayRefusal> {
+    fn text(value: &str, owner: &mut OutputAdmission) -> Result<String, ReplayRefusal> {
+        owner
+            .admit_work(u64::try_from(value.len()).unwrap_or(u64::MAX))
+            .map_err(ReplayRefusal::OutputAdmission)?;
+        owner
+            .admit_output_materialization(value.len())
+            .map_err(ReplayRefusal::OutputAdmission)?;
+        let mut retained = String::new();
+        retained.try_reserve_exact(value.len()).map_err(|_| {
+            ReplayRefusal::ReplayMaterializationHostAllocationFailed {
+                requested: value.len(),
+            }
+        })?;
+        retained.push_str(value);
+        Ok(retained)
+    }
+    Ok(ModelInstance {
+        population: filament_checked::key::DeclarationKey {
+            package: text(&binding.population.package, owner)?,
+            node: text(&binding.population.node, owner)?,
+        },
+        key: text(&binding.key, owner)?,
+    })
 }
 
 fn cut(limit: ModelCheckLimit, value: usize) -> GlobalConformanceScan {
@@ -400,6 +443,7 @@ pub fn replay_global_conformance(
             )
         }
     }
+    .map_err(|error| original_cancellation(request.cancel, error))
 }
 
 fn replay_in<M: MemoryModel>(
@@ -441,7 +485,7 @@ fn replay_in<M: MemoryModel>(
             .successors
             .iter()
             .any(|(transition, _)| transition.kind() == StepKind::Finish);
-    let settlement = if pending {
+    let settlement = if pending && payload.blocked.is_empty() {
         ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None,

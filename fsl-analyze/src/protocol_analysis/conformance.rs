@@ -1975,6 +1975,7 @@ pub(crate) fn package_global_recording_item<'a>(
 #[implements("FR-621-AC-37")]
 pub(crate) fn package_global_behavior_item<'a>(
     index: fsl_foundation::RequestIndex,
+    kind: filament_checked::model::capability::Capability,
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     binding: crate::analyze::SubjectBinding<'a>,
     limits: crate::analyze::AnalyzeLimits,
@@ -1988,7 +1989,7 @@ pub(crate) fn package_global_behavior_item<'a>(
         Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
-        move |cancel, _engine, _claim, _diagnostic, output_owner| {
+        move |cancel, _engine, claim, _diagnostic, output_owner| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
                 let Some(package_form) = input.evaluator.package_protocol(&protocol) else {
@@ -2119,6 +2120,8 @@ pub(crate) fn package_global_behavior_item<'a>(
                     let scan_subject = clone_protocol_subject(&subject);
                     let report = every_behavior_result(
                         index,
+                        claim,
+                        kind,
                         &metadata,
                         &remaining,
                         subject,
@@ -2306,6 +2309,7 @@ fn missing_role_report(
 #[implements("FR-621-AC-37")]
 pub(crate) fn global_behavior_item<'a>(
     index: fsl_foundation::RequestIndex,
+    kind: filament_checked::model::capability::Capability,
     analysis: &crate::analyze::RunInput<'a>,
     binding: crate::analyze::SubjectBinding<'a>,
     limits: crate::analyze::AnalyzeLimits,
@@ -2322,7 +2326,7 @@ pub(crate) fn global_behavior_item<'a>(
         Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
-        move |cancel, _engine, _claim, _diagnostic, output_owner| {
+        move |cancel, _engine, claim, _diagnostic, output_owner| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
                 let subject_builder = super::finite_replay::ReplaySubject {
@@ -2430,6 +2434,8 @@ pub(crate) fn global_behavior_item<'a>(
                     let scan_subject = clone_protocol_subject(&subject);
                     let report = match every_behavior_result(
                         index,
+                        claim,
+                        kind,
                         &metadata,
                         &remaining,
                         subject,
@@ -2868,6 +2874,8 @@ fn conformance_system<'a, M: fsl_eval::simulation::protocol::MemoryModel>(
 #[implements("FR-621-AC-37")]
 fn every_behavior_result(
     index: fsl_foundation::RequestIndex,
+    claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+    kind: filament_checked::model::capability::Capability,
     protocol: &super::recording_input::Protocol<'_>,
     form: &crate::analyze::TemporalItem,
     subject: fsl_eval::model_subject::ProtocolSubject<'_>,
@@ -2956,24 +2964,22 @@ fn every_behavior_result(
     let exactly_once = protocol.channels.iter().any(|channel| {
         channel.delivery == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
     });
-    let node = match certificate.subject.model.package {
-        fsl_replay::SubjectPackage::Source { package, .. } => package.checked()
-            .protocol_node_keys(&certificate.subject.protocol).and_then(|keys| keys.clause()).cloned(),
-        fsl_replay::SubjectPackage::Package(owner) => owner.input().protocol_definition(&certificate.subject.protocol)
-            .and_then(|definition| match definition {
-                fsl_eval::simulation::model::ProtocolDefinition::Package(form) => owner.package().node_key(form.protocol.clause()),
-                _ => None,
-            }),
+    let Some(global_claim) = claim else {
+        return Ok(internal_fault());
     };
-    let Some(node) = node else { return Ok(internal_fault()); };
-    let global_claim = filament_semantic_value::provenance::OccurrenceKey::new(node,
-        filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0));
     let record = match fsl_replay::settle_global_conformance(
         outcome,
         &fsl_replay::GlobalConformanceRequest {
-            subject: &certificate.subject, claim: &global_claim, limits: &form.limits,
-            replay_limits, max_store_buffer: form.max_store_buffer,
-            max_messages: form.max_messages, max_live_instances: form.max_live_instances, cancel,
+            subject: &certificate.subject,
+            claim: global_claim,
+            kind,
+            item_kind: form.item_kind,
+            limits: &form.limits,
+            replay_limits,
+            max_store_buffer: form.max_store_buffer,
+            max_messages: form.max_messages,
+            max_live_instances: form.max_live_instances,
+            cancel,
         },
         output_owner,
     ) {
@@ -3066,42 +3072,88 @@ pub struct ConformanceReplayRefusal {
 
 impl PartialEq for ConformanceReplayRefusal {
     fn eq(&self, other: &Self) -> bool {
-        self.code == other.code && self.cause == other.cause && self.position == other.position
-            && self.detail == other.detail && self.bound == other.bound && self.recording == other.recording
+        self.code == other.code
+            && self.cause == other.cause
+            && self.position == other.position
+            && self.detail == other.detail
+            && self.bound == other.bound
+            && self.recording == other.recording
     }
 }
 impl Eq for ConformanceReplayRefusal {}
+
+/// Borrow the original checker limit for the existing public diagnostic view.
+fn global_replay_limit(
+    refusal: &fsl_replay::ReplayRefusal,
+) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+    match refusal {
+        fsl_replay::ReplayRefusal::Recompile { refusal, .. } => refusal.limit(),
+        fsl_replay::ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
+            fsl_replay::ModelTraceRefusal::Identity(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+            )
+            | fsl_replay::ModelTraceRefusal::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+            ) => Some(limit),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 
 impl ConformanceReplayRefusal {
     fn checker(refusal: fsl_replay::ReplayRefusal) -> Self {
         use fsl_replay::{ModelTraceRefusal, ReplayRefusal};
         use fsl_semantics::model::observation::AdmissionFailure;
-        let code = match &refusal {
-            ReplayRefusal::NativeExpansion(stop) => stop.cause,
-            ReplayRefusal::ModelTrace(trace) => CatalogCode::new(trace.code().as_str(), trace.cause()),
-            ReplayRefusal::Admission(AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record)) => record.catalog,
-            ReplayRefusal::Cancelled(_) => CatalogCode::new("cancelled", "caller-cancelled"),
-            ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::BoundExceeded(bound)) => bound.catalog_code(),
-            ReplayRefusal::Fault(fault) => fault.catalog_code(),
-            _ => CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+        let code = match global_replay_limit(&refusal) {
+            Some(limit) => limit.catalog_code(),
+            None => match &refusal {
+                ReplayRefusal::NativeExpansion(stop) => stop.cause,
+                ReplayRefusal::ModelTrace(trace) => {
+                    CatalogCode::new(trace.code().as_str(), trace.cause())
+                }
+                ReplayRefusal::Admission(
+                    AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
+                ) => record.catalog,
+                ReplayRefusal::Cancelled(_) => CatalogCode::new("cancelled", "caller-cancelled"),
+                ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::BoundExceeded(bound)) => {
+                    bound.catalog_code()
+                }
+                ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::AdmissionMismatch) => {
+                    CatalogCode::new("invalid_runtime_input", "invalid-value")
+                }
+                ReplayRefusal::Fault(fault) => fault.catalog_code(),
+                _ => CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+            },
         };
         let position = match &refusal {
             ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
                 ModelTraceRefusal::ProtocolNotEnabled { step, .. }
                 | ModelTraceRefusal::PostState { step, .. }
-                | ModelTraceRefusal::SendRecord { step, .. } => Some(*step),
+                | ModelTraceRefusal::SendRecord { step, .. }
+                | ModelTraceRefusal::SendRecordShape { step } => Some(*step),
+                ModelTraceRefusal::UntimedDelay { step } => *step,
                 _ => None,
             },
             _ => None,
         };
         Self {
-            code, cause: code.cause().to_owned(), position, detail: refusal.to_string(),
-            bound: None, recording: None, checker: Some(std::sync::Arc::new(refusal)), checker_result: None,
+            code,
+            cause: code.cause().to_owned(),
+            position,
+            detail: refusal.to_string(),
+            bound: None,
+            recording: None,
+            checker: Some(std::sync::Arc::new(refusal)),
+            checker_result: None,
         }
     }
 
     fn checker_observation(result: fsl_replay::ModelTraceReplayResult) -> Self {
-        let mut refusal = Self::invalid("global checker returned no decisive replay observation", None);
+        let mut refusal = Self::invalid(
+            "global checker returned no decisive replay observation",
+            None,
+        );
         refusal.code = CatalogCode::new("runtime_invariant", "established-invariant-broken");
         refusal.cause = refusal.code.cause().to_owned();
         refusal.checker_result = Some(std::sync::Arc::new(result));
@@ -3192,6 +3244,31 @@ impl CatalogCoded for ConformanceReplayRefusal {
 
     #[implements("FR-531-AC-30")]
     fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
+        if let Some(refusal) = self.checker.as_deref() {
+            if let Some(limit) = global_replay_limit(refusal) {
+                return limit.catalog_fields();
+            }
+            match refusal {
+                fsl_replay::ReplayRefusal::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+                    | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
+                ) => return Some(record.fields.clone()),
+                fsl_replay::ReplayRefusal::Request(
+                    fsl_replay::ReplayRequestRefusal::BoundExceeded(bound),
+                ) => return bound.catalog_fields(),
+                fsl_replay::ReplayRefusal::Cancelled(source) => {
+                    return Some(std::collections::BTreeMap::from([(
+                        "source",
+                        match source {
+                            filament_exact::CancelCause::Requested => "requested",
+                            filament_exact::CancelCause::Deadline => "deadline",
+                        }
+                        .to_owned(),
+                    )]))
+                }
+                _ => {}
+            }
+        }
         self.native_join()
             .and_then(|failure| failure.limit())
             .and_then(CatalogCoded::catalog_fields)
@@ -3217,18 +3294,34 @@ pub fn replay_counterexample(
     counterexample: &ConformanceCounterexample,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
     match (selection, counterexample) {
-        (ConformanceReplaySelection::Protocol(request), ConformanceCounterexample::Protocol(payload)) => {
+        (
+            ConformanceReplaySelection::Protocol(request),
+            ConformanceCounterexample::Protocol(payload),
+        ) => {
             let result = fsl_replay::replay_global_conformance(request, payload)
                 .map_err(ConformanceReplayRefusal::checker)?;
             match result.settlement() {
-                fsl_replay::ModelTraceObservation::Reproduced { .. } => Ok(ConformanceReplay::Reproduced),
-                fsl_replay::ModelTraceObservation::Inconclusive(cause) => Ok(ConformanceReplay::ReplayParity { detail: format!("{cause:?}") }),
+                fsl_replay::ModelTraceObservation::Reproduced { .. } => {
+                    Ok(ConformanceReplay::Reproduced)
+                }
+                fsl_replay::ModelTraceObservation::Inconclusive(cause) => {
+                    Ok(ConformanceReplay::ReplayParity {
+                        detail: format!("{cause:?}"),
+                    })
+                }
                 _ => Err(ConformanceReplayRefusal::checker_observation(result)),
             }
         }
-        (ConformanceReplaySelection::Recording {
-            subject, limits, cancel, selected_execution_instance, selected_workflow_bindings,
-        }, ConformanceCounterexample::Recording { .. }) => {
+        (
+            ConformanceReplaySelection::Recording {
+                subject,
+                limits,
+                cancel,
+                selected_execution_instance,
+                selected_workflow_bindings,
+            },
+            ConformanceCounterexample::Recording { .. },
+        ) => {
             let input = &subject.model.simulation.input;
             if input.source_package().is_none() && input.reference_budget().is_none() {
                 return Err(ConformanceReplayRefusal::recording(
@@ -3237,10 +3330,19 @@ pub fn replay_counterexample(
                     ),
                 ));
             }
-            replay_counterexample_in(subject, counterexample, limits, cancel, &mut |_| {},
-                (selected_execution_instance, selected_workflow_bindings))
+            replay_counterexample_in(
+                subject,
+                counterexample,
+                limits,
+                cancel,
+                &mut |_| {},
+                (selected_execution_instance, selected_workflow_bindings),
+            )
         }
-        _ => Err(ConformanceReplayRefusal::invalid("selection does not name the counterexample evidence form", None)),
+        _ => Err(ConformanceReplayRefusal::invalid(
+            "selection does not name the counterexample evidence form",
+            None,
+        )),
     }
 }
 
@@ -3260,7 +3362,8 @@ pub enum ConformanceReplaySelection<'a, 'p, 'r> {
         /// Original execution instance, when selected.
         selected_execution_instance: Option<&'a fsl_foundation::WorkflowInstanceKey>,
         /// Original workflow observation selection, when supplied.
-        selected_workflow_bindings: Option<&'a super::recording_workflow_bindings::RecordingWorkflowBindings>,
+        selected_workflow_bindings:
+            Option<&'a super::recording_workflow_bindings::RecordingWorkflowBindings>,
     },
 }
 
@@ -3276,7 +3379,9 @@ fn replay_counterexample_in(
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
     match counterexample {
         ConformanceCounterexample::Protocol(_) => Err(ConformanceReplayRefusal::invalid(
-            "recording replay requires recording evidence", None)),
+            "recording replay requires recording evidence",
+            None,
+        )),
         ConformanceCounterexample::Recording {
             recording,
             trace_position,

@@ -3013,6 +3013,8 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
         let request = fsl_replay::GlobalConformanceRequest {
             subject: &certificate.subject,
             claim: &claim,
+            kind: filament_checked::model::capability::Capability::GlobalConformance,
+            item_kind: fsl_route::request::ItemKind::Formula,
             limits: &limits,
             replay_limits,
             max_store_buffer: None,

@@ -2399,7 +2399,7 @@ mod tests {
     /// branch, so the replay emission is driven directly.
     #[trace("FR-255-AC-1")]
     #[test]
-    fn protocol_replay_emission_keeps_the_output_limit_typed() {
+    fn complete_provision_keeps_the_original_output_limit_typed() {
         use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
         let model = include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
