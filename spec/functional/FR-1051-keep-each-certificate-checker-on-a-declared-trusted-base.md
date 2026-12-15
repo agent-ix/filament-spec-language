@@ -125,6 +125,8 @@ without claiming a certificate route:
 | `fsl_replay_settle::settle::mismatch::settle_source_interface_mismatch` | Original checked source package and composition query occurrence, candidate mismatch DATA and invocation output owner. Recomputes the declaration-only first mismatch through the existing reason-major kernel, compares the candidate, and issues only under that checked owner and occurrence. Retention denial returns the computed mismatch with the original typed output refusal. Full input traversal remains in force; no replay is required for this native declaration refutation. |
 | `fsl_replay_settle::settle::mismatch::settle_source_declared_mismatch` | Original checked source package, composition occurrence and invocation output owner. Computes the first declaration mismatch through the same existing kernel and returns that computed fact beside the issued record; no supplied verdict or witness authorizes it. Full input traversal remains in force. |
 | `fsl_replay_settle::settle::mismatch::settle_package_declared_mismatch` | Original admitted package, composition occurrence, cumulative native ledger and invocation output owner. Computes the first declaration mismatch through the same existing kernel and returns that computed fact beside the issued record, preserving native read and first-denial details. Full input traversal remains in force. |
+| `fsl_replay_settle::settle::composition::settle_source_component_refutation` | Original checked composition occurrence, slot selector, closed earlier decision and original ordered subject/output owner. Requires unchanged native temporal Refuted custody for the actual selected dependency owner and clause, with ordinary mode (`stutter_closure == false`) for every property form. Returns the held prior request index; the original result/cause stays outside the entry. Full input traversal remains in force. |
+| `fsl_replay_settle::settle::composition::settle_package_component_refutation` | The same component binding under the original admitted package and cumulative native ledger. Observational, proved, inconclusive, foreign or closure-mode premises cannot settle the composition. Original native/output refusals are retained, and the returned prior index comes from the closed record. Full input traversal remains in force. |
 | `fsl_replay_settle::settle::mismatch::settle_package_interface_mismatch` | Original admitted package owner and composition query occurrence, candidate mismatch DATA, cumulative native ledger and invocation output owner. Reads the actual owner-bound declaration members and operation fairness, preserves cycle refusal, and invokes the same reason-major kernel before candidate equality and private issuance. Original native failures and retention denial remain typed. Full input traversal remains in force; no replay is required for this native declaration refutation. |
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement` | Original refinement replay request and native certificate. |
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety` | Original refinement request for its safety half. |
@@ -649,6 +651,19 @@ entries. `ProductMember` is B-12 data only.
 C-3 getters `clause`, `subjects` and `instance` return only the held member
 references. Its constructors, `of`, `check_subjects`, `check_instance` and
 encoding operations remain outside this admission.
+The exact plain data types
+`fsl_replay_settle::settle::premise::TransferPremiseValue` and
+`fsl_replay_settle::settle::premise::PremiseDecision` are B-12 type-only
+items (origin QSL-4519). The latter's C-3 getters `value`,
+`transfer_context`, `matches_original` and `request_index` return only their
+held fields. Its exact `native` and `observed` projection bodies are the
+two items approved by coordinator ruling e90ee889: the former reads the
+effective decision and unchanged custody from its borrowed concrete native
+record; the latter reads only the observed decision and index and sets
+custody absent and the match flag false. Neither accepts supplied label,
+context or match data. They are not C-3, no type-wide constructor admission
+follows, and `TransferPremiseValue::of` stays private. Original records and
+their causes remain with the issuing owner outside settling entry inputs.
 The exact C-1 functions
 `fsl_replay_base::shared_wire::transition::protocol_transition_wire_with_budget`,
 `fsl_replay_base::shared_wire::transition::protocol_send_record_wire_with_budget`
