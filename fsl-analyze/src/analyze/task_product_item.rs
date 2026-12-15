@@ -248,6 +248,7 @@ fn shared_stop_bytes() -> usize {
 /// The bounded task-product result retained for FR-621 settlement.
 #[derive(Debug)]
 pub struct TaskProductReport {
+    pub(crate) native_refutation: Option<fsl_replay::TerminalRecord>,
     pub(crate) readmission_entered: bool,
     pub(crate) readmission_stop: Option<Box<filament_exact::Incomplete>>,
     /// The symbolic proof attempt, made if the concrete search did not refute
@@ -495,12 +496,14 @@ pub(super) fn prepared_item_selected<'a>(
                     cancel,
                 };
                 let mut report = match readmitted_report(
+                    index,
                     &product,
                     &replay_subject,
                     &claim,
                     candidate,
                     &mut replay_resources,
                     outcome,
+                    output_admission,
                 ) {
                     Ok(result) => result,
                     Err(refusal) => return EngineReport::Refused(refusal),
@@ -683,6 +686,7 @@ fn task_counterexample(
 /// Read the candidate bytes and replay with the original invocation policies.
 #[implements("FR-237-AC-10", "FR-237-AC-12", "FR-237-AC-16")]
 fn readmit_task_counterexample(
+    index: RequestIndex,
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     subject: &fsl_replay::CheckedSubject<'_>,
     claim: &OccurrenceKey,
@@ -691,10 +695,12 @@ fn readmit_task_counterexample(
         serde_json::Value,
     )>,
     resources: &mut fsl_replay::TaskReplayResources<'_>,
+    output: &mut OutputAdmission,
 ) -> Result<
     Option<(
         fsl_replay::TemporalCounterexample<TaskProductTransition>,
         serde_json::Value,
+        fsl_replay::TerminalRecord,
     )>,
     Refusal,
 > {
@@ -705,21 +711,28 @@ fn readmit_task_counterexample(
         product.source().system().operation_identity_texts(),
     );
     let mut native_refusal = None;
+    let mut native_terminal = None;
     let reproduced = fsl_replay::replay_model_trace_document(
         &wire,
         fsl_replay::TraceAlphabet::Task,
         &operations,
         |read| match read {
             fsl_replay::outcome::ReadCounterexample::Task(payload) => {
-                match fsl_replay::replay_task_product_counterexample(
+                match fsl_replay_settle::model_check::task_settle::settle_task_counterexample(
+                    index,
+                    fsl_foundation::BackendId::new(crate::zone_check::manifest::BACKEND_ID),
                     subject,
                     claim,
                     product.source().max_clocks(),
                     payload,
                     resources,
+                    output,
                 ) {
-                    Ok(settled) if matches!(settled.observation(), fsl_replay::ModelTraceObservation::Reproduced { .. }) => Ok(true),
-                    Ok(_) => Ok(false),
+                    Ok(Some(terminal)) => {
+                        native_terminal = Some(terminal);
+                        Ok(true)
+                    }
+                    Ok(None) => Ok(false),
                     Err(error) => {
                         native_refusal = Some(error);
                         Ok(false)
@@ -730,11 +743,24 @@ fn readmit_task_counterexample(
         },
     );
     if let Some(error) = native_refusal {
-        return Err(Refusal::TaskReplay(Box::new(error)));
+        return Err(match error {
+            fsl_replay_settle::model_check::task_settle::TaskTerminalRefusal::Replay(error) => {
+                Refusal::TaskReplay(Box::new(error))
+            }
+            fsl_replay_settle::model_check::task_settle::TaskTerminalRefusal::OutputAdmission(
+                failure,
+            ) => Refusal::ReplayMaterialization(Box::new(
+                fsl_replay::ReplayRefusal::OutputAdmission(failure),
+            )),
+        });
     }
     let reproduced =
         reproduced.map_err(|error| Refusal::TaskCounterexampleWire(Box::new(error)))?;
-    Ok(reproduced.then_some((counterexample, wire)))
+    Ok(if reproduced {
+        native_terminal.map(|terminal| (counterexample, wire, terminal))
+    } else {
+        None
+    })
 }
 
 const BROKEN: filament_semantic_value::catalog::CatalogCode =
@@ -765,6 +791,7 @@ fn readmission_result<T>(
 /// Construct the same report for an entered replay and a pre-entry search stop.
 #[implements("FR-237-AC-16")]
 fn readmitted_report(
+    index: RequestIndex,
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     subject: &fsl_replay::CheckedSubject<'_>,
     claim: &OccurrenceKey,
@@ -774,14 +801,19 @@ fn readmitted_report(
     )>,
     resources: &mut fsl_replay::TaskReplayResources<'_>,
     outcome: crate::zone_check::TaskProductSearchOutcome,
+    output: &mut OutputAdmission,
 ) -> Result<TaskProductReport, Refusal> {
     let readmission_entered = candidate.is_some();
     let (reproduced, readmission_stop) = readmission_result(readmit_task_counterexample(
-        product, subject, claim, candidate, resources,
+        index, product, subject, claim, candidate, resources, output,
     ))?;
-    let counterexample = reproduced.as_ref().map(|(_, wire)| wire.clone());
-    let temporal_counterexample = reproduced.map(|(temporal, _)| Box::new(temporal));
+    let counterexample = reproduced.as_ref().map(|(_, wire, _)| wire.clone());
+    let (temporal_counterexample, native_refutation) = match reproduced {
+        Some((temporal, _, terminal)) => (Some(Box::new(temporal)), Some(terminal)),
+        None => (None, None),
+    };
     Ok(TaskProductReport {
+        native_refutation,
         readmission_entered,
         readmission_stop,
         outcome,

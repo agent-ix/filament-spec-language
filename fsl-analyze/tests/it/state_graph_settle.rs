@@ -824,13 +824,10 @@ fn read_proof_cap_shared_selects_the_trusted_premise() {
     };
     let (native, sibling) = certified.try_split_for_retention(&mut output).unwrap();
     let record = |index, value| {
-        TerminalRecord::of_model_settlement::<
-            filament_semantic_value::model_transition::ModelTransition,
-        >(
+        TerminalRecord::from_nonrefuting_value(
             RequestIndex::new(index),
             BackendId::new("cap-fixture"),
             value,
-            None,
         )
         .expect("a proof needs no counterexample")
     };

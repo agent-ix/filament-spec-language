@@ -3020,21 +3020,19 @@ impl<A> TerminalStorage<A> {
         }
     }
 
-    /// The record of `value`, a model-check settlement map's (FR-127's,
-    /// FR-235's or FR-144's), produced by `backend`: a `refuted` value only
-    /// with the counterexample `reproduced`, which its replay reproduced.
+    /// Retain a provider's nonrefuting value. A refutation requires its
+    /// native owning settlement, not a value and caller-supplied evidence.
     ///
     /// # Errors
     ///
     /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
     /// `refuted` value with no reproduced counterexample.
-    pub fn of_model_settlement<T: fsl_eval::simulation::SubjectTransition>(
+    pub fn from_nonrefuting_value(
         request_index: RequestIndex,
         backend: BackendId,
         value: TerminalValue,
-        reproduced: Option<&crate::model_check::counterexample::TemporalCounterexample<T>>,
     ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(value.native_value(), TerminalValue::Refuted) && reproduced.is_none() {
+        if matches!(value.native_value(), TerminalValue::Refuted) {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
         Ok(Self::with_backend(request_index, backend, value))

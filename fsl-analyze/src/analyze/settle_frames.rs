@@ -42,7 +42,7 @@ pub(super) fn terminal_by(record: impl FnOnce() -> TerminalRecord) -> AnalysisSe
 pub(super) fn task_product(
     index: RequestIndex,
     backend: BackendId,
-    report: Box<TaskProductReport>,
+    mut report: Box<TaskProductReport>,
     proof_value: Option<TerminalValue>,
 ) -> AnalyzeRecord {
     let settlement = if let Some(stop) = &report.readmission_stop {
@@ -58,21 +58,13 @@ pub(super) fn task_product(
             },
         )
     } else if report.counterexample.is_some() {
-        TerminalRecord::of_model_settlement(
-            index,
-            backend.clone(),
-            TerminalValue::Refuted,
-            report.temporal_counterexample.as_deref(),
-        )
-        .unwrap_or_else(|_| TerminalRecord::failed(index, backend.clone()))
+        report
+            .native_refutation
+            .take()
+            .unwrap_or_else(|| TerminalRecord::failed(index, backend.clone()))
     } else if let Some(value) = proof_value {
-        TerminalRecord::of_model_settlement(
-            index,
-            backend.clone(),
-            value,
-            report.temporal_counterexample.as_deref(),
-        )
-        .unwrap_or_else(|_| TerminalRecord::failed(index, backend.clone()))
+        TerminalRecord::from_nonrefuting_value(index, backend.clone(), value)
+            .unwrap_or_else(|_| TerminalRecord::failed(index, backend.clone()))
     } else {
         // FSpec FR-235 V-7, FR-331: a work-budget stop is `limit-reached`
         // for `max_task_product_work`; an open choice with its frontier
