@@ -333,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-072-AC-8", "FR-630-AC-15", "FSpec-FR-379-AC-15")]
+    #[trace("FR-630-AC-15", "FSpec-FR-379-AC-15")]
     fn failure_pair_requires_each_evaluation_to_name_its_own_row_or_clause() {
         let contract = |name: &str| {
             let mut value = mapping();

@@ -294,7 +294,7 @@ fn two_protocol_bindings_replay_in_owner_order() {
     );
 }
 
-#[trace("FR-145-AC-11", "FR-148-AC-5")]
+#[trace("FR-145-AC-11")]
 #[test]
 fn observable_divergence_precedes_default_scheduler_fairness() {
     let unit = unit();
