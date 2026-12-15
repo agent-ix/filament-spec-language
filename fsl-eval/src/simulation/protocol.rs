@@ -2887,15 +2887,42 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         preparation::role_universes_using(model, program, &preparation::LegacyRoleUniverses)
     }
 
+    /// Pull roots only through the requested ordinal. Every earlier root
+    /// must settle successfully, including on a missing-index request.
+    ///
+    /// # Errors
+    /// Return the first construction refusal or the number of available roots.
+    #[implements("FR-941-AC-16")]
+    pub fn finite_replay_initial(
+        &self,
+        index: usize,
+    ) -> Result<Result<ProtocolState<M>, usize>, ProtocolRefusal> {
+        let mut count = 0;
+        for root in self.initial_iter() {
+            let state = root?;
+            if count == index {
+                return Ok(Ok(state));
+            }
+            count += 1;
+        }
+        Ok(Err(count))
+    }
+
     /// FO-3: for each initial model state, instance 0 with its root thread
     /// settled from the start of `run`; under `activation on each`, no
     /// instance (ADR-027 AE-1).
     #[implements("FR-126-AC-26")]
+    #[implements("FR-941-AC-16")]
     fn initial_state(
         &self,
         model: &ModelSimState,
         over: &Value,
     ) -> Result<ProtocolState<M>, ProtocolRefusal> {
+        #[cfg(feature = "test-support")]
+        {
+            use super::model::finite_replay_probe::{visit, Event};
+            visit(&self.model, Event::Initial);
+        }
         #[cfg(feature = "test-support")]
         let _ = self.constructed_initial.try_update(
             std::sync::atomic::Ordering::Relaxed,
@@ -3546,6 +3573,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     #[implements("FR-063-AC-7")]
     #[implements("FR-226-AC-13")]
     #[implements("FR-090-AC-27")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_loop_value(
         &self,
         body: &filament_checked::CheckedBody,
@@ -3562,6 +3590,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
+        self.model.check_replay_evaluation(&evaluation.outcome)?;
         Ok(loop_value_outcome(evaluation.outcome))
     }
 
@@ -3569,6 +3598,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// original observation provenance, through the shared value evaluator.
     #[implements("FR-1048-AC-4")]
     #[implements("FR-090-AC-27")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_package_loop_value(
         &self,
         proof: &fsl_package_read::BareProtocolProof,
@@ -3599,18 +3629,20 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
             return Err(broken());
         };
+        self.model.check_replay_evaluation(&evaluation.outcome)?;
         Ok(loop_value_outcome(evaluation.outcome))
     }
 
     /// Evaluate an ordinary stage expression using its admitted binder identities.
     #[implements("FR-1048-AC-3", "FR-1048-AC-5")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_expression(
         &self,
         expression: &program::Expression<'_>,
         frame: Vec<Option<Value>>,
         state: &ModelSimState,
     ) -> Result<filament_eval::Evaluation, ExpansionStop> {
-        match expression {
+        let evaluation = match expression {
             program::Expression::Source(body) => {
                 let observation = self.model.observation_of(state)?;
                 self.evaluator
@@ -3640,7 +3672,9 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     crate::value::ProtocolSlotEvaluation::Unavailable { .. } => Err(broken()),
                 }
             }
-        }
+        }?;
+        self.model.check_replay_evaluation(&evaluation.outcome)?;
+        Ok(evaluation)
     }
 
     /// [`Self::evaluate`] over a thread's observation, whose synthesized
@@ -3656,6 +3690,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// `body` with `frame`, read over `observation`.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_in(
         &self,
         body: &filament_checked::CheckedBody,
@@ -3671,12 +3706,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
-        evaluation_verdict(evaluation)
+        evaluation_verdict(&self.model, evaluation)
     }
 
     /// Evaluate a protocol expression that yields a value rather than a
     /// Boolean predicate (FR-390, FR-731).
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_value_in(
         &self,
         body: &filament_checked::CheckedBody,
@@ -3692,11 +3728,13 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 &mut self.model.fresh_meter(),
             )
             .map_err(|_| broken())?;
+        self.model.check_replay_evaluation(&evaluation.outcome)?;
         value_outcome(evaluation)
     }
 
     /// Evaluate an admitted native value slot with precisely its required binders.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn evaluate_package_value(
         &self,
         slot: &crate::value::ProtocolSlot,
@@ -3714,6 +3752,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .map_err(|_| broken())?;
         match result {
             crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
+                self.model.check_replay_evaluation(&evaluation.outcome)?;
                 value_outcome(evaluation)
             }
             crate::value::ProtocolSlotEvaluation::Unavailable { .. } => Err(broken()),
@@ -3765,6 +3804,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
 
     /// Evaluate an admitted package predicate, including a choice case guard.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     pub(super) fn evaluate_package_slot(
         &self,
         slot: &crate::value::ProtocolSlot,
@@ -3780,11 +3820,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         let result = package
             .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
-        package_slot_verdict(Some(result))
+        package_slot_verdict(&self.model, Some(result))
     }
 
     /// Evaluate the package finish constraint over its finish record.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     pub(super) fn evaluate_package_finish(
         &self,
         frame: Vec<Option<Value>>,
@@ -3805,7 +3846,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .evaluate_finish(&supply, &mut self.model.fresh_meter())
             .map_err(|_| broken())?;
         result
-            .map(|evaluation| package_slot_verdict(Some(evaluation)))
+            .map(|evaluation| package_slot_verdict(&self.model, Some(evaluation)))
             .transpose()
     }
 
@@ -3972,6 +4013,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// instance is intended; otherwise the protocol's `terminal` member
     /// decides, read through the one clause evaluator.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-941-AC-16")]
     fn classify(
         &self,
         state: &ProtocolState<M>,
@@ -4038,7 +4080,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                                 &mut self.model.fresh_meter(),
                             )
                             .map_err(|_| broken())?;
-                        package_slot_verdict(Some(result))?
+                        package_slot_verdict(&self.model, Some(result))?
                     }
                     Terminal::None | Terminal::Any => return Err(broken()),
                 };
@@ -4150,21 +4192,26 @@ fn value_outcome(
     Ok(result)
 }
 
+#[implements("FR-941-AC-16")]
 fn package_slot_verdict(
+    model: &ModelSystem<'_>,
     result: Option<crate::value::ProtocolSlotEvaluation>,
 ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
     match result {
         None => Ok(ClauseEvaluationVerdict::True),
         Some(crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _)) => {
-            evaluation_verdict(evaluation)
+            evaluation_verdict(model, evaluation)
         }
         Some(crate::value::ProtocolSlotEvaluation::Unavailable { .. }) => Err(broken()),
     }
 }
 
+#[implements("FR-941-AC-16")]
 fn evaluation_verdict(
+    model: &ModelSystem<'_>,
     evaluation: filament_eval::Evaluation,
 ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
+    model.check_replay_evaluation(&evaluation.outcome)?;
     let verdict = verdict(evaluation.outcome, evaluation.location.as_ref());
     if let ClauseEvaluationVerdict::Undecided(outcome) = &verdict {
         if let Some(stop) = outcome.allocation_stop() {

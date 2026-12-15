@@ -193,6 +193,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// value for a `fifo` channel, none for an `unordered` one. `Err` holds
     /// the finding of a key the evaluator does not decide.
     #[implements("FR-226-AC-13", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-941-AC-16")]
     fn queue_key(
         &self,
         channel: usize,
@@ -250,6 +251,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
             }
         };
+        self.model.check_replay_evaluation(&outcome.outcome)?;
         match super::value_outcome(outcome)? {
             Ok(value) => {
                 let enc = value_enc(&value, self.model.typing());
