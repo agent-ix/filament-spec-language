@@ -16,6 +16,7 @@ fn plan_steps_share_the_existing_spill_admission_and_exact_ceiling() {
         let program = format!("{declarations}\npredicate Scalar using v(q: Int[0,1]): Boolean {{ q >= 0 }}\nverify Release using v {{ {selected} }}\n");
         let directory = fixture_with_program(&program);
         let root = directory.path();
+        emitted_plan(root);
         let request = if state_search {
             json!({"verification_plan":{"plan":"Release","initial":"initial.json"},
                 "requirements":{"backend":fsl_route::tie::EN1}})
@@ -34,7 +35,8 @@ fn plan_steps_share_the_existing_spill_admission_and_exact_ceiling() {
                 "setting":"model_check.spill_memory_ceiling_bytes"
             }));
         } else {
-            assert_eq!(disposition["status"], "declined");
+            assert_eq!(disposition["status"], "declined", "code={} cause={} path={} message={}",
+                expected.1["code"], expected.1["cause"], expected.1["path"], expected.1["message"]);
         }
         std::fs::remove_file(root.join("program.native")).unwrap();
         let actual = run(root, true, package_plan(request), &limits);
