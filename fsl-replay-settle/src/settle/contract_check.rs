@@ -64,7 +64,7 @@ pub fn settle_contract_report<'r, 'p>(
             failure,
         });
     }
-    let (outcome, request, selected, _part) = report.into_parts();
+    let (outcome, request, selected, part) = report.into_parts();
     let (mut terminal, witness, original_refusal) = match outcome {
         Ok(outcome) => {
             let (record, witness) = settle_contract_outcome(index, backend, outcome);
@@ -144,6 +144,7 @@ pub fn settle_contract_report<'r, 'p>(
         terminal.value(),
         filament_checked::model::capability::Capability::OperationContract,
         Some(selected),
+        part,
     );
     terminal = crate::settling::retain_transfer_context(terminal, Some(context));
     Ok((terminal, witness, original_refusal))

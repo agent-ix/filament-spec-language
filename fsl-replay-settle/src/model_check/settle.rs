@@ -1102,6 +1102,7 @@ fn retain_temporal_transfer_context(
             &record.value,
             filament_checked::model::capability::Capability::TemporalSatisfaction,
             None,
+            None,
         ));
     }
 }

@@ -404,6 +404,7 @@ fn retain_transfer_context(
         &record.record.value,
         filament_checked::model::capability::Capability::TemporalSatisfaction,
         None,
+        None,
     ));
 }
 
