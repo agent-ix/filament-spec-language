@@ -128,7 +128,7 @@ fn replay_induction(
                 obligation.step_parameters()
             };
             parameters.extend(declared.iter().map(|parameter| parameter.wire()));
-            ValueOutcome::Refuted(found)
+            ValueOutcome::Refuted(Box::new(found))
         }
         Err(fault) => return EngineReport::Refused(Refusal::Failed(fault.catalog_code())),
     };
