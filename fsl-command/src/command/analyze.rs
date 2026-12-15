@@ -677,6 +677,7 @@ fn run_package_with<R>(
 #[implements("FR-620-AC-21")]
 pub(super) fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
+        PackageRunError::ModelTestPreparation(error) => super::model_based_test::model_input_error(*error),
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
         PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
         PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {

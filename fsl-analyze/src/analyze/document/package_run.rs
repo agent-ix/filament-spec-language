@@ -260,6 +260,9 @@ impl PendingFamily {
 /// Why a `package` request settled no document.
 #[derive(Debug, thiserror::Error)]
 pub enum PackageRunError {
+    /// The original selected model-test target preparation failure.
+    #[error(transparent)]
+    ModelTestPreparation(Box<fsl_eval::simulation::model::ModelBasedTestError>),
     /// An item, or the package, names a family with no package form yet.
     #[error("unsupported_construct/not-yet-implemented{}", .0.detail())]
     Pending(PendingPackageFamily),

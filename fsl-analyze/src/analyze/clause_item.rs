@@ -1374,12 +1374,12 @@ impl<'a> PackageClauseSubject<'a> {
         input
             .admitted_package()
             .ok_or(ClauseItemRefusal::UnknownClause)?;
-        let (source_clause, facts) = package
-            .temporal_clause_with_source(
-                claim,
-                filament_semantic_value::checking::CheckingLimits::default().nodes(),
-            )
-            .map_err(ClauseItemRefusal::from)?;
+        let positions = filament_semantic_value::checking::CheckingLimits::default().nodes();
+        let (source_clause, facts) = if run.max_depth.is_some() {
+            package.temporal_run_clause_with_source(claim, positions)
+        } else {
+            package.temporal_clause_with_source(claim, positions)
+        }.map_err(ClauseItemRefusal::from)?;
         let identity = fsl_replay::ClauseIdentity::of_admitted(package.package(), &source_clause)
             .map_err(|_| ClauseItemRefusal::UnknownClause)?;
         named(source_clause.name())?;

@@ -195,9 +195,13 @@ impl PlanStatus {
 #[derive(Debug)]
 pub enum PlanResult {
     /// Original tester input failure, consumed once by the request writer.
-    ModelTestRefused(Option<Box<fsl_eval::simulation::model::ModelBasedTestRefusal>>),
     /// Original package adapter failure, consumed once by the command writer.
-    PackageRefused(Option<Box<crate::analyze::document::PackageRunError>>),
+    PackageRefused {
+        /// The step's original source position.
+        request_index: RequestIndex,
+        /// The original native failure, consumed by the final output owner once.
+        failure: Option<Box<crate::analyze::document::PackageRunError>>,
+    },
     /// The negotiated item's FR-331 terminal record.
     Analysis(Box<TerminalRecord>),
     /// The simulation item's FR-181 runs.
@@ -585,6 +589,7 @@ fn status(record: &TerminalRecord) -> PlanStatus {
 fn model_based_test(
     plan: &ResolvedPlan<'_>,
     node: &VerificationPlanNode,
+    request_index: RequestIndex,
     inputs: &PlanInputs<'_>,
     consumers: &PlanConsumers,
     limits: &AnalyzeLimits,
@@ -666,23 +671,18 @@ fn model_based_test(
         },
         position_limit: limits.position_limit,
     };
-    let record = match run_model_based_test(plan.tester(), &request, &NativeAdmission, cancel) {
+    let prepared = match &plan.owner {
+        PlanPackage::Package(package) => match package.model.prepare_model_based_target(&request) {
+            Ok(()) => Ok(()),
+            Err(fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(refusal)) => Err(*refusal),
+            Err(failure) => return Ok(package_disposition(node, request_index,
+                crate::analyze::document::PackageRunError::ModelTestPreparation(Box::new(failure)))),
+        },
+        PlanPackage::Source(_) => Ok(()),
+    };
+    let record = match prepared.and_then(|()| run_model_based_test(plan.tester(), &request, &NativeAdmission, cancel)) {
         Ok(record) => record,
         Err(refusal) => {
-            if refusal.original.is_some() {
-                let category = fsl_foundation::Code::from_code(refusal.code)
-                    .map_or(filament_semantic_value::catalog::Category::InternalFailure, |code| code.category());
-                return Ok(PlanDisposition {
-                    status: match category {
-                        filament_semantic_value::catalog::Category::Incomplete => PlanStatus::Incomplete,
-                        filament_semantic_value::catalog::Category::Unsupported => PlanStatus::Unsupported,
-                        filament_semantic_value::catalog::Category::Refusal => PlanStatus::Declined,
-                        _ => PlanStatus::Failed,
-                    },
-                    method: node.method.name.clone(), evidence: None, blocked_by: None,
-                    result: Some(PlanResult::ModelTestRefused(Some(Box::new(refusal)))),
-                });
-            }
             // The entry refused the request before any case ran: a refusal
             // as it is outside a plan, never an internal failure.
             let mut settled = not_run(refusal.code, refusal.cause, refusal.member);
@@ -747,7 +747,7 @@ impl Execution<'_> {
             self.cancel,
         );
         if node.method.name == "model_based_test" {
-            return model_based_test(self.plan, node, inputs, self.consumers, limits, cancel);
+            return model_based_test(self.plan, node, RequestIndex::new(index), inputs, self.consumers, limits, cancel);
         }
         let binding = inputs
             .bindings
@@ -784,7 +784,7 @@ impl Execution<'_> {
             );
             return Ok(match record {
                 Ok(record) => analysis_disposition(node, record),
-                Err(failure) => package_disposition(node, failure),
+                Err(failure) => package_disposition(node, RequestIndex::new(index), failure),
             });
         }
         let PlanPackage::Source(package) = &self.plan.owner else { return Err(plan_fault("source-plan-owner")) };
@@ -1035,7 +1035,7 @@ fn analysis_disposition(node: &VerificationPlanNode, record: TerminalRecord) -> 
         }
 }
 
-fn package_disposition(node: &VerificationPlanNode, failure: crate::analyze::document::PackageRunError) -> PlanDisposition {
+fn package_disposition(node: &VerificationPlanNode, request_index: RequestIndex, failure: crate::analyze::document::PackageRunError) -> PlanDisposition {
     use crate::analyze::document::{AnalyzeDocumentError, PackageRunError};
     use fsl_eval::simulation::model::PendingPackageForm;
     let (category, result) = match failure {
@@ -1049,12 +1049,21 @@ fn package_disposition(node: &VerificationPlanNode, failure: crate::analyze::doc
         failure => {
             use filament_semantic_value::catalog::Category;
             let category = match &failure {
+                PackageRunError::ModelTestPreparation(original) => fsl_foundation::Code::from_code(original.catalog_code().code())
+                    .map_or(Category::InternalFailure, |code| code.category()),
+                PackageRunError::Input(PendingPackageForm::Preparation(original)) => original.catalog().0.category(),
+                PackageRunError::ClauseBuild { refusal, .. } => match refusal {
+                    fsl_semantics::check::PackageClauseRefusal::Profile(_) => Category::Unsupported,
+                    fsl_semantics::check::PackageClauseRefusal::Horizon(_)
+                    | fsl_semantics::check::PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(_)) => Category::Incomplete,
+                    _ => Category::InternalFailure,
+                },
                 PackageRunError::Pending(_) | PackageRunError::Input(PendingPackageForm::Form { .. }) => Category::Unsupported,
                 PackageRunError::Input(PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(native)))
                     if native.limit().is_some() => Category::Incomplete,
                 _ => Category::InternalFailure,
             };
-            (category, PlanResult::PackageRefused(Some(Box::new(failure))))
+            (category, PlanResult::PackageRefused { request_index, failure: Some(Box::new(failure)) })
         }
     };
     use filament_semantic_value::catalog::Category;

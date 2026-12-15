@@ -56,6 +56,10 @@ pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<Cat
 }
 
 impl CatalogCoded for ModelBasedTestError {
+    fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
+        None
+    }
+
     fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::RequestRefused(refusal) => CatalogCode::new(refusal.code, refusal.cause),

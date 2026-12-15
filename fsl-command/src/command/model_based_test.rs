@@ -141,6 +141,8 @@ fn resolve_clause<'a>(
             let graph = package.checker_record();
             if let Some(clause) = graph.checked().state_clause(name) {
                 Some((package, clause.identity().clone(), true))
+            } else if let Some(clause) = graph.checked().temporal_clauses().iter().find(|clause| clause.clause().name() == name) {
+                Some((package, clause.identity().clone(), true))
             } else {
                 graph
                     .checked()
@@ -160,6 +162,10 @@ fn resolve_clause<'a>(
                     .find(|clause| clause.identity() == identity)
                 {
                     return Some((candidate, clause.identity().clone(), true));
+                }
+                if graph
+                    .checked().temporal_clauses().iter().any(|clause| clause.identity() == identity) {
+                    return Some((candidate, identity.clone(), true));
                 }
                 if graph
                     .checked()
@@ -207,9 +213,6 @@ struct SnapshotObject {
 }
 
 pub(super) fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTestRefusal) -> RunCause {
-    if let Some(original) = error.original {
-        return model_input_error(*original);
-    }
     RunCause::ModelBasedTestRequest {
         code: Code::from_code(error.code).unwrap_or(Code::RuntimeInvariant),
         path: format!("/model_based_test/{}", error.member),
@@ -217,12 +220,13 @@ pub(super) fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTes
     }
 }
 
-fn model_input_error(original: fsl_eval::simulation::model::ModelBasedTestError) -> RunCause {
+pub(super) fn model_input_error(original: fsl_eval::simulation::model::ModelBasedTestError) -> RunCause {
     use fsl_analyze::analyze::document::{AnalyzeDocumentError, PackageRunError, PendingFamily, PendingPackageFamily};
     use fsl_eval::simulation::model::{ModelBasedTestError as E, PendingClauseForm, PendingPackageForm};
     use fsl_replay::ReferenceOutputError;
     let reference = |error| super::analyze::analyze_document_cause(AnalyzeDocumentError::ReferenceOutput(Box::new(error)));
     match original {
+        E::RequestRefused(original) => model_test_error(*original),
         E::PackageValueInput { node, failure } => super::analyze::package_input_refusal(*failure, node.package()),
         E::PackageProjection { node, failure } => match *failure {
             fsl_package::BareUseProjectionRefusal::Use(original) => reference(ReferenceOutputError::UseSource(Box::new(original))),

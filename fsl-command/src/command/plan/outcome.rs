@@ -309,13 +309,12 @@ fn result_value(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Value, Box<NativeRunResultError>> {
     Ok(match result {
-        PlanResult::ModelTestRefused(original) => {
-            let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the tester failure has one result owner")).map_err(NativeRunResultError::from)?;
-            super::super::RunError::new(super::super::model_based_test::model_test_error(*failure), crate::Sources::default()).value().map_err(NativeRunResultError::from)?
-        }
-        PlanResult::PackageRefused(original) => {
+        PlanResult::PackageRefused { request_index, failure: original } => {
             let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the package failure has one result owner")).map_err(NativeRunResultError::from)?;
-            super::super::RunError::new(super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value().map_err(NativeRunResultError::from)?
+            let mut value = super::super::RunError::new(super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value().map_err(NativeRunResultError::from)?;
+            let details = value.as_object_mut().expect("an owned run failure is an object").entry("details").or_insert_with(|| json!({}));
+            details.as_object_mut().expect("failure details are an object").insert("request_index".to_owned(), json!(request_index.get()));
+            value
         }
         PlanResult::Analysis(record) => {
             let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)

@@ -2,6 +2,7 @@
 //! Whole-plan admission over source or admitted package facts.
 
 use super::*;
+use fsl_package::AnalysisView;
 use fsl_eval::simulation::model::{
     ModelBasedTestInput, ModelCheckInput, PackageModelInput, ReferenceBudget,
 };
@@ -37,6 +38,7 @@ pub struct ResolvedPlan<'a> {
     nodes: Vec<ResolvedNode>,
     pub(super) order: Vec<usize>,
     pub(super) budget: ReferenceBudget,
+    model: ModelCheckInput<'a>,
 }
 
 impl std::ops::Deref for ResolvedPlan<'_> {
@@ -77,6 +79,10 @@ impl<'a> ResolvedPlan<'a> {
                 .map(|(budget, limits)| (budget.clone(), limits))
                 .ok_or_else(|| malformed("", "the original native-join ledger is required"))?,
         };
+        let model = match &owner {
+            PlanPackage::Source(package) => ModelCheckInput::source(package),
+            PlanPackage::Package(package) => package.model.input(),
+        }.with_reference_budget(budget.0.clone(), budget.1);
         let mut nodes = Vec::with_capacity(document.nodes.len());
         for (index, node) in document.nodes.iter().enumerate() {
             if cancel.cause().is_some() {
@@ -127,10 +133,8 @@ impl<'a> ResolvedPlan<'a> {
                             "the exact selected claim occurrence is absent",
                         )
                     })?;
-                    let clause = package
-                        .checker_record()
-                        .semantic_graph()
-                        .nodes()
+                    let clause = std::iter::once(*package).chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+                        .flat_map(|declaring| declaring.checker_record().semantic_graph().nodes())
                         .find(|declaration| {
                             declaration.function_body().as_ref() == Some(occurrence.node())
                         })
@@ -138,6 +142,10 @@ impl<'a> ResolvedPlan<'a> {
                             || occurrence.node().clone(),
                             |declaration| declaration.key(),
                         );
+                    if clause == *occurrence.node() && !super::selected_frame(package, node)
+                        && crate::claim_family::claim_family(package, fsl_route::request::ItemKind::Formula, &occurrence).is_none() {
+                        return Err(malformed(&format!("{pointer}/claim/occurrence/ordinal"), "the selected occurrence is not an eligible claim"));
+                    }
                     ResolvedNode {
                         claim: occurrence,
                         clause,
@@ -146,13 +154,9 @@ impl<'a> ResolvedPlan<'a> {
                 }
                 PlanPackage::Package(package) => {
                     let bare = package.model.package();
-                    let found = bare
-                        .package()
-                        .resolved_graph()
-                        .nodes
-                        .iter()
-                        .find_map(|candidate| {
-                            let key = bare.node_key(&candidate.node_id)?;
+                    let (declaring, candidate, found) = std::iter::once(bare).chain(bare.dependency_views())
+                        .find_map(|declaring| declaring.package().resolved_graph().nodes.iter().find_map(|candidate| {
+                            let key = declaring.node_key(&candidate.node_id)?;
                             if !node
                                 .claim
                                 .node
@@ -164,14 +168,14 @@ impl<'a> ResolvedPlan<'a> {
                                 .occurrences
                                 .iter()
                                 .find(|occurrence| **occurrence == node.claim.occurrence)?;
-                            Some(OccurrenceKey::new(
+                            Some((declaring, candidate, OccurrenceKey::new(
                                 key,
                                 filament_exact::Origin::new(
                                     filament_exact::Role::new(node.claim.occurrence.role.as_wire()),
                                     node.claim.occurrence.ordinal,
                                 ),
-                            ))
-                        })
+                            )))
+                        }))
                         .ok_or_else(|| {
                             malformed(
                                 &format!("{pointer}/claim/occurrence/ordinal"),
@@ -179,30 +183,51 @@ impl<'a> ResolvedPlan<'a> {
                             )
                         })?;
                     let state_subject = package.model.state_clause_at(found.node()).is_some()
-                        || bare
+                        || declaring
                             .package()
                             .temporal_clause_names()
                             .unwrap_or_default()
                             .iter()
                             .any(|row| {
-                                bare.node_key(&row.declaration).as_ref() == Some(found.node())
-                            });
+                                declaring.node_key(&row.declaration).as_ref() == Some(found.node())
+                            }) || (node.method.name == "model_based_test" && declaring.package().node_kind(&candidate.node_id) == Some(
+                                filament_contract_model::CheckedNodeKind::State(filament_contract_model::StateForm::Frame)));
+                    let clause = declaring.declared_names().into_iter().find_map(|(name, _)| {
+                        let function = declaring.value_function(&name)?;
+                        let body = declaring.value_function_clause(&function)?;
+                        (body.node == *found.node() && body.occurrences.contains(&found))
+                            .then(|| declaring.node_key(&function.node)).flatten()
+                    }).unwrap_or_else(|| found.node().clone());
+                    let eligible = state_subject || clause != *found.node()
+                        || declaring.package().requirement_items().iter().any(|item| item.claim == candidate.node_id && item.occurrence == node.claim.occurrence);
+                    if !eligible {
+                        return Err(malformed(&format!("{pointer}/claim/occurrence/ordinal"), "the selected occurrence is not an eligible claim"));
+                    }
                     ResolvedNode {
-                        clause: found.node().clone(),
+                        clause,
                         claim: found,
-                        state_subject,
+                        state_subject: state_subject && matches!(node.method.name.as_str(), "model_check" | "model_based_test" | "simulate" | "contract_check"),
                     }
                 }
             };
-            let input = match &owner {
-                PlanPackage::Source(package) => ModelCheckInput::source(package),
-                PlanPackage::Package(package) => package.model.input(),
-            };
-            if !input.types.object_types().any(|declaration| {
+            let model_domain = model.types.object_types().any(|declaration| {
                 let key = declaration.key();
                 key.original().package() == node.domain.package
                     && key.original().node() == node.domain.node
-            }) {
+            });
+            let value_domain = match &owner {
+                PlanPackage::Source(package) => std::iter::once(*package).chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+                    .filter(|declaring| declaring.checked().package_name() == node.domain.package)
+                    .flat_map(|declaring| declaring.checker_record().semantic_graph().nodes())
+                    .any(|candidate| matches!(candidate.node_tag(), fsl_semantics::check::NodeTag::ScalarType | fsl_semantics::check::NodeTag::CompositeType)
+                        && candidate.declaration().is_some_and(|names| names.iter().map(|name| name.as_str()).collect::<Vec<_>>().join("::") == node.domain.node)),
+                PlanPackage::Package(package) => std::iter::once(package.model.package()).chain(package.model.package().dependency_views())
+                    .filter(|declaring| declaring.package().name() == node.domain.package)
+                    .flat_map(|declaring| &declaring.package().resolved_graph().nodes)
+                    .any(|candidate| matches!(candidate.node_tag.as_ref(), "scalar_type" | "composite_type")
+                        && candidate.declaration.as_ref().is_some_and(|declaration| declaration.qualified_name.iter().map(AsRef::as_ref).collect::<Vec<&str>>().join("::") == node.domain.node)),
+            };
+            if !model_domain && !value_domain {
                 return Err(malformed(
                     &format!("{pointer}/domain/node"),
                     "the selected domain declaration is absent",
@@ -216,16 +241,13 @@ impl<'a> ResolvedPlan<'a> {
             nodes,
             order,
             budget,
+            model,
         })
     }
 
     /// Borrow this plan's admitted model facts and its original native ledger.
     pub fn model_input(&self) -> ModelCheckInput<'_> {
-        let input = match &self.owner {
-            PlanPackage::Source(package) => ModelCheckInput::source(package),
-            PlanPackage::Package(package) => package.model.input(),
-        };
-        input.with_reference_budget(self.budget.0.clone(), self.budget.1)
+        self.model.clone()
     }
 
     pub(super) fn tester(&self) -> ModelBasedTestInput<'_> {

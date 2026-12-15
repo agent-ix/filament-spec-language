@@ -171,6 +171,7 @@ pub(super) fn execute(
         exploration: fsl_eval::simulation::ExplorationLimits::default(),
         position_limit: work.limits.position_limit,
     };
+    model.prepare_model_based_target(&request).map_err(super::super::model_based_test::model_input_error)?;
     let record = fsl_eval::simulation::model::run_model_based_test(
         ModelBasedTestInput::Package(&model),
         &request,
