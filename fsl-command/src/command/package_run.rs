@@ -1570,9 +1570,21 @@ fn execute_inner(
     let mut claim_selection = None;
     let (call, requirements) = match work {
         Work::Plan(work) => {
-            let identity_bytes = identities.to_bytes(bare.package()).map_err(|_| RunCause::AnalyzeFault)?;
+            let identity_bytes = identities.to_bytes(bare.package()).map_err(|original| {
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "package-plan", "admitted-identity-witness-is-encodable",
+                    ).with_named(vec![("source", format!("{original:?}"))]),
+                )))
+            })?;
             let equality_bytes = equality.as_ref().map(|rows| rows.to_bytes(bare.package()))
-                .transpose().map_err(|_| RunCause::AnalyzeFault)?;
+                .transpose().map_err(|original| {
+                    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "package-plan", "admitted-equality-witness-is-encodable",
+                        ).with_named(vec![("source", format!("{original:?}"))]),
+                    )))
+                })?;
             let settle = settle.ok_or(RunCause::AnalyzeFault)?;
             let mut result = plan::execute(&bare, &package_bytes, fsl_replay::HandoffSupply {
                 dependencies: &dependencies, identities: &identity_bytes,
