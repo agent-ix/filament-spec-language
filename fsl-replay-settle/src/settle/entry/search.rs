@@ -2,11 +2,10 @@
 //! FR-331 state-search causes. Only the native analyze adapter translates
 //! native count fields. Provider documents use canonical decimal strings.
 use super::{typed_object, CauseValue, ClaimKind, Defect, InconclusiveCause};
-use fsl_foundation::scalar_wire::U64String;
 use fsl_replay_base::proof_result::SpillStorageFailure;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::shared_wire::identity_octets;
 use ix_trace_rs::implements;
-use serde::Deserialize;
 use serde_json::{Map, Value};
 
 #[ix_trace_rs::string_edge]
@@ -38,6 +37,24 @@ pub(super) fn native_fingerprint(cause: &mut Map<String, Value>) -> Result<(), D
     Ok(())
 }
 
+/// These provider counters span the full u64 range, unlike read_count.
+#[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
+fn counter(value: &Value, pointer: &str) -> Result<u64, Defect> {
+    let invalid = || Defect::invalid(pointer.to_owned());
+    match value.as_str() {
+        Some("0") => return Ok(0),
+        Some(text) if text.len() <= 20 => {}
+        _ => return Err(invalid()),
+    }
+    super::read_positive_decimal(value, pointer)?
+        .bytes()
+        .try_fold(0u64, |number, digit| {
+            number.checked_mul(10)?.checked_add(u64::from(digit - b'0'))
+        })
+        .ok_or_else(invalid)
+}
+
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-331-AC-76")]
 pub(super) fn collision(value: &Value) -> Result<InconclusiveCause, Defect> {
@@ -55,24 +72,19 @@ pub(super) fn collision(value: &Value) -> Result<InconclusiveCause, Defect> {
         Some(128) => 128,
         _ => return Err(Defect::invalid("/cause/bits".to_owned())),
     };
-    let bad_seed = || Defect::invalid("/cause/seed".to_owned());
-    let text = value["seed"]
+    let octets = value["seed"]
         .as_str()
-        .filter(|text| {
-            text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        })
-        .ok_or_else(bad_seed)?;
+        .filter(|text| text.len() == 64)
+        .and_then(identity_octets)
+        .ok_or_else(|| Defect::invalid("/cause/seed".to_owned()))?;
     let mut seed = [0; 32];
-    for (byte, pair) in seed.iter_mut().zip(text.as_bytes().chunks_exact(2)) {
-        *byte = u8::from_str_radix(std::str::from_utf8(pair).map_err(|_| bad_seed())?, 16)
-            .map_err(|_| bad_seed())?;
+    for (byte, octet) in seed.iter_mut().zip(octets) {
+        *byte = octet;
     }
-    let inputs = U64String::deserialize(&value["key_inputs"])
-        .map_err(|_| Defect::invalid("/cause/key_inputs".to_owned()))?;
     Ok(InconclusiveCause::FingerprintCollisionBound {
         fingerprint_bits: bits,
         fingerprint_seed: seed,
-        fingerprint_key_inputs: inputs.0,
+        fingerprint_key_inputs: counter(&value["key_inputs"], "/cause/key_inputs")?,
     })
 }
 
@@ -109,10 +121,8 @@ pub(super) fn storage(value: &Value) -> Result<SpillStorageFailure, Defect> {
         )?,
         segment: value
             .get("segment")
-            .map(U64String::deserialize)
-            .transpose()
-            .map_err(|_| Defect::invalid("/cause/segment".to_owned()))?
-            .map(|value| value.0),
+            .map(|value| counter(value, "/cause/segment"))
+            .transpose()?,
     })
 }
 
@@ -156,4 +166,54 @@ pub(super) fn check_kind(cause: &CauseValue, kind: ClaimKind) -> Result<(), Defe
         return Err(Defect::invalid(pointer.to_owned()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{read_result_entry, EntryCause, ProviderParty};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
+    fn provider_search_counters_require_canonical_u64_and_report_the_member() {
+        let read = |entry| read_result_entry(entry, 7, ProviderParty::FirstParty);
+        for (result, member, cause) in [
+            (
+                "inconclusive",
+                "key_inputs",
+                json!({
+                    "type":"fingerprint-collision-bound","bits":64,"seed":"ab".repeat(32)
+                }),
+            ),
+            (
+                "failed",
+                "segment",
+                json!({
+                    "type":"spill-storage-failed","store":"frontier","operation":"write",
+                    "category":"no-space"
+                }),
+            ),
+        ] {
+            let mut entry = json!({"request_index":7,"kind":"temporal-satisfaction",
+                "backend":"en-1","result":result,"cause":cause});
+            for valid in ["0", "18446744073709551615"] {
+                entry["cause"][member] = json!(valid);
+                read(&entry).unwrap();
+            }
+            for invalid in [
+                json!(""),
+                json!("00"),
+                json!("+1"),
+                json!("18446744073709551616"),
+                json!(1),
+                json!(null),
+            ] {
+                entry["cause"][member] = invalid;
+                let refusal = read(&entry).unwrap_err();
+                assert_eq!(refusal.pointer, format!("/cause/{member}"));
+                assert_eq!(refusal.cause, EntryCause::InvalidValue);
+            }
+        }
+    }
 }

@@ -99,6 +99,19 @@ pub(super) struct Interned {
     pub(super) added: u64,
 }
 
+/// A denied budget and a physical failure after admission have distinct
+/// owners. Keep the allocator error until projecting the engine refusal.
+#[derive(Debug, thiserror::Error)]
+enum LaneAdmission {
+    #[error("lane storage reached {0:?} at {1}")]
+    Limit(ModelCheckLimit, u64),
+    #[error("could not reserve {requested} bytes for lane sets: {source}")]
+    Allocation {
+        requested: usize,
+        source: std::collections::TryReserveError,
+    },
+}
+
 /// The bytes one lane owns in a set and in the set's coalescing key: the lane,
 /// its identity, the buffers of its values and its capture bytes, which the
 /// key copies. The live encoding is also charged as a serialized-size proxy
@@ -163,7 +176,7 @@ impl LaneStore {
         mut lanes: Vec<Lane>,
         limit: u64,
         ceiling: u64,
-    ) -> Result<Interned, (ModelCheckLimit, u64)> {
+    ) -> Result<Interned, LaneAdmission> {
         for i in 1..lanes.len() {
             let at =
                 lanes[..i].partition_point(|lane| lane.borrowed_id() <= lanes[i].borrowed_id());
@@ -183,9 +196,12 @@ impl LaneStore {
         }
         let index = self.sets.len();
         if widen(index) >= limit {
-            return Err((ModelCheckLimit::MaxAutomatonStates, limit));
+            return Err(LaneAdmission::Limit(
+                ModelCheckLimit::MaxAutomatonStates,
+                limit,
+            ));
         }
-        let stop = (ModelCheckLimit::SpillMemoryBytes, ceiling);
+        let stop = || LaneAdmission::Limit(ModelCheckLimit::SpillMemoryBytes, ceiling);
         let payload = lanes
             .iter()
             .try_fold(lanes.capacity() * size_of::<Lane>(), |used, lane| {
@@ -194,14 +210,14 @@ impl LaneStore {
                     .checked_add(lane.key.dead.capacity())?
                     .checked_add(lane.key.live.len())
             })
-            .ok_or(stop)?;
-        let bytes = self.bytes().checked_add(widen(payload)).ok_or(stop)?;
+            .ok_or_else(stop)?;
+        let bytes = self.bytes().checked_add(widen(payload)).ok_or_else(stop)?;
         let current = self.sets.capacity() * size_of::<Vec<Lane>>();
         let growth = if index == self.sets.capacity() {
             index
                 .checked_add(1)
                 .and_then(|n| n.checked_mul(size_of::<Vec<Lane>>()))
-                .ok_or(stop)?
+                .ok_or_else(stop)?
         } else {
             0
         };
@@ -213,15 +229,20 @@ impl LaneStore {
         ]
         .into_iter()
         .try_fold(bytes, u64::checked_add)
-        .ok_or(stop)?;
+        .ok_or_else(stop)?;
         if !Resident::new(Some(ceiling)).fits(workspace) {
-            return Err(stop);
+            return Err(stop());
         }
         let added = lanes
             .iter()
             .map(lane_bytes)
             .fold(widen(size_of::<Vec<Lane>>()), u64::saturating_add);
-        self.sets.try_reserve_exact(1).map_err(|_| stop)?;
+        self.sets
+            .try_reserve_exact(1)
+            .map_err(|source| LaneAdmission::Allocation {
+                requested: growth,
+                source,
+            })?;
         self.sets.push(lanes);
         self.bytes = bytes;
         Ok(Interned {
@@ -274,7 +295,12 @@ where
             Some(ceiling) => self
                 .lanes
                 .bounded(lanes, limit, ceiling)
-                .map_err(|(kind, value)| Halt::from(Self::stopped(kind, value)))?,
+                .map_err(|failure| match failure {
+                    LaneAdmission::Limit(kind, value) => Halt::from(Self::stopped(kind, value)),
+                    LaneAdmission::Allocation { requested, .. } => {
+                        Halt::from(EncodingRefusal::Allocation { requested })
+                    }
+                })?,
             None => self.lanes.intern(lanes, limit).map_err(|limit| {
                 Halt::from(Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit))
             })?,

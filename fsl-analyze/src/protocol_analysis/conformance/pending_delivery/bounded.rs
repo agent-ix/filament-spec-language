@@ -36,7 +36,13 @@ fn word(journal: &Journal, at: u64) -> Result<u64, SpillStorageError> {
 }
 
 fn index(value: u64) -> Result<usize, SpillStorageError> {
-    usize::try_from(value).map_err(|_| Journal::invalid())
+    // A journal word must round-trip through the host handle width. Never
+    // follow a truncated offset or select a truncated successor ordinal.
+    let handle = value as usize;
+    if handle as u64 != value {
+        return Err(Journal::invalid());
+    }
+    Ok(handle)
 }
 
 impl Record {
