@@ -39,7 +39,6 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::PlaceConstraint;
 use ix_trace_rs::implements;
 
-use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedClockFamily;
@@ -1137,6 +1136,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         policy: Option<&dyn KeyPolicy>,
         stop_at_excess: bool,
     ) -> Result<u64, ExpansionStop> {
+        visit(policy, 1)?;
         if self.free_delay {
             return Ok(0);
         }
@@ -1146,6 +1146,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             if stop_at_excess && live > self.max_clocks.get() {
                 break;
             }
+            visit(policy, 1)?;
             if holder.is_nested_bank() {
                 self.nested_slots(holder, state.state(), policy, |tuple| {
                     visit(policy, tuple.len())?;
@@ -1158,20 +1159,21 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 continue;
             };
             let Some(stored) = holder
-                .stored(state)
+                .stored_in_policy(state.state(), policy)?
                 .filter(|stored| self.owner_type_matches(&holder.object, stored))
             else {
                 continue;
             };
             // The steps through the innermost collection: the clock below
             // it is no data component to read.
-            let through = field
-                .path()
-                .iter()
-                .rposition(|step| {
-                    matches!(step, ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_))
-                })
-                .map_or(0, |last| last + 1);
+            let mut through = 0;
+            for (at, step) in field.path().iter().enumerate().rev() {
+                visit(policy, 1)?;
+                if matches!(step, ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_)) {
+                    through = at + 1;
+                    break;
+                }
+            }
             if through == 0 {
                 // An absent `Option<Clock>` holds no clock.
                 let absent = field.presence_bit()
@@ -1190,16 +1192,23 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let Some(fields) = self.system.fields.get(&stored.type_identity) else {
                 continue;
             };
-            let Some(value) = fields
-                .iter()
-                .find(|declared| declared.name == *first)
-                .and_then(|declared| stored.fields.get(&declared.key))
-            else {
+            let mut selected = None;
+            for declared in fields.iter() {
+                visit(policy, 1)?;
+                if declared.name == *first {
+                    selected = stored.fields.get(&declared.key);
+                    break;
+                }
+            }
+            let Some(value) = selected else {
                 continue;
             };
             // Every value the path reaches, element by element.
-            let mut pending = vec![(value, &field.path()[1..through])];
+            let mut pending = Vec::new();
+            reserve(policy, &mut pending, 1)?;
+            pending.push((value, &field.path()[1..through]));
             while let Some((value, rest)) = pending.pop() {
+                visit(policy, 1)?;
                 match rest.split_first() {
                     // An element of a `Sequence<Option<Clock>>` is live
                     // while its bit is set.
@@ -1208,6 +1217,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     None => live = live.saturating_add(1),
                     Some((ClockPlaceStep::Field(name), rest)) => {
                         if let Some(next) = typing.component(value, name) {
+                            reserve(policy, &mut pending, 1)?;
                             pending.push((next, rest));
                         }
                     }
@@ -1215,11 +1225,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     // that case.
                     Some((ClockPlaceStep::Union(case), rest)) => {
                         if is_case(value, case) {
+                            reserve(policy, &mut pending, 1)?;
                             pending.push((value, rest));
                         }
                     }
                     Some((ClockPlaceStep::Slot(_), rest)) => match value {
                         filament_exact::Value::Collection(collection) => {
+                            reserve(policy, &mut pending, collection.elements().len())?;
                             pending.extend(
                                 collection.elements().iter().map(|element| (element, rest)),
                             );
@@ -1227,6 +1239,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         // A collection of bare clocks: one live clock per
                         // element its count member holds.
                         filament_exact::Value::Integer(count) => {
+                            if let Some(policy) = policy {
+                                policy.integer(count)?;
+                            }
                             live = live.saturating_add(count.to_u64().unwrap_or(u64::MAX));
                         }
                         _ => {}
@@ -1257,17 +1272,18 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             });
         }
         let layout = self.layout(state, policy)?;
-        let placed = self
-            .places
-            .iter()
-            .filter(|place| {
-                if place.is_nested_bank() {
-                    layout.slots(place).is_some()
-                } else {
-                    self.live(place, state)
-                }
-            })
-            .count() as u64;
+        let mut placed = 0_u64;
+        for place in &self.places {
+            visit(policy, 1)?;
+            let present = if place.is_nested_bank() {
+                layout.slots(place).is_some()
+            } else {
+                self.live_in_policy(place, state.state(), policy)?
+            };
+            if present {
+                placed = placed.saturating_add(1);
+            }
+        }
         if placed < live {
             return Err(TimedStop::UnplacedElement { live, placed });
         }
@@ -2689,11 +2705,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             && !self.is_urgent_in(state, None, policy)?)
     }
 
-    /// Whether the final state can stutter with unbounded time. Every clock
-    /// advances at rate one, without resets, and invariant guards read the
-    /// unchanged discrete state. An upper/equality bound forbids this tail;
-    /// lower bounds must hold now and then remain true. Urgency forbids delay.
-    /// The state must belong to this original native timed subject.
+    /// Whether the final state can stutter with unbounded time. Checked time
+    /// invariants contain only upper clock bounds, so an active invariant
+    /// prevents divergence. Reuse the native quiescent-state reading after
+    /// checking its original live-clock bound. The state must belong to this
+    /// original native timed subject.
     ///
     /// # Errors
     /// Original model-key admission is distinct from native predicate stops.
@@ -2704,7 +2720,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
-        on_native_failure: &mut impl FnMut(filament_exact::IdentityCopyError<std::convert::Infallible>),
     ) -> Result<Result<bool, TimedStop>, super::ModelKeyError> {
         let scope = super::key_budget::KeyScope {
             identity,
@@ -2712,55 +2727,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             cancel,
             refused: std::cell::RefCell::new(None),
         };
-        let result = (|| {
-            let constraints = self.invariants_in(&state.discrete, Some(&scope))?;
-            for constraint in constraints {
-                scope.work(1)?;
-                if matches!(
-                    constraint.op(),
-                    ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
-                ) {
-                    return Ok(false);
-                }
-                let Some(value) = state.clocks.get(constraint.place()) else {
-                    return Err(TimedStop::UnplacedElement {
-                        live: self.live_clocks(&state.discrete),
-                        placed: u64::try_from(state.clocks.values().len()).unwrap_or(u64::MAX),
-                    });
-                };
-                let order = match scope.compare_rationals(value, constraint.bound()) {
-                    Ok(order) => order,
-                    Err(filament_exact::ValueFundingError::Policy(original)) => {
-                        return Err(TimedStop::Expansion(original))
-                    }
-                    Err(filament_exact::ValueFundingError::Allocation { requested }) => {
-                        on_native_failure(filament_exact::IdentityCopyError::Allocation {
-                            requested,
-                        });
-                        return Err(TimedStop::Expansion(super::walk::exhausted(
-                            crate::simulation::ExpansionLimit::EvaluationMeter(
-                                filament_exact::LimitKind::WorkUnits,
-                            ),
-                        )));
-                    }
-                    Err(filament_exact::ValueFundingError::Capacity { requested }) => {
-                        on_native_failure(filament_exact::IdentityCopyError::Capacity {
-                            requested,
-                        });
-                        return Err(TimedStop::Expansion(super::walk::exhausted(
-                            crate::simulation::ExpansionLimit::EvaluationMeter(
-                                filament_exact::LimitKind::WorkUnits,
-                            ),
-                        )));
-                    }
-                };
-                if order.is_lt() || (order.is_eq() && constraint.op() == ClockOp::Greater) {
-                    return Ok(false);
-                }
-            }
-            self.is_urgent_in(&state.discrete, None, Some(&scope))
-                .map(|urgent| !urgent)
-        })();
+        let result = self
+            .within_max_clocks(&state.discrete, Some(&scope))
+            .and_then(|_| self.is_quiescent_in(&state.discrete, Some(&scope)));
         if let Some(original) = scope.refused.borrow_mut().take() {
             return Err(original);
         }

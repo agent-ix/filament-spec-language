@@ -210,57 +210,6 @@ pub(super) struct KeyScope<'a> {
     pub refused: std::cell::RefCell<Option<ModelKeyError>>,
 }
 impl KeyScope<'_> {
-    /// Mechanical numeric events on this existing model-key owner. Typed
-    /// input preparation keeps its separate adapter and firststop custody.
-    #[implements("FR-1012-AC-19")]
-    fn value_funding(
-        &self,
-        request: filament_exact::ValueFundingRequest,
-    ) -> Result<(), crate::simulation::ExpansionStop> {
-        if self.refused.borrow().is_some() {
-            return Err(self.fail(ModelKeyError::Denied));
-        }
-        self.cancel.poll();
-        if let Some(cause) = self.cancel.tripped() {
-            return Err(self.fail(ModelKeyError::Cancelled(cause)));
-        }
-        fsl_foundation::budget::admit_value_funding_request_using(
-            request,
-            &mut |units| {
-                self.budget
-                    .borrow_mut()
-                    .work(units)
-                    .map_err(|_| self.fail(ModelKeyError::Denied))
-            },
-            &mut |bytes| {
-                self.budget
-                    .borrow_mut()
-                    .initialize_key_storage(bytes)
-                    .map_err(|_| self.fail(ModelKeyError::Denied))
-            },
-            &mut |bytes| {
-                self.budget
-                    .borrow_mut()
-                    .permit_key_allocation(bytes)
-                    .map_err(|_| self.fail(ModelKeyError::Denied))
-            },
-            &mut || self.fail(ModelKeyError::SizeOverflow),
-        )
-    }
-
-    /// Reuse the numeric owner's exact comparison with original caller funding.
-    #[implements("FR-1012-AC-19")]
-    pub(super) fn compare_rationals(
-        &self,
-        left: &filament_exact::Rational,
-        right: &filament_exact::Rational,
-    ) -> Result<
-        std::cmp::Ordering,
-        filament_exact::ValueFundingError<crate::simulation::ExpansionStop>,
-    > {
-        left.compare_with_funding(right, &mut |request| self.value_funding(request))
-    }
-
     /// Resolve admission-only operations using this same caller's retained cause.
     #[implements("FR-204-AC-45")]
     pub(super) fn finish_key<T>(
