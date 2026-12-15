@@ -129,16 +129,13 @@ fn shared_measured_value_keeps_its_decision_and_terminal_storage() {
         output_bytes: 65_536,
     });
     owner.admit_work(3).unwrap();
-    let native = settle(completed(Decision::Rejected));
-    let (original, value) = native.value.try_split_for_retention(&mut owner).unwrap();
+    let (record, original) = settle(completed(Decision::Rejected))
+        .try_split_for_retention(&mut owner)
+        .unwrap();
     let TerminalValue::Shared(original) = original else {
         panic!("the fixture must exercise admitted shared measured storage");
     };
     let prefix = (owner.work_units(), owner.output_bytes());
-    let record = StatisticalRecord {
-        value,
-        diagnostic: native.diagnostic,
-    };
     assert_eq!(record.measured(), Some(Decision::Rejected));
     assert_eq!(record.category(), Category::Violation);
     let terminal =
@@ -287,13 +284,13 @@ fn each_outcome_row_settles_as_the_map_states() {
         };
         let original = std::ptr::from_ref(verdict.as_ref());
         let record = settle(outcome);
-        let TerminalValue::Measured(actual) = &record.value else {
+        let TerminalValue::Measured(actual) = record.value() else {
             panic!("a completed run must remain measured");
         };
         assert_eq!(std::ptr::from_ref(actual.as_ref()), original);
         assert_eq!(record.measured(), Some(decision));
         assert_eq!(record.category(), category);
-        assert_eq!(record.diagnostic, None);
+        assert_eq!(record.diagnostic(), None);
         let json = wire(record);
         assert_eq!(json["result"], "measured");
         assert!(json.get("basis").is_none() && json.get("certification").is_none());
@@ -304,7 +301,7 @@ fn each_outcome_row_settles_as_the_map_states() {
         value: 5,
     }));
     let max_samples = ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples);
-    assert_limit(&budget.value, max_samples, 5);
+    assert_limit(budget.value(), max_samples, 5);
     assert_eq!(max_samples.setting(), "statistical.max_samples");
     assert_eq!(max_samples.as_str(), "max_samples");
     assert_eq!(budget.category(), Category::Incomplete);
@@ -328,7 +325,7 @@ fn each_outcome_row_settles_as_the_map_states() {
         exhausted,
     );
     assert_limit(
-        &metered.value,
+        metered.value(),
         ModelCheckLimit::EvaluationMeter {
             counter: filament_exact::LimitKind::WorkUnits,
         },
@@ -356,7 +353,7 @@ fn each_outcome_row_settles_as_the_map_states() {
         exhausted,
     );
     assert_limit(
-        &occurrences.value,
+        occurrences.value(),
         ModelCheckLimit::EvaluationMeter {
             counter: filament_exact::LimitKind::ValueOccurrences,
         },
@@ -367,7 +364,7 @@ fn each_outcome_row_settles_as_the_map_states() {
     assert_eq!(json["cause"]["value"], 7);
     assert_eq!(json["cause"]["setting"], "accounting.value_occurrences");
     assert_limit(
-        &expansion(Some(ExpansionLimit::MaxCandidates), exhausted).value,
+        expansion(Some(ExpansionLimit::MaxCandidates), exhausted).value(),
         ModelCheckLimit::MaxCandidates,
         2,
     );
@@ -376,8 +373,8 @@ fn each_outcome_row_settles_as_the_map_states() {
     assert_eq!(candidates["cause"]["value"], 2);
     assert_eq!(candidates["cause"]["setting"], "expansion.max_candidates");
     let internal = expansion(None, BROKEN);
-    assert!(matches!(internal.value, TerminalValue::Failed));
-    assert_eq!(internal.diagnostic, Some(BROKEN));
+    assert!(matches!(internal.value(), TerminalValue::Failed));
+    assert_eq!(internal.diagnostic(), Some(BROKEN));
     assert_eq!(internal.category(), Category::InternalFailure);
     let refused = CatalogCode::new("unsupported_construct", "not-yet-implemented");
     assert!(!ExpansionStop {
@@ -387,16 +384,16 @@ fn each_outcome_row_settles_as_the_map_states() {
     }
     .is_internal_failure());
     let own = expansion(None, refused);
-    assert!(matches!(own.value, TerminalValue::Failed));
-    assert_eq!(own.diagnostic, Some(refused));
+    assert!(matches!(own.value(), TerminalValue::Failed));
+    assert_eq!(own.diagnostic(), Some(refused));
 
     assert_limit(
-        &settle(stopped(StatisticalStop::AutomatonStates { value: 1 << 20 })).value,
+        settle(stopped(StatisticalStop::AutomatonStates { value: 1 << 20 })).value(),
         ModelCheckLimit::MaxAutomatonStates,
         1 << 20,
     );
     assert!(matches!(
-        settle(stopped(StatisticalStop::Cancelled(CancelCause::Requested))).value,
+        settle(stopped(StatisticalStop::Cancelled(CancelCause::Requested))).value(),
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested
         })
@@ -409,7 +406,7 @@ fn each_outcome_row_settles_as_the_map_states() {
         provenance: provenance(),
     });
     let TerminalValue::Unsupported(UnavailabilityCause::NotMarkov(actual)) =
-        &not_markov_record.value
+        not_markov_record.value()
     else {
         panic!("the not-Markov cause must be retained");
     };
@@ -423,7 +420,7 @@ fn each_outcome_row_settles_as_the_map_states() {
         },
         provenance: provenance(),
     });
-    let TerminalValue::Unsupported(cause) = &range.value else {
+    let TerminalValue::Unsupported(cause) = range.value() else {
         panic!("unsupported: {range:?}")
     };
     assert_eq!(cause, &UnavailabilityCause::TotalAboveDrawRange { total });
@@ -483,15 +480,15 @@ fn each_refusal_row_settles_as_the_map_states() {
         Err(UnsettledRefusal::Workers)
     ));
     assert!(matches!(
-        settled(StatisticalRefusal::NoTest).value,
+        settled(StatisticalRefusal::NoTest).value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
     assert!(matches!(
-        settled(StatisticalRefusal::NoInstance).value,
+        settled(StatisticalRefusal::NoInstance).value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInstance)
     ));
     let precision = settled(StatisticalRefusal::ConfidenceBeyondPrecision);
-    let TerminalValue::Unsupported(cause) = &precision.value else {
+    let TerminalValue::Unsupported(cause) = precision.value() else {
         panic!("unsupported: {precision:?}")
     };
     assert_eq!(cause.as_str(), "confidence-beyond-precision");
@@ -531,7 +528,7 @@ fn each_refusal_row_settles_as_the_map_states() {
         ),
     ] {
         let record = settled(refusal);
-        let TerminalValue::Unsupported(cause) = &record.value else {
+        let TerminalValue::Unsupported(cause) = record.value() else {
             panic!("unsupported: {record:?}")
         };
         assert_eq!(cause, &UnavailabilityCause::StatisticalRequest(named));
@@ -555,8 +552,8 @@ fn each_refusal_row_settles_as_the_map_states() {
         "statistical",
         "x",
     )));
-    assert!(matches!(internal.value, TerminalValue::Failed));
-    assert_eq!(internal.diagnostic, Some(BROKEN));
+    assert!(matches!(internal.value(), TerminalValue::Failed));
+    assert_eq!(internal.diagnostic(), Some(BROKEN));
     let mut terminal =
         statistical_terminal_record(internal, RequestIndex::new(0), BackendId::new("en-4"));
     assert_eq!(terminal.diagnostic(), Some(BROKEN));
@@ -605,13 +602,13 @@ fn shared_family_stop_settles_with_the_original_arc() {
         Arc::clone(&source),
     )));
     let TerminalValue::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(actual)) =
-        &record.value
+        record.value()
     else {
         panic!("a shared family stop must keep its native incomplete cause");
     };
     assert!(Arc::ptr_eq(actual, &source));
     assert_eq!(record.category(), Category::Incomplete);
-    assert_eq!(record.diagnostic, None);
+    assert_eq!(record.diagnostic(), None);
 }
 
 fn predicate(outcome: ClauseOutcome) -> StatisticalRecord {
@@ -640,7 +637,7 @@ fn shared_predicate_settlement_retains_the_original_family_cause() {
         settle_statistical_refusal(StatisticalRefusal::PredicateShared(Arc::clone(&source)))
             .unwrap();
     let TerminalValue::Incomplete(IncompleteCause::RetainedFamilySemanticIncomplete(retained)) =
-        &record.value
+        record.value()
     else {
         panic!("a shared family cause must remain a typed incomplete result");
     };
@@ -648,7 +645,7 @@ fn shared_predicate_settlement_retains_the_original_family_cause() {
     assert_eq!(retained.cause().code, "unavailable_observation");
     assert_eq!(retained.cause().cause, "missing-required-valuation");
     assert_eq!(retained.cause().occurrence_index, Some(3));
-    assert_eq!(record.diagnostic, None);
+    assert_eq!(record.diagnostic(), None);
 }
 
 #[trace("FR-192-AC-7", "FSpec-FR-331-AC-74")]
@@ -751,9 +748,9 @@ fn shared_predicate_scalar_outcomes_use_the_owned_classification() {
             std::sync::Arc::new(source()),
         ))
         .unwrap();
-        assert!(matches!(owned.value, TerminalValue::Failed));
-        assert!(matches!(shared.value, TerminalValue::Failed));
-        assert_eq!(shared.diagnostic, owned.diagnostic);
+        assert!(matches!(owned.value(), TerminalValue::Failed));
+        assert!(matches!(shared.value(), TerminalValue::Failed));
+        assert_eq!(shared.diagnostic(), owned.diagnostic());
     }
     let record = settle_statistical_refusal(StatisticalRefusal::PredicateShared(
         std::sync::Arc::new(ClauseOutcome::Incomplete(filament_exact::Incomplete {
@@ -766,7 +763,7 @@ fn shared_predicate_scalar_outcomes_use_the_owned_classification() {
     ))
     .unwrap();
     assert_limit(
-        &record.value,
+        record.value(),
         ModelCheckLimit::EvaluationMeter {
             counter: filament_exact::LimitKind::WorkUnits,
         },

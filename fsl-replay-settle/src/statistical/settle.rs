@@ -22,7 +22,7 @@ use fsl_replay_base::statistical::vocabulary::{
 };
 use fsl_replay_base::model_check::limits::meter_bound;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use crate::settling::{refuted_record, settled_record, SettledEvidence};
+use crate::settling::{settled_record, SettledEvidence};
 use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{
     InconclusiveCause, StatisticalRequestRefusal, TerminalValue,
@@ -34,7 +34,9 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
 
 pub(crate) use fsl_replay_base::statistical::settle::vocabulary;
 use vocabulary::UnsettledRefusal;
-pub use vocabulary::{NotStatisticalRequest, StatisticalRecord, SubjectLimits};
+pub use vocabulary::{NotStatisticalRequest, SubjectLimits};
+mod record;
+pub use record::StatisticalRecord;
 
 /// `runtime_invariant`/`established-invariant-broken`: the diagnostic of an
 /// internal failure (ADR-013 O-16).
@@ -62,17 +64,12 @@ pub fn statistical_terminal_record(
     request_index: RequestIndex,
     backend: BackendId,
 ) -> TerminalRecord {
-    let terminal = if matches!(record.value.native_value(), TerminalValue::Refuted) {
-        // A hand-built `refuted` value keeps the record it always had.
-        refuted_record(request_index, backend, None)
-    } else {
-        settled_record(
-            request_index,
-            backend,
-            record.value,
-            SettledEvidence::default(),
-        )
-    };
+    let terminal = settled_record(
+        request_index,
+        backend,
+        record.value,
+        SettledEvidence::default(),
+    );
     let diagnostic = record.diagnostic.or(terminal.diagnostic());
     terminal.with_diagnostic(diagnostic)
 }

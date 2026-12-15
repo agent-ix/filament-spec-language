@@ -64,7 +64,7 @@ fn settle(outcome: StatisticalOutcome) -> fsl_replay::statistical::StatisticalRe
 }
 
 fn measured(record: &fsl_replay::statistical::StatisticalRecord) -> &StatisticalVerdict {
-    match record.value.native_value() {
+    match record.value().native_value() {
         fsl_replay::TerminalValue::Measured(verdict) => verdict,
         other => panic!("expected a measured record, got {other:?}"),
     }
