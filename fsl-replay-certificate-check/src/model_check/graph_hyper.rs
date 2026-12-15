@@ -41,7 +41,7 @@ use crate::model_check::replay::{
     Position as ReplayPosition,
 };
 use crate::model_check::state_graph::{
-    GraphEvidence, ModelLasso, ModelPath, TrapClosure, WitnessPath,
+    GraphEvidence, ModelLasso, ModelPath, TrapClosure, WitnessPath, WitnessSource,
 };
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
@@ -120,6 +120,13 @@ impl<'a> ExistentialCheckSubject<'a> {
         limits: &ModelCheckLimits,
         cancel: &Cancel,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
+        // This typed entry bypasses the FR-393 wire reader.
+        if self.clause.profile() == TemporalProfile::EventPositionFalseExtension
+            && matches!(evidence, GraphEvidence::Witness { paths, .. }
+                if paths.iter().any(|(_, source)| !matches!(source, WitnessSource::Explored)))
+        {
+            return Err(closed_shape("a closed HP-5 witness must be explored"));
+        }
         replay_evidence(
             &self.system,
             self.system.input().evaluator,
@@ -368,6 +375,7 @@ impl ClosedReplay<'_, '_> {
                 if count == 0 || paths.len() != count {
                     return Err(bad_initial(paths.len()));
                 }
+                let mut disagreement = None;
                 for (index, ((path, _), initial)) in paths.iter().zip(initials).enumerate() {
                     let WitnessPath::Path(path) = path else {
                         return Err(closed_shape("an event-position witness cannot loop"));
@@ -380,17 +388,20 @@ impl ClosedReplay<'_, '_> {
                             "an event-position witness exceeds its horizon",
                         ));
                     }
+                    // A disagreement is provisional until every remaining
+                    // path has passed the common step and closure checks.
                     let checked = self.walk(index, initial, Some(path))?;
-                    if !matches!(checked.settlement, GraphReplaySettlement::Reproduced) {
-                        return Ok(checked);
+                    match checked.settlement {
+                        GraphReplaySettlement::Reproduced => {}
+                        GraphReplaySettlement::Inconclusive(_) => {
+                            disagreement.get_or_insert(checked);
+                        }
+                        GraphReplaySettlement::Stopped(_) => return Ok(checked),
                     }
                 }
-                Ok(result(
-                    GraphReplaySettlement::Reproduced,
-                    Vec::new(),
-                    None,
-                    None,
-                ))
+                Ok(disagreement.unwrap_or_else(|| {
+                    result(GraphReplaySettlement::Reproduced, Vec::new(), None, None)
+                }))
             }
             GraphEvidence::Trap {
                 stem,
@@ -1423,12 +1434,12 @@ mod identity_halt_tests {
     use fsl_foundation::{Code, Setting};
     use ix_trace_rs::trace;
 
-    /// The configured snapshot admits exactly the path 0 → 1 → 2, so the
-    /// target 3 is unreachable at the horizon. Call the checker with the
-    /// exact limits its public envelope fixture leaves at their defaults.
-    #[test]
-    #[trace("FR-170-AC-12")]
-    fn closed_trap_charges_prefixes_and_preserves_the_callers_cancel() {
+    /// The configured snapshot admits exactly the path 0 → 1 → 2.
+    fn with_closed_subject(
+        target: u8,
+        check: impl FnOnce(&ExistentialCheckSubject<'_>, fsl_eval::model_subject::ModelInstance),
+    ) {
+        use crate::certificate::subject::{checked_subject, CheckedProductSubject};
         use crate::{reference_fixture, spine};
         use fsl_eval::simulation::model::{
             ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
@@ -1450,16 +1461,18 @@ mod identity_halt_tests {
         let packages =
             fsl_model_intake::package_input([serde_json::to_vec(&document).unwrap().as_slice()])
                 .unwrap();
-        let source = br#"language "ix:native" edition "1-draft";
+        let source = format!(
+            r#"language "ix:native" edition "1-draft";
             profile v = "filament.model.complete/v1";
             profile t = "filament.temporal.event-position.false-extension/v1";
             model Config = "example/config-version";
-            post Advance using v on Config::ConfigVersion::attemptUpdate {
+            post Advance using v on Config::ConfigVersion::attemptUpdate {{
                 result and convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1
-            }
+            }}
             hyper ClosedTrap using t over behaviours (c: Config::ConfigVersion)
-            exists trace a of Config { eventually [0, 2] holds(c.versionNumber @ a = 3) }
-        "#;
+            exists trace a of Config {{ eventually [0, 2] holds(c.versionNumber @ a = {target}) }}
+        "#
+        );
         use fsl_replay_spine::spine::source_fixture::{
             fixture_check, fixture_package, fixture_selections,
         };
@@ -1469,7 +1482,7 @@ mod identity_halt_tests {
             &spine::ParseRequest {
                 source: &crate::SourceIdentity::new("checker", "closed-trap"),
                 path: "closed-trap.native",
-                bytes: source,
+                bytes: source.as_bytes(),
             },
             limits.source,
             &cancel,
@@ -1518,7 +1531,7 @@ mod identity_halt_tests {
         let snapshots =
             DocumentProvision::from([(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]);
         let meter = spine::default_accounting(1_000_000);
-        let system = ModelSystem::new(ModelSimulationRequest {
+        let simulation = ModelSimulationRequest {
             input: ModelCheckInput::source(checked_package),
             packages: &packages,
             snapshots: &snapshots,
@@ -1536,62 +1549,148 @@ mod identity_halt_tests {
                 meter,
                 emit: fsl_package_base::EmitLimits::new(16_777_216),
             },
-        })
-        .expect("the initial ConfigVersion admits");
-        let evidence: GraphEvidence = GraphEvidence::Trap {
-            stem: ModelPath {
-                initial: 0,
-                steps: Vec::new(),
+        };
+        let request = ProductClosureRequest {
+            subject: CheckedProductSubject {
+                subjects: vec![checked_subject(&simulation, Vec::new()).unwrap()],
+                claim: checked_package.checked().hyper_clauses()[0]
+                    .occurrence()
+                    .unwrap()
+                    .clone(),
+                position_limit: u64::MAX,
             },
-            closure: TrapClosure::Product,
-            over: vec![fsl_eval::model_subject::ModelInstance {
+            meter,
+        };
+        let subject = ExistentialCheckSubject::from_request(&request)
+            .expect("the initial ConfigVersion admits");
+        check(
+            &subject,
+            fsl_eval::model_subject::ModelInstance {
                 population,
                 key: "a".into(),
-            }],
-        };
-        let run = |states, edges, cancel: &Cancel| {
-            replay_evidence(
-                &system,
-                system.input().evaluator,
-                Some(checked_package),
-                None,
-                &checked_package.checked().hyper_clauses()[0],
-                &evidence,
-                states,
-                edges,
-                0,
-                10_000,
-                meter,
-                cancel,
-            )
-        };
-        let replayed = run(3, 2, &cancel).unwrap();
-        assert!(
-            matches!(replayed.settlement, GraphReplaySettlement::Reproduced),
-            "{replayed:?}"
+            },
         );
-        assert_eq!(replayed.closure_nodes, Some(3));
-        for (states, edges, expected) in [
-            (1, 2, ModelCheckLimit::MaxStates),
-            (3, 1, ModelCheckLimit::MaxTransitions),
-        ] {
-            let replayed = run(states, edges, &cancel).unwrap();
+    }
+
+    #[test]
+    #[trace("FR-170-AC-12")]
+    fn typed_closed_witness_requires_explored_provenance() {
+        use crate::model_check::counterexample::ModelStep;
+        use filament_semantic_value::selection::DefinitionRef;
+        use fsl_eval::simulation::{SampleProvenance, StopReason};
+
+        with_closed_subject(2, |subject, instance| {
+            let cancel = Cancel::new();
+            let [execution]: [ClosedExecution; 1] = fsl_eval::hyper::closed_executions(
+                &subject.system,
+                2,
+                3,
+                &BTreeSet::new(),
+                &cancel,
+            )
+            .unwrap()
+            .try_into()
+            .expect("one closed execution");
+            let path = WitnessPath::Path(ModelPath {
+                initial: 0,
+                steps: execution
+                    .steps
+                    .into_iter()
+                    .map(|step| ModelStep {
+                        transition: step.transition,
+                        post_state: step.post_state,
+                        delay: None,
+                    })
+                    .collect(),
+            });
+            let run = |source| {
+                subject.replay(
+                    None,
+                    &GraphEvidence::Witness {
+                        paths: vec![(path.clone(), source)],
+                        over: vec![instance.clone()],
+                    },
+                    &ModelCheckLimits::default(),
+                    &cancel,
+                )
+            };
+            assert!(matches!(
+                run(WitnessSource::Explored).unwrap().settlement,
+                GraphReplaySettlement::Reproduced
+            ));
+            for source in [
+                WitnessSource::Unrolled { depth: 2 },
+                WitnessSource::Sampled(SampleProvenance {
+                    seed: 1,
+                    trace: 0,
+                    sampler: DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
+                        .unwrap(),
+                    stopped: StopReason::StepLimit,
+                }),
+            ] {
+                let refusal = run(source).expect_err("only explored paths are closed evidence");
+                assert!(
+                    matches!(&refusal, ReplayRefusal::ModelTrace(reason)
+                    if matches!(reason.as_ref(), ModelTraceRefusal::HyperShape { .. })),
+                    "{refusal:?}"
+                );
+            }
+        });
+    }
+
+    /// Target 3 is unreachable at the horizon.
+    #[test]
+    #[trace("FR-170-AC-12")]
+    fn closed_trap_charges_prefixes_and_preserves_the_callers_cancel() {
+        with_closed_subject(3, |subject, instance| {
+            let cancel = Cancel::new();
+            let evidence: GraphEvidence = GraphEvidence::Trap {
+                stem: ModelPath {
+                    initial: 0,
+                    steps: Vec::new(),
+                },
+                closure: TrapClosure::Product,
+                over: vec![instance],
+            };
+            let run = |states, edges, cancel: &Cancel| {
+                let limits = ModelCheckLimits {
+                    limits: fsl_eval::simulation::ExplorationLimits {
+                        max_states: states,
+                        max_transitions: edges,
+                    },
+                    max_automaton_states: 0,
+                    ..Default::default()
+                };
+                subject.replay(None, &evidence, &limits, cancel)
+            };
+            let replayed = run(3, 2, &cancel).unwrap();
             assert!(
-                matches!(replayed.settlement, GraphReplaySettlement::Stopped(ReachedLimit {limit, value:1}) if limit == expected),
+                matches!(replayed.settlement, GraphReplaySettlement::Reproduced),
                 "{replayed:?}"
             );
-        }
-        cancel.cancel(filament_exact::CancelCause::Requested);
-        assert!(matches!(
-            run(3, 2, &cancel),
-            Err(ReplayRefusal::Cancelled(
-                filament_exact::CancelCause::Requested
-            ))
-        ));
-        assert_eq!(
-            cancel.tripped(),
-            Some(filament_exact::CancelCause::Requested)
-        );
+            assert_eq!(replayed.closure_nodes, Some(3));
+            for (states, edges, expected) in [
+                (1, 2, ModelCheckLimit::MaxStates),
+                (3, 1, ModelCheckLimit::MaxTransitions),
+            ] {
+                let replayed = run(states, edges, &cancel).unwrap();
+                assert!(
+                    matches!(replayed.settlement, GraphReplaySettlement::Stopped(ReachedLimit {limit, value:1}) if limit == expected),
+                    "{replayed:?}"
+                );
+            }
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            assert!(matches!(
+                run(3, 2, &cancel),
+                Err(ReplayRefusal::Cancelled(
+                    filament_exact::CancelCause::Requested
+                ))
+            ));
+            assert_eq!(
+                cancel.tripped(),
+                Some(filament_exact::CancelCause::Requested)
+            );
+        });
     }
 
     #[test]

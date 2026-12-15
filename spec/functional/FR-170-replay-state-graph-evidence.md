@@ -163,13 +163,19 @@ temporal profile. Under event-position false-extension, standalone replay of
 each instance SHALL use FR-173's closed finite executions (FSpec FR-393-AC-9
 and FR-394-AC-10).
 
+- The executor SHALL check the envelope against the full subject. It SHALL
+  read state keys and operations and expand successors only for the model
+  selected by the checked quantifier's alias.
 - A witness SHALL carry one `Explored` path per initial state in index order,
-  with no `loop_entry`. After the common step checks, each path SHALL end at
+  with no `loop_entry`. The typed checker SHALL enforce the same provenance
+  as the wire reader. After the common step checks, each path SHALL end at
   the body's horizon or at an earlier terminal state. An open prefix or a
   path beyond the horizon SHALL refuse `HyperShape`. The executor SHALL
   evaluate the whole body on each execution with false extension, without
   stuttering or checking fairness. All true SHALL reproduce the witness.
-  A false body SHALL settle `inconclusive`, `Verdicts`.
+  A false body SHALL settle `inconclusive`, `Verdicts` only after all paths
+  pass the common step and closure checks. A refusal on a later path SHALL
+  take precedence over an earlier disagreement.
 - For a `Product` trap with an empty stem the executor SHALL independently
   search from its indexed initial state, keeping distinct histories even
   when they reach the same state. Only a complete search in which every
@@ -181,15 +187,28 @@ and FR-394-AC-10).
   SHALL return `Stopped` naming the reached limit. Cancellation SHALL refuse
   `Cancelled` with the original cause and settle no result.
 
+#### Examples for AC-12
+
+- With initial versions 0 and 1 and horizon 1, the trap for target 0
+  reproduces at initial index 1. Changing only its index to 0 gives a verdict
+  disagreement. The witness paths 0 → 1 and 1 → 2 for target 1 disagree
+  with target 2. A forged second path's post-state still refuses `PostState`.
+- With histories 0 → 1 → 0 and 0 → 2 → 0, the trap for target 3 reproduces
+  and the same trap for either intermediate value disagrees.
+- With a terminal vault V and an enabled vault N, the empty path for
+  `eventually [0, 2] holds(true)` reproduces for V and refuses `HyperShape`
+  for N. The trap for V with `false` visits only the root and reproduces.
+  Omitting N's universe from the envelope refuses `obligation_identity`.
+
 ### Witness
 
 - If the `Witness` arm does not hold exactly one path per initial state of
   the subject, then the executor SHALL refuse
   `invalid_runtime_input`/`invalid-value`.
-- The executor SHALL replay each path from its recorded steps whatever its
-  source; a `Sampled` path SHALL replay without running the sampler, and an
-  `Unrolled` lasso SHALL replay by its recorded steps without re-running the
-  bounded product exploration.
+- The executor SHALL replay each path from its recorded steps for every
+  admitted source. A `Sampled` path SHALL replay without running the sampler,
+  and an `Unrolled` lasso SHALL replay by its recorded steps without
+  re-running the bounded product exploration.
 - A `WitnessPath::Lasso` SHALL replay by FR-128's step, loop and fairness
   rules, as FR-181 states, so an unfair lasso refuses
   `invalid_runtime_input`/`invalid-value` and FR-169 settles it V-6
@@ -298,7 +317,7 @@ no result.
 | FR-170-AC-9 | Over a timed subject, a state-graph replay with no timed reading, and a zone reading whose envelope carries no zone certificate, each refuse `stale_dependency`/`content-mismatch`, from source and from package bytes. | Test (TC-595) |
 | FR-170-AC-10 | On both source and package routes, a `digital-clocks` reading over a closed timed subject reproduces a hand-true empty witness and a hand-false empty trap. A strict clock constraint in a guard or time invariant refuses `stale_dependency`/`content-mismatch` before any evidence form is read and settles no result. | Test (TC-595) |
 | FR-170-AC-11 | The envelope of a state-graph claim carries a subject part holding the subject's identity projection, the claim's occurrence and the item's reductions; two envelopes with equal evidence whose subjects differ only in a universe's key order have different identities (FSpec FR-393-AC-4). Replay of an envelope whose subject part names another claim kind, another universe order or other initial states than the replayed subject refuses naming `obligation_identity` and settles no result, whether the envelope is a state-graph claim's or a single-existential clause's. | Test (TC-595) |
-| FR-170-AC-12 | For event-position `exists trace a of Config { eventually [0, 2] holds(c.versionNumber @ a = 2) }` with one initial version 0 and one increment per step, standalone replay reproduces the analyzer's explored path 0, 1, 2. For target 3 it reproduces the empty-stem trap. Exchanging the arms between these bodies settles each inconclusive with `Verdicts`. For target 1 the path 0, 1 reproduces if 1 is terminal and refuses `HyperShape` if still open, as does 0, 1, 2 at horizon 1. Adding a loop entry fails the evidence read. A disabled step and a forged post-state refuse `NotEnabled` and `PostState` respectively. The trap fits three states and two transitions. Setting either limit to one stops at that limit. Cancellation preserves its cause and gives no result. | Test |
+| FR-170-AC-12 | For event-position `exists trace a of Config { eventually [0, 2] holds(c.versionNumber @ a = 2) }` with one initial version 0 and one increment per step, standalone replay reproduces the analyzer's explored path 0, 1, 2. For target 3 it reproduces the empty-stem trap. Exchanging the arms between these bodies settles each inconclusive with `Verdicts`. For target 1 the path 0, 1 reproduces if 1 is terminal and refuses `HyperShape` if still open, as does 0, 1, 2 at horizon 1. Adding a loop entry fails the evidence read. Sampled and unrolled sources refuse at `/paths/0/source/type` on the wire and with `HyperShape` on typed input. A disabled step and a forged post-state refuse `NotEnabled` and `PostState` respectively. The trap fits three states and two transitions. Setting either limit to one stops at that limit. Cancellation preserves its cause and gives no result. The examples under “Event-position single-existential replay” give the stated settlements and refusals for multiple initial states, histories and models. | Test |
 
 ## Dependencies
 

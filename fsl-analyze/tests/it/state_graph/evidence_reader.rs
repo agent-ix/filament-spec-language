@@ -5,8 +5,12 @@
 
 use super::replay_contracts::{evidence, returned};
 use super::*;
+use filament_semantic_value::catalog::Category;
 use fsl_replay::ReplayRefusal;
 use serde_json::{json, Value};
+
+#[path = "evidence_reader/hp5_alias.rs"]
+mod hp5_alias;
 
 /// The document of the returned witnesses of `ReachesTwo`, and the claim's world.
 fn written() -> (World, Value) {
@@ -222,14 +226,30 @@ fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
 fn event_position_world(target: u8, horizon: u8, guard: &str) -> World {
     use crate::graph_world::CONFIG_CONTRACT;
 
-    World::with_profiles(
+    event_position_case(
         config_version(),
+        &format!("{guard}{CONFIG_CONTRACT}"),
+        target,
+        horizon,
+        &[&[("a", &[("versionNumber", 0)])]],
+    )
+}
+
+fn event_position_case(
+    model: Model,
+    contracts: &str,
+    target: u8,
+    horizon: u8,
+    starts: &[&[crate::graph_world::Object<'_>]],
+) -> World {
+    World::with_profiles(
+        model,
         "profile t = \"filament.temporal.event-position.false-extension/v1\";\n",
         &format!(
-            "{guard}{CONFIG_CONTRACT}hyper HyperProgress using t over behaviours (c: Config::ConfigVersion) \
+            "{contracts}hyper HyperProgress using t over behaviours (c: Config::ConfigVersion) \
              exists trace a of Config {{ eventually [0, {horizon}] holds(c.versionNumber @ a = {target}) }}\n"
         ),
-        &[&[("a", &[("versionNumber", 0)])]],
+        starts,
     )
 }
 
@@ -304,7 +324,7 @@ fn replay_arm(world: &World, arm: &Value) -> Result<GraphReplaySettlement, Repla
 
 /// FSpec main FR-393-AC-9 and FR-394-AC-10 specify an explored finite
 /// path with no loop and standalone replay of all three positions.
-#[trace("TC-2243", "FR-173-AC-6", "FR-170-AC-12")]
+#[trace("FR-170-AC-12")]
 #[test]
 fn an_event_position_single_existential_analyzer_witness_replays_standalone() {
     let world = event_position_world(2, 2, "");
@@ -351,12 +371,22 @@ fn an_event_position_single_existential_analyzer_witness_replays_standalone() {
     );
 }
 
+fn assert_verdicts(replay: GraphReplaySettlement, expected: (Category, Category)) {
+    let GraphReplaySettlement::Inconclusive(fsl_replay::DisagreementCause::Verdicts {
+        proved,
+        replayed,
+    }) = replay
+    else {
+        panic!("expected a verdict disagreement: {replay:?}");
+    };
+    assert_eq!((proved.category(), replayed.category()), expected);
+}
+
 /// FSpec main FR-393-AC-9 and FR-394-AC-10 give the trap an empty stem.
 /// Replay must search from that initial state under the requested body.
 #[trace("FR-170-AC-12")]
 #[test]
 fn an_event_position_witness_and_trap_depend_on_the_replayed_body() {
-    use filament_semantic_value::catalog::Category;
     let possible = event_position_world(2, 2, "");
     let impossible = event_position_world(3, 2, "");
     let witness = analyzed_arm(&possible, "witness", "proved");
@@ -379,14 +409,100 @@ fn an_event_position_witness_and_trap_depend_on_the_replayed_body() {
         (&possible, &trap, (Category::Violation, Category::Success)),
     ] {
         let replay = replay_arm(world, arm).expect("well-formed evidence for the same model");
-        let GraphReplaySettlement::Inconclusive(fsl_replay::DisagreementCause::Verdicts {
-            proved,
-            replayed,
-        }) = replay
-        else {
-            panic!("expected a verdict disagreement: {replay:?}");
-        };
-        assert_eq!((proved.category(), replayed.category()), expected);
+        assert_verdicts(replay, expected);
+    }
+}
+
+/// Initial 0 walks 0,1 and initial 1 walks 1,2.
+fn two_initials(target: u8) -> World {
+    event_position_case(
+        config_version(),
+        crate::graph_world::CONFIG_CONTRACT,
+        target,
+        1,
+        &[
+            &[("a", &[("versionNumber", 0)])],
+            &[("a", &[("versionNumber", 1)])],
+        ],
+    )
+}
+
+#[trace("FR-170-AC-12")]
+#[test]
+fn an_event_position_trap_rechecks_only_the_named_initial() {
+    let world = two_initials(0);
+    let mut trap = analyzed_arm(&world, "trap", "proved");
+    assert_eq!(trap["stem"]["initial"], "1");
+    let replay = replay_arm(&world, &trap).expect("the second initial never visits 0");
+    assert!(
+        matches!(replay, GraphReplaySettlement::Reproduced),
+        "{replay:?}"
+    );
+
+    trap["stem"]["initial"] = json!("0");
+    let replay = replay_arm(&world, &trap).expect("the first initial already satisfies the body");
+    assert_verdicts(replay, (Category::Violation, Category::Success));
+}
+
+#[trace("FR-170-AC-12")]
+#[test]
+fn an_event_position_false_first_path_cannot_hide_a_bad_second_path() {
+    let mut witness = analyzed_arm(&two_initials(1), "witness", "proved");
+    let paths = witness["paths"].as_array().expect("witness paths");
+    assert_eq!(paths.len(), 2);
+    assert_eq!(paths[0]["path"]["initial"], "0");
+    assert_eq!(paths[1]["path"]["initial"], "1");
+
+    // Both paths visit 1, but only the second visits 2.
+    let world = two_initials(2);
+    let replay = replay_arm(&world, &witness).expect("both paths execute");
+    assert_verdicts(replay, (Category::Success, Category::Violation));
+
+    let first_post = paths[0]["path"]["steps"][0]["post_state"].clone();
+    assert_ne!(first_post, paths[1]["path"]["steps"][0]["post_state"]);
+    witness["paths"][1]["path"]["steps"][0]["post_state"] = first_post;
+    let error = replay_arm(&world, &witness).expect_err("the second path must advance from 1 to 2");
+    assert!(
+        matches!(&error, ReplayRefusal::ModelTrace(reason)
+            if matches!(**reason, fsl_replay::ModelTraceRefusal::PostState { step: 0, .. })),
+        "{error:?}"
+    );
+}
+
+#[trace("FR-170-AC-12")]
+#[test]
+fn an_event_position_trap_checks_both_histories_that_return_to_zero() {
+    // One operation gives 0,1,0 and the other starts 0,2,0. Both histories
+    // end at the same state. Only their middle positions distinguish them.
+    let branching = |target| {
+        let mut model = config_version();
+        model.operations.push(Operation {
+            name: "alternate",
+            modifies: &["versionNumber"],
+        });
+        event_position_case(
+            model,
+            "post Advance using v on Config::ConfigVersion::attemptUpdate { \
+             (pre(self.versionNumber) = 0 and self.versionNumber = 1) or \
+             (pre(self.versionNumber) > 0 and self.versionNumber = 0) }\n\
+             pre AtZero using v on Config::ConfigVersion::alternate { self.versionNumber = 0 }\n\
+             post Jump using v on Config::ConfigVersion::alternate { self.versionNumber = 2 }\n",
+            target,
+            2,
+            &[&[("a", &[("versionNumber", 0)])]],
+        )
+    };
+    let exhausted = branching(3);
+    let trap = analyzed_arm(&exhausted, "trap", "proved");
+    let replay = replay_arm(&exhausted, &trap).expect("neither history visits 3");
+    assert!(
+        matches!(replay, GraphReplaySettlement::Reproduced),
+        "{replay:?}"
+    );
+    // Whichever child comes first, one of these searches must visit its sibling.
+    for target in [1, 2] {
+        let replay = replay_arm(&branching(target), &trap).expect("both histories are reachable");
+        assert_verdicts(replay, (Category::Violation, Category::Success));
     }
 }
 
