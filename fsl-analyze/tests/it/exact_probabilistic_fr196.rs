@@ -716,9 +716,9 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
         json!(["reset"]),
         "the root policy makes progress into the active graph"
     );
-    for index in 0..policy.len() {
+    for (index, row) in policy.iter_mut().enumerate() {
         if index != root_index {
-            policy[index]["choice"] = json!(["reset"]);
+            row["choice"] = json!(["reset"]);
         }
     }
     assert_eq!(
@@ -733,9 +733,9 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
         .as_array_mut()
         .expect("reset ranks");
     ranks[root_index]["rank"] = json!(1);
-    for index in 0..ranks.len() {
+    for (index, row) in ranks.iter_mut().enumerate() {
         if index != root_index {
-            ranks[index]["rank"] = json!(2);
+            row["rank"] = json!(2);
         }
     }
     let bytes = serde_json::to_vec(&document).expect("proof re-encodes");

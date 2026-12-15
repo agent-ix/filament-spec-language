@@ -512,7 +512,9 @@ fn check_universal_atoms_and_certificate<'a>(
         .into_iter()
         .next()
         .expect("initial state");
-    let initial_key = package_system.canonical_state_key(&initial).expect("initial key");
+    let initial_key = package_system
+        .canonical_state_key(&initial)
+        .expect("initial key");
     let mut seen = StateKeySet::default();
     seen.insert(initial_key);
     let mut states = vec![initial];
@@ -541,7 +543,7 @@ fn check_universal_atoms_and_certificate<'a>(
             for (index, formula) in clause.formula().nodes().iter().enumerate() {
                 if !matches!(
                     formula,
-                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                    filament_checked::model::temporal::FormulaNode::Holds
                 ) {
                     continue;
                 }
@@ -576,7 +578,7 @@ fn check_universal_atoms_and_certificate<'a>(
     if !holds {
         return;
     }
-    let subjects = vec![ModelSubject {
+    let subjects = [ModelSubject {
         simulation,
         proof_bounds: Vec::new(),
     }];

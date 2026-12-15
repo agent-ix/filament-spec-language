@@ -337,7 +337,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             for (index, formula) in package_source_clause.formula().nodes().iter().enumerate() {
                 if !matches!(
                     formula,
-                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                    filament_checked::model::temporal::FormulaNode::Holds
                 ) {
                     continue;
                 }

@@ -3688,7 +3688,11 @@ fn on_each_optimum_selects_the_first_failing_instance_across_initial_states() {
     }});
     let later = json!({"objects": {"a": done, "m": open, "n": done}});
     let key_for = |snapshot: &Value| {
-        let one = World::symmetric_with_initials(&model, &["a", "m", "n"], &[snapshot.clone()]);
+        let one = World::symmetric_with_initials(
+            &model,
+            &["a", "m", "n"],
+            std::slice::from_ref(snapshot),
+        );
         let system = ModelSystem::new(one.subject().simulation).expect("fixture system");
         let initials =
             fsl_eval::simulation::TransitionSystem::try_initial(&system).expect("fixture initial");

@@ -1168,7 +1168,7 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
         },
         &fsl_replay::RefinementReplayRequest {
             subject: request(&world),
-            limits: limits.clone(),
+            limits,
             cancel: &Cancel::new(),
             retained: None,
         },

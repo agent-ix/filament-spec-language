@@ -50,7 +50,7 @@ fn copied_assumption_safety(outcome: &SafetyOutcome) -> SafetyOutcome {
         cause: fsl_replay::SafetyUndecided::ProtocolAssumptionNotEstablished(Box::new(
             (**witness).clone(),
         )),
-        stats: stats.clone(),
+        stats: *stats,
     }
 }
 
