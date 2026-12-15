@@ -4416,9 +4416,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             Op::Scalar(kind) => {
                 self.scalar_operation(id, kind, operation, arguments, context, locals)
             }
-            Op::Collection(kind) => {
-                self.collection_operation(id, kind, operation, arguments, context, locals)
-            }
+            Op::Collection(kind) => self.collection_operation(id, kind, arguments, context, locals),
             Op::Model(kind) => {
                 self.model_operation(id, kind, operation, arguments, context, locals)
             }
@@ -4663,35 +4661,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 };
                 Ok((NodeKind::Pre(*operand), children))
             }
-            Op::ClockReference => {
-                let [CheckedTerm::Reference { target: place }, _, ..] = arguments else {
-                    return Err(fault("reader-clock-reference-has-place-and-owner").into());
-                };
-                if self.node_kind(place)?
-                    != Some(filament_contract_model::CheckedNodeKind::TimedModel(
-                        filament_contract_model::TimedModelForm::Place,
-                    ))
-                {
-                    return Err(fault("reader-clock-reference-target-is-admitted-place").into());
-                }
-                // The first argument is the admitted declaration, not an
-                // evaluated value. Retain its actual run key for the shared
-                // authority lookup; owner and selectors keep operand order.
-                let place = self.key(place)?;
-                let children =
-                    self.project_arguments(id, Some(&arguments[1..]), context, locals)?;
-                let Some((&reference, slots)) = children.split_first() else {
-                    return Err(fault("reader-clock-reference-has-owner").into());
-                };
-                Ok((
-                    NodeKind::PlaceReference {
-                        reference,
-                        place,
-                        slots: self.copy_indices(slots)?,
-                    },
-                    children,
-                ))
-            }
+            Op::ClockReference => self.place_reference(id, arguments, context, locals),
             Op::Present => {
                 if let Some(CheckedTerm::Reference { target: place }) = arguments.first() {
                     if self.node_kind(place)?

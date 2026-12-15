@@ -1513,7 +1513,7 @@ fn source_clock_reference_admission_retains_values_per_owner() {
 #[test]
 fn bare_clock_reference_admission_retains_values_per_owner() {
     let world = transported_clock_world();
-    with_bare_system(&world, true, |system| {
+    with_bare_system(&world, true, &["c1", "c2"], |system| {
         let system = system.expect("the Bare route admits transported clock data");
         let initial = &system
             .initial_states()
@@ -1530,7 +1530,7 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
 #[test]
 fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_representation() {
     let world = transported_clock_world();
-    with_bare_system(&world, false, |system| {
+    with_bare_system(&world, false, &["c1", "c2"], |system| {
         let Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record)) = system
         else {
             panic!("a Bare package without a call model refuses");
@@ -1546,10 +1546,11 @@ fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_repre
 
 /// `world`'s emitted package read as a Bare package, with or without its
 /// `Call` model selected, and the model system its model-check input admits
-/// over `c1` and `c2`, handed to `check`.
+/// over the supplied keys, handed to `check`.
 fn with_bare_system<R>(
     world: &World,
     call_model: bool,
+    keys: &[&str],
     check: impl FnOnce(
         Result<ModelSystem<'_>, fsl_semantics::model::observation::AdmissionFailure>,
     ) -> R,
@@ -1600,10 +1601,12 @@ fn with_bare_system<R>(
     .expect("actual bare model input");
     let request = ModelSimulationRequest {
         input: input.input(),
-        ..model_request(world, &["c1", "c2"], 1_000_000, METER)
+        ..model_request(world, keys, 1_000_000, METER)
     };
     check(ModelSystem::new(request))
 }
+
+mod imported_queries;
 
 /// The `Call` world whose `c1` and `c2` store the actual `place/v2`
 /// identities of their own `x` and `y` in scalar, optional and sequence

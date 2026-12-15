@@ -23,6 +23,7 @@ use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
+mod collections;
 mod operations;
 mod text;
 
