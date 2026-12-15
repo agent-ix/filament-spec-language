@@ -178,18 +178,28 @@ mod tests {
         );
         let mut lines = makefile.lines();
         assert!(
-            lines.any(|line| line == "arch-lint-guards:"),
+            lines.any(|line| line == "arch-lint-guards: arch-lint-default-feature-lib"),
             "the Makefile must define an `arch-lint-guards:` target"
         );
         assert_eq!(
             lines.next(),
-            Some("\tcargo run --locked -p arch-lint -- guards --fsl . --base $(ARCH_LINT_BASE)"),
-            "the recipe must run arch-lint's guard aggregate"
+            Some("\tcargo run --locked -p arch-lint -- guards --rules all --fsl . --base $(ARCH_LINT_BASE)"),
+            "the recipe must run the selected guard aggregate"
+        );
+        assert!(
+            makefile
+                .lines()
+                .any(|line| line == "arch-lint-default-feature-lib:"),
+            "the feature-isolation compile must have a named Make target"
+        );
+        assert!(
+            makefile.lines().any(|line| line == "\tcargo run --locked -p arch-lint -- default-feature-lib --fsl . -j $(ARCH_LINT_JOBS)"),
+            "the compile target must forward its explicit job limit"
         );
         let guard_command = fs::read_to_string(workspace_root.join("tools/arch-lint/main.rs"))
             .expect("the arch-lint command source reads");
         assert!(
-            guard_command.contains("vec![\"string-edge\", \"--fsl\", &fsl]"),
+            guard_command.contains("push(\"string-edge\", GuardExecution::NoCargo"),
             "the guard aggregate must include the string-edge check"
         );
     }

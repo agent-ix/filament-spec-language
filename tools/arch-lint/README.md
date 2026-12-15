@@ -21,14 +21,25 @@ cargo run --locked -p arch-lint -- layering --fsl .
 Run `cargo run -p arch-lint` with no arguments to print every subcommand and
 its flags.
 
-`guards` and `guards-slow` split the required checks into a fast set and a
-slow set, and run each set in one process. `--base <revision>` adds the
-changed-file checks against that revision.
+`guards` and `guards-slow` split the checks into fast and slow sets and print
+each rule's result as soon as it finishes. `--rules static` selects only rules
+that run without starting Cargo; `--rules all` selects every rule in that set,
+including Cargo metadata checks. A comma-separated list selects named rules.
+The independent-library compile is not part of either guard batch. Run it
+explicitly with `default-feature-lib`; `-j` is passed to every package check
+and the inherited `CARGO_TARGET_DIR` is used unchanged. `--base <revision>`
+adds the changed-file check against that revision.
 
 ```sh
+arch-lint guards --fsl . --rules static
+arch-lint default-feature-lib --fsl . -j 4
 make arch-lint-guards
 make arch-lint-guards-slow
 ```
+
+`make arch-lint-guards` keeps the `default-feature-lib` check as a separate
+named prerequisite, then runs the fast rule batch. The slow batch remains
+available separately.
 
 ## Make targets
 
@@ -41,6 +52,7 @@ The Makefile runs the common subcommands:
 | `arch-lint-qualified-core` | `qualified-core` | Core crates depend on nothing above the core |
 | `arch-lint-trusted-base` | `trusted-base` | Certificate checkers share no code with producers |
 | `arch-lint-crate-split` | `crate-split` | Module ownership against a split plan file |
+| `arch-lint-default-feature-lib` | `default-feature-lib` | Each workspace library compiled alone with default features |
 | `arch-lint-direction` | `direction` | Backend dependency direction across repositories |
 | `recursion-scan` | `recursion-scan` | Recursion outside the allowlist |
 | `function-size` | `size-ratchet`, `test-binary-size` | Function, file and test-binary size limits |
