@@ -301,6 +301,96 @@ fn a_package_synthesis_outcome_equals_the_source_outcome() {
     }
 }
 
+/// Both host routes bind the original policy profile and read the same
+/// counted final-state stutter at terminal and nonterminal plan cuts.
+#[test]
+fn step_profile_plan_tails_agree_between_source_and_strict_package_runs() {
+    for profile in [
+        "filament.temporal.infinite-trace/v1",
+        "filament.temporal.event-position.false-extension/v1",
+    ] {
+        for terminal in [false, true] {
+            for kept in [false, true] {
+                let directory = tempfile::tempdir().unwrap();
+                let maximum = if terminal { 1 } else { 2 };
+                let model = format!(
+                    "language \"ix:native\" edition \"1-draft\"; domain \"test/plan-tail\"; \
+                     object Counter {{ number: Int[0,2]; operation inc() modifies self.number {{ \
+                     pre Enabled {{ self.number < {maximum} }}; \
+                     post Advanced {{ (pre(self.number) = 0 and self.number = 1) \
+                     or (pre(self.number) = 1 and self.number = 2) }}; }} }} \
+                     population counters: Counter;"
+                );
+                std::fs::write(
+                    directory.path().join("model.json"),
+                    crate::support::plan_model::compile(&model),
+                )
+                .unwrap();
+                let initial = json!({
+                    "format":"filament.state.snapshot/v1", "identity":{"authority":"test","identity":"plan-tail-start"},
+                    "observation":"current", "model":{"identity":"test/plan-tail"}, "anchor":{"kind":"initialization","name":"start"},
+                    "populations":[{"population":"ix://test/plan-tail/counters", "complete":true,
+                    "objects":[{"key":"c","type":"ix://test/plan-tail/Counter","fields":{"number":{"integer":"0"}}}]}]
+                });
+                std::fs::write(
+                    directory.path().join("initial.json"),
+                    serde_json::to_vec(&initial).unwrap(),
+                )
+                .unwrap();
+                let formula = if kept {
+                    "always[0,4] holds(c.number >= 0)"
+                } else {
+                    "eventually[0,4] holds(c.number = 4)"
+                };
+                let unit = format!(
+                    "language \"ix:native\" edition \"1-draft\"; profile t = \"{profile}\"; \
+                     model M = \"test/plan-tail\"; type Lengths = Int[1,1]; \
+                     temporal Policy using t over (c: M::Counter) clock \"model-steps\" on origin {{ {formula} }} \
+                     synthesis Reach using t grammar M::Counter domain Lengths satisfies {{ true }};"
+                );
+                std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+                let models = json!([{"format":"semantic-ir/2.0.0", "source":source("model.json")}]);
+                let synthesis =
+                    json!({"declaration":"Reach", "initial":"initial.json", "policy":["Policy"]});
+                let from_source = run(
+                    directory.path(),
+                    json!({"models":models,"program":{"source":source("unit.native")},"synthesis":synthesis}),
+                );
+                compile(directory.path(), &unit, json!({"models":models}));
+                let from_package = run(
+                    directory.path(),
+                    json!({"models":[],"package":{"directory":"handoff"},"synthesis":synthesis}),
+                );
+                assert_eq!(
+                    from_source.0,
+                    if kept { 0 } else { 10 },
+                    "{profile} terminal={terminal}: {}",
+                    from_source.1
+                );
+                assert_eq!(from_package.0, from_source.0, "{}", from_package.1);
+                assert_eq!(
+                    without_package_name(from_source.1.clone()),
+                    without_package_name(from_package.1),
+                    "{profile} terminal={terminal}"
+                );
+                let outcome = &from_source.1["synthesis"];
+                assert_eq!(
+                    outcome["status"],
+                    if kept { "optimal" } else { "infeasible" }
+                );
+                assert_eq!(outcome["certification"], "certified");
+                assert_eq!(outcome["certificate"]["outcome"], "accepted");
+                if kept {
+                    assert_eq!(outcome["plan"]["length"], 1);
+                    assert_eq!(outcome["replay"]["outcome"], "reproduced");
+                } else {
+                    assert!(outcome["plan"].is_null());
+                }
+            }
+        }
+    }
+}
+
 /// FR-1039-AC-3: a missing file, a non-v2 document, a package the reader
 /// refuses and a `models` entry the package does not record each refuse at
 /// stage `request` with the stated code.

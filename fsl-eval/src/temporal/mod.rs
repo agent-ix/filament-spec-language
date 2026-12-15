@@ -149,6 +149,44 @@ pub fn evaluate<L: TemporalLetters>(
     )
 }
 
+/// Evaluate a completed operation plan with its final state repeated forever.
+/// Event-position plans have no closed finite boundary: their stutter steps
+/// count like the represented steps. The original clause remains unchanged.
+///
+/// # Errors
+/// [`TemporalRefusal`] for an empty plan behaviour or an unsupported profile.
+pub fn evaluate_plan_stutter<L: TemporalLetters>(
+    clause: &CheckedTemporalClause,
+    len: u64,
+    letters: &mut L,
+    meter: &mut Meter,
+) -> Result<TemporalOutcome, TemporalRefusal> {
+    use filament_checked::model::temporal::TemporalProfile;
+
+    if len == 0 {
+        return Err(TemporalRefusal::EmptyTrace);
+    }
+    let profile = match clause.profile() {
+        TemporalProfile::EventPositionFalseExtension | TemporalProfile::InfiniteTrace => {
+            TemporalProfile::InfiniteTrace
+        }
+        profile => return Err(TemporalRefusal::ProfileNotEvaluated { profile }),
+    };
+    engine::run(
+        engine::Subject {
+            profile,
+            ..engine::Subject::of_clause(clause)
+        },
+        TemporalTrace::Lasso {
+            prefix: len - 1,
+            loop_len: 1,
+        },
+        engine::Goal::Clause,
+        letters,
+        meter,
+    )
+}
+
 /// Evaluate `clause` on `trace` like [`evaluate`], for a caller whose trace
 /// carries the enabledness a fairness set needs and who has checked the set
 /// itself (replay re-executes a model, FR-128): the clause's fairness set

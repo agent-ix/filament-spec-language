@@ -1690,6 +1690,16 @@ fn native_plan_world_with_clauses(
     clauses: &[model_world::Clause<'_>],
     start: &[(&str, serde_json::Value)],
 ) -> World {
+    native_plan_world_with_profile(model, contracts, model_world::INFINITE, clauses, start)
+}
+
+fn native_plan_world_with_profile(
+    model: &str,
+    contracts: &str,
+    profile: &str,
+    clauses: &[model_world::Clause<'_>],
+    start: &[(&str, serde_json::Value)],
+) -> World {
     let source = fsl_cst::diagnostic::read_source(
         fsl_foundation::SourceIdentity::new("test", "native-plan-model"),
         "native-plan-model.fsl",
@@ -1713,7 +1723,7 @@ fn native_plan_world_with_clauses(
             .expect("the neutral package value serializes"),
         },
         contracts,
-        model_world::INFINITE,
+        profile,
         clauses,
         start,
     )
@@ -3603,6 +3613,201 @@ post SettleNext using v on M::Counter::settle { self.number = 4 }
 
 fn positive_policy_world(formula: &str) -> World {
     policy_diamond_world(formula, true)
+}
+
+fn plan_tail_world(profile: &str, terminal: bool, formula: &str) -> World {
+    let maximum = if terminal { 1 } else { 2 };
+    let model = format!(
+        "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; \
+         object Counter {{ number: Int[0,2]; operation inc() modifies self.number {{ \
+         pre Enabled {{ self.number < {maximum} }}; \
+         post Advanced {{ (pre(self.number) = 0 and self.number = 1) \
+         or (pre(self.number) = 1 and self.number = 2) }}; }} }} \
+         population counters: Counter;"
+    );
+    native_plan_world_with_profile(
+        &model,
+        "type Lengths = Int[1,1]; synthesis Reach using t grammar M::Counter domain Lengths satisfies { true };",
+        profile,
+        &[model_world::Clause { activation: "on origin", formula }],
+        &[("c", json!({"number":{"integer":"0"}}))],
+    )
+}
+
+/// A plan's counted final-state stutter is independent of model terminality
+/// and of the closed finite boundary used for bounded model behaviours.
+#[test]
+fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification() {
+    use fsl_eval::simulation::model::{read_clause, ClauseReading};
+    use fsl_eval::simulation::TransitionSystem;
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+
+    for profile in [model_world::INFINITE, model_world::BOUNDED] {
+        for terminal in [false, true] {
+            for (formula, kept) in [
+                ("always[0,4] holds(c.number >= 0)", true),
+                ("eventually[0,4] holds(c.number = 4)", false),
+            ] {
+                let world = plan_tail_world(profile, terminal, formula);
+                let system = world_system(&world);
+                let synthesis = &world.package.checker_record().syntheses()[0];
+                let node = &world.package.checked().temporal_clauses()[0];
+                let mut rules = CheckedPlanReader::new(
+                    &world.package,
+                    synthesis,
+                    &system,
+                    vec![node],
+                    UNLIMITED,
+                )
+                .expect("the step-profile policy has a plan consumer");
+                let result = search_source_with(
+                    &world,
+                    &system,
+                    &mut rules,
+                    vec![node],
+                    UNLIMITED,
+                    PlanSearchRequest {
+                        lengths: PlanLengths::new(1, 1).unwrap(),
+                        limits: PlanSearchLimits::default(),
+                        cancel: &Cancel::new(),
+                        fault: None,
+                    },
+                )
+                .expect("search, native replay and independent checking finish");
+                assert_eq!(
+                    result.status,
+                    if kept {
+                        PlanStatus::Optimal
+                    } else {
+                        PlanStatus::Infeasible
+                    },
+                    "{profile} terminal={terminal}: {formula}"
+                );
+                assert!(result.certified, "{profile} terminal={terminal}: {formula}");
+                let proof = result
+                    .certificate
+                    .expect("a complete search needs a certificate");
+                assert_eq!(proof.outcome, CertificateOutcome::Accepted);
+                assert_eq!(
+                    proof.kind,
+                    if kept {
+                        CertificateKind::Potential
+                    } else {
+                        CertificateKind::Closure
+                    }
+                );
+                if kept {
+                    let plan = result.plan.expect("the kept one-step plan is replayed");
+                    assert_eq!(plan.steps.len(), 1);
+                    assert_eq!(
+                        system
+                            .successors(plan.states.last().unwrap())
+                            .unwrap()
+                            .successors
+                            .is_empty(),
+                        terminal
+                    );
+                    let model_reading = read_clause(
+                        &system,
+                        node,
+                        &plan.states,
+                        true,
+                        &mut system.evaluation_meter(),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        model_reading,
+                        if profile == model_world::BOUNDED {
+                            ClauseReading::Violated
+                        } else {
+                            ClauseReading::Holds
+                        },
+                        "generic model closure must retain its own boundary"
+                    );
+                } else {
+                    assert!(result.plan.is_none());
+                }
+            }
+        }
+    }
+}
+
+/// Rejected certificates and exhausted search bounds never turn into proved
+/// optimality or infeasibility on the newly admitted profile route.
+#[test]
+fn step_profile_plan_tails_preserve_certificate_demotion_and_named_limits() {
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+
+    for profile in [model_world::INFINITE, model_world::BOUNDED] {
+        for kept in [false, true] {
+            let formula = if kept {
+                "always[0,4] holds(c.number >= 0)"
+            } else {
+                "eventually[0,4] holds(c.number = 4)"
+            };
+            let world = plan_tail_world(profile, false, formula);
+            let system = world_system(&world);
+            let synthesis = &world.package.checker_record().syntheses()[0];
+            let node = &world.package.checked().temporal_clauses()[0];
+            for tamper in [false, true] {
+                let mut rules = CheckedPlanReader::new(
+                    &world.package,
+                    synthesis,
+                    &system,
+                    vec![node],
+                    UNLIMITED,
+                )
+                .unwrap();
+                let fault = PlanFault::DropSuccessor {
+                    entry: 0,
+                    successor: 0,
+                };
+                let result = search_source_with(
+                    &world,
+                    &system,
+                    &mut rules,
+                    vec![node],
+                    UNLIMITED,
+                    PlanSearchRequest {
+                        lengths: PlanLengths::new(1, 1).unwrap(),
+                        limits: if tamper {
+                            PlanSearchLimits::default()
+                        } else {
+                            limited(PlanLimit::MaxWork, 1)
+                        },
+                        cancel: &Cancel::new(),
+                        fault: tamper.then_some(&fault),
+                    },
+                )
+                .unwrap();
+                assert!(!result.certified);
+                if tamper {
+                    assert_eq!(
+                        result.status,
+                        if kept {
+                            PlanStatus::Feasible
+                        } else {
+                            PlanStatus::Incomplete
+                        }
+                    );
+                    assert_eq!(
+                        result.certificate.unwrap().outcome,
+                        CertificateOutcome::Rejected {
+                            rule: CertificateRule::Closure,
+                            entry: 0
+                        }
+                    );
+                    assert_eq!(result.plan.is_some(), kept);
+                } else {
+                    assert_eq!(result.status, PlanStatus::Incomplete);
+                    assert!(
+                        matches!(result.cause, Some(PlanStopCause::LimitReached { ref setting, .. }) if setting == "plan_search.max_work")
+                    );
+                    assert!(result.certificate.is_none());
+                }
+            }
+        }
+    }
 }
 
 fn policy_diamond_world(formula: &str, unit_contracts: bool) -> World {

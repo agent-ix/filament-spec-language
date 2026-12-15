@@ -30,7 +30,9 @@ use filament_semantic_value::stop::Stop as ValueStop;
 use fsl_eval::automaton::{PolicyContext, PolicyState, PolicyStateError, StepPolicy};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
-use fsl_eval::simulation::model::{read_clause, ClauseReading, PreparedClauseLetters};
+use fsl_eval::simulation::model::{
+    read_clause, read_plan_clause, ClauseReading, PreparedClauseLetters,
+};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
@@ -179,7 +181,10 @@ impl<'a> CheckedPlanReader<'a> {
     )]
     pub(crate) fn supports_positive_policy(node: &TemporalClauseNode) -> bool {
         node.clause().clock() == "model-steps"
-            && node.clause().profile() == TemporalProfile::InfiniteTrace
+            && matches!(
+                node.clause().profile(),
+                TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
+            )
     }
 
     /// The rules of `synthesis` over `system`, evaluating under `limits`.
@@ -259,9 +264,8 @@ impl<'a> CheckedPlanReader<'a> {
                 .all(|node| StepPolicy::new(node.clause()).is_some());
         if positive_length && !positive_policies {
             return Err(PlanReaderError::UnsupportedForm {
-                form:
-                    "positive-length source policy outside the infinite-trace model-steps adapter"
-                        .to_owned(),
+                form: "positive-length source policy outside the supported model-steps adapter"
+                    .to_owned(),
                 location: synthesis.satisfies().root().location().clone(),
             });
         }
@@ -1835,11 +1839,10 @@ impl PlanRules for CheckedPlanReader<'_> {
             return Ok(false);
         };
         Ok(
-            match read_clause(
+            match read_plan_clause(
                 self.system,
                 node,
                 &states,
-                true,
                 &mut self.system.evaluation_meter(),
             ) {
                 Ok(ClauseReading::Holds) => true,

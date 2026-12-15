@@ -4959,6 +4959,51 @@ pub fn read_clause(
     closed: bool,
     meter: &mut Meter,
 ) -> Result<ClauseReading, ModelBasedTestError> {
+    let boundary = if closed {
+        ClauseBoundary::ModelClosed
+    } else {
+        ClauseBoundary::Open
+    };
+    read_clause_with_boundary(system, node, states, boundary, meter)
+}
+
+/// Read a completed operation plan under its clause's original profile.
+/// Step-counting plans repeat their final state forever, even when another
+/// operation is enabled there; a model behaviour's finite boundary is separate.
+///
+/// # Errors
+/// As [`read_clause`], including an unsupported temporal reading.
+pub fn read_plan_clause(
+    system: &ModelSystem<'_>,
+    node: &CheckedTemporalClauseNode,
+    states: &[super::ModelSimState],
+    meter: &mut Meter,
+) -> Result<ClauseReading, ModelBasedTestError> {
+    use filament_checked::model::temporal::TemporalProfile;
+
+    let boundary = match node.clause().profile() {
+        TemporalProfile::EventPositionFalseExtension | TemporalProfile::InfiniteTrace => {
+            ClauseBoundary::PlanStutter
+        }
+        _ => ClauseBoundary::ModelClosed,
+    };
+    read_clause_with_boundary(system, node, states, boundary, meter)
+}
+
+#[derive(Clone, Copy)]
+enum ClauseBoundary {
+    Open,
+    ModelClosed,
+    PlanStutter,
+}
+
+fn read_clause_with_boundary(
+    system: &ModelSystem<'_>,
+    node: &CheckedTemporalClauseNode,
+    states: &[super::ModelSimState],
+    boundary: ClauseBoundary,
+    meter: &mut Meter,
+) -> Result<ClauseReading, ModelBasedTestError> {
     let undetermined = |outcome: String| ModelBasedTestError::ClauseUndetermined {
         clause: node.clause().name().to_owned(),
         outcome,
@@ -4976,28 +5021,39 @@ pub fn read_clause(
             capture_values: BTreeMap::new(),
             selected_activation: None,
         };
-        let outcome = if closed
-            && node.clause().profile()
-                == filament_checked::model::temporal::TemporalProfile::InfiniteTrace
-        {
-            crate::temporal::evaluate(
+        let outcome = match boundary {
+            ClauseBoundary::PlanStutter => crate::temporal::evaluate_plan_stutter(
                 node.clause(),
-                crate::temporal::TemporalTrace::Lasso {
-                    prefix: len.saturating_sub(1),
-                    loop_len: 1,
-                },
+                len,
                 &mut temporal_letters,
                 meter,
-            )?
-        } else if closed {
-            crate::temporal::evaluate(
+            )?,
+            ClauseBoundary::ModelClosed
+                if node.clause().profile()
+                    == filament_checked::model::temporal::TemporalProfile::InfiniteTrace =>
+            {
+                crate::temporal::evaluate(
+                    node.clause(),
+                    crate::temporal::TemporalTrace::Lasso {
+                        prefix: len.saturating_sub(1),
+                        loop_len: 1,
+                    },
+                    &mut temporal_letters,
+                    meter,
+                )?
+            }
+            ClauseBoundary::ModelClosed => crate::temporal::evaluate(
                 node.clause(),
                 crate::temporal::TemporalTrace::Finite { len },
                 &mut temporal_letters,
                 meter,
-            )?
-        } else {
-            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, meter)?
+            )?,
+            ClauseBoundary::Open => crate::temporal::evaluate_open_prefix(
+                node.clause(),
+                len,
+                &mut temporal_letters,
+                meter,
+            )?,
         };
         if let crate::temporal::TemporalOutcome::Incomplete(incomplete) = &outcome {
             return Ok(ClauseReading::Incomplete {
