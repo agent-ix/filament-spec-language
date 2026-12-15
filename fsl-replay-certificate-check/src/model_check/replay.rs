@@ -1548,7 +1548,6 @@ pub fn replay_timed_counterexample<P: FamilyPayload + Borrow<TemporalCounterexam
         let letters = clause
             .map(|clause| own_clause_letters(&system, clause, envelope.occurrence_key()))
             .transpose()?;
-        let clause = clause.map(|clause| clause);
         let formula = clause
             .as_ref()
             .zip(letters.as_ref())

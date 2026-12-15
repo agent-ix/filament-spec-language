@@ -490,7 +490,7 @@ fn check_opened(
         match run.concrete_protocol {
             Some(system) => Box::new(system.initial().map(|candidate| {
                 candidate
-                    .map(ConcreteState::Protocol)
+                    .map(|candidate| ConcreteState::Protocol(Box::new(candidate)))
                     .map_err(InitialStateRefusal::Construction)
             })),
             None => Box::new(
@@ -501,7 +501,7 @@ fn check_opened(
                         None,
                         request.spill_memory_ceiling_bytes.map(|_| &distinct),
                     )
-                    .map(|state| state.map(ConcreteState::Model)),
+                    .map(|state| state.map(|state| ConcreteState::Model(Box::new(state)))),
             ),
         };
     let mut initial = states.peekable();
@@ -694,21 +694,21 @@ type ConcreteExpansion = (
 );
 
 enum ConcreteState {
-    Model(ModelSimState),
-    Protocol(ProtocolCandidate),
+    Model(Box<ModelSimState>),
+    Protocol(Box<ProtocolCandidate>),
 }
 
 impl ConcreteState {
     fn split(self) -> (ModelSimState, Option<ProtocolCandidate>) {
         match self {
-            Self::Model(state) => (state, None),
+            Self::Model(state) => (*state, None),
             Self::Protocol(candidate) => {
-                let model = match &candidate {
+                let model = match candidate.as_ref() {
                     ProtocolCandidate::Sc(state) => state.model(),
                     ProtocolCandidate::Tso(state) => state.model(),
                     ProtocolCandidate::Ra(state) => state.model(),
                 };
-                (model.clone(), Some(candidate))
+                (model.clone(), Some(*candidate))
             }
         }
     }
@@ -812,7 +812,7 @@ impl Run<'_, '_> {
                         .map(|(step, post)| {
                             (
                                 ConcreteTransition::Protocol(Box::new(step)),
-                                ConcreteState::Protocol(post),
+                                ConcreteState::Protocol(Box::new(post)),
                             )
                         })
                         .collect(),
@@ -831,7 +831,10 @@ impl Run<'_, '_> {
                     .successors
                     .into_iter()
                     .map(|(step, post)| {
-                        (ConcreteTransition::Model(step), ConcreteState::Model(post))
+                        (
+                            ConcreteTransition::Model(step),
+                            ConcreteState::Model(Box::new(post)),
+                        )
                     })
                     .collect(),
             },
@@ -2657,8 +2660,8 @@ impl Run<'_, '_> {
                 .concrete_protocol
                 .clone()
                 .map_or_else(
-                    || ConcreteState::Model(self.nodes[at].state.clone()),
-                    ConcreteState::Protocol,
+                    || ConcreteState::Model(Box::new(self.nodes[at].state.clone())),
+                    |candidate| ConcreteState::Protocol(Box::new(candidate)),
                 );
             edges.push((Vec::new(), self.nodes[at].key.clone(), None, state));
         }

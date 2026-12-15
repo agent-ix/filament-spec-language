@@ -2007,9 +2007,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
             subject,
             Sc,
             loop_proof_target,
-            finalizer,
-            (&meter, max_candidates, live_instances),
-            accounting,
+            ProtocolFinalization {
+                finalizer,
+                policy: (&meter, max_candidates, live_instances),
+                accounting,
+            },
             |system, finalizer, mut accounting| {
                 let bound = system.has_channels().then_some(MemoryBound {
                     member: MemoryBoundMember::MaxMessages,
@@ -2036,9 +2038,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 subject,
                 tso,
                 loop_proof_target,
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                accounting,
+                ProtocolFinalization {
+                    finalizer,
+                    policy: (&meter, max_candidates, live_instances),
+                    accounting,
+                },
                 |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(
@@ -2067,9 +2071,11 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                 subject,
                 ra,
                 loop_proof_target,
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                accounting,
+                ProtocolFinalization {
+                    finalizer,
+                    policy: (&meter, max_candidates, live_instances),
+                    accounting,
+                },
                 |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
@@ -2089,21 +2095,30 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
     Ok(built)
 }
 
+struct ProtocolFinalization<'f, 'm, 'a, F> {
+    finalizer: &'f mut F,
+    policy: (&'m filament_exact::ScalarLimits, u64, u64),
+    accounting: Option<&'a mut Result<ItemAccounting, AccountingError>>,
+}
+
 #[implements("FR-226-AC-13")]
 fn finish_protocol_system<'a, M: MemoryModel, F: ProtocolFinalizer>(
     model: ModelSystem<'a>,
     subject: &'a ProtocolSubject<'a>,
     memory: M,
     loop_proof_target: Option<fsl_eval::simulation::protocol::ProtocolLoopProofTarget>,
-    finalizer: &mut F,
-    policy: (&filament_exact::ScalarLimits, u64, u64),
-    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    finalization: ProtocolFinalization<'_, '_, '_, F>,
     success: impl FnOnce(
         ProtocolSystem<'a, M>,
         &mut F,
         Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> F::Output,
 ) -> F::Output {
+    let ProtocolFinalization {
+        finalizer,
+        policy,
+        accounting,
+    } = finalization;
     let (meter, max_candidates, live_instances) = policy;
     let Some(definition) = subject
         .model
@@ -2277,9 +2292,11 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 subject,
                 ra,
                 None,
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                accounting.as_deref_mut(),
+                ProtocolFinalization {
+                    finalizer,
+                    policy: (&meter, max_candidates, live_instances),
+                    accounting: accounting.as_deref_mut(),
+                },
                 |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
@@ -2328,9 +2345,11 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
                 subject,
                 tso,
                 None,
-                finalizer,
-                (&meter, max_candidates, live_instances),
-                accounting.as_deref_mut(),
+                ProtocolFinalization {
+                    finalizer,
+                    policy: (&meter, max_candidates, live_instances),
+                    accounting: accounting.as_deref_mut(),
+                },
                 |system, finalizer, mut accounting| {
                     let system = system
                         .with_channel_message_bound(channel_bound)
@@ -2374,9 +2393,11 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
             subject,
             Sc,
             None,
-            finalizer,
-            (&meter, max_candidates, live_instances),
-            accounting.as_deref_mut(),
+            ProtocolFinalization {
+                finalizer,
+                policy: (&meter, max_candidates, live_instances),
+                accounting,
+            },
             |system, finalizer, mut accounting| {
                 let system = system
                     .with_channel_message_bound(channel_bound)
