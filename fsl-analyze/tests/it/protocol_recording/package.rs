@@ -910,3 +910,43 @@ fn admitted_package_await_keeps_actual_clock_bounds_and_empty_missing_reading_wi
         );
     });
 }
+
+fn sample_requirement(profile: &str, formula: &str) -> crate::protocol_system::Case {
+    let mut case = crate::protocol_system::Case::new(&flow(), &[0]);
+    let protocol = flow()
+        .replacen("record Ack { ok: Boolean; }\n", "", 1)
+        .replacen(
+            "run sequence Main {",
+            "requires temporal Seen;\nrun sequence Main {",
+            1,
+        );
+    case.checked = crate::fill::package_with(
+        &format!("{}profile t = \"filament.temporal.{profile}/v1\";\n", crate::fill::PROTOCOL_PROFILE),
+        &format!("record Ack {{ ok: Boolean; }}\ntemporal Seen using t over (a: Ack) clock \"events\" on origin {{ {formula} }}\n{protocol}"),
+    );
+    case
+}
+
+#[test]
+#[trace("FR-895-AC-72")]
+fn infinite_sample_requirement_reads_an_open_finite_prefix() {
+    let case = sample_requirement("infinite-trace", "always holds(a.ok)");
+    let run = recording(
+        complete_observations(),
+        json!({"Buyer": [0], "Seller": [1, 2, 3]}),
+        "open",
+    );
+    let source = assess_recording(
+        &case.checked,
+        run.to_string().as_bytes(),
+        Some(&workflow_key()),
+        None,
+    )
+    .expect("an infinite requirement admits a finite sample prefix");
+    let row = source
+        .obligations
+        .iter()
+        .find(|row| row.obligation.kind == "requirement")
+        .expect("requirement");
+    assert_eq!(row.verdict, RecordingVerdict::Pending);
+}
