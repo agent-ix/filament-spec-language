@@ -417,6 +417,14 @@ impl<'p> ValueTarget<'p> {
         } else {
             return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
         };
+        let induction = induction::admitted(package, form, &function.node)?;
+        if induction.is_some()
+            && !package
+                .value_function_clause(function)
+                .is_some_and(|clause| clause.occurrences.contains(claim))
+        {
+            return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
+        }
         let world = package.world().map_err(|_| fault("package-world-reads"))?;
         let parameters = selected
             .parameters
@@ -462,7 +470,7 @@ impl<'p> ValueTarget<'p> {
             .collect();
         Ok(Self {
             evaluator: Evaluator::Package(package),
-            induction: induction::admitted(package, form, &function.node)?,
+            induction,
             loci: Loci::Package(loci),
             name,
             form,
