@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "parameter_inputs/preflight.rs"]
+mod preflight;
+
 #[trace("FR-753-AC-11", "FR-1039-AC-20")]
 #[test]
 fn value_parameter_bounds_have_the_same_missing_and_supplied_inputs_on_both_routes() {
