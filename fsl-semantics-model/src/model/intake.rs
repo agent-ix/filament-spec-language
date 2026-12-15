@@ -9358,6 +9358,57 @@ mod tests {
         );
     }
 
+    #[test]
+    fn refuses_a_relationship_member_with_a_single_segment_identity() {
+        let mut document = reader_base_document();
+        document["types"][0]["relationships"] = serde_json::json!([{
+            "identity": "ix://acme/orders/relationship/Widget-owns-Widget",
+            "category": "structural",
+            "composite": false,
+            "direction": "source-to-target",
+            "origin": {"source": {
+                "sourceIdentity": "ix://acme/orders/spec",
+                "startLine": 1, "startColumn": 1,
+            }},
+            "sourceEnd": {
+                "type": "ix://acme/orders/Widget", "role": "owner",
+                "multiplicity": {"lower": 0, "upper": 1, "ordered": false, "unique": true},
+            },
+            "targetEnd": {
+                "type": "ix://acme/orders/Widget", "role": "owned",
+                "multiplicity": {"lower": 0, "upper": 1, "ordered": false, "unique": true},
+            },
+        }]);
+        let canonical = parse_document(document.to_string().as_bytes());
+        let records = read_records("acme/orders", &canonical)
+            .expect("the complete canonical declaration is admitted");
+        assert!(records.iter().any(|record| matches!(
+            record,
+            DomainPackageRecord::Relationship(relationship)
+                if relationship.key.node == "ix://acme/orders/relationship/Widget-owns-Widget"
+        )));
+
+        document["types"][0]["relationships"][0]["identity"] =
+            serde_json::json!("ix://acme/orders/relationship/owns");
+        let malformed = parse_document(document.to_string().as_bytes());
+        let refusals = read_records("acme/orders", &malformed)
+            .expect_err("a single-segment declaration yields no admitted records");
+        assert_eq!(refusals.len(), 1);
+        let refusal = &refusals[0];
+        assert_eq!(refusal.code, Code::InvalidModelBinding);
+        assert_eq!(refusal.cause.as_str(), "malformed-declaration");
+        assert!(
+            matches!(
+                &refusal.cause,
+                ModelRefusalCause::IntakeMalformedDeclaration { node, member, .. }
+                    if node == "ix://acme/orders/relationship/owns"
+                        && *member == MemberPath::type_definition()
+                            .name("relationships").index(0).name("identity")
+            ),
+            "{refusal:?}"
+        );
+    }
+
     /// FR-154's owner/name member identity remains valid for fields and
     /// operations, but a relationship uses the package-rooted relationship
     /// slot and refuses an owner/name identity.

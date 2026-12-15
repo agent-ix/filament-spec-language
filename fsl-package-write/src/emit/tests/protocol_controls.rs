@@ -891,7 +891,7 @@ fn correlation_document() -> Vec<u8> {
             .into_iter()
             .map(|name| {
                 json!({
-                    "identity": format!("ix://example/config-version/relationship/{name}"),
+                    "identity": format!("ix://example/config-version/relationship/ConfigVersion-{name}-ConfigVersion"),
                     "category": "structural", "composite": false,
                     "direction": "source-to-target",
                     "origin": {"source": {
