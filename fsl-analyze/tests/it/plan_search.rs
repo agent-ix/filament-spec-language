@@ -251,6 +251,7 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
 /// The `incomplete` cause of a stopped rule evaluation.
 fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
+        RuleStop::Fault(fault) => PlanStopCause::NativeFailure(Box::new(PlanSearchError::Fault(fault))),
         RuleStop::NativeConstruction(stop) => {
             PlanStopCause::NativeFailure(Box::new(PlanSearchError::Expansion(Box::new(*stop))))
         }
@@ -284,6 +285,7 @@ fn checker_stop_cause(
 
     match stop {
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
+            Failure::Fault(fault) => PlanSearchError::Fault(fault),
             Failure::Expansion(stop) => PlanSearchError::Expansion(Box::new(stop)),
             Failure::NativeEvaluation(outcome) => {
                 PlanSearchError::NativeEvaluation(Box::new(*outcome))
@@ -3269,6 +3271,44 @@ fn lambda_objective_world_for_domain(
         &format!("{types}\npost Inc using v on M::Counter::inc {{ (pre(self.number) = 0 and self.number = 1) or (pre(self.number) = 1 and self.number = 2) or (pre(self.number) = 2 and self.number = 3) }}\ntype Lengths = {domain}; synthesis Reach using v grammar M::Counter domain Lengths {objective} satisfies {{ {goal} }};"),
         &[("c",json!({"number":{"integer":"0"}}))],
     )
+}
+
+/// An original checked expression cannot be evaluated through a foreign
+/// package owner, and the original fault is a method failure, not a result.
+#[test]
+#[trace("FR-1012-AC-19", "FR-755-AC-2")]
+fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
+    use fsl_analyze::plan_adapter::{search_plan, PlanAdapterError, PlanAdapterInput};
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+    let world = lambda_objective_world("", "");
+    let foreign = lambda_objective_world("", "");
+    let system = world_system(&world);
+    let synthesis = &world.package.checker_record().syntheses()[0];
+    let initial = system.try_initial().expect("the genuine native initial state").remove(0);
+    {
+        let mut rules = CheckedPlanReader::new(
+            &world.package, synthesis, &system, vec![], UNLIMITED,
+        ).expect("the original plan owner admits");
+        assert!(!rules.goal(&PlanView {
+            states: std::slice::from_ref(&initial), steps: &[], scenarios: &[], probability: None,
+        }).expect("the same goal has a native Boolean under its actual owner"));
+    }
+    let subject = world.subject(&["c"], UNLIMITED);
+    let mut checker = CheckedPackagePlanCertificateChecker::new(
+        fsl_replay::checked_subject(&subject.simulation, Vec::new()).expect("the original checker subject"),
+        synthesis, vec![], checker_stop_cause, fsl_replay::check_plan_certificate,
+    );
+    let cancel = Cancel::new();
+    let result = search_plan(PlanAdapterInput::new(
+        &foreign.package, synthesis, &system, vec![],
+        PlanLengths::new(0, 3).unwrap(), UNLIMITED, PlanSearchLimits::default(), &cancel, None,
+    ), &mut checker);
+    let Err(PlanAdapterError::Search(PlanSearchError::Fault(fault))) = result else {
+        panic!("a foreign original owner is a native contract fault, never a cancellation or plan result");
+    };
+    assert_eq!(fault.stage(), "plan-terms");
+    assert_eq!(fault.invariant(), "source-node-belongs-to-selected-synthesis");
+    assert_eq!(cancel.tripped(), None);
 }
 
 /// Cancellation must survive the new typed addition and offset paths as
