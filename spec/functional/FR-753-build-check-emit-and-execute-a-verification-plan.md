@@ -110,6 +110,21 @@ pub fn execute_plan(
   engine remains an unsupported step, not a malformed-plan refusal.
 - `plan_consumers` and `execute_plan` SHALL read the same `ResolvedPlan`;
   neither SHALL resolve an authored name again or accept a caller verdict.
+- Package occurrence resolution SHALL borrow the original funded canonical
+  key cache through `PackageModelInput::prepare_node_key`, retaining its first
+  unpaid charge or cancellation. Whole-plan admission and consumer
+  classification SHALL NOT use an unmetered node-key reconstruction in place
+  of that context. A native stop before dispatch SHALL be retained by
+  `PlanRefusal::PackageInput { package: String, failure:
+  Box<PendingPackageForm> }`, with the original typed input owner, catalog
+  category, counter, limit, consumption and locus; it is a whole-plan native
+  preparation stop, not a malformed document, invalid initial snapshot or tool
+  fault. The command SHALL use the existing package-input failure adapter.
+  No step or negotiator has run on this path.
+  Value-parameter consumers SHALL read FR-752's owning signature facts and
+  existing world/cache, without body projection, evaluation or a second
+  prepared-value path. Missing generation input retains its existing request
+  closure precedence; unsupported bodies settle only their selected ready step.
 - `plan` retains the admitted `filament.verification-plan/v1` document. Its
   emitter and strict reader are in `fsl-package` (layer 4), beside S4, and
   the reader refuses a document whose `package` is not `package`'s identity
@@ -168,6 +183,7 @@ pub fn execute_plan(
   direct caller: `None` is accepted when no step consumes the member.
 - `PlanRefusal` is a whole-plan refusal before any step runs: the plan
   document's reader refusal, the package-identity mismatch, a
+  retained original native package-input preparation stop, a
   `universe_snapshot` admission refusal, or an `initial`
   that no consuming step's model admits, or a `max_trace_length` or
   `max_value_bits` that is `None` while a step consumes it, which is

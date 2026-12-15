@@ -133,6 +133,26 @@ pub fn run_model_based_test(
   makes that input ineligible for further model-based preparation/testing,
   with the same typed `package` binding refusal. Reattaching the identical
   original handle and identity limits is not a rebind.
+- Parameter facts used by plan input classification SHALL come from the same
+  checked callable signature used by the tester. On the package route,
+  `PackageModelInput::value_world_for(&self, package: &BarePackage<'_>) ->
+  Result<Arc<BareWorld>, PendingPackageForm>` SHALL lend the existing owning
+  world/cache under the invocation's original native budget and cancellation;
+  it SHALL reject a package outside the admitted closure and SHALL NOT create
+  another allowance. The root world is the original admitted world and each
+  dependency world is prepared once on that same context.
+  `BarePackage::value_function_parameters_in_world(&self, function:
+  &ValueFunction, world: &BareWorld) -> Result<Option<Vec<ReaderProtocolParameter>>,
+  BareSelectionFailure>` SHALL read the admitted parameter names, declaration
+  nodes and types without projecting or evaluating the body. The supplied world
+  SHALL belong to the actual declaring package. This query and full callable
+  projection SHALL share one parameter reader; `ReaderProtocolParameter` is the
+  existing reader fact, not another result or authority carrier. Callable
+  selection SHALL include the existing pure-function and predicate forms. A
+  body projection that lacks a native operation SHALL remain a selected-step
+  preparation settlement, not prevent parameter-based request closure. The
+  query SHALL return facts, never a caller-supplied applicability or checker
+  verdict; generation, evaluation and shrinking still have their one entry.
 - If the supplied source input carries a `ReferenceBudget`, preparation,
   `ModelSystem` construction and evidence production SHALL retain that same
   original shared ledger and its remaining allowance. The entry SHALL not
