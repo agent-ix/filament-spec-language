@@ -38,6 +38,9 @@ and FR-255-AC-68.
    numbers 1 and 2 and absent parents. Step `safe` checks
    `always holds(c.versionNumber >= 0)` by `model_check` with bound 2.
    Read the first diagnostic in `verification_plan.dispositions.safe.result`.
+7. For replay refusals carrying a work or output-byte denial, compare the
+   typed failure's limit, consumed count and requested amount with the
+   original denial. Inspect the diagnostic details on the wire separately.
 
 Tag the tests `#[trace("TC-720", "FR-255-AC-26")]` and
 `#[trace("TC-720", "FR-255-AC-68")]`.
@@ -64,6 +67,9 @@ Tag the tests `#[trace("TC-720", "FR-255-AC-1")]`, `#[trace("TC-720", "FR-255-AC
 - In step 5 the first three return caller limits with that worker count set and the others 1; `explore.workers=0` returns the usage refusal with cause `invalid_runtime_input`/`invalid-value`; `explore.threads=4` returns the unknown-setting refusal; `explore.workers=2` leaves `explore.states` at 10000000; no worker name is in the engine limit table.
 - Step 6 leaves `safe` `incomplete` and exits 22. The first charge for
   run-end retention produces `stage_limit_exceeded` with cause
-  `work-budget-exceeded`. Its details contain `kind` `work-budget-exceeded`,
-  `setting` `accounting.work_units`, `bound` `"0"`, `actual` `"1"`,
-  `limit_kind` `work` and numeric `limit` 0, `consumed` 0 and `requested` 1.
+  `work-budget-exceeded`. Its details equal
+  `{"kind":"work-budget-exceeded","bound":"0","actual":"1","setting":"accounting.work_units"}`.
+- Step 7 preserves all three counts on the typed failure. Each wire
+  `details` object contains exactly `kind`, `bound`, `actual` and `setting`.
+  The decimal strings `bound` and `actual` give the original limit and
+  the full sum of consumed and requested amounts, even above `u64::MAX`.
