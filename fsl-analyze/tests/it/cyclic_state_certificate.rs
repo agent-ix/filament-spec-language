@@ -2367,14 +2367,10 @@ fn a_cyclic_witness_with_only_another_roots_objective_is_not_reproduced() {
         assert_eq!(forged.binding, witness.binding);
         assert_eq!(forged.initial.anchor(), witness.initial.anchor());
         assert_eq!(forged.initial.reached_by(), witness.initial.reached_by());
-        assert_eq!(
-            format!("{:?}", forged.scheduler),
-            format!("{:?}", witness.scheduler)
-        );
-        assert_eq!(
-            format!("{:?}", forged.paths),
-            format!("{:?}", witness.paths)
-        );
+        assert_eq!(forged.scheduler, witness.scheduler);
+        assert_eq!(forged.instance, witness.instance);
+        assert!(witness.paths.is_empty(), "a subsystem has no path set");
+        assert!(forged.paths.is_empty(), "the path set remains empty");
         let replay = world.checker().replay_witness(
             &forged.item,
             &forged,
