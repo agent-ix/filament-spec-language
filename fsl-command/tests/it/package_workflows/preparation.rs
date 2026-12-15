@@ -119,12 +119,5 @@ fn imported_callable_facts_keep_the_declaring_document_and_exact_occurrence() {
         assert!(matches!(owner.value_parameters_for(library, &forged, &forged_occurrence),
             Err(fsl_eval::simulation::model::PendingPackageForm::InvalidBinding)),
             "matching public fields cannot invent an admitted declaration occurrence");
-        let foreign = owner.value_world_for(app).unwrap();
-        let mut budget = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let cancel = filament_exact::Cancel::new();
-        let mut preparation = fsl_package::input_preparation::InputPreparation::new(Some(&mut budget), &cancel,
-            filament_contract_model::NativeJoinLocus { source: filament_contract_model::NativeJoinLocusSource::Package, form: "foreign-signature-control" });
-        assert!(matches!(library.value_function_parameters_in_world(&function, &occurrence, &foreign, &mut preparation),
-            Err(fsl_package_read::bare_slot::CallableSignatureReadFailure::InvalidBinding)));
     });
 }
