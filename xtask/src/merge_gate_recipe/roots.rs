@@ -29,6 +29,10 @@ pub(super) const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
     ),
     ("it_probabilistic", "fsl-analyze/tests/it/probabilistic.rs"),
     (
+        "it_probabilistic_product",
+        "fsl-analyze/tests/it/probabilistic_product.rs",
+    ),
+    (
         "it_statistical",
         "fsl-analyze/tests/it/statistical_binary.rs",
     ),

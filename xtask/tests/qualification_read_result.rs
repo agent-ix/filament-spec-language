@@ -89,6 +89,7 @@ impl Fixture {
         ];
         let execution =
             fsl_qualification::qualify::execute(&fsl_qualification::qualify::QualifyInputs {
+                cancel: None,
                 fspec: self.fspec.clone(),
                 operands: args,
                 matrix: None,
