@@ -68,6 +68,8 @@ pub(in crate::check) fn assemble(
     let tables = environment.model_tables;
     let roots = environment.model_roots;
     let time_sources = time_sources.into_time_sources();
+    let mut checked_syntheses = environment.checked_syntheses;
+    bind_plan_time_sources(&mut checked_syntheses, &time_sources);
     let task_sets = task_sets.into_task_sets();
     let checked_functions = checked_functions(
         functions.drafts,
@@ -305,8 +307,7 @@ pub(in crate::check) fn assemble(
         step_relation_facts: std::sync::Arc::new(Vec::new()),
         step_relation_lowerings: Vec::new(),
         state_graph_claim_facts: std::sync::Arc::new(records.state_graph_claim_facts),
-        synthesis_claims: environment
-            .checked_syntheses
+        synthesis_claims: checked_syntheses
             .iter()
             .zip(&lowered.lowered_syntheses)
             .map(|(checked, node)| {
@@ -317,7 +318,7 @@ pub(in crate::check) fn assemble(
                 )
             })
             .collect(),
-        syntheses: environment.checked_syntheses,
+        syntheses: checked_syntheses,
         hybrid_syntheses: claims.checked_hybrid_syntheses,
         hybrid_models: claims.checked_hybrid_models,
         hybrid_claims: claims.checked_hybrid_claim_list,
@@ -368,6 +369,18 @@ fn retain_emission_keys(mut graph: SourceCheckedGraph) -> SourceCheckedGraph {
         })
         .collect();
     graph
+}
+
+/// Project each original time source only after its operation anchor is keyed.
+fn bind_plan_time_sources(syntheses: &mut [CheckedSynthesis], sources: &[ModelTimeSource]) {
+    for synthesis in syntheses {
+        let Some(facts) = synthesis.plan_facts.as_mut() else {
+            continue;
+        };
+        if let Some(index) = facts.pending_time_source.take() {
+            facts.time_source = Some(sources[index].checked_ref());
+        }
+    }
 }
 
 /// The checked function of each draft lowering gave an identity, in

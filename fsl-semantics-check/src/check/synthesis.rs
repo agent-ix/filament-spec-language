@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 use super::check::NamedScope;
 use super::source_facts::PlanFacts;
 use super::{CheckCause, Scope, SemanticCheckRefusal, Signatures, Typer};
-use crate::family::{CheckContext, DiagnosticSink, ScopeStack, FamilyContractStageLimits};
+use crate::family::{CheckContext, DiagnosticSink, FamilyContractStageLimits, ScopeStack};
 use filament_checked::model::plan::CheckedPlan;
 use filament_checked::CheckedBody;
 
@@ -328,8 +328,12 @@ pub(crate) fn check_forms(
             grammar
         };
         let model_name = form.grammar.name.rsplit_once("::").map(|(model, _)| model);
-        let time_source =
-            model_name.and_then(|model| time_sources.iter().find(|source| source.model == model));
+        let time_source = model_name.and_then(|model| {
+            time_sources
+                .iter()
+                .enumerate()
+                .find(|(_, source)| source.model == model)
+        });
 
         // FSpec FR-800: a grammar that is a model object type selects plan
         // synthesis, whose candidate is the plan and whose domain is the
