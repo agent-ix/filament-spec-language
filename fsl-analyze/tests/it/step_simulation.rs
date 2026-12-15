@@ -34,6 +34,16 @@ fn issue(
     index: usize,
     output: &mut OutputAdmission,
 ) -> fsl_replay::TerminalRecord {
+    issue_with_limit(request, claim, index, 1_000_000, output)
+}
+
+fn issue_with_limit(
+    request: &fsl_eval::smt::RefinementCertificateRequest<'_>,
+    claim: OccurrenceKey,
+    index: usize,
+    max_cases: u64,
+    output: &mut OutputAdmission,
+) -> fsl_replay::TerminalRecord {
     let native = fsl_replay::contract_check::ContractReplayRequest {
         subject: fsl_replay::checked_subject(&request.concrete.simulation, Vec::new()).unwrap(),
         claim,
@@ -43,7 +53,7 @@ fn issue(
     let report = fsl_replay_engine::contract_execution::check_contract_record(
         &native,
         None,
-        std::num::NonZeroU64::new(1_000_000).unwrap(),
+        std::num::NonZeroU64::new(max_cases).unwrap(),
         &cancel,
         output,
     )
@@ -60,6 +70,49 @@ fn issue(
         "the genuine native issuer completed: {refusal:?}"
     );
     record
+}
+
+#[test]
+#[trace("FR-289-AC-3", "FR-146-AC-8", "FSpec-FR-331-AC-87")]
+fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_metadata() {
+    let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
+    with_request(&world, |request| {
+        let mut output = owner();
+        let (mut records, _) = rows(request, &mut output);
+        let entries = world.refinement().facts().step_simulations();
+        let claim = entries[1].occurrence();
+        let first = issue_with_limit(request, claim.clone(), 1, 1, &mut output);
+        let other = issue_with_limit(request, claim.clone(), 1, 2, &mut output);
+        assert_eq!(
+            first.transfer_context().unwrap().claim(),
+            other.transfer_context().unwrap().claim()
+        );
+        assert_eq!(
+            first.transfer_context().unwrap().contract_query,
+            other.transfer_context().unwrap().contract_query
+        );
+        for (record, limit) in [(&first, 1), (&other, 2)] {
+            assert!(
+                matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::ContractCheckMaxCases, value, required: None,
+            }) if *value == limit)
+            );
+        }
+        let (first, source) = first.try_share_value(&mut output).unwrap();
+        let (_other, foreign) = other.try_share_value(&mut output).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&source, &foreign));
+        records[1] = StepRecordResult::from_terminal(first).unwrap();
+        let settled = settle(request, records, None, Vec::new(), output).unwrap();
+        assert!(std::ptr::eq(settled.records()[1].value(), source.as_ref()));
+        assert!(std::ptr::eq(settled.safety().value, source.as_ref()));
+        let (items, aggregate) = settled.into_outcome_items().unwrap();
+        assert_eq!(items[1]["result"], "incomplete");
+        let TerminalValue::Shared(retained) = aggregate.value() else {
+            panic!("aggregate consumes only this parent's original retained cause")
+        };
+        assert!(std::sync::Arc::ptr_eq(retained, &source));
+        assert!(!std::sync::Arc::ptr_eq(retained, &foreign));
+    });
 }
 
 fn rows(
