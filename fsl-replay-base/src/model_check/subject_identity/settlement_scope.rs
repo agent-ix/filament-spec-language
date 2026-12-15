@@ -558,7 +558,7 @@ mod tests {
         ));
     }
 
-    #[trace("FR-336-AC-6", "FR-1051-AC-42", "FR-1051-AC-43")]
+    #[trace("FR-336-AC-6", "FR-1051-AC-43")]
     #[test]
     fn scope_metadata_preserves_each_identity_component_and_exact_bound() {
         let empty = SubjectIdentity::default();
@@ -637,7 +637,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-336-AC-6", "FR-1051-AC-42", "FR-1051-AC-43")]
+    #[trace("FR-336-AC-6", "FR-1051-AC-43")]
     #[test]
     fn scope_metadata_keeps_set_order_irrelevant_and_list_order_significant() {
         let mut first = SubjectIdentity::default();
@@ -708,7 +708,7 @@ mod tests {
         assert_ne!(scope(&first), scope(&other));
     }
 
-    #[trace("FR-336-AC-6", "FR-1051-AC-42", "FR-1051-AC-43")]
+    #[trace("FR-336-AC-6", "FR-1051-AC-43")]
     #[test]
     fn scope_metadata_distinguishes_owned_subfields_and_structural_node_tags() {
         let mut base = SubjectIdentity::default();
@@ -815,7 +815,7 @@ mod tests {
         }
     }
 
-    #[trace("FR-1051-AC-42", "FR-1051-AC-43")]
+    #[trace("FR-1051-AC-43")]
     #[test]
     fn scope_metadata_debits_the_original_owner_and_preserves_its_denial() {
         let identity = SubjectIdentity::default();

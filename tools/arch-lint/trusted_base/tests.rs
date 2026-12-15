@@ -14,7 +14,7 @@ use super::{
 mod route_rules;
 
 #[test]
-#[trace("FR-1051-AC-4", "FR-1051-AC-23", "FR-1051-AC-41", "FR-1051-AC-44")]
+#[trace("FR-1051-AC-4", "FR-1051-AC-23", "FR-1051-AC-41")]
 fn retained_premise_findings_match_only_the_exact_entry_and_path() {
     const ORIGINAL: &str = "fsl_replay::planner::transfer::settle_transfer";
     const OTHER: &str = "fsl_replay::planner::transfer::settle_other";
@@ -242,7 +242,7 @@ fn checked_transfer_settlement_rejects_a_producer_built_parameter() {
     }
 }
 
-#[trace("FR-1051-AC-41", "FR-1051-AC-42", "FR-1051-AC-44")]
+#[trace("FR-1051-AC-41", "FR-1051-AC-42")]
 #[test]
 fn settlement_inputs_reject_replay_decisions_through_errors_aliases_and_traits() {
     let fixture = Fixture::new();

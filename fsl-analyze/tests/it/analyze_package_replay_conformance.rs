@@ -685,7 +685,7 @@ fn a_required_formula_finite_replay_settles_as_the_source_route() {
     }
 }
 
-#[trace("FR-1051-AC-43", "FR-1051-AC-44", "FR-850-AC-2", "FR-941-AC-4")]
+#[trace("FR-1051-AC-43", "FR-850-AC-2", "FR-941-AC-4")]
 #[test]
 fn finite_replay_keeps_the_selected_identity_and_its_native_denial_on_both_routes() {
     use crate::analyze_cli_support::analyze_under;
