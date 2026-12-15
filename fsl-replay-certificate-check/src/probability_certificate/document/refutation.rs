@@ -477,217 +477,6 @@ fn admit_rooted_base(
 
 type ObjectiveMembers = (Vec<ProbabilityProductKey>, Vec<ProbabilityProductKey>);
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use filament_exact::{CancelCause, LimitKind};
-    use ix_trace_rs::trace;
-
-    fn key(index: usize) -> ProbabilityProductKey {
-        super::super::tests::fixture_key(index)
-    }
-
-    fn graph() -> CheckerGraph {
-        let edge = |to, probability| ProbabilityEdge {
-            target: key(to),
-            probability: rational(probability),
-        };
-        CheckerGraph {
-            initial: key(0),
-            initial_states: vec![key(0), key(4)],
-            states: BTreeMap::from([
-                (
-                    key(0),
-                    CheckerState {
-                        terminal: None,
-                        choices: vec![vec![edge(1, 1), edge(1, 1)], vec![edge(2, 1), edge(3, 0)]],
-                    },
-                ),
-                (
-                    key(1),
-                    CheckerState {
-                        terminal: Some(true),
-                        choices: Vec::new(),
-                    },
-                ),
-                (
-                    key(2),
-                    CheckerState {
-                        terminal: Some(false),
-                        choices: Vec::new(),
-                    },
-                ),
-                (
-                    key(3),
-                    CheckerState {
-                        terminal: Some(true),
-                        choices: Vec::new(),
-                    },
-                ),
-                (
-                    key(4),
-                    CheckerState {
-                        terminal: Some(true),
-                        choices: Vec::new(),
-                    },
-                ),
-            ]),
-            scheduler_actions: Default::default(),
-            actions_by_state: None,
-        }
-    }
-
-    #[trace("FR-202-AC-51")]
-    #[test]
-    fn a_rooted_base_rejects_only_other_root_objective_members() {
-        let mut graph = graph();
-        let original_states = graph.states.clone();
-        let limits = super::super::tests::limits();
-        let mut base = super::super::tests::document();
-        base.event = Some(ProbabilityStateEvent::Until);
-        base.targets = vec![key(1)];
-        base.failures = vec![key(2)];
-        let offered = |base: &ProbabilityCertificateDocument| {
-            let bytes =
-                writer::encode_fair_profile(base, limits, &Cancel::new(), false, false, &[], &[])
-                    .unwrap();
-            serde_json::from_slice::<Value>(&bytes).unwrap()["objective"].clone()
-        };
-        let genuine = offered(&base);
-        let mut other = base.clone();
-        other.targets.push(key(4));
-        let forgery = offered(&other);
-        for (objective, accepts) in [(genuine, true), (forgery, false)] {
-            let cancel = Cancel::new();
-            let mut meter = limits.accounting_meter(&cancel);
-            let mut storage = 0;
-            let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
-                &mut storage,
-                limits.storage_bytes,
-                &cancel,
-            );
-            let checked = admit_rooted_base(
-                &mut graph,
-                &key(0),
-                base.clone(),
-                &objective,
-                limits,
-                &mut admission,
-            );
-            if accepts {
-                assert!(checked.is_ok(), "{checked:?}");
-            } else {
-                assert!(
-                    matches!(checked, Err(ProbabilityDocumentError::ObjectiveMismatch)),
-                    "{checked:?}"
-                );
-            }
-        }
-        assert_eq!(
-            graph.states.keys().collect::<Vec<_>>(),
-            original_states.keys().collect::<Vec<_>>()
-        );
-        assert_eq!(graph.initial_states, vec![key(0)]);
-        assert!(matches!(
-            root_at(&mut graph, &key(3)),
-            Err(ProbabilityDocumentError::Malformed)
-        ));
-    }
-
-    #[trace("FR-202-AC-51")]
-    #[test]
-    fn rooted_members_pay_exact_work_and_storage_without_duplicate_or_zero_support() {
-        use filament_exact::IntegerDecimalBudget as _;
-        let graph = graph();
-        let mut limits = super::super::tests::limits();
-        // Three keys: queue + state + output scan, and all four stored edges.
-        let work = 3 * 3 + 4;
-        let rows = key(1).as_bytes().len()
-            + key(2).as_bytes().len()
-            + 2 * std::mem::size_of::<ProbabilityProductKey>();
-        let peak = 7 + 3 * 5 * std::mem::size_of::<usize>() + rows;
-        limits.accounting.work_units = 5 + work;
-        limits.storage_bytes = u64::try_from(peak).unwrap();
-        for short in [None, Some("work"), Some("storage")] {
-            let mut bounded = limits;
-            if short == Some("work") {
-                bounded.accounting.work_units -= 1;
-            }
-            if short == Some("storage") {
-                bounded.storage_bytes -= 1;
-            }
-            let cancel = Cancel::new();
-            let mut meter = bounded.accounting_meter(&cancel);
-            let mut storage = 7;
-            let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
-                &mut storage,
-                bounded.storage_bytes,
-                &cancel,
-            );
-            admission.work(5).unwrap();
-            let result = rooted_members(&graph, &[key(2)], &mut admission);
-            match short {
-                None => {
-                    assert_eq!(result.unwrap(), (vec![key(1)], vec![key(2)]));
-                    assert_eq!(
-                        storage,
-                        u64::try_from(7 + rows).unwrap(),
-                        "only scratch is released"
-                    );
-                    assert_eq!(meter.consumed(LimitKind::WorkUnits), 5 + work);
-                }
-                Some("work") => assert!(
-                    matches!(result, Err(ProbabilityDocumentError::Accounting(cause)) if cause.limit_kind == LimitKind::WorkUnits && cause.limit == 5 + work - 1 && cause.consumed == cause.limit)
-                ),
-                Some("storage") => assert!(
-                    matches!(result, Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual }) if bound == limits.storage_bytes - 1 && actual == limits.storage_bytes)
-                ),
-                _ => unreachable!(),
-            }
-        }
-    }
-
-    #[trace("FR-202-AC-51")]
-    #[test]
-    fn root_membership_preserves_cancellation_during_the_original_pass() {
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering},
-            Arc, OnceLock,
-        };
-        for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let slot = Arc::new(OnceLock::<Cancel>::new());
-            let weak = Arc::downgrade(&slot);
-            let polls = Arc::new(AtomicUsize::new(0));
-            let observed = Arc::clone(&polls);
-            let cancel = Cancel::observing(move || {
-                if observed.fetch_add(1, Ordering::Relaxed) + 1 == 8 {
-                    weak.upgrade().unwrap().get().unwrap().cancel(cause);
-                }
-            });
-            slot.set(cancel.clone()).unwrap();
-            let limits = super::super::tests::limits();
-            let mut meter = limits.accounting_meter(&cancel);
-            let mut storage = 7;
-            let mut admission = ProbabilityKeyAdmission::new(
-                &mut meter,
-                &mut storage,
-                limits.storage_bytes,
-                &cancel,
-            );
-            let result = rooted_members(&graph(), &[key(2)], &mut admission);
-            assert!(
-                matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
-                "{result:?}"
-            );
-            assert_eq!(polls.load(Ordering::Relaxed), 8);
-            assert!(meter.consumed(LimitKind::WorkUnits) < 13);
-            assert!(storage >= 7, "original storage is never reset");
-        }
-    }
-}
-
 /// Borrow traversal keys; only the two canonical objective lists retain copies.
 fn rooted_members(
     graph: &CheckerGraph,
@@ -1725,4 +1514,219 @@ pub(super) fn replay_exact_initial_value<'a>(
     } else {
         crate::ProbabilityWitnessReplay::Parity
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{CancelCause, LimitKind};
+    use ix_trace_rs::trace;
+
+    fn key(index: usize) -> ProbabilityProductKey {
+        super::super::tests::fixture_key(index)
+    }
+
+    fn graph() -> CheckerGraph {
+        let edge = |to, probability| ProbabilityEdge {
+            target: key(to),
+            probability: if to == 1 {
+                Rational::new(1_i64.into(), 2_i64.into()).unwrap()
+            } else {
+                rational(probability)
+            },
+        };
+        CheckerGraph {
+            initial: key(0),
+            initial_states: vec![key(0), key(4)],
+            states: BTreeMap::from([
+                (
+                    key(0),
+                    CheckerState {
+                        terminal: None,
+                        choices: vec![vec![edge(1, 1), edge(1, 1)], vec![edge(2, 1), edge(3, 0)]],
+                    },
+                ),
+                (
+                    key(1),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+                (
+                    key(2),
+                    CheckerState {
+                        terminal: Some(false),
+                        choices: Vec::new(),
+                    },
+                ),
+                (
+                    key(3),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+                (
+                    key(4),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+            ]),
+            scheduler_actions: Default::default(),
+            actions_by_state: None,
+        }
+    }
+
+    #[trace("FR-202-AC-51")]
+    #[test]
+    fn a_rooted_base_rejects_only_other_root_objective_members() {
+        let mut graph = graph();
+        let original_states = graph.states.clone();
+        let limits = super::super::tests::limits();
+        let mut base = super::super::tests::document();
+        base.event = Some(ProbabilityStateEvent::Until);
+        base.targets = vec![key(1)];
+        base.failures = vec![key(2)];
+        let offered = |base: &ProbabilityCertificateDocument| {
+            let bytes =
+                writer::encode_fair_profile(base, limits, &Cancel::new(), false, false, &[], &[])
+                    .unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()["objective"].clone()
+        };
+        let genuine = offered(&base);
+        let mut other = base.clone();
+        other.targets.push(key(4));
+        let forgery = offered(&other);
+        for (objective, accepts) in [(genuine, true), (forgery, false)] {
+            let cancel = Cancel::new();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                limits.storage_bytes,
+                &cancel,
+            );
+            let checked = admit_rooted_base(
+                &mut graph,
+                &key(0),
+                base.clone(),
+                &objective,
+                limits,
+                &mut admission,
+            );
+            if accepts {
+                assert!(checked.is_ok(), "{checked:?}");
+            } else {
+                assert!(
+                    matches!(checked, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+                    "{checked:?}"
+                );
+            }
+        }
+        assert_eq!(
+            graph.states.keys().collect::<Vec<_>>(),
+            original_states.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(graph.initial_states, vec![key(0)]);
+        assert!(matches!(
+            root_at(&mut graph, &key(3)),
+            Err(ProbabilityDocumentError::Malformed)
+        ));
+    }
+
+    #[trace("FR-202-AC-51")]
+    #[test]
+    fn rooted_members_pay_exact_work_and_storage_without_duplicate_or_zero_support() {
+        use filament_exact::IntegerDecimalBudget as _;
+        let graph = graph();
+        let mut limits = super::super::tests::limits();
+        // Three keys: queue + state + output scan, and all four stored edges.
+        let work = 3 * 3 + 4;
+        let rows = key(1).as_bytes().len()
+            + key(2).as_bytes().len()
+            + 2 * std::mem::size_of::<ProbabilityProductKey>();
+        let peak = 7 + 3 * 5 * std::mem::size_of::<usize>() + rows;
+        limits.accounting.work_units = 5 + work;
+        limits.storage_bytes = u64::try_from(peak).unwrap();
+        for short in [None, Some("work"), Some("storage")] {
+            let mut bounded = limits;
+            if short == Some("work") {
+                bounded.accounting.work_units -= 1;
+            }
+            if short == Some("storage") {
+                bounded.storage_bytes -= 1;
+            }
+            let cancel = Cancel::new();
+            let mut meter = bounded.accounting_meter(&cancel);
+            let mut storage = 7;
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                bounded.storage_bytes,
+                &cancel,
+            );
+            admission.work(5).unwrap();
+            let result = rooted_members(&graph, &[key(2)], &mut admission);
+            match short {
+                None => {
+                    assert_eq!(result.unwrap(), (vec![key(1)], vec![key(2)]));
+                    assert_eq!(
+                        storage,
+                        u64::try_from(7 + rows).unwrap(),
+                        "only scratch is released"
+                    );
+                    assert_eq!(meter.consumed(LimitKind::WorkUnits), 5 + work);
+                }
+                Some("work") => assert!(
+                    matches!(result, Err(ProbabilityDocumentError::Accounting(cause)) if cause.limit_kind == LimitKind::WorkUnits && cause.limit == 5 + work - 1 && cause.consumed == cause.limit)
+                ),
+                Some("storage") => assert!(
+                    matches!(result, Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual }) if bound == limits.storage_bytes - 1 && actual == limits.storage_bytes)
+                ),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[trace("FR-202-AC-51")]
+    #[test]
+    fn root_membership_preserves_cancellation_during_the_original_pass() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc, OnceLock,
+        };
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let slot = Arc::new(OnceLock::<Cancel>::new());
+            let weak = Arc::downgrade(&slot);
+            let polls = Arc::new(AtomicUsize::new(0));
+            let observed = Arc::clone(&polls);
+            let cancel = Cancel::observing(move || {
+                if observed.fetch_add(1, Ordering::Relaxed) + 1 == 8 {
+                    weak.upgrade().unwrap().get().unwrap().cancel(cause);
+                }
+            });
+            slot.set(cancel.clone()).unwrap();
+            let limits = super::super::tests::limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 7;
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                limits.storage_bytes,
+                &cancel,
+            );
+            let result = rooted_members(&graph(), &[key(2)], &mut admission);
+            assert!(
+                matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
+                "{result:?}"
+            );
+            assert_eq!(polls.load(Ordering::Relaxed), 8);
+            assert!(meter.consumed(LimitKind::WorkUnits) < 13);
+            assert!(storage >= 7, "original storage is never reset");
+        }
+    }
 }
