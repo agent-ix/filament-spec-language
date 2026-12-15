@@ -3533,7 +3533,7 @@ fn check_formula<S: SubjectSystem>(
         ),
         Ok(_) => (no_value(), Vec::new()),
         Err(refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)) => {
-            Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
+            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => {
             return Err(fault("temporal-evaluation"))
@@ -3700,7 +3700,7 @@ fn undefined_letter<S: SubjectSystem>(
             })))
         }
         Err(refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)) => {
-            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
+            Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
