@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Canonical root admission. Keep original payloads and their ordering
-//! handles, never a resident key or fingerprint array when bounded.
+//! Canonical root admission. Only evaluator payloads stay resident when
+//! bounded. Their records and sorted offsets live in the same journal.
 
 use super::*;
 use crate::model_check::spill::Journal;
@@ -18,7 +18,11 @@ pub(super) enum Seeded {
 enum Keys {
     Memory(Vec<(Vec<u8>, Option<Vec<u8>>)>),
     // Records contain length, optional fixed-width digest, and key.
-    Disk(Option<Journal>),
+    Disk {
+        file: Option<Journal>,
+        records_end: u64,
+        ordered: u64,
+    },
 }
 
 pub(super) struct Seeds {
@@ -35,7 +39,11 @@ impl Seeds {
             known: SeenSet::new(),
             scratch: None,
             keys: if ceiling.is_some() {
-                Keys::Disk(None)
+                Keys::Disk {
+                    file: None,
+                    records_end: 0,
+                    ordered: 0,
+                }
             } else {
                 Keys::Memory(Vec::new())
             },
@@ -44,10 +52,20 @@ impl Seeds {
 
     #[cfg(all(test, feature = "test-support"))]
     fn measure(&self, transient: usize) {
-        if let (Some(scratch), Keys::Disk(Some(journal))) = (&self.scratch, &self.keys) {
+        if let (
+            Some(scratch),
+            Keys::Disk {
+                file: Some(journal),
+                ..
+            },
+        ) = (&self.scratch, &self.keys)
+        {
             let fixed =
                 std::mem::size_of_val(self) - size_of::<SeenSet>() - size_of::<Option<Scratch>>();
-            let bytes = self.known.root_storage_bytes(scratch) + (fixed + transient) as u64;
+            // The payload vector has no index fields. Count its fixed header
+            // alongside both journal cursors and the unbuffered file.
+            let bytes = self.known.root_storage_bytes(scratch)
+                + (fixed + transient + size_of::<Vec<()>>()) as u64;
             assert!(!journal.is_empty());
             PEAK.with(|peak| peak.set(peak.get().max(bytes)));
         }
@@ -58,7 +76,7 @@ impl Seeds {
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
     fn stage<T>(
         &mut self,
-        roots: &mut Vec<(usize, Option<T>)>,
+        roots: &mut Vec<T>,
         state: T,
         key: Vec<u8>,
         digest: Option<Vec<u8>>,
@@ -72,14 +90,13 @@ impl Seeds {
             self.measure(transient);
             return Ok(());
         }
-        let handle = match &mut self.keys {
+        match &mut self.keys {
             Keys::Memory(keys) => {
                 let handle = keys.len();
                 self.known.insert(&key, handle, None, &mut self.scratch)?;
                 keys.push((key, digest));
-                handle
             }
-            Keys::Disk(file) => {
+            Keys::Disk { file, .. } => {
                 let journal = match file {
                     Some(journal) => journal,
                     None => file.insert(Journal::new(&mut self.scratch)?),
@@ -96,10 +113,9 @@ impl Seeds {
                     journal.append(&bytes)?;
                 }
                 journal.append(&key)?;
-                handle
             }
         };
-        roots.push((handle, Some(state)));
+        roots.push(state);
         #[cfg(all(test, feature = "test-support"))]
         self.measure(transient);
         Ok(())
@@ -108,33 +124,67 @@ impl Seeds {
     /// Equal digests keep the first canonical root, not the earliest
     /// declaration of any of the colliding keys.
     #[implements("FR-126-AC-33", "FR-126-AC-34")]
-    fn order<T>(
-        &mut self,
-        roots: &mut Vec<(usize, Option<T>)>,
-        width: usize,
-    ) -> Result<(), SpillStorageError> {
-        match &self.keys {
-            Keys::Memory(keys) => roots.sort_unstable_by(|a, b| keys[a.0].0.cmp(&keys[b.0].0)),
-            Keys::Disk(_) => self.known.order_roots(roots)?,
+    fn order<T>(&mut self, roots: &mut Vec<T>, width: usize) -> Result<(), SpillStorageError> {
+        if roots.is_empty() {
+            return Ok(());
         }
+        let compacted = match &mut self.keys {
+            Keys::Memory(keys) => {
+                let mut paired: Vec<_> = keys.drain(..).zip(roots.drain(..)).collect();
+                paired.sort_unstable_by(|((a, _), _), ((b, _), _)| a.cmp(b));
+                for (key, state) in paired {
+                    keys.push(key);
+                    roots.push(state);
+                }
+                0
+            }
+            Keys::Disk {
+                file,
+                records_end,
+                ordered,
+            } => {
+                let journal = file.as_mut().ok_or_else(Journal::invalid)?;
+                *records_end = journal.len();
+                *ordered = *records_end;
+                self.known.order_payloads(roots, |_| None, Some(journal))?;
+                journal.len()
+            }
+        };
         #[cfg(all(test, feature = "test-support"))]
-        self.measure(0);
+        {
+            self.measure(size_of::<[u64; 2]>());
+            self.keys.assert_disk_offsets(roots.len());
+        }
         self.known.reset_root_index()?;
         if width != 0 {
             let mut distinct = 0;
             for candidate in 0..roots.len() {
                 let mut buffer = [0; 16];
-                let digest = self.keys.digest(roots[candidate].0, &mut buffer[..width])?;
+                let handle = self.keys.handle(candidate)?;
+                let digest = self.keys.digest(handle, &mut buffer[..width])?;
                 if self.known.get(digest)?.is_none() {
                     self.known
                         .insert(digest, distinct, self.ceiling, &mut self.scratch)?;
                     roots.swap(distinct, candidate);
+                    match &mut self.keys {
+                        Keys::Memory(keys) => keys.swap(distinct, candidate),
+                        Keys::Disk { file, .. } => file
+                            .as_mut()
+                            .ok_or_else(Journal::invalid)?
+                            .append(&(handle as u64).to_le_bytes())?,
+                    }
                     distinct += 1;
                 }
                 #[cfg(all(test, feature = "test-support"))]
-                self.measure(std::mem::size_of_val(&buffer));
+                self.measure(std::mem::size_of_val(&buffer) + size_of::<[u64; 3]>());
             }
             roots.truncate(distinct);
+            match &mut self.keys {
+                Keys::Memory(keys) => keys.truncate(distinct),
+                Keys::Disk { ordered, .. } => *ordered = compacted,
+            }
+            #[cfg(all(test, feature = "test-support"))]
+            self.keys.assert_disk_offsets(roots.len());
         }
         Ok(())
     }
@@ -184,19 +234,20 @@ impl Seeds {
         }
         let width = options.map_or(0, |fp| fp.bits.byte_len());
         self.order(&mut roots, width)?;
-        for (handle, payload) in roots.iter_mut().take(max_states) {
-            let state = payload.take().expect("each root admitted once");
-            let len = self.keys.length(*handle, width)?;
+        let count = roots.len();
+        for (position, state) in roots.into_iter().take(max_states).enumerate() {
+            let handle = self.keys.handle(position)?;
+            let len = self.keys.length(handle, width)?;
             if let Err(cause) = admit(&state, len) {
                 return Ok(Some(Outcome::Stopped {
                     stats: graph.stats(0),
-                    frontier: self.keys.frontier(roots, graph, width)?,
+                    frontier: self.keys.frontier(count, graph, width)?,
                     cause,
                 }));
             }
             let reconstruction = system.reconstruction_with_identity(&state, identity)?;
             let (exact, digest) = if width == 0 {
-                let bytes = self.keys.take_key(*handle, width)?;
+                let bytes = self.keys.take_key(handle, width)?;
                 self.known
                     .insert(&bytes, graph.initial.len(), self.ceiling, &mut self.scratch)?;
                 (Some(bytes), None)
@@ -204,7 +255,7 @@ impl Seeds {
                 let mut buffer = [0; 16];
                 (
                     None,
-                    Some(self.keys.digest(*handle, &mut buffer[..width])?.to_vec()),
+                    Some(self.keys.digest(handle, &mut buffer[..width])?.to_vec()),
                 )
             };
             let id = graph.insert(state, reconstruction, exact, digest, 0, None);
@@ -212,10 +263,10 @@ impl Seeds {
             #[cfg(all(test, feature = "test-support"))]
             self.measure(width.max(size_of::<u64>()));
         }
-        if roots.len() > max_states {
+        if count > max_states {
             return Ok(Some(Outcome::Bounded {
                 stats: graph.stats(0),
-                frontier: self.keys.frontier(roots, graph, width)?,
+                frontier: self.keys.frontier(count, graph, width)?,
                 limit: Limit::States(max_states),
             }));
         }
@@ -228,7 +279,9 @@ impl Seeds {
         result: Result<Option<Outcome>, RetainError>,
     ) -> Result<Seeded, RetainError> {
         let close = match &mut self.keys {
-            Keys::Disk(Some(file)) => file.close(),
+            Keys::Disk {
+                file: Some(file), ..
+            } => file.close(),
             _ => Ok(()),
         };
         if matches!(result, Ok(None)) && close.is_ok() {
@@ -247,11 +300,46 @@ impl Seeds {
 }
 
 impl Keys {
+    #[cfg(all(test, feature = "test-support"))]
+    fn assert_disk_offsets(&self, count: usize) {
+        if let Self::Disk { file, ordered, .. } = self {
+            assert_eq!(file.as_ref().unwrap().len() - ordered, count as u64 * 8);
+        }
+    }
+
+    #[implements("FR-126-AC-34", "FR-126-AC-35")]
+    fn handle(&self, position: usize) -> Result<usize, SpillStorageError> {
+        match self {
+            Self::Memory(_) => Ok(position),
+            Self::Disk {
+                file,
+                records_end,
+                ordered,
+            } => {
+                let at = (position as u64)
+                    .checked_mul(8)
+                    .and_then(|offset| ordered.checked_add(offset))
+                    .ok_or_else(Journal::invalid)?;
+                let mut bytes = [0; 8];
+                file.as_ref()
+                    .ok_or_else(Journal::invalid)?
+                    .read_at(at, &mut bytes)?;
+                let offset = u64::from_le_bytes(bytes);
+                if offset >= *records_end || offset > usize::MAX as u64 {
+                    return Err(Journal::invalid());
+                }
+                Ok(offset as usize)
+            }
+        }
+    }
+
     #[implements("FR-126-AC-35")]
     fn length(&self, handle: usize, width: usize) -> Result<usize, SpillStorageError> {
         match self {
             Self::Memory(keys) => Ok(keys[handle].0.len()),
-            Self::Disk(file) => {
+            Self::Disk {
+                file, records_end, ..
+            } => {
                 let mut bytes = [0; 8];
                 let journal = file.as_ref().ok_or_else(Journal::invalid)?;
                 journal.read_at(handle as u64, &mut bytes)?;
@@ -260,7 +348,7 @@ impl Keys {
                     || (handle as u64)
                         .checked_add(8 + width as u64)
                         .and_then(|start| start.checked_add(len))
-                        .is_none_or(|end| end > journal.len())
+                        .is_none_or(|end| end > *records_end)
                 {
                     return Err(Journal::invalid());
                 }
@@ -276,7 +364,7 @@ impl Keys {
     ) -> Result<&'a [u8], SpillStorageError> {
         match self {
             Self::Memory(keys) => keys[handle].1.as_deref().ok_or_else(Journal::invalid),
-            Self::Disk(file) => {
+            Self::Disk { file, .. } => {
                 file.as_ref().ok_or_else(Journal::invalid)?.read_at(
                     (handle as u64)
                         .checked_add(8)
@@ -294,7 +382,7 @@ impl Keys {
         let len = self.length(handle, width)?;
         match self {
             Self::Memory(keys) => Ok(std::mem::take(&mut keys[handle].0)),
-            Self::Disk(file) => {
+            Self::Disk { file, .. } => {
                 let journal = file.as_ref().ok_or_else(Journal::invalid)?;
                 let start = (handle as u64)
                     .checked_add(8 + width as u64)
@@ -309,21 +397,19 @@ impl Keys {
     #[implements("FR-126-AC-34")]
     fn frontier<S, T, F, R>(
         &mut self,
-        roots: Vec<(usize, Option<S>)>,
+        count: usize,
         graph: &RetainedGraph<S, T, F, R>,
         width: usize,
     ) -> Result<Vec<StateKey>, SpillStorageError> {
-        roots
-            .into_iter()
-            .enumerate()
-            .map(|(i, (handle, _))| {
+        (0..count)
+            .map(|i| {
                 let key = if width == 0 && i < graph.initial.len() {
                     graph
                         .identity(graph.initial[i])
                         .expect("retained exact key")
                         .to_vec()
                 } else {
-                    self.take_key(handle, width)?
+                    self.take_key(self.handle(i)?, width)?
                 };
                 Ok(StateKey::from_canonical_bytes(key))
             })

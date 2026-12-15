@@ -66,10 +66,22 @@ impl SeenSet {
     /// canonical key. Reset the hash layout or close before any further use.
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
     pub fn order_roots<T>(&mut self, roots: &mut [(usize, T)]) -> Result<()> {
+        self.order_payloads(roots, |item| Some(item.0), None)
+    }
+
+    /// Kernel payloads carry no ordinal. Transfer the sorted disk handles
+    /// directly to the journal before the hash layout is reset.
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-126-AC-35")]
+    pub(crate) fn order_payloads<T>(
+        &mut self,
+        roots: &mut [T],
+        ordinal: impl Fn(&T) -> Option<usize>,
+        journal: Option<&mut super::Journal>,
+    ) -> Result<()> {
         if !self.memory.is_empty() || self.entries != roots.len() as u64 {
             return Err(invalid_segment("seen-set", "verify"));
         }
-        if roots.len() < 2 {
+        if roots.is_empty() || (roots.len() == 1 && journal.is_none()) {
             return Ok(());
         }
         let (Some(keys), Some(index)) = (&mut self.key_segment, &mut self.index_segment) else {
@@ -82,9 +94,9 @@ impl SeenSet {
             segment,
         };
         let mut offset = 0;
-        for (position, (ordinal, _)) in roots.iter().enumerate() {
+        for (position, root) in roots.iter().enumerate() {
             let [len, first] = order.read_pair(keys, 0, offset)?;
-            if first != *ordinal as u64 {
+            if ordinal(root).is_some_and(|expected| first != expected as u64) {
                 return Err(invalid_segment("seen-set", "verify"));
             }
             let start = offset
@@ -110,6 +122,19 @@ impl SeenSet {
         for last in (1..roots.len()).rev() {
             order.swap(roots, 0, last)?;
             order.sift(&mut roots[..last], 0)?;
+        }
+        if let Some(journal) = journal {
+            for position in 0..roots.len() {
+                let [start, len] = order.read(position)?;
+                let header = start
+                    .checked_sub(16)
+                    .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
+                let [stored_len, handle] = order.read_pair(keys, 0, header)?;
+                if stored_len != len {
+                    return Err(invalid_segment("seen-set", "verify"));
+                }
+                journal.append(&handle.to_le_bytes())?;
+            }
         }
         inject("seen-set", "flush", Some(segment))?;
         index
