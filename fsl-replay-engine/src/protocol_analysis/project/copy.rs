@@ -5,7 +5,9 @@ use super::{AssessedRootDraft, ProjectionRefusal};
 use filament_exact::ValueFundingError;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::budget::OutputAdmission;
+use ix_trace_rs::implements;
 
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn text(value: &str, owner: &mut OutputAdmission) -> Result<String, ProjectionRefusal> {
     owner
         .admit_work(u64::try_from(value.len()).map_err(|_| {
@@ -27,6 +29,7 @@ pub(super) fn text(value: &str, owner: &mut OutputAdmission) -> Result<String, P
     Ok(copied)
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn root(
     value: &AssessedRootDraft,
     owner: &mut OutputAdmission,

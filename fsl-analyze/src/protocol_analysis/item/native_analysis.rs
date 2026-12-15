@@ -37,6 +37,7 @@ fn invariant_report() -> EngineReport {
     )))
 }
 
+#[implements("FR-621-AC-37", "FR-621-AC-38")]
 fn accounting(
     index: RequestIndex,
     (budget, reached): (Option<RunBudget>, Option<RunLimit>),
@@ -66,6 +67,7 @@ fn accounting(
     accounting
 }
 
+#[implements("FR-621-AC-37")]
 fn finished(
     index: RequestIndex,
     engine: &Engine,
@@ -84,6 +86,7 @@ fn finished(
     )
 }
 
+#[implements("FR-276-AC-7", "FR-289-AC-3")]
 fn projection(
     index: RequestIndex,
     engine: &Engine,
@@ -126,6 +129,7 @@ fn projection(
     Ok(report.with_accounting(accounting(index, controls)))
 }
 
+#[implements("FR-276-AC-7", "FR-289-AC-3")]
 fn realizability<'p>(
     index: RequestIndex,
     engine: &Engine,

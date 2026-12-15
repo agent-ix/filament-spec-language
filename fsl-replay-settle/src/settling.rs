@@ -231,6 +231,7 @@ pub(crate) fn checked_record_value(
 }
 
 /// Retain native protocol observations without copying its structural key.
+#[implements("FR-289-AC-3")]
 pub(crate) fn protocol_metadata(
     mut record: TerminalRecord,
     key: std::sync::Arc<fsl_replay_base::proof_result::protocol_key::ProtocolAnalysisKey>,

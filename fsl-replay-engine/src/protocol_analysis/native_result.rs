@@ -6,8 +6,10 @@ use super::realize::RealizabilityRequest;
 use super::{AnalysisOutcome, ProtocolAnalysisKey};
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::Cancel;
+use ix_trace_rs::implements;
 
 /// Compare the complete selected declaration without rebuilding a qualified name.
+#[implements("FR-289-AC-3")]
 pub(super) fn definition_matches(
     package: &CheckedPackageV2,
     protocol: &filament_contract_model::CheckedNodeId,
@@ -62,6 +64,7 @@ enum OriginalRequest<'r, 'p> {
 /// }
 /// ```
 #[derive(Debug)]
+#[implements("FR-289-AC-3")]
 pub struct ProtocolAnalysisResult<'r, 'p, A, C> {
     key: ProtocolAnalysisKey,
     outcome: AnalysisOutcome<A, C>,

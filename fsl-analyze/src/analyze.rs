@@ -6460,6 +6460,7 @@ fn terminal(record: TerminalRecord) -> AnalysisSettlement {
 
 /// Complete accounting once for a protocol verdict already decided by its
 /// original native operation, before independently owned diagnostic output.
+#[implements("FR-621-AC-37", "FR-226-AC-13")]
 pub(crate) fn finish_protocol_analysis(
     index: RequestIndex,
     engine: &Engine,

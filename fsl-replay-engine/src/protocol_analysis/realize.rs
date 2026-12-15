@@ -664,6 +664,7 @@ struct Admitted<'a, O: RealizabilityOperations> {
     open_range: bool,
 }
 
+#[implements("FR-289-AC-3")]
 fn admit<'a, O: RealizabilityOperations>(
     operations: &O,
     package: &CheckedPackageV2,
@@ -871,6 +872,7 @@ pub fn realize_accounted<O: RealizabilityOperations>(
 }
 
 /// Execute the fixed native arena once, retaining its original checked request.
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 pub fn realize_native<'r, 'p>(
     package: &'p CheckedPackageV2,
     request: &'r RealizabilityRequest<'p>,

@@ -231,6 +231,7 @@ pub type ProjectionOutcome = (
 
 /// Execute the concrete native projection under the original request and output owner.
 /// Generic producer operations cannot construct this immutable completion.
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 pub fn project_native<'r, 'p>(
     package: &'p CheckedPackageV2,
     request: &'r ProjectionRequest,
@@ -628,6 +629,7 @@ fn project_inner<O: ProjectionOperations>(
     }
 }
 
+#[implements("FR-573-AC-2", "FR-573-AC-3", "FR-573-AC-5", "FR-276-AC-7")]
 fn replay_candidate<O: ProjectionOperations>(
     operations: &O,
     structure: &O::Structure,

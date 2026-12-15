@@ -330,6 +330,7 @@ impl AssessedRoot {
 /// # Errors
 ///
 /// [`WalkDisagreement`] naming what disagrees.
+#[implements("FR-573-AC-2", "FR-573-AC-3")]
 pub fn replay_projection_counterexample(
     structure: &GlobalStructure,
     counterexample: &ProjectionCounterexample,
@@ -338,6 +339,7 @@ pub fn replay_projection_counterexample(
     replay_projection_inner(structure, counterexample, max_depth, None, &mut None)
 }
 
+#[implements("FR-573-AC-2", "FR-573-AC-3", "FR-1051-AC-43")]
 pub(super) fn replay_projection_controlled(
     structure: &GlobalStructure,
     counterexample: &ProjectionCounterexample,

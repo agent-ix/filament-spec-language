@@ -437,6 +437,7 @@ fn observation_storage<T>(count: usize, owner: &mut OutputAdmission) -> Result<V
     })
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn observation_storage_funded<T>(count: usize, owner: &mut OutputAdmission) -> Result<Vec<T>, filament_exact::ValueFundingError<OutputAdmissionFailure>> {
     use filament_exact::ValueFundingError;
     owner.admit_work(1).map_err(ValueFundingError::Policy)?;
@@ -471,6 +472,7 @@ fn copy_observation_node(
     })
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 pub(super) fn copy_observation_node_funded(
     node: &CheckedNodeId,
     owner: &mut OutputAdmission,

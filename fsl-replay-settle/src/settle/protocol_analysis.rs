@@ -2,6 +2,7 @@
 //! Original-request native protocol execution and one-time publication.
 
 use std::sync::Arc;
+use ix_trace_rs::implements;
 
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::{Cancel, ValueFundingError};
@@ -76,6 +77,7 @@ enum Observations {
 /// }
 /// ```
 #[derive(Debug)]
+#[implements("FR-289-AC-3")]
 pub struct ProtocolAnalysisArtifact {
     key: Arc<ProtocolAnalysisKey>,
     observations: Observations,
@@ -170,6 +172,7 @@ impl ProtocolAnalysisArtifact {
 }
 
 /// Execute and publish a native projection under one exclusive original owner.
+#[implements("FR-289-AC-3", "FR-573-AC-1", "FR-573-AC-2", "FR-573-AC-3", "FR-573-AC-4", "FR-573-AC-5", "FR-573-AC-6", "FR-573-AC-7", "FR-1051-AC-43")]
 pub fn settle_protocol_projection(
     index: RequestIndex,
     backend: BackendId,
@@ -194,6 +197,7 @@ pub fn settle_protocol_projection(
     finish_projection(index, backend, completed, budget, output)
 }
 
+#[implements("FR-289-AC-3", "FR-226-AC-13", "FR-621-AC-37")]
 fn finish_projection(
     index: RequestIndex,
     backend: BackendId,
@@ -244,6 +248,7 @@ fn finish_projection(
 }
 
 /// Execute and publish a native realizability search under its original owner.
+#[implements("FR-289-AC-3", "FR-573-AC-1", "FR-573-AC-2", "FR-573-AC-3", "FR-573-AC-4", "FR-573-AC-5", "FR-573-AC-6", "FR-573-AC-7", "FR-1051-AC-43")]
 pub fn settle_protocol_realizability<'p>(
     index: RequestIndex,
     backend: BackendId,
@@ -271,6 +276,7 @@ pub fn settle_protocol_realizability<'p>(
     finish_realizability(index, backend, completed, budget, output)
 }
 
+#[implements("FR-289-AC-3", "FR-226-AC-13", "FR-621-AC-37")]
 fn finish_realizability(
     index: RequestIndex,
     backend: BackendId,
@@ -333,6 +339,7 @@ fn reached<A, C>(outcome: &AnalysisOutcome<A, C>) -> Option<RunLimit> {
     }
 }
 
+#[implements("FR-226-AC-13", "FR-276-AC-4")]
 fn cancelled(
     index: RequestIndex,
     backend: BackendId,
@@ -356,6 +363,7 @@ fn cancelled(
     )
 }
 
+#[implements("FR-289-AC-3", "FSpec-FR-331-AC-87")]
 fn publish(
     index: RequestIndex,
     backend: BackendId,
@@ -425,6 +433,7 @@ fn publish(
     ))
 }
 
+#[implements("FSpec-FR-331-AC-87")]
 fn copy_root(
     path: &RuntimeValuePath,
     output: &mut OutputAdmission,
