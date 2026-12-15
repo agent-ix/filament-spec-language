@@ -50,6 +50,7 @@ pub fn copy_policy_delay(
 ///
 /// # Errors
 /// Original scalar/native accounting, cancellation or allocation failure.
+#[implements("FR-1011-AC-2", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
 pub fn policy_tick_duration(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
     operation: &str,
