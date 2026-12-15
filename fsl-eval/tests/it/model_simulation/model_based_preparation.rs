@@ -369,6 +369,77 @@ fn a_prepared_cache_hit_observes_the_original_cancellation_handle() {
 
 #[trace("FR-752-AC-26")]
 #[test]
+fn a_direct_sole_entry_hit_uses_its_original_ledger_and_cancel_before_admission() {
+    let mut world = temporal_world();
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let request = request(&world, &initial, 10_000);
+    let prepared_work = with_input(&world, u64::MAX, &Cancel::new(), |input, ledger| {
+        input.prepare_model_based_target(&request).unwrap();
+        let before = ledger.lock().unwrap().consumed();
+        let record = run_model_based_test(
+            ModelBasedTestInput::Package(&input),
+            &request,
+            &NativeAdmission,
+            &Cancel::new(),
+        )
+        .expect("a genuine direct hit runs from the prepared original owner");
+        assert_eq!(record.result, ModelBasedTestEvidence::Tested);
+        assert_eq!(record.counts.generated, 1);
+        assert!(ledger.lock().unwrap().consumed().work > before.work);
+        before.work
+    });
+    for cancelled in [false, true] {
+        let original_cancel = Cancel::new();
+        let work = if cancelled { u64::MAX } else { prepared_work };
+        with_input(&world, work, &original_cancel, |input, ledger| {
+            input.prepare_model_based_target(&request).unwrap();
+            let paid_before = ledger.lock().unwrap().consumed();
+            if cancelled {
+                original_cancel.cancel(CancelCause::Deadline);
+            }
+            let admission = CountAdmission::default();
+            let other_healthy_handle = Cancel::new();
+            let stop = native_stop(
+                run_model_based_test(
+                    ModelBasedTestInput::Package(&input),
+                    &request,
+                    &admission,
+                    &other_healthy_handle,
+                )
+                .expect_err("the direct hit cannot replace its original allowance or cancellation"),
+            );
+            assert_eq!(admission.0.get(), 0);
+            assert_eq!(other_healthy_handle.cause(), None);
+            match stop {
+                CheckedTraversalBudgetError::Cancelled { cause, paid, locus } if cancelled => {
+                    assert_eq!(cause, CancelCause::Deadline);
+                    assert_eq!(paid, paid_before);
+                    assert_eq!(locus.form, "prepared-model-target");
+                }
+                CheckedTraversalBudgetError::Exhausted {
+                    denied,
+                    bound,
+                    paid,
+                    locus,
+                } if !cancelled => {
+                    assert_eq!(bound, prepared_work);
+                    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+                    assert_eq!(denied.amount, 1);
+                    assert_eq!(paid, paid_before);
+                    assert_eq!(locus.form, "prepared-model-target");
+                    let original = ledger.lock().unwrap();
+                    assert_eq!(original.first_unpaid(), Some(denied));
+                    assert_eq!(original.first_unpaid_locus(), Some(locus));
+                }
+                other => panic!("the direct hit keeps the actual original stop: {other:?}"),
+            }
+            assert_eq!(ledger.lock().unwrap().consumed(), paid_before);
+        });
+    }
+}
+
+#[trace("FR-752-AC-26")]
+#[test]
 fn identical_reference_binding_preserves_preparation_but_ledger_or_policy_rebind_refuses() {
     let mut world = temporal_world();
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
