@@ -1701,14 +1701,18 @@ fn an_image_outside_an_abstract_unit_bound_is_initial_not_abstract() {
 /// Check all item bytes, including certificate decision and replay evidence.
 /// Only the admitted ceiling itself differs between the two documents.
 fn native_spill_parity(
-    ws: &Workspace,
-    path: &std::path::Path,
+    prepare: impl Fn(&Workspace) -> std::path::PathBuf,
     selected: fsl_analyze::model_check::FingerprintOptions,
 ) -> Value {
     use crate::analyze_cli_support::native_with_search_controls;
+    let execute = |fp, ceiling| {
+        let ws = Workspace::new("native-spill-parity");
+        let path = prepare(&ws);
+        native_with_search_controls(&ws, &path, fp, ceiling)
+    };
     let run = |fp| {
-        let memory = native_with_search_controls(ws, path, fp, None);
-        let disk = native_with_search_controls(ws, path, fp, Some(1024));
+        let memory = execute(fp, None);
+        let disk = execute(fp, Some(1024));
         let mut items = disk["items"].clone();
         for item in items.as_array_mut().expect("native result items") {
             if let Some(accounting) = item["accounting"].as_object_mut() {
@@ -1772,17 +1776,17 @@ fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
     for (vault, expected) in [(Vault::Secure, "inconclusive"), (Vault::Leaky, "refuted")] {
         let (unit, model, snapshots) =
             request_files_over_starts(vault, false, &STARTS, &non_interference(EQUAL_INPUTS));
-        let ws = Workspace::new(&format!("native-hyper-search-{expected}"));
-        let path = request_over(
-            &ws,
-            &unit,
-            &model,
-            &snapshots,
-            json!({"items":[{"claim":"NonInterference"}],"invocation":crate::analyze_cli_support::function_invocation()}),
-        );
+        let prepare = |ws: &Workspace| {
+            request_over(
+                ws,
+                &unit,
+                &model,
+                &snapshots,
+                json!({"items":[{"claim":"NonInterference"}],"invocation":crate::analyze_cli_support::function_invocation()}),
+            )
+        };
         let document = native_spill_parity(
-            &ws,
-            &path,
+            prepare,
             FingerprintOptions {
                 bits: FingerprintBits::Bits64,
                 seed: FingerprintSeed::from_hex(&"54".repeat(32)).expect("selected seed"),
@@ -1805,15 +1809,15 @@ fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
     let body = refinement("Same", "self.value", "")
         + &refinement("Off", "if self.value = 0 then 1 else self.value", "");
-    let ws = Workspace::new("native-refinement-search");
-    let path = refinement_request(
-        &ws,
-        &body,
-        json!([{"claim":"Same","kind":"refinement","temporal":{"item_kind":"refinement"}},{"claim":"Off","kind":"refinement","temporal":{"item_kind":"refinement","abstract_subject":abstract_start("spec-start-one")}}]),
-    );
+    let prepare = |ws: &Workspace| {
+        refinement_request(
+            ws,
+            &body,
+            json!([{"claim":"Same","kind":"refinement","temporal":{"item_kind":"refinement"}},{"claim":"Off","kind":"refinement","temporal":{"item_kind":"refinement","abstract_subject":abstract_start("spec-start-one")}}]),
+        )
+    };
     let document = native_spill_parity(
-        &ws,
-        &path,
+        prepare,
         FingerprintOptions {
             bits: FingerprintBits::Bits64,
             seed: FingerprintSeed::from_hex(&"55".repeat(32)).expect("selected seed"),
@@ -1844,17 +1848,17 @@ fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
         crate::relation_claims_support::DETERMINISTIC
     );
     let (unit, model, snapshots) = request_files_over_starts(Vault::Secure, false, &STARTS, &body);
-    let ws = Workspace::new("native-relation-search");
-    let path = request_over(
-        &ws,
-        &unit,
-        &model,
-        &snapshots,
-        json!({"items":[{"claim":"Det"},{"claim":"No"}],"invocation":crate::analyze_cli_support::function_invocation()}),
-    );
+    let prepare = |ws: &Workspace| {
+        request_over(
+            ws,
+            &unit,
+            &model,
+            &snapshots,
+            json!({"items":[{"claim":"Det"},{"claim":"No"}],"invocation":crate::analyze_cli_support::function_invocation()}),
+        )
+    };
     let document = native_spill_parity(
-        &ws,
-        &path,
+        prepare,
         FingerprintOptions {
             bits: FingerprintBits::Bits64,
             seed: FingerprintSeed::from_hex(&"56".repeat(32)).expect("selected seed"),
