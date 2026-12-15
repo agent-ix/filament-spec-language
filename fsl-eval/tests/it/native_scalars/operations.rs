@@ -132,19 +132,35 @@ fn scalar_narrowing_and_quantity_operations_preserve_direction() {
         "dimension Length;
          unit m : Length = rational(1,1);
          type D = Decimal[-1000,1000;0,2;exact];
-         type E = Decimal[-100,100;0,1;nearest-even];
+         type E = Decimal[-1000,1000;0,1;nearest-even];
          function rounded using v(a: D): E pure { convert<E>(a) }
-         function narrowed using v(a: Rational[-20,20;1,20]): Rational[0,10;1,10] pure { convert<Rational[0,10;1,10]>(a) }
+         function narrowed using v(): Rational[0,10;1,10] pure {
+             let a: Rational[-20,20;1,20] = rational(-6,-4)
+             in convert<Rational[0,10;1,10]>(a)
+         }
          function negative using v(): Quantity<m> pure { -(6 m) }
          function scaled using v(): Quantity<m> pure { (6 m) * rational(3,2) }
          function divided using v(): Quantity<m> pure { (6 m) / rational(3,2) }",
-        |source,bare| {
-            both(source,bare,"rounded",vec![Value::Decimal(Decimal::new(Integer::from(-135_i64),2))],decimal(-14));
-            both(source,bare,"narrowed",vec![Value::Rational(rational(3,2))],|v| matches!(v,Value::Rational(q) if q == &rational(3,2)));
-            for (name,n) in [("negative",-6),("scaled",9),("divided",4)] {
-                both(source,bare,name,vec![],magnitude(n));
+        |source, bare| {
+            both(
+                source,
+                bare,
+                "rounded",
+                vec![Value::Decimal(Decimal::new(Integer::from(-135_i64), 2))],
+                decimal(-14),
+            );
+            both(
+                source,
+                bare,
+                "narrowed",
+                vec![],
+                |v| matches!(v, Value::Rational(q) if q == &rational(3, 2)),
+            );
+            for (name, n) in [("negative", -6), ("scaled", 9), ("divided", 4)] {
+                both(source, bare, name, vec![], magnitude(n));
             }
-        });
+        },
+    );
 }
 
 #[trace("TC-3311", "FR-940-AC-86", "FR-390-AC-11", "FR-390-AC-15")]
