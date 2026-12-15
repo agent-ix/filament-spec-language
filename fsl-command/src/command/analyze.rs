@@ -2492,7 +2492,7 @@ fn admitted_universal_hyper(hyper: &filament_checked::model::hyper::CheckedHyper
 /// request yet: the source settlement keeps its capability there. A denied
 /// native charge, a typed refusal or an internal fault is the request's own
 /// outcome and is never retried over the source.
-#[implements("FR-940-AC-65", "FR-254-AC-16")]
+#[implements("FR-940-AC-65", "FR-940-AC-67")]
 fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
     match failure {
         PackageRunError::Pending(_) | PackageRunError::Policy(_) => true,
