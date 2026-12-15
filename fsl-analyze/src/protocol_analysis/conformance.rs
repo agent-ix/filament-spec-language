@@ -1973,6 +1973,7 @@ pub(crate) fn package_global_recording_item<'a>(
     "FR-990-AC-11"
 )]
 #[implements("FR-621-AC-37")]
+#[implements("FR-1051-AC-43")]
 pub(crate) fn package_global_behavior_item<'a>(
     index: fsl_foundation::RequestIndex,
     kind: filament_checked::model::capability::Capability,
@@ -2307,6 +2308,7 @@ fn missing_role_report(
     "FR-990-AC-11"
 )]
 #[implements("FR-621-AC-37")]
+#[implements("FR-1051-AC-43")]
 pub(crate) fn global_behavior_item<'a>(
     index: fsl_foundation::RequestIndex,
     kind: filament_checked::model::capability::Capability,
@@ -2872,6 +2874,7 @@ fn conformance_system<'a, M: fsl_eval::simulation::protocol::MemoryModel>(
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
 )]
 #[implements("FR-621-AC-37")]
+#[implements("FR-1051-AC-43")]
 fn every_behavior_result(
     index: fsl_foundation::RequestIndex,
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
@@ -3083,6 +3086,7 @@ impl PartialEq for ConformanceReplayRefusal {
 impl Eq for ConformanceReplayRefusal {}
 
 /// Borrow the original checker limit for the existing public diagnostic view.
+#[implements("FR-991-AC-5")]
 fn global_replay_limit(
     refusal: &fsl_replay::ReplayRefusal,
 ) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
@@ -3102,6 +3106,7 @@ fn global_replay_limit(
 }
 
 impl ConformanceReplayRefusal {
+    #[implements("FR-991-AC-3", "FR-991-AC-5")]
     fn checker(refusal: fsl_replay::ReplayRefusal) -> Self {
         use fsl_replay::{ModelTraceRefusal, ReplayRefusal};
         use fsl_semantics::model::observation::AdmissionFailure;
@@ -3243,6 +3248,7 @@ impl CatalogCoded for ConformanceReplayRefusal {
     }
 
     #[implements("FR-531-AC-30")]
+    #[implements("FR-991-AC-5")]
     fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         if let Some(refusal) = self.checker.as_deref() {
             if let Some(limit) = global_replay_limit(refusal) {
@@ -3289,6 +3295,7 @@ impl CatalogCoded for ConformanceReplayRefusal {
 #[implements("FR-255-AC-49")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[cfg(any(test, feature = "test-support"))]
+#[implements("FR-991-AC-1", "FR-991-AC-5")]
 pub fn replay_counterexample(
     selection: ConformanceReplaySelection<'_, '_, '_>,
     counterexample: &ConformanceCounterexample,

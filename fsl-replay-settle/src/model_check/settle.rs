@@ -2123,6 +2123,7 @@ pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row
 /// fault. Cancellation keeps its original cause in the existing stopped row.
 #[implements("FR-127-AC-3")]
 #[implements("FR-1051-AC-43", "FR-128-AC-20")]
+#[implements("FR-255-AC-1")]
 pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettlementError> {
     let refusal = match refusal {
         original @ ReplayRefusal::Admission(_)

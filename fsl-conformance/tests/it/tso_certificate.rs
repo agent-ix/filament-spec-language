@@ -35,6 +35,7 @@ use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use ix_trace_rs::trace;
+use ix_trace_rs::implements;
 use serde_json::{json, Value as Json};
 
 const PACKAGE: &str = "test/tso-certificate";
@@ -422,6 +423,7 @@ fn protocol_request<'a>(
     }
 }
 
+#[implements("FR-1051-AC-43")]
 fn certificate_request<'a>(
     documents: &'a Documents,
     package: &'a CheckedPackage,

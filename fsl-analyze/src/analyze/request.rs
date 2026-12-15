@@ -1394,6 +1394,7 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-940-AC-67")]
+#[implements("FR-1051-AC-43")]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,

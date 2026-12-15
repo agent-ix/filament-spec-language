@@ -2489,6 +2489,7 @@ pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> 
 /// Preserve the physical constructor failure or the original request-owner
 /// refusal without projecting or copying its certificate rejection locus.
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-255-AC-1", "FR-1051-AC-43")]
 pub(crate) fn model_settlement_refusal(
     error: fsl_replay::ModelCheckSettlementError,
 ) -> Result<Refusal, AnalyzeRefusal> {

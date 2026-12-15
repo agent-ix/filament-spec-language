@@ -47,6 +47,7 @@ pub enum GlobalConformanceScan {
 
 impl GlobalConformanceRequest<'_, '_> {
     #[implements("FR-1051-AC-43")]
+    #[implements("FR-991-AC-5")]
     fn bind(&self) -> Result<(), ReplayRefusal> {
         poll_cancel(self.cancel)?;
         if self.kind != filament_checked::model::capability::Capability::GlobalConformance
@@ -149,6 +150,7 @@ pub fn check_global_conformance_pending(
 }
 
 /// Cancellation at a native admission or expansion poll is the same original cut.
+#[implements("FR-1051-AC-43", "FR-896-AC-13", "FR-896-AC-14")]
 fn pending_check(
     request: &GlobalConformanceRequest<'_, '_>,
     owner: &mut OutputAdmission,
@@ -329,10 +331,12 @@ fn scan<M: MemoryModel>(
 }
 
 /// Retain the native instance in the witness under the same output owner.
+#[implements("FR-1051-AC-43")]
 fn retain_binding(
     binding: &ModelInstance,
     owner: &mut OutputAdmission,
 ) -> Result<ModelInstance, ReplayRefusal> {
+    #[implements("FR-1051-AC-43")]
     fn text(value: &str, owner: &mut OutputAdmission) -> Result<String, ReplayRefusal> {
         owner
             .admit_work(u64::try_from(value.len()).unwrap_or(u64::MAX))
@@ -384,6 +388,7 @@ fn reserve<T>(values: &mut Vec<T>, owner: &mut OutputAdmission) -> Result<(), Re
 /// # Errors
 /// Preserves the original native admission, step, state-key and resource refusal.
 #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
+#[implements("FR-991-AC-5")]
 pub fn replay_global_conformance(
     request: &GlobalConformanceRequest<'_, '_>,
     payload: &TemporalCounterexample<ProtocolTransition>,
@@ -446,6 +451,7 @@ pub fn replay_global_conformance(
     .map_err(|error| original_cancellation(request.cancel, error))
 }
 
+#[implements("FR-991-AC-5")]
 fn replay_in<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     payload: &TemporalCounterexample<ProtocolTransition>,
