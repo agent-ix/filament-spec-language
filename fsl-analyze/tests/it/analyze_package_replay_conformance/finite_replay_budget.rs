@@ -167,6 +167,7 @@ fn pending_then_false() -> String {
     ])
 }
 
+#[trace("FR-941-AC-16")]
 #[test]
 fn finite_replay_funds_each_position_buffer_before_reconstruction() {
     both_inputs(

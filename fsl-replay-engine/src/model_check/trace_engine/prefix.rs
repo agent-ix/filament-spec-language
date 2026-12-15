@@ -124,6 +124,7 @@ pub(super) struct Reconstruction<'a, S: SubjectSystem, Stop> {
     denied: fn(PolicyStateError) -> Stop,
 }
 
+#[implements("FR-941-AC-16")]
 pub(super) fn protocol_storage<'a, 's, M: MemoryModel>(
     ledger: &'a PlanLedger,
 ) -> Reconstruction<'a, ProtocolSystem<'s, M>, ProtocolStop> {
@@ -142,6 +143,7 @@ pub(super) fn protocol_storage<'a, 's, M: MemoryModel>(
 }
 
 impl<S: SubjectSystem, Stop> Reconstruction<'_, S, Stop> {
+    #[implements("FR-941-AC-16")]
     fn pay(&self, work: usize, bytes: usize) -> Result<(), Stop> {
         self.ledger
             .finite_replay_charge(work, bytes)
@@ -150,6 +152,7 @@ impl<S: SubjectSystem, Stop> Reconstruction<'_, S, Stop> {
 }
 
 /// Newly retained canonical keys of a protocol root or unmatched candidate.
+#[implements("FR-941-AC-16")]
 fn key_bytes(key: &StateKey) -> usize {
     StateKey::storage_layout()
         .size()
