@@ -204,6 +204,7 @@ pub fn certify_step_records<'r, 'p>(
 }
 
 /// Retain the actual rejection only after its native query mapping is known.
+#[implements("FR-146-AC-8", "FSpec-FR-331-AC-87")]
 fn retain_rejection(
     rejection: CertificateRejection,
     record: Option<usize>,
