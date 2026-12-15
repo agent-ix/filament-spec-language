@@ -101,6 +101,9 @@ pub enum PolicyStateError {
         /// The existing bound in force.
         value: u64,
     },
+    /// Original native model key or state-copy refusal.
+    #[error(transparent)]
+    NativeKey(#[from] crate::simulation::model::ModelKeyError),
     /// Actual allocation/encoding failure.
     #[error("policy encoding: {0}")]
     Encoding(#[from] Error),
@@ -133,7 +136,7 @@ impl PolicyStateError {
             Self::Invalid => PolicyStateCode::Invalid,
             Self::Instances(_) => PolicyStateCode::Instances,
             Self::IdentityLimit { .. } => PolicyStateCode::IdentityLimit,
-            Self::Encoding(_) => PolicyStateCode::Encoding,
+            Self::Encoding(_) | Self::NativeKey(_) => PolicyStateCode::Encoding,
         }
     }
 }

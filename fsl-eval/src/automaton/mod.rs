@@ -5,6 +5,7 @@ mod capture_vector;
 mod key;
 mod key_state;
 mod policy;
+mod policy_native;
 mod timed_window;
 
 pub use capture_vector::{capture_value_json, is_step_capture};
@@ -32,3 +33,5 @@ pub use timed_window::{
 };
 
 pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, StepPolicy};
+
+pub use policy_native::{append_policy_state, copy_policy_trace, retain_policy_trace};
