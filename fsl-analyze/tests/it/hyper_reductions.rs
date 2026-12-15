@@ -183,14 +183,14 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
     let fsl_replay::TerminalValue::Proved {
         basis: fsl_replay::ProofBasis::Reduced { reductions },
         certification,
-    } = &settled.value
+    } = settled.value()
     else {
         panic!("a selected symmetry proof retains its reduced basis")
     };
     assert_eq!(reductions, &expected_reductions);
     assert_eq!(*certification, fsl_replay::Certification::Uncertified);
-    assert!(settled.certificates.is_empty());
-    assert!(settled.counterexample.is_none());
+    assert!(settled.certificates().is_empty());
+    assert!(settled.counterexample().is_none());
 
     let leaky = interference(Vault::Leaky);
     let counterexample = refuted(leaky.run_selecting(symmetry()).expect("not refused"));
@@ -255,13 +255,13 @@ fn a_state_constraint_reduces_and_holds_reduced() {
     let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner)
         .expect("a constraint with no cut has a closed copy-swap certificate");
     assert!(matches!(
-        settled.value,
+        settled.value(),
         fsl_replay::TerminalValue::Proved {
             certification: fsl_replay::Certification::Certified,
             ..
         }
     ));
-    assert!(!settled.certificates.is_empty());
+    assert!(!settled.certificates().is_empty());
     let zero = secure
         .run_selecting(with_constraint(Reductions::default(), "Zero"))
         .expect("not refused");
@@ -414,7 +414,7 @@ fn a_finite_diagonal_stabiliser_stores_the_actual_closed_tuple_orbits() {
     let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner)
         .expect("the selected key symmetry keeps its uncertified settlement");
     assert!(matches!(
-        settled.value,
+        settled.value(),
         fsl_replay::TerminalValue::Proved {
             certification: fsl_replay::Certification::Uncertified,
             ..
@@ -463,7 +463,7 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
     let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner)
         .expect("finite closure settles uncertified without a checker certificate");
     assert!(matches!(
-        settled.value,
+        settled.value(),
         fsl_replay::TerminalValue::Proved {
             certification: fsl_replay::Certification::Uncertified,
             ..
@@ -495,7 +495,7 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
     let settled = fsl_replay::settle_hyper_check(cut, &settlement_request, &mut output_owner)
         .expect("the finite boundary retains the existing V-6 settlement");
     assert!(matches!(
-        settled.value,
+        settled.value(),
         fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ConstraintReached {
             boundary_states: 3
         })

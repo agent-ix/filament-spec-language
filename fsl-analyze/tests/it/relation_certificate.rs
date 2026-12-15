@@ -293,14 +293,14 @@ fn hp1_det_certificate_is_deterministic_and_independently_certified() {
     ));
     let record = fixture.settle(proof, ModelCheckLimits::default(), &mut output_admission);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         }
     ));
-    assert!(record.counterexample.is_none());
-    assert_eq!(record.certificates.len(), 1);
+    assert!(record.counterexample().is_none());
+    assert_eq!(record.certificates().len(), 1);
 }
 
 #[trace("FR-163-AC-10")]
@@ -521,16 +521,16 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
             value: expected_value,
             required: expected_required,
         },
-    ) = (record.value.incomplete_cause(), &cause)
+    ) = (record.value().incomplete_cause(), &cause)
     else {
         panic!("both the checker and settlement preserve their exact limit stop");
     };
     assert_eq!(limit, expected_limit);
     assert_eq!(value, expected_value);
     assert_eq!(required, expected_required);
-    assert_eq!(record.count, Some(64));
-    assert!(record.counterexample.is_none());
-    assert!(record.certificates.is_empty());
+    assert_eq!(record.count(), Some(64));
+    assert!(record.counterexample().is_none());
+    assert!(record.certificates().is_empty());
     let (terminal, _) = fsl_replay::TerminalRecord::of_hyper(
         fsl_foundation::RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-1"),
@@ -777,10 +777,20 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
         }
         let record = fixture.settle(proof, ModelCheckLimits::default(), &mut output_admission);
         assert!(matches!(
-            record.value.native_value(),
+            record.value().native_value(),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected { .. })
         ));
-        let cause = written_cause(record.value, &mut output_admission);
+        output_admission
+            .admit_work(1)
+            .and_then(|()| output_admission.admit_output_materialization(std::mem::size_of_val(&record)))
+            .expect("the original fixture owner admits the retained native record");
+        let (terminal, _original) = fsl_replay::TerminalRecord::of_hyper(
+            fsl_foundation::RequestIndex::new(0),
+            fsl_foundation::BackendId::new("en-1"),
+            Box::new(record),
+            &mut output_admission,
+        ).expect("the checked rejection retains its original cause for the writer");
+        let cause = written_cause(terminal.into_value(), &mut output_admission);
         assert_eq!(
             cause,
             serde_json::json!({"type": "certificate-rejected", "rule": spelled, "at": wire})
@@ -1021,15 +1031,15 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
             limit: actual_limit,
             value,
             required,
-        }) = record.value.incomplete_cause()
+        }) = record.value().incomplete_cause()
         else {
             panic!("the settlement retains the exact graph stop");
         };
         assert_eq!(*actual_limit, limit);
         assert_eq!(*value, 1);
         assert_eq!(*required, None);
-        assert_eq!(record.count, None);
-        assert!(record.counterexample.is_none());
+        assert_eq!(record.count(), None);
+        assert!(record.counterexample().is_none());
     }
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
