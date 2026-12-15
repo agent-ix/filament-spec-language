@@ -22,6 +22,8 @@ use fsl_package_base::ObligationIdentity;
 use fsl_replay_base::proof_result::child;
 use ix_trace_rs::implements;
 
+mod global_search;
+
 /// The FSpec FR-331 spelling used by planner item and result documents.
 #[implements("FR-529-AC-1", "FR-529-AC-13")]
 pub(super) const fn extent_class_spelling(extent: ExtentClass) -> &'static str {
@@ -567,16 +569,12 @@ pub(crate) fn read_item_key(item: &Map<String, Value>, pointer: &str) -> Result<
                 // Compensation limits do not participate in a premise slot key.
                 None
             } else {
+                global_search::validate(fields, &temporal_pointer)?;
                 let key = read_temporal(temporal, &temporal_pointer)?;
-                let protocol = &temporal["subject"]["protocol"];
                 if !matches!(
                     key.item_kind,
                     TemporalItemKind::Formula | TemporalItemKind::DeadlockFreedom
                 ) || !key.fairness.is_empty()
-                    || key.stutter_closure
-                    || !protocol["protocol"]
-                        .as_str()
-                        .is_some_and(|name| !name.is_empty())
                     || item
                         .get("options")
                         .is_some_and(|options| options.get("recording").is_some())
