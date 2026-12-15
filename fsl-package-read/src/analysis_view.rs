@@ -357,7 +357,7 @@ pub trait AnalysisView: sealed::Sealed {
     /// body, which carries a `clause` binding and is no request's function),
     /// or a function without exactly one `declaration` occurrence. A name a clause or claim table carries names no function
     /// node, so it returns `None` here; `claim_name` is asked first.
-    #[implements("FR-940-AC-71")]
+    #[implements("FR-940-AC-71", "FSpec-FR-347-AC-1")]
     fn value_function(&self, name: &str) -> Option<ValueFunction> {
         use filament_contract_model::CheckedOccurrenceRole;
         let mut found = self.package().resolved_graph().nodes.iter().filter(|node| {
@@ -493,6 +493,7 @@ pub trait AnalysisView: sealed::Sealed {
 
 /// The checked induction roles are also needed when replay calls the base
 /// and step predicates by name. No unrelated predicate enters that route.
+#[implements("FSpec-FR-347-AC-1")]
 pub(crate) fn selectable_function(package: &CheckedPackageV2, id: &CheckedNodeId) -> bool {
     match package.node_kind(id) {
         Some(CheckedNodeKind::Function(FunctionForm::PureFunction)) => true,
