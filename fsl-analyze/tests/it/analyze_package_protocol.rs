@@ -4198,7 +4198,6 @@ fn prove_reads_native_diagnostics_in_the_canonical_record_on_both_routes() {
     "FSpec-FR-833-AC-20"
 )]
 #[test]
-#[ignore = "QSL-4723: package input exhausts i2.work_units before dispatch"]
 fn prove_reads_native_diagnostics_in_the_canonical_record_on_package_route() {
     prove_reads_native_diagnostics_on_route("package");
 }

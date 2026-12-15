@@ -3,8 +3,9 @@
 use ix_trace_rs::implements;
 
 use super::{
-    AnalysisView, Capability, CheckedNodeId, ExtentClassification, ItemSelection, PackageRunError,
-    PendingFamily, PendingPackageFamily, RequestIndex, ResolvedItem, SubjectSelection,
+    AnalysisView, BTreeMap, Capability, CheckedNodeId, ExtentClassification, ItemSelection,
+    PackageRunError, PackageValue, PendingFamily, PendingPackageFamily, Registry,
+    RequestIndex, Resolution, ResolvedItem, SubjectSelection,
 };
 
 /// The selected item whose projection stopped package admission. Capture
@@ -80,12 +81,12 @@ pub(super) fn pending_refinement(
     declaration: &CheckedNodeId,
     fact: &'static str,
 ) -> PackageRunError {
-    PackageRunError::Pending(PendingPackageFamily {
+    PackageRunError::Pending(Box::new(PendingPackageFamily {
         item: Some(PendingPackageItem::temporal(index, selection)),
         family: PendingFamily::RefinementFact(fact),
         node: Some(declaration.clone()),
         note: None,
-    })
+    }))
 }
 
 /// Like source resolution, use the admitted declaration only, without
@@ -142,6 +143,27 @@ pub(super) fn default_derived_items(
                 claim.claim_name.clear();
             }
         }
+    }
+}
+
+/// Retain the exact value target whose admitted declaration determined eligibility.
+#[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
+pub(super) fn value_item<'a>(
+    resolution: Resolution<Option<PackageValue<'a>>>,
+    registry: &Registry,
+) -> Resolution<Option<PackageValue<'a>>> {
+    let (claim, value) = match resolution {
+        Resolution::Settled(item) => return Resolution::Settled(item),
+        Resolution::Claim(claim, None) => return Resolution::Claim(claim, None),
+        Resolution::Claim(claim, Some(value)) => (claim, value),
+    };
+    if value.target.induction().is_some() {
+        match super::super::induction::negotiate(registry, claim) {
+            ResolvedItem::Claim(claim) => Resolution::Claim(claim, Some(value)),
+            settled => Resolution::Settled(settled),
+        }
+    } else {
+        Resolution::Claim(claim, Some(value))
     }
 }
 

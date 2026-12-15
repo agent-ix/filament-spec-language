@@ -5,6 +5,8 @@
 //! pass through the production native evaluator and replay; these tests do
 //! not claim an SMT solver cross-check or genuine CG negotiation coverage.
 
+mod induction;
+
 use fsl_semantics::check::capability_wire;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

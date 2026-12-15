@@ -34,6 +34,8 @@
 //!   call path never reached it.
 
 pub use fsl_replay_base::proof_result::claim_forms::ClaimForm;
+mod induction;
+pub use induction::InductionObligation;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
@@ -194,6 +196,7 @@ pub struct ValueTarget<'p> {
     parameters: Vec<TargetParameter>,
     limits: AccountingLimits,
     scalar_smt_identity: Arc<()>,
+    induction: Option<Box<InductionObligation>>,
 }
 
 impl<'p> ValueTarget<'p> {
@@ -233,7 +236,7 @@ impl<'p> ValueTarget<'p> {
     /// # Errors
     ///
     /// [`ValueCheckSelection`] names why the claim selects no evaluable target.
-    #[implements("FR-1065-AC-6")]
+    #[implements("FR-1065-AC-6", "FSpec-FR-347-AC-1")]
     pub fn select(
         package: &'p CheckedPackage,
         function: &str,
@@ -309,6 +312,16 @@ impl<'p> ValueTarget<'p> {
             .occurrences()
             .resolve(&claim.node().clone(), claim.origin())
             .cloned();
+        // A shared body node can carry a sibling property's occurrence.
+        if form == ClaimForm::Clause && !graph.inductions().is_empty() {
+            use filament_semantic_value::location::ExpressionOwner;
+            if !matches!(
+                claim_location.as_ref().map(|location| &location.origin),
+                Some(ExpressionOwner::Body { function: owner, .. }) if owner == function
+            ) {
+                return Err(ValueCheckSelection::NoForm);
+            }
+        }
         let result_bound = graph
             .requirements()
             .get(claim)
@@ -316,6 +329,7 @@ impl<'p> ValueTarget<'p> {
             .map(|record| record.result_bound().value_type().clone());
         Ok(Self {
             evaluator: Evaluator::Source(package),
+            induction: induction::source(package, form, callable.identity())?,
             loci: Loci::Source(package),
             name,
             form,
@@ -339,7 +353,7 @@ impl<'p> ValueTarget<'p> {
     /// [`PackageSelection::Selection`] as [`Self::select`];
     /// [`PackageSelection::Unread`] when the package's function does not
     /// project (its types or body have no evaluator form).
-    #[implements("FR-940-AC-71")]
+    #[implements("FR-940-AC-71", "FSpec-FR-347-AC-1")]
     pub fn select_package(
         package: &'p BarePackage<'p>,
         function: &fsl_package::ValueFunction,
@@ -403,6 +417,14 @@ impl<'p> ValueTarget<'p> {
         } else {
             return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
         };
+        let induction = induction::admitted(package, form, &function.node)?;
+        if induction.is_some()
+            && !package
+                .value_function_clause(function)
+                .is_some_and(|clause| clause.occurrences.contains(claim))
+        {
+            return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
+        }
         let world = package.world().map_err(|_| fault("package-world-reads"))?;
         let parameters = selected
             .parameters
@@ -448,6 +470,7 @@ impl<'p> ValueTarget<'p> {
             .collect();
         Ok(Self {
             evaluator: Evaluator::Package(package),
+            induction,
             loci: Loci::Package(loci),
             name,
             form,
@@ -542,6 +565,15 @@ impl<'p> ValueTarget<'p> {
         &self,
         assignment: &[Value],
     ) -> Option<Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>> {
+        self.assignment_wire(&self.parameters, assignment)
+    }
+
+    #[implements("FSpec-FR-347-AC-3")]
+    fn assignment_wire(
+        &self,
+        parameters: &[TargetParameter],
+        assignment: &[Value],
+    ) -> Option<Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>> {
         let Evaluator::Package(package) = self.evaluator else {
             return None;
         };
@@ -549,7 +581,7 @@ impl<'p> ValueTarget<'p> {
             let world = package
                 .world()
                 .map_err(|_| fsl_replay_base::outcome::counterexample::CounterexampleWireError::Unspelled("value-check scope"))?;
-            let values = self.parameters.iter().zip(assignment).map(|(parameter, value)| {
+            let values = parameters.iter().zip(assignment).map(|(parameter, value)| {
                 Ok(serde_json::json!({
                     "parameter": fsl_foundation::node_wire::node_key_to_json(&parameter.node)
                         .map_err(|_| fsl_replay_base::outcome::counterexample::CounterexampleWireError::Unspelled("parameter"))?,

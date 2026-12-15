@@ -47,8 +47,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 selection,
                 claim,
                 role,
-            } => self
-                .value(index, name, function_name, selection, claim.as_ref(), role)?
+            } => super::resolution_helpers::value_item(self
+                .value(index, name, function_name, selection, claim.as_ref(), role)?, self.registry)
                 .map(|target| target.map(|target| Route::Value(Box::new(target)))),
             Named::Probability {
                 index,

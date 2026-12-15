@@ -17,6 +17,10 @@ use ix_trace_rs::trace;
 use crate::litmus::{attempt, contracts, protocol, NO_BOTH_ZERO, NO_BOTH_ZERO_BOUNDED};
 use crate::weak_memory_support::{select, Case};
 
+// Finite calibration grant for the native warning frontier alone. Strict
+// package evaluation must cover the full queue of application alternatives.
+const NATIVE_DIAGNOSTIC_WORK: u64 = 10_000_000_000_000;
+
 /// The unit whose branch `t` is `t_body` and whose branch `s` stores `y`
 /// then `x`.
 fn unit(t_body: &str) -> String {
@@ -560,6 +564,12 @@ fn completed_shapes(
     let bytes =
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
             .expect("the actual produced terminal writes");
+    if applicable {
+        assert!(
+            fsl_replay::read_outcome_document(&bytes).is_err(),
+            "the diagnostic grant requires the original request context"
+        );
+    }
     let read = fsl_replay::read_outcome_document_with_diagnostics(
         &bytes,
         ReplayLimits::default(),
@@ -568,9 +578,12 @@ fn completed_shapes(
     .expect("the real contextual strict outcome reader accepts the produced record");
     assert_eq!(read.items().len(), 1);
     assert_eq!(
-        read.items()[0]["record"].get("load_buffering_diagnostics"),
+        read.items()[0].get("load_buffering_diagnostics"),
         expected.as_ref()
     );
+    assert!(read.items()[0]["record"]
+        .get("load_buffering_diagnostics")
+        .is_none());
     shapes
 }
 
@@ -585,7 +598,7 @@ fn with_strict_package_input<Output>(
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     let emission = fsl_package::emit(
         case.checked(),
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
     )
     .expect("fixture package emits");
     let admitted = fsl_package::admit_checked_package(
@@ -632,8 +645,11 @@ fn assert_source_and_package_shapes(
 
     let selected = selection(model_name);
     let subject = case.subject(&selected);
-    let (source, source_grant, source_applicable) =
-        case.diagnostic_terminal(|| case.subject(&selected), output_admission);
+    let (source, source_grant, source_applicable) = case.diagnostic_terminal(
+        || case.subject(&selected),
+        NATIVE_DIAGNOSTIC_WORK,
+        output_admission,
+    );
     let accesses = case.accesses(&selected);
     let transition = |node: &str| {
         let attempt = accesses
@@ -693,6 +709,7 @@ fn assert_source_and_package_shapes(
                     .expect("the actual package memory selection");
                 subject
             },
+            NATIVE_DIAGNOSTIC_WORK,
             output_admission,
         );
         assert_eq!(
@@ -710,9 +727,8 @@ fn assert_source_and_package_shapes(
 /// Nested branch threads start their own pending-load paths, while the
 /// parent preserves its own pending load until its later store. The one
 /// cell's distinct v/w fields need no receiver-selecting preconditions.
-#[trace("FR-226-AC-5", "FSpec-FR-439-AC-13")]
+#[trace("FR-226-AC-5", "FR-226-AC-15", "FSpec-FR-439-AC-13")]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory and native-scope qualification remains deferred"]
 fn load_buffering_keeps_parent_and_sibling_thread_paths_separate() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
@@ -1255,9 +1271,8 @@ fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() 
 }
 
 /// A writer's reserved potential backing is not enabled sharing evidence.
-#[trace("FR-226-AC-4", "FR-220-AC-11", "FSpec-FR-439-AC-12")]
+#[trace("FR-226-AC-4", "FR-226-AC-15", "FR-220-AC-11", "FSpec-FR-439-AC-12")]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory and native-scope qualification remains deferred"]
 fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
@@ -1359,15 +1374,7 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
     use filament_checked::model::protocol::AccessClass;
     use fsl_eval::simulation::protocol::InstanceAccess;
 
-    for admitted in [true, false] {
-        let predicate = if admitted {
-            "{ k.r2 = 3 }"
-        } else {
-            "{ k.r2 = 0 }"
-        };
-        let read = rmw("F", "Z", "acquire", "Keep").replace("{ true }", predicate);
-        let body = format!("{} {read} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
-        let case = Case::with_three_cells(&rmw_unit(&body));
+    acquire_application_cases(|admitted, case, expected| {
         let accesses = case.accesses(&selection(Ra));
         let instances = &accesses.attempt("Both/t/T/F").unwrap().instances;
         if admitted {
@@ -1384,12 +1391,70 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
         } else {
             assert!(instances.is_empty());
         }
+        assert_source_and_package_shapes(case, Ra, expected, &mut output_admission);
+    });
+}
+
+/// This TC-671 fixture keeps the backing store to Z last. Its footprint determines
+/// whether the intervening no-write RMW is an acquire load on shared storage.
+#[trace("FR-226-AC-12", "FSpec-FR-439-AC-12")]
+#[test]
+fn source_acquire_application_clears_pending_only_when_admitted() {
+    use fsl_foundation::budget::DiagnosticWarningStream;
+
+    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let selected = selection(Ra);
+    acquire_application_cases(|_, case, expected| {
+        let (terminal, _, applicable) = case.diagnostic_terminal_with_limits(
+            || case.subject(&selected),
+            1_000_000_000_000,
+            1_073_741_824,
+            &mut output_admission,
+        );
+        assert!(applicable);
+        let stream = terminal
+            .load_buffering_diagnostics()
+            .expect("RA diagnostics");
+        let DiagnosticWarningStream::Complete { warnings, .. } = stream.native() else {
+            panic!("the source diagnostic frontier must complete");
+        };
+        let accesses = case.accesses(&selected);
+        let transition = |node: &str| {
+            let attempt = accesses.attempt(&format!("Both/t/T/{node}")).unwrap();
+            let [instance] = attempt.instances.as_slice() else {
+                panic!("one enabled application of {node}");
+            };
+            instance.transition.clone()
+        };
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(load, store)| RecordWarning::LoadBufferingShape {
+                load: transition(load),
+                store: transition(store),
+            })
+            .collect();
+        assert_native_warnings(warnings, &expected, &mut output_admission);
+    });
+}
+
+fn acquire_application_cases(mut check: impl FnMut(bool, &Case, &[(&str, &str)])) {
+    for admitted in [true, false] {
+        let predicate = if admitted {
+            "{ k.r2 = 3 }"
+        } else {
+            "{ k.r2 = 0 }"
+        };
+        let read = rmw("F", "Z", "acquire", "Keep").replace("{ true }", predicate);
+        let body = format!("{} {read} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
+        let case = Case::with_three_cells(&rmw_unit(&body));
         let expected = if admitted {
             &[][..]
         } else {
             &[("Lx", "Sy")][..]
         };
-        assert_source_and_package_shapes(&case, Ra, expected, &mut output_admission);
+        check(admitted, &case, expected);
     }
 }
 
@@ -1398,11 +1463,9 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
 /// before H. This is a real produced stream, not a supplied codec fixture.
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-82")]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory and native-scope qualification remains deferred"]
 fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_late_cancel() {
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
-    use fsl_foundation::budget::{BudgetStop, DiagnosticGrant};
 
     let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&body));
@@ -1422,23 +1485,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
         )
         .expect("actual original protocol certificate identity");
         let cancel = Cancel::new();
-        let grant = DiagnosticGrant {
-            retained_bytes,
-            scalar_limits: filament_exact::ScalarLimits {
-                integer_bits: 1_048_576,
-                decimal_digits: 1_048_576,
-                scale_expansion: 1_048_576,
-                text_input_bytes: 16_777_216,
-                text_scalars: 16_777_216,
-                normalized_scalars: 16_777_216,
-                unit_edges: 1_048_576,
-                value_occurrences: 16_777_216,
-                work_units: 1_000_000_000,
-                result_units: 16_777_216,
-                projection_bytes: 16_777_216,
-            },
-            max_candidates: 1_000_000,
-        };
+        let grant = native_stream_test_grant(retained_bytes);
         let owner = grant.budget(&cancel);
         let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
         let (record, outcome, previous, output) = case.scoped_diagnostic_record(
@@ -1461,17 +1508,21 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
             .expect("actual RA native stream");
         if retained_bytes == 0 {
             assert!(!stream.is_complete());
-            assert!(matches!(stream.budget_stop(), Some(BudgetStop::Limit(_))));
+            assert_reservation_denied(stream.budget_stop());
             assert!(stream.warnings().is_empty());
             assert!(stream.point().is_none());
+            assert_eq!(stream.usage().work_units, 0);
             assert_eq!(stream.usage().retained_bytes, 0);
             assert!(!stream.has_later_preparation_stop());
-            assert!(
-                output.is_none(),
-                "cached/setup stop precedes output reservation"
-            );
+            assert!(output.is_none(), "denied retention yields no token");
         } else {
-            assert!(stream.is_complete());
+            assert!(matches!(output, Some(Ok(_))));
+            assert!(
+                stream.is_complete(),
+                "incomplete settlement, usage={:?}, budget_stop={:?}",
+                stream.usage(),
+                stream.budget_stop()
+            );
             assert_eq!(
                 stream.warnings().len(),
                 1,
@@ -1480,10 +1531,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
         }
         owner.cancel(CancelCause::Requested);
         if retained_bytes == 0 {
-            assert!(
-                matches!(stream.budget_stop(), Some(BudgetStop::Limit(_))),
-                "later cancellation cannot replace original retained native limit"
-            );
+            assert_reservation_denied(stream.budget_stop());
         }
         assert_eq!(
             cancel.tripped(),
@@ -1574,7 +1622,6 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
     "FSpec-FR-331-AC-82"
 )]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory and native-scope qualification remains deferred"]
 fn scoped_native_incomplete_reaches_recorded_terminal_and_prepared_outcome_without_replacement() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
@@ -1609,6 +1656,21 @@ fn scoped_native_incomplete_reaches_recorded_terminal_and_prepared_outcome_witho
     });
 }
 
+fn assert_reservation_denied(stop: Option<&fsl_foundation::budget::BudgetStop>) {
+    let Some(fsl_foundation::budget::BudgetStop::Limit(limit)) = stop else {
+        panic!("expected the stream reservation denial, got {stop:?}");
+    };
+    assert_eq!(
+        limit.setting(),
+        fsl_foundation::Setting::AnalysisRetainedBytes
+    );
+    assert_eq!(limit.configured_bound(), 0);
+    assert_eq!(
+        limit.actual(),
+        u128::from(fsl_replay::DiagnosticStreamReservation::retained_bytes())
+    );
+}
+
 /// Same actual native finalizer, holder moves and readers for each original
 /// Source/Bare subject. Only the original subject constructor is lent here.
 fn assert_scoped_native_incomplete<'scope>(
@@ -1618,7 +1680,7 @@ fn assert_scoped_native_incomplete<'scope>(
 ) {
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
-    use fsl_foundation::budget::{BudgetStop, DiagnosticStop, DiagnosticWarningStream};
+    use fsl_foundation::budget::{DiagnosticStop, DiagnosticWarningStream};
     use fsl_replay::{
         BackendProviderSource, DiagnosticItemContext, DiagnosticReadContext, ReplayLimits,
         RequestIndex,
@@ -1648,10 +1710,7 @@ fn assert_scoped_native_incomplete<'scope>(
     );
     let settled_charges = cancel.charges();
     assert!(previous.is_none(), "no legacy collector ran");
-    assert!(
-        output.is_none(),
-        "the original first stop precedes output reservation"
-    );
+    assert!(output.is_none(), "denied retention yields no token");
     let prepared = outcome
         .expect("actual supported main outcome")
         .expect("main spelling completes before diagnostic H");
@@ -1662,11 +1721,11 @@ fn assert_scoped_native_incomplete<'scope>(
         .load_buffering_diagnostics()
         .expect("actual RA produced diagnostic field");
     assert!(!raw.is_complete());
-    assert!(matches!(raw.budget_stop(), Some(BudgetStop::Limit(limit))
-        if limit.configured_bound() == 0 && limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes));
+    assert_reservation_denied(raw.budget_stop());
     assert!(raw.warnings().is_empty());
     assert!(raw.point().is_none());
     let usage = raw.usage();
+    assert_eq!(usage.work_units, 0);
     assert_eq!(usage.retained_bytes, 0);
     owner.cancel(CancelCause::Requested);
     drop(diagnostics);
@@ -1712,10 +1771,10 @@ fn assert_scoped_native_incomplete<'scope>(
         cause.is_fixed_storage(),
         "original zero-grant inline policy"
     );
-    assert!(
-        matches!(cause.native_stop(), Some(DiagnosticStop::Budget(BudgetStop::Limit(limit)))
-        if limit.configured_bound() == 0 && limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes)
-    );
+    let Some(DiagnosticStop::Budget(stop)) = cause.native_stop() else {
+        panic!("recording must preserve the original reservation denial");
+    };
+    assert_reservation_denied(Some(stop));
     assert!(std::ptr::eq(
         record
             .protocol_load_buffering_diagnostics()
@@ -1789,10 +1848,10 @@ fn assert_scoped_native_incomplete<'scope>(
     )
     .expect("actual contextual strict outcome reader accepts original Incomplete");
     assert_eq!(read.items().len(), 1);
-    assert_eq!(
-        read.items()[0]["record"].get("load_buffering_diagnostics"),
-        Some(&expected)
-    );
+    let item = &read.items()[0];
+    assert_eq!(item.get("load_buffering_diagnostics"), Some(&expected));
+    assert!(item["record"].is_object());
+    assert!(item["record"].get("load_buffering_diagnostics").is_none());
     assert_eq!(
         cancel.charges(),
         settled_charges,
@@ -1801,7 +1860,7 @@ fn assert_scoped_native_incomplete<'scope>(
     assert_eq!(cancel.tripped(), None);
 }
 
-/// The unchanged explicit test request policy, shared by the two actual runs.
+/// Only the diagnostic owner receives the positive work grant.
 fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::DiagnosticGrant {
     use fsl_foundation::budget::DiagnosticGrant;
     DiagnosticGrant {
@@ -1815,7 +1874,7 @@ fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::Diag
             normalized_scalars: 16_777_216,
             unit_edges: 1_048_576,
             value_occurrences: 16_777_216,
-            work_units: 1_000_000_000,
+            work_units: NATIVE_DIAGNOSTIC_WORK,
             result_units: 16_777_216,
             projection_bytes: 16_777_216,
         },
@@ -1830,7 +1889,6 @@ fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::Diag
     "FSpec-FR-331-AC-80"
 )]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory and native-scope qualification remains deferred"]
 fn scoped_native_storage_refusal_keeps_actual_prefix_and_unused_token_for_one_consuming_retry() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
@@ -1873,6 +1931,7 @@ fn assert_scoped_native_storage_token<'scope>(
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
     use fsl_foundation::budget::DiagnosticWarningStream;
+    let source = subject().model.simulation.source_package().is_some();
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         subject(),
         case.temporal_clock_selections(),
@@ -1903,7 +1962,9 @@ fn assert_scoped_native_storage_token<'scope>(
         .expect("actual RA native stream");
     assert!(
         original.is_complete(),
-        "true native frontier, not a supplied completion"
+        "incomplete storage fixture, source={source}, usage={:?}, budget_stop={:?}",
+        original.usage(),
+        original.budget_stop()
     );
     assert_eq!(
         original.warnings().len(),
@@ -1918,7 +1979,7 @@ fn assert_scoped_native_storage_token<'scope>(
     // Deliberate adverse CALLER withholding of the real unused token. This is
     // not a claim that this successful actual producer omitted its reservation.
     let withheld = output.take();
-    assert!(withheld.is_some());
+    assert!(matches!(withheld, Some(Ok(_))));
     owner.cancel(CancelCause::Deadline);
     drop(diagnostics);
     drop(owner);
@@ -1993,11 +2054,10 @@ fn assert_scoped_native_storage_token<'scope>(
     assert_eq!(missing.request_index, record.request_index);
 }
 
-/// A genuine early work denial has no output token. Its original Accounting
-/// record remains native Incomplete when the original inline policy refuses it.
+/// Withhold the paid output token from actual work denials. Recording must
+/// preserve the native diagnostic and allow one retry with that same token.
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory and native-scope qualification remains deferred"]
 fn scoped_native_early_accounting_without_token_keeps_original_incomplete_and_main_record() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
@@ -2041,9 +2101,22 @@ fn assert_scoped_native_accounting_storage<'scope>(
     mut subject: impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
     output_admission: &mut OutputAdmission,
 ) {
-    use filament_exact::{Cancel, CancelCause, LimitKind};
+    // Same three-cell fixture as the funded storage control. Change only work.
+    for work_units in [0, 1_000_000_000] {
+        assert_work_denial(case, &mut subject, output_admission, work_units);
+    }
+}
+
+fn assert_work_denial<'scope>(
+    case: &'scope Case,
+    subject: &mut impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
+    output_admission: &mut OutputAdmission,
+    work_units: u64,
+) {
+    use filament_exact::{Cancel, CancelCause, ChargePoint, Integer, LimitKind};
     use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
     use fsl_foundation::budget::{BudgetStop, DiagnosticStop, DiagnosticWarningStream};
+    let source = subject().model.simulation.source_package().is_some();
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         subject(),
         case.temporal_clock_selections(),
@@ -2057,7 +2130,7 @@ fn assert_scoped_native_accounting_storage<'scope>(
     let cancel = Cancel::new();
     let _polls = cancel.count_charges();
     let mut grant = native_stream_test_grant(268_435_456);
-    grant.scalar_limits.work_units = 0;
+    grant.scalar_limits.work_units = work_units;
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
     let (record, outcome, previous, output) = case.scoped_diagnostic_record(
@@ -2068,10 +2141,10 @@ fn assert_scoped_native_accounting_storage<'scope>(
         output_admission,
     );
     assert!(previous.is_none());
-    assert!(
-        output.is_none(),
-        "the original work stop precedes reservation"
-    );
+    let Some(Ok(withheld)) = output else {
+        panic!("the producer reserves output before its first work charge");
+    };
+    assert!(!withheld.is_for_recording_observation());
     let before_main = serde_json::to_value(outcome.as_ref().unwrap().as_ref().unwrap())
         .expect("actual independently prepared main outcome");
     let original = record
@@ -2082,25 +2155,44 @@ fn assert_scoped_native_accounting_storage<'scope>(
     let Some(BudgetStop::Accounting(accounting)) = original.budget_stop() else {
         panic!("actual first diagnostic work denial owns its Accounting record");
     };
-    assert_eq!(accounting.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(accounting.limit, 0);
-    assert_eq!(accounting.consumed, 0);
-    assert!(!accounting.next_charge.is_negative());
-    assert!(!accounting.next_charge.is_zero());
-    let original_point = accounting.charge_point;
+    assert!(!original.is_complete());
     assert!(original.warnings().is_empty());
     assert!(original.point().is_none());
     let usage = original.usage();
-    assert_eq!(usage.work_units, 0);
+    assert_eq!(usage, owner.usage());
+    let next = accounting.next_charge.clone();
+    let reservation = fsl_replay::DiagnosticStreamReservation::retained_bytes();
+    if work_units == 0 {
+        assert_eq!(usage.work_units, 0);
+        assert_eq!(usage.retained_bytes, reservation);
+        assert_eq!(next, Integer::from(1_u64));
+    } else {
+        let (consumed, retained, attempted) = if source {
+            (996_989_820, 717_073, 3_790_598_u64)
+        } else {
+            (996_371_474, 785_496, 81_528_192_u64)
+        };
+        assert_eq!(usage.work_units, consumed);
+        assert_eq!(usage.retained_bytes, retained);
+        assert_eq!(next, Integer::from(attempted));
+        assert!(next > Integer::from(work_units - usage.work_units));
+    }
+    let assert_original = |stop: &filament_exact::Incomplete| {
+        assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
+        assert_eq!(stop.limit, work_units);
+        assert_eq!(stop.consumed, usage.work_units);
+        assert_eq!(stop.charge_point, ChargePoint::GraphEdge);
+        assert_eq!(stop.next_charge, next);
+    };
+    assert_original(accounting);
     let settled_charges = cancel.charges();
     owner.cancel(CancelCause::Requested);
     drop(diagnostics);
     drop(owner);
-    let native = fsl_analyze::analyze::try_project_native_protocol_record((
-        record, outcome, previous, output,
-    ))
-    .unwrap_or_else(|_| panic!("original nonnegative Accounting record projects by move"));
-    let native = match fsl_analyze::analyze::try_record_native_protocol_record(native) {
+    let native =
+        fsl_analyze::analyze::try_project_native_protocol_record((record, outcome, previous, None))
+            .unwrap_or_else(|_| panic!("original nonnegative Accounting record projects by move"));
+    let mut native = match fsl_analyze::analyze::try_record_native_protocol_record(native) {
         Err(original) => original,
         Ok(_) => {
             panic!("Accounting must not be treated as universally fixed, allocation-free data")
@@ -2142,14 +2234,39 @@ fn assert_scoped_native_accounting_storage<'scope>(
     else {
         panic!("same original typed Accounting cause, not a later storage/cancellation cause");
     };
-    assert_eq!(accounting.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(accounting.limit, 0);
-    assert_eq!(accounting.consumed, 0);
-    assert_eq!(accounting.charge_point, original_point);
-    assert!(!accounting.next_charge.is_negative());
-    assert!(!accounting.next_charge.is_zero());
+    assert_original(accounting);
     assert_eq!(
         serde_json::to_value(native.1.as_ref().unwrap().as_ref().unwrap()).unwrap(),
+        before_main
+    );
+    assert_eq!(cancel.charges(), settled_charges);
+    native.3 = Some(Ok(withheld));
+    let (record, outcome, previous, output) =
+        fsl_analyze::analyze::try_record_native_protocol_record(native)
+            .unwrap_or_else(|_| panic!("the original reservation admits this accounting stop"));
+    assert!(previous.is_none());
+    assert!(output.is_none(), "the reservation was consumed once");
+    let recorded = record
+        .protocol_load_buffering_diagnostics()
+        .expect("the terminal link resolves")
+        .expect("the same recorded diagnostic");
+    let DiagnosticWarningStream::Incomplete {
+        cause,
+        warnings,
+        usage: actual,
+    } = recorded.native()
+    else {
+        panic!("retry must preserve the diagnostic stop");
+    };
+    assert!(warnings.is_empty());
+    assert_eq!(*actual, usage);
+    let Some(DiagnosticStop::Budget(BudgetStop::Accounting(accounting))) = cause.native_stop()
+    else {
+        panic!("retry must retain the original accounting cause");
+    };
+    assert_original(accounting);
+    assert_eq!(
+        serde_json::to_value(outcome.as_ref().unwrap().as_ref().unwrap()).unwrap(),
         before_main
     );
     assert_eq!(cancel.charges(), settled_charges);
@@ -2161,7 +2278,6 @@ fn assert_scoped_native_accounting_storage<'scope>(
 /// this control reaches it through the actual scoped constructor/finalizer/H.
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory and native-scope qualification remains deferred"]
 fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_error() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =

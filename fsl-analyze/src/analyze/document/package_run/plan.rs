@@ -118,6 +118,7 @@ pub(crate) fn settle_plan_step(
             (*claim, route, family)
         }
         Resolution::Settled(ResolvedItem::Settled { record, .. }) => return Ok(*record),
+        Resolution::Settled(ResolvedItem::SettledClaim { record, .. }) => return Ok(*record),
         Resolution::Settled(_) => return Err(AnalyzeDocumentError::Fault.into()),
     };
     resolved.item.extent = if bound.is_some() {

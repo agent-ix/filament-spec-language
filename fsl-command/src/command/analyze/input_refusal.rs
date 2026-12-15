@@ -21,21 +21,15 @@ pub(in crate::command) fn package_input_refusal(
             pointer: Some("/package".to_owned()),
             message,
         },
-        PendingPackageForm::Preparation(failure) => preparation_cause(failure),
-        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Preparation(failure)) => {
-            preparation_cause(failure.into())
-        }
-        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Graph(failure)) => {
-            preparation_cause(failure.into())
-        }
-        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Codec(failure)) => {
-            preparation_cause(failure.into())
-        }
-        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Native(failure)) => {
-            native_join_cause(failure)
-        }
-        PendingPackageForm::Task(fsl_package::TaskInputRefusal::Cancelled(cause)) => {
-            RunCause::AnalyzePackage {
+        PendingPackageForm::Preparation(failure) => preparation_cause(*failure),
+        PendingPackageForm::Task(failure) => match *failure {
+            fsl_package::TaskInputRefusal::Preparation(failure) => {
+                preparation_cause(failure.into())
+            }
+            fsl_package::TaskInputRefusal::Graph(failure) => preparation_cause(failure.into()),
+            fsl_package::TaskInputRefusal::Codec(failure) => preparation_cause(failure.into()),
+            fsl_package::TaskInputRefusal::Native(failure) => native_join_cause(failure),
+            fsl_package::TaskInputRefusal::Cancelled(cause) => RunCause::AnalyzePackage {
                 code: fsl_foundation::Code::Cancelled,
                 cause: Some(
                     match cause {
@@ -46,19 +40,19 @@ pub(in crate::command) fn package_input_refusal(
                 ),
                 pointer: None,
                 message,
-            }
-        }
-        PendingPackageForm::Task(failure) => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::InvalidRuntimeInput,
-            cause: Some("invalid-value".to_owned()),
-            pointer: None,
-            message: failure.to_string(),
+            },
+            failure => RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::InvalidRuntimeInput,
+                cause: Some("invalid-value".to_owned()),
+                pointer: None,
+                message: failure.to_string(),
+            },
         },
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),
         PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
-            let failure = match failure {
+            let failure = match *failure {
                 fsl_package::BareSelectionFailure::NativeJoin(failure) => {
                     return native_join_cause(failure);
                 }
@@ -142,10 +136,7 @@ pub(in crate::command) fn preparation_cause(
             "stage_limit_exceeded: {}: {limit:?}; {failure:?}",
             limit.setting()
         ),
-        None => match failure.stop() {
-            Some(original) => format!("{failure}; {original:?}"),
-            None => failure.to_string(),
-        },
+        None => failure.to_string(),
     };
     RunCause::AnalyzePackage {
         code,

@@ -2588,7 +2588,7 @@ impl<'wire> BareWalker<'wire> {
         let result = result.map_err(|original| self.preparation_failure(original, caller));
         preparation_finish(caller, result)
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(crate) fn project_with(
         &self,
         root: &NodeKey,
@@ -2609,6 +2609,14 @@ impl<'wire> BareWalker<'wire> {
                 Some(caller),
             )?;
             if refusal.is_none() {
+                // A direct binder projects as a Local leaf without a key.
+                // Transfer the already funded selection so the native frame
+                // can authenticate its root before moving any binder values.
+                if let Some(node) = projection.nodes.get_mut(projection.root) {
+                    if node.key.is_none() && matches!(node.kind, NodeKind::Local(_)) {
+                        node.key = Some(request.root);
+                    }
+                }
                 projection.prepare_pre_reads(caller)?;
             }
             Ok::<_, BuildError>((projection, refusal))
@@ -2627,42 +2635,34 @@ impl<'wire> BareWalker<'wire> {
     }
 
     /// The pure function `function` selects, when the package holds it.
-    #[implements("FR-940-AC-67", "FR-940-AC-39")]
+    #[implements("FR-940-AC-67", "FR-940-AC-39", "FSpec-FR-347-AC-1")]
     fn selected_function(&self, function: FunctionSelector<'_>) -> Option<&CheckedSemanticNodeV2> {
         match function {
             FunctionSelector::Name(name) if self.index.native.is_some() => {
                 self.index.native?.function_named(self.index.admitted, name)
             }
             FunctionSelector::Name(name) => self.index.nodes.values().copied().find(|node| {
-                // The name filter runs first: `has_kind` searches the graph by id.
+                // Apply the name filter before the declaration lookup.
                 node.declaration.as_ref().is_some_and(|declaration| {
                     declaration.qualified_name.len() == 1
                         && declaration.qualified_name[0].as_ref() == name
-                }) && matches!(
-                    self.index.admitted.node_kind(&node.node_id),
-                    Some(CheckedNodeKind::Function(
-                        FunctionForm::PureFunction | FunctionForm::Predicate
-                    ))
-                )
+                }) && crate::analysis_view::selectable_function(self.index.admitted, &node.node_id)
             }),
             FunctionSelector::Node(key) => self
                 .index
                 .id(key)
                 .and_then(|id| self.index.node(id))
                 .filter(|node| {
-                    let kind = match self.index.native {
-                        Some(native) => native
+                    match self.index.native {
+                        Some(native) => matches!(native
                             .kind(self.index.admitted, &node.node_id)
                             .ok()
                             .flatten(),
-                        None => self.index.admitted.node_kind(&node.node_id),
-                    };
-                    matches!(
-                        kind,
                         Some(CheckedNodeKind::Function(
                             FunctionForm::PureFunction | FunctionForm::Predicate
-                        ))
-                    )
+                        ))),
+                        None => crate::analysis_view::selectable_function(self.index.admitted, &node.node_id),
+                    }
                 }),
         }
     }

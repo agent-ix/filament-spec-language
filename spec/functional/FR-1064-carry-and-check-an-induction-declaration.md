@@ -121,7 +121,9 @@ Let `T` be the type of the property predicate's one parameter.
   domain as unbounded or recursive. The authored rank carries the order
   choice; the backend remains responsible for establishing well-foundedness
   before returning `proved` (FSpec FR-347 Inputs; FR-171).
-- Package emission of the checked induction is not part of this requirement.
+- Across the package, at most one admitted induction SHALL target each
+  resolved property node. S3 SHALL check name conflicts and member validity
+  before checking this constraint. An invalid declaration reserves no property.
 
 ## Acceptance Criteria
 
@@ -137,6 +139,7 @@ Let `T` be the type of the property predicate's one parameter.
 | FR-1064-AC-8 | A property with other than one parameter, a base or order whose parameter list is not one parameter of the property's type, or a step whose parameter list is not two parameters of the property's type, refuses `invalid_model_binding`/`malformed-declaration` naming the member whose shape is wrong, at its name. | Test (TC-3304) |
 | FR-1064-AC-9 | Two induction declarations in one package with the same name refuse `conflicting_declaration`/`duplicate-declaration` at the repeated name. | Test (TC-3304) |
 | FR-1064-AC-10 | Public compile retains every admitted induction as the typed `relation`/`induction` node of FSpec FR-322-AC-667, with its declared name, declaration source region and the exact property/base/step/order references admitted by AC-3. The public package reader exposes all four references unchanged. A missing or malformed induction member still refuses under AC-4 to AC-8 before emission; emission does not turn the declaration into a proved result. | Test (TC-3304) |
+| FR-1064-AC-11 | Two differently named, otherwise valid inductions targeting the same property node in one or more units refuse `conflicting_declaration`/`duplicate-declaration` at the later induction name and identify both inductions. A malformed declaration retains its own refusal and does not reserve the property. | Test |
 
 ## Dependencies
 

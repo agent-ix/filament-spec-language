@@ -449,8 +449,10 @@ pub(crate) fn package_model_input<'p>(
             }
             _ => fault("package-route-input"),
         },
-        PendingPackageForm::World(BareSelectionFailure::NativeJoin(original))
-        | PendingPackageForm::Reward(BareSelectionFailure::NativeJoin(original)) => {
+        PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
+            let BareSelectionFailure::NativeJoin(original) = *failure else {
+                return fault("package-route-input");
+            };
             match guard.as_deref() {
                 Some(budget) => native_join_refusal(original, budget, "package-route-input"),
                 None => match original.limit() {

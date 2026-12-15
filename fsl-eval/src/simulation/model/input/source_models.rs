@@ -10,8 +10,8 @@ impl From<SourceModelInputReadError> for PendingPackageForm {
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn from(original: SourceModelInputReadError) -> Self {
         match original {
-            SourceModelInputReadError::Source(fault) => Self::SourceModel(fault),
-            SourceModelInputReadError::Preparation(stop) => Self::Preparation(stop),
+            SourceModelInputReadError::Source(fault) => Self::SourceModel(Box::new(fault)),
+            SourceModelInputReadError::Preparation(stop) => Self::Preparation(Box::new(stop)),
         }
     }
 }
