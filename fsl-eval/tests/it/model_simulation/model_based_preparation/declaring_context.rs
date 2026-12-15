@@ -52,6 +52,44 @@ fn callable(input: &PackageModelInput<'_>) -> (fsl_package::ValueFunction, Occur
     (function, declaration)
 }
 
+#[trace("FR-753-AC-8", "FR-752-AC-26")]
+#[test]
+fn the_signature_reader_refuses_another_admitted_world_before_any_charge() {
+    let world = callable_world();
+    let cancel = Cancel::new();
+    with_input(&world, u64::MAX, &cancel, |owner, ledger| {
+        let (function, occurrence) = callable(&owner);
+        with_input(&world, u64::MAX, &cancel, |other, other_ledger| {
+            let foreign = other.value_world_for(other.package()).unwrap();
+            assert!(!foreign.belongs_to(owner.package()));
+            let original_paid = ledger_state(&ledger);
+            let other_paid = ledger_state(&other_ledger);
+            let mut budget = ledger.lock().unwrap();
+            let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+                Some(&mut budget),
+                &cancel,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::Package,
+                    form: "foreign-signature-control",
+                },
+            );
+            assert!(matches!(
+                owner.package().value_function_parameters_in_world(
+                    &function,
+                    &occurrence,
+                    &foreign,
+                    &mut preparation,
+                ),
+                Err(fsl_package_read::bare_slot::CallableSignatureReadFailure::InvalidBinding)
+            ));
+            drop(preparation);
+            drop(budget);
+            assert_eq!(ledger_state(&ledger), original_paid);
+            assert_eq!(ledger_state(&other_ledger), other_paid);
+        });
+    });
+}
+
 impl Boundary {
     fn query(
         self,
