@@ -324,7 +324,7 @@ impl<'a> TraceReplayData<'a> {
                 reading.is_some(),
             )?;
         }
-        self.model_bound(
+        let result = self.model_bound(
             selected,
             limits.identity,
             clocks,
@@ -334,7 +334,11 @@ impl<'a> TraceReplayData<'a> {
             false,
             owner,
             cancel,
-        )
+        );
+        if let Err(refusal) = &result {
+            eprintln!("native model replay qualification refusal: {refusal:?}");
+        }
+        result
     }
 
     /// Execute a zone witness under the same native item and timed reading
