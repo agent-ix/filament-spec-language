@@ -683,22 +683,8 @@ fn admit<'a, O: RealizabilityOperations>(
                 .package_owner()
                 .is_some_and(|owner| owner.package().package().retains(&binding))
         };
-        let selected = request
-            .definition_key
-            .as_deref()
-            .and_then(|value| value.strip_prefix("ix://"))
-            .and_then(|value| value.rsplit_once('/'));
-        if !same_owner
-            || !super::native_result::definition_matches(
-                package,
-                &request.protocol,
-                request.definition_key.as_deref(),
-            )
-            || !selected.is_some_and(|(_, name)| name == request.subject.protocol)
-        {
-            return Err(RealizabilityRefusal::Binding(
-                "original protocol owner and full definition",
-            ));
+        if !same_owner {
+            return Err(RealizabilityRefusal::Binding("original protocol owner"));
         }
     }
     let protocol = request
@@ -766,6 +752,23 @@ fn admit<'a, O: RealizabilityOperations>(
         }
     }
     let root = operations.assessed_root(request.assessed_root.clone())?;
+    if native_binding {
+        let selected = request
+            .definition_key
+            .as_deref()
+            .and_then(|value| value.strip_prefix("ix://"))
+            .and_then(|value| value.rsplit_once('/'));
+        if !super::native_result::definition_matches(
+            package,
+            &request.protocol,
+            request.definition_key.as_deref(),
+        ) || !selected.is_some_and(|(_, name)| name == request.subject.protocol)
+        {
+            return Err(RealizabilityRefusal::Binding(
+                "selected full protocol definition",
+            ));
+        }
+    }
     let names = operations.arena_names(package, &request.protocol, &premises)?;
     let not_stated = |member: &'static str, value: &Option<Option<BTreeSet<String>>>| {
         matches!(value, Some(None)).then_some(Settled::Inconclusive(

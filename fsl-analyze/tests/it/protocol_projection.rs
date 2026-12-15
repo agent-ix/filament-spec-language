@@ -305,7 +305,7 @@ pub(crate) fn root() -> AssessedRootDraft {
 fn request(package: &CheckedPackageV2, role: &str) -> ProjectionRequest {
     ProjectionRequest {
         protocol: clause(package),
-        definition_key: Some("ix://test/Flow".to_owned()),
+        definition_key: Some(format!("ix://{}/Flow", clause(package).package)),
         role: named(package, role),
         profile: Some("bounded-static".to_owned()),
         bounds: Some(ProjectionBoundsDraft {

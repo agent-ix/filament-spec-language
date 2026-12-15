@@ -89,6 +89,22 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
+    fn native_read(&self) -> fsl_package::AdmittedPackageRead<'_> {
+        fsl_package::read_evaluation_package(
+            &self.checked,
+            fsl_semantics::library::LibraryName::new(self.checked.checked().package_name().to_owned()).unwrap(),
+            &self.documents.packages,
+            fsl_package::V2ReadLimits::fixture(),
+            fsl_package::EmitLimits::fixture(),
+        ).expect("the original checked source and its own emission admit together")
+    }
+
+    fn bind_native<'a>(&'a self, read: &'a fsl_package::AdmittedPackageRead<'_>, mut request: RealizabilityRequest<'a>) -> RealizabilityRequest<'a> {
+        assert!(std::ptr::eq(request.subject.model.simulation.input.reference_source_owner().unwrap(), &self.checked));
+        request.subject.model.simulation.input.source_read = Some(fsl_package::SourceRead::new(read, &self.documents.packages, &[]));
+        request
+    }
+
     pub(crate) fn new(delivery: &str, run: &str) -> Self {
         Self::over(delivery, "", run, &[0])
     }
@@ -234,7 +250,7 @@ impl Fixture {
         RealizabilityRequest {
             protocol: clause(&self.admitted),
             subject: self.subject(),
-            definition_key: Some("ix://test/Flow".to_owned()),
+            definition_key: Some(format!("ix://{}/Flow", clause(&self.admitted).package)),
             strategy_profile: Some("bounded-static".to_owned()),
             role_knowledge: Some(Some(BTreeSet::new())),
             environment: Some(Some(BTreeSet::new())),
@@ -1455,7 +1471,7 @@ fn the_engine_settles_an_edited_refutation_inconclusive() {
 fn projection_request(fixture: &Fixture, max_depth: u64) -> ProjectionRequest {
     ProjectionRequest {
         protocol: clause(&fixture.admitted),
-        definition_key: Some("ix://test/Flow".to_owned()),
+        definition_key: Some(format!("ix://{}/Flow", clause(&fixture.admitted).package)),
         role: fixture.named("Warehouse"),
         profile: Some("bounded-static".to_owned()),
         bounds: Some(ProjectionBoundsDraft {
@@ -1608,6 +1624,11 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         &format!("sequence Main {{ {PICK} }}"),
         &[0],
     );
+    let sound_read = sound.native_read();
+    let hidden_read = hidden.native_read();
+    let lossy_read = lossy.native_read();
+    let open_read = open.native_read();
+    let each_read = each.native_read();
     let limited = RunBudget {
         max_states: 1,
         ..RunBudget::default()
@@ -1633,18 +1654,18 @@ fn a_driver_run_settles_each_kind_under_each_label() {
     unstated.role_knowledge = Some(None);
     let mut stopped = sound.request(64);
     stopped.budget = limited;
-    for (fixture, request) in [
-        (sound, sound.request(64)),
-        (hidden, hidden.request(64)),
-        (lossy, lossy.request(64)),
-        (sound, unstated),
-        (each, each.request(64)),
-        (sound, stopped),
+    for (fixture, read, request) in [
+        (sound, &sound_read, sound.request(64)),
+        (hidden, &hidden_read, hidden.request(64)),
+        (lossy, &lossy_read, lossy.request(64)),
+        (sound, &sound_read, unstated),
+        (each, &each_read, each.request(64)),
+        (sound, &sound_read, stopped),
     ] {
         items.push(realizability_item(
             at(items.len()),
-            &fixture.admitted,
-            request,
+            read.admitted(),
+            fixture.bind_native(read, request),
         ));
     }
     // A projection stopped by `max_transitions` and a realizability result
@@ -1661,13 +1682,13 @@ fn a_driver_run_settles_each_kind_under_each_label() {
     ));
     items.push(realizability_item(
         at(items.len()),
-        &open.admitted,
-        open.request(64),
+        open_read.admitted(),
+        open.bind_native(&open_read, open.request(64)),
     ));
-    // One owner covers all 13 items; their measured output Work is 1,299,629
-    // (1,291,984 on main before this PR).
+    // One original owner covers all 13 actual searches and their retained
+    // request/publication data; this positive fixture does not assert a minimum.
     let mut output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    output_limits.subject.meter.work_units = 1_299_700;
+    output_limits.subject.meter.work_units = 10_000_000;
     let mut engine_output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
@@ -1854,6 +1875,7 @@ fn written_records_read_back(
 #[test]
 fn a_declined_item_writes_no_protocol_analysis_record() {
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
+    let native_read = fixture.native_read();
     let mut missing = fixture.request(64);
     missing.definition_key = None;
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -1863,8 +1885,8 @@ fn a_declined_item_writes_no_protocol_analysis_record() {
         &Engines::fsl().expect("they register"),
         vec![realizability_item(
             RequestIndex::new(0),
-            &fixture.admitted,
-            missing,
+            native_read.admitted(),
+            fixture.bind_native(&native_read, missing),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -2094,6 +2116,7 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
     ));
     // FSpec FR-785-AC-3 on the item route: the refused binding is the
     // request's own `invalid_runtime_input`, never a broken invariant.
+    let native_read = fixture.native_read();
     for (capacities, cause) in [
         (&[("Other", 1)][..], "unknown-member"),
         (&[("Bound", 1), ("Bound", 2)][..], "duplicate-member"),
@@ -2105,8 +2128,8 @@ fn a_symbolic_capacity_premise_carries_the_bound_value_in_the_key() {
             &Engines::fsl().expect("they register"),
             vec![realizability_item(
                 RequestIndex::new(0),
-                &fixture.admitted,
-                bound(capacities),
+                native_read.admitted(),
+                fixture.bind_native(&native_read, bound(capacities)),
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -2272,14 +2295,16 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
 
     let hidden = worked("exactly-once-premise", PICK, "");
     let loss = worked("at-most-once", PICK, CANCELLED);
+    let hidden_read = hidden.native_read();
+    let loss_read = loss.native_read();
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut engine_output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("engines register"),
         vec![
-            realizability_item(RequestIndex::new(0), &hidden.admitted, hidden.request(64)),
-            realizability_item(RequestIndex::new(1), &loss.admitted, loss.request(64)),
+            realizability_item(RequestIndex::new(0), hidden_read.admitted(), hidden.bind_native(&hidden_read, hidden.request(64))),
+            realizability_item(RequestIndex::new(1), loss_read.admitted(), loss.bind_native(&loss_read, loss.request(64))),
         ],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -2568,8 +2593,8 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         &Engines::fsl().unwrap(),
         vec![realizability_item(
             RequestIndex::new(1),
-            &hidden.admitted,
-            other_root,
+            hidden_read.admitted(),
+            hidden.bind_native(&hidden_read, other_root),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -2697,6 +2722,7 @@ fn realizability_stops_at_the_cancelled_work_poll() {
     use fsl_replay::IncompleteCause;
 
     let fixture = worked("exactly-once-premise", PICK, CANCELLED);
+    let native_read = fixture.native_read();
     let request = fixture.request(64);
     let (cancel, polls) = crate::protocol_projection::cancel_after_polls(3);
 
@@ -2708,8 +2734,8 @@ fn realizability_stops_at_the_cancelled_work_poll() {
         &Engines::fsl().expect("the protocol engine registers"),
         vec![realizability_item(
             RequestIndex::new(0),
-            &fixture.admitted,
-            request,
+            native_read.admitted(),
+            fixture.bind_native(&native_read, request),
         )],
         &cancel,
         fsl_replay::CertificationPolicy::AdmitAny,

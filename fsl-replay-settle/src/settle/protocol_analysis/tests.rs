@@ -5,7 +5,7 @@ use super::*;
 use crate::counter::{self, CounterStarts};
 use crate::shared_world::ModelDocuments;
 use filament_exact::{CancelCause, ObjectReference};
-use fsl_eval::model_subject::{ProtocolSubject, RoleBinding};
+use fsl_eval::model_subject::{ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{ModelCheckInput, PackageModelInput};
 use fsl_foundation::budget::OutputAdmissionLimits;
 use fsl_replay_base::proof_result::{Certification, ProofBasis};
@@ -33,6 +33,20 @@ fn original_output() -> OutputAdmission {
         work_units: ALLOWANCE,
         output_bytes: ALLOWANCE,
     })
+}
+
+fn same_subject<'a>(subject: &ProtocolSubject<'a>) -> ProtocolSubject<'a> {
+    ProtocolSubject {
+        model: ModelSubject {
+            simulation: subject.model.simulation.clone(),
+            proof_bounds: subject.model.proof_bounds.clone(),
+        },
+        protocol: subject.protocol.clone(),
+        over: subject.over.clone(),
+        roles: subject.roles.clone(),
+        capacities: subject.capacities.clone(),
+        memory: subject.memory.clone(),
+    }
 }
 
 fn both_routes(
@@ -288,13 +302,7 @@ fn assert_cancelled(
 }
 
 #[test]
-#[trace(
-    "FR-289-AC-3",
-    "FR-573-AC-7",
-    "FR-621-AC-37",
-    "FR-226-AC-13",
-    "FR-1051-AC-43"
-)]
+#[trace("FR-289-AC-3", "FR-621-AC-37", "FR-226-AC-13", "FR-1051-AC-43")]
 fn native_protocol_late_cancel_preserves_real_limits_and_skips_publication_on_both_routes() {
     both_routes(|route, package, subject, object| {
         for (budget, expected) in stop_and_proof_budgets() {
@@ -332,7 +340,7 @@ fn native_protocol_late_cancel_preserves_real_limits_and_skips_publication_on_bo
                 );
 
                 let cancel = Cancel::new();
-                let request = realizability(package, subject.clone(), object, budget);
+                let request = realizability(package, same_subject(&subject), object, budget);
                 let mut owner = original_output();
                 let (completed, captured) =
                     fsl_replay_engine::protocol_analysis::realize::realize_native(
@@ -365,7 +373,7 @@ fn native_protocol_late_cancel_preserves_real_limits_and_skips_publication_on_bo
 }
 
 #[test]
-#[trace("FR-289-AC-3", "FR-573-AC-1", "FR-573-AC-4", "FR-1051-AC-43")]
+#[trace("FR-289-AC-3", "FR-573-AC-1", "FR-573-AC-7", "FR-1051-AC-43")]
 fn native_protocol_issuance_keeps_funded_proofs_and_exact_publication_denials_on_both_routes() {
     both_routes(|route, package, subject, object| {
         let budget = RunBudget {
@@ -400,7 +408,7 @@ fn native_protocol_issuance_keeps_funded_proofs_and_exact_publication_denials_on
         );
         assert!(owner.work_units() > 3);
 
-        let request = realizability(package, subject.clone(), object, budget);
+        let request = realizability(package, same_subject(&subject), object, budget);
         let mut owner = original_output();
         owner.admit_work(3).unwrap();
         let (result, _) = settle_protocol_realizability(
@@ -446,7 +454,7 @@ fn native_protocol_issuance_keeps_funded_proofs_and_exact_publication_denials_on
             assert!(matches!(original.unwrap().1, AnalysisOutcome::Proved(_)));
             assert_publication_denial(failure, bytes);
 
-            let request = realizability(package, subject.clone(), object, budget);
+            let request = realizability(package, same_subject(&subject), object, budget);
             let mut owner = original_output();
             let (completed, captured) =
                 fsl_replay_engine::protocol_analysis::realize::realize_native(
