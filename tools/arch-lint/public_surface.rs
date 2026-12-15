@@ -17,6 +17,144 @@ use syn::{Attribute, Item, ItemMod, UseTree, Visibility};
 const BASELINE: &str = include_str!("public-surface.baseline");
 const FROZEN_ORIGIN: &str = include_str!("public-surface.origin");
 const SNAPSHOT_HEADER: &str = "# Initial public items with no caller outside their crate.\n# format: section<TAB>package<TAB>kind<TAB>item-path\n# wire row: section<TAB>package<TAB>wire<TAB>enum-path::variant\n# replacement: baseline<TAB>package<TAB>kind<TAB>item-path<TAB>replaces<TAB>origin-package<TAB>origin-kind<TAB>origin-item-path\n";
+const CORRECTED_INVENTORY: &str =
+    "# QSL-4755: corrected scanner inventory; baseline and origin generated together.\n";
+const HISTORICAL_PROVENANCE: &str =
+    "# Preserved historical coordinator provenance; these comments add no exemption.\n";
+const CORRECTED_UNUSED_LIMIT: usize = 13_480;
+const AUTHORIZED_GLOB_ADDITIONS: &[(&str, &str, &str)] = &[
+    (
+        "fsl-eval",
+        "method",
+        "temporal::observed::SampleStop::is_empty",
+    ),
+    (
+        "fsl-replay-base",
+        "method",
+        "request::ObjectEnvironmentRef::identity",
+    ),
+    (
+        "fsl-replay-base",
+        "method",
+        "target::ReplayTarget::as_function",
+    ),
+    (
+        "fsl-replay-base",
+        "method",
+        "target::ReplayTarget::as_state_clause",
+    ),
+    (
+        "fsl-replay-base",
+        "method",
+        "target::ReplayTarget::function_owner",
+    ),
+    ("fsl-replay-base", "method", "target::ReplayTarget::member"),
+    (
+        "fsl-replay-certificate-check",
+        "method",
+        "probability_certificate::document::mdp::ProbabilityProofDocument::document_mut",
+    ),
+    (
+        "fsl-replay-certificate-check",
+        "method",
+        "request::decoder::ReplayRequest::declared_domains",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::GuardNodes::operation",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::GuardNodes::parts",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::GuardNodes::point_anchor",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::GuardNodes::span",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::InvariantNodes::binders",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::InvariantNodes::bounds",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::InvariantNodes::predicate",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::InvariantNodes::span",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::PartNodes::binders",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::PartNodes::constraints",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::PartNodes::predicate",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::PartNodes::quantifier",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::ResetNodes::operation",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::ResetNodes::point_anchor",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::ResetNodes::span",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::ResetNodes::target",
+    ),
+    (
+        "fsl-semantics-check",
+        "field",
+        "check::timed_model::ResetNodes::value",
+    ),
+    (
+        "fsl-semantics-model",
+        "method",
+        "model::object_environment::StepPosition::masked",
+    ),
+    (
+        "fsl-semantics-model",
+        "method",
+        "model::object_environment::StepPosition::removes",
+    ),
+];
 const TEST_ONLY_REASON: &str = "used only by tests; gate it behind test-support";
 const NO_FOREIGN_REASON: &str = "no reference from another crate";
 
@@ -25,6 +163,17 @@ const NO_FOREIGN_REASON: &str = "no reference from another crate";
 pub struct BaselineSnapshot {
     /// The initial frozen inventory and its shrink-only active section.
     pub contents: String,
+}
+
+/// Counts from the single corrected inventory used for both metadata files.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RefreezeSummary {
+    /// Canonical unused rows before metadata-dependent replacement filtering.
+    pub unused: usize,
+    /// Rows whose only recognized foreign references are test references.
+    pub test_only: usize,
+    /// Rows without a recognized foreign reference.
+    pub no_foreign: usize,
 }
 
 /// Check the FSL workspace against its checked-in public-surface baseline.
@@ -592,6 +741,116 @@ fn baseline_snapshot_indexed(workspace_root: &Path) -> Result<BaselineSnapshot, 
             .expect("writing baseline row into String is infallible");
     }
     Ok(BaselineSnapshot { contents })
+}
+
+/// Regenerate baseline and origin under the bounded corrected-scanner exception.
+///
+/// Both files derive from one scan. Growth beyond the authorized old unused
+/// total fails before either file is written. Existing coordinator comments
+/// remain as historical provenance, rather than new usage allowances.
+#[implements("FR-060-AC-11")]
+pub fn refreeze(workspace_root: &Path) -> Result<RefreezeSummary, String> {
+    let baseline =
+        fs::read_to_string(workspace_root.join("tools/arch-lint/public-surface.baseline"))
+            .map_err(|error| format!("io: {error}"))?;
+    let origin = fs::read_to_string(workspace_root.join("tools/arch-lint/public-surface.origin"))
+        .map_err(|error| format!("io: {error}"))?;
+    if baseline != BASELINE || origin != FROZEN_ORIGIN {
+        return Err("public-surface: input inventory differs from the compiled authorized snapshot; scan was not started".into());
+    }
+    with_source_index(workspace_root, || {
+        let observed = scan_public_surface(workspace_root)?.unused;
+        write_refrozen_inventory(workspace_root, &observed)
+    })
+}
+
+#[implements("FR-060-AC-11")]
+fn write_refrozen_inventory(
+    workspace_root: &Path,
+    observed: &Unused,
+) -> Result<RefreezeSummary, String> {
+    if observed.len() > CORRECTED_UNUSED_LIMIT {
+        return Err(format!("public-surface: corrected unused total {} exceeds authorized limit {CORRECTED_UNUSED_LIMIT}; metadata was not written", observed.len()));
+    }
+    let test_only = observed
+        .values()
+        .filter(|reason| **reason == TEST_ONLY_REASON)
+        .count();
+    let no_foreign = observed
+        .values()
+        .filter(|reason| **reason == NO_FOREIGN_REASON)
+        .count();
+    if test_only + no_foreign != observed.len() {
+        return Err("public-surface: corrected inventory contains an unknown unused category; metadata was not written".into());
+    }
+    let baseline_path = workspace_root.join("tools/arch-lint/public-surface.baseline");
+    let origin_path = workspace_root.join("tools/arch-lint/public-surface.origin");
+    let previous_baseline = fs::read_to_string(&baseline_path)
+        .map_err(|error| format!("io: {error} ({})", baseline_path.display()))?;
+    let previous_origin = fs::read_to_string(&origin_path)
+        .map_err(|error| format!("io: {error} ({})", origin_path.display()))?;
+    if previous_baseline != BASELINE || previous_origin != FROZEN_ORIGIN {
+        return Err("public-surface: input inventory differs from the compiled authorized snapshot; metadata was not written".into());
+    }
+    let frozen = parse_baseline(&format!("{previous_origin}{previous_baseline}"))?;
+    let observed_keys: BTreeSet<_> = observed.keys().cloned().collect();
+    let authorized: BTreeSet<_> = AUTHORIZED_GLOB_ADDITIONS
+        .iter()
+        .map(|(package, kind, path)| ApiKey {
+            package: (*package).into(),
+            kind: (*kind).into(),
+            path: (*path).into(),
+        })
+        .collect();
+    let additions: BTreeSet<_> = observed_keys.difference(&frozen.active).cloned().collect();
+    if frozen.active != frozen.origin
+        || additions != authorized
+        || !frozen.active.is_subset(&observed_keys)
+    {
+        return Err("public-surface: unattributed inventory change outside the authorized 27 glob overcounts; metadata was not written".into());
+    }
+    let mut baseline = String::from(SNAPSHOT_HEADER);
+    baseline.push_str(CORRECTED_INVENTORY);
+    baseline.push_str(HISTORICAL_PROVENANCE);
+    for comment in previous_baseline
+        .lines()
+        .filter(|line| line.starts_with('#'))
+    {
+        if !SNAPSHOT_HEADER.lines().any(|header| header == comment)
+            && comment != CORRECTED_INVENTORY.trim_end()
+            && comment != HISTORICAL_PROVENANCE.trim_end()
+            && !comment.starts_with("# category: ")
+        {
+            baseline.push_str(comment);
+            baseline.push('\n');
+        }
+    }
+    for (category, count) in [
+        (TEST_ONLY_REASON, test_only),
+        (NO_FOREIGN_REASON, no_foreign),
+    ] {
+        writeln!(baseline, "# category: {category} ({count} items)")
+            .expect("writing to String is infallible");
+        for (key, _) in observed.iter().filter(|(_, reason)| **reason == category) {
+            writeln!(baseline, "baseline\t{key}").expect("writing to String is infallible");
+        }
+    }
+    let mut origin = String::new();
+    for key in observed.keys() {
+        writeln!(origin, "origin\t{key}").expect("writing to String is infallible");
+    }
+    if let Err(error) =
+        fs::write(&baseline_path, &baseline).and_then(|_| fs::write(&origin_path, &origin))
+    {
+        let restore_baseline = fs::write(&baseline_path, previous_baseline);
+        let restore_origin = fs::write(&origin_path, previous_origin);
+        return Err(format!("public-surface: could not write corrected metadata: {error}; baseline rollback={restore_baseline:?}; origin rollback={restore_origin:?}"));
+    }
+    Ok(RefreezeSummary {
+        unused: observed.len(),
+        test_only,
+        no_foreign,
+    })
 }
 
 fn with_source_index<T>(
@@ -6580,6 +6839,64 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::io::Write;
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn last_replacement_refuses_unattributed_delta_before_writes() {
+        let frozen =
+            super::parse_baseline(&format!("{}{}", super::FROZEN_ORIGIN, super::BASELINE)).unwrap();
+        let authorized: Vec<_> = super::AUTHORIZED_GLOB_ADDITIONS
+            .iter()
+            .map(|(package, kind, path)| ApiKey {
+                package: (*package).into(),
+                kind: (*kind).into(),
+                path: (*path).into(),
+            })
+            .collect();
+        for case in 0..3 {
+            let root = tempfile::tempdir().unwrap();
+            let metadata = root.path().join("tools/arch-lint");
+            fs::create_dir_all(&metadata).unwrap();
+            fs::write(metadata.join("public-surface.baseline"), super::BASELINE).unwrap();
+            fs::write(metadata.join("public-surface.origin"), super::FROZEN_ORIGIN).unwrap();
+            let mut observed: BTreeMap<_, _> = frozen
+                .active
+                .iter()
+                .chain(&authorized)
+                .cloned()
+                .map(|key| (key, super::NO_FOREIGN_REASON))
+                .collect();
+            match case {
+                0 => {
+                    observed.remove(&authorized[0]);
+                }
+                1 => {
+                    observed.insert(
+                        ApiKey {
+                            package: "unattributed".into(),
+                            kind: "function".into(),
+                            path: "extra".into(),
+                        },
+                        super::NO_FOREIGN_REASON,
+                    );
+                }
+                _ => {
+                    observed.remove(frozen.active.first().unwrap());
+                }
+            }
+            let error = super::write_refrozen_inventory(root.path(), &observed)
+                .expect_err("only the attributed27 addition is authorized");
+            assert!(error.contains("unattributed inventory change"), "{error}");
+            assert_eq!(
+                fs::read_to_string(metadata.join("public-surface.baseline")).unwrap(),
+                super::BASELINE
+            );
+            assert_eq!(
+                fs::read_to_string(metadata.join("public-surface.origin")).unwrap(),
+                super::FROZEN_ORIGIN
+            );
+        }
+    }
 
     #[test]
     #[trace("FR-060-AC-10", "FR-060-AC-11")]
