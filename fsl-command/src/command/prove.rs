@@ -118,6 +118,7 @@ pub fn prove_with_providers_and_limits(
 /// request's explicit member.
 #[implements("FSpec-FR-833-AC-14")]
 #[implements("FSpec-FR-331-AC-81", "FSpec-FR-833-AC-20")]
+#[implements("FR-287-AC-15")]
 pub fn prove_with_providers_and_limits_and_certification(
     path: &Path,
     limits: RunLimits,

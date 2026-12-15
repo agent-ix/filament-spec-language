@@ -1404,6 +1404,7 @@ struct MonitorExecution<'a, 'prepare, InputRecords> {
     target_preparer: Option<&'prepare mut TargetPreparer<'prepare>>,
 }
 
+#[implements("FR-287-AC-15")]
 fn monitor_inner<InputRecords>(
     execution: MonitorExecution<'_, '_, InputRecords>,
 ) -> std::result::Result<MonitorSummary, Box<RunError>>

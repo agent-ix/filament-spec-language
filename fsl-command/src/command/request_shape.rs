@@ -40,6 +40,7 @@ pub(super) enum Family {
 
 impl Family {
     /// Before shape admission only the command entry is known.
+    #[implements("FR-287-AC-15")]
     fn operation(self) -> Operation {
         match self {
             Self::Run | Self::RunReader => Operation::Execute,
@@ -678,6 +679,7 @@ fn collect(
 /// and one that lacks required members, naming all of them, before any file
 /// the request names is read. A document that is not JSON, and every other
 /// defect, stays with the reader that owns it.
+#[implements("FR-287-AC-15")]
 pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
     let entry = family.operation();
     let Ok(document) = serde_json::from_slice::<BTreeMap<String, &RawValue>>(bytes) else {

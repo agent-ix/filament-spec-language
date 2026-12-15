@@ -66,10 +66,12 @@ impl<'a> RunExecution<'a> {
     }
 }
 
+#[implements("FR-287-AC-15")]
 fn before_admission(cause: RunCause) -> Box<RunError> {
     RunError::unlocated(fsl_replay::Operation::Execute, cause)
 }
 
+#[implements("FR-287-AC-15")]
 fn read_run_input(
     path: &Path,
     maximum: usize,
@@ -89,6 +91,7 @@ fn read_run_input(
 ///
 /// An unavailable selection, an unsupported route, or a request intake error.
 #[implements("FR-296-AC-7", "FR-296-AC-8")]
+#[implements("FR-287-AC-15")]
 pub fn preflight_execution(
     backend: ExecutionBackendChoice,
     path: &Path,
@@ -121,6 +124,7 @@ pub fn preflight_execution(
 
 /// Bind failures before admission to run, and later failures to the route
 /// selected by the same bytes passed to the command reader.
+#[implements("FR-287-AC-15")]
 pub(super) fn with_run_input<T>(
     path: &Path,
     maximum: usize,
@@ -137,6 +141,7 @@ pub(super) fn with_run_input<T>(
 }
 
 #[implements("FR-296-AC-8")]
+#[implements("FR-287-AC-15")]
 pub(super) fn with_input<T>(
     execution: Option<RunExecution<'_>>,
     path: &Path,

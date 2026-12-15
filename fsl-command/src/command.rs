@@ -401,6 +401,7 @@ impl CheckOutcome {
 /// Dependent documents (models, libraries, extensions) are charged to
 /// `dependent_bytes`; the checked source is read under the fixed intake ceiling
 /// and bounded by `s1.input_bytes` at parse, as in compile.
+#[implements("FR-287-AC-15")]
 pub fn check_outcome(source_path: &Path, inputs: &CheckInputs) -> CheckOutcome {
     let result = check_outcome_inner(source_path, inputs);
     match result {
@@ -811,6 +812,7 @@ impl std::ops::DerefMut for PreparedClauseRun {
 }
 
 impl PreparedRun {
+    #[implements("FR-287-AC-15")]
     fn operation(&self) -> fsl_replay::Operation {
         match self {
             Self::Clause(_) => fsl_replay::Operation::Monitor,
@@ -2044,6 +2046,7 @@ fn native_header_selection_cause(code: Code) -> Option<&'static str> {
 
 impl RunError {
     /// Bind the producing operation to its typed failure and admitted sources.
+    #[implements("FR-287-AC-15")]
     pub fn new(operation: fsl_replay::Operation, cause: RunCause, sources: crate::Sources) -> Self {
         Self {
             operation,
@@ -2053,6 +2056,7 @@ impl RunError {
         }
     }
 
+    #[implements("FR-287-AC-15")]
     fn unlocated(operation: fsl_replay::Operation, cause: RunCause) -> Box<Self> {
         Box::new(Self::new(operation, cause, crate::Sources::default()))
     }
@@ -2069,6 +2073,7 @@ impl RunError {
     /// Project the typed command failure through the core's outcome producers.
     /// Intake failures have no reached compiler stage. This operation reads no
     /// file and never reads back the native result's JSON.
+    #[implements("FR-287-AC-15")]
     pub fn outcome_document(&self) -> fsl_replay::OutcomeDocument {
         let document = self.refusal_document().with_empty_lifecycle_members();
         match &self.recording_retained {
@@ -2089,6 +2094,7 @@ impl RunError {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     #[implements("FR-286-AC-21", "FR-286-AC-43")]
     #[implements("FR-862-AC-3")]
+    #[implements("FR-287-AC-15")]
     fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -2956,6 +2962,7 @@ impl<'a> RunRequest<'a> {
 /// The located command refusal; `invalid-request` naming `providers` when a
 /// provider repeats a registered `BackendId`, before any stage runs.
 #[implements("FR-296-AC-4", "FR-296-AC-8", "FR-296-AC-9")]
+#[implements("FR-287-AC-15")]
 pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunError>> {
     let RunRequest {
         path,
@@ -3024,6 +3031,7 @@ struct Settlement<'a> {
 #[implements("FR-961-AC-7")]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[implements("FR-296-AC-5", "FR-296-AC-7", "FR-296-AC-8")]
+#[implements("FR-287-AC-15")]
 fn run_configured(
     path: &Path,
     limits: RunLimits,
@@ -3230,6 +3238,7 @@ struct ExtensionSetFile {
     "FR-355-AC-9"
 )]
 #[implements("FR-255-AC-59")]
+#[implements("FR-287-AC-15")]
 fn check_argv(
     directory: &Path,
     bytes: &[u8],
@@ -3890,6 +3899,7 @@ pub fn prepare_run(request: &RunRequest<'_>) -> std::result::Result<PreparedRun,
     prepare_selected(request.path, request.limits, &request.overrides)
 }
 
+#[implements("FR-287-AC-15")]
 fn prepare_selected(
     path: &Path,
     limits: RunLimits,
@@ -4285,6 +4295,7 @@ fn extension_missing_member_locus(
     })
 }
 
+#[implements("FR-287-AC-15")]
 fn compile_outcome_inner(
     path: &Path,
     run_limits: RunLimits,
@@ -5629,6 +5640,7 @@ impl std::fmt::Display for LibrarySelection {
     }
 }
 
+#[implements("FR-287-AC-15")]
 fn with_request<T>(
     path: &Path,
     action: impl FnOnce(&Path, &[u8]) -> Result<T>,
@@ -5644,6 +5656,7 @@ fn with_request<T>(
     )
 }
 
+#[implements("FR-287-AC-15")]
 fn with_request_limits<T>(
     operation: fsl_replay::Operation,
     path: &Path,
@@ -5655,6 +5668,7 @@ fn with_request_limits<T>(
 
 /// [`with_request_limits`] with an entry's own check of the bytes, run before
 /// the shared provision validation.
+#[implements("FR-287-AC-15")]
 fn with_checked_request<T>(
     operation: fsl_replay::Operation,
     path: &Path,
@@ -5669,6 +5683,7 @@ fn with_checked_request<T>(
         .map_err(|cause| RunError::unlocated(operation, cause))
 }
 
+#[implements("FR-287-AC-15")]
 fn read_request(
     operation: fsl_replay::Operation,
     path: &Path,
@@ -6654,6 +6669,7 @@ pub struct PreparedLowering {
 /// Request and dependent-file limits are enforced while constructing the
 /// `PreparedLowering` through [`prepare_run`].
 /// value.
+#[implements("FR-287-AC-15")]
 pub fn execute_tl_lowering(
     prepared: PreparedLowering,
 ) -> std::result::Result<RunResult, Box<RunError>> {
@@ -6673,6 +6689,7 @@ pub fn execute_tl_lowering(
 /// Request and dependent-file limits are enforced while constructing the
 /// `PreparedPackageRun` through [`prepare_run`].
 /// package.
+#[implements("FR-287-AC-15")]
 pub fn execute_package_run(
     prepared: PreparedPackageRun,
 ) -> std::result::Result<RunResult, Box<RunError>> {

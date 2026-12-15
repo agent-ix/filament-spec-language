@@ -732,6 +732,7 @@ impl GeneratePackageItemError {
     /// therefore called only after the executor has resolved the row's item.
     #[implements("FSpec-FR-834-AC-5")]
     #[implements("FR-255-AC-19")]
+    #[implements("FR-287-AC-15")]
     pub fn settlement_for_item(
         &self,
         request_index: usize,
@@ -3335,6 +3336,7 @@ fn cancelled_result(
 #[implements("FR-280-AC-12")]
 #[implements("FSpec-FR-834-AC-9")]
 #[implements("FR-255-AC-16")]
+#[implements("FR-287-AC-15")]
 pub fn generate_bytes<E: GenerateExecutor>(
     directory: &Path,
     bytes: &[u8],

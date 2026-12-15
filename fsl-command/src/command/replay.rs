@@ -55,6 +55,7 @@ pub(super) fn is_replay_request(bytes: &[u8]) -> bool {
 /// `invalid-request` naming `limits` when `caller` was built for another
 /// operation, before any work; the request file's read refusals, `invalid-request` naming `/format` for a request of another
 /// format, and the replay request reader's and replay's own refusals.
+#[implements("FR-287-AC-15")]
 pub fn replay_with_limits(
     path: &Path,
     limits: RunLimits,

@@ -272,6 +272,7 @@ impl<'a> AnalyzeCompute<'a> {
     /// # Errors
     /// Preserves the original cause and source provisions.
     #[implements("FR-620-AC-18")]
+    #[implements("FR-287-AC-15")]
     pub fn execute(self) -> Result<RunResult, Box<RunError>> {
         let session = self.session.clone();
         let (result, owner) = self.execute_owned(false)?;
@@ -349,6 +350,7 @@ impl<'a> AnalyzeCompute<'a> {
     }
 
     #[implements("FR-621-AC-42")]
+    #[implements("FR-287-AC-15")]
     fn execute_owned(
         self,
         observe: bool,
@@ -738,6 +740,7 @@ fn retain_recording_failure_items(
 /// The original completion and safe rows are bound before facts/results escape.
 /// Only this private one-shot wrapper consumes the prepared failure display.
 #[implements("FR-621-AC-42")]
+#[implements("FR-287-AC-15")]
 fn retain_bound_recording_read_error(
     session: &Rc<AnalyzeSession>,
     sources: &crate::Sources,
@@ -1082,6 +1085,7 @@ impl<'a> AnalyzeReadContext<'a> {
     }
 
     #[implements("FR-621-AC-35", "FR-621-AC-36")]
+    #[implements("FR-287-AC-15")]
     pub(super) fn recording_result_error(&self, error: AnalyzeReadError) -> Box<RunError> {
         if self
             .session

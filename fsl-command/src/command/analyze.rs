@@ -423,6 +423,7 @@ impl PreparedAnalyze {
 /// `invalid-request` for a malformed, wrong-format or unknown-member
 /// request; FR-026's resource causes for a byte or file limit; the source
 /// refusal of an unreadable program.
+#[implements("FR-287-AC-15")]
 pub fn prepare_analyze(
     path: &Path,
     limits: RunLimits,
@@ -1557,6 +1558,7 @@ pub fn analyze_with_providers_and_limits(
     reason = "The established analyze command arguments plus one scoped visitor preserve direct ownership and call-site parity."
 )]
 #[implements("FR-620-AC-20")]
+#[implements("FR-287-AC-15")]
 pub fn with_analyze_execution<R>(
     path: &Path,
     limits: RunLimits,
@@ -1726,6 +1728,7 @@ impl<'a> AnalyzeExecution<'a> {
     reason = "The Prove entry forwards the command limits and original provider and cancellation inputs."
 )]
 #[implements("FSpec-FR-833-AC-2")]
+#[implements("FR-287-AC-15")]
 pub(super) fn run_prove(
     path: &Path,
     limits: RunLimits,
