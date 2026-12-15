@@ -21,6 +21,7 @@ mod chain;
 mod chain_replay;
 mod class_race;
 mod elapsed;
+mod expected_elapsed;
 mod source_action;
 pub(in crate::probability_certificate) use elapsed::{
     check_general_long_run, first_free_undefined_race, replay_general_long_run,
@@ -193,7 +194,7 @@ pub(super) fn check(
                 return Err(ProbabilityDocumentError::ObjectiveMismatch);
             }
         }
-        return check_expected_elapsed(
+        return expected_elapsed::check_expected_elapsed(
             system,
             claim,
             bytes,
@@ -1285,185 +1286,6 @@ pub(super) fn check_chain_refutation(
         ));
     }
     Ok(value)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn check_expected_elapsed(
-    system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
-    bytes: &[u8],
-    document: ProbabilityCertificateDocument,
-    timed: &TimedSystem<'_, '_>,
-    route: TimedProbabilityRoute,
-    scale: u64,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    let Some((bound, predicate)) = mean_time_query(claim) else {
-        return Err(ProbabilityDocumentError::Unsupported);
-    };
-    let workload = matches!(
-        claim.scheduler(),
-        filament_checked::model::probabilistic::ProbScheduler::Workload(_)
-    );
-    if (workload && !claim.fairness().is_empty())
-        || document.cyclic_dtmc
-        || document.event.is_some()
-        || !document.failures.is_empty()
-        || document.reward.is_some()
-    {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    let optimization = match bound {
-        _ if workload => ProbabilityObjective::Workload,
-        Bound::AtLeast(_) => ProbabilityObjective::Minimum,
-        Bound::AtMost(_) => ProbabilityObjective::Maximum,
-    };
-    if document.optimization != optimization {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
-    }
-    let binding = claim_binding(system, claim)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?
-        .map(|binding| binding.reference);
-    let MeanTimeGraph {
-        graph,
-        costs,
-        quiescent,
-        ..
-    } = enumerate_region_mean_time(
-        system,
-        timed,
-        claim,
-        binding.as_ref(),
-        predicate,
-        scale,
-        route,
-        limits,
-        cancel,
-        meter,
-        storage,
-        None,
-        true,
-    )?;
-    if workload {
-        return check_workload_mean_time(
-            system,
-            claim,
-            bytes,
-            &document,
-            timed,
-            route,
-            scale,
-            binding.as_ref(),
-            predicate,
-            &graph,
-            &bound,
-            limits,
-            cancel,
-            meter,
-            storage,
-        );
-    }
-    let rebuilt_targets = target_keys(&graph);
-    if rebuilt_targets != document.targets {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
-    }
-    if !some_policy_reaches_almost_surely(&graph, cancel, meter)?.contains(&graph.initial) {
-        return check_infinite_mean_time(graph.initial, bytes, &document, &bound);
-    }
-    // Some policy reaches the target, so the expectation is not infinite and a
-    // value-free infinity document is false. A finite value over a quiescent
-    // state, which may idle without end, is not derived here.
-    if quiescent {
-        return quiescent_finite_verdict(graph.initial, &document);
-    }
-    let checked = check_mean_time_values(
-        &graph,
-        &costs,
-        &document,
-        optimization,
-        &bound,
-        limits,
-        cancel,
-        meter,
-    )?;
-    match checked {
-        ExactProbabilityCertificateCheck::Accepted(mut accepted) => {
-            accepted.document = Some(bytes.into());
-            Ok(ExactProbabilityCertificateCheck::Accepted(accepted))
-        }
-        rejected => Ok(rejected),
-    }
-}
-
-/// A workload's expected elapsed time is certified only where it is
-/// infinite: no value is checked for a finite one. The workload is one of
-/// the schedulers, so a graph under every scheduler with no policy that
-/// reaches the target almost surely proves it. Where some scheduler does
-/// reach it, the checker's own workload product decides, on the digital
-/// route, whose keys are the mean-time product's.
-#[allow(clippy::too_many_arguments)]
-#[implements("FR-204-AC-24", "FR-921-AC-7")]
-fn check_workload_mean_time(
-    system: &ModelSystem<'_>,
-    claim: &CheckedProbabilisticClaim,
-    bytes: &[u8],
-    document: &ProbabilityCertificateDocument,
-    timed: &TimedSystem<'_, '_>,
-    route: TimedProbabilityRoute,
-    scale: u64,
-    binding: Option<&filament_exact::ObjectReference>,
-    predicate: &filament_checked::model::probabilistic::CheckedPredicate,
-    every: &CheckerGraph,
-    bound: &Bound,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    if !some_policy_reaches_almost_surely(every, cancel, meter)?.contains(&every.initial) {
-        let targets = target_keys(every);
-        if !document
-            .targets
-            .iter()
-            .all(|target| targets.contains(target))
-        {
-            return Err(ProbabilityDocumentError::ObjectiveMismatch);
-        }
-        return check_infinite_mean_time(every.initial.clone(), bytes, document, bound);
-    }
-    if route != TimedProbabilityRoute::Digital {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    let graph = enumerate_digital_deadline(
-        system,
-        timed,
-        claim,
-        binding,
-        None,
-        &Watch::Until(predicate),
-        0,
-        scale,
-        limits,
-        cancel,
-        meter,
-        storage,
-        &mut BTreeMap::new(),
-        &mut BTreeSet::new(),
-        None,
-    )?;
-    if target_keys(&graph) != document.targets {
-        return Err(ProbabilityDocumentError::ObjectiveMismatch);
-    }
-    if some_policy_reaches_almost_surely(&graph, cancel, meter)?.contains(&graph.initial) {
-        return Ok(rejected(
-            ProbabilityCertificateRule::Malformed,
-            graph.initial,
-        ));
-    }
-    check_infinite_mean_time(graph.initial, bytes, document, bound)
 }
 
 /// The verdict on a document over a graph some policy reaches almost surely
