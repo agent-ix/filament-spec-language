@@ -165,7 +165,7 @@ fn counterexample(world: &crate::model_world::World) -> Box<fsl_replay::Temporal
     records
         .remove(0)
         .model_check
-        .and_then(fsl_replay::ModelCheckRecord::into_counterexample)
+        .and_then(|model| (*model).into_counterexample())
         .expect("the run refutes the clause")
 }
 

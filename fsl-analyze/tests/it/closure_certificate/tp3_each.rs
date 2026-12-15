@@ -481,7 +481,7 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
             limit: ModelCheckLimit::MaxStates,
             value,
             required: None,
-        }) if value == below
+        }) if *value == below
     ));
     let outcome = record
         .into_source()

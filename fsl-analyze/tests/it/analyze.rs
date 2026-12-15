@@ -548,16 +548,15 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
             &mut output_admission,
         )
         .expect("the declared analysis output allowance admits this request")
-        .value
     };
 
     assert!(matches!(
         run(|payload| {
             payload.prefix.pop();
-        }),
+        }).value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
-    assert!(matches!(run(|_| {}), TerminalValue::Refuted));
+    assert!(matches!(run(|_| {}).value(), TerminalValue::Refuted));
 }
 
 /// FR-281-AC-6 (TC-763 step 4), over EN-1: the proved item with its
