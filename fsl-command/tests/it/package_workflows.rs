@@ -13,6 +13,7 @@ mod controls;
 mod preparation;
 mod native_budget;
 mod parameter_inputs;
+mod literal_bodies;
 
 fn assert_json_equal(actual: &Value, expected: &Value) {
     fn mismatch(actual: &Value, expected: &Value, path: &str) -> Option<String> {

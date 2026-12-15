@@ -215,6 +215,62 @@ impl<'a> InputPreparation<'a> {
         })
     }
 
+    /// Run an Exact value owner against this same native loan and first stop.
+    pub(crate) fn value_with_funding<T>(
+        &mut self,
+        run: impl FnOnce(
+            &mut dyn FnMut(
+                filament_exact::ValueFundingRequest,
+            ) -> Result<(), InputPreparationFailure>,
+        )
+            -> Result<T, filament_exact::ValueFundingError<InputPreparationFailure>>,
+    ) -> Result<T, InputPreparationFailure> {
+        use filament_exact::{ValueFundingError as Failure, ValueFundingRequest as Request};
+        use fsl_package_base::wire_id::WireGraphPreparationError as Codec;
+        self.work(0)?;
+        let result = run(&mut |event| {
+            match event {
+                Request::Work { units } => self.work(u128::from(units))?,
+                Request::InitializePayload { initialized_bytes } => {
+                    self.storage(initialized_bytes as u128, initialized_bytes as u128)?;
+                }
+                Request::Reserve { bytes } => {
+                    self.charge(CheckedTraversalCharge::AllocationReservation {
+                        bytes,
+                        locus: self.locus,
+                    })?;
+                }
+                Request::InitializeInteger {
+                    previous_limbs32,
+                    initialized_limbs32,
+                } => {
+                    let after = previous_limbs32
+                        .checked_add(initialized_limbs32)
+                        .ok_or(Codec::SizeOverflow)?;
+                    let bytes = after
+                        .div_ceil(2)
+                        .checked_sub(previous_limbs32.div_ceil(2))
+                        .and_then(|limbs| limbs.checked_mul(8))
+                        .ok_or(Codec::SizeOverflow)?;
+                    self.storage(bytes as u128, bytes as u128)?;
+                }
+            }
+            Ok(())
+        });
+        if let Some(original) = self.first_stop() {
+            return Err(original.into());
+        }
+        result.map_err(|original| match original {
+            Failure::Policy(original) => original,
+            Failure::Allocation { requested } => InputPreparationFailure::Codec(
+                Codec::IdentityCopy(filament_exact::IdentityCopyError::Allocation { requested }),
+            ),
+            Failure::Capacity { requested } => InputPreparationFailure::Codec(Codec::IdentityCopy(
+                filament_exact::IdentityCopyError::Capacity { requested },
+            )),
+        })
+    }
+
     /// The first original stop, including one retained behind a native marker.
     pub(crate) fn first_stop(&self) -> Option<InputPreparationStop> {
         self.stopped

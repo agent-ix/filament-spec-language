@@ -6,6 +6,8 @@ use super::*;
 mod parameter_read;
 #[path = "declaring_context/body_read.rs"]
 mod body_read;
+#[path = "declaring_context/literal_read.rs"]
+mod literal_read;
 use filament_contract_model::{NativeJoinCharge, NativeJoinDeniedCharge};
 use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;

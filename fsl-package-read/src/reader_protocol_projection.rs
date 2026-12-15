@@ -8172,11 +8172,11 @@ fn literal_value_using(
             },
         }),
         Literal::Bytes(value) => Value::Bytes(value),
-        // Exact currently offers no caller-funded JSON parser. The ordinary
-        // path retains its existing canonical constructor; paid preparation
-        // retains the existing missing-literal projection refusal.
-        Literal::JsonObject(value) if preparation.is_none() && index.native.is_none() => {
-            Value::JsonObject(filament_exact::JsonObject::from_json_text(value).ok()?)
+        Literal::JsonObject(value) if preparation.is_none() => {
+            Value::JsonObject(match index.native {
+                Some(native) => native.json_object_literal(value).ok()??,
+                None => filament_exact::JsonObject::from_json_text(value).ok()?,
+            })
         }
         Literal::Text(value) => {
             let mut types = index.types();
@@ -8199,8 +8199,8 @@ fn literal_value_using(
             let ValueType::Text(text_type) = &literal_type else {
                 return None;
             };
-            if index.native.is_some() {
-                return None;
+            if let Some(native) = index.native {
+                return Some(Ok(Value::Text(native.text_literal(value, text_type).ok()??)));
             }
             let text = match (native_meter, preparation) {
                 (Some(meter), Some(caller)) => {

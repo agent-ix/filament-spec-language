@@ -59,6 +59,15 @@ use std::cell::RefCell;
 
 pub(crate) trait NativeLookup: NativeTypeProvision {
     fn text(&self, value: &str) -> Result<String, TypeError>;
+    fn text_literal(
+        &self,
+        value: &str,
+        ty: &filament_exact::TextType,
+    ) -> Result<Option<filament_exact::Text>, TypeError>;
+    fn json_object_literal(
+        &self,
+        value: &str,
+    ) -> Result<Option<filament_exact::JsonObject>, TypeError>;
     fn binders<'p>(
         &self,
         package: &'p CheckedPackageV2,
@@ -226,6 +235,31 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     ) -> Result<Option<filament_exact::Rational>, TypeError> {
         self.types()
             .apply(|input| input.rational(numerator, denominator))
+    }
+    fn text_literal(
+        &self,
+        value: &str,
+        ty: &filament_exact::TextType,
+    ) -> Result<Option<filament_exact::Text>, TypeError> {
+        self.types()
+            .apply(|input| {
+                input.value_with_funding(|mut before| {
+                    filament_exact::text_from_str_with_funding(value, ty, &mut before)
+                })
+            })
+            .map(filament_exact::Outcome::completed)
+    }
+    fn json_object_literal(
+        &self,
+        value: &str,
+    ) -> Result<Option<filament_exact::JsonObject>, TypeError> {
+        self.types()
+            .apply(|input| {
+                input.value_with_funding(|mut before| {
+                    filament_exact::JsonObject::from_json_text_with_funding(value, &mut before)
+                })
+            })
+            .map(Result::ok)
     }
     #[implements("FR-752-AC-26")]
     fn compare_keys(
