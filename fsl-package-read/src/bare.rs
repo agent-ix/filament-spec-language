@@ -221,14 +221,15 @@ impl<'p> BarePackage<'p> {
             });
         }
         for artifact in artifacts {
-            self.dependency_views
-                .push(Self::new(&artifact.package).with_supply(
-                    BareSupply {
-                        identities: &artifact.identities,
-                        equality: Some(&artifact.equality),
-                    },
-                    budget,
-                )?);
+            let mut view = Self::new(&artifact.package);
+            view.canonical_bytes = artifact.admitted_bytes();
+            self.dependency_views.push(view.with_supply(
+                BareSupply {
+                    identities: &artifact.identities,
+                    equality: Some(&artifact.equality),
+                },
+                budget,
+            )?);
         }
         Ok(self)
     }
