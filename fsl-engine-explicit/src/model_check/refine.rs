@@ -811,7 +811,7 @@ impl Run<'_, '_> {
                         .into_iter()
                         .map(|(step, post)| {
                             (
-                                ConcreteTransition::Protocol(step),
+                                ConcreteTransition::Protocol(Box::new(step)),
                                 ConcreteState::Protocol(post),
                             )
                         })
@@ -3242,12 +3242,20 @@ impl Run<'_, '_> {
             let steps = transitions
                 .iter()
                 .filter_map(|step| match step {
-                    ConcreteTransition::Protocol(transition) => Some(transition.clone()),
+                    ConcreteTransition::Protocol(transition) => Some(transition.as_ref().clone()),
                     ConcreteTransition::Model(_) => None,
                 })
                 .collect::<Vec<_>>();
             fsl_eval::simulation::protocol::protocol_constraints(&members, &steps, |transition| {
-                identity(&ConcreteTransition::Protocol(transition.clone())).map_err(|_| {
+                let index = transitions
+                    .binary_search_by(|known| match known {
+                        ConcreteTransition::Model(_) => std::cmp::Ordering::Less,
+                        ConcreteTransition::Protocol(known) => known.as_ref().cmp(transition),
+                    })
+                    .map_err(|_| {
+                        InternalFault::new("refinement-check", "protocol-edge-is-numbered")
+                    })?;
+                identity(&transitions[index]).map_err(|_| {
                     InternalFault::new("refinement-check", "protocol-edge-is-numbered")
                 })
             })

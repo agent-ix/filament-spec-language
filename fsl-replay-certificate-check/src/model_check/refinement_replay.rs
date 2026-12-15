@@ -724,8 +724,7 @@ fn assumption_lasso_matches(
                                 .successors
                                 .into_iter()
                                 .any(|(edge, _)| {
-                                    ConcreteTransition::Protocol(edge)
-                                        .applied_application()
+                                    edge.applied_application()
                                         .is_some_and(matches)
                                 })
                         } else {
