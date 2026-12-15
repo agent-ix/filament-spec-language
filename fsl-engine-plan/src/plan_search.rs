@@ -1637,6 +1637,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     }
 
     /// The best plan found so far, replayed, for an `incomplete` result.
+    #[implements("FR-262-AC-14", "FR-1012-AC-19")]
     fn stopped(
         mut self,
         cause: PlanStopCause<O::Stop, O::Retained>,
