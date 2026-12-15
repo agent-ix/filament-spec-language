@@ -1524,13 +1524,8 @@ fn in_process(
 }
 
 fn proved_under(index: usize, certification: Certification) -> TerminalRecord {
-    TerminalRecord::from_value(
-        RequestIndex::new(index),
-        TerminalValue::Proved {
-            basis: ProofBasis::Checks { success_checks: 1 },
-            certification,
-        },
-    )
+    TerminalRecord::proved_by_provider(RequestIndex::new(index),
+        fsl_foundation::BackendId::new("fixture"), certification)
 }
 
 #[trace("TC-3240", "FR-1052-AC-12")]

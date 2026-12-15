@@ -992,9 +992,10 @@ fn provider_answer_unconfirmed_is_refused_in_every_provider_entry() {
     // The producer writes it, with its premise, in the outcome document's
     // own spelling (`kind`, FSpec FR-621); a provider's entry spells the
     // member `type` (FSpec FR-331), which the readers above refuse.
-    let mut record = TerminalRecord::from_value(
+    let mut record = TerminalRecord::inconclusive(
         RequestIndex::new(0),
-        TerminalValue::Inconclusive(unconfirmed),
+        BackendId::new("en-1"),
+        unconfirmed,
     );
     let item = serde_json::to_value(fsl_replay_outcome::outcome::OutcomeItem::from_terminal(
         &mut record,
