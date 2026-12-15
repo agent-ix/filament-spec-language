@@ -351,6 +351,7 @@ pub trait AnalysisView: sealed::Sealed {
 
     /// Parameter declarations and their domain nodes in signature order.
     /// This reads admitted references directly, without an evaluator supply.
+    #[implements("FSpec-FR-347-AC-2")]
     fn value_parameter_nodes(
         &self,
         function: &ValueFunction,

@@ -258,6 +258,7 @@ pub(super) fn admitted(
     })))
 }
 
+#[implements("FSpec-FR-347-AC-2")]
 fn unique_declaration<'p>(
     view: &BarePackage<'p>,
     property: &CheckedNodeId,
