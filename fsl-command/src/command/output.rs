@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-026: construct typed JSON views of native outcomes and actual provenance.
 
+mod compile;
 mod run_report;
 mod types;
 
@@ -304,6 +305,7 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-286-AC-21", "FR-286-AC-43", "FR-286-AC-45")]
 #[implements("FR-255-AC-68")]
+#[implements("FR-255-AC-1", "FR-255-AC-50")]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     // Reuse the operation owner's diagnostic for both command representations.
     let admission = match &error.cause {
@@ -739,46 +741,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             (types::Stage::Request, types::Details::Empty {})
         }
         RunCause::ReplayOutput { .. } => (types::Stage::Output, types::Details::Empty {}),
-        RunCause::Replay(failure) => replay_failure_details(failure),
+        RunCause::Replay(failure) => compile::replay_failure_details(failure),
         RunCause::ItemsFault => (types::Stage::Output, types::Details::Empty {}),
-        RunCause::Spine(failure) => (
-            types::Stage::Spine(failure.refusal.stage()),
-            match clock_selection_refusal(&failure.refusal) {
-                Some(refusal) => {
-                    let (cause, clock) =
-                        fsl_package_base::internal::clock_selection_refusal_fields(refusal);
-                    let declaration =
-                        fsl_package_base::internal::clock_selection_refusal_declaration(refusal);
-                    let (declaration_name, profile) = declaration.map_or((None, None), |at| {
-                        let (name, profile) =
-                            fsl_package_base::internal::clock_selection_declaration_fields(at);
-                        (Some(name), Some(profile))
-                    });
-                    types::Details::ClockSelection {
-                        cause: fsl_package_base::internal::clock_selection_cause_as_str(*cause),
-                        clock,
-                        declaration: declaration_name,
-                        profile: profile.map(|profile| profile.identity()),
-                        source: &failure.source,
-                        path: &failure.path,
-                        span: failure.span,
-                    }
-                }
-                None => match failure.refusal.imported_check_origin() {
-                    Some(Some((path, source_identity, span))) => types::Details::ImportedSpine {
-                        path,
-                        span,
-                        source_identity,
-                    },
-                    Some(None) => types::Details::Empty {},
-                    None => types::Details::Spine {
-                        source: &failure.source,
-                        path: &failure.path,
-                        span: failure.span,
-                    },
-                },
-            },
-        ),
+        RunCause::Spine(failure) => compile::spine_failure_details(failure),
         RunCause::SpineInputLocus { failure, locus } => (
             types::Stage::Spine(failure.refusal.stage()),
             types::Details::SpineInputLocus {
@@ -800,40 +765,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 observation: refusal.observation.as_deref(),
             },
         ),
-        RunCause::SpineRun(refusal) => (
-            // The command envelope uses the owning request for a stageless stop.
-            refusal
-                .stage()
-                .map_or(types::Stage::Request, types::Stage::SpineRun),
-            match refusal.as_ref() {
-                // FR-049-AC-2: the object and the attribute the call's entry
-                // refused; no member of FR-286's closed `details` vocabulary.
-                fsl_replay::spine::RunRefusal::ObjectEnvironment(record)
-                    if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED =>
-                {
-                    types::Details::Object(
-                        record
-                            .fields
-                            .iter()
-                            .map(|(name, value)| {
-                                ((*name).to_owned(), serde_json::Value::String(value.clone()))
-                            })
-                            .collect(),
-                    )
-                }
-                fsl_replay::spine::RunRefusal::ObjectEnvironment(record) => {
-                    types::Details::ObjectEnvironment {
-                        object: record.fields.get("object").map(String::as_str),
-                        field: record.fields.get("field").map(String::as_str),
-                    }
-                }
-                // FR-286 "Diagnostic details": the one closed object the
-                // outcome diagnostic carries too.
-                other => other
-                    .details()
-                    .map_or(types::Details::Empty {}, types::Details::Object),
-            },
-        ),
+        RunCause::SpineRun(refusal) => compile::run_failure_details(refusal),
     };
     let details = match (&error.recording_retained, details) {
         (Some(retained), types::Details::Object(fields)) if !retained.items().is_empty() => {
@@ -984,41 +916,6 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     } else {
         serde_json::to_value(failure)
     }
-}
-
-#[implements(
-    "FR-026-AC-3",
-    "FR-026-AC-4",
-    "FR-267-AC-35",
-    "FR-267-AC-36",
-    "FR-267-AC-37"
-)]
-#[ix_trace_rs::string_edge]
-fn replay_failure_details(
-    failure: &super::replay::ReplayFailure,
-) -> (types::Stage, types::Details<'_>) {
-    let stage = if replay_unknown_edition_details(&failure.refusal).is_some() {
-        types::Stage::Native(fsl_foundation::Phase::Profile)
-    } else {
-        match &failure.refusal {
-            fsl_replay::ReplayRefusal::Recompile { refusal, .. }
-            | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } => {
-                types::Stage::Spine(refusal.stage())
-            }
-            _ => types::Stage::Request,
-        }
-    };
-    let details = replay_unknown_edition_details(&failure.refusal).map_or(
-        types::Details::Empty {},
-        |(phase, code, path)| {
-            types::Details::Object(serde_json::Map::from_iter([
-                ("phase".to_owned(), Value::String(phase)),
-                ("code".to_owned(), Value::String(code)),
-                ("path".to_owned(), Value::String(path)),
-            ]))
-        },
-    );
-    (stage, details)
 }
 
 /// The FR-286 `monitor` document of clause runs, which reach S6a. A run no

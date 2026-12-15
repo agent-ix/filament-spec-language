@@ -34,6 +34,42 @@ pub struct ReplayFailure {
     pub outcome: fsl_replay::OutcomeDocument,
 }
 
+impl ReplayFailure {
+    #[implements("FSpec-FR-461-AC-1")]
+    pub(super) fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
+        use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus, ReplayRefusal};
+
+        // Only the original command document knows which request the wire
+        // pointer belongs to. Keep its path when replaying the E4 projection.
+        let path = match &self.refusal {
+            ReplayRefusal::Recompile {
+                refusal,
+                pointer: Some(_),
+            }
+            | ReplayRefusal::RecompileWithProtocolResults {
+                refusal,
+                pointer: Some(_),
+                ..
+            } if refusal
+                .limit()
+                .is_some_and(|limit| limit.setting().is_emission_limit()) =>
+            {
+                match self
+                    .outcome
+                    .diagnostics()
+                    .first()
+                    .and_then(OutcomeDiagnostic::locus)
+                {
+                    Some(OutcomeLocus::Document { path, .. }) => path.as_deref(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        OutcomeDocument::from_replay_refusal_at(&self.refusal, path)
+    }
+}
+
 /// Whether `bytes` is an envelope of the `native-replay/1` format.
 pub(super) fn is_replay_request(bytes: &[u8]) -> bool {
     #[derive(serde::Deserialize)]
