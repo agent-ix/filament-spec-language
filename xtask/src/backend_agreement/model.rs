@@ -85,7 +85,7 @@ pub(super) fn recheck_model(
     };
     let package = item.checked.package();
     let key = &item.claim.item.claim;
-    let Some(node) = package
+    let Some(_node) = package
         .checked()
         .temporal_clauses()
         .iter()

@@ -711,19 +711,28 @@ fn prepare_clause(
     })
 }
 
+struct ClauseInputs<'packages, 'sources> {
+    packages: &'packages fsl_semantics::model::intake::ModelPackageInput,
+    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
+    sources: &'sources [fsl_foundation::Source],
+}
+
 /// Run the clause of a prepared `clause` request over the package's own
 /// nodes and evaluator.
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
 fn execute_clause(
     bare: &fsl_package::BarePackage<'_>,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
-    sources: &[fsl_foundation::Source],
+    inputs: ClauseInputs<'_, '_>,
     native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     work: ClauseWork,
     emit_output_bytes: u64,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
+    let ClauseInputs {
+        packages,
+        model_limits,
+        sources,
+    } = inputs;
     let not_read = |reason: String| invalid("clause.selection", reason);
     let model = if matches!(work.trace, fsl_replay::spine::TraceInput::Timed { .. }) {
         fsl_eval::simulation::model::PackageModelInput::of_timed_trace(bare, packages, model_limits)
@@ -1574,9 +1583,11 @@ fn execute_inner(
         Work::Clause(work) => {
             let mut result = execute_clause(
                 &bare,
-                &packages,
-                model_limits,
-                &sources,
+                ClauseInputs {
+                    packages: &packages,
+                    model_limits,
+                    sources: &sources,
+                },
                 std::sync::Arc::new(std::sync::Mutex::new(budget)),
                 *work,
                 emit_output_bytes,

@@ -542,36 +542,6 @@
 
 #![forbid(unsafe_code)]
 
-macro_rules! test_support_public {
-    ($fallback:vis, $(#[$attr:meta])* enum $($item:tt)*) => {
-        #[cfg(feature = "test-support")]
-        $(#[$attr])*
-        pub enum $($item)*
-
-        #[cfg(not(feature = "test-support"))]
-        $(#[$attr])*
-        $fallback enum $($item)*
-    };
-    ($fallback:vis, $(#[$attr:meta])* struct $($item:tt)*) => {
-        #[cfg(feature = "test-support")]
-        $(#[$attr])*
-        pub struct $($item)*
-
-        #[cfg(not(feature = "test-support"))]
-        $(#[$attr])*
-        $fallback struct $($item)*
-    };
-    ($fallback:vis, $(#[$attr:meta])* fn $($item:tt)*) => {
-        #[cfg(feature = "test-support")]
-        $(#[$attr])*
-        pub fn $($item)*
-
-        #[cfg(not(feature = "test-support"))]
-        $(#[$attr])*
-        $fallback fn $($item)*
-    };
-}
-
 #[cfg(test)]
 #[path = "../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
@@ -604,7 +574,6 @@ mod refinement_cas;
 #[path = "../../fsl-analyze/tests/support/timed_hand_models.rs"]
 mod timed_hand_models;
 
-use fsl_replay_base::fault;
 use fsl_replay_base::reference_budget;
 use fsl_replay_base::reference_codec;
 use fsl_replay_spine::admitted;
@@ -612,8 +581,6 @@ pub use reference_budget::NormalizationReferenceBudget;
 #[cfg(test)]
 #[path = "../../examples/config-version/spine_unit_data.rs"]
 mod reference_fixture;
-#[cfg(not(test))]
-use fsl_replay_engine::application;
 pub use outcome::statistical_verdict_wire;
 pub use outcome::ConformanceAttemptOutcomeOutput;
 pub use outcome::{
@@ -657,15 +624,13 @@ mod replay_complete_package_tests;
 mod replay_composite_wire_tests;
 #[cfg(test)]
 mod replay_funding_outcome_tests;
-use fsl_replay_base::id_text;
 use fsl_replay_base::identity;
 use fsl_replay_base::limits;
 use fsl_replay_certificate_check::hybrid_replay;
 use fsl_replay_engine::instance_records;
 mod model_check;
-use fsl_foundation::task_transition::{
-    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
-};
+#[cfg(test)]
+use fsl_foundation::task_transition::TaskTransitionAction;
 use fsl_replay_base::solver_status;
 use fsl_replay_base::task_transition;
 use fsl_replay_certificate_check::not_digitisable;
@@ -731,11 +696,7 @@ use fsl_replay_engine::scalar;
 /// Wire values shared by the replay readers and writers.
 pub mod shared_wire {
     pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
-    pub(crate) use fsl_replay_base::shared_wire::{
-        diagnostic, identity_from_wire, identity_octets, kernel_diagnostic_fields,
-        kernel_diagnostic_pair, model_step, request_clocks, validate_diagnostic_context,
-        SAMPLE_AUTHORITY,
-    };
+    pub(crate) use fsl_replay_base::shared_wire::diagnostic;
     pub use fsl_replay_base::shared_wire::{
         join_pointer_with, node_id_text, protocol_send_record_wire,
         protocol_send_record_wire_with_budget, protocol_transition_wire,
@@ -746,9 +707,6 @@ pub mod shared_wire {
         RecordedDiagnosticCause, RecordedDiagnosticStream, StateLocus, TransitionIdentity,
         WireDefect, WireDefectKind,
     };
-    pub(crate) mod bound {
-        pub(crate) use fsl_replay_base::model_check::bound::verdict;
-    }
     pub use fsl_replay_base::model_check::graph_evidence;
 }
 pub use shared_wire::diagnostic::output_admission_catalog;
@@ -873,7 +831,7 @@ pub mod spine {
         DEFAULT_MODEL_MAX_CANDIDATES, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,
         EVIDENCE_LEDGER_FORMAT, I2_NATIVE_JOIN_STORAGE_DEFAULT, SAMPLE_AUTHORITY,
     };
-    pub(crate) use fsl_replay_spine::spine::{call_requirements, compile, protocol_replay};
+    pub(crate) use fsl_replay_spine::spine::{call_requirements, compile};
     #[cfg(feature = "filament-extraction")]
     pub use fsl_replay_spine::spine::{
         CheckLimits, NativeFenceDiagnostic, NativeFenceReport, NativeFenceRequest,
@@ -888,20 +846,12 @@ pub mod spine {
     pub use protocol_structure::{arena_names, replay_protocol_analysis, ProtocolReplayRefusal};
     #[cfg(test)]
     pub(crate) mod call_site;
-    use fsl_replay_clause::spine::native_result;
-    use fsl_replay_clause::spine::refinement;
-    #[cfg(not(test))]
-    use fsl_replay_spine::spine::bind;
-    #[cfg(not(test))]
-    pub(crate) use fsl_replay_spine::spine::call_site;
     #[cfg(test)]
     mod bind {
         pub(super) use fsl_replay_spine::spine::bind::*;
         #[cfg(test)]
         mod tests;
     }
-    #[cfg(not(test))]
-    use fsl_replay_spine::spine::lifecycle;
     #[cfg(test)]
     mod lifecycle {
         #[cfg(test)]
@@ -913,20 +863,12 @@ pub mod spine {
         mod tests;
     }
 
-    #[cfg(not(test))]
-    use fsl_replay_spine::spine::call;
-    use fsl_replay_spine::spine::{
-        clause_request, evidence_ledger, package_call, progress, run_vocabulary, temporal_verdict,
-        trace_input,
-    };
     #[cfg(test)]
     mod call {
         pub(super) use fsl_replay_spine::spine::call::*;
         #[cfg(test)]
         mod tests;
     }
-    #[cfg(not(test))]
-    use fsl_replay_spine::spine::run_value;
     #[cfg(test)]
     mod run_value {
         pub(super) use fsl_replay_spine::spine::run_value::*;
@@ -961,35 +903,20 @@ pub mod spine {
     };
     #[cfg(test)]
     pub(crate) use call_fixtures::bounded_record_fixture;
-    pub(crate) use fsl_replay_base::{
-        outcome::label::kernel_undefined_reason,
-        result::wire::fairness::fairness_wire,
-        result::wire::temporal::{replay_locus_wire, replay_outcome_wire, ReasonWire},
-    };
     #[cfg(test)]
     pub(crate) use fsl_replay_spine::spine::call::run_compiled;
-    pub(crate) use fsl_replay_spine::spine::{
-        call::convert_outcome,
-        lifecycle::{
-            check_for_continuation, check_units_controlled, parse_for_continuation, CheckControls,
-        },
-        native_result::{item_record, temporal::undefined_cause},
-        run_value::unit_bound_defect,
-    };
 }
-use fsl_replay_spine::spine_eval_api;
 pub mod statistical;
 use fsl_replay_base::supplied_limits;
 use fsl_replay_base::target;
-use fsl_replay_base::timed;
 use fsl_replay_base::witness;
 use fsl_replay_base::witness_entry_name;
 use fsl_replay_base::written_operation;
 pub use fsl_replay_engine::value_check;
 pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
-use fsl_package::{ModelIdentity, ObligationIdentity};
-use ix_trace_rs::implements;
+#[cfg(test)]
+use fsl_package::ObligationIdentity;
 
 #[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
