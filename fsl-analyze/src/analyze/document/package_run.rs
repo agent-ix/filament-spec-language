@@ -697,6 +697,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-940-AC-28")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
+#[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -4272,6 +4273,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     #[implements("FR-940-AC-6", "FR-632-AC-1")]
     #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     #[implements("FR-1051-AC-43")]
+    #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     fn item(&self, route: Option<Route<'a>>, negotiated: &'w NegotiatedItem) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));

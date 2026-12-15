@@ -3537,7 +3537,7 @@ impl Payload {
     /// names (`kind`, `candidate`, `modes`, `capacities`, `request_index`,
     /// `capability`, `family`).
     #[must_use]
-    #[implements("FSpec-FR-785-AC-2")]
+    #[implements("FSpec-FR-785-AC-2", "FSpec-FR-347-AC-4")]
     pub fn detail(&self) -> serde_json::Map<String, serde_json::Value> {
         use serde_json::{json, Value};
         let entries: Vec<(&str, Value)> = match self {
