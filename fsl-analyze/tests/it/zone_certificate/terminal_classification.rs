@@ -312,6 +312,28 @@ fn both_routes_verify_derived_identities_and_time_lock_divergence() {
                 "{wrong_model:?}"
             );
         }
+        // A terminal target requires a tick source. Keep the dense witness's
+        // path and target index intact so only the semantic check can fail.
+        let reporting = time_lock.initials[0];
+        let witness = &mut time_lock.divergence.as_mut().expect("node witnesses")[reporting];
+        let DivergentTarget::Quiescent(target) = witness.target else {
+            panic!("the dense initial node reaches a quiescent target");
+        };
+        witness.target = DivergentTarget::Terminal(target);
+        let invalid = check_derived(
+            &world,
+            &simulation,
+            model,
+            CertifiedItem::TimeLockFreedom,
+            &expected_time_lock,
+            &time_lock,
+        )
+        .expect("the witness still has a valid shape");
+        assert_verdict(
+            &invalid,
+            &rejected(CertificateRule::WitnessFails, node(reporting)),
+        );
+
         assert!(!time_lock
             .divergence
             .take()
