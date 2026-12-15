@@ -336,8 +336,8 @@ mod tests {
                 .iter()
                 .position(|row| {
                     row["role"] == "temporal_profile"
-                        && row["definition"]["identity"]
-                            == source_rows[0].definition.identity.as_ref()
+                        && row["definition"]["identity"].as_str()
+                            == Some(source_rows[0].definition.identity.as_ref())
                 })
                 .expect("the original bounded profile");
             selections[at]["definition"]["authority"] = json!(authorities[0]);
