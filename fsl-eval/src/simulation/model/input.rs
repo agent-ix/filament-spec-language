@@ -1239,6 +1239,7 @@ impl<'p> PackageModelInput<'p> {
     /// Retains the original caller stop and native structural codec failure.
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
     #[implements("FR-752-AC-26")]
+    #[implements("FR-1051-AC-43")]
     pub fn prepare_node_key(
         &self,
         declaring: &BarePackage<'_>,

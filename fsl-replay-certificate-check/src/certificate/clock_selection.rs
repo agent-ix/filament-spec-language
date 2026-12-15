@@ -215,6 +215,7 @@ pub fn validate_settlement_clocks(
     }
 }
 
+#[implements("FR-1051-AC-43", "FR-752-AC-26")]
 fn prepare_package_clock_declaration<'p>(
     owner: &PackageModelInput<'p>,
     claim: &OccurrenceKey,

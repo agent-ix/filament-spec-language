@@ -1070,6 +1070,7 @@ fn violated(
 }
 
 #[implements("FR-235-AC-3", "FR-144-AC-4")]
+#[implements("FR-1051-AC-43")]
 fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneSettleRefusal> {
     let refusal = match refusal {
         original @ (ReplayRefusal::NativeClause(_)

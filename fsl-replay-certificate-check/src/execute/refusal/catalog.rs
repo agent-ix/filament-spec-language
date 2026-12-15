@@ -151,6 +151,7 @@ use crate::shared_wire::diagnostic::output_admission_catalog;
 use crate::spine;
 
 #[implements("FR-630-AC-13", "FR-940-AC-76", "FR-531-AC-69")]
+#[implements("FR-1051-AC-43")]
 fn native_package_input_catalog(
     refusal: &fsl_eval::simulation::model::PendingPackageForm,
 ) -> (Code, Option<&'static str>) {
