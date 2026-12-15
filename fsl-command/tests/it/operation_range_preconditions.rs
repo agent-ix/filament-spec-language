@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Operation preconditions must discharge postcondition ranges on both model routes.
+//! Kept model contracts exclude precondition transfer; unit clauses and own guards prove ranges.
 
 use fsl_command::command::{self, CompileRequest, RunRequest};
 use fsl_replay::Operation;
@@ -7,8 +7,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 #[test]
-#[trace("FSpec-FR-146-AC-17")]
-fn operation_preconditions_prove_postcondition_ranges_through_public_commands() {
+fn kept_contracts_exclude_precondition_range_transfer_through_public_commands() {
     let mut failures = Vec::new();
     for (name, parameter, pre, difference, guarded) in [
         ("strict", "", "self.id > 0", "pre(self.id) - 1", false),
@@ -140,7 +139,8 @@ fn operation_preconditions_prove_postcondition_ranges_through_public_commands() 
                     };
                     let label = format!("{name}/{route}/{operation}/post_first={post_first}");
                     eprintln!("{label}: exit={exit} {outcome}");
-                    if name == "absent" {
+                    let refused = name == "absent" || (!guarded && route != "source-operation");
+                    if refused {
                         let diagnostic = &outcome["diagnostics"][0];
                         let locus = &diagnostic["locus"];
                         let (identity, start) = if route == "source-operation" {
@@ -160,14 +160,56 @@ fn operation_preconditions_prove_postcondition_ranges_through_public_commands() 
                         {
                             failures.push(format!("{label}: expected unproved-range at {identity}[{start}, {}), got {outcome}", start + difference.len()));
                         }
-                    } else if exit != 0 {
-                        failures.push(format!(
-                            "{label}: expected range proof, exit={exit} {outcome}"
-                        ));
+                    } else {
+                        if exit != 0 {
+                            failures.push(format!(
+                                "{label}: expected range proof, exit={exit} {outcome}"
+                            ));
+                        }
+                        if operation == "run"
+                            && outcome["outcome"]["value"]
+                                != json!({"type": "integer", "value": "1"})
+                        {
+                            failures.push(format!(
+                                "{label}: expected scalar constant 1, got {outcome}"
+                            ));
+                        }
                     }
                 }
             }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn guarded_abstraction_shop_fixture_is_admitted_through_the_public_run_command() {
+    let directory = tempfile::tempdir().unwrap();
+    let shop =
+        include_str!("../../../fsl-model-intake/tests/fixtures/abstraction-rust-shop.native");
+    std::fs::write(directory.path().join("shop.fsl"), shop).unwrap();
+    let program = r#"language "ix:native" edition "1-draft";
+profile P = "filament.model.complete/v1";
+model M = "example/shop";
+abstraction Link using P { type M::Order to "store::Order" { id to "id"; }; }
+function one using P(): Int[1, 1] pure { 1 }
+"#;
+    std::fs::write(directory.path().join("program.fsl"), program).unwrap();
+    let path = directory.path().join("run.json");
+    std::fs::write(&path, serde_json::to_vec(&json!({
+        "format": "native-run/1",
+        "request": {
+            "models": [{"format": "native-model-unit/1", "source": super::model_unit_request::source("shop.fsl")}],
+            "program": {"source": super::model_unit_request::source("program.fsl")},
+            "call": {"function": "one", "arguments": [], "accounting": {"work_units": 1000}}
+        }
+    })).unwrap()).unwrap();
+    // The scalar call forces product checking of the shared model and binding, without invoking pay.
+    let result = command::run(&RunRequest::new(&path, &crate::negotiation::Fr290))
+        .expect("the guarded abstraction fixture reaches public scalar execution");
+    assert_eq!(result.exit_code, 0, "{}", result.value);
+    assert_eq!(
+        result.value.as_value()["outcome"]["value"],
+        json!({"type": "integer", "value": "1"})
+    );
 }
