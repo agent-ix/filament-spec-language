@@ -335,7 +335,41 @@ pub(in super::super) mod tests {
     #[test]
     #[trace("FR-1051-AC-43", "FR-120-AC-42")]
     fn memory_sort_bytes_are_admitted_before_their_first_allocation() {
-        for (work, storage) in [(0, 1_000_000), (1_000_000, 0)] {
+        // Every public Writer admission first charges WriterVisit(1). The
+        // one-unit case reaches SortBytes' DocumentVisit(10); zero units
+        // retain that earlier native refusal instead of skipping it.
+        for (work, storage, expected_request, consumed_work, unpaid_amount) in [
+            (
+                0,
+                1_000_000,
+                ReservationRequest::Work {
+                    kind: WorkKind::WriterVisit,
+                    units: 1,
+                },
+                0,
+                1,
+            ),
+            (
+                1,
+                1_000_000,
+                ReservationRequest::Work {
+                    kind: WorkKind::DocumentVisit,
+                    units: 10,
+                },
+                1,
+                10,
+            ),
+            (
+                1_000_000,
+                0,
+                ReservationRequest::Initialized {
+                    kind: InitializedKind::WriterBuffer,
+                    bytes: 10,
+                },
+                12,
+                10,
+            ),
+        ] {
             let mut owner = Owner::new(work, storage);
             let mut destination = Vec::new();
             {
@@ -349,26 +383,9 @@ pub(in super::super) mod tests {
                 let error = scratch
                     .write_bytes(b"native-key")
                     .expect_err("the original owner refuses the first unpaid sort charge");
-                if work == 0 {
-                    assert!(matches!(
-                        error,
-                        Error::AdmissionDenied {
-                            request: ReservationRequest::Work {
-                                kind: WorkKind::DocumentVisit,
-                                units: 10
-                            }
-                        }
-                    ));
-                } else {
-                    assert!(matches!(
-                        error,
-                        Error::AdmissionDenied {
-                            request: ReservationRequest::Initialized {
-                                kind: InitializedKind::WriterBuffer,
-                                bytes: 10
-                            }
-                        }
-                    ));
+                match error {
+                    Error::AdmissionDenied { request } => assert_eq!(request, expected_request),
+                    other => panic!("expected the exact native admission refusal, got {other:?}"),
                 }
                 assert_eq!(
                     scratch.bytes.capacity(),
@@ -384,16 +401,14 @@ pub(in super::super) mod tests {
                 .expect("the original owner retains its first denial");
             assert_eq!(
                 unpaid.kind,
-                if work == 0 {
+                if storage != 0 {
                     NativeJoinChargeKind::Work
                 } else {
                     NativeJoinChargeKind::Storage
                 }
             );
-            assert_eq!(unpaid.amount, 10);
-            if work == 0 {
-                assert_eq!(owner.0.consumed().work, 0);
-            }
+            assert_eq!(unpaid.amount, unpaid_amount);
+            assert_eq!(owner.0.consumed().work, consumed_work);
             assert_eq!(owner.0.consumed().storage, 0);
         }
     }
