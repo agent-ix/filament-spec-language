@@ -91,6 +91,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::statistical::StatisticalRecord;
 use fsl_replay::CertificationPolicy;
+use fsl_replay::planner::InterfaceMismatchWire;
 use fsl_replay::{
     CounterexampleKind, CounterexampleWireError, OutcomeItemError, TemporalCounterexample,
 };
