@@ -8096,6 +8096,7 @@ fn digital_fire_chain<'a>(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-921-AC-29")]
 fn digital_fire_chain_with_admission<'a>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

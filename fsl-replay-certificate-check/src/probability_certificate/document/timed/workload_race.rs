@@ -11,6 +11,7 @@ type Weighted = (ScheduledIdentity, Rational);
 
 /// Admit a branch before cloning the source or building its successor.
 /// Only the direct Given MeanTime product supplies the caller's accounts.
+#[implements("FR-921-AC-29")]
 pub(super) fn push_branch<S>(
     into: &mut Vec<(Rational, S)>,
     work: Option<&mut window::Arithmetic<'_>>,
