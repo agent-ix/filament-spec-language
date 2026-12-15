@@ -268,6 +268,9 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         fn negotiate(&self, item: &ClaimItem, candidates: &CandidateOutcome)
             -> (RouteDisposition, Option<DispositionDiagnostic>) {
             self.0.borrow_mut().push(item.clone());
+            assert!(matches!(candidates, CandidateOutcome::Candidates(set)
+                if set.candidates().iter().any(|candidate| candidate.id().as_str() == fsl_route::tie::EN1)),
+                "the published digital-clocks option must admit the named backend");
             crate::negotiation::Fr290.negotiate(item, candidates)
         }
     }
@@ -280,13 +283,16 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         };
         let directory = fixture_with_program(&format!("{declarations}\nverify Release using v {{ {steps}\ncheck blocked claim Safe method model_check domain M::Counter depends [safe] bound 6; }}\n"));
         let root = directory.path();
-        emitted_plan(root);
+        let document = emitted_plan(root);
+        assert_eq!(document["nodes"][usize::from(tester_first)]["method"]["evidence_kind"],
+            json!(["proof", "refutation"]));
         let mut requested = plan_request();
         requested["requirements"]["options"] = json!({"method":"digital-clocks"});
         let source_calls = Recording::default();
         let expected = run_with_negotiation(root, false, requested.clone(), &BTreeMap::new(), &source_calls);
         assert_eq!(expected.0, 22, "{expected:?}");
         assert_eq!(expected.1["verification_plan"]["dispositions"]["blocked"]["blocked_by"], "safe");
+        assert_eq!(expected.1["verification_plan"]["dispositions"]["safe"]["evidence"], "refutation");
         let source_calls = source_calls.0.into_inner();
         assert_eq!(source_calls.len(), 1);
         let source_item = &source_calls[0];
