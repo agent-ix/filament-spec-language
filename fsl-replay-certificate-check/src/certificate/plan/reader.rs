@@ -36,6 +36,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
+use fsl_eval::value::{plan_reads_field as reads_field, plan_step_sum_node as step_sum_node};
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::{CheckedSynthesis, EnumBinding, ModelTimeSource, Scope};
 use fsl_semantics::model::state::StateObject;
@@ -348,13 +349,13 @@ impl<'a> CheckedPlanReader<'a> {
             shape
                 .inline()
                 .iter()
-                .any(|name| fsl_eval::value::plan_reads_field(body, shape.state(), name))
+                .any(|name| reads_field(body, shape.state(), name))
         };
         let goal_reads_final_attributes = attributes(synthesis.satisfies());
         let objective_reads_final_attributes = synthesis.objective().is_some_and(attributes);
         let objective_reads_probability = synthesis
             .objective()
-            .is_some_and(|body| fsl_eval::value::plan_reads_field(body, plan_key, "probability"));
+            .is_some_and(|body| reads_field(body, plan_key, "probability"));
         if goal_reads_final_attributes || objective_reads_final_attributes {
             use fsl_eval::simulation::TransitionSystem;
             let unique = system
@@ -1409,7 +1410,7 @@ impl<'a> CheckedPlanReader<'a> {
             return Ok(None);
         };
         Ok(
-            match self.evaluate_node(fsl_eval::value::plan_step_sum_node(body.root()), value)? {
+            match self.evaluate_node(step_sum_node(body.root()), value)? {
                 Evaluated::Value(value) => Some(value),
                 Evaluated::Undefined => None,
             },
@@ -1885,7 +1886,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         let value_type = self
             .synthesis
             .objective()
-            .map(|body| fsl_eval::value::plan_step_sum_node(body.root()).value_type().clone())
+            .map(|body| step_sum_node(body.root()).value_type().clone())
             .unwrap_or(ValueType::Integer);
         let added = collections::sum_exact(
             &value_type,
@@ -1958,7 +1959,7 @@ impl PlanRules for CheckedPlanReader<'_> {
             return Ok(Some(Rational::from_integer(Integer::zero())));
         };
         let root = body.root();
-        if fsl_eval::value::plan_step_sum_node(root).id() == root.id() {
+        if step_sum_node(root).id() == root.id() {
             return Ok(Some(Rational::from_integer(Integer::zero())));
         }
         let right = match root.kind() {

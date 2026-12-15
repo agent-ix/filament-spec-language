@@ -37,6 +37,8 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
+use fsl_eval::value::{plan_reads_field as reads_field, plan_step_sum_node as step_sum_node};
+use fsl_eval::value::plan_is_step_sum as is_step_sum;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
 use fsl_semantics::model::state::StateObject;
@@ -274,31 +276,31 @@ impl<'a> CheckedPlanReader<'a> {
         let objective_reads_elapsed = facts.time_source().is_some()
             && synthesis
                 .objective()
-                .is_some_and(|body| fsl_eval::value::plan_reads_field(body, &plan_key, "elapsed"));
+                .is_some_and(|body| reads_field(body, &plan_key, "elapsed"));
         let kind = match synthesis.objective() {
             None => ObjectiveKind::StepSum,
-            Some(body) if fsl_eval::value::plan_is_step_sum(body, &plan_key) => ObjectiveKind::StepSum,
+            Some(body) if is_step_sum(body, &plan_key) => ObjectiveKind::StepSum,
             Some(_) => ObjectiveKind::General,
         };
         // FSpec FR-801: prefixes with equal nodes merge unless the goal, or
         // an objective that is no per-step sum, reads `steps`.
         let merges = facts.time_source().is_none()
-            && !fsl_eval::value::plan_reads_field(synthesis.satisfies(), &plan_key, "steps")
+            && !reads_field(synthesis.satisfies(), &plan_key, "steps")
             && (kind == ObjectiveKind::StepSum
                 || synthesis
                     .objective()
-                    .is_none_or(|body| !fsl_eval::value::plan_reads_field(body, &plan_key, "steps")));
+                    .is_none_or(|body| !reads_field(body, &plan_key, "steps")));
         let attributes = |body: &CheckedBody| {
             shape
                 .inline()
                 .iter()
-                .any(|name| fsl_eval::value::plan_reads_field(body, shape.state(), name))
+                .any(|name| reads_field(body, shape.state(), name))
         };
         let goal_reads_final_attributes = attributes(synthesis.satisfies());
         let objective_reads_final_attributes = synthesis.objective().is_some_and(attributes);
         let objective_reads_probability = synthesis
             .objective()
-            .is_some_and(|body| fsl_eval::value::plan_reads_field(body, &plan_key, "probability"));
+            .is_some_and(|body| reads_field(body, &plan_key, "probability"));
         if goal_reads_final_attributes || objective_reads_final_attributes {
             use fsl_eval::simulation::TransitionSystem;
             let unique = system
@@ -1403,7 +1405,7 @@ impl<'a> CheckedPlanReader<'a> {
             return Ok(None);
         };
         Ok(
-            match self.evaluate_node(fsl_eval::value::plan_step_sum_node(body.root()), value)? {
+            match self.evaluate_node(step_sum_node(body.root()), value)? {
                 Evaluated::Value(value) => Some(value),
                 Evaluated::Undefined => None,
             },
@@ -1929,7 +1931,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         let value_type = self
             .synthesis
             .objective()
-            .map(|body| fsl_eval::value::plan_step_sum_node(body.root()).value_type().clone())
+            .map(|body| step_sum_node(body.root()).value_type().clone())
             .unwrap_or(ValueType::Integer);
         let added = collections::sum_exact(
             &value_type,
@@ -1999,7 +2001,7 @@ impl PlanRules for CheckedPlanReader<'_> {
             return Ok(Some(Rational::from_integer(Integer::zero())));
         };
         let root = body.root();
-        if fsl_eval::value::plan_step_sum_node(root).id() == root.id() {
+        if step_sum_node(root).id() == root.id() {
             return Ok(Some(Rational::from_integer(Integer::zero())));
         }
         let right = match root.kind() {
