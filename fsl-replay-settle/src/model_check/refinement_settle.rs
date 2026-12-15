@@ -81,7 +81,10 @@ pub struct RetainedRefinementTraceSettlement {
     storage: RetainedRefinementTraceStorage,
     /// Assumptions of a trace that did not reproduce. A reproduced trace
     /// retains them in the counterexample itself.
+    #[cfg(feature = "test-support")]
     pub fairness: Vec<ConcreteFairness>,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) fairness: Vec<ConcreteFairness>,
 }
 
 impl RetainedRefinementTraceSettlement {
