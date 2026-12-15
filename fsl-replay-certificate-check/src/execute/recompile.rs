@@ -663,6 +663,7 @@ fn locate_refinement_internals(
 }
 );
 
+#[implements("FR-350-AC-16", "FR-121-AC-42")]
 fn locate_supplied_refinement_internals(
     dependencies: &[crate::request::DependencyEntry],
     root_internals: Option<&[filament_contract_model::CheckedRefinementInternal]>,
@@ -761,6 +762,7 @@ fn locate_dependency_clock_refusal(
     }
 }
 
+#[implements("FR-350-AC-16", "FR-121-AC-42")]
 fn refinement_internals_pointer(
     dependencies: &[crate::request::DependencyEntry],
     root_internals: Option<&[filament_contract_model::CheckedRefinementInternal]>,
