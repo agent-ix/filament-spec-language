@@ -8,7 +8,9 @@ use filament_contract_model::{
 };
 use filament_exact::OriginalDeclarationKey;
 
+mod refusal;
 mod visits;
+pub(in super::super) use refusal::DispatchRefusal;
 
 pub(in super::super) struct Dispatch {
     member: String,
@@ -32,8 +34,9 @@ impl ReaderProtocolProjection {
     /// Literal bodies have no such rows. QSL-4832 owns captures for functions
     /// whose declaration belongs to a different model package.
     #[implements("FR-940-AC-86", "FR-226-AC-13")]
-    pub(in super::super) fn validate_dispatch_locations(
-        &self,
+    pub(in super::super) fn retain_dispatch_locations(
+        &mut self,
+        package: &str,
         caller: Option<&dyn ReaderProvision>,
     ) -> Result<(), BuildError> {
         for call in &self.dispatch {
@@ -43,7 +46,11 @@ impl ReaderProtocolProjection {
                 }
                 for candidate in &table.candidates {
                     for index in std::iter::once(candidate.body).chain(candidate.guard) {
-                        self.validate_dispatch_function(index, caller)?;
+                        let function = self
+                            .functions
+                            .get_mut(index)
+                            .ok_or_else(|| fault("reader-dispatch-function-is-retained"))?;
+                        function.retain_dispatch_refusal(&self.nodes, package, caller)?;
                     }
                 }
             }
@@ -51,56 +58,13 @@ impl ReaderProtocolProjection {
         Ok(())
     }
 
-    #[implements("FR-940-AC-86", "FR-226-AC-13")]
-    fn validate_dispatch_function(
+    /// A retained missing-location refusal belongs only to the function
+    /// entered by the evaluator, never to another candidate or its guard.
+    pub fn dispatch_refusal(
         &self,
         index: usize,
-        caller: Option<&dyn ReaderProvision>,
-    ) -> Result<(), BuildError> {
-        if let Some(caller) = caller {
-            caller.work(1).map_err(|_| BuildError::Preparation)?;
-        }
-        let function = self
-            .functions
-            .get(index)
-            .ok_or_else(|| fault("reader-dispatch-function-is-retained"))?;
-        if function.body_location.is_some() {
-            return Ok(());
-        }
-        let order = walk_following_using(
-            &self.nodes,
-            function.body,
-            |node| node.body_walk_node,
-            caller,
-        )?;
-        for position in order {
-            if let Some(caller) = caller {
-                caller.work(1).map_err(|_| BuildError::Preparation)?;
-            }
-            let projected = self
-                .nodes
-                .get(position)
-                .ok_or_else(|| fault("reader-dispatch-body-is-retained"))?;
-            if projected.terms().next().is_some() {
-                let operation = "filament.op.model.dispatch_call";
-                let (node, operation) = match caller {
-                    Some(caller) => (
-                        caller
-                            .copy_id(&function.node)
-                            .map_err(|_| BuildError::Preparation)?,
-                        caller
-                            .text(operation)
-                            .map_err(|_| BuildError::Preparation)?,
-                    ),
-                    None => (function.node.clone(), operation.to_owned()),
-                };
-                return Err(BuildError::Unsupported {
-                    reason: UnsupportedReason::MissingOperationProjection { operation },
-                    node,
-                });
-            }
-        }
-        Ok(())
+    ) -> Option<impl filament_semantic_value::catalog::CatalogCoded + 'static> {
+        self.functions.get(index)?.dispatch_refusal.clone()
     }
 
     /// Charge the distinct operations before resolving the runtime receiver.

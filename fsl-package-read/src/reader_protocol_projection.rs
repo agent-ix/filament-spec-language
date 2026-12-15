@@ -1986,7 +1986,7 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, preparation)?;
         }
-        projection.validate_dispatch_locations(preparation)?;
+        projection.retain_dispatch_locations(self.admitted.name(), preparation)?;
         Ok(projection)
     }
 
@@ -2055,7 +2055,7 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, preparation)?;
         }
-        projection.validate_dispatch_locations(preparation)?;
+        projection.retain_dispatch_locations(self.admitted.name(), preparation)?;
         Ok(projection)
     }
 }
@@ -3623,6 +3623,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 key: self.key(id)?,
                 body: usize::MAX,
                 body_location: None,
+                dispatch_refusal: None,
                 slots: parameter_count,
                 parameters: projected,
                 result_type: None,
@@ -7986,6 +7987,7 @@ impl ReaderProjectedNode {
 }
 
 struct ReaderFunction {
+    dispatch_refusal: Option<model::DispatchRefusal>,
     node: CheckedNodeId,
     name: String,
     key: NodeKey,

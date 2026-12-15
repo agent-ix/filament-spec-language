@@ -3,6 +3,7 @@
 
 use super::{charge_dispatch_select, invariant, Halt, Machine, NodeSource};
 use filament_exact::EffectiveId;
+use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
 use ix_trace_rs::implements;
 
 impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
@@ -17,11 +18,15 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
         receiver: &EffectiveId,
     ) -> Result<(&'a str, usize, Option<usize>), Halt> {
         if let Some((projection, index)) = node.reader_point() {
-            return projection
-                .dispatch_selection(index, receiver, |count| {
-                    charge_dispatch_select(self.meter, count)
-                })?
-                .ok_or_else(|| invariant("reader-dispatch-candidate-unresolved"));
+            let selected = ReaderProtocolProjection::dispatch_selection(
+                projection,
+                index,
+                receiver,
+                |count| charge_dispatch_select(self.meter, count),
+            )?
+            .ok_or_else(|| invariant("reader-dispatch-candidate-unresolved"))?;
+            Self::enter_dispatch(node, selected.2.unwrap_or(selected.1))?;
+            return Ok(selected);
         }
         let operation = self
             .world
@@ -41,5 +46,16 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
             candidate.body(),
             candidate.precondition(),
         ))
+    }
+
+    pub(super) fn enter_dispatch(node: N, function: usize) -> Result<(), Halt> {
+        if let Some((projection, _)) = node.reader_point() {
+            if let Some(cause) = ReaderProtocolProjection::dispatch_refusal(projection, function) {
+                return Err(Halt::Family(filament_eval::FamilyResult::Refused(
+                    Box::new(cause),
+                )));
+            }
+        }
+        Ok(())
     }
 }
