@@ -1427,7 +1427,8 @@ impl<'a> AnalyzeReadContext<'a> {
                 party,
                 read.counterexample.is_some(),
             )?;
-            let search = self.selection.is_state_search(entry.record.request_index());
+            let search =
+                AnalyzeSelection::is_state_search(self.selection(), entry.record.request_index());
             if let Some(reached) = &entry.limit_reached {
                 self.inputs
                     .validate_reached_limit(expected, reached, provider, search)?;

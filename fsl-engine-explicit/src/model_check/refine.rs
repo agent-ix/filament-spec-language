@@ -44,7 +44,7 @@ use super::refinement_kernel::{
     abstract_classes, candidate_lasso_has_fair_run, check_initial,
     check_protocol_initial_with_transition_limit, check_protocol_state_relations,
     check_protocol_step_with_transition_limit, check_step_for_model, with_bound_systems,
-    AbstractClass, AbstractProtocolSystem, ClosureSearch, RefinementSystems,
+    AbstractClass, AbstractProtocolSystem, RefinementSystems,
 };
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
@@ -108,9 +108,10 @@ use super::fair_walk::{fairness_constraints, FairModel};
 use super::fingerprint::fingerprint;
 use super::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use super::initial::{admit_initial, Refused};
-use super::spill::{Frontier, Resident, Scratch, SeenSet, SpillStorageError};
+use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::{refusal::fault, FingerprintOptions, ModelCheckRefusal};
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
+use fsl_engine_kernel::model_check::spill::Resident;
 use fsl_foundation::budget::Budget;
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 
@@ -503,7 +504,7 @@ fn check_opened(
         }
     } else {
         let explored = match request.spill_memory_ceiling_bytes {
-            Some(bytes) if !run.resident.fits(0) => {
+            Some(bytes) if !Resident::fits(&run.resident, 0) => {
                 Err(Run::stopped(ModelCheckLimit::SpillMemoryBytes, bytes))
             }
             _ => run.explore(initial),
@@ -4162,6 +4163,7 @@ mod tests {
         cas_refines_counter, failing_compensation, key, World, SPEC, UNLIMITED,
     };
     use super::*;
+    use fsl_engine_kernel::model_check::refinement_kernel::ClosureSearch;
 
     fn request(world: &World) -> RefinementCheckRequest<'_> {
         RefinementCheckRequest {
