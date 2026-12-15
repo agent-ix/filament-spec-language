@@ -130,6 +130,28 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
         |input, request, budget| {
             let selected = select(&input, &request).unwrap();
             assert!(matches!(&selected, Selection::Value { owner, .. } if *owner > 0));
+            let Selection::Value {
+                owner, function, ..
+            } = &selected
+            else {
+                unreachable!()
+            };
+            let declaring = std::iter::once(input.package())
+                .chain(input.package().dependency_views())
+                .nth(*owner)
+                .unwrap();
+            assert_eq!(declaring.package().name(), "lib");
+            let row = declaring
+                .package()
+                .resolved_graph()
+                .nodes
+                .iter()
+                .position(|candidate| candidate.node_id == function.node)
+                .unwrap();
+            assert!(
+                row > 32,
+                "the fixture must actually select a late imported row, got {row}"
+            );
             fsl_package_read::internal::read::reset_wire_graph_build_count();
             input
                 .prepare_selected_model_based_target(&request, &selected)

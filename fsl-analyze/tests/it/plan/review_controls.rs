@@ -276,10 +276,35 @@ fn the_second_step_retains_the_original_typed_cumulative_denial() {
         })
     };
     let (complete, measured, _, _) = run(&document, u64::MAX);
-    assert!(complete
-        .dispositions
-        .iter()
-        .all(|(_, disposition)| disposition.status == PlanStatus::Tested));
+    assert!(
+        complete
+            .dispositions
+            .iter()
+            .all(|(_, disposition)| disposition.status == PlanStatus::Tested),
+        "{:?}",
+        complete
+            .dispositions
+            .iter()
+            .map(|(name, disposition)| (
+                name,
+                disposition.status,
+                match &disposition.result {
+                    Some(PlanResult::NotRun {
+                        code,
+                        cause,
+                        member,
+                        ..
+                    }) => format!("{code}/{cause}/{member}"),
+                    Some(PlanResult::PackageRefused {
+                        failure: Some(failure),
+                        ..
+                    }) => failure.to_string(),
+                    Some(PlanResult::ModelBasedTest(record)) => format!("{:?}", record.evidence),
+                    _ => "other result".to_owned(),
+                }
+            ))
+            .collect::<Vec<_>>()
+    );
     let allowance = measured.work - 1;
     for removed in [0, 1] {
         let mut single = document.clone();
