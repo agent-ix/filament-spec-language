@@ -3615,6 +3615,22 @@ fn locally_constructed_variants(
         constructed: BTreeSet<ApiKey>,
     }
     impl Constructors<'_, '_> {
+        fn shadowed(&self, name: &str) -> bool {
+            self.local_types.iter().rev().any(|scope| {
+                scope.contains(name)
+                    || (scope.contains("*") && !matches!(name, "crate" | "self" | "super" | "Self"))
+            })
+        }
+
+        fn push_generics(&mut self, generics: &syn::Generics) {
+            self.local_types.push(
+                generics
+                    .type_params()
+                    .map(|parameter| parameter.ident.to_string())
+                    .collect(),
+            );
+        }
+
         #[implements("FR-060-AC-11")]
         fn record(&mut self, path: &syn::Path, unit_only: bool) {
             let segments: Vec<_> = path
@@ -3623,13 +3639,7 @@ fn locally_constructed_variants(
                 .map(|segment| segment.ident.to_string())
                 .collect();
             let mut candidates = Vec::new();
-            if segments.first().is_some_and(|first| {
-                self.local_types.iter().rev().any(|scope| {
-                    scope.contains(first)
-                        || (scope.contains("*")
-                            && !matches!(first.as_str(), "crate" | "self" | "super" | "Self"))
-                })
-            }) {
+            if segments.first().is_some_and(|first| self.shadowed(first)) {
                 return;
             }
             match segments.first().map(String::as_str) {
@@ -3672,6 +3682,34 @@ fn locally_constructed_variants(
         }
     }
     impl<'ast> Visit<'ast> for Constructors<'_, '_> {
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            let owner = self.owner.take();
+            self.push_generics(&item.sig.generics);
+            syn::visit::visit_item_fn(self, item);
+            self.local_types.pop();
+            self.owner = owner;
+        }
+
+        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+            self.push_generics(&item.sig.generics);
+            syn::visit::visit_impl_item_fn(self, item);
+            self.local_types.pop();
+        }
+
+        fn visit_item_trait(&mut self, item: &'ast syn::ItemTrait) {
+            let owner = self.owner.take();
+            self.push_generics(&item.generics);
+            syn::visit::visit_item_trait(self, item);
+            self.local_types.pop();
+            self.owner = owner;
+        }
+
+        fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+            self.push_generics(&item.sig.generics);
+            syn::visit::visit_trait_item_fn(self, item);
+            self.local_types.pop();
+        }
+
         #[implements("FR-060-AC-11")]
         fn visit_block(&mut self, block: &'ast syn::Block) {
             let mut names = BTreeSet::new();
@@ -3742,12 +3780,9 @@ fn locally_constructed_variants(
         #[implements("FR-060-AC-11")]
         fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
             let owner = self.owner.take();
+            self.push_generics(&item.generics);
             self.owner = type_path(&item.self_ty)
-                .filter(|path| {
-                    !path.first().is_some_and(|first| {
-                        self.local_types.iter().any(|scope| scope.contains(first))
-                    })
-                })
+                .filter(|path| !path.first().is_some_and(|first| self.shadowed(first)))
                 .map(|path| {
                     let mut candidate = self.module.clone();
                     candidate.extend(path.iter().cloned());
@@ -3760,6 +3795,7 @@ fn locally_constructed_variants(
                         .unwrap_or_else(|| normalize_use_path(&self.module, &path))
                 });
             syn::visit::visit_item_impl(self, item);
+            self.local_types.pop();
             self.owner = owner;
         }
         #[implements("FR-060-AC-11")]
