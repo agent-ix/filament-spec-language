@@ -8,9 +8,8 @@ use filament_contract_model::{
 };
 use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::{
-    package_declared_task_operation, package_schedule_claim_with, package_task_mode_switch,
-    package_task_release, package_task_set_with, package_task_sets, package_task_time_type_with,
-    PackageProbabilisticRefusal, PackageTaskFunding, PackageTaskRefusal,
+    package_declared_task_operation, package_task_mode_switch, package_task_release,
+    package_task_sets, PackageProbabilisticRefusal, PackageTaskRefusal,
 };
 use ix_trace_rs::implements;
 
@@ -18,6 +17,8 @@ use crate::input_preparation::{InputPreparation, InputPreparationStop};
 use crate::BarePackage;
 use filament_contract_model::{CheckedNodeId, CheckedSchedulabilityClaimRef};
 use fsl_package_base::wire_id::{compare_node_ids_native, NativeWireGraphError, WireGraph};
+
+mod decode;
 
 /// A task premise that cannot be joined to the selected admitted model.
 #[derive(Debug, thiserror::Error)]
@@ -262,7 +263,7 @@ impl BarePackage<'_> {
             }
         }
         let name = name.ok_or(TaskInputRefusal::Missing("claim-name"))?;
-        let time_type = package_task_time_type_with(claim, &mut TaskFunding(context))?;
+        let time_type = decode::time_type(claim, &mut TaskFunding(context))?;
         let mut unit_node = None;
         for candidate in &self.package().resolved_graph().nodes {
             context.work(1)?;
@@ -293,7 +294,7 @@ impl BarePackage<'_> {
         let unit_node = keys
             .try_key_native(time_type, context)
             .map_err(graph_failure)?;
-        let set = package_task_set_with(
+        let set = decode::task_set(
             claim,
             unit,
             Some(unit_node),
@@ -302,7 +303,7 @@ impl BarePackage<'_> {
         )?;
         context.work(1 + name.name.len() as u128)?;
         context.storage(1 + name.name.len() as u128, name.name.len() as u128)?;
-        let checked_claim = package_schedule_claim_with(
+        let checked_claim = decode::schedule_claim(
             name.name.to_string(),
             claim,
             node,
@@ -326,7 +327,7 @@ impl BarePackage<'_> {
                 1 + claim.task_set().len() as u128 + binding.task_name().len() as u128,
                 0,
             )?;
-            let release = package_task_release(claim, binding, operation);
+            let release = package_task_release(claim.task_set(), binding.task_name(), operation);
             let mut duplicate = false;
             for earlier in &releases {
                 context.work(
@@ -362,7 +363,7 @@ impl BarePackage<'_> {
                 context,
             )?;
             context.storage(1 + claim.task_set().len() as u128, 0)?;
-            let switch = package_task_mode_switch(claim, operation);
+            let switch = package_task_mode_switch(claim.task_set(), operation);
             let mut duplicate = false;
             for earlier in &switches {
                 context
@@ -441,17 +442,16 @@ fn operation_comparison(
 }
 
 struct TaskFunding<'a, 'b>(&'a mut InputPreparation<'b>);
-impl PackageTaskFunding for TaskFunding<'_, '_> {
-    type Error = TaskInputRefusal;
+impl TaskFunding<'_, '_> {
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
-    fn charge(&mut self, kind: NativeJoinChargeKind, amount: u128) -> Result<(), Self::Error> {
+    fn charge(&mut self, kind: NativeJoinChargeKind, amount: u128) -> Result<(), TaskInputRefusal> {
         fund(self.0, kind, amount)
     }
     #[implements("FR-940-AC-76", "FR-940-AC-67")]
     fn literal<'a>(
         &mut self,
         term: &'a filament_contract_model::CheckedTerm,
-    ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, Self::Error> {
+    ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, TaskInputRefusal> {
         use filament_contract_model::CheckedLiteralReadError as Error;
         term.literal_read_with_budget(
             self.0,
@@ -478,7 +478,7 @@ impl PackageTaskFunding for TaskFunding<'_, '_> {
     fn rational(
         &mut self,
         read: filament_contract_model::CheckedLiteralRead<'_>,
-    ) -> Result<filament_exact::Rational, Self::Error> {
+    ) -> Result<filament_exact::Rational, TaskInputRefusal> {
         use filament_contract_model::CheckedLiteralValue;
         match read.value {
             CheckedLiteralValue::Integer(value) => {

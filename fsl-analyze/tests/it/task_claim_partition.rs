@@ -19,9 +19,11 @@ fn assert_integer(actual: &Rational, expected: u64) {
 fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
     let declarations = "taskset Tasks { task command periodic 4 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }\n\
         release Tasks.command on M::Call::send;\n\
+        mode Tasks hi on M::Call::reply;\n\
         schedulable TaskClaim on Tasks under fixed_priority;\n\
         taskset Other { task command periodic 4 ms deadline 1 ms bcet 3 ms wcet 3 ms priority 1 lo; }\n\
         release Other.command on M::Call::send;\n\
+        mode Other hi on M::Call::timeout;\n\
         schedulable OtherClaim on Other under fixed_priority;\n";
     let body = crate::analyze_family_support::rpc_body_with(3, ">= 1", ">=", declarations);
     let world = crate::timed_world::world(
@@ -84,8 +86,24 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
         timed_model.model_node().package(),
     )
     .expect("the admitted RPC timed subject");
-    for (name, work, deadline) in [("TaskClaim", 1, 2), ("OtherClaim", 3, 1)] {
+    let selected_model = source
+        .input
+        .model_identity("M")
+        .expect("original RPC identity");
+    for (name, work, deadline, switch) in [
+        ("TaskClaim", 1, 2, "reply"),
+        ("OtherClaim", 3, 1, "timeout"),
+    ] {
         let plan = TaskProductPlan::new(&timed, name).expect("claim-specific public task plan");
+        let row = admitted
+            .claim_names()
+            .unwrap()
+            .iter()
+            .find(|row| row.name.as_ref() == name)
+            .expect("authenticated claim occurrence");
+        let declaration = bare.node_key(&row.declaration).unwrap();
+        assert_eq!(plan.claim.node(), Some(&declaration));
+        assert_eq!(plan.claim.occurrence(), row.occurrence.ordinal);
         assert_eq!(plan.claim.name(), name);
         assert_eq!(plan.task_set.name(), "Tasks");
         let [task] = plan.task_set.tasks() else {
@@ -102,6 +120,16 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
             panic!("selecting one claim must not duplicate its sibling's release");
         };
         assert_eq!(release.release.task_set(), "Tasks");
+        assert_eq!(release.release.operation().name(), "send");
+        let [mode] = plan.mode_switches.as_slice() else {
+            panic!("one mode switch belonging to this claim");
+        };
+        assert_eq!(mode.declaration.task_set(), "Tasks");
+        assert_eq!(mode.declaration.operation().name(), switch);
+        for operation in [release.release.operation(), mode.declaration.operation()] {
+            assert_eq!(operation.model(), selected_model);
+            assert_eq!(operation.key().package, selected_model);
+        }
         assert_eq!(
             release.task, task,
             "the release selects this claim's exact task premises"
