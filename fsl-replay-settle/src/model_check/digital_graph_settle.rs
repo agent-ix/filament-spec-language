@@ -5,6 +5,7 @@ use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::proof_result::{Certification, ProofBasis, SettlementBasis};
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_engine::model_check::digital_graph_execution::DigitalGraphHolding;
+use ix_trace_rs::implements;
 
 use super::graph_settle::{record_of, retain_graph_binding_context, StateGraphRecord};
 use super::settle::row_proof;
@@ -14,6 +15,7 @@ use super::settle::row_proof;
 ///
 /// # Errors
 /// Returns the SAME completion with its original typed retention refusal.
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 pub fn settle_digital_graph_completion<'r, 'p>(
     completion: DigitalGraphHolding<'r, 'p>,
     output: &mut OutputAdmission,

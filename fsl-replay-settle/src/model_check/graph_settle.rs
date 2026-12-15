@@ -309,6 +309,7 @@ fn retain_graph_context(
         &subject.proof_bounds, claim, output)
 }
 
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 pub(super) fn retain_graph_binding_context(
     record: &mut StateGraphRecord,
     package: fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,

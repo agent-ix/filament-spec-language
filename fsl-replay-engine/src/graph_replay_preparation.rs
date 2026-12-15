@@ -18,6 +18,7 @@ use fsl_replay_base::model_check::subject_identity::SubjectIdentity;
 use fsl_replay_base::source_provision::SourceProvision;
 use fsl_replay_certificate_check::execute::ReplayRefusal;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
+use ix_trace_rs::implements;
 
 /// Original borrowed graph execution and acquisition DATA. The native owner
 /// rebuilds its model input; no prepared system or supplied verdict is accepted.
@@ -107,6 +108,7 @@ pub enum GraphReplaySource<'a> {
     clippy::too_many_arguments,
     reason = "the original checked graph selection and distinct acquisition domains"
 )]
+#[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
 pub fn prepare_graph_replay_data<'a>(
     request: GraphRunRequest<'_, 'a>,
     source: GraphReplaySource<'a>,

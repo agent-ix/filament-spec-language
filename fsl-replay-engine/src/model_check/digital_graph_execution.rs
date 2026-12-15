@@ -134,6 +134,7 @@ pub enum DigitalGraphExecutionRefusal {
     clippy::too_many_arguments,
     reason = "one original checked selection and its distinct replay resources"
 )]
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 pub fn execute_digital_graph<'r, 'p>(
     request: GraphRunRequest<'r, 'p>,
     reading: &'r TimedReplay,

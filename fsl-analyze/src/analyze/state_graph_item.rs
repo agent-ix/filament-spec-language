@@ -1362,6 +1362,7 @@ fn checked_native_graph_record(
     settle_native_graph_candidate(read, candidate, over, timed.1, data, cancel, output)
 }
 
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 fn settle_native_graph_candidate(
     read: &Run<'_, '_>,
     candidate: GraphEvidence,
