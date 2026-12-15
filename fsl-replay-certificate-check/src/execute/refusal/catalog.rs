@@ -169,6 +169,10 @@ fn refinement_package_catalog(
         )
     };
     match refusal {
+        Input::ImportedUse(failure) => (
+            Code::from_code(failure.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
+            Some(failure.catalog_cause()),
+        ),
         Input::Preparation(failure) => failure.catalog(),
         Input::Task(failure) => match failure.as_ref() {
             fsl_package_read::TaskInputRefusal::Preparation(stop)
