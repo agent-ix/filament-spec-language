@@ -14,7 +14,7 @@ pub(crate) fn small(x: i64) -> ReplayRequestWire {
         &fsl_semantics::model::intake::ModelPackageInput::new(),
     );
     request(
-        source.as_bytes(),
+        compiled.source.text().as_bytes(),
         &compiled,
         name(&["small"]),
         input(parameter(&compiled, "small", 0), x),

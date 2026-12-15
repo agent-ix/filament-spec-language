@@ -10133,6 +10133,7 @@ mod tests {
             input, name, parameter, proved, request, spine, AUTHORITY, IDENTITY,
         };
         use fsl_replay_engine::scalar::{ScalarOutcome, ValueClaim};
+        use fsl_replay_spine::spine::lifecycle::AdmittedModelsExt as _;
 
         let source = proved();
         let packages = fsl_semantics::model::intake::ModelPackageInput::new();
@@ -10144,7 +10145,7 @@ mod tests {
             fsl_replay_spine::spine::call_site::CallSiteUnit::new(
                 "fixture".to_owned(),
                 IDENTITY,
-                source.as_bytes(),
+                compiled.emitted_unit.sources()[0].text().as_bytes(),
             ),
             &packages,
             &fsl_replay_spine::spine::DependencyInput::default(),
@@ -10153,7 +10154,7 @@ mod tests {
         )
         .expect("the real function is located");
         let mut wire = request(
-            source.as_bytes(),
+            compiled.source.text().as_bytes(),
             &compiled,
             function,
             input(parameter(&compiled, "f", 0), 1),
@@ -10171,7 +10172,7 @@ mod tests {
         );
         let report = fsl_replay_engine::execute::replay_value_parity(
             wire,
-            &packages,
+            compiled.models.packages(),
             ValueClaim {
                 generated: ScalarOutcome::Value(Box::new(filament_exact::Value::Integer(
                     filament_exact::Integer::from(2_i64),

@@ -425,6 +425,8 @@ fn a_deletion_of_self_outside_the_frame_is_a_violation_naming_it() {
 #[trace("TC-514", "FR-115-AC-2", "FSpec-V1-EXPR-022", "FSpec-FR-013-AC-2")]
 #[test]
 fn a_disagreeing_declared_delta_refuses_at_evaluate() {
+    use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
+
     let report = run(frame_input(
         config_version_request,
         "attemptUpdate",

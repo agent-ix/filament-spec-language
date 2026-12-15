@@ -65,7 +65,7 @@ pub(crate) fn spine(
 
 /// The wire node id of `function`'s parameter `index` in `compiled`.
 pub(crate) fn parameter(compiled: &ComposedUnit, function: &str, index: usize) -> NodeKey {
-    let graph = compiled.package.checker_record();
+    let graph = compiled.checked.package().checker_record();
     let identity = graph
         .checked()
         .functions()

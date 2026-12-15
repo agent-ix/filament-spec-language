@@ -481,7 +481,7 @@ mod tests {
                 source_documents,
             ),
         );
-        let package_id = PackageId::from_checked_package(checked.package());
+        let package_id = PackageId::from_checked_package(&composed.package);
         let run_token = PROCESS_RUN_TOKEN_ALLOCATOR
             .next()
             .expect("test process token space remains available");
@@ -887,7 +887,7 @@ mod tests {
         assert_eq!(ours.supplied_limits, theirs.supplied_limits);
         assert_eq!(ours.object_environment, theirs.object_environment);
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(ours.package.bytes()).unwrap()["name"],
+            serde_json::from_slice::<serde_json::Value>(composed.emitted.bytes()).unwrap()["name"],
             result.package_name().as_str()
         );
         assert_eq!(

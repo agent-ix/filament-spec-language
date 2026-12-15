@@ -4481,7 +4481,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
         check_closure, CertificateRequest, ClosureRefusal,
     };
     use fsl_replay_certificate_check::certificate::subject::{
-        CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+        CheckedSubject, SubjectBinding, SubjectPackage,
     };
 
     let (text, packages) = unit_and_packages(OPERATIONS);
@@ -4560,7 +4560,7 @@ fn closure_path_reemits_in(library: &str) {
         check_closure, CertificateRequest, ClosureRefusal,
     };
     use fsl_replay_certificate_check::certificate::subject::{
-        CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+        CheckedSubject, SubjectBinding, SubjectPackage,
     };
 
     let MixedUnitClock {
