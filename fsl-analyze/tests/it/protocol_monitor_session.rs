@@ -306,7 +306,7 @@ fn requirement_verdicts(
 /// The source monitor rejects a timestamped clause over samples at admission.
 /// Its package counterpart returns a trace-kind mismatch in the report.
 #[test]
-#[trace("FR-645-AC-3")]
+#[trace("FR-645-AC-3", "FR-895-AC-73")]
 fn a_finite_recording_refuses_a_timestamped_requirement_on_both_routes() {
     let mut case = flow_case();
     let protocol = flow().replacen(
