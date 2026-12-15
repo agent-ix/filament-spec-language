@@ -217,3 +217,7 @@ mod map_order_tests {
 }
 
 pub use expression::{plan_is_step_sum, plan_reads_field, plan_step_sum_node};
+
+pub use expression::{evaluate_bare_plan_node, plan_nodes};
+
+pub use expression::PlanTerms;

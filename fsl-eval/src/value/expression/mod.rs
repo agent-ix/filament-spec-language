@@ -73,7 +73,7 @@ pub(crate) use bare::native_frame_key_work;
 pub(crate) use bare::native_frame_keys_equal;
 pub(crate) use bare::post_targets as bare_post_targets;
 pub use bare::{
-    evaluate_bare_expression, evaluate_bare_refinement_row,
+    evaluate_bare_expression, evaluate_bare_plan_node, evaluate_bare_refinement_row,
     evaluate_bare_refinement_row_with_types, evaluate_bare_source_operation_clause,
     evaluate_bare_value_invariant_selection, BareSourceOperationEvaluationFailure,
     BareValueInvariantFailure,
@@ -5038,3 +5038,8 @@ mod quantifier_stop_tests;
 
 #[cfg(test)]
 include!("expression_tests.rs");
+
+pub use evaluate::plan_nodes;
+
+mod plan_terms;
+pub use plan_terms::PlanTerms;

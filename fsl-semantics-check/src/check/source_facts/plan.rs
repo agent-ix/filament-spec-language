@@ -48,6 +48,11 @@ impl PlanFacts {
         self.time_source.as_ref()
     }
 
+    /// Original operation-indexed random parameter bindings, in plan order.
+    pub fn all_random_parameters(&self) -> &[Vec<usize>] {
+        &self.random_parameters
+    }
+
     /// The positions of the random parameters of the operation at `index`
     /// of `PlanShape::operations`.
     pub fn random_parameters(&self, index: usize) -> &[usize] {

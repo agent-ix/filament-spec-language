@@ -12,10 +12,10 @@ use ix_trace_rs::implements;
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure};
+use crate::internal::plan_candidate::{binding, reference};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::read::wire_graph;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection};
-use crate::internal::plan_candidate::{binding, reference};
 
 /// The optional objective of an admitted value synthesis.
 pub struct BareSynthesisObjective {
@@ -55,9 +55,15 @@ pub struct BareSynthesis {
     domain: IntegerInterval,
     satisfies: ReaderProtocolProjection,
     objective: Option<BareSynthesisObjective>,
+    owner: std::sync::Arc<()>,
 }
 
 impl BareSynthesis {
+    /// Whether these original projections belong to this exact package owner.
+    pub fn belongs_to(&self, package: &BarePackage<'_>) -> bool {
+        std::sync::Arc::ptr_eq(&self.owner, package.owner_ref())
+    }
+
     /// The checked candidate binder's node key.
     pub fn candidate(&self) -> &NodeKey {
         &self.candidate
@@ -204,6 +210,7 @@ impl BarePackage<'_> {
             domain,
             satisfies,
             objective,
+            owner: self.owner(),
         })
     }
 }
@@ -279,8 +286,8 @@ fn parse_objective(term: &CheckedTerm) -> Option<(&str, &str, &CheckedNodeId)> {
 
 /// Turns an absent selected slot into its typed malformed refusal.
 fn malformed(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> BareSelectionFailure {
-    use crate::protocol_selection::SlotSelectionFailure;
     use crate::internal::plan_candidate::{binding, reference};
+    use crate::protocol_selection::SlotSelectionFailure;
 
     let key = crate::read::wire_graph(package)
         .ok()

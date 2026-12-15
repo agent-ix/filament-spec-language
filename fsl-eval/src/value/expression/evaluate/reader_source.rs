@@ -13,13 +13,29 @@ use ix_trace_rs::implements;
 
 /// One node handle in the package-owned admitted projection.
 #[derive(Clone, Copy)]
-pub(crate) struct ReaderNode<'arena> {
+pub struct ReaderNode<'arena> {
     projection: &'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     index: usize,
 }
 
 impl<'arena> ReaderNode<'arena> {
-    pub(crate) fn root(projection: &'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection) -> Self {
+    /// Whether both handles select the same original projected node.
+    pub fn same_node(self, other: Self) -> bool {
+        self.index == other.index && std::ptr::eq(self.projection, other.projection)
+    }
+
+    /// Whether this node borrows the exact supplied expression projection.
+    pub fn belongs_to(self, projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection) -> bool {
+        std::ptr::eq(self.projection, projection)
+    }
+
+    /// The frame extent retained by this node's original projection.
+    pub fn frame_slots(self) -> usize {
+        self.projection.frame_slots()
+    }
+
+    /// The original expression projection's admitted root.
+    pub fn root(projection: &'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection) -> Self {
         Self {
             projection,
             index: projection.root(),
