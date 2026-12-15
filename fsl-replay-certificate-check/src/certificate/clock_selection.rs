@@ -241,7 +241,7 @@ pub(crate) fn validate_package_clock(
     if needs_clock {
         if selections.len() != 1
             || selections[0].trace.is_some()
-            || occurrence.role.as_wire() != "claim"
+            || occurrence.role != filament_contract_model::CheckedOccurrenceRole::Claim
         {
             return Err(fail());
         }
