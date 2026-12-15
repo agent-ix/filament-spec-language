@@ -17,12 +17,13 @@ fn assert_policy(error: ProbabilityReadFailure, claim: &OccurrenceKey, keys: &Wi
     let ProbabilityReadFailure::Policy(policy) = error else {
         panic!("the represented clock claim has an explicit policy: {error:?}")
     };
+    let (construct, fact, node) = policy.test_parts();
     assert_eq!(
-        policy.construct,
+        construct,
         fsl_semantics::check::TimedConstruct::ClockReadingPredicate
     );
-    assert_eq!(policy.fact, "probabilistic-clock-predicate");
-    assert_eq!(keys.key(&policy.node).unwrap(), *claim.node());
+    assert_eq!(fact, "probabilistic-clock-predicate");
+    assert_eq!(keys.key(node).unwrap(), *claim.node());
 }
 
 fn emitted(claims: &[&str], clocks: bool) -> (Arc<CheckedPackageV2>, Emission) {
@@ -407,13 +408,7 @@ fn prepared<R>(
             form: "timed-model-input",
         },
     );
-    let graph = admitted.resolved_graph();
-    let keys = WireGraph::try_with_operand_rows_native(
-        graph.nodes.iter().map(|node| &node.node_id),
-        &graph.operand_rows,
-        &mut preparation,
-    )
-    .unwrap();
+    let keys = WireGraph::try_of_admitted_package_native(admitted, &mut preparation).unwrap();
     let timed = TimedModelNodes::from_admitted_funded(admitted, &mut preparation).unwrap();
     check(&bare, &timed, &keys, &mut preparation)
 }

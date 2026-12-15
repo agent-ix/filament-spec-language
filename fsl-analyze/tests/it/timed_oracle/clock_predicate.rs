@@ -794,10 +794,8 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
                 form: "timed-model-input",
             },
         );
-        let graph = bare.package().resolved_graph();
-        let timed_keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-            graph.nodes.iter().map(|node| &node.node_id),
-            &graph.operand_rows,
+        let timed_keys = fsl_package_base::wire_id::WireGraph::try_of_admitted_package_native(
+            bare.package(),
             &mut preparation,
         )
         .expect("the original graph prepares");
@@ -807,9 +805,10 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
         bare.probability_claim_form(&occurrence, &timed_nodes, &timed_keys, &mut preparation)
     } {
         Err(fsl_package::ProbabilityReadFailure::Policy(policy)) => {
-            assert_eq!(policy.fact, "probabilistic-clock-predicate");
-            assert_eq!(policy.construct, TimedConstruct::ClockReadingPredicate);
-            assert_eq!(bare.node_key(&policy.node).unwrap(), *occurrence.node());
+            let (construct, fact, node) = policy.test_parts();
+            assert_eq!(fact, "probabilistic-clock-predicate");
+            assert_eq!(construct, TimedConstruct::ClockReadingPredicate);
+            assert_eq!(bare.node_key(node).unwrap(), *occurrence.node());
         }
         other => panic!("typed pending, got {other:?}"),
     }
@@ -883,10 +882,8 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
             form: "timed-model-input",
         },
     );
-    let graph = bare.package().resolved_graph();
-    let keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-        graph.nodes.iter().map(|node| &node.node_id),
-        &graph.operand_rows,
+    let keys = fsl_package_base::wire_id::WireGraph::try_of_admitted_package_native(
+        bare.package(),
         &mut preparation,
     )
     .unwrap();
@@ -905,9 +902,10 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
             let Err(fsl_package::ProbabilityReadFailure::Policy(policy)) = policy else {
                 panic!("the represented clock is a policy refusal: {policy:?}")
             };
-            assert_eq!(policy.construct, TimedConstruct::ClockReadingPredicate);
-            assert_eq!(policy.fact, "probabilistic-clock-predicate");
-            assert_eq!(keys.key(&policy.node).unwrap(), *occurrence.node());
+            let (construct, fact, node) = policy.test_parts();
+            assert_eq!(construct, TimedConstruct::ClockReadingPredicate);
+            assert_eq!(fact, "probabilistic-clock-predicate");
+            assert_eq!(keys.key(node).unwrap(), *occurrence.node());
         } else {
             policy.unwrap();
             assert!(

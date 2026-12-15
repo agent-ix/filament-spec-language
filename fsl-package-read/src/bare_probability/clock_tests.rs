@@ -69,13 +69,7 @@ fn with_fixture<R>(
             form: "timed-model-input",
         },
     );
-    let graph = admitted.resolved_graph();
-    let keys = WireGraph::try_with_operand_rows_native(
-        graph.nodes.iter().map(|node| &node.node_id),
-        &graph.operand_rows,
-        &mut preparation,
-    )
-    .unwrap();
+    let keys = WireGraph::try_of_admitted_package_native(&admitted, &mut preparation).unwrap();
     let timed = TimedModelNodes::from_admitted_funded(&admitted, &mut preparation).unwrap();
     let context = TimedReadContext {
         roots: &timed,
@@ -117,6 +111,126 @@ fn decode(
 
 fn number(value: u64) -> Rational {
     Rational::from_integer(Integer::from(value))
+}
+
+#[trace("FR-254-AC-16", "FR-940-AC-67")]
+#[test]
+fn predicate_policy_requires_the_graph_of_the_held_package() {
+    use crate::input_preparation::{InputPreparation, InputPreparationStop};
+    use filament_contract_model::{
+        CheckedOperandEntry, CheckedTraversalBudgetError, NativeJoinChargeKind, ScalarTypeForm,
+    };
+
+    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let cancel = Cancel::new();
+    with_fixture(&PLACES, &mut original, &cancel, |bare, context| {
+        let claim = occurrence(bare, context, "Alpha");
+        let held = bare.package();
+        let graph = held.resolved_graph();
+        let [claim_row, clock_row, scalar_row] = [2, 14, 20];
+        assert_eq!(
+            held.node_kinds()[clock_row],
+            CheckedNodeKind::Expression(ExpressionForm::ClockPredicate)
+        );
+        assert_eq!(
+            held.node_kinds()[scalar_row],
+            CheckedNodeKind::ScalarType(ScalarTypeForm::Rational)
+        );
+        let mut ids: Vec<CheckedNodeId> =
+            serde_json::from_slice::<serde_json::Value>(PLACES.package).unwrap()["semantic_graph"]
+                ["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| serde_json::from_value(row["node_id"].clone()).unwrap())
+                .collect();
+        let mut rows = graph.operand_rows.clone();
+        ids.swap(clock_row, scalar_row);
+        rows.swap(clock_row, scalar_row);
+        assert_eq!(rows[claim_row][8], CheckedOperandEntry::Node(14));
+        rows[claim_row][8] = CheckedOperandEntry::Node(20);
+
+        let mut preparation = context.preparation.borrow_mut();
+        let crossed =
+            WireGraph::try_with_operand_rows_native(&ids, &rows, &mut **preparation).unwrap();
+        assert_eq!(&crossed.keys()[claim_row], claim.node());
+        assert_eq!(
+            crossed.keys()[scalar_row],
+            context.keys.keys()[clock_row],
+            "the same clock key is offered at the held scalar row"
+        );
+
+        // Even matching keys cannot transfer the capability of an independent read.
+        let packages = fsl_model_intake::package_input(PLACES.domains.iter().copied()).unwrap();
+        let separately_admitted = crate::package_admission::admit_checked_package(
+            PLACES.package,
+            &packages,
+            V2ReadLimits::fixture(),
+        )
+        .unwrap();
+        let unrelated =
+            WireGraph::try_of_admitted_package_native(&separately_admitted, &mut **preparation)
+                .unwrap();
+        assert_eq!(unrelated.keys(), context.keys.keys());
+        for keys in [&crossed, &unrelated] {
+            for error in [
+                bare.probability_claim_policy(&claim, context.roots, keys, &mut **preparation)
+                    .unwrap_err(),
+                bare.probability_claim_form(&claim, context.roots, keys, &mut **preparation)
+                    .unwrap_err(),
+            ] {
+                let ProbabilityReadFailure::Form(BareClauseRefusal::Selection(
+                    BareSelectionFailure::Slot(SlotSelectionFailure::MalformedNode(node)),
+                )) = error
+                else {
+                    panic!("graph provenance must fail selection: {error:?}");
+                };
+                assert_eq!(&node, claim.node());
+            }
+        }
+        let Err(ProbabilityReadFailure::Policy(policy)) =
+            bare.probability_claim_policy(&claim, context.roots, context.keys, &mut **preparation)
+        else {
+            panic!("the genuine graph reaches clock policy");
+        };
+        assert_eq!(policy.construct, TimedConstruct::ClockReadingPredicate);
+        assert_eq!(policy.fact, "probabilistic-clock-predicate");
+        assert_eq!(context.keys.key(&policy.node).unwrap(), *claim.node());
+
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "timed-model-input",
+        };
+        let mut ledger = NativeJoinBudget::new(1, u64::MAX);
+        let mut limited = InputPreparation::new(Some(&mut ledger), &cancel, locus);
+        limited.work(1).unwrap();
+        for keys in [&crossed, context.keys] {
+            let Err(ProbabilityReadFailure::Preparation(failure)) =
+                bare.probability_claim_policy(&claim, context.roots, keys, &mut limited)
+            else {
+                panic!("the first native denial precedes provenance and policy");
+            };
+            assert_eq!(failure.stop(), limited.first_stop());
+        }
+        let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+            denied,
+            paid,
+            bound,
+            locus: original_locus,
+        })) = limited.first_stop()
+        else {
+            panic!("the original work ledger must stop");
+        };
+        assert_eq!(bound, 1);
+        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+        assert_eq!(denied.amount, 1);
+        assert_eq!(original_locus, locus);
+        assert_eq!(paid.work, 1);
+        assert_eq!(paid.storage, 0);
+        assert_eq!(ledger.consumed(), paid);
+        assert_eq!(ledger.first_unpaid(), Some(denied));
+        assert_eq!(ledger.first_unpaid_locus(), Some(locus));
+    });
 }
 
 #[trace("FR-940-AC-67")]

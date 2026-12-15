@@ -18,10 +18,8 @@ pub(super) fn timed_keys(
             form: "timed-model-input",
         },
     );
-    let graph = package.package().resolved_graph();
-    fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-        graph.nodes.iter().map(|node| &node.node_id),
-        &graph.operand_rows,
+    fsl_package_base::wire_id::WireGraph::try_of_admitted_package_native(
+        package.package(),
         &mut preparation,
     )
     .map_err(|original| PendingPackageForm::Preparation(Box::new(original.into())))

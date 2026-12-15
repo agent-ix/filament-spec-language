@@ -341,6 +341,7 @@ fn chain(length: usize) -> Vec<NodeKey> {
 #[implements("FR-226-AC-13")]
 fn wire_ids(keys: &[NodeKey]) -> Vec<CheckedNodeId> {
     let graph = WireGraph {
+        admission: None,
         keys: keys.to_vec(),
         ordered_index: Vec::new(),
         resolved: Vec::new(),

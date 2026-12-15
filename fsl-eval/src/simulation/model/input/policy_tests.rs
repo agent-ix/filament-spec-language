@@ -93,12 +93,7 @@ fn repeat(
             ProbabilityReadFailure::Policy(policy) => policy,
             original => return Err(original),
         };
-        assert_eq!(
-            policy.construct,
-            fsl_semantics::check::TimedConstruct::ClockReadingPredicate
-        );
-        assert_eq!(policy.fact, "probabilistic-clock-predicate");
-        assert_eq!(owner.timed_keys.key(&policy.node).unwrap(), *claim.node());
+        assert_clock_policy(owner, claim, &policy);
         let paid = ledger.lock().unwrap().consumed();
         assert!(paid.work > previous.work);
         assert!(paid.storage > previous.storage);
@@ -106,6 +101,20 @@ fn repeat(
         count += 1;
     }
     Ok(count)
+}
+
+fn assert_clock_policy(
+    owner: &PackageModelInput<'_>,
+    claim: &OccurrenceKey,
+    policy: &fsl_package_read::ProbabilityPolicyRefusal,
+) {
+    let (construct, fact, node) = policy.test_parts();
+    assert_eq!(
+        construct,
+        fsl_semantics::check::TimedConstruct::ClockReadingPredicate
+    );
+    assert_eq!(fact, "probabilistic-clock-predicate");
+    assert_eq!(owner.timed_keys.key(node).unwrap(), *claim.node());
 }
 
 fn stop(error: ProbabilityReadFailure) -> InputPreparationStop {
@@ -212,19 +221,41 @@ fn selected_policy_query_authenticates_the_original_occurrence() {
         NativeJoinBudget::new(u64::MAX, u64::MAX),
         &filament_exact::Cancel::new(),
         |owner, _, claim| {
-            let wrong = OccurrenceKey::new(
-                claim.node().clone(),
-                Origin::new(
-                    Role::new("claim"),
-                    claim.origin().ordinal().checked_add(1).unwrap(),
-                ),
+            let ordinal = claim.origin().ordinal();
+            for origin in [
+                Origin::new(Role::new("claim"), ordinal.checked_add(1).unwrap()),
+                Origin::new(Role::new("declaration"), ordinal),
+            ] {
+                let wrong = OccurrenceKey::new(claim.node().clone(), origin);
+                for error in [
+                    owner.probability_claim_policy(&wrong).unwrap_err(),
+                    owner.probability_claim_form(&wrong).unwrap_err(),
+                ] {
+                    let ProbabilityReadFailure::Form(BareClauseRefusal::Selection(
+                        BareSelectionFailure::Slot(
+                            fsl_package_read::SlotSelectionFailure::MalformedNode(node),
+                        ),
+                    )) = error
+                    else {
+                        panic!("the malformed occurrence must fail selection: {error:?}");
+                    };
+                    assert_eq!(&node, wrong.node());
+                }
+            }
+            let row = fsl_package::AnalysisView::claim_name(owner.package, "Zebra").unwrap();
+            let neighbor = OccurrenceKey::new(
+                owner.prepare_node_key(&row.declaration).unwrap(),
+                Origin::new(Role::new("claim"), row.occurrence.ordinal),
             );
-            let error = owner.probability_claim_policy(&wrong).unwrap_err();
-            assert!(
-                matches!(error, ProbabilityReadFailure::Form(BareClauseRefusal::Selection(
-            BareSelectionFailure::Slot(fsl_package_read::SlotSelectionFailure::MalformedNode(ref node))
-        )) if node == wrong.node())
-            );
+            assert_ne!(neighbor.node(), claim.node());
+            for occurrence in [claim, &neighbor] {
+                let ProbabilityReadFailure::Policy(policy) =
+                    owner.probability_claim_policy(occurrence).unwrap_err()
+                else {
+                    panic!("the genuine occurrence must reach policy");
+                };
+                assert_clock_policy(owner, occurrence, &policy);
+            }
         },
     );
 }

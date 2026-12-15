@@ -45,11 +45,19 @@ mod projection;
 #[error("the package policy excludes {construct:?}: {fact} at {node:?}")]
 pub struct ProbabilityPolicyRefusal {
     /// The existing closed construct classification.
-    pub construct: TimedConstruct,
+    construct: TimedConstruct,
     /// Diagnostic metadata, never the policy discriminator.
-    pub fact: &'static str,
+    fact: &'static str,
     /// The authenticated claim node held by the package.
-    pub node: CheckedNodeId,
+    node: CheckedNodeId,
+}
+
+#[cfg(feature = "test-support")]
+impl ProbabilityPolicyRefusal {
+    /// The exact construct, diagnostic fact and package-held node for assertions.
+    pub fn test_parts(&self) -> (TimedConstruct, &'static str, &CheckedNodeId) {
+        (self.construct, self.fact, &self.node)
+    }
 }
 
 /// A carried form refusal or its original preparation failure.
@@ -279,6 +287,11 @@ impl BarePackage<'_> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
+        if context.is_some_and(|context| !context.keys.belongs_to(self.package()))
+            || claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire()
+        {
+            return Err(malformed().into());
+        }
         let node = self
             .probability_node(claim.node(), context)?
             .ok_or_else(malformed)?;
@@ -316,6 +329,7 @@ impl BarePackage<'_> {
     /// Read an admitted exact probability claim with origin activation and
     /// an admitted scheduler. Predicates retain package node identities;
     /// unread forms remain typed pending selections.
+    /// The keys must come from this package's admission.
     ///
     /// # Errors
     ///
@@ -338,6 +352,7 @@ impl BarePackage<'_> {
     }
 
     /// Classify the selected claim's policy without normalizing its form.
+    /// The keys must come from this package's admission.
     ///
     /// # Errors
     /// Preserves authenticated selection, package policy and original native stops.
