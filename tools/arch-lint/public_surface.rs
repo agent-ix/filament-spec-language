@@ -2899,11 +2899,11 @@ impl ExportCollector<'_> {
                 .collect::<Vec<_>>();
             let candidates = self.resolve_type_path(&segments);
             match std_wrapper_argument(path) {
-                Some(argument) => {
+                Some(argument) if standard_path_unshadowed(path, &self.type_scopes) => {
                     wrappers.push((candidates, ShapeWrapper::Optional));
                     current = argument;
                 }
-                None => match vec_argument(path) {
+                _ => match vec_argument(path) {
                     Some(argument) if standard_path_unshadowed(path, &self.type_scopes) => {
                         wrappers.push((candidates, ShapeWrapper::Sequence));
                         current = argument;
@@ -4201,8 +4201,9 @@ struct TypeScope {
 impl TypeScope {
     #[implements("FR-060-AC-11")]
     fn from_items<'i>(module: bool, items: impl IntoIterator<Item = &'i syn::Item>) -> Self {
+        let items: Vec<_> = items.into_iter().collect();
         let mut names = BTreeMap::new();
-        for item in items {
+        for item in &items {
             match item {
                 syn::Item::Struct(item) => {
                     names.insert(item.ident.to_string(), false);
@@ -4219,8 +4220,25 @@ impl TypeScope {
                 syn::Item::Mod(item) => {
                     names.insert(item.ident.to_string(), false);
                 }
-                syn::Item::Use(item) => Self::bind_use(&item.tree, None, &mut names),
+                syn::Item::Use(item) => {
+                    let mut leaves = Vec::new();
+                    flatten_use(&item.tree, Vec::new(), &mut leaves);
+                    for (path, rename, glob) in leaves {
+                        if !glob {
+                            if let Some(bound) = rename.or_else(|| path.last().cloned()) {
+                                names.insert(bound, false);
+                            }
+                        }
+                    }
+                }
                 _ => {}
+            }
+        }
+        // Item bindings are order-independent, including a standard root
+        // shadowed by a later module or import.
+        for item in items {
+            if let syn::Item::Use(item) = item {
+                Self::bind_use(&item.tree, &mut names);
             }
         }
         Self { module, names }
@@ -4229,23 +4247,51 @@ impl TypeScope {
     /// Records only exact standard container bindings, never their namespace
     /// alone: a standard slice iterator renamed Vec is not a vector.
     #[implements("FR-060-AC-11")]
-    fn bind_use(tree: &UseTree, first: Option<&str>, names: &mut BTreeMap<String, bool>) {
+    fn bind_use(tree: &UseTree, names: &mut BTreeMap<String, bool>) {
         let mut leaves = Vec::new();
-        flatten_use(
-            tree,
-            first.into_iter().map(str::to_owned).collect(),
-            &mut leaves,
-        );
+        flatten_use(tree, Vec::new(), &mut leaves);
         for (path, rename, glob) in leaves {
+            let standard_root = path.first().is_some_and(|root| {
+                matches!(root.as_str(), "std" | "core" | "alloc") && names.get(root) != Some(&false)
+            });
             if glob {
+                let bindings: &[&str] = match path
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .as_slice()
+                {
+                    ["std" | "alloc", "vec"] if standard_root => &["Vec"],
+                    ["std" | "core", "option"] if standard_root => &["Option"],
+                    ["std" | "core", "result"] if standard_root => &["Result"],
+                    ["std", "prelude", "v1" | "rust_2015" | "rust_2018" | "rust_2021" | "rust_2024"]
+                        if standard_root =>
+                    {
+                        &["Vec", "Option", "Result"]
+                    }
+                    ["core", "prelude", "v1" | "rust_2015" | "rust_2018" | "rust_2021" | "rust_2024"]
+                        if standard_root =>
+                    {
+                        &["Option", "Result"]
+                    }
+                    _ => &[],
+                };
+                if bindings.is_empty() {
+                    names.insert("*".into(), false);
+                } else {
+                    for binding in bindings {
+                        names.entry((*binding).into()).or_insert(true);
+                    }
+                }
                 continue;
             }
             if let Some(bound) = rename.or_else(|| path.last().cloned()) {
-                let standard = matches!(path.as_slice(), [root, module, name]
-                if name == &bound && (
-                    (matches!(root.as_str(), "std" | "alloc") && module == "vec" && name == "Vec")
-                    || (matches!(root.as_str(), "std" | "core") && ((module == "option" && name == "Option") || (module == "result" && name == "Result")))
-                ));
+                let standard = standard_root
+                    && matches!(path.as_slice(), [root, module, name]
+                    if name == &bound && (
+                        (matches!(root.as_str(), "std" | "alloc") && module == "vec" && name == "Vec")
+                        || (matches!(root.as_str(), "std" | "core") && ((module == "option" && name == "Option") || (module == "result" && name == "Result")))
+                    ));
                 names.insert(bound, standard);
             }
         }
@@ -4265,9 +4311,15 @@ fn standard_path_unshadowed(path: &syn::TypePath, scopes: &[TypeScope]) -> bool 
     if path.path.segments.len() > 1 && !matches!(first.as_str(), "std" | "core" | "alloc") {
         return false;
     }
+    if path.path.leading_colon.is_some() && matches!(first.as_str(), "std" | "core" | "alloc") {
+        return true;
+    }
     for scope in scopes.iter().rev() {
         if let Some(standard) = scope.names.get(&first) {
             return *standard;
+        }
+        if scope.names.contains_key("*") {
+            return false;
         }
         if scope.module {
             break;
