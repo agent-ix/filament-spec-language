@@ -469,7 +469,7 @@ fn every_retained_row_kind_is_carried_with_its_node_ids_rekeyed() {
         OmissionCause::NamesOmittedNode(renamed(&emission_id(&emission.omitted()[1].cause)))
     );
 
-    assert_eq!(rows.temporal_binding_rows.len(), 1);
+    assert_eq!(rows.temporal_binding_rows.rows().len(), 1);
     assert_eq!(
         rows.temporal_binding_rows.rows()[0].1.declaration,
         renamed(&emission.temporal_binding_rows().rows()[0].1.declaration),
