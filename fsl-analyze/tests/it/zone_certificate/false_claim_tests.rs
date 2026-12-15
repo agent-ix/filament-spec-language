@@ -177,6 +177,7 @@ fn settle(claim_name: &str) -> Settled {
         .expect("the typed zone certificate is built");
         check_state_graph_certificate(
             ZoneCertificateRequest {
+                identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                     .expect("the zone subject names its package"),
                 package_provision: Ok(Some(crate::timed_world::package_provision(

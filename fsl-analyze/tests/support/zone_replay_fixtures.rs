@@ -10,11 +10,120 @@ use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::CounterexampleKind;
 use fsl_replay::Lasso;
 use fsl_replay::ModelStep;
-use fsl_replay::ModelTraceReplayResult;
-use fsl_replay::ModelTraceSettlement;
+use fsl_replay::ModelTraceObservation;
 use fsl_replay::ReplayRefusal;
 use fsl_replay::StrongFairnessHint;
 use fsl_replay::TemporalCounterexample;
+
+/// The fixture's native item and original source bytes, without a replay decision.
+pub(crate) fn settlement_request<'a>(
+    world: &'a World,
+    item: fsl_replay::CertifiedItem<'a>,
+    limits: fsl_replay::CertificateCheckLimits,
+    exploration: ExplorationLimits,
+    cancel: &'a filament_exact::Cancel,
+) -> fsl_replay::settle::zone_check::ZoneSettlementRequest<'a> {
+    use fsl_route::deadlock::{ItemObligation, ObligationKind};
+    let simulation = world.request();
+    let subject =
+        fsl_replay::checked_subject(&simulation, Vec::new()).expect("the original zone subject");
+    let clause = &world.package.checked().temporal_clauses()[0];
+    let derived = matches!(
+        &item,
+        fsl_replay::CertifiedItem::DeadlockFreedom | fsl_replay::CertifiedItem::TimeLockFreedom
+    );
+    let (node, occurrence) = if derived {
+        crate::model_settle_support::model_anchor(crate::timed_world::PACKAGE)
+    } else {
+        (
+            clause.identity().clone(),
+            fsl_replay::node_occurrence(clause),
+        )
+    };
+    let kind = match &item {
+        fsl_replay::CertifiedItem::DeadlockFreedom => ObligationKind::DeadlockFreedom,
+        fsl_replay::CertifiedItem::TimeLockFreedom => ObligationKind::TimeLockFreedom,
+        fsl_replay::CertifiedItem::Clause { claim } => ObligationKind::Authored(claim.clone()),
+        _ => panic!("this fixture covers temporal and freedom items"),
+    };
+    let source = world.package.checker_record().source();
+    let replay = fsl_replay::TraceReplayData {
+        route: fsl_replay::TraceReplayRoute::Source {
+            bytes: vec![(
+                source.authority().to_owned(),
+                source.identity().to_owned(),
+                world.extra.unit.clone(),
+            )],
+            dependencies: Vec::new(),
+            emission_selections: fsl_replay::spine::request_model_selections(&world.package),
+        },
+        packet: fsl_replay::WitnessPacket {
+            obligation_identity: Some(fsl_package::ObligationIdentity::new(
+                node.clone(),
+                derived.then(|| fsl_package::ModelIdentity::new(node.package().to_owned())),
+                0,
+            )),
+            occurrence_key: Some(occurrence),
+            clause_node: Some(node),
+            replay_target: if derived {
+                Default::default()
+            } else {
+                fsl_replay::ReplayTargetMembers::state_clause(
+                    fsl_foundation::QualifiedName::unqualified(clause.clause().name())
+                        .expect("the checked clause has a simple name"),
+                )
+            },
+            profile_selections: Some(Vec::new()),
+            run_limits: Some(simulation.limits.meter),
+            declared_domains: Some(Vec::new()),
+            backend: Some("fsl-en-6".to_owned()),
+            trace_position: Some(None),
+            source: Some(if derived {
+                fsl_replay::EnvelopeSource::ModelTrace
+            } else {
+                fsl_replay::EnvelopeSource::Witness(
+                    fsl_replay::Witness::parse("<<<assertion|model_check|clause|>>>")
+                        .expect("fixture witness syntax"),
+                )
+            }),
+            family_payload: Some(fsl_replay::NoPayload),
+        },
+        target: if derived {
+            Default::default()
+        } else {
+            fsl_replay::RequestTargetWire::state_clause(
+                fsl_foundation::QualifiedName::unqualified(clause.clause().name())
+                    .expect("the checked clause has a simple name"),
+            )
+        },
+        limits: fsl_replay::ReplayLimits::default(),
+        stage_limits: std::collections::BTreeMap::new(),
+        invocation: None,
+        observation: None,
+        excluded_documents: Vec::new(),
+        terminals: None,
+    };
+    fsl_replay::settle::zone_check::ZoneSettlementRequest {
+        certificate: fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
+            subject,
+            package_provision: Ok(None),
+            model: "M",
+            max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            item,
+        },
+        obligation: ItemObligation {
+            subject: serde_json::Value::String(crate::zone_search::SUBJECT.to_owned()),
+            kind,
+            reductions: Default::default(),
+        },
+        limits,
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        exploration,
+        replay: Ok(replay),
+        cancel,
+    }
+}
 
 /// Replay `payload` over `world`'s timed subject: as its first clause's
 /// counterexample, or as a derived item's when `derived`.
@@ -23,7 +132,7 @@ pub(crate) fn replay_on(
     payload: &TemporalCounterexample,
     derived: bool,
     exploration: &ExplorationLimits,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     replay_with_hints(world, payload, derived, exploration).map(|(settlement, _)| settlement)
 }
 
@@ -33,7 +142,7 @@ pub(crate) fn replay_with_hints(
     payload: &TemporalCounterexample,
     derived: bool,
     exploration: &ExplorationLimits,
-) -> Result<(ModelTraceSettlement, Vec<StrongFairnessHint>), ReplayRefusal> {
+) -> Result<(ModelTraceObservation, Vec<StrongFairnessHint>), ReplayRefusal> {
     let node = &world.package.checked().temporal_clauses()[0];
     let request = world.request();
     let subject =
@@ -54,13 +163,14 @@ pub(crate) fn replay_with_hints(
         &crate::model_settle_support::envelope_at(payload.clone(), key, occurrence),
         &filament_exact::Cancel::new(),
     )?;
-    Ok((replayed.settlement, replayed.hints))
+    let (observation, hints, _) = replayed.into_observations();
+    Ok((observation, hints))
 }
 
 pub(crate) fn replay(
     world: &World,
     payload: &TemporalCounterexample,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     let derived = matches!(
         payload.kind,
         CounterexampleKind::Deadlock | CounterexampleKind::TimeLock
@@ -68,8 +178,8 @@ pub(crate) fn replay(
     replay_on(world, payload, derived, &ExplorationLimits::default())
 }
 
-pub(crate) fn reproduced(settlement: &ModelTraceSettlement) -> bool {
-    matches!(settlement, ModelTraceSettlement::Reproduced { .. })
+pub(crate) fn reproduced(settlement: &ModelTraceObservation) -> bool {
+    matches!(settlement, ModelTraceObservation::Reproduced { .. })
 }
 
 /// The steps `moves` take from `world`'s initial state, each after its
@@ -132,13 +242,4 @@ pub(crate) fn payload(
 
 pub(crate) fn whole(value: i64) -> Rational {
     exact(value, 1)
-}
-
-/// A replay result with no hints.
-pub(crate) fn replayed(settlement: ModelTraceSettlement) -> ModelTraceReplayResult {
-    ModelTraceReplayResult {
-        settlement,
-        hints: Vec::new(),
-        terminals: Default::default(),
-    }
 }

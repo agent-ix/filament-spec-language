@@ -109,7 +109,16 @@ pub(crate) fn replay_model_graph(
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
     let packages = packages_for_wire(&wire);
     let provision = package_provision(package, &[]);
-    fsl_replay::replay_model_graph(wire, &packages, subject, &provision, limits)
+    fsl_replay::replay_model_graph(
+        wire,
+        &packages,
+        subject,
+        &provision,
+        None,
+        None,
+        fsl_replay::ModelCheckLimits::default().identity,
+        limits,
+    )
 }
 
 pub(crate) fn replay_model_graph_with_temporal_selections(
@@ -122,7 +131,15 @@ pub(crate) fn replay_model_graph_with_temporal_selections(
     let packages = packages_for_wire(&wire);
     let provision = package_provision(package, selections);
     fsl_replay::replay_model_graph_with_temporal_selections(
-        wire, &packages, subject, selections, &provision, limits,
+        wire,
+        &packages,
+        subject,
+        selections,
+        &provision,
+        None,
+        None,
+        fsl_replay::ModelCheckLimits::default().identity,
+        limits,
     )
 }
 
@@ -133,7 +150,17 @@ pub(crate) fn replay_model_graph_from_package(
     limits: fsl_replay::ReplayLimits,
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
     let packages = packages_for_wire(&wire);
-    fsl_replay::replay_model_graph_from_package(wire, &packages, supply, subject, limits)
+    fsl_replay::replay_model_graph_from_package(
+        wire,
+        &packages,
+        supply,
+        subject,
+        None,
+        None,
+        fsl_replay::ModelCheckLimits::default().identity,
+        limits,
+        &filament_exact::Cancel::new(),
+    )
 }
 
 pub(crate) fn replay_protocol_trace<P>(
@@ -158,6 +185,7 @@ where
         reference_budget,
         &[],
         limits,
+        &filament_exact::Cancel::new(),
     )
 }
 
@@ -184,6 +212,7 @@ where
         reference_budget,
         selections,
         limits,
+        &filament_exact::Cancel::new(),
     )
 }
 

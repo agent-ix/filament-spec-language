@@ -8,7 +8,7 @@ use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{
-    DisagreementCause, HyperOutcome, HyperStep, ModelCheckLimits, ModelTraceSettlement,
+    DisagreementCause, HyperOutcome, HyperStep, ModelCheckLimits, ModelTraceObservation,
 };
 
 use super::{
@@ -105,8 +105,8 @@ fn r55_a_lockstep_tuple_forged_for_a_secure_vault_is_not_reproduced_verdicts() {
     let settled = secure.replay(&forged).expect("the replay settles");
     assert!(
         matches!(
-            settled,
-            ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+            settled.observation(),
+            ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
         ),
         "{settled:?}"
     );
@@ -122,8 +122,9 @@ fn a_same_named_foreign_body_does_not_refute_the_native_hyper_claim() {
     assert!(matches!(
         foreign
             .replay(&counterexample)
-            .expect("the honest false claim replays"),
-        ModelTraceSettlement::Reproduced { .. }
+            .expect("the honest false claim replays")
+            .observation(),
+        ModelTraceObservation::Reproduced { .. }
     ));
     let body = non_interference(EQUAL_INPUTS).replace("v.l @ a = v.l @ b", "v.l @ a = v.l @ a");
     let native = World::new(Vault::Leaky, false, &STARTS, &body);
@@ -136,7 +137,8 @@ fn a_same_named_foreign_body_does_not_refute_the_native_hyper_claim() {
     assert!(matches!(
         native
             .replay(&counterexample)
-            .expect("the same genuine model steps replay"),
-        ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+            .expect("the same genuine model steps replay")
+            .observation(),
+        ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
     ));
 }

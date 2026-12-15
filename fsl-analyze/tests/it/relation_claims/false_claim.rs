@@ -8,7 +8,7 @@ use fsl_analyze::model_check::{
     check_model_relation, ModelRelationCheckRequest, ModelRelationOutcome,
 };
 use fsl_replay::{
-    replay_model_relation_tuple, DisagreementCause, ModelCheckLimits, ModelTraceSettlement,
+    replay_model_relation_tuple, DisagreementCause, ModelCheckLimits, ModelTraceObservation,
     ModelTraceValue, ReplayResultVerdict,
 };
 use ix_trace_rs::trace;
@@ -61,8 +61,9 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
             &replay_request(&false_package, &foreign_subjects, &cancel),
             &counterexample,
         )
-        .expect("the honest foreign refutation replays"),
-        ModelTraceSettlement::Reproduced {
+        .expect("the honest foreign refutation replays")
+        .into_observation(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             ..
         }
@@ -97,8 +98,9 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
         &replay_request(&package, &subject_values, &cancel),
         &counterexample,
     )
-    .expect("the step tuple replays");
-    let ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { proved, replayed }) =
+    .expect("the step tuple replays")
+    .into_observation();
+    let ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { proved, replayed }) =
         settlement
     else {
         panic!("the forged tuple disagrees by verdicts: {settlement:?}");

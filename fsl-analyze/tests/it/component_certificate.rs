@@ -465,11 +465,20 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
             certificate: ProofCertificate::Component(swapped),
             stats,
         },
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_, _| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     let mut at = serde_json::to_value(&source).expect("the source state serializes");
@@ -529,12 +538,20 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
     };
     let record = settle_hyper_check(
         forged,
-        &limits,
-        &[],
-        Some(&request),
+        &fsl_replay::HyperSettlementRequest {
+            replay: {
+                let mut replay = world.replay_request(&cancel);
+                replay.subject = request.subject.clone();
+                replay.meter = request.meter;
+                replay.identity = limits.identity;
+                replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
+                replay.max_witness_set = limits.max_witness_set;
+                replay
+            },
+            limits: limits.clone(),
+            requested: &[],
+        },
         &mut output_admission,
-        &cancel,
-        |_, _| panic!("a holding outcome has no counterexample to replay"),
     )
     .expect("a settled core check");
     let mut at = serde_json::to_value(&cycle[1]).expect("the source key serializes");
@@ -571,11 +588,20 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
     let mut output_admission = output_admission();
     let proved = fsl_replay::settle_model_check_with_source(
         outcome,
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &request,
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -614,11 +640,20 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
             certificate: ProofCertificate::Component(tampered),
             stats,
         },
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_, _output_owner| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Inconclusive);
@@ -1186,11 +1221,20 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
                 certificate: ProofCertificate::Component(certificate),
                 stats,
             },
-            &ModelCheckLimits::default(),
-            &production.request(production.letters),
+            fsl_replay::ModelSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &production.request(production.letters),
+                cancel: &Cancel::new(),
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                reading: None,
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "proof-replay-not-demanded",
+                    ),
+                )),
+            },
             &mut output_admission,
-            &Cancel::new(),
-            |_, _output_owner| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds")
     });
@@ -1339,11 +1383,20 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
         let mut output_admission = output_admission();
         settle_model_check(
             ModelCheckOutcome::Holds { certificate, stats },
-            &ModelCheckLimits::default(),
-            request,
+            fsl_replay::ModelSettlementRequest {
+                certificate: request,
+                limits: &ModelCheckLimits::default(),
+                cancel: &Cancel::new(),
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                reading: None,
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "proof-replay-not-demanded",
+                    ),
+                )),
+            },
             &mut output_admission,
-            &Cancel::new(),
-            |_, _| panic!("a proof replays nothing"),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -1439,11 +1492,20 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
             certificate: ProofCertificate::Component(empty),
             stats: RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ModelSettlementRequest {
+            certificate: &request,
+            limits: &ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_, _| panic!("a proof replays nothing"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

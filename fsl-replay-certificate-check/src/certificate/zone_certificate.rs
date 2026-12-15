@@ -122,7 +122,7 @@ use fsl_eval::automaton::{
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     claim_start, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
-    TimedSubjectRefusal, TimedSystem, TimedVacuity,
+    TimedStop, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::Code;
@@ -230,7 +230,7 @@ pub type ZoneCertificate<O, Z = Zone> = vocabulary::ZoneCertificate<O, Z>;
 ///
 /// [`ZoneError::MatrixShape`] when a node's matrix is not its dimension
 /// squared, which [`StoredZone::new`] never builds.
-pub fn read_stored_certificate<O: Clone>(
+pub fn read_stored_certificate<O: Clone + ZoneObligation>(
     certificate: &StoredZoneCertificate<O>,
 ) -> Result<ZoneCertificate<O>, ZoneError> {
     let nodes = certificate
@@ -270,6 +270,8 @@ pub fn read_stored_certificate<O: Clone>(
 /// by the checker itself, the model whose timed reading the proof is over,
 /// and the item.
 pub struct ZoneCertificateRequest<'a> {
+    /// The original native run's state identity ceiling.
+    pub identity: filament_semantic_value::identity_limits::IdentityLimits,
     /// The package, binding and limits from which the checker reads its subject.
     pub subject: CheckedSubject<'a>,
     /// Producer-supplied bytes and dependency closure for the source route.
@@ -360,31 +362,40 @@ mod obligation_identity {
         fn identity(&self) -> ItemIdentity;
     }
 
-    impl<S> Read for ItemObligation<S> {
-        #[implements("FR-245-AC-1", "FR-1051-AC-4")]
-        fn identity(&self) -> ItemIdentity {
-            match &self.kind {
-                ObligationKind::Authored(claim) => ItemIdentity::Clause(claim.clone()),
-                ObligationKind::StateGraphAuthored(claim) => {
-                    ItemIdentity::StateGraph(claim.clone())
-                }
-                ObligationKind::DeadlockFreedom => ItemIdentity::DeadlockFreedom,
-                ObligationKind::TimeLockFreedom => ItemIdentity::TimeLockFreedom,
-                ObligationKind::Refinement {
-                    occurrence,
-                    abstract_initial,
-                } => ItemIdentity::Refinement {
-                    occurrence: occurrence.clone(),
-                    abstract_initial: abstract_initial.clone(),
-                },
-                ObligationKind::ProtocolAuthored { .. }
-                | ObligationKind::ProtocolDeadlockFreedom { .. }
-                | ObligationKind::RaceFreedom { .. }
-                | ObligationKind::ProtocolLoopInvariant { .. }
-                | ObligationKind::ProtocolLoopTermination { .. } => ItemIdentity::Other,
-            }
+    fn item_identity<S>(obligation: &ItemObligation<S>) -> ItemIdentity {
+        match &obligation.kind {
+            ObligationKind::Authored(claim) => ItemIdentity::Clause(claim.clone()),
+            ObligationKind::StateGraphAuthored(claim) => ItemIdentity::StateGraph(claim.clone()),
+            ObligationKind::DeadlockFreedom => ItemIdentity::DeadlockFreedom,
+            ObligationKind::TimeLockFreedom => ItemIdentity::TimeLockFreedom,
+            ObligationKind::Refinement {
+                occurrence,
+                abstract_initial,
+            } => ItemIdentity::Refinement {
+                occurrence: occurrence.clone(),
+                abstract_initial: abstract_initial.clone(),
+            },
+            ObligationKind::ProtocolAuthored { .. }
+            | ObligationKind::ProtocolDeadlockFreedom { .. }
+            | ObligationKind::RaceFreedom { .. }
+            | ObligationKind::ProtocolLoopInvariant { .. }
+            | ObligationKind::ProtocolLoopTermination { .. } => ItemIdentity::Other,
         }
     }
+
+    macro_rules! data_obligation {
+        ($scope:ty) => {
+            impl Read for ItemObligation<$scope> {
+                fn identity(&self) -> ItemIdentity {
+                    item_identity(self)
+                }
+            }
+        };
+    }
+    data_obligation!(serde_json::Value);
+    data_obligation!(());
+    data_obligation!(&str);
+    data_obligation!(fsl_replay_base::model_check::subject_identity::SubjectIdentity);
 
     impl Read for OccurrenceKey {
         #[implements("FR-245-AC-1", "FR-1051-AC-4")]
@@ -397,9 +408,66 @@ mod obligation_identity {
 /// A supported zone-certificate obligation: the shared request obligation,
 /// or a schedulability claim occurrence. Its identity is read by the checker;
 /// callers cannot supply an interpretation of the obligation.
+///
+/// Direct stored reads also require one of the closed data obligations.
+///
+/// ```compile_fail,E0277
+/// use fsl_route::deadlock::ItemObligation;
+/// use fsl_replay_certificate_check::certificate::zone_certificate::{read_stored_certificate, StoredZoneCertificate};
+/// use ix_trace_rs::trace;
+/// struct Scope { callback: fn() }
+/// impl Clone for Scope {
+///     fn clone(&self) -> Self { (self.callback)(); Self { callback: self.callback } }
+/// }
+/// impl PartialEq for Scope {
+///     fn eq(&self, _: &Self) -> bool { (self.callback)(); true }
+/// }
+/// impl Eq for Scope {}
+/// #[trace("FR-1051-AC-42")]
+/// fn read(stored: &StoredZoneCertificate<ItemObligation<Scope>>) {
+///     let _ = read_stored_certificate(stored);
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// use filament_exact::Cancel;
+/// use fsl_route::deadlock::ItemObligation;
+/// use fsl_replay_certificate_check::certificate::zone_certificate::{check_zone_certificate, ZoneCertificate, ZoneCertificateRequest};
+/// use fsl_replay_base::limits::CertificateCheckLimits;
+/// use ix_trace_rs::trace;
+/// struct Scope { callback: fn() }
+/// impl Clone for Scope {
+///     fn clone(&self) -> Self { (self.callback)(); Self { callback: self.callback } }
+/// }
+/// impl PartialEq for Scope {
+///     fn eq(&self, _: &Self) -> bool { (self.callback)(); true }
+/// }
+/// impl Eq for Scope {}
+/// #[trace("FR-1051-AC-42")]
+/// fn check(request: ZoneCertificateRequest<'_>, item: &ItemObligation<Scope>, certificate: &ZoneCertificate<ItemObligation<Scope>>, cancel: &Cancel) {
+///     let _ = check_zone_certificate(request, item, certificate, CertificateCheckLimits::default(), cancel);
+/// }
+/// ```
+///
+/// External implementations cannot extend the sealed data vocabulary.
+///
+/// ```compile_fail,E0277
+/// use fsl_replay_certificate_check::certificate::zone_certificate::ZoneObligation;
+/// use ix_trace_rs::trace;
+/// struct Foreign;
+/// impl ZoneObligation for Foreign {}
+/// #[trace("FR-1051-AC-42")]
+/// fn external_implementation() {}
+/// ```
 pub trait ZoneObligation: obligation_identity::Read {}
 
-impl<S> ZoneObligation for ItemObligation<S> {}
+impl ZoneObligation for ItemObligation<serde_json::Value> {}
+impl ZoneObligation for ItemObligation<()> {}
+impl ZoneObligation for ItemObligation<&str> {}
+impl ZoneObligation
+    for ItemObligation<fsl_replay_base::model_check::subject_identity::SubjectIdentity>
+{
+}
 impl ZoneObligation for OccurrenceKey {}
 
 /// What [`check_zone_certificate`] returns.
@@ -680,6 +748,37 @@ fn undecided<T, O, E>(_: E) -> Step<T, O> {
     Err(Halt::Refusal(ZoneCertificateRefusal::Undecided))
 }
 
+#[implements("FR-230-AC-78")]
+fn timed_halt<O>(stop: TimedStop, cancel: &Cancel, timed: &TimedSystem<'_, '_>) -> Halt<O> {
+    match stop {
+        TimedStop::MaxClocks { max_clocks } => Halt::Verdict(ZoneCertificateVerdict::Stopped(
+            IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::MaxClocks,
+                value: max_clocks,
+                required: None,
+            },
+        )),
+        TimedStop::Expansion(stop) => match cancel.cause() {
+            Some(source) => Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                IncompleteCause::Cancelled { source },
+            )),
+            None => match stop.limit {
+                Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(counter)) => {
+                    Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                        IncompleteCause::LimitReached {
+                            limit: ModelCheckLimit::EvaluationMeter { counter },
+                            value: crate::meter_bound(&timed.system().meter_limits(), counter),
+                            required: None,
+                        },
+                    ))
+                }
+                _ => stop.into(),
+            },
+        },
+        _ => Halt::Refusal(ZoneCertificateRefusal::Undecided),
+    }
+}
+
 fn malformed_verdict(member: CertificateMember) -> ZoneCertificateVerdict {
     ZoneCertificateVerdict::Rejected(CertificateRejection {
         rule: CertificateRule::Malformed,
@@ -938,11 +1037,44 @@ fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<
     })
 }
 
+/// A refinement's abstract candidate blocks have static clock coordinates.
+#[implements("FR-230-AC-78")]
+fn auxiliary_source<'c, 'a, O>(
+    refined: Option<&Refined<'c, 'a>>,
+    timed: &TimedSystem<'_, '_>,
+) -> Result<Option<TimedSystem<'c, 'a>>, ZoneCertificateRefusal<O>> {
+    let Some(refined) = refined else {
+        return Ok(None);
+    };
+    let auxiliary = crate::refinement::read::abstract_timed_model(
+        &refined.refinement,
+        refined.abstract_system.input(),
+    )
+    .map(|model| {
+        TimedSystem::in_package(
+            refined.abstract_system,
+            model.model(),
+            model.model_node().package(),
+        )
+        .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
+    })
+    .transpose()?;
+    if timed.has_nested_banks()
+        || auxiliary
+            .as_ref()
+            .is_some_and(TimedSystem::has_nested_banks)
+    {
+        return Err(ZoneCertificateRefusal::UnsupportedItem);
+    }
+    Ok(auxiliary)
+}
+
 #[implements("FR-125-AC-7")]
 #[implements("FR-245-AC-1", "FR-1051-AC-4")]
 #[implements("FR-245-AC-16")]
 #[implements("FR-245-AC-18", "FR-125-AC-13", "FR-125-AC-23")]
 #[implements("FR-245-AC-19")]
+#[implements("FR-230-AC-78")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
@@ -1100,8 +1232,16 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             // The identities above establish that both roles name this same
             // package. Reuse the checker-owned source declarations for both.
             // A byte projection can omit the untimed side of a mixed model.
-            opened = open_systems(&refinement, &simulation, source, abstract_initial.to_vec())
-                .map_err(subject_refusal)?;
+            let mut systems =
+                open_systems(&refinement, &simulation, source, abstract_initial.to_vec())
+                    .map_err(subject_refusal)?;
+            systems.concrete = systems.concrete.with_identity_limits(request.identity);
+            systems.abstract_system = systems
+                .abstract_system
+                .with_identity_limits(request.identity);
+            systems.concrete.cancel_plan_with(cancel);
+            systems.abstract_system.cancel_plan_with(cancel);
+            opened = systems;
             (
                 &opened.concrete,
                 Some(Refined {
@@ -1112,8 +1252,10 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             )
         }
         _ => {
-            system = ModelSystem::new(simulation)
-                .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?;
+            system = ModelSystem::new_with_cancel(simulation, cancel)
+                .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?
+                .with_identity_limits(request.identity);
+            system.cancel_plan_with(cancel);
             (&system, None)
         }
     };
@@ -1126,8 +1268,25 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         TimedSystem::with_max_clocks(concrete, request.model, request.max_clocks)
     }
     .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?;
+    // The independently admitted checker owns one work allowance for
+    // every shape cursor and mask, including the vacuity probe.
+    let shapes = filament_exact::WorkScope::new(concrete.meter_limits());
+    let probe = || {
+        timed
+            .visit_initials(
+                &mut shapes.meter().with_cancel(cancel.clone()),
+                cancel,
+                |_| Err(()),
+            )
+            .map(|result| usize::from(result.is_err()))
+            .map_err(|stop| timed_halt(stop, cancel, &timed))
+    };
     if let CertifiedItem::StateGraph { claim, .. } = &request.item {
-        let initial_count = timed.initial()?.len();
+        let initial_count = match probe() {
+            Ok(count) => count,
+            Err(Halt::Verdict(verdict)) => return Ok(verdict),
+            Err(Halt::Refusal(refusal)) => return Err(refusal),
+        };
         if let Some(parameter) = claim.over() {
             let instances =
                 concrete.claim_instances(&ValueType::Reference(parameter.object().clone()));
@@ -1161,22 +1320,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             task_check::Route::NoRelease(operations) => release_ops = Some(operations),
         }
     }
-    let auxiliary_timed = match refined.as_ref() {
-        Some(refined) => crate::refinement::read::abstract_timed_model(
-            &refined.refinement,
-            refined.abstract_system.input(),
-        )
-        .map(|model| {
-            TimedSystem::in_package(
-                refined.abstract_system,
-                model.model(),
-                model.model_node().package(),
-            )
-            .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))
-        })
-        .transpose()?,
-        None => None,
-    };
+    let auxiliary_timed = auxiliary_source(refined.as_ref(), &timed)?;
     let letters = own_clause
         .as_ref()
         .map(|clause| clause.letters(concrete, concrete.identity_limits()))
@@ -1201,7 +1345,12 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 return Err(ZoneCertificateRefusal::UnsupportedItem);
             }
             let over = concrete.claim_instances(&clause.over().1);
-            let instances = claim_start(timed.initial()?.len(), over)
+            let initial_count = match probe() {
+                Ok(count) => count,
+                Err(Halt::Verdict(verdict)) => return Ok(verdict),
+                Err(Halt::Refusal(refusal)) => return Err(refusal),
+            };
+            let instances = claim_start(initial_count, over)
                 .map_err(|_| ZoneCertificateRefusal::Unbounded)?
                 .map_err(ZoneCertificateRefusal::Vacuous)?
                 .as_slice()
@@ -1311,6 +1460,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     let time_lock = matches!(request.item, CertifiedItem::TimeLockFreedom);
     let count = certificate.nodes.len();
     let mut checker = Checker {
+        shapes,
         timed: &timed,
         auxiliary_timed: auxiliary_timed.as_ref(),
         claim,
@@ -1588,6 +1738,7 @@ fn equivalent_successor(left: &Successor, right: &Successor) -> bool {
 }
 
 struct Checker<'c, 'a, O> {
+    shapes: filament_exact::WorkScope,
     timed: &'c TimedSystem<'c, 'a>,
     auxiliary_timed: Option<&'c TimedSystem<'c, 'a>>,
     claim: Option<Claim<'c>>,
@@ -1643,6 +1794,27 @@ struct StateGraphClaim<'a> {
 }
 
 impl<O> Checker<'_, '_, O> {
+    #[implements("FR-230-AC-78")]
+    fn shape_meter(&self) -> Meter {
+        self.shapes.meter().with_cancel(self.cancel.clone())
+    }
+
+    #[implements("FR-230-AC-78")]
+    fn free_inactive_banks(&self, state: &ModelSimState, zone: &mut Zone) -> Step<(), O> {
+        if self.timed.has_nested_banks() && !zone.is_empty() {
+            let live = self
+                .timed
+                .live_mask(state, &mut self.shape_meter(), self.cancel)
+                .map_err(|stop| timed_halt(stop, self.cancel, self.timed))?;
+            for (index, live) in live.into_iter().enumerate() {
+                if self.timed.bank_start(index).is_some() && !live {
+                    zone.free(index + 1)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     // Not named `check`: CK-1's checked-input gate reads any `.check(..)`
     // call in a stage crate as the S3 stage constructor (TC-745).
     fn verify(
@@ -1837,6 +2009,7 @@ impl<O> Checker<'_, '_, O> {
         "FR-245-AC-12",
         "FSpec-FR-418-AC-10"
     )]
+    #[implements("FR-230-AC-78")]
     fn members(&self) -> Step<(), O> {
         let certificate = self.certificate;
         if certificate.scale <= Integer::zero() {
@@ -1905,13 +2078,13 @@ impl<O> Checker<'_, '_, O> {
                     .iter()
                     .zip(computed)
                     .all(|(listed, computed)| match (listed, computed) {
-                        (_, None) => true,
-                        (None, Some(_)) => false,
                         (Some(listed), Some(computed)) => listed >= computed,
+                        (_, computed) => computed.is_none(),
                     })
         };
         if !at_least(&certificate.lu_bounds.lower, &lower)
             || !at_least(&certificate.lu_bounds.upper, &upper)
+            || !uniform_banks(self.timed, &certificate.lu_bounds)
         {
             return malformed(CertificateMember::Bounds);
         }
@@ -2199,8 +2372,11 @@ impl<O> Checker<'_, '_, O> {
         Ok(())
     }
 
+    #[implements("FR-230-AC-78")]
     fn invariants(&self, state: &ModelSimState) -> Step<Vec<PlaceConstraint>, O> {
-        self.timed.invariants(state).or_else(undecided)
+        self.timed
+            .invariants(state)
+            .map_err(|stop| timed_halt(stop, self.cancel, self.timed))
     }
 
     /// Whether time may elapse at `state`.
@@ -2240,6 +2416,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// `zone` within `state`'s invariants, time let elapse unless it is
     /// urgent, and within them again.
+    #[implements("FR-230-AC-78")]
     fn settle(&self, state: &ModelSimState, zone: &mut Zone) -> Step<(), O> {
         let invariants = self.invariants(state)?;
         self.constrain(zone, &invariants)?;
@@ -2247,7 +2424,7 @@ impl<O> Checker<'_, '_, O> {
             self.up_zone(zone)?;
             self.constrain(zone, &invariants)?;
         }
-        Ok(())
+        self.free_inactive_banks(state, zone)
     }
 
     fn state_key(&self, state: &ModelSimState) -> Step<fsl_eval::simulation::StateKey, O> {
@@ -2323,6 +2500,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// Each initial symbolic state is covered by a named initial node of
     /// its discrete state and claim-automaton state.
+    #[implements("FR-230-AC-78")]
     fn initial(&mut self) -> Step<(), O> {
         if self.live.is_some() {
             return self.live_initial_nodes();
@@ -2331,37 +2509,40 @@ impl<O> Checker<'_, '_, O> {
             return self.refined_initial();
         }
         let certificate = self.certificate;
-        for start in self.timed.initial()? {
-            self.poll()?;
-            let state = start.discrete().clone();
-            let state_key = self.state_key(&state)?;
-            let zero = Rational::from_integer(Integer::zero());
-            let q = self.read(None, &state, Stamp::At(&zero), false)?;
-            let mut zone = Zone::zero(self.dim());
-            self.settle(&state, &mut zone)?;
-            if zone.is_empty() {
-                continue;
-            }
-            let mut covered = None;
-            for &node in &certificate.initials {
-                let listed = &certificate.nodes[node];
-                if listed.state_key == state_key
-                    && zone.alu_covered_by(&listed.zone, &self.cover_for_zone(zone.dim())?)?
-                    && self.binds(listed.automaton_state, q)
-                {
-                    covered = Some(node);
-                    break;
+        let cancel = self.cancel;
+        self.timed
+            .visit_initials(&mut self.shape_meter(), cancel, |start| {
+                self.poll()?;
+                let state = start.discrete().clone();
+                let state_key = self.state_key(&state)?;
+                let zero = Rational::from_integer(Integer::zero());
+                let q = self.read(None, &state, Stamp::At(&zero), false)?;
+                let mut zone = Zone::zero(self.dim());
+                self.settle(&state, &mut zone)?;
+                if zone.is_empty() {
+                    return Ok(());
                 }
-            }
-            let Some(node) = covered else {
-                return reject(
-                    CertificateRule::InitialMissing,
-                    CertificateLocus::ModelState(state_key.clone()),
-                );
-            };
-            self.states[node].get_or_insert(state);
-        }
-        Ok(())
+                let mut covered = None;
+                for &node in &certificate.initials {
+                    let listed = &certificate.nodes[node];
+                    if listed.state_key == state_key
+                        && zone.alu_covered_by(&listed.zone, &self.cover_for_zone(zone.dim())?)?
+                        && self.binds(listed.automaton_state, q)
+                    {
+                        covered = Some(node);
+                        break;
+                    }
+                }
+                let Some(node) = covered else {
+                    return reject(
+                        CertificateRule::InitialMissing,
+                        CertificateLocus::ModelState(state_key.clone()),
+                    );
+                };
+                self.states[node].get_or_insert(state);
+                Ok(())
+            })
+            .map_err(|stop| timed_halt(stop, cancel, self.timed))?
     }
 
     /// A refinement form's initial nodes (FR-245 "Refinement form"): each
@@ -3418,40 +3599,45 @@ impl<O> Checker<'_, '_, O> {
     /// The liveness product's initial nodes: for each initial state and
     /// instance, each position-0 successor is covered by a named initial
     /// node of its discrete state, automaton state, mark and cell.
+    #[implements("FR-230-AC-78")]
     fn live_initial_nodes(&mut self) -> Step<(), O> {
         let certificate = self.certificate;
-        for start in self.timed.initial()? {
-            self.poll()?;
-            let state = start.discrete().clone();
-            let state_key = self.state_key(&state)?;
-            let missing = || {
-                reject(
-                    CertificateRule::InitialMissing,
-                    CertificateLocus::ModelState(state_key.clone()),
-                )
-            };
-            for (_, q, mark, zone) in self.live_initial(&state)? {
-                let cell = self.cell_zone_of(&state, &zone)?;
-                let mut covered = None;
-                for &node in &certificate.initials {
-                    let listed = &certificate.nodes[node];
-                    if listed.state_key == state_key
-                        && listed.product == Some(mark)
-                        && zone.alu_covered_by(&listed.zone, &self.cover_for_zone(zone.dim())?)?
-                        && cell.includes(&listed.zone)?
-                        && self.binds(listed.automaton_state, q)
-                    {
-                        covered = Some(node);
-                        break;
-                    }
-                }
-                let Some(node) = covered else {
-                    return missing();
+        let cancel = self.cancel;
+        self.timed
+            .visit_initials(&mut self.shape_meter(), cancel, |start| {
+                self.poll()?;
+                let state = start.discrete().clone();
+                let state_key = self.state_key(&state)?;
+                let missing = || {
+                    reject(
+                        CertificateRule::InitialMissing,
+                        CertificateLocus::ModelState(state_key.clone()),
+                    )
                 };
-                self.states[node].get_or_insert(state.clone());
-            }
-        }
-        Ok(())
+                for (_, q, mark, zone) in self.live_initial(&state)? {
+                    let cell = self.cell_zone_of(&state, &zone)?;
+                    let mut covered = None;
+                    for &node in &certificate.initials {
+                        let listed = &certificate.nodes[node];
+                        if listed.state_key == state_key
+                            && listed.product == Some(mark)
+                            && zone
+                                .alu_covered_by(&listed.zone, &self.cover_for_zone(zone.dim())?)?
+                            && cell.includes(&listed.zone)?
+                            && self.binds(listed.automaton_state, q)
+                        {
+                            covered = Some(node);
+                            break;
+                        }
+                    }
+                    let Some(node) = covered else {
+                        return missing();
+                    };
+                    self.states[node].get_or_insert(state.clone());
+                }
+                Ok(())
+            })
+            .map_err(|stop| timed_halt(stop, cancel, self.timed))?
     }
 
     /// The model state of every node an edge reaches from an initial node,
@@ -3461,6 +3647,7 @@ impl<O> Checker<'_, '_, O> {
     /// transition identity is compared with the recomputed one by its wire
     /// spelling, as a certificate read without the package holds it.
     #[implements("FR-120-AC-40")]
+    #[implements("FR-230-AC-78")]
     fn reach(&mut self) -> Step<(), O> {
         let certificate = self.certificate;
         let mut queue: Vec<usize> = (0..self.states.len())
@@ -3474,6 +3661,13 @@ impl<O> Checker<'_, '_, O> {
                 continue;
             };
             let listed = &certificate.nodes[node];
+            if self.timed.has_nested_banks() {
+                let mut masked = listed.zone.clone();
+                self.free_inactive_banks(&state, &mut masked)?;
+                if masked != listed.zone {
+                    return reject(CertificateRule::Malformed, at_node(node));
+                }
+            }
             // A refinement form's second component is a position, read at
             // the node's own index (it is no claim-automaton state).
             let q = if self.refined.is_some() {
@@ -3887,8 +4081,12 @@ impl<O> Checker<'_, '_, O> {
     /// ([`Self::refutes_undefined_guards`]), and refuses `Undecided`
     /// otherwise.
     #[implements("FR-245-AC-13")]
+    #[implements("FR-230-AC-78")]
     pub(super) fn steps_at(&self, state: &ModelSimState) -> Step<Vec<GuardedStep>, O> {
-        let expanded = self.timed.guarded_expansion(state).or_else(undecided)?;
+        let expanded = self
+            .timed
+            .guarded_expansion(state)
+            .map_err(|stop| timed_halt(stop, self.cancel, self.timed))?;
         if expanded.undefined.is_some() && !self.refutes_undefined_guards() {
             return undecided(());
         }
@@ -3900,6 +4098,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// Whether `node` violates the item at some valuation of its zone.
     #[implements("FR-245-AC-13")]
+    #[implements("FR-230-AC-78")]
     fn bad(&self, node: usize) -> Step<bool, O> {
         let state = self.state(node)?;
         if self.time_lock
@@ -3915,7 +4114,10 @@ impl<O> Checker<'_, '_, O> {
         }
         // ADR-018 UE-6: a step guard with no value at the node's state is
         // a violation, whatever the claim reads there.
-        let expanded = self.timed.guarded_expansion(state).or_else(undecided)?;
+        let expanded = self
+            .timed
+            .guarded_expansion(state)
+            .map_err(|stop| timed_halt(stop, self.cancel, self.timed))?;
         if expanded.undefined.is_some() {
             return Ok(true);
         }
@@ -4288,33 +4490,42 @@ impl<O> Checker<'_, '_, O> {
     }
 
     /// The exact zone of an initial state the initial node `node` holds.
+    #[implements("FR-230-AC-78")]
     fn initial_zone(&self, node: usize) -> Step<Option<Zone>, O> {
         let listed = &self.certificate.nodes[node];
-        for start in self.timed.initial()? {
-            let state = start.discrete();
-            if self.state_key(state)? != listed.state_key {
-                continue;
-            }
-            let mut zone = Zone::zero(self.dim());
-            if self.live.is_some() {
-                let cell = self.cell_zone_of(state, &zone)?;
-                self.settle_within(state, &mut zone, Some(&cell))?;
-                if !zone.is_empty() {
-                    return Ok(Some(zone));
+        let result = self
+            .timed
+            .visit_initials(&mut self.shape_meter(), self.cancel, |start| {
+                match self.initial_match(listed, start.discrete()) {
+                    Ok(None) => Ok(()),
+                    found => Err(found),
                 }
-                continue;
-            }
-            let zero = Rational::from_integer(Integer::zero());
-            let q = self.read(None, state, Stamp::At(&zero), false)?;
-            if self.bound.get(&listed.automaton_state) != Some(&q) && self.window.is_some() {
-                continue;
-            }
-            self.settle(state, &mut zone)?;
+            })
+            .map_err(|stop| timed_halt(stop, self.cancel, self.timed))?;
+        result.err().unwrap_or(Ok(None))
+    }
+
+    #[implements("FR-230-AC-78")]
+    fn initial_match(&self, listed: &CertNode, state: &ModelSimState) -> Step<Option<Zone>, O> {
+        if self.state_key(state)? != listed.state_key {
+            return Ok(None);
+        }
+        let mut zone = Zone::zero(self.dim());
+        if self.live.is_some() {
+            let cell = self.cell_zone_of(state, &zone)?;
+            self.settle_within(state, &mut zone, Some(&cell))?;
             if !zone.is_empty() {
                 return Ok(Some(zone));
             }
+            return Ok(None);
         }
-        Ok(None)
+        let zero = Rational::from_integer(Integer::zero());
+        let q = self.read(None, state, Stamp::At(&zero), false)?;
+        if self.bound.get(&listed.automaton_state) != Some(&q) && self.window.is_some() {
+            return Ok(None);
+        }
+        self.settle(state, &mut zone)?;
+        Ok((!zone.is_empty()).then_some(zone))
     }
 
     /// Apply a valid edge to `zone`, optionally including delay at its
@@ -4669,6 +4880,16 @@ fn computed_bounds(
         highs.push(max(constants)?);
     }
     Some((lows, highs))
+}
+
+#[implements("FR-230-AC-78")]
+fn uniform_banks(timed: &TimedSystem<'_, '_>, bounds: &LuBounds) -> bool {
+    (0..timed.places().len()).all(|i| {
+        timed.bank_start(i).is_none_or(|start| {
+            bounds.lower.get(i) == bounds.lower.get(start)
+                && bounds.upper.get(i) == bounds.upper.get(start)
+        })
+    })
 }
 
 /// The size a check charges against `max_certificate_bytes`: each node's

@@ -157,17 +157,16 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
     let outcome = outcome_in(&world);
     let concrete = world.concrete_request(UNLIMITED);
     let initials = vec![world.abstract_initial()];
-    let replays = std::cell::Cell::new(0_u32);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             work_units: 1_000_000,
             output_bytes: 1_000_000,
         },
     );
-    let record = settle_refinement_safety(
-        outcome,
-        &ModelCheckLimits::default(),
-        &SimulationCertificateRequest {
+    let cancel = Cancel::new();
+    let request = fsl_replay::RefinementReplayRequest {
+        cancel: &cancel,
+        subject: SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
@@ -175,41 +174,26 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
             refinement: RefinementRead::name(&world.refinement()).to_owned(),
             abstract_initial: initials.clone().into(),
         },
-        &mut output_owner,
-        &filament_exact::Cancel::new(),
-        |payload| {
-            replays.set(replays.get() + 1);
-            let settled = replay_refinement_trace(
-                &fsl_replay::RefinementReplayRequest {
-                    cancel: &filament_exact::Cancel::new(),
-                    subject: SimulationCertificateRequest {
-                        concrete_protocol_binding: None,
-                        abstract_protocol_binding: None,
-                        concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
-                            .expect("the native concrete subject"),
-                        refinement: RefinementRead::name(&world.refinement()).to_owned(),
-                        abstract_initial: initials.clone().into(),
-                    },
-                    limits: ModelCheckLimits::default(),
-                    retained: None,
-                },
-                payload,
-            );
-            if let Ok(fsl_replay::RefinementTraceSettlement::Reproduced { failure, .. }) = &settled
-            {
-                assert_eq!(
-                    failure,
-                    &RefinementFailure::UndefinedContract {
-                        position: POSITION_PEEK,
-                        clause: "PeekPre".to_owned(),
-                    }
-                );
-            }
-            settled
-        },
+        limits: ModelCheckLimits::default(),
+        retained: None,
+    };
+    let record = settle_refinement_safety(outcome, &request, &mut output_owner)
+        .expect("the fixture native construction succeeds");
+    let replayed = replay_refinement_trace(
+        &request,
+        record
+            .counterexample
+            .as_ref()
+            .expect("the refuted item retains its witness"),
     )
-    .expect("the fixture native construction succeeds");
-    assert_eq!(replays.get(), 1, "the settlement consults the replay once");
+    .expect("the retained witness independently replays");
+    assert!(matches!(
+        replayed,
+        fsl_replay::RefinementTraceSettlement::Reproduced {
+            failure: RefinementFailure::UndefinedContract { position: POSITION_PEEK, ref clause },
+            ..
+        } if clause == "PeekPre"
+    ));
     assert!(matches!(&record.value, TerminalValue::Refuted));
     assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
     let kind = record.counterexample.map(|payload| payload.kind);

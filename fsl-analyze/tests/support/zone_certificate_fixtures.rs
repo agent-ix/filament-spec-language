@@ -93,7 +93,7 @@ pub(crate) fn claim_within(world: &World, max_clocks: std::num::NonZeroU64) -> O
                 letters: &letters,
             },
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::Authored(fsl_replay::node_occurrence(node)),
                 reductions: fsl_route::reductions::ObligationReductions::default(),
             },
@@ -116,6 +116,7 @@ pub(crate) fn verdict_within(
     let node = &world.package.checked().temporal_clauses()[0];
     fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(

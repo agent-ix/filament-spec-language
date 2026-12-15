@@ -246,8 +246,8 @@ fn finish_counterexample_replays_native_summary() {
     assert!(matches!(
         replay(&written)
             .expect("the terminal lasso replays")
-            .settlement,
-        fsl_replay::ModelTraceSettlement::Reproduced { .. }
+            .settlement(),
+        fsl_replay::ModelTraceObservation::Reproduced { .. }
     ));
     let allowance = budget(WORK, STORAGE);
     let cancel = Cancel::new();

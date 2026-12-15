@@ -264,6 +264,7 @@ fn zone(mutation: u8, index: usize) {
         let certificate = &fsl_replay::read_stored_certificate(&certificate).expect("a matrix");
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
+                identity: system.identity_limits(),
                 subject: fsl_replay::checked_subject(&simulation(&world), Vec::new())
                     .expect("zone subject names its checked package"),
                 package_provision: Ok(Some(package_provision(&world))),

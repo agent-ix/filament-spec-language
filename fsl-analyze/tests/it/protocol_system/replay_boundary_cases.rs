@@ -30,7 +30,7 @@ fn replay_rederives_each_blocked_thread_location_and_reason() {
             .replay("Fill", changed)
             .expect("the steps remain executable");
         assert!(
-            matches!(result.settlement, ModelTraceSettlement::Inconclusive(_)),
+            matches!(result.settlement(), ModelTraceObservation::Inconclusive(_)),
             "changed blocked field {index}: {result:?}"
         );
     }
@@ -38,8 +38,8 @@ fn replay_rederives_each_blocked_thread_location_and_reason() {
         .replay("Fill", witness)
         .expect("the original record replays");
     assert!(matches!(
-        original.settlement,
-        ModelTraceSettlement::Reproduced { .. }
+        original.settlement(),
+        ModelTraceObservation::Reproduced { .. }
     ));
 }
 

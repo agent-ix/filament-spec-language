@@ -5,7 +5,7 @@
 //! an allocation ordinal or a state-node id.
 
 use ix_trace_rs::implements;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use filament_exact::{ClockPlaceReference, NodeKey, ObjectReference, Value, ValueType};
@@ -15,14 +15,51 @@ use fsl_semantics::model::clock_reference::identity::{
 };
 use fsl_semantics::model::clock_reference::{encode_identity, encode_identity_text_with};
 
-use super::domain::{
-    clock_reference_as_object, clock_reference_paths, ClockSelectorMaxima, Domain,
-};
+use super::domain::{clock_reference_as_object, clock_reference_paths, Domain};
 use super::walk::{NativeOriginBudget, Walk};
 use super::ModelSystem;
 use crate::simulation::expansion::ExpansionStop;
 
 mod construction;
+
+/// Selector maxima authenticated by a timed subject's live-clock bound.
+#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::simulation) struct ClockSelectorMaxima {
+    ranges: Arc<BTreeMap<NodeKey, Vec<u64>>>,
+    pub(super) sparse: Vec<ClockTuples>,
+}
+
+/// An open nested template consumes only the exact ordered tuples of its
+/// owner. Empty rows are absent here but affect subsequent slot indices.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) struct ClockTuples {
+    pub(super) template: NodeKey,
+    pub(super) populations: Arc<[super::DeclarationKey]>,
+    pub(super) key: String,
+    pub(super) tuples: Vec<Vec<u64>>,
+}
+
+impl From<BTreeMap<NodeKey, Vec<u64>>> for ClockSelectorMaxima {
+    fn from(ranges: BTreeMap<NodeKey, Vec<u64>>) -> Self {
+        Self {
+            ranges: Arc::new(ranges),
+            sparse: Vec::new(),
+        }
+    }
+}
+
+impl std::ops::Deref for ClockSelectorMaxima {
+    type Target = BTreeMap<NodeKey, Vec<u64>>;
+    fn deref(&self) -> &Self::Target {
+        &self.ranges
+    }
+}
+
+struct SelectorChoices<'a> {
+    ranges: Vec<(Decimal, u64)>,
+    sparse: Option<&'a [Vec<u64>]>,
+    count: u128,
+}
 
 pub(super) struct ClockReferenceChoices {
     pub(super) values: Vec<ClockPlaceReference>,
@@ -231,7 +268,7 @@ impl ModelSystem<'_> {
         maxima: &std::collections::BTreeMap<NodeKey, Vec<u64>>,
     ) -> Result<Arc<Vec<ObjectReference>>, ClockDomainRefusal> {
         Ok(Arc::new(
-            self.clock_reference_candidates(Some(maxima))?
+            self.clock_reference_candidates(Some(&maxima.clone().into()))?
                 .iter()
                 .map(clock_reference_as_object)
                 .collect::<Option<Vec<_>>>()
@@ -253,12 +290,19 @@ impl ModelSystem<'_> {
         )
     }
 
-    #[implements("FR-1040-AC-13")]
+    #[implements("FR-1040-AC-13", "FR-230-AC-78")]
     fn clock_reference_candidates_using(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
         allocation: &mut dyn filament_exact::Reservation,
     ) -> Result<Arc<Vec<ClockPlaceReference>>, ClockDomainRefusal> {
+        // The live layout changes at each transition. Do not retain a
+        // separate model-lifetime cache entry per reached state.
+        if selectors.is_some_and(|s| !s.sparse.is_empty()) {
+            return self
+                .build_clock_reference_candidates(selectors, allocation)
+                .map(Arc::new);
+        }
         let mut cache = self
             .clock_candidates
             .lock()
@@ -371,7 +415,72 @@ impl ModelSystem<'_> {
         }
     }
 
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    /// Count live tuples before constructing identities. A sparse holder
+    /// with no live places still supersedes the rectangular range.
+    #[implements("FR-226-AC-13", "FR-230-AC-78")]
+    fn selector_choices<'a>(
+        &self,
+        path: &[PathEntry],
+        node: &NodeKey,
+        key: &str,
+        population: &super::DeclarationKey,
+        selectors: Option<&'a ClockSelectorMaxima>,
+        construct: Option<&super::walk::DiagnosticValueConstructor<'_>>,
+    ) -> Result<SelectorChoices<'a>, ClockChoiceFailure> {
+        let ranges = match construct {
+            Some(construct) => {
+                super::walk::prepare_native_values(self, construct, &mut |admission| {
+                    construction::ranges(
+                        path,
+                        node,
+                        selectors,
+                        &mut construction::Funded(admission),
+                    )
+                })??
+            }
+            None => selector_ranges(path, node, selectors)?,
+        };
+        let sparse = match selectors.filter(|s| !s.sparse.is_empty()) {
+            None => None,
+            Some(s) => match construct {
+                Some(construct) => {
+                    super::walk::prepare_native_values(self, construct, &mut |admission| {
+                        construction::sparse(
+                            &s.sparse,
+                            node,
+                            key,
+                            population,
+                            &mut construction::Funded(admission),
+                        )
+                    })?
+                }
+                None => construction::sparse(
+                    &s.sparse,
+                    node,
+                    key,
+                    population,
+                    &mut construction::Plain(
+                        &mut fsl_foundation::native_allocation::NoQuotaReservation,
+                    ),
+                )?,
+            },
+        };
+        let count = sparse.map_or_else(
+            || {
+                ranges.iter().fold(1_u128, |total, (_, maximum)| {
+                    total.saturating_mul(u128::from(*maximum))
+                })
+            },
+            |rows| rows.len() as u128,
+        );
+        Ok(SelectorChoices {
+            ranges,
+            sparse,
+            count,
+        })
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-230-AC-78")]
     fn build_clock_reference_choices(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
@@ -508,25 +617,18 @@ impl ModelSystem<'_> {
                     if !conforms {
                         continue;
                     }
-                    let ranges = match construct {
-                        Some(construct) => super::walk::prepare_native_values(
-                            self,
-                            construct,
-                            &mut |admission| {
-                                construction::ranges(
-                                    &place.template.path,
-                                    node,
-                                    selectors,
-                                    &mut construction::Funded(admission),
-                                )
-                            },
-                        )??,
-                        None => selector_ranges(&place.template.path, node, selectors)?,
-                    };
-                    // Charge the count before any identity is built.
-                    let count = ranges.iter().fold(1_u128, |total, (_, maximum)| {
-                        total.saturating_mul(u128::from(*maximum))
-                    });
+                    let SelectorChoices {
+                        ranges,
+                        sparse,
+                        count,
+                    } = self.selector_choices(
+                        &place.template.path,
+                        node,
+                        key,
+                        &population.key,
+                        selectors,
+                        construct,
+                    )?;
                     charged = charged.saturating_add(count);
                     if charged > u128::from(limit) {
                         if construct.is_some() {
@@ -552,10 +654,14 @@ impl ModelSystem<'_> {
                     let tuples = match construct {
                         Some(construct) => {
                             super::walk::prepare_native_values(self, construct, &mut |admission| {
-                                construction::product(&ranges, &mut construction::Funded(admission))
+                                construction::product(
+                                    &ranges,
+                                    sparse,
+                                    &mut construction::Funded(admission),
+                                )
                             })?
                         }
-                        None => product(&ranges)?,
+                        None => product(&ranges, sparse)?,
                     };
                     for indices in tuples {
                         let identity = match construct {
@@ -983,9 +1089,14 @@ fn selector_ranges(
 
 /// Every selector tuple below the given maxima, the first slot most
 /// significant, ascending.
-fn product(ranges: &[(Decimal, u64)]) -> Result<Vec<Vec<SlotIndex>>, ClockDomainRefusal> {
+#[implements("FR-230-AC-78")]
+fn product(
+    ranges: &[(Decimal, u64)],
+    sparse: Option<&[Vec<u64>]>,
+) -> Result<Vec<Vec<SlotIndex>>, ClockDomainRefusal> {
     construction::product(
         ranges,
+        sparse,
         &mut construction::Plain(&mut fsl_foundation::native_allocation::NoQuotaReservation),
     )
 }

@@ -18,7 +18,7 @@ pub(crate) const INFINITE: &str = "profile inf = \"filament.temporal.infinite-tr
 const SUBJECT: &str = "c";
 
 /// An outcome over the one subject.
-pub(crate) type Outcome = ZoneCheckOutcome<&'static str>;
+pub(crate) type Outcome = ZoneCheckOutcome<serde_json::Value>;
 
 /// The first clause of `world`, decided by EN-6 under `limits` selecting
 /// `reductions`.
@@ -40,7 +40,7 @@ pub(crate) fn claim_with(
                 letters: &letters,
             },
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::Authored(fsl_replay::node_occurrence(node)),
                 reductions: fsl_route::reductions::ObligationReductions::default(),
             },

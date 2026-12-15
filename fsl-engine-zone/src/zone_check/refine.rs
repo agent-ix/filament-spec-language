@@ -185,6 +185,7 @@ pub fn check_timed_refinement_retaining_systems<'a, S>(
 }
 
 #[implements("FR-940-AC-61")]
+#[implements("FR-230-AC-78")]
 fn check_refinement_with_time_source<'a, S>(
     request: TimedRefinementRequest<'a, S>,
     cancel: &Cancel,
@@ -227,6 +228,12 @@ fn check_refinement_with_time_source<'a, S>(
             check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
             None
         };
+        if auxiliary_timed
+            .as_ref()
+            .is_some_and(TimedSystem::has_nested_banks)
+        {
+            return Err(ZoneCheckRefusal::CarriedClocks.into());
+        }
         let mut run = Run::new(
             &timed,
             Judged::Refinement,

@@ -263,8 +263,8 @@ fn a_refuted_clause_returns_the_reproduced_counterexample_through_both_entries()
         subject
             .replay_counterexample(payload, &filament_exact::Cancel::new(), &mut output_owner)
             .expect("the replay admits")
-            .settlement,
-        fsl_replay::ModelTraceSettlement::Reproduced {
+            .settlement(),
+        fsl_replay::ModelTraceObservation::Reproduced {
             value: fsl_replay::ModelTraceValue::Truth(false),
             ..
         }

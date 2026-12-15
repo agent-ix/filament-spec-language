@@ -432,6 +432,24 @@ fn region_parameters(
     Ok((ceilings, diagonals))
 }
 
+/// Select the DBM operation from the admitted clock indices in checker code.
+fn task_atom_is_diagonal(atom: &ClockAtom) -> bool {
+    atom.left != 0 && atom.right != 0
+}
+
+/// Apply the checker-selected operation without changing the native DBM refusal.
+fn constrain_task_atom(
+    zone: &mut Zone,
+    atom: &ClockAtom,
+    bound: &Integer,
+) -> Result<(), ZoneError> {
+    if task_atom_is_diagonal(atom) {
+        zone.constrain_diagonal(atom.left, atom.right, bound, atom.strict)
+    } else {
+        zone.constrain(atom.left, atom.right, bound, atom.strict)
+    }
+}
+
 impl Explorer<'_, '_, '_, '_> {
     fn sc(&self, value: &Rational) -> Explored<Integer> {
         scaled(value, self.scale).ok_or(QuotientStop::Scale)
@@ -440,11 +458,7 @@ impl Explorer<'_, '_, '_, '_> {
     fn atoms(&self, zone: &mut Zone, atoms: &[ClockAtom]) -> Explored<()> {
         for atom in atoms {
             let bound = self.sc(&atom.bound)?;
-            if atom.is_diagonal() {
-                zone.constrain_diagonal(atom.left, atom.right, &bound, atom.strict)?;
-            } else {
-                zone.constrain(atom.left, atom.right, &bound, atom.strict)?;
-            }
+            constrain_task_atom(zone, atom, &bound)?;
         }
         Ok(())
     }
@@ -1779,6 +1793,75 @@ pub(super) fn route<O>(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-249-AC-1", "FR-245-AC-4")]
+    fn task_atom_reference_indices_choose_the_general_zone_operation() {
+        for (left, right) in [(0, 0), (0, 1), (1, 0)] {
+            let bound = Integer::from(2_i64);
+            let atom = ClockAtom {
+                left,
+                right,
+                strict: false,
+                bound: Rational::from_integer(bound.clone()),
+            };
+            let mut actual = Zone::universe(3);
+            assert!(!task_atom_is_diagonal(&atom));
+            let mut expected = actual.clone();
+            expected.constrain(left, right, &bound, false).unwrap();
+            constrain_task_atom(&mut actual, &atom, &bound)
+                .expect("reference indices use constrain, not the diagonal-only operation");
+            assert_eq!(actual, expected);
+            assert!(matches!(
+                Zone::universe(3).constrain_diagonal(left, right, &bound, false),
+                Err(ZoneError::NotDiagonal { .. })
+            ));
+        }
+    }
+
+    #[test]
+    #[trace("FR-249-AC-1", "FR-245-AC-4")]
+    fn task_atom_two_real_clocks_choose_the_diagonal_zone_operation() {
+        for (left, right) in [(1, 2), (2, 1)] {
+            let bound = Integer::from(2_i64);
+            let atom = ClockAtom {
+                left,
+                right,
+                strict: true,
+                bound: Rational::from_integer(bound.clone()),
+            };
+            let mut actual = Zone::universe(3);
+            assert!(task_atom_is_diagonal(&atom));
+            let mut expected = actual.clone();
+            expected
+                .constrain_diagonal(left, right, &bound, true)
+                .unwrap();
+            constrain_task_atom(&mut actual, &atom, &bound).expect("two distinct real clocks");
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    #[trace("FR-249-AC-1", "FR-245-AC-4")]
+    fn task_atom_same_real_clock_keeps_the_diagonal_shape_refusal() {
+        let bound = Integer::from(2_i64);
+        let atom = ClockAtom {
+            left: 1,
+            right: 1,
+            strict: false,
+            bound: Rational::from_integer(bound.clone()),
+        };
+        let mut zone = Zone::universe(3);
+        assert!(task_atom_is_diagonal(&atom));
+        let original = zone.clone();
+        assert_eq!(
+            constrain_task_atom(&mut zone, &atom, &bound),
+            Err(ZoneError::NotDiagonal { left: 1, right: 1 })
+        );
+        assert_eq!(zone, original);
+        zone.constrain(1, 1, &bound, false)
+            .expect("general constraint would accept this different operation");
+    }
 
     #[trace("FR-249-AC-1")]
     #[test]

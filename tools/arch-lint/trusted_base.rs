@@ -93,6 +93,7 @@ pub(crate) struct BaseRow {
     /// The canonical prefix of `modules`.
     pub(crate) prefix: &'static str,
     pub(crate) extent: Extent,
+    /// Exception row IDs and explicit producer-only source file selectors.
     pub(crate) except: &'static [&'static str],
     /// The items recorded under the row, canonical.
     pub(crate) recorded: &'static [&'static str],
@@ -121,7 +122,8 @@ pub(crate) struct Entry {
     pub(crate) rule: Rule,
     /// The canonical item; for [`Rule::ProducerObject`], the check entry.
     pub(crate) item: &'static str,
-    /// For [`Rule::ProducerObject`], the producer-built type taken.
+    /// For [`Rule::ProducerObject`], the producer-built type taken, optionally
+    /// followed by ` through ` and one exact parameter/field path.
     pub(crate) takes: &'static str,
 }
 
@@ -181,6 +183,8 @@ pub(crate) struct Policy {
     pub(crate) check_entries: &'static [(&'static str, &'static [&'static str])],
     /// Settlement boundaries with checked inputs, separate from certificate routes.
     pub(crate) settlement_entries: &'static [&'static str],
+    /// Replay observations and decisions excluded from settlement evidence inputs.
+    pub(crate) replay_decision_types: &'static [&'static str],
     /// Each codec function with its codec class.
     pub(crate) codec: &'static [(&'static str, &'static str)],
     pub(crate) codec_classes: &'static [&'static str],
@@ -511,8 +515,12 @@ impl Check<'_> {
             .iter()
             .filter(|row| row.extent == Extent::Module && self.row_holds(row, item))
             .max_by_key(|row| row.modules.iter().map(|name| name.len()).max());
-        let module_row =
-            nested.is_some_and(|row| !row.except.iter().any(|id| self.row_concerns(id, item)));
+        let module_row = nested.is_some_and(|row| {
+            !row.except.iter().any(|selector| {
+                self.row_concerns(selector, item)
+                    || (selector.contains('/') && self.covers(selector, item))
+            })
+        });
         module_row
             || self.policy.base.iter().any(|row| {
                 row.recorded.contains(&item.path.as_str())
@@ -704,7 +712,11 @@ impl Check<'_> {
             return;
         }
         let name = self.index.name_of(id);
-        let producer = |name: &str| self.policy.producer_types.contains(&name);
+        let producer = |name: &str| {
+            self.policy.producer_types.contains(&name)
+                || (walk.reject_replay_decisions
+                    && self.policy.replay_decision_types.contains(&name))
+        };
         // An implementation of a producer trait carries the trait's behaviour,
         // unless the checker defines it or it is the checked package.
         let implementation = record.implements.iter().any(|name| producer(name))
@@ -804,6 +816,7 @@ impl Check<'_> {
                     continue;
                 };
                 let mut walk = Taken {
+                    reject_replay_decisions: self.policy.settlement_entries.contains(path),
                     generics: generics_of(value.impl_generics.as_ref(), &signature.generics),
                     self_type: value.self_type,
                     seen: BTreeSet::new(),
@@ -848,12 +861,7 @@ impl Check<'_> {
         format!("{}:{line}", self.index.file_of(module))
     }
 
-    #[implements(
-        "FR-1051-AC-2",
-        "FR-1051-AC-3",
-        "FR-1051-AC-7",
-        "FR-1051-AC-10"
-    )]
+    #[implements("FR-1051-AC-2", "FR-1051-AC-3", "FR-1051-AC-7", "FR-1051-AC-10")]
     #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     #[implements("FR-1051-AC-39")]
     fn run(&self) -> Outcome {
@@ -1002,7 +1010,25 @@ impl Check<'_> {
         for (check_entry, takes, at) in self.objects() {
             if cover(Rule::ProducerObject, &check_entry, &takes) {
                 outcome.recorded += 1;
-            } else {
+                continue;
+            }
+            let missing: Vec<_> = at
+                .split(", ")
+                .filter(|path| {
+                    if cover(
+                        Rule::ProducerObject,
+                        &check_entry,
+                        &format!("{takes} through {path}"),
+                    ) {
+                        outcome.recorded += 1;
+                        false
+                    } else {
+                        true
+                    }
+                })
+                .collect();
+            if !missing.is_empty() {
+                let at = missing.join(", ");
                 outcome.findings.push(format!(
                     "check entry {check_entry} takes producer-built {takes} through {at}"
                 ));
@@ -1108,6 +1134,7 @@ struct Sites {
 
 /// The walk of one check entry's parameter types.
 struct Taken {
+    reject_replay_decisions: bool,
     generics: HashMap<String, Vec<syn::TypeParamBound>>,
     self_type: Option<usize>,
     seen: BTreeSet<usize>,

@@ -667,8 +667,10 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
         } else {
             assert!(
                 matches!(
-                    result,
-                    Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. })
+                    result
+                        .as_ref()
+                        .map(fsl_replay::ModelTraceSettlement::observation),
+                    Ok(fsl_replay::ModelTraceObservation::Reproduced { .. })
                 ),
                 "{result:?}"
             );

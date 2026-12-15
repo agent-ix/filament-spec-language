@@ -14,6 +14,201 @@ use super::{
 mod route_rules;
 
 #[test]
+#[trace("FR-1051-AC-4", "FR-1051-AC-23", "FR-1051-AC-41")]
+fn retained_premise_findings_match_only_the_exact_entry_and_path() {
+    const ORIGINAL: &str = "fsl_replay::planner::transfer::settle_transfer";
+    const OTHER: &str = "fsl_replay::planner::transfer::settle_other";
+    const ROWS: &[ExceptionRow] = &[ExceptionRow {
+        id: "O-10",
+        rule: Rule::ProducerObject,
+        concerns: &[(
+            "planner/transfer.rs",
+            &["fsl-replay/src/planner/transfer.rs"],
+        )],
+        planned: false,
+    }];
+    const KNOWN: &[Entry] = &[Entry {
+        row: "O-10",
+        rule: Rule::ProducerObject,
+        item: ORIGINAL,
+        takes: "GraphReplayResult through premises.replay",
+    }];
+    const STALE: &[Entry] = &[Entry {
+        row: "O-10",
+        rule: Rule::ProducerObject,
+        item: ORIGINAL,
+        takes: "GraphReplayResult through premises.removed",
+    }];
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/lib.rs", "pub mod planner;")
+        .write("fsl-replay/src/planner.rs", "pub mod transfer;")
+        .write("fsl-replay/src/planner/transfer.rs", "pub struct GraphReplayResult; pub struct Earlier { pub replay: GraphReplayResult } pub fn settle_transfer(premises: Earlier, new_path: GraphReplayResult) {} pub fn settle_other(premises: Earlier) {}");
+    let policy = Policy {
+        settlement_entries: &[ORIGINAL, OTHER],
+        exceptions: ROWS,
+        entries: KNOWN,
+        ..BARE
+    };
+    let outcome = fixture.run(&policy);
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.recorded, 1);
+    assert_eq!(outcome.findings, [
+        format!("check entry {ORIGINAL} takes producer-built GraphReplayResult through new_path"),
+        format!("check entry {OTHER} takes producer-built GraphReplayResult through premises.replay"),
+    ]);
+    let stale = fixture.run(&Policy {
+        entries: STALE,
+        ..policy
+    });
+    assert!(
+        stale
+            .errors
+            .iter()
+            .any(|error| error.contains("stale entry") && error.contains("premises.removed")),
+        "{}",
+        stale.report()
+    );
+    assert!(
+        stale
+            .findings
+            .iter()
+            .any(|finding| finding.contains(ORIGINAL) && finding.contains("premises.replay")),
+        "{}",
+        stale.report()
+    );
+}
+
+#[test]
+#[trace("FR-1051-AC-9")]
+fn retained_premise_path_changes_are_named_by_spec_consistency() {
+    let requirement = read(REQUIREMENT);
+    let changed = requirement.replace(
+        "`premises.0.Native.1.replay.ModelGraph.0`",
+        "`premises.new_path`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences, "O-10 retained premise paths: the data has fsl_replay_planner::planner::transfer::settle_transfer GraphReplayResult through premises.0.Native.1.replay.ModelGraph.0, FR-1051 does not"), "{differences:#?}");
+}
+
+#[test]
+#[trace("FR-1051-AC-1", "FR-1051-AC-2", "FR-1051-AC-8")]
+fn task_native_accessors_do_not_readmit_producer_behavior() {
+    const GETTER: &str = "fsl_eval::simulation::model::task_automaton::Guard::alternatives";
+    assert!(data::FSL.codec.contains(&(GETTER, "C-3")));
+    assert!(!data::FSL.exceptions.iter().any(|row| row.id == "S-8"));
+    assert!(!data::FSL.entries.iter().any(|entry| entry.row == "S-8"));
+    for retain_b6 in [true, false] {
+        let fixture = Fixture::new();
+        fixture.write("fsl-eval/src/lib.rs", "pub mod simulation { pub mod model { pub mod task_automaton; pub mod task_key; pub mod task_product; } }");
+        fixture.write("fsl-eval/src/simulation/model/task_automaton.rs", "pub struct Guard { pub alternatives: Vec<bool> } impl Guard { pub fn alternatives(&self) -> &[bool] { &self.alternatives } pub fn holds(&self) -> bool { self.alternatives.iter().any(|value| *value) } } pub struct TaskAutomaton; impl TaskAutomaton { pub fn new() -> Self { Self } }");
+        fixture.write(
+            "fsl-eval/src/simulation/model/task_key.rs",
+            "pub fn write_task_control() {}\n",
+        );
+        fixture.write("fsl-eval/src/simulation/model/task_product.rs", "pub struct TaskProductSystem; impl TaskProductSystem { pub fn new() -> Self { Self } }\n");
+        let mut base: Vec<BaseRow> = BARE
+            .base
+            .iter()
+            .filter(|row| row.id != "B-5")
+            .copied()
+            .collect();
+        base.extend(
+            data::FSL
+                .base
+                .iter()
+                .filter(|row| row.id == "B-5" || (retain_b6 && row.id == "B-6"))
+                .copied(),
+        );
+        base.push(BaseRow {
+            id: "B-12",
+            modules: &[],
+            prefix: "",
+            extent: Extent::Recorded,
+            except: &[],
+            recorded: &[],
+            type_items: &["fsl_eval::simulation::model::task_automaton::Guard"],
+        });
+        let policy = Policy {
+            base: Box::leak(base.into_boxed_slice()),
+            codec: &[(GETTER, "C-3")],
+            ..BARE
+        };
+        fixture.checker("use fsl_eval::simulation::model::task_automaton::Guard; pub fn read(value: &Guard) { Guard::alternatives(value); }\n");
+        fixture.analyze("use fsl_eval::simulation::model::task_automaton::Guard; pub fn read(value: &Guard) { Guard::alternatives(value); Guard::holds(value); }\n");
+        let positive = fixture.run(&policy);
+        assert!(positive.passed(), "{}", positive.report());
+        fixture.checker("use fsl_eval::simulation::model::task_automaton::{Guard, TaskAutomaton}; pub fn read(value: &Guard) { Guard::alternatives(value); Guard::holds(value); TaskAutomaton::new(); fsl_eval::simulation::model::task_key::write_task_control(); fsl_eval::simulation::model::task_product::TaskProductSystem::new(); }\n");
+        let negative = fixture.run(&policy);
+        assert!(negative.errors.is_empty(), "{}", negative.report());
+        for item in [
+            "Guard::holds",
+            "TaskAutomaton::new",
+            "task_key::write_task_control",
+            "TaskProductSystem::new",
+        ] {
+            assert!(
+                negative
+                    .findings
+                    .iter()
+                    .any(|finding| finding.contains(item)),
+                "{item}, B6={retain_b6}: {}",
+                negative.report()
+            );
+        }
+        assert!(
+            negative.findings.iter().any(|finding| finding
+                .contains("is shared outside the trusted base")
+                && finding.contains("Guard::holds")),
+            "{}",
+            negative.report()
+        );
+        let missing = fixture.run(&Policy {
+            codec: &[
+                (GETTER, "C-3"),
+                (
+                    "fsl_eval::simulation::model::task_automaton::Guard::missing",
+                    "C-3",
+                ),
+            ],
+            ..policy
+        });
+        assert!(
+            missing
+                .errors
+                .iter()
+                .any(|error| error.contains("Guard::missing") && error.contains("does not exist")),
+            "{}",
+            missing.report()
+        );
+    }
+}
+
+#[test]
+#[trace("FR-1051-AC-9")]
+fn task_producer_file_exclusions_are_checked_against_the_spec() {
+    let requirement = read(REQUIREMENT);
+    for file in ["task_automaton.rs", "task_key.rs", "task_product.rs"] {
+        let path = format!("fsl-eval/src/simulation/model/{file}");
+        let changed = requirement.replace(
+            &format!("`{path}`"),
+            "`fsl-eval/src/simulation/model/other.rs`",
+        );
+        let differences = spec::differences(&changed, &data::FSL);
+        for row in ["B-5", "B-6"] {
+            assert!(
+                has(
+                    &differences,
+                    &format!(
+                        "base row {row} producer files: the data has {path}, FR-1051 does not"
+                    )
+                ),
+                "{differences:#?}"
+            );
+        }
+    }
+}
+
+#[test]
 #[trace("FR-1051-AC-4", "FR-1051-AC-8", "FR-1030-AC-13")]
 fn checked_transfer_settlement_rejects_a_producer_built_parameter() {
     let fixture = Fixture::new();
@@ -45,6 +240,46 @@ fn checked_transfer_settlement_rejects_a_producer_built_parameter() {
             "settlement entry fsl_replay::planner::transfer::settle_transfer: not a public function of settling code"
         )));
     }
+}
+
+#[trace("FR-1051-AC-41", "FR-1051-AC-42")]
+#[test]
+fn settlement_inputs_reject_replay_decisions_through_errors_aliases_and_traits() {
+    let fixture = Fixture::new();
+    fixture
+        .write("fsl-replay/src/lib.rs", "pub mod planner;\n")
+        .write("fsl-replay/src/planner.rs", "pub mod transfer;\n");
+    let policy = Policy {
+        settlement_entries: &["fsl_replay::planner::transfer::settle_transfer"],
+        ..BARE
+    };
+    for decision in data::FSL.replay_decision_types {
+        for carried in [
+            format!("pub fn settle_transfer(value: {decision}) {{}}"),
+            format!("type Alias = {decision}; pub fn settle_transfer(value: Vec<Option<Alias>>) {{}}"),
+            format!("pub enum NativeError {{ ConsumingUse {{ original: Option<Box<{decision}>> }} }} pub fn settle_transfer(value: Result<(), NativeError>) {{}}"),
+            format!("pub trait Carry {{ type Evidence; }} pub fn settle_transfer<T: Carry<Evidence = {decision}>>(value: T) {{}}"),
+        ] {
+            fixture.write("fsl-replay/src/planner/transfer.rs", &format!("pub struct {decision}; {carried}\n"));
+            let outcome = fixture.run(&policy);
+            assert!(outcome.errors.is_empty(), "{}", outcome.report());
+            assert!(outcome.findings.iter().any(|finding| finding.contains(decision)), "{decision}: {}", outcome.report());
+        }
+    }
+    for carried in [
+        "pub struct NativeError { pub callback: fn() } pub fn settle_transfer(value: Result<(), NativeError>) {}",
+        "pub enum ReplayRefusal { ConsumingUse { callback: fn() } } pub fn settle_transfer(value: Result<(), ReplayRefusal>) {}",
+        "pub struct HarmlessName { pub callback: Box<dyn Fn()> } pub fn settle_transfer(value: HarmlessName) {}",
+    ] {
+        fixture.write("fsl-replay/src/planner/transfer.rs", carried);
+        let outcome = fixture.run(&policy);
+        assert!(!outcome.findings.is_empty(), "{}", outcome.report());
+    }
+    fixture.write("fsl-replay/src/planner/transfer.rs", "pub struct ReplayRequest { pub model: String, pub indices: Vec<usize> } pub fn settle_transfer(value: ReplayRequest) {}\n");
+    assert!(
+        fixture.run(&policy).passed(),
+        "concrete request data is admitted"
+    );
 }
 
 #[trace("FR-1051-AC-8", "FR-1051-AC-39")]
@@ -151,6 +386,7 @@ const BARE: Policy = Policy {
     producer_types: data::FSL.producer_types,
     check_entries: &[],
     settlement_entries: &[],
+    replay_decision_types: data::FSL.replay_decision_types,
     codec: &[],
     codec_classes: data::FSL.codec_classes,
     entries: &[],
@@ -666,12 +902,15 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         .iter()
         .find(|row| row.id == "B-12")
         .expect("B-12 native interface row is present");
-    assert_eq!(b12.type_items.len(), 138);
+    assert_eq!(b12.type_items.len(), 141);
     for item in [
         "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
         "fsl_eval_kernel::automaton::capture_vector::CaptureVector",
         "fsl_eval_kernel::automaton::capture_vector::CapturedLane",
         "fsl_replay_certificate_check::certificate::zone_certificate::AbstractModelJoinSupply",
+        "fsl_replay_base::model_check::subject_identity::SubjectIdentity",
+        "fsl_replay_base::model_check::hyper_smt_outcome::ProductMember",
+        "fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity",
     ] {
         assert!(b12.type_items.contains(&item), "missing {item}");
     }
@@ -685,7 +924,7 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         .find(|row| row.id == "B-15")
         .expect("B-15 shared task-transition data row is present");
     assert_eq!(b15.type_items.len(), 3);
-    assert_eq!(b12.type_items.len() + b15.type_items.len(), 141);
+    assert_eq!(b12.type_items.len() + b15.type_items.len(), 144);
     assert!(b15
         .type_items
         .contains(&"fsl_foundation::task_transition::TaskTransitionAction"));
@@ -2724,6 +2963,24 @@ fn checked_settlement_entries_match_the_requirement_and_detect_omissions() {
     );
 }
 
+#[trace("FR-1051-AC-9", "FR-1051-AC-41")]
+#[test]
+fn replay_decision_types_match_the_requirement_and_detect_omissions() {
+    let requirement = read(REQUIREMENT);
+    assert!(spec::replay_decision_type_differences(&requirement, &data::FSL).is_empty());
+    for name in data::FSL.replay_decision_types {
+        let omitted = requirement.replace(&format!("| `{name}` |"), "");
+        assert!(spec::replay_decision_type_differences(&omitted, &data::FSL)
+            .iter()
+            .any(|difference| difference.contains(name)));
+    }
+    let missing = Policy {
+        replay_decision_types: &[],
+        ..data::FSL
+    };
+    assert!(!spec::replay_decision_type_differences(&requirement, &missing).is_empty());
+}
+
 #[trace("FR-1051-AC-9")]
 #[test]
 fn plan_certificate_base_items_match_the_requirement() {
@@ -2916,7 +3173,7 @@ fn a_changed_table_is_named() {
     let changed = read(REQUIREMENT)
         .replace("`timed/explore.rs`", "`timed/search.rs`")
         .replace("| module, except S-9 |", "| module |")
-        .replace("| S-8 | Shared semantics |", "| S-8 | Producer object |")
+        .replace("| S-6 | Shared semantics |", "| S-6 | Producer object |")
         .replace("| R-63 |", "| R-64 |")
         .replace("`FiniteTracePopulation`", "`FiniteTrace`")
         .replace(
@@ -2934,7 +3191,7 @@ fn a_changed_table_is_named() {
         "class \"Checker code\": FR-1051 has timed/search.rs, the data does not",
         "class \"Checker code\": the data has timed/explore.rs, FR-1051 does not",
         "base row B-7 exceptions: the data has S-9, FR-1051 does not",
-        "exception row S-8: rule \"Producer object\" is not the data's \"Shared semantics\"",
+        "exception row S-6: rule \"Producer object\" is not the data's \"Shared semantics\"",
         "routes: FR-1051 has R-64, the data does not",
         "routes: the data has R-63, FR-1051 does not",
         "producer-built types: FR-1051 has FiniteTrace, the data does not",
@@ -3039,6 +3296,7 @@ fn a_closure_under_100000_trait_objects_is_found_on_a_small_stack() {
                 codec: std::collections::BTreeSet::new(),
             };
             let mut walk = super::Taken {
+                reject_replay_decisions: false,
                 generics: std::collections::HashMap::new(),
                 self_type: None,
                 seen: std::collections::BTreeSet::new(),

@@ -14,6 +14,25 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::implements;
 
+/// The original item-scoped clock choice, separate from package emission rows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SettlementClockSelection {
+    /// Use the selected owner's admitted native reading, never an empty fallback.
+    RetainedNative,
+    /// The complete original configured rows for this item, in admitted order.
+    Configured(Vec<fsl_package_base::TemporalClockSelection>),
+}
+
+impl SettlementClockSelection {
+    /// The explicitly selected rows, excluding package acquisition metadata.
+    pub fn rows(&self) -> &[fsl_package_base::TemporalClockSelection] {
+        match self {
+            Self::RetainedNative => &[],
+            Self::Configured(rows) => rows,
+        }
+    }
+}
+
 /// The subject members FR-128's request names beside FR-098's: the initial
 /// states (documents of the byte provision), the universes, and the
 /// per-expansion candidate bound the subject was checked under.

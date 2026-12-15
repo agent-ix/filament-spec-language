@@ -1301,6 +1301,8 @@ pub enum RunCause {
         detail: String,
         /// The package node the gap is at, in words, when the gap has one.
         locus: Option<String>,
+        /// The selected item when one declaration stopped package admission.
+        item: Option<Box<fsl_analyze::analyze::document::PendingPackageItem>>,
     },
     /// A timed package operation joins one clock clause to more than one
     /// matching state precondition. This is an explicit unsupported shape,
@@ -2098,6 +2100,7 @@ impl RunError {
     #[implements("FR-287-AC-15")]
     #[implements("FR-255-AC-68")]
     #[implements("FSpec-FR-461-AC-1")]
+    #[implements("FR-940-AC-83")]
     fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -2608,17 +2611,8 @@ impl RunError {
                 OutcomeDocument::new(operation, None, self.category())
                     .with_diagnostics(vec![diagnostic])
             }
-            RunCause::AnalyzeNotYetImplemented { locus, .. } => {
-                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
-                    OutcomeDiagnostic::new(
-                        Some("not-yet-implemented"),
-                        self.cause.code().as_str(),
-                        locus.as_ref().map(|occurrence| OutcomeLocus::Occurrence {
-                            occurrence: occurrence.clone(),
-                        }),
-                        self.outcome_message(),
-                    ),
-                ])
+            RunCause::AnalyzeNotYetImplemented { locus, item, .. } => {
+                self.unsupported_selection(locus.as_deref(), item.as_deref())
             }
             RunCause::AnalyzeAmbiguousTimedPrecondition { .. }
             | RunCause::AnalyzeAmbiguousTimedPostcondition { .. } => {
@@ -2648,6 +2642,29 @@ impl RunError {
                     ),
                 ])
             }
+        }
+    }
+
+    #[implements("FR-940-AC-83")]
+    fn unsupported_selection(
+        &self,
+        locus: Option<&str>,
+        item: Option<&fsl_analyze::analyze::document::PendingPackageItem>,
+    ) -> fsl_replay::OutcomeDocument {
+        use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
+        let diagnostic = OutcomeDiagnostic::new(
+            Some("not-yet-implemented"),
+            self.cause.code().as_str(),
+            locus.map(|occurrence| OutcomeLocus::Occurrence {
+                occurrence: occurrence.to_owned(),
+            }),
+            self.outcome_message(),
+        );
+        let document = OutcomeDocument::new(self.operation, None, self.category())
+            .with_diagnostics(vec![diagnostic]);
+        match item {
+            Some(item) => document.with_items(vec![item.outcome()]),
+            None => document,
         }
     }
 
@@ -7628,7 +7645,7 @@ mod tests {
             r#"{"function":"f","arguments":[],"accounting":{"integer_bits":1,
             "decimal_digits":2,"scale_expansion":3,"text_input_bytes":4,
             "text_scalars":5,"normalized_scalars":6,"unit_edges":7,
-            "value_occurrences":8,"work_units":9,"result_units":10,"projection_bytes":10}}"#,
+            "value_occurrences":8,"work_units":9,"result_units":10,"projection_bytes":11}}"#,
         );
         assert_eq!(
             all,
@@ -7643,7 +7660,7 @@ mod tests {
                 value_occurrences: 8,
                 work_units: 9,
                 result_units: 10,
-                projection_bytes: 10,
+                projection_bytes: 11,
             }
         );
         let one = limits(r#"{"function":"f","arguments":[],"accounting":{"work_units":7}}"#);

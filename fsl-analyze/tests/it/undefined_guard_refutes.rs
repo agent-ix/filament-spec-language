@@ -11,8 +11,8 @@ use fsl_analyze::zone_check::ZoneCheckLimits;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay::settle::zone_check::{settle_zone_check, ZoneItem};
 use fsl_replay::{
-    CertificateCheckLimits, CertificateRule, CounterexampleKind, ModelCheckOutcome,
-    ModelTraceReplayResult, TerminalValue, ZoneCertificateVerdict,
+    CertificateCheckLimits, CertificateRule, CounterexampleKind, ModelCheckOutcome, TerminalValue,
+    ZoneCertificateVerdict,
 };
 use ix_trace_rs::trace;
 
@@ -199,16 +199,16 @@ fn zone_refutation_settles_refuted_after_replay() {
     let outcome = crate::zone_search::claim(&world, ZoneCheckLimits::default(), &Cancel::new());
     let record = settle_zone_check(
         ZoneItem::Outcome(&outcome),
+        crate::zone_replay::settlement_request(
+            &world,
+            fsl_replay::CertifiedItem::Clause {
+                claim: crate::zone_search::claim_occurrence(&world),
+            },
+            CertificateCheckLimits::default(),
+            Default::default(),
+            &Cancel::new(),
+        ),
         &mut output_admission,
-        &Cancel::new(),
-        || Err(fsl_replay::ZoneCertificateRefusal::UnsupportedItem),
-        |payload, _output_owner| {
-            crate::zone_replay::replay(&world, payload).map(|settlement| ModelTraceReplayResult {
-                settlement,
-                hints: Vec::new(),
-                terminals: Default::default(),
-            })
-        },
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

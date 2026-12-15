@@ -23,7 +23,12 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             // The compile path raises no replay-only refusal; one here is a
             // broken invariant, not a caller error. Each is named so that a
             // new variant forces a decision.
-            ReplayRefusal::ConsumingUse { .. }
+            ReplayRefusal::NativeProtocolKey(_)
+            | ReplayRefusal::NativeClause(_)
+            | ReplayRefusal::InitialMapping(_)
+            | ReplayRefusal::NativeExpansion(_)
+            | ReplayRefusal::Provision(_)
+            | ReplayRefusal::ConsumingUse { .. }
             | ReplayRefusal::RuntimeValuePathComparison(_)
             | ReplayRefusal::ValueMaterialization(_)
             | ReplayRefusal::WitnessCodec(_)
@@ -40,6 +45,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             | ReplayRefusal::SourceCount(_)
             | ReplayRefusal::PackageSources(_)
             | ReplayRefusal::PackageRead(_)
+            | ReplayRefusal::PackageWireRead(_)
             | ReplayRefusal::CatalogPackage(_)
             | ReplayRefusal::CatalogUnavailable(_)
             | ReplayRefusal::HostAllocationFailed(_)

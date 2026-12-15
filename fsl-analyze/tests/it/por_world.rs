@@ -35,7 +35,7 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement, ModelTraceSubject,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation, ModelTraceSubject,
     TemporalCounterexample,
 };
 use fsl_route::reductions::Reductions;
@@ -588,7 +588,7 @@ impl Fixture {
         &self,
         clause: Option<usize>,
         payload: TemporalCounterexample,
-    ) -> ModelTraceSettlement {
+    ) -> ModelTraceObservation {
         replay_unit(
             &ReplayUnit {
                 checked: &self.package,

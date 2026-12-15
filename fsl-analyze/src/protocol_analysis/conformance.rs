@@ -2,13 +2,10 @@
 //! FR-991: replay evidence carried by a global-conformance result.
 
 mod cut_parity;
+#[cfg(test)]
 mod pending_delivery;
 mod pointer_bound;
 mod recording_payload;
-
-use pending_delivery::{
-    pending_finish_counterexample, replay_pending_finish, with_pending_finish, PendingFinish,
-};
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
@@ -1976,8 +1973,10 @@ pub(crate) fn package_global_recording_item<'a>(
     "FR-990-AC-11"
 )]
 #[implements("FR-621-AC-37")]
+#[implements("FR-1051-AC-43")]
 pub(crate) fn package_global_behavior_item<'a>(
     index: fsl_foundation::RequestIndex,
+    kind: filament_checked::model::capability::Capability,
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     binding: crate::analyze::SubjectBinding<'a>,
     limits: crate::analyze::AnalyzeLimits,
@@ -1991,7 +1990,7 @@ pub(crate) fn package_global_behavior_item<'a>(
         Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
-        move |cancel, _engine, _claim, _diagnostic, output_owner| {
+        move |cancel, _engine, claim, _diagnostic, output_owner| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
                 let Some(package_form) = input.evaluator.package_protocol(&protocol) else {
@@ -2122,6 +2121,8 @@ pub(crate) fn package_global_behavior_item<'a>(
                     let scan_subject = clone_protocol_subject(&subject);
                     let report = every_behavior_result(
                         index,
+                        claim,
+                        kind,
                         &metadata,
                         &remaining,
                         subject,
@@ -2307,8 +2308,10 @@ fn missing_role_report(
     "FR-990-AC-11"
 )]
 #[implements("FR-621-AC-37")]
+#[implements("FR-1051-AC-43")]
 pub(crate) fn global_behavior_item<'a>(
     index: fsl_foundation::RequestIndex,
+    kind: filament_checked::model::capability::Capability,
     analysis: &crate::analyze::RunInput<'a>,
     binding: crate::analyze::SubjectBinding<'a>,
     limits: crate::analyze::AnalyzeLimits,
@@ -2325,7 +2328,7 @@ pub(crate) fn global_behavior_item<'a>(
         Some(filament_checked::model::capability::DeclarationFamily::Protocol),
         fsl_route::Mode::Bounded,
         super::manifest::BACKEND_ID,
-        move |cancel, _engine, _claim, _diagnostic, output_owner| {
+        move |cancel, _engine, claim, _diagnostic, output_owner| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
             let report = (|| {
                 let subject_builder = super::finite_replay::ReplaySubject {
@@ -2433,6 +2436,8 @@ pub(crate) fn global_behavior_item<'a>(
                     let scan_subject = clone_protocol_subject(&subject);
                     let report = match every_behavior_result(
                         index,
+                        claim,
+                        kind,
                         &metadata,
                         &remaining,
                         subject,
@@ -2869,14 +2874,17 @@ fn conformance_system<'a, M: fsl_eval::simulation::protocol::MemoryModel>(
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
 )]
 #[implements("FR-621-AC-37")]
+#[implements("FR-1051-AC-43")]
 fn every_behavior_result(
     index: fsl_foundation::RequestIndex,
+    claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+    kind: filament_checked::model::capability::Capability,
     protocol: &super::recording_input::Protocol<'_>,
     form: &crate::analyze::TemporalItem,
     subject: fsl_eval::model_subject::ProtocolSubject<'_>,
-    replay_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
+    _replay_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
     certificate_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
-    scan_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
+    _scan_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
     replay_limits: ReplayLimits,
     item_limits: fsl_replay::ModelCheckLimits,
     accounting: &mut AccountingCapture,
@@ -2959,67 +2967,24 @@ fn every_behavior_result(
     let exactly_once = protocol.channels.iter().any(|channel| {
         channel.delivery == filament_semantic_value::protocol::ChannelDelivery::ExactlyOncePremise
     });
-    let pending_delivery = if exactly_once {
-        pending_finish_counterexample(
-            &scan_subject,
-            form.limits,
-            form.max_messages,
-            form.max_live_instances,
-            cancel,
-        )
-    } else {
-        Ok(PendingFinish::Absent)
+    let Some(global_claim) = claim else {
+        return Ok(internal_fault());
     };
-    let outcome = match with_pending_finish(outcome, pending_delivery) {
-        Ok(outcome) => outcome,
-        Err(refusal) => return Ok(crate::analyze::EngineReport::Refused(*refusal)),
-    };
-    let replay = |counterexample: &TemporalCounterexample<ProtocolTransition>,
-                  _output_owner: &mut OutputAdmission| {
-        match replay_protocol_counterexample_in(
-            &replay_subject,
-            counterexample,
-            form.max_live_instances,
-            replay_limits,
-            cancel,
-            &mut |reached| replay_accounting(accounting, replay_limits, reached),
-        ) {
-            Ok(ConformanceReplay::Reproduced) => Ok(fsl_replay::ModelTraceReplayResult {
-                settlement: fsl_replay::ModelTraceSettlement::Reproduced {
-                    value: fsl_replay::ModelTraceValue::Truth(false),
-                    trace_position: None,
-                },
-                hints: Vec::new(),
-                terminals: Default::default(),
-            }),
-            Err(ConformanceReplayRefusal {
-                bound: Some(bound), ..
-            }) => Err(fsl_replay::ReplayRefusal::Request(
-                fsl_replay::ReplayRequestRefusal::BoundExceeded(*bound),
-            )),
-            _ => {
-                let refusal = counterexample
-                    .prefix
-                    .last()
-                    .map(|step| fsl_replay::ModelTraceRefusal::ProtocolNotEnabled {
-                        step: counterexample.prefix.len().saturating_sub(1),
-                        transition: Box::new(step.transition.clone()),
-                    })
-                    .unwrap_or(fsl_replay::ModelTraceRefusal::InitialState {
-                        index: counterexample.initial_state,
-                        count: counterexample.initial_state,
-                    });
-                Err(fsl_replay::ReplayRefusal::ModelTrace(Box::new(refusal)))
-            }
-        }
-    };
-    let mut record = match fsl_replay::settle_protocol_check(
+    let record = match fsl_replay::settle_global_conformance(
         outcome,
-        &form.limits,
-        &certificate,
+        &fsl_replay::GlobalConformanceRequest {
+            subject: &certificate.subject,
+            claim: global_claim,
+            kind,
+            item_kind: form.item_kind,
+            limits: &form.limits,
+            replay_limits,
+            max_store_buffer: form.max_store_buffer,
+            max_messages: form.max_messages,
+            max_live_instances: form.max_live_instances,
+            cancel,
+        },
         output_owner,
-        cancel,
-        replay,
     ) {
         Ok(record) => record,
         Err(stop) => {
@@ -3039,22 +3004,6 @@ fn every_behavior_result(
     // FR-896-AC-11: the closure check reads neither a requirement nor the
     // exactly-once-premise channel premise, so a proof over a protocol with
     // either is `uncertified`; FR-1052 then settles it by policy.
-    let unchecked_premise = !protocol.requirements.is_empty() || exactly_once;
-    if unchecked_premise {
-        if matches!(&record.value, fsl_replay::TerminalValue::Shared(_))
-            && matches!(
-                record.value.native_value(),
-                fsl_replay::TerminalValue::Proved { .. }
-            )
-        {
-            return Err(crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(
-                Box::new(record),
-            ));
-        }
-        if let fsl_replay::TerminalValue::Proved { certification, .. } = &mut record.value {
-            *certification = fsl_replay::Certification::Uncertified;
-        }
-    }
     let counterexample = record.counterexample.as_ref().and_then(|counterexample| {
         let over = fsl_eval::simulation::protocol::over_reference(
             wire_simulation,
@@ -3110,19 +3059,132 @@ pub enum ConformanceReplay {
 }
 
 /// Why a global-conformance counterexample could not be replayed.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("{code:?}/{cause}: {detail}")]
+#[derive(Clone, Debug)]
 pub struct ConformanceReplayRefusal {
     code: CatalogCode,
     cause: String,
     position: Option<usize>,
     detail: String,
     bound: Option<Box<fsl_replay::BoundExceeded>>,
-    #[source]
     recording: Option<super::recording::RecordingRefusal>,
+    checker: Option<std::sync::Arc<fsl_replay::ReplayRefusal>>,
+    checker_result: Option<std::sync::Arc<fsl_replay::ModelTraceReplayResult>>,
+}
+
+impl std::fmt::Display for ConformanceReplayRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:?}/{}: {}", self.code, self.cause, self.detail)
+    }
+}
+
+impl std::error::Error for ConformanceReplayRefusal {
+    #[implements("FR-991-AC-5")]
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        if let Some(original) = &self.recording {
+            Some(original)
+        } else {
+            self.checker
+                .as_deref()
+                .map(|original| original as &(dyn std::error::Error + 'static))
+        }
+    }
+}
+
+impl PartialEq for ConformanceReplayRefusal {
+    fn eq(&self, other: &Self) -> bool {
+        self.code == other.code
+            && self.cause == other.cause
+            && self.position == other.position
+            && self.detail == other.detail
+            && self.bound == other.bound
+            && self.recording == other.recording
+    }
+}
+impl Eq for ConformanceReplayRefusal {}
+
+/// Borrow the original checker limit for the existing public diagnostic view.
+#[implements("FR-991-AC-5")]
+fn global_replay_limit(
+    refusal: &fsl_replay::ReplayRefusal,
+) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+    match refusal {
+        fsl_replay::ReplayRefusal::Recompile { refusal, .. } => refusal.limit(),
+        fsl_replay::ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
+            fsl_replay::ModelTraceRefusal::Identity(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+            )
+            | fsl_replay::ModelTraceRefusal::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+            ) => Some(limit),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 impl ConformanceReplayRefusal {
+    #[implements("FR-991-AC-3", "FR-991-AC-5")]
+    fn checker(refusal: fsl_replay::ReplayRefusal) -> Self {
+        use fsl_replay::{ModelTraceRefusal, ReplayRefusal};
+        use fsl_semantics::model::observation::AdmissionFailure;
+        let code = match global_replay_limit(&refusal) {
+            Some(limit) => limit.catalog_code(),
+            None => match &refusal {
+                ReplayRefusal::NativeProtocolKey(original) => {
+                    super::recording::RecordingRefusal::native_prefix_code(original)
+                }
+                ReplayRefusal::NativeExpansion(stop) => stop.cause,
+                ReplayRefusal::ModelTrace(trace) => {
+                    CatalogCode::new(trace.code().as_str(), trace.cause())
+                }
+                ReplayRefusal::Admission(
+                    AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
+                ) => record.catalog,
+                ReplayRefusal::Cancelled(_) => CatalogCode::new("cancelled", "caller-cancelled"),
+                ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::BoundExceeded(bound)) => {
+                    bound.catalog_code()
+                }
+                ReplayRefusal::Request(fsl_replay::ReplayRequestRefusal::AdmissionMismatch) => {
+                    CatalogCode::new("invalid_runtime_input", "invalid-value")
+                }
+                ReplayRefusal::Fault(fault) => fault.catalog_code(),
+                _ => CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+            },
+        };
+        let position = match &refusal {
+            ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
+                ModelTraceRefusal::ProtocolNotEnabled { step, .. }
+                | ModelTraceRefusal::PostState { step, .. }
+                | ModelTraceRefusal::SendRecord { step, .. }
+                | ModelTraceRefusal::SendRecordShape { step } => Some(*step),
+                ModelTraceRefusal::UntimedDelay { step } => *step,
+                _ => None,
+            },
+            _ => None,
+        };
+        Self {
+            code,
+            cause: code.cause().to_owned(),
+            position,
+            detail: refusal.to_string(),
+            bound: None,
+            recording: None,
+            checker: Some(std::sync::Arc::new(refusal)),
+            checker_result: None,
+        }
+    }
+
+    fn checker_observation(result: fsl_replay::ModelTraceReplayResult) -> Self {
+        let mut refusal = Self::invalid(
+            "global checker returned no decisive replay observation",
+            None,
+        );
+        refusal.code = CatalogCode::new("runtime_invariant", "established-invariant-broken");
+        refusal.cause = refusal.code.cause().to_owned();
+        refusal.checker_result = Some(std::sync::Arc::new(result));
+        refusal
+    }
+
     fn invalid(detail: impl Into<String>, position: Option<usize>) -> Self {
         Self {
             code: CatalogCode::new("invalid_runtime_input", "invalid-value"),
@@ -3131,6 +3193,8 @@ impl ConformanceReplayRefusal {
             detail: detail.into(),
             bound: None,
             recording: None,
+            checker: None,
+            checker_result: None,
         }
     }
 
@@ -3144,6 +3208,8 @@ impl ConformanceReplayRefusal {
             detail: bound.to_string(),
             bound: Some(Box::new(bound)),
             recording: None,
+            checker: None,
+            checker_result: None,
         }
     }
 
@@ -3166,6 +3232,8 @@ impl ConformanceReplayRefusal {
             detail,
             bound: None,
             recording: Some(refusal),
+            checker: None,
+            checker_result: None,
         }
     }
 
@@ -3200,7 +3268,58 @@ impl CatalogCoded for ConformanceReplayRefusal {
     }
 
     #[implements("FR-531-AC-30")]
+    #[implements("FR-991-AC-5")]
     fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
+        if let Some(refusal) = self.checker.as_deref() {
+            if let Some(limit) = global_replay_limit(refusal) {
+                return limit.catalog_fields();
+            }
+            match refusal {
+                fsl_replay::ReplayRefusal::NativeProtocolKey(original) => {
+                    if let Some((setting, actual, consumed, bound, locus)) =
+                        super::recording::RecordingRefusal::native_prefix_limit(original)
+                    {
+                        let mut fields = std::collections::BTreeMap::from([
+                            ("setting", setting.name().to_owned()),
+                            ("actual", actual.to_string()),
+                            ("consumed", consumed.to_string()),
+                            ("bound", bound.to_string()),
+                            ("kind", setting.kind().catalog_cause().to_owned()),
+                        ]);
+                        if let Some(locus) = locus {
+                            fields.insert("native_form", locus.form.to_owned());
+                        }
+                        return Some(fields);
+                    }
+                    if let fsl_replay::NativeProtocolPrefixRefusal::Key(
+                        fsl_eval::simulation::model::ModelKeyError::Encoding(
+                            fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
+                        ),
+                    ) = original.as_ref()
+                    {
+                        return limit.catalog_fields();
+                    }
+                }
+                fsl_replay::ReplayRefusal::Admission(
+                    fsl_semantics::model::observation::AdmissionFailure::Refused(record)
+                    | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
+                ) => return Some(record.fields.clone()),
+                fsl_replay::ReplayRefusal::Request(
+                    fsl_replay::ReplayRequestRefusal::BoundExceeded(bound),
+                ) => return bound.catalog_fields(),
+                fsl_replay::ReplayRefusal::Cancelled(source) => {
+                    return Some(std::collections::BTreeMap::from([(
+                        "source",
+                        match source {
+                            filament_exact::CancelCause::Requested => "requested",
+                            filament_exact::CancelCause::Deadline => "deadline",
+                        }
+                        .to_owned(),
+                    )]))
+                }
+                _ => {}
+            }
+        }
         self.native_join()
             .and_then(|failure| failure.limit())
             .and_then(CatalogCoded::catalog_fields)
@@ -3220,111 +3339,101 @@ impl CatalogCoded for ConformanceReplayRefusal {
 #[ix_trace_rs::string_edge]
 #[implements("FR-255-AC-49")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
+#[cfg(any(test, feature = "test-support"))]
+#[implements("FR-991-AC-1", "FR-991-AC-5")]
 pub fn replay_counterexample(
-    subject: &ProtocolSubject<'_>,
+    selection: ConformanceReplaySelection<'_, '_, '_>,
     counterexample: &ConformanceCounterexample,
-    max_live_instances: Option<u64>,
-    limits: ReplayLimits,
-    cancel: &Cancel,
-    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<
-        &super::recording_workflow_bindings::RecordingWorkflowBindings,
-    >,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
-    let input = &subject.model.simulation.input;
-    if matches!(counterexample, ConformanceCounterexample::Recording { .. })
-        && input.source_package().is_none()
-        && input.reference_budget().is_none()
-    {
-        return Err(ConformanceReplayRefusal::recording(
-            super::recording::RecordingRefusal::unavailable(
-                "the original package invocation has no native accounting authority",
-            ),
-        ));
+    match (selection, counterexample) {
+        (
+            ConformanceReplaySelection::Protocol(request),
+            ConformanceCounterexample::Protocol(payload),
+        ) => {
+            let result = fsl_replay::replay_global_conformance(request, payload)
+                .map_err(ConformanceReplayRefusal::checker)?;
+            match result.settlement() {
+                fsl_replay::ModelTraceObservation::Reproduced { .. } => {
+                    Ok(ConformanceReplay::Reproduced)
+                }
+                fsl_replay::ModelTraceObservation::Inconclusive(cause) => {
+                    Ok(ConformanceReplay::ReplayParity {
+                        detail: format!("{cause:?}"),
+                    })
+                }
+                _ => Err(ConformanceReplayRefusal::checker_observation(result)),
+            }
+        }
+        (
+            ConformanceReplaySelection::Recording {
+                subject,
+                limits,
+                cancel,
+                selected_execution_instance,
+                selected_workflow_bindings,
+            },
+            ConformanceCounterexample::Recording { .. },
+        ) => {
+            let input = &subject.model.simulation.input;
+            if input.source_package().is_none() && input.reference_budget().is_none() {
+                return Err(ConformanceReplayRefusal::recording(
+                    super::recording::RecordingRefusal::unavailable(
+                        "the original package invocation has no native accounting authority",
+                    ),
+                ));
+            }
+            replay_counterexample_in(
+                subject,
+                counterexample,
+                limits,
+                cancel,
+                &mut |_| {},
+                (selected_execution_instance, selected_workflow_bindings),
+            )
+        }
+        _ => Err(ConformanceReplayRefusal::invalid(
+            "selection does not name the counterexample evidence form",
+            None,
+        )),
     }
-    replay_counterexample_in(
-        subject,
-        counterexample,
-        max_live_instances,
-        limits,
-        cancel,
-        &mut |_| {},
-        (selected_execution_instance, selected_workflow_bindings),
-    )
 }
 
-fn replay_protocol_counterexample_in(
-    subject: &ProtocolSubject<'_>,
-    counterexample: &TemporalCounterexample<ProtocolTransition>,
-    max_live_instances: Option<u64>,
-    limits: ReplayLimits,
-    cancel: &Cancel,
-    capture: &mut dyn FnMut(bool),
-) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
-    let bytes = counterexample.measured_bytes();
-    replay_byte_limit(bytes, limits, capture).map_err(ConformanceReplayRefusal::limit)?;
-    match SubjectMemory::of(&subject.memory, None, None) {
-        SubjectMemory::Sc => {
-            let model = ModelSystem::new(subject.model.simulation.clone()).map_err(|error| {
-                ConformanceReplayRefusal::invalid(format!("model admission: {error:?}"), None)
-            })?;
-            let system = conformance_system(model, subject, Sc)
-                .map_err(protocol_refusal)?
-                .with_max_live_instances(live_instance_bound(max_live_instances));
-            if replay_pending_finish(&system, counterexample) {
-                Ok(ConformanceReplay::Reproduced)
-            } else {
-                replay_protocol(&system, counterexample, cancel)
-            }
-        }
-        SubjectMemory::Tso(memory) => {
-            let model = ModelSystem::new(subject.model.simulation.clone()).map_err(|error| {
-                ConformanceReplayRefusal::invalid(format!("model admission: {error:?}"), None)
-            })?;
-            let system = conformance_system(model, subject, memory)
-                .map_err(protocol_refusal)?
-                .with_max_live_instances(live_instance_bound(max_live_instances));
-            if replay_pending_finish(&system, counterexample) {
-                Ok(ConformanceReplay::Reproduced)
-            } else {
-                replay_protocol(&system, counterexample, cancel)
-            }
-        }
-        SubjectMemory::Ra(memory) => {
-            let model = ModelSystem::new(subject.model.simulation.clone()).map_err(|error| {
-                ConformanceReplayRefusal::invalid(format!("model admission: {error:?}"), None)
-            })?;
-            let system = conformance_system(model, subject, memory)
-                .map_err(protocol_refusal)?
-                .with_max_live_instances(live_instance_bound(max_live_instances));
-            if replay_pending_finish(&system, counterexample) {
-                Ok(ConformanceReplay::Reproduced)
-            } else {
-                replay_protocol(&system, counterexample, cancel)
-            }
-        }
-    }
+/// Native selection data for the two global-conformance evidence sources.
+#[cfg(any(test, feature = "test-support"))]
+pub enum ConformanceReplaySelection<'a, 'p, 'r> {
+    /// Actual global claim and original checker resources; requires no source text.
+    Protocol(&'a fsl_replay::GlobalConformanceRequest<'p, 'r>),
+    /// Existing native recording subject and original invocation selections.
+    Recording {
+        /// Original recording subject and native reference ledger.
+        subject: &'a ProtocolSubject<'p>,
+        /// Original replay byte ceiling.
+        limits: ReplayLimits,
+        /// Original recording cancellation handle.
+        cancel: &'a Cancel,
+        /// Original execution instance, when selected.
+        selected_execution_instance: Option<&'a fsl_foundation::WorkflowInstanceKey>,
+        /// Original workflow observation selection, when supplied.
+        selected_workflow_bindings:
+            Option<&'a super::recording_workflow_bindings::RecordingWorkflowBindings>,
+    },
 }
+
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-991-AC-4")]
 fn replay_counterexample_in(
     subject: &ProtocolSubject<'_>,
     counterexample: &ConformanceCounterexample,
-    max_live_instances: Option<u64>,
     limits: ReplayLimits,
     cancel: &Cancel,
     capture: &mut dyn FnMut(bool),
     (selected_execution_instance, selected_workflow_bindings): SelectedWorkflowRefs<'_>,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
     match counterexample {
-        ConformanceCounterexample::Protocol(counterexample) => replay_protocol_counterexample_in(
-            subject,
-            counterexample,
-            max_live_instances,
-            limits,
-            cancel,
-            capture,
-        ),
+        ConformanceCounterexample::Protocol(_) => Err(ConformanceReplayRefusal::invalid(
+            "recording replay requires recording evidence",
+            None,
+        )),
         ConformanceCounterexample::Recording {
             recording,
             trace_position,
@@ -3851,79 +3960,6 @@ fn recording_output_allocation(requested: usize) -> super::recording::RecordingR
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ),
     ))
-}
-
-fn protocol_refusal(refusal: ProtocolRefusal) -> ConformanceReplayRefusal {
-    ConformanceReplayRefusal::invalid(format!("protocol admission: {refusal:?}"), None)
-}
-
-fn replay_protocol<M: fsl_eval::simulation::protocol::MemoryModel>(
-    system: &ProtocolSystem<'_, M>,
-    counterexample: &TemporalCounterexample<ProtocolTransition>,
-    cancel: &Cancel,
-) -> Result<ConformanceReplay, ConformanceReplayRefusal> {
-    let mut state = system
-        .try_initial()
-        .map_err(protocol_refusal)?
-        .into_iter()
-        .nth(counterexample.initial_state)
-        .ok_or_else(|| ConformanceReplayRefusal::invalid("initial state is out of range", None))?;
-    for (position, step) in counterexample.prefix.iter().enumerate() {
-        if cancel.tripped().is_some() {
-            return Err(ConformanceReplayRefusal::invalid(
-                "replay cancelled",
-                Some(position),
-            ));
-        }
-        let expansion = system.successors(&state).map_err(|error| {
-            ConformanceReplayRefusal::invalid(format!("{error:?}"), Some(position))
-        })?;
-        let mut matched_identity = false;
-        let mut next = None;
-        for (transition, candidate) in expansion.successors {
-            if transition != step.transition {
-                continue;
-            }
-            matched_identity = true;
-            let (_, key) = system.state_key(&candidate).map_err(|error| {
-                ConformanceReplayRefusal::invalid(error.to_string(), Some(position))
-            })?;
-            if key == step.post_state {
-                next = Some(candidate);
-                break;
-            }
-        }
-        state = next.ok_or_else(|| {
-            let detail = if matched_identity {
-                "transition reaches a different state"
-            } else {
-                "transition is not enabled at this position"
-            };
-            ConformanceReplayRefusal::invalid(detail, Some(position))
-        })?;
-    }
-    if matches!(counterexample.kind, CounterexampleKind::Deadlock) {
-        return if !system
-            .successors(&state)
-            .map_err(|error| {
-                ConformanceReplayRefusal::invalid(
-                    format!("{error:?}"),
-                    Some(counterexample.prefix.len()),
-                )
-            })?
-            .successors
-            .is_empty()
-        {
-            Ok(ConformanceReplay::ReplayParity {
-                detail: "the counterexample ends before a deadlock".to_owned(),
-            })
-        } else {
-            Ok(ConformanceReplay::Reproduced)
-        };
-    }
-    Ok(ConformanceReplay::ReplayParity {
-        detail: "the counterexample refutation kind is not supported by this replay arm".to_owned(),
-    })
 }
 
 #[cfg(test)]

@@ -6,17 +6,21 @@ use filament_exact::{Cancel, CancelCause, ReservationDenied, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelKeyExpansionError};
 
-struct Budget {
+pub(super) struct Budget {
+    pub(super) requests: usize,
+    pub(super) deny_request: Option<usize>,
     storage: usize,
     work: u64,
-    storage_bound: usize,
+    pub(super) storage_bound: usize,
     work_bound: u64,
     integer_bound: u64,
-    cancel_integer: Option<Cancel>,
+    pub(super) cancel_integer: Option<Cancel>,
 }
 impl Budget {
-    fn admitting() -> Self {
+    pub(super) fn admitting() -> Self {
         Self {
+            requests: 0,
+            deny_request: None,
             storage: 0,
             work: 0,
             storage_bound: usize::MAX,
@@ -28,6 +32,10 @@ impl Budget {
 }
 impl filament_exact::Reservation for Budget {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        self.requests += 1;
+        if self.deny_request == Some(self.requests) {
+            return Err(ReservationDenied);
+        }
         let next = self
             .storage
             .checked_add(bytes)

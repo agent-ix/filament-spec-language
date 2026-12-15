@@ -38,9 +38,12 @@ do not trust producer policy, properness labels or supplied costs.
    empty actions cannot vacuously satisfy maximum progress.
 3. Give initial s a safe R=1 exit to B and another action to a non-B
    self-trap t with R=0. Inspect native minimum values (1, infinity, 0)
-   for (s,t,B); require unsupported mixed-infinite coverage with no finite
-   document. Offer forged complete finite rows with t value zero, then
-   omit t's rows. Keep native unsupported distinct from checker rejection.
+   for (s,t,B); require the checked native minimum 1 with t represented by
+   its positive-infinity marker under FR-201-AC-44. Check the marker's exact
+   full key and the root value through a fresh checker. Offer forged complete
+   finite rows with t value zero, then omit t's rows; move the marker to a
+   finite key while keeping complete, disjoint coverage. Check kind mismatch
+   before finite properness under FR-412's expected-reward exact contract.
 4. Use initial B with an original positive-cost outgoing operation; then
    use A-to-B with entry cost and an admitted positive-cost cycle reachable
    only after B. Offer only the first-hit rows and stopped target set.
@@ -75,9 +78,13 @@ does not qualify external transition/interpreter allocations or all AC-30.
   RankBroken; a nontight GO cannot justify minimum progress. Native maximum,
   terminal and improper closed classes retain infinity without finite
   documents. Zero value does not waive rank or properness checks.
-- Step 3 emits no native finite document despite finite initial minimum.
-  Forged trap rows reject RankBroken; missing rows reject Malformed at
-  values/ranking. No infinity becomes zero or an internal fault.
+- Step 3 emits a checked native document with exact finite minimum 1 and
+  the genuine trap infinity marker, as FR-201-AC-44 requires. A forged finite
+  zero at the independently infinite trap rejects InequalityFails at t before
+  finite properness; a moved marker at an independently finite key rejects
+  InequalityFails there. Missing trap rows reject Malformed at values.
+  Step 2's independently finite WAIT/GO key retains RankBroken for false
+  tight progress. No infinity becomes zero or an internal fault.
 - Step 4 charges entry B once, charges nothing at initial B or after B,
   and preserves exact stopped coverage and strict canonical transport.
   Extra rows reject coverage and extra targets refuse objective mismatch.

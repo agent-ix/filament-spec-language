@@ -469,6 +469,14 @@ impl ReferenceScope<'_, '_, '_, '_> {
 /// Internal operations on [`ReferenceScope`] used by higher replay layers.
 #[doc(hidden)]
 pub trait ReferenceScopeExt: Sized {
+    /// The original caller's cancellation and canonical identity ceiling.
+    fn resource_identity(
+        &self,
+    ) -> (
+        filament_semantic_value::identity_limits::IdentityLimits,
+        filament_exact::Cancel,
+    );
+    fn resource_key_error(&mut self, error: ModelKeyError) -> ReferenceCodecError;
     /// Complete one outer canonical admission before retaining the carrier.
     fn retain_carrier<E: From<ReferenceCodecError>>(
         &mut self,
@@ -531,6 +539,24 @@ pub trait ReferenceScopeExt: Sized {
 }
 
 impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
+    #[implements("FR-230-AC-78")]
+    fn resource_identity(
+        &self,
+    ) -> (
+        filament_semantic_value::identity_limits::IdentityLimits,
+        filament_exact::Cancel,
+    ) {
+        (
+            filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: self.limits.max_bytes(),
+            },
+            self.scope.cancel.clone(),
+        )
+    }
+    #[implements("FR-230-AC-78")]
+    fn resource_key_error(&mut self, error: ModelKeyError) -> ReferenceCodecError {
+        self.scope.stopped(error)
+    }
     #[implements("FR-277-AC-14")]
     fn retain_carrier<E: From<ReferenceCodecError>>(
         &mut self,

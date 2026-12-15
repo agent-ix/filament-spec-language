@@ -1409,6 +1409,8 @@ impl RecordingDocumentDiagnosticStorage {
 #[serde(bound(serialize = "D: ProjectedDiagnosticEncoding"))]
 pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     request_index: usize,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    selection: Option<Box<UnsupportedSelection>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     record: Option<OutcomeItemRecord>,
     /// The record's `result`; absent on a record settled by an
@@ -1545,6 +1547,9 @@ impl Serialize for ClauseRelationOutput<'_> {
 /// The settlement member of a terminal outcome item's `record` envelope.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 struct OutcomeItemRecord {
+    /// An analyze item carries the result inside its terminal record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<ItemLabel>,
     settled_by: accounting::AccountingSettlement,
     #[serde(skip_serializing_if = "Option::is_none")]
     backend: Option<String>,
@@ -1557,6 +1562,13 @@ struct OutcomeItemRecord {
     diagnostic: Option<ItemDiagnostic>,
 }
 
+/// FR-621 selection before negotiation. There is no request echo yet.
+#[derive(Debug, Serialize)]
+struct UnsupportedSelection {
+    claim_name: Option<String>,
+    request: (),
+}
+
 impl OutcomeItemRecord {
     #[implements("FR-286-AC-3", "FR-990-AC-20", "FR-621-AC-42")]
     fn from_terminal(record: &TerminalRecord, diagnostic: Option<ItemDiagnostic>) -> Self {
@@ -1567,6 +1579,7 @@ impl OutcomeItemRecord {
         };
         Self {
             settled_by,
+            result: None,
             backend: None,
             seed: None,
             witness_samples: None,
@@ -1595,9 +1608,10 @@ impl ProjectedDiagnosticEncoding for RecordedDiagnosticStream {}
 impl<D: ProjectedDiagnosticEncoding + ?Sized> ProjectedDiagnosticEncoding for &D {}
 
 impl<D> OutcomeItem<D> {
-    /// The actual written result, absent for a request disposition.
+    /// The actual written result, absent for an invalid-request disposition.
+    #[implements("FR-940-AC-83")]
     pub fn written_result(&self) -> Option<ItemLabel> {
-        self.result
+        self.result.or_else(|| self.record.as_ref()?.result)
     }
     /// Whether the stored cause member is omitted.
     pub fn cause_is_omitted(&self) -> bool {
@@ -1762,6 +1776,7 @@ impl<D> OutcomeItem<D> {
     ) -> Result<OutcomeItem<E>, (Self, F)> {
         let Self {
             request_index,
+            selection,
             record,
             result,
             label,
@@ -1796,6 +1811,7 @@ impl<D> OutcomeItem<D> {
         match convert(load_buffering_diagnostics) {
             Ok(load_buffering_diagnostics) => Ok(OutcomeItem {
                 request_index,
+                selection,
                 record,
                 result,
                 label,
@@ -1832,6 +1848,7 @@ impl<D> OutcomeItem<D> {
                 Err((
                     Self {
                         request_index,
+                        selection,
                         record,
                         result,
                         label,
@@ -2191,6 +2208,7 @@ impl RecordingHeaderStorage {
             row,
         );
         item.record = Some(OutcomeItemRecord {
+            result: None,
             settled_by: if record.settled_by_disposition() {
                 accounting::AccountingSettlement::Disposition
             } else {
@@ -3786,6 +3804,34 @@ pub fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
 }
 
 impl OutcomeItem {
+    /// A package family that cannot be projected settles by disposition
+    /// before any backend runs. Preserve its selected claim and scope.
+    #[implements("FR-940-AC-83", "FSpec-FR-521-AC-2", "FR-622-AC-3")]
+    pub fn unsupported_package_item(
+        index: RequestIndex,
+        claim_name: Option<&str>,
+        scoped: bool,
+    ) -> Self {
+        let mut record = TerminalRecord::disposition_unsupported(
+            index,
+            filament_semantic_value::catalog::CatalogCode::new(
+                "unsupported_construct",
+                "not-yet-implemented",
+            ),
+            serde_json::Map::new(),
+        );
+        let mut item = Self::from_terminal(&mut record);
+        item.selection = Some(Box::new(UnsupportedSelection {
+            claim_name: claim_name.map(str::to_owned),
+            request: (),
+        }));
+        if let Some(terminal) = &mut item.record {
+            terminal.result = item.result.take();
+        }
+        item.axes = scoped.then(|| OutcomeAxes::of_record(record.value(), true));
+        item
+    }
+
     /// Withhold conformance proof labels under RequireCertified while keeping
     /// the final item in sync with its settled terminal record.
     #[doc(hidden)]
@@ -4196,6 +4242,7 @@ impl OutcomeItem {
         };
         Self {
             request_index: record.request_index().get(),
+            selection: None,
             record: Some(OutcomeItemRecord::from_terminal(record, diagnostic.clone())),
             result: (!invalid_request).then_some(result),
             label: result,
@@ -4493,7 +4540,9 @@ impl OutcomeItem {
     ) -> Self {
         Self {
             request_index: index.get(),
+            selection: None,
             record: Some(OutcomeItemRecord {
+                result: None,
                 settled_by: accounting::AccountingSettlement::Disposition,
                 backend: None,
                 seed: None,
@@ -4660,7 +4709,9 @@ impl OutcomeItem {
     ) -> Self {
         Self {
             request_index: request_index.get(),
+            selection: None,
             record: Some(OutcomeItemRecord {
+                result: None,
                 settled_by: accounting::AccountingSettlement::Result,
                 backend: None,
                 seed: None,
@@ -4743,6 +4794,7 @@ impl OutcomeItem {
         let record = item_record(report)?;
         Ok(Self {
             request_index: request_index.get(),
+            selection: None,
             record: None,
             result: Some(result),
             label: result,
@@ -7222,6 +7274,7 @@ fn replay_row_output_failure(row_position: usize, error: &CauseCodecError) -> Ou
         .with_diagnostics(vec![diagnostic])
 }
 
+#[implements("FR-286-AC-21")]
 fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
     match refusal {
         ReplayRefusal::WitnessCodec(error) => match error.catalog().0 {
@@ -7238,6 +7291,11 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::ObservedTemporalRefusal(fsl_eval::temporal::TemporalRefusal::Fault(_))
         | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => None,
         ReplayRefusal::ConsumingUse { .. }
+        | ReplayRefusal::NativeProtocolKey(_)
+        | ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::InitialMapping(_)
+        | ReplayRefusal::NativeExpansion(_)
+        | ReplayRefusal::Provision(_)
         | ReplayRefusal::FamilyIncomplete(_)
         | ReplayRefusal::Request(_)
         | ReplayRefusal::Package(_)
@@ -7248,6 +7306,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::SourceCount(_)
         | ReplayRefusal::PackageSources(_)
         | ReplayRefusal::PackageRead(_)
+        | ReplayRefusal::PackageWireRead(_)
         | ReplayRefusal::CatalogPackage(_)
         | ReplayRefusal::DependencySources { .. }
         | ReplayRefusal::DependencySelections(_)

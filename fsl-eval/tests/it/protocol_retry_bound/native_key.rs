@@ -11,9 +11,54 @@ use fsl_eval::simulation::protocol::{MemoryModel, RestKind, Status};
 use fsl_eval::simulation::TransitionSystem;
 use serde_json::Value as Json;
 
-// This is the caller's actual ModelKeyBudget seam, not a simulated engine.
-// ReferenceBudget identity and native-join ownership are exercised separately
-// through the original-subject prefix factory.
+#[test]
+#[trace("FR-1051-AC-43", "FR-259-AC-6", "FR-259-AC-7")]
+fn canonical_protocol_keys_use_the_selected_owner_identity_allowance() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::simulation::SubjectSystem;
+    use fsl_foundation::diagnostic::EncodingRefusal;
+    use fsl_foundation::Setting;
+
+    let fixture = fixture(1);
+    let identity = IdentityLimits {
+        input_bytes: 1_000_003,
+    };
+    let selected = system(&fixture).with_identity_limits(identity);
+    let state = selected.try_initial().unwrap().remove(0);
+    let transition = selected.successors(&state).unwrap().successors.remove(0).0;
+    let key = SubjectSystem::canonical_state_key(&selected, &state).unwrap();
+    assert_eq!(
+        key.as_bytes(),
+        selected
+            .encoded_state_key(&state, identity)
+            .unwrap()
+            .as_bytes()
+    );
+    assert_eq!(
+        SubjectSystem::transition_key(&selected, &transition).unwrap(),
+        selected
+            .encoded_transition_key(&transition, identity)
+            .unwrap()
+    );
+
+    let restricted = selected.with_identity_limits(IdentityLimits { input_bytes: 0 });
+    for error in [
+        SubjectSystem::canonical_state_key(&restricted, &state).map(|key| key.as_bytes().to_vec()),
+        SubjectSystem::transition_key(&restricted, &transition),
+    ] {
+        match error {
+            Err(EncodingRefusal::Limit(limit)) => {
+                assert_eq!(limit.setting(), Setting::IdentityInputBytes);
+                assert_eq!(limit.configured_bound(), 0);
+                assert!(limit.actual() > 0);
+            }
+            other => panic!("the original owner bound refuses without a fresh grant: {other:?}"),
+        }
+    }
+}
+
+// The caller's actual ModelKeyBudget seam. ReferenceBudget identity and native
+// join ownership are exercised through the original-subject prefix factory.
 struct KeyBudget {
     work: u64,
     storage: usize,

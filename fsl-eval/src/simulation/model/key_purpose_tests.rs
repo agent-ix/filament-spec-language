@@ -64,6 +64,17 @@ impl ModelRestoreBudget for Caller<'_> {
 }
 
 fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
+    fixture_with_source(
+        b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.model.complete/v1\"; model M = \"example/config-version\"; function noop using v(): Boolean pure { true }",
+        run,
+    )
+}
+
+/// The same native source/package owners for sibling model API controls.
+pub(super) fn fixture_with_source(
+    source: &[u8],
+    run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>),
+) {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     let packages = fsl_model_intake::package_input([include_bytes!(
         "../../../../examples/config-version/model.semantic-ir.json"
@@ -75,7 +86,7 @@ fn fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>)) {
         &parser,
         fsl_foundation::SourceIdentity::new("test", "key-purpose"),
         "key-purpose.native",
-        b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.model.complete/v1\"; model M = \"example/config-version\"; function noop using v(): Boolean pure { true }",
+        source,
         fsl_cst::SyntaxLimits::default(),
     ).expect("original native source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

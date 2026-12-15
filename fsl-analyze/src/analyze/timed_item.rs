@@ -36,7 +36,7 @@ use super::clause_item::{
 };
 use super::items::{
     admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,
-    INVALID_VALUE, NOT_YET,
+    INVALID_VALUE,
 };
 use super::{
     AnalyzeItem, AnalyzeLimits, EngineBounds, EngineReport, Refusal, SourceProvision,
@@ -178,6 +178,7 @@ fn run(
     let Ok(name) = clause_name(node) else {
         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
     };
+    let replay_exploration = fsl_eval::simulation::ExplorationLimits::default();
     let inputs = ReplayInputs {
         cancel,
         reference_budget: super::clause_item::replay_budget(system.input()),
@@ -189,7 +190,7 @@ fn run(
         max_candidates: form.max_candidates,
         timed: Some(TimedReplay {
             model: model.to_owned(),
-            exploration: fsl_eval::simulation::ExplorationLimits::default(),
+            exploration: replay_exploration,
             max_clocks,
             digital: false,
         }),
@@ -205,6 +206,7 @@ fn run(
         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
     };
     let item = TimedItem {
+        exploration: replay_exploration,
         request: ZoneCheckRequest {
             subject: &timed,
             item: ZoneCheckItem::Clause {
@@ -212,7 +214,7 @@ fn run(
                 letters: &letters,
             },
             obligation: ItemObligation {
-                subject: (),
+                subject: serde_json::Value::Null,
                 kind: ObligationKind::Authored(fsl_replay::node_occurrence(node)),
                 reductions: ObligationReductions::default(),
             },
@@ -220,6 +222,7 @@ fn run(
             reductions: &reductions,
         },
         certificate: ZoneCertificateRequest {
+            identity: system.identity_limits(),
             subject: certificate_subject,
             package_provision: Ok(None),
             model,
@@ -229,33 +232,28 @@ fn run(
             },
         },
         certificate_limits: certificate_limits(&limits.engines),
-        replay: Box::new(|payload, cancel, output_owner| {
-            let inputs = ReplayInputs { cancel, ..inputs };
-            replay_over(
-                &inputs,
-                ReplayShape {
-                    target: RequestTargetWire::state_clause(name.clone()),
-                    members: ReplayTargetMembers::state_clause(name.clone()),
-                    node: node.identity().clone(),
-                    occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
-                    transcript: CLAUSE_TRANSCRIPT,
-                },
-                payload,
-                output_owner,
-            )
-        }),
+        replay: super::clause_item::source_replay_data(
+            &inputs,
+            ReplayShape {
+                target: RequestTargetWire::state_clause(name.clone()),
+                members: ReplayTargetMembers::state_clause(name.clone()),
+                node: node.identity().clone(),
+                occurrence: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
+                transcript: CLAUSE_TRANSCRIPT,
+            },
+        ),
     };
     settle_zone_item_with_claim(index, item, output_owner, cancel, claim)
 }
 
 /// The refusal of a timed subject the request's binding cannot build: an
 /// unbounded root needs a bound (as zone search maps it), a clock owner with
-/// no universe is a defect of the binding, nested unbounded clock collections
-/// are unsupported, and a walk of the model's root types that reaches its stage
+/// no universe is a defect of the binding, and a walk of the model's root
+/// types that reaches its stage
 /// limit is a resource stop (`incomplete`). Only the refusals the package and the
 /// checker rule out (a missing timed model, a broken extent check) stay an
 /// engine fault.
-#[implements("FR-239-AC-4")]
+#[implements("FR-239-AC-4", "FR-230-AC-78")]
 pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
     if let TimedSubjectRefusal::NotSimulated(refusal) = refusal {
         if let Some(requested) = refusal.allocation_requested() {
@@ -267,8 +265,14 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
     }
     match refusal {
         TimedSubjectRefusal::NotSimulated(NotSimulated::RequiresBound(_)) => Refusal::RequiresBound,
+        TimedSubjectRefusal::Cancelled(source) => {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
+        }
+        TimedSubjectRefusal::Construction(stop) if stop.limit.is_some() => {
+            Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+        }
+        TimedSubjectRefusal::Construction(stop) => Refusal::Failed(stop.cause),
         TimedSubjectRefusal::Unbounded { .. } => Refusal::Failed(INVALID_VALUE),
-        TimedSubjectRefusal::NestedUnboundedCollection { .. } => Refusal::Unsupported(NOT_YET),
         TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
             match classify_extent_failure(failure) {
                 ExtentFailureDisposition::ResourceExhausted => {
@@ -439,6 +443,7 @@ pub(super) fn zone_derived_item<'a>(
                     Ok(timed) => timed,
                     Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
                 };
+                let replay_exploration = fsl_eval::simulation::ExplorationLimits::default();
                 let inputs = ReplayInputs {
                     cancel,
                     reference_budget: super::clause_item::replay_budget(system.input()),
@@ -450,7 +455,7 @@ pub(super) fn zone_derived_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: Some(TimedReplay {
                         model: model.clone(),
-                        exploration: fsl_eval::simulation::ExplorationLimits::default(),
+                        exploration: replay_exploration,
                         max_clocks,
                         digital: false,
                     }),
@@ -478,11 +483,12 @@ pub(super) fn zone_derived_item<'a>(
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
                 let item = TimedItem {
+                    exploration: replay_exploration,
                     request: ZoneCheckRequest {
                         subject: &timed,
                         item: zone_item,
                         obligation: ItemObligation {
-                            subject: (),
+                            subject: serde_json::Value::Null,
                             kind: obligation,
                             reductions: ObligationReductions::default(),
                         },
@@ -490,6 +496,7 @@ pub(super) fn zone_derived_item<'a>(
                         reductions: &reductions,
                     },
                     certificate: ZoneCertificateRequest {
+                        identity: system.identity_limits(),
                         subject: certificate_subject,
                         package_provision: Ok(None),
                         model: &model,
@@ -498,65 +505,16 @@ pub(super) fn zone_derived_item<'a>(
                     },
                     certificate_limits: certificate_limits(&limits.engines),
                     replay: joined_replay(
-                        Box::new(|payload, cancel, output_owner| {
-                            let inputs = ReplayInputs { cancel, ..inputs };
-                            super::clause_item::poll_replay_cancel(inputs.cancel)?;
-                            let emission = crate::provider::emit_selected(
-                                inputs.package,
-                                &super::clause_item::clock_selections(
-                                    inputs.package,
-                                    inputs.provision,
-                                ),
-                                inputs.limits.subject.emit,
-                            )
-                            .map_err(|_| {
-                                fsl_replay::ReplayRefusal::Fault(
-                                    filament_semantic_value::catalog::InternalFault::new(
-                                        "analyze",
-                                        "package-emission",
-                                    ),
-                                )
-                            })?;
-                            let package = super::clause_item::read_package(
-                                emission.package().bytes(),
-                                inputs.limits,
-                            )?;
-                            let (wire, target, envelope) = request_and_envelope_model_subject(
-                                WireParts {
-                                    package,
-                                    dependencies: super::request::dependency_wires(inputs.package),
-                                    binding: inputs.binding,
-                                    limits: inputs.limits,
-                                    byte_provision: inputs.provision.wire_entries(),
-                                    backend: inputs.backend,
-                                    invocation: None,
-                                    source_observation: inputs.source_observation,
-                                },
-                                &claim,
-                                payload,
-                                output_owner,
-                            )?;
-                            fsl_replay::replay_model_subject(
-                                wire,
-                                inputs.binding.packages,
-                                fsl_replay::ModelSubjectReplayEvidence {
-                                    target,
-                                    subject: &ModelTraceSubject {
-                                        timed: inputs.timed.clone(),
-                                        initial: inputs.binding.initial.clone(),
-                                        universes: inputs.binding.universes.clone(),
-                                        expansion: ExpansionLimits {
-                                            max_candidates: inputs.max_candidates,
-                                        },
-                                        stutter_closure: inputs.stutter_closure,
-                                    },
-                                    envelope: &envelope,
-                                },
-                                inputs.reference_budget.clone(),
-                                inputs.limits.replay,
-                                inputs.cancel,
-                            )
-                        }),
+                        super::clause_item::source_replay_data(
+                            &inputs,
+                            ReplayShape {
+                                target: RequestTargetWire::default(),
+                                members: Default::default(),
+                                node: claim.node().clone(),
+                                occurrence: claim.clone(),
+                                transcript: CLAUSE_TRANSCRIPT,
+                            },
+                        ),
                         package.checked().terminal_keys(),
                     ),
                 };
@@ -669,8 +627,7 @@ mod tests {
     }
 
     /// A clock owner with no universe is a defect of the request's binding,
-    /// nested unbounded clock collections remain unsupported and a missing
-    /// timed model, which the package rules out, stays a fault.
+    /// and a missing timed model, which the package rules out, stays a fault.
     #[trace("TC-694", "FR-239-AC-4")]
     #[test]
     fn a_timed_subject_refusal_is_typed_by_what_causes_it() {
@@ -706,10 +663,6 @@ mod tests {
             clock: "x".to_owned(),
         });
         assert_eq!(code(unbounded), Some(INVALID_VALUE));
-        let nested = subject_refusal(&TimedSubjectRefusal::NestedUnboundedCollection {
-            clock: "x".to_owned(),
-        });
-        assert!(matches!(nested, Refusal::Unsupported(found) if found == NOT_YET));
         let absent = subject_refusal(&TimedSubjectRefusal::NoTimedModel {
             model: "M".to_owned(),
         });

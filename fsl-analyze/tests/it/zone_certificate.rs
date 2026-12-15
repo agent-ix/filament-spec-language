@@ -6,10 +6,10 @@
 //! The certificates are the zone search's own; each tampering edits one
 //! part of a valid certificate.
 
+pub(crate) mod admission;
 mod false_claim_tests;
 mod mutation_tests;
 mod terminal_classification;
-pub(crate) mod admission;
 
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
@@ -124,12 +124,13 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
     let (world, certificate) = no_late_reply();
     let forged = with_unclosed_zone(&certificate, certificate.nodes.len() - 1);
     let other = ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::DeadlockFreedom,
         reductions: fsl_route::reductions::ObligationReductions::default(),
     };
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -326,6 +327,7 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
     let clause_node = &refused.package.checked().temporal_clauses()[0];
     let check = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: refused.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -467,12 +469,13 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
 fn identity_and_budgets_are_checked_first() {
     let (world, certificate) = no_late_reply();
     let other = ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::DeadlockFreedom,
         reductions: fsl_route::reductions::ObligationReductions::default(),
     };
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -708,10 +711,16 @@ fn a_missing_zone_successor_cannot_be_certified_by_the_caller() {
     };
     let record = settle_zone_check(
         ZoneItem::Outcome(&tampered),
+        crate::zone_replay::settlement_request(
+            &world,
+            fsl_replay::CertifiedItem::Clause {
+                claim: crate::zone_search::claim_occurrence(&world),
+            },
+            CertificateCheckLimits::default(),
+            Default::default(),
+            &Cancel::new(),
+        ),
         &mut owner,
-        &Cancel::new(),
-        || crate::zone_search::proof_inputs(&world, CertificateCheckLimits::default()),
-        |_, _| Err(fault()),
     )
     .expect("settlement");
     assert!(
@@ -742,10 +751,16 @@ fn a_zone_proof_settles_through_the_core_checker() {
     let mut settle = |outcome: &Outcome| {
         settle_zone_check(
             ZoneItem::Outcome(outcome),
+            crate::zone_replay::settlement_request(
+                &world,
+                fsl_replay::CertifiedItem::Clause {
+                    claim: crate::zone_search::claim_occurrence(&world),
+                },
+                CertificateCheckLimits::default(),
+                Default::default(),
+                &Cancel::new(),
+            ),
             &mut output_admission,
-            &Cancel::new(),
-            || crate::zone_search::proof_inputs(&world, CertificateCheckLimits::default()),
-            |_, _owner| Err(fault()),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -796,10 +811,16 @@ fn a_settles_proof_settles_through_the_core_checker() {
     let mut settle = |outcome: &Outcome| {
         settle_zone_check(
             ZoneItem::Outcome(outcome),
+            crate::zone_replay::settlement_request(
+                &world,
+                fsl_replay::CertifiedItem::Clause {
+                    claim: crate::zone_search::claim_occurrence(&world),
+                },
+                CertificateCheckLimits::default(),
+                Default::default(),
+                &Cancel::new(),
+            ),
             &mut output_admission,
-            &Cancel::new(),
-            || crate::zone_search::proof_inputs(&world, CertificateCheckLimits::default()),
-            |_, _owner| Err(fault()),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -828,7 +849,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
 /// it is checked as a proof of that clause.
 pub(crate) fn retarget(mut certificate: Certificate, world: &World) -> Certificate {
     certificate.obligation = ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::Authored(fsl_replay::node_occurrence(
             &world.package.checked().temporal_clauses()[0],
         )),
@@ -1212,6 +1233,7 @@ fn an_identity_mismatch_names_both_identities() {
     let (world, certificate) = no_late_reply();
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -1245,11 +1267,10 @@ fn an_identity_mismatch_names_both_identities() {
 
 /// FR-235 over a checker refusal: a certificate the checker refuses as
 /// naming another item settles `Inconclusive(ReplayRefused(stale_dependency))`,
-/// as FR-127's row for a certificate of another package, and any other
-/// refusal settles `failed`, never a verdict.
+/// as FR-127's row for a certificate of another package.
 #[trace("TC-690")]
 #[test]
-fn a_refused_certificate_check_settles_stale_or_failed() {
+fn a_refused_certificate_check_settles_stale() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1258,35 +1279,27 @@ fn a_refused_certificate_check_settles_stale_or_failed() {
 
     let world = rpc(4);
     let proof = claim(&world, ZoneCheckLimits::default(), &Cancel::new());
-    let ZoneCheckOutcome::Holds { certificate, .. } = &proof else {
+    let ZoneCheckOutcome::Holds { .. } = &proof else {
         panic!("a proof");
     };
-    let mut settle = |refusal: fsl_replay::ZoneCertificateRefusal<ItemObligation<&'static str>>| {
-        settle_zone_check(
-            ZoneItem::Outcome(&proof),
-            &mut output_admission,
-            &Cancel::new(),
-            || Err(refusal),
-            |_, _owner| Err(fault()),
-        )
-        .expect("the fixture native construction succeeds")
-    };
+    let cancel = Cancel::new();
+    let mut request = crate::zone_replay::settlement_request(
+        &world,
+        fsl_replay::CertifiedItem::Clause {
+            claim: crate::zone_search::claim_occurrence(&world),
+        },
+        CertificateCheckLimits::default(),
+        Default::default(),
+        &cancel,
+    );
+    request.obligation.kind = ObligationKind::DeadlockFreedom;
+    let record = settle_zone_check(ZoneItem::Outcome(&proof), request, &mut output_admission)
+        .expect("the independent checker refuses the conflicting item data");
     assert!(matches!(
-        (settle(fsl_replay::ZoneCertificateRefusal::ObligationMismatch {
-            certificate: Box::new(certificate.obligation.clone()),
-            item: Box::new(certificate.obligation.clone()),
-        }))
-        .value()
-        .native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
             fsl_foundation::diagnostic::Code::StaleDependency
         ))
-    ));
-    assert!(matches!(
-        (settle(fsl_replay::ZoneCertificateRefusal::UnsupportedItem))
-            .value()
-            .native_value(),
-        TerminalValue::Failed
     ));
 }
 
@@ -1450,7 +1463,11 @@ pub(crate) fn never_reset_world() -> World {
 }
 
 fn guarded_ping_world(never_reset: bool) -> World {
-    let (guard, reset) = if never_reset { ("self.y <= 0 ms", "x") } else { ("self.y > 0 ms", "y") };
+    let (guard, reset) = if never_reset {
+        ("self.y <= 0 ms", "x")
+    } else {
+        ("self.y > 0 ms", "y")
+    };
     quiet(
         &["x", "y"],
         &[
@@ -1460,13 +1477,15 @@ fn guarded_ping_world(never_reset: bool) -> World {
         ],
         "",
         DENSE,
-        &format!("pre Ping using v on M::Call::ping {{ self.phase = 0 and {guard} }}\n\
+        &format!(
+            "pre Ping using v on M::Call::ping {{ self.phase = 0 and {guard} }}\n\
          post Pinged using v on M::Call::ping {{ self.{reset} = 0 ms }}\n\
          pre Go using v on M::Call::go {{ self.phase = 0 }}\n\
          post Gone using v on M::Call::go {{ self.phase = 1 }}\n\
          pre Tock using v on M::Call::tock {{ self.phase = 1 and self.x >= 1 ms }}\n\
          post Tocked using v on M::Call::tock {{ self.phase = 0 and self.x = 0 ms }}\n\
-         time invariant Bounded when {{ true }} {{ self.x <= 1 ms }}\n"),
+         time invariant Bounded when {{ true }} {{ self.x <= 1 ms }}\n"
+        ),
     )
 }
 

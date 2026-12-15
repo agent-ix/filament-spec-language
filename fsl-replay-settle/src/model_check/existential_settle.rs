@@ -66,6 +66,16 @@ impl ExistentialRecord {
 
 /// Settle one HP-5 object binding over the original checked subject.
 ///
+/// ```compile_fail,E0308
+/// use fsl_foundation::budget::OutputAdmission;
+/// use fsl_replay_settle::model_check::existential_settle::settle_existential;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42")]
+/// fn callback(owner: &mut OutputAdmission) {
+///     let _ = settle_existential(&|| unreachable!(), todo!(), todo!(), owner, todo!());
+/// }
+/// ```
+///
 /// # Errors
 ///
 /// Refuses an inconsistent subject, binding or missing proof certificate.
@@ -83,6 +93,16 @@ pub fn settle_existential(
 }
 
 /// Settle an HP-5 binding from admitted package bytes and package model facts.
+///
+/// ```compile_fail,E0308
+/// use fsl_foundation::budget::OutputAdmission;
+/// use fsl_replay_settle::model_check::existential_settle::settle_package_existential;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42")]
+/// fn callback(owner: &mut OutputAdmission) {
+///     let _ = settle_package_existential(&|| unreachable!(), todo!(), todo!(), owner, todo!());
+/// }
+/// ```
 ///
 /// # Errors
 /// Refuses an inconsistent package form, binding or missing proof certificate.

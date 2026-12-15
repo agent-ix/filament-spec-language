@@ -228,11 +228,13 @@ fn a_run_over_the_budget_stops_and_settles_incomplete() {
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
     let record = settle_refinement_safety(
         outcome,
-        &limits,
-        &certified(&world, b),
+        &fsl_replay::RefinementReplayRequest {
+            subject: certified(&world, b),
+            limits,
+            cancel: &Cancel::new(),
+            retained: None,
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_| panic!("a stopped run has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -391,7 +393,6 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         value: b,
     };
     assert_eq!(limit, reached);
-    let limits = ModelCheckLimits::default();
     let analyze_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
@@ -400,11 +401,8 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
             counterexample: Box::new(payload),
             stats: Default::default(),
         },
-        &limits,
-        &certified(&world, b),
+        &replay_request,
         &mut output_admission,
-        &Cancel::new(),
-        |payload| replay_refinement_trace(&replay_request, payload),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

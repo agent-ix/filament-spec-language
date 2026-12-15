@@ -84,7 +84,7 @@ fn a_verified_certificate_settles_every_record_certified() {
                     certificate,
                     hypotheses,
                     certificate_limits: CertificateCheckLimits::default(),
-                    replay_initial: Box::new(|| panic!("no initial counterexample")),
+                    replay_initial: None,
                 },
                 &Cancel::new(),
             )
@@ -109,7 +109,7 @@ fn a_verified_certificate_settles_every_record_certified() {
                 certificate: None,
                 hypotheses: Vec::new(),
                 certificate_limits: CertificateCheckLimits::default(),
-                replay_initial: Box::new(|| panic!("no initial counterexample")),
+                replay_initial: None,
             },
             &Cancel::new(),
         );
@@ -173,7 +173,7 @@ fn settle(
             certificate,
             hypotheses,
             certificate_limits: CertificateCheckLimits::default(),
-            replay_initial: Box::new(|| panic!("no initial counterexample")),
+            replay_initial: None,
         },
         &Cancel::new(),
     )

@@ -156,7 +156,7 @@ pub(crate) fn rpc_model(
 pub(crate) const SUBJECT: &str = "c";
 
 /// An outcome over [`SUBJECT`].
-pub(crate) type Outcome = ZoneCheckOutcome<&'static str>;
+pub(crate) type Outcome = ZoneCheckOutcome<serde_json::Value>;
 
 /// The `claim` occurrence of `world`'s first clause.
 pub(crate) fn claim_occurrence(world: &World) -> OccurrenceKey {
@@ -187,7 +187,7 @@ pub(crate) fn claim_with(
                 letters: &letters,
             },
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::Authored(claim_occurrence(world)),
                 reductions: fsl_route::reductions::ObligationReductions::default(),
             },
@@ -220,7 +220,7 @@ pub(crate) fn deadlock_result(
             subject: &timed,
             item: ZoneCheckItem::DeadlockFreedom,
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::DeadlockFreedom,
                 reductions: fsl_route::reductions::ObligationReductions::default(),
             },
@@ -325,29 +325,29 @@ pub(crate) fn operation(certificate: &Certificate, edge: usize) -> &'static str 
 }
 
 /// FR-244's certificate of a proof of an item over [`SUBJECT`].
-pub(crate) type Certificate = StoredZoneCertificate<ItemObligation<&'static str>>;
+pub(crate) type Certificate = StoredZoneCertificate<ItemObligation<serde_json::Value>>;
 
 /// A certificate the core's check reads: the engine's stored form or the
 /// checker's own.
 pub(crate) trait Checkable {
     /// The certificate as the checker reads it.
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<&'static str>>;
+    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>;
 }
 
 impl Checkable for Certificate {
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<&'static str>> {
+    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
         fsl_replay::read_stored_certificate(&self).expect("a matrix")
     }
 }
 
 impl Checkable for Box<Certificate> {
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<&'static str>> {
+    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
         (**self).checked()
     }
 }
 
-impl Checkable for fsl_replay::ZoneCertificate<ItemObligation<&'static str>> {
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<&'static str>> {
+impl Checkable for fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
+    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
         self.clone()
     }
 }
@@ -358,7 +358,7 @@ pub(crate) fn check(
     world: &World,
     certificate: &impl Checkable,
     limits: CertificateCheckLimits,
-) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<serde_json::Value>>> {
     check_over(world, world.request(), certificate, limits)
 }
 
@@ -368,7 +368,7 @@ pub(crate) fn check_over(
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
     certificate: &impl Checkable,
     limits: CertificateCheckLimits,
-) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<serde_json::Value>>> {
     let certificate = &certificate.checked();
     let node = &world.package.checked().temporal_clauses()[0];
     let item = match certificate.obligation.kind {
@@ -380,6 +380,7 @@ pub(crate) fn check_over(
     };
     check_zone_certificate(
         ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&simulation, Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -420,7 +421,7 @@ pub(crate) fn request(world: &World) -> Result<Outcome, ZoneCheckRefusal> {
                 letters: &letters,
             },
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::Authored(claim_occurrence(world)),
                 reductions: fsl_route::reductions::ObligationReductions::default(),
             },
