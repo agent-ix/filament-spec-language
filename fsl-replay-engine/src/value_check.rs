@@ -54,7 +54,6 @@ use fsl_replay_base::limits::AccountingLimits;
 use fsl_replay_base::outcome::label::kernel_undefined_reason;
 use ix_trace_rs::implements;
 
-use fsl_replay_base::value_check::domain_walk;
 use fsl_replay_base::value_check::vocabulary;
 pub use vocabulary::{
     Assignment, ParameterDomain, UndefinedAt, UnsupportedDomain,

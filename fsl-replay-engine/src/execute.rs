@@ -54,7 +54,7 @@ use fsl_replay_certificate_check::request::ReplayRequest;
 #[cfg(test)]
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_base::result::{
-    EvaluatedValue, HybridReplayRecord, HybridReplayResult, HybridReplaySettlement, InputArmResult,
+    EvaluatedValue, HybridReplayRecord, HybridReplaySettlement, InputArmResult,
     ObservedTemporalResult, ReplayResult, ReplayResultVerdict, WitnessArmResult, WitnessCheck,
 };
 use fsl_replay_base::shared_wire::LocatedReason;
@@ -98,7 +98,6 @@ pub use parity_identity::{
 };
 pub use refusal::ReplayRefusal;
 pub(crate) use refusal::causes::{
-    ClauseIdentityMismatch, FrameIdentityMismatch, MalformedOperationReason,
     ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal, ScalarIdentityMismatch,
     Unresolved,
 };

@@ -679,9 +679,9 @@ fn body_holds_call_at(root: CheckedNode<'_>, site: &Location) -> bool {
     false
 }
 
+test_support_public!(pub(crate),
 /// Whether a checked node's FR-322 semantic form is the function application.
 #[ix_trace_rs::string_edge]
-test_support_public!(pub(crate),
 fn is_call_form(form: &str) -> bool {
     form == "call"
 }
