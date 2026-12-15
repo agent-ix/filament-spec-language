@@ -97,20 +97,24 @@ fn with_witness(mut wire: ReplayRequestWire) -> ReplayRequestWire {
 fn assert_refusal(wire: ReplayRequestWire, expected: ReplayRequestRefusal) {
     for arm in [with_witness(wire.clone()), wire] {
         for package in [false, true] {
-            let refusal = run(arm.clone(), package).expect_err("invalid provenance refused");
-            assert_eq!(refusal.code(), expected.code(), "{refusal:?}");
-            assert_eq!(refusal.cause(), Some("invalid-value"), "{refusal:?}");
-            assert_eq!(
-                refusal.pointer().as_deref(),
-                expected.pointer(),
-                "{refusal:?}"
-            );
-            let ReplayRefusal::Request(found) = refusal else {
-                panic!("expected a request refusal: {refusal:?}");
-            };
-            assert_eq!(found, expected);
+            assert_route_refusal(arm.clone(), package, &expected);
         }
     }
+}
+
+fn assert_route_refusal(wire: ReplayRequestWire, package: bool, expected: &ReplayRequestRefusal) {
+    let refusal = run(wire, package).expect_err("invalid provenance refused");
+    assert_eq!(refusal.code(), expected.code(), "{refusal:?}");
+    assert_eq!(refusal.cause(), Some("invalid-value"), "{refusal:?}");
+    assert_eq!(
+        refusal.pointer().as_deref(),
+        expected.pointer(),
+        "{refusal:?}"
+    );
+    let ReplayRefusal::Request(found) = refusal else {
+        panic!("expected a request refusal: {refusal:?}");
+    };
+    assert_eq!(&found, expected);
 }
 
 fn observation_failure(cause: InvocationIdentityCause) -> ReplayRequestRefusal {
@@ -124,6 +128,103 @@ fn edit_document(wire: &mut ReplayRequestWire, index: usize, edit: impl FnOnce(&
     let mut document: Value = serde_json::from_slice(&wire.documents[index]).unwrap();
     edit(&mut document);
     wire.documents[index] = serde_json::to_vec(&document).unwrap();
+}
+
+fn claim_free_without_source_invocation(mut wire: ReplayRequestWire, package: bool) {
+    wire.source = ReplaySource::ClaimFree;
+    wire.source_invocation = None;
+    assert_route_refusal(
+        wire,
+        package,
+        &observation_failure(InvocationIdentityCause::SourceUnavailable),
+    );
+}
+
+#[trace("FR-071-AC-33")]
+#[test]
+fn source_replay_refuses_claim_free_before_argument_binding() {
+    claim_free_without_source_invocation(fixture(), false);
+}
+
+#[trace("FR-071-AC-33")]
+#[test]
+fn strict_replay_refuses_claim_free_before_argument_binding() {
+    claim_free_without_source_invocation(fixture(), true);
+}
+
+fn nullary_fixture() -> ReplayRequestWire {
+    const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        function p using v(): Boolean pure { false }\n";
+    let mut wire = fixture();
+    let (authority, identity, bytes) = &mut wire.byte_provision[0];
+    *bytes = SOURCE.as_bytes().to_vec();
+    let name = super::QualifiedName::new(vec![super::Identifier::new("p").unwrap()]).unwrap();
+    let site = super::call_site(
+        &fsl_cst::ParserContext::new(),
+        super::SourceIdentity::new(authority.as_str(), identity.as_str()),
+        super::CallSiteUnit::new("fixture", "unit.native", bytes),
+        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        &super::DependencyInput::default(),
+        &super::RequestClocks::default(),
+        &name,
+    )
+    .unwrap();
+    assert!(site.site.parameters.is_empty());
+    wire.package =
+        super::ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap();
+    wire.replay_target = super::RequestTargetWire::function(name, site.site.declaration.clone());
+    wire.obligation_identity = site.site.obligation_identity().clone();
+    wire.source = ReplaySource::Input(Vec::new());
+    wire
+}
+
+#[trace("FR-071-AC-33", "FSpec-FR-197-AC-24", "FSpec-FR-197-AC-29")]
+#[test]
+fn both_routes_replay_supplied_nullary_input_without_parameters() {
+    let wire = nullary_fixture();
+    assert_input(wire.clone(), false);
+    assert_input(wire, true);
+}
+
+#[trace("FR-071-AC-33")]
+#[test]
+fn source_replay_refuses_claim_free_even_without_parameters() {
+    claim_free_without_source_invocation(nullary_fixture(), false);
+}
+
+#[trace("FR-071-AC-33")]
+#[test]
+fn strict_replay_refuses_claim_free_even_without_parameters() {
+    claim_free_without_source_invocation(nullary_fixture(), true);
+}
+
+fn malformed_pre_reference(package: bool) {
+    let mut wire = fixture();
+    edit_document(&mut wire, 0, |document| {
+        document["pre"]["identity"]
+            .as_object_mut()
+            .unwrap()
+            .remove("identity")
+            .unwrap();
+    });
+    assert_route_refusal(
+        wire,
+        package,
+        &observation_failure(InvocationIdentityCause::Invalid),
+    );
+}
+
+#[trace("FR-071-AC-33", "FSpec-FR-197-AC-27", "FSpec-FR-197-AC-29")]
+#[test]
+fn source_replay_refuses_malformed_pre_reference_at_observation() {
+    malformed_pre_reference(false);
+}
+
+#[trace("FR-071-AC-33", "FSpec-FR-197-AC-27", "FSpec-FR-197-AC-29")]
+#[test]
+fn strict_replay_refuses_malformed_pre_reference_at_observation() {
+    malformed_pre_reference(true);
 }
 
 #[trace(
