@@ -1986,6 +1986,7 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, preparation)?;
         }
+        projection.validate_dispatch_locations(preparation)?;
         Ok(projection)
     }
 
@@ -2054,6 +2055,7 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, preparation)?;
         }
+        projection.validate_dispatch_locations(preparation)?;
         Ok(projection)
     }
 }

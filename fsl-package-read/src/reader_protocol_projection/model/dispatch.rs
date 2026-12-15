@@ -26,6 +26,81 @@ struct Candidate {
 }
 
 impl ReaderProtocolProjection {
+    /// Only a term of a reached body or guard needs a captured location.
+    /// Literal bodies have no such rows. QSL-4832 owns captures for functions
+    /// whose declaration belongs to a different model package.
+    #[implements("FR-940-AC-86", "FR-226-AC-13")]
+    pub(in super::super) fn validate_dispatch_locations(
+        &self,
+        caller: Option<&dyn ReaderProvision>,
+    ) -> Result<(), BuildError> {
+        for call in &self.dispatch {
+            for table in &call.tables {
+                if let Some(caller) = caller {
+                    caller.work(1).map_err(|_| BuildError::Preparation)?;
+                }
+                for candidate in &table.candidates {
+                    for index in std::iter::once(candidate.body).chain(candidate.guard) {
+                        self.validate_dispatch_function(index, caller)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-940-AC-86", "FR-226-AC-13")]
+    fn validate_dispatch_function(
+        &self,
+        index: usize,
+        caller: Option<&dyn ReaderProvision>,
+    ) -> Result<(), BuildError> {
+        if let Some(caller) = caller {
+            caller.work(1).map_err(|_| BuildError::Preparation)?;
+        }
+        let function = self
+            .functions
+            .get(index)
+            .ok_or_else(|| fault("reader-dispatch-function-is-retained"))?;
+        if function.body_location.is_some() {
+            return Ok(());
+        }
+        let order = walk_following_using(
+            &self.nodes,
+            function.body,
+            |node| node.body_walk_node,
+            caller,
+        )?;
+        for position in order {
+            if let Some(caller) = caller {
+                caller.work(1).map_err(|_| BuildError::Preparation)?;
+            }
+            let projected = self
+                .nodes
+                .get(position)
+                .ok_or_else(|| fault("reader-dispatch-body-is-retained"))?;
+            if projected.terms().next().is_some() {
+                let operation = "filament.op.model.dispatch_call";
+                let (node, operation) = match caller {
+                    Some(caller) => (
+                        caller
+                            .copy_id(&function.node)
+                            .map_err(|_| BuildError::Preparation)?,
+                        caller
+                            .text(operation)
+                            .map_err(|_| BuildError::Preparation)?,
+                    ),
+                    None => (function.node.clone(), operation.to_owned()),
+                };
+                return Err(BuildError::Unsupported {
+                    reason: UnsupportedReason::MissingOperationProjection { operation },
+                    node,
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Charge the distinct operations before resolving the runtime receiver.
     /// The result names the member, selected body and effective precondition
     /// for the call's own expression occurrence.

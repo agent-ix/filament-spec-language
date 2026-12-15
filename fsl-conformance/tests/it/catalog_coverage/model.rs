@@ -252,44 +252,61 @@ invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
 #[test]
 #[trace("FR-940-AC-86", "FR-390-AC-11", "FR-390-AC-15")]
 fn upcast_keeps_the_let_bound_child_reference() {
-    with_model(
-        "reference-upcast",
-        |source| source.replacen("{ true }", "{ x != self }", 1),
-        |checked, bare| {
-            let widget = reference(checked, "Invoke", "M::Widget", "base");
-            let child = reference(checked, "Invoke", "M::Gadget", "child");
-            let other = reference(checked, "Invoke", "M::Rock", "other");
-            let fields = || {
-                vec![
-                    (
-                        "child",
-                        FieldValue::Present(Scalar::Reference(child.clone())),
-                    ),
-                    (
-                        "same",
-                        FieldValue::Present(Scalar::Reference(widget.clone())),
-                    ),
-                    (
-                        "other",
-                        FieldValue::Present(Scalar::Reference(other.clone())),
-                    ),
-                ]
-            };
-            let closure = ObjectClosure::new(
-                checked.checked().scope().types(),
-                [
-                    (widget.clone(), fields()),
-                    (child.clone(), fields()),
-                    (other.clone(), vec![]),
-                ],
-                &[],
-            )
-            .unwrap();
-            let environment = ObjectEnvironment::new(closure);
-            decide(checked, bare, "Invoke", &widget, &environment, true);
-            decide(checked, bare, "Invoke", &child, &environment, false);
-        },
-    );
+    with_model("reference-upcast", str::to_owned, |checked, bare| {
+        let key = checked.checked().state_clause("Invoke").unwrap().identity();
+        let clause = bare.project_state_clause(key, "Invoke").unwrap();
+        let projection = clause.projection();
+        let Some(NodeKind::Let { slot, body, .. }) = projection.kind(projection.root()) else {
+            panic!("the child is bound before dispatch");
+        };
+        let Some(NodeKind::Dispatch { arguments, .. }) = projection.kind(*body) else {
+            panic!("the receiver dispatches accept");
+        };
+        let [argument] = arguments.as_slice() else {
+            panic!("accept has one argument")
+        };
+        assert!(matches!(projection.kind(*argument), Some(NodeKind::Local(read)) if read == slot));
+        assert_eq!(
+            projection.value_type(*argument),
+            Some(&filament_exact::ValueType::Reference(owner(
+                checked,
+                "M::Widget"
+            )))
+        );
+        let widget = reference(checked, "Invoke", "M::Widget", "base");
+        let child = reference(checked, "Invoke", "M::Gadget", "child");
+        let other = reference(checked, "Invoke", "M::Rock", "other");
+        let fields = || {
+            vec![
+                (
+                    "child",
+                    FieldValue::Present(Scalar::Reference(child.clone())),
+                ),
+                (
+                    "same",
+                    FieldValue::Present(Scalar::Reference(widget.clone())),
+                ),
+                (
+                    "other",
+                    FieldValue::Present(Scalar::Reference(other.clone())),
+                ),
+            ]
+        };
+        let closure = ObjectClosure::new(
+            checked.checked().scope().types(),
+            [
+                (widget.clone(), fields()),
+                (child.clone(), fields()),
+                (other.clone(), vec![]),
+            ],
+            &[],
+        )
+        .unwrap();
+        let environment = ObjectEnvironment::new(closure);
+        decide(checked, bare, "Invoke", &widget, &environment, true);
+        // A foreign model's literal body needs no body-location row.
+        decide(checked, bare, "Invoke", &child, &environment, true);
+    });
 }
 
 #[test]
