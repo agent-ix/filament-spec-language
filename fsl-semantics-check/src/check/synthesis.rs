@@ -259,6 +259,7 @@ pub(crate) type CheckedForms = (Vec<CheckedSynthesis>, u64);
     "FSpec-FR-808-AC-3"
 )]
 #[implements("FR-1021-AC-3")]
+#[implements("FR-400-AC-74")]
 pub(crate) fn check_forms(
     forms: &[fsl_forms::SynthesisForm],
     context: SynthesisCheckContext<'_>,

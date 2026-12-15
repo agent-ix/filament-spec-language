@@ -37,6 +37,7 @@ pub(in crate::check) struct Input<'a> {
 ///
 /// The refusals of the first step that refuses.
 #[implements("FR-093-CON-2", "FR-503-AC-8")]
+#[implements("FR-400-AC-74")]
 pub(in crate::check) fn assemble(
     input: Input<'_>,
     run: &CheckRun<'_>,
@@ -372,6 +373,7 @@ fn retain_emission_keys(mut graph: SourceCheckedGraph) -> SourceCheckedGraph {
 }
 
 /// Project each original time source only after its operation anchor is keyed.
+#[implements("FR-400-AC-74")]
 fn bind_plan_time_sources(syntheses: &mut [CheckedSynthesis], sources: &[ModelTimeSource]) {
     for synthesis in syntheses {
         let Some(facts) = synthesis.plan_facts.as_mut() else {
