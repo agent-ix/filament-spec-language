@@ -220,12 +220,32 @@ pub(crate) fn validate_package_clock(
     let node = package
         .temporal_clause_node(claim.node())
         .map_err(|_| fail())?;
-    let view = package.temporal_subject(node).map_err(|_| fail())?;
-    let occurrence = view
-        .occurrences()
+    let admitted = package.package();
+    // This is a metadata binding, not another formula read. In particular,
+    // the owning clause reader keeps its original formula limits/refusals.
+    let filament_contract_model::CheckedTerm::Application { operation, .. } =
+        admitted.term(node).ok_or_else(fail)?
+    else {
+        return Err(fail());
+    };
+    let operation = operation.read().map_err(|_| fail())?;
+    let profile = operation
+        .laws
+        .iter()
+        .find(|law| law.role == filament_contract_model::LawRole::TemporalProfile)
+        .and_then(|law| {
+            admitted.lock().profile_selections.iter().find(|selection| {
+                selection.role == filament_contract_model::CheckedSelectionRole::TemporalProfile
+                    && selection.definition == law.definition
+            })
+        })
+        .ok_or_else(fail)?;
+    let occurrence = admitted
+        .source_map()
         .iter()
         .find(|row| {
-            row.role.as_wire() == claim.origin().role().as_str()
+            row.node_id == *node
+                && row.role.as_wire() == claim.origin().role().as_str()
                 && row.ordinal == claim.origin().ordinal()
         })
         .ok_or_else(fail)?;
@@ -245,18 +265,19 @@ pub(crate) fn validate_package_clock(
         {
             return Err(fail());
         }
-        let binding = view.clock_of(occurrence).ok_or_else(fail)?;
+        let binding = admitted
+            .temporal_bindings()
+            .ok_or_else(fail)?
+            .iter()
+            .find(|row| row.declaration == *node && row.occurrence == occurrence.ordinal)
+            .ok_or_else(fail)?;
         // Clock selections carry the whole declaration region (FR-322),
         // while the occurrence source map can contain only its name token.
-        let declaration = package
-            .package()
+        let declaration = admitted
             .temporal_clause_names()
             .ok_or_else(fail)?
             .iter()
-            .find(|row| {
-                row.declaration == *view.declaration()
-                    && row.occurrence == occurrence.ordinal
-            })
+            .find(|row| row.declaration == *node && row.occurrence == occurrence.ordinal)
             .ok_or_else(fail)?;
         let region = &declaration.declaration_region;
         // The label fixes the native interpretation; each row below binds
@@ -264,10 +285,10 @@ pub(crate) fn validate_package_clock(
         if Some(fsl_package_base::clock_kind(&binding.clock))
             != fsl_package_base::profile_clock_kind(clause.profile())
             || fsl_package_base::clock_configuration_invalid_field(&binding.clock).is_some()
-            || view.profile().definition.identity.as_ref() != clause.profile().identity()
+            || profile.definition.identity.as_ref() != clause.profile().identity()
             || selections.iter().any(|row| {
                 row.clock != binding.clock
-                    || row.definition != view.profile().definition
+                    || row.definition != profile.definition
                     || row.source.authority() != region.source.authority.as_ref()
                     || row.source.identity() != region.source.identity.as_ref()
                     || u64::try_from(row.declaration_span.start).ok() != Some(region.start)
@@ -300,7 +321,7 @@ mod tests {
         let world = World::new(
             "profile boundary = \"filament.temporal.event-position.false-extension/v1\";\n\
              temporal ClockA using boundary over (c: Impl::Counter) clock \"model-steps\" on origin {\n\
-               always[0, 1] holds(c.value >= 0)\n\
+               always[0, 1] (holds(c.value >= 0) and holds(c.value >= 0))\n\
              }\n\
              temporal ClockB using boundary over (c: Impl::Counter) clock \"model-steps\" on origin {\n\
                always[0, 1] holds(c.value >= -1)\n\
@@ -436,6 +457,26 @@ mod tests {
                 let clause = input
                     .temporal_run_clause(&claim, 100_000)
                     .expect("the actual package clause and profile");
+                if name == "ClockA" {
+                    let view = bare.temporal_subject(&named.declaration).unwrap();
+                    let uses = view.formula_graph();
+                    assert!(
+                        uses.iter().enumerate().any(|(at, node)| {
+                            uses[..at].iter().any(|prior| prior.node == node.node)
+                        }),
+                        "the admitted formula genuinely shares one native node"
+                    );
+                    // The native formula reader retains its own typed stop;
+                    // the binding below needs only admitted metadata rows.
+                    assert!(matches!(
+                        fsl_package_read::checked_views::temporal_subject_within(
+                            &admitted,
+                            &named.declaration,
+                            1,
+                        ),
+                        Err(fsl_package_read::checked_views::ViewRefusal::FormulaTooLarge)
+                    ));
+                }
                 let mut selected = source_rows[index].clone();
                 selected.definition.authority = authorities[index].into();
                 if let Err(error) =
