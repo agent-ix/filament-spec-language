@@ -312,7 +312,7 @@ impl filament_exact::IntegerDecimalBudget for KeyCharge {
 fn check_resource_stops(
     world: &World,
     timed: &TimedSystem<'_, '_>,
-    certificate: &ZoneCertificate<ItemObligation<&'static str>>,
+    certificate: &ZoneCertificate<ItemObligation<serde_json::Value>>,
 ) {
     use fsl_eval::simulation::model::ModelKeyError;
     use fsl_replay::{ReferenceCodecError, ZoneCertificateReferenceError};
@@ -417,7 +417,7 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
             restored.to_wire_with_source(identity, &timed).unwrap(),
             wire
         );
-        let verdict = |cert: &ZoneCertificate<ItemObligation<&'static str>>| {
+        let verdict = |cert: &ZoneCertificate<ItemObligation<serde_json::Value>>| {
             verdict_within(&world, max, cert)
         };
         let checked = verdict(&restored);
