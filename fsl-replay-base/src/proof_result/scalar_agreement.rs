@@ -37,7 +37,7 @@ pub enum ScalarOperator {
 pub enum ScalarOutcome {
     /// The evaluation completed this value. An operator claim's is a
     /// `Value::Integer`.
-    Value(Value),
+    Value(Box<Value>),
     /// The result is outside the declared result range (an integer, a
     /// decimal, a rational, a text length or a collection cardinality
     /// outside its declared bounds, or a division member outside the
@@ -443,7 +443,9 @@ impl ScalarAgreement {
         let same = match &claim {
             ScalarClaim::Function(value) => value.generated.same_as(&outcome),
             ScalarClaim::Operator(operator) => match (&operator.generated, &outcome) {
-                (NativeOutcome::Completed(generated), ScalarOutcome::Value(Value::Integer(exact))) => generated == exact,
+                (NativeOutcome::Completed(generated), ScalarOutcome::Value(exact)) => {
+                    matches!(exact.as_ref(), Value::Integer(exact) if generated == exact)
+                }
                 (NativeOutcome::Undefined, ScalarOutcome::Undefined)
                 | (NativeOutcome::RefusedOutOfRange, ScalarOutcome::OutOfRange) => true,
                 _ => false,

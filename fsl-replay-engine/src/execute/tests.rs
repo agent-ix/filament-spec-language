@@ -2716,13 +2716,17 @@ fn parity(function: &str, x: i64) -> ReplayRequestWire {
 }
 
 fn integer(value: i64) -> ScalarOutcome {
-    ScalarOutcome::Value(Value::Integer(Integer::from(value)))
+    ScalarOutcome::Value(Value::Integer(Integer::from(value)).into())
 }
 
 fn one_over(denominator: i64) -> ScalarOutcome {
-    ScalarOutcome::Value(Value::Rational(
-        filament_exact::Rational::new(Integer::from(1_i64), Integer::from(denominator)).unwrap(),
-    ))
+    ScalarOutcome::Value(
+        Value::Rational(
+            filament_exact::Rational::new(Integer::from(1_i64), Integer::from(denominator))
+                .unwrap(),
+        )
+        .into(),
+    )
 }
 
 /// FR-357-AC-20, FR-358-AC-9: a refusal that names `entry` as the entry that
@@ -3005,7 +3009,7 @@ fn tc_904_only_the_declared_parameters_are_bound() {
 fn tc_904_a_boolean_function_has_no_value_parity_replay() {
     let refused = replay_generated(
         parity("small", 3),
-        ScalarOutcome::Value(Value::Boolean(true)),
+        ScalarOutcome::Value(Value::Boolean(true).into()),
         ReplayLimits::default(),
     );
     assert!(
@@ -3093,7 +3097,7 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
         (starved, integer(4), "incomplete"),
         (
             parity("small", 3),
-            ScalarOutcome::Value(Value::Boolean(true)),
+            ScalarOutcome::Value(Value::Boolean(true).into()),
             "refused",
         ),
         (stale, integer(4), "refused"),
@@ -3366,7 +3370,7 @@ mod operator_arm {
     }
 
     fn exact_value(value: i64) -> ScalarOutcome {
-        ScalarOutcome::Value(Value::Integer(int(value)))
+        ScalarOutcome::Value(Value::Integer(int(value)).into())
     }
 
     fn agreed(report: &crate::execute::operator_parity::OperatorParityReport) -> &ScalarOutcome {
