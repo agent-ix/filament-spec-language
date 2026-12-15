@@ -34,12 +34,13 @@ use fsl_package_base::CheckedPackage;
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::counterexample::HybridCounterexample;
 use crate::hybrid_replay::{ExactRecord, ReplayRecord, StaticReplay};
-use crate::model_check::counterexample::{ObservedTemporalKind, RefinementFailure, UndefinedEvaluation};
+use crate::model_check::counterexample::{
+    ObservedTemporalKind, RefinementFailure, UndefinedEvaluation,
+};
 
 use crate::model_check::state_graph::GraphEvidenceEnvelope;
 use crate::witness::{
-    fmt_input_source, measured_assignments, CanonicalAssignment, EnvelopeSource, Witness,
-    WitnessEnvelope,
+    fmt_input_source, CanonicalAssignment, EnvelopeSource, Witness, WitnessEnvelope,
 };
 
 mod cause_codec;
@@ -105,20 +106,36 @@ pub trait ReplaySourceExt: Sized {
     /// text for any other (FR-070), or the nested temporal/hybrid envelope's
     /// size.
     fn measured_bytes(&self) -> usize;
+    /// The same native measurement with the operation's poll on each source row.
+    fn measured_bytes_with(
+        &self,
+        poll: &mut dyn FnMut() -> Result<(), filament_exact::CancelCause>,
+    ) -> Result<usize, filament_exact::CancelCause>;
 }
 
 impl ReplaySourceExt for ReplaySource {
     fn measured_bytes(&self) -> usize {
-        match self {
+        self.measured_bytes_with(&mut || Ok(()))
+            .expect("infallible measurement poll")
+    }
+    #[implements("FR-121-AC-43")]
+    fn measured_bytes_with(
+        &self,
+        poll: &mut dyn FnMut() -> Result<(), filament_exact::CancelCause>,
+    ) -> Result<usize, filament_exact::CancelCause> {
+        poll()?;
+        Ok(match self {
             Self::Witness(witness) => witness.transcript().len(),
-            Self::Input(assignments) => measured_assignments(assignments),
+            Self::Input(assignments) => {
+                return crate::witness::measured_assignments_with(assignments, poll)
+            }
             Self::ClaimFree => 0,
             Self::ObservedTemporal(envelope) => envelope.measured_bytes(),
             Self::Hybrid(counterexample) => counterexample.measured_bytes(),
             Self::ModelGraph(envelope) => envelope.measured_bytes(),
             Self::ProtocolAnalysis(evidence) => evidence.measured_bytes(),
             Self::ModelTrace => 0,
-        }
+        })
     }
 }
 
@@ -463,13 +480,15 @@ impl PartialEq for FailureEvidence {
     #[implements("FR-072-AC-8", "FR-145-AC-10")]
     fn eq(&self, other: &Self) -> bool {
         use crate::shared_wire::diagnostic::undefined_reason;
-        self.failure == other.failure && match (&self.evaluation, &other.evaluation) {
-            (None, None) => true,
-            (Some(left), Some(right)) => {
-                left.site == right.site && undefined_reason(&left.cause) == undefined_reason(&right.cause)
+        self.failure == other.failure
+            && match (&self.evaluation, &other.evaluation) {
+                (None, None) => true,
+                (Some(left), Some(right)) => {
+                    left.site == right.site
+                        && undefined_reason(&left.cause) == undefined_reason(&right.cause)
+                }
+                _ => false,
             }
-            _ => false,
-        }
     }
 }
 
@@ -631,7 +650,10 @@ impl DisagreementCause {
     pub(crate) fn measured_bytes(&self) -> usize {
         match self {
             Self::Verdicts { .. } | Self::NoValue { .. } => 0,
-            Self::Failure { expected, recomputed } => expected
+            Self::Failure {
+                expected,
+                recomputed,
+            } => expected
                 .measured_bytes()
                 .saturating_add(recomputed.measured_bytes()),
             Self::Witness {

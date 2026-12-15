@@ -4912,7 +4912,6 @@ baseline	fsl-semantics-model	method	model::domain_package::DomainPackage::new
 baseline	fsl-semantics-model	method	model::domain_package::DomainPackage::original
 baseline	fsl-semantics-model	method	model::index::ModelIndex::build
 baseline	fsl-semantics-model	method	model::intake::ModelPackageDocument::to_json_bytes
-baseline	fsl-semantics-model	method	model::intake::ModelPackageDocument::tree
 baseline	fsl-semantics-model	method	model::intake::unit::NormalizedModel::consumed
 baseline	fsl-semantics-model	method	model::intake::unit::SelectedExactRows::declarations
 baseline	fsl-semantics-model	method	model::intake::unit::SelectedExactRows::fields
@@ -13130,3 +13129,26 @@ baseline	fsl-replay-certificate-check	method	model_check::replay::observations::
 baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::has_pending_exactly_once_delivery
 # QSL-4802 coordinator d0c665c2 (QSL-4755). The guard misses the nested impl of ProtocolSystem::rejected_relationship called across crates by fsl-engine-protocol/src/protocol_analysis/finite_replay/related.rs:39.
 baseline	fsl-eval	method	simulation::protocol::steps::related_replay::ProtocolSystem::rejected_relationship
+# QSL-4792; exact named items under QSL-4334 2db6bce3/2787daa0 and db962362/6e7c178a.
+# PROPOSED Codegen preparation/getters: crates/replay/src/replay/retained_frame.rs::replay_retained_frame.
+# Published metadata e1a7699b has no new calls; normal FSL facade reexports cover the entry/types/errors.
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::into_model_inputs
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::model_inputs
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_anchor
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_frame
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_package
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::request
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::site
+# PROPOSED Driver leaves: fsl-cli/src/frame_replay.rs::FrameTransport::packet.
+# Published metadata 2847975f has no new calls; these are not Codegen leaf consumers.
+baseline	fsl-command	enum	replay_request::ReplayLeafReadError
+baseline	fsl-command	function	replay_request::read_corpus_declared_domain
+baseline	fsl-command	function	replay_request::read_corpus_witness_value
+baseline	fsl-command	method	replay_request::ReplayLeafReadError::pointer
+baseline	fsl-command	variant	replay_request::ReplayLeafReadError::Bound
+baseline	fsl-command	variant	replay_request::ReplayLeafReadError::Cancelled
+baseline	fsl-command	variant	replay_request::ReplayLeafReadError::Request
+# Exact native FSL overcounts; see corresponding origin rows for actual callers.
+baseline	fsl-replay-base	method	request::package::ReplayPackage::admit_bounded
+baseline	fsl-replay-base	trait-item	result::ReplaySourceExt::measured_bytes_with
+baseline	fsl-replay-base	method	witness::value_text::WitnessValue::from_wire_bytes
