@@ -239,7 +239,7 @@ fn package_mismatch_terminal_preserves_source_parity_and_cumulative_native_owner
         let TransferOwner::Admitted { binding, package } = context.owner() else {
             panic!("retain the actual byte admission, without source fallback");
         };
-        assert_eq!(binding, fixture.admitted.admission_binding());
+        assert_eq!(binding, &fixture.admitted.admission_binding());
         assert_eq!(package, fixture.admitted.name());
         let mut source_output = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 32,
