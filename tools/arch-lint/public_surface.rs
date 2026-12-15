@@ -6543,6 +6543,150 @@ mod tests {
 
     #[test]
     #[trace("FR-060-AC-10", "FR-060-AC-11")]
+    fn qsl4755_remaining_field_value_gates_preserve_only_shipped_sibling() {
+        for gate in ["test", "feature = \"test-support\""] {
+            let root = workspace_use_fixture(&format!("struct Local {{ #[cfg({gate})] hidden: (), live: () }} fn run() {{ let _ = Local {{ #[cfg({gate})] hidden: provider::only(), live: provider::live() }}; }}"), "");
+            fs::write(
+                root.path().join("provider/src/lib.rs"),
+                "pub fn only() {} pub fn live() {}",
+            )
+            .unwrap();
+            let scan = scan_public_surface(root.path()).unwrap();
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "function".into(),
+                path: "only".into(),
+            };
+            assert_eq!(
+                scan.unused.get(&key),
+                Some(&super::TEST_ONLY_REASON),
+                "gated FieldValue does not seed shipped calls: {gate}"
+            );
+            assert!(
+                !scan.unused.contains_key(&ApiKey {
+                    path: "live".into(),
+                    ..key
+                }),
+                "shipped sibling remains credited"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_remaining_local_modules_and_raw_constructor_bindings() {
+        let mut failures = Vec::new();
+        for (declarations, target, body) in [
+            ("pub enum Cause { Dormant }", "Cause", "fn unrelated() { mod Cause { pub struct Dormant; } let _ = Cause::Dormant; }"),
+            ("pub enum Cause { Dormant } mod hidden { pub enum Cause { Dormant } }", "Cause", "fn unrelated() { use crate::hidden::Cause as r#Cause; let _ = Cause::Dormant; }"),
+            ("pub enum Cause { Dormant }", "Cause", "fn unrelated() { enum r#Cause { Dormant } let _ = Cause::Dormant; }"),
+            ("pub mod outer { pub enum Cause { Dormant } }", "outer::Cause", "fn unrelated() { mod outer { pub enum Cause { Dormant } fn call() { let _ = Cause::Dormant; } } }"),
+        ] {
+            let root = workspace_use_fixture(&format!("fn inspect(_: provider::{target}) {{}}"), "");
+            let key = ApiKey { package: "provider".into(), kind: "variant".into(), path: format!("{target}::Dormant") };
+            fs::write(root.path().join("provider/src/lib.rs"), format!("{declarations} {body}")).unwrap();
+            if !scan_public_surface(root.path()).unwrap().unused.contains_key(&key) { failures.push(format!("local binding: {body}")); }
+            fs::write(root.path().join("provider/src/lib.rs"), format!("{declarations} {body} fn genuine() {{ mod local {{ fn call() {{ let _ = crate::{target}::Dormant; }} }} }}")).unwrap();
+            if scan_public_surface(root.path()).unwrap().unused.contains_key(&key) { failures.push(format!("explicit crate positive: {target}")); }
+        }
+        assert!(
+            failures.is_empty(),
+            "logical constructor binding failures: {failures:#?}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_remaining_raw_container_aliases_on_both_routes() {
+        let mut failures = Vec::new();
+        let unwrap_chunk = "trait UnwrapChunk<'a,T> { fn unwrap(self) -> &'a [T]; } impl<'a,T> UnwrapChunk<'a,T> for std::slice::Chunks<'a,T> { fn unwrap(mut self) -> &'a [T] { self.next().unwrap_or(&[]) } }";
+        for (name, standard, operation) in [
+            (
+                "Vec",
+                "std::vec::Vec",
+                "for row in xs { let _ = row.len(); }",
+            ),
+            (
+                "Option",
+                "std::option::Option",
+                "let _ = xs.unwrap().len();",
+            ),
+            (
+                "Result",
+                "std::result::Result",
+                "let _ = xs.unwrap().len();",
+            ),
+        ] {
+            let root = workspace_use_fixture(&format!("use std::slice::Chunks as r#{name}; {unwrap_chunk} fn scan(xs: {name}<'_,provider::Element>) {{ {operation} }}"), "");
+            fs::write(
+                root.path().join("provider/src/lib.rs"),
+                "pub struct Element; impl Element { pub fn len(&self) -> usize { 0 } }",
+            )
+            .unwrap();
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: "method".into(),
+                path: "Element::len".into(),
+            };
+            if !scan_public_surface(root.path())
+                .unwrap()
+                .unused
+                .contains_key(&key)
+            {
+                failures.push(format!("consumer raw non-container {name}"));
+            }
+            let genuine = if name == "Result" {
+                format!("r#{name}<provider::Element,()>")
+            } else {
+                format!("r#{name}<provider::Element>")
+            };
+            fs::write(
+                root.path().join("consumer/src/lib.rs"),
+                format!("use {standard} as r#{name}; fn scan(xs: {genuine}) {{ {operation} }}"),
+            )
+            .unwrap();
+            if scan_public_surface(root.path())
+                .unwrap()
+                .unused
+                .contains_key(&key)
+            {
+                failures.push(format!("consumer genuine raw {name}"));
+            }
+            fs::write(root.path().join("provider/src/lib.rs"), format!("use std::slice::Chunks as r#{name}; pub struct Element; impl Element {{ pub fn len(&self) -> usize {{ 0 }} }} pub fn open<'a>() -> {name}<'a,Element> {{ unimplemented!() }}")).unwrap();
+            fs::write(
+                root.path().join("consumer/src/lib.rs"),
+                format!("{unwrap_chunk} fn scan() {{ let xs = provider::open(); {operation} }}"),
+            )
+            .unwrap();
+            if !scan_public_surface(root.path())
+                .unwrap()
+                .unused
+                .contains_key(&key)
+            {
+                failures.push(format!("provider raw non-container {name}"));
+            }
+            let returned = if name == "Result" {
+                format!("r#{name}<Element,()>")
+            } else {
+                format!("r#{name}<Element>")
+            };
+            fs::write(root.path().join("provider/src/lib.rs"), format!("pub struct Element; impl Element {{ pub fn len(&self) -> usize {{ 0 }} }} pub fn open() -> {returned} {{ unimplemented!() }}")).unwrap();
+            if scan_public_surface(root.path())
+                .unwrap()
+                .unused
+                .contains_key(&key)
+            {
+                failures.push(format!("provider genuine raw {name}"));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "raw container binding failures: {failures:#?}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-10", "FR-060-AC-11")]
     fn qsl4755_review_fnd001_support_and_arm_syntax_is_test_only() {
         let root = workspace_use_fixture("#[cfg(feature = \"test-support\")] mod support_inline { fn call() { provider::inline_only(); } } #[cfg(feature = \"test-support\")] mod support_file; fn run(n: usize) { match n { #[cfg(test)] 0 => provider::arm_only(), _ => provider::shipped() } } fn inspect(_: provider::Cause) {}", "");
         fs::write(
