@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use ix_trace_rs::implements;
+
 use super::{
     AnalysisView, CheckedNodeId, ExtentClassification, ItemSelection, PendingFamily, ResolvedItem,
     SubjectSelection,
@@ -7,6 +9,7 @@ use super::{
 
 /// Like source resolution, use the admitted declaration only, without
 /// preparing a model or converting a lookup failure into another refusal.
+#[implements("FSpec-FR-521-AC-2")]
 pub(super) fn temporal_declaration(view: &dyn AnalysisView, name: &str) -> bool {
     use filament_contract_model::{CapabilityKind, CheckedNodeKind, ClaimForm};
     let Some(claim) = view.claim_name(name) else {
@@ -37,6 +40,7 @@ pub(super) fn temporal_declaration(view: &dyn AnalysisView, name: &str) -> bool 
 
 /// A default derived item is named by no claim (FR-620), as the source
 /// route writes it; an authored one is named by its model's identity.
+#[implements("FR-620-AC-5")]
 pub(super) fn default_derived_items(
     items: &[ItemSelection],
     resolved: &mut [ResolvedItem],

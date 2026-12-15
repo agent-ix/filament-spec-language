@@ -1194,6 +1194,7 @@ pub struct ItemSelection {
 impl ItemSelection {
     /// Resolve scope only after the offending member is fixed. An unknown
     /// name or ambiguous declaration cannot replace that diagnostic.
+    #[implements("FSpec-FR-521-AC-2", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     fn recording_refusal(
         &self,
         index: RequestIndex,

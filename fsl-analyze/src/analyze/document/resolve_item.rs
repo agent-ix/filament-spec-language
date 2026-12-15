@@ -3,6 +3,7 @@ use super::*;
 
 /// Read the checked claim's kind without building candidates or admitting
 /// a subject. State graphs and hyper claims can lack requirement records.
+#[implements("FSpec-FR-521-AC-2")]
 pub(super) fn temporal_declaration(package: &CheckedPackage, name: &str) -> bool {
     let Some(node) = declarations(package).remove(name) else {
         return false;
