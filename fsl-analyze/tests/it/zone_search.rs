@@ -57,6 +57,7 @@ pub(crate) fn proof_inputs(
 > {
     let simulation = world.request();
     let request = fsl_replay::ZoneCertificateRequest {
+        identity: world.system().identity_limits(),
         subject: fsl_replay::checked_subject(&simulation, Vec::new()).expect("zone package"),
         package_provision: Ok(Some(crate::timed_world::package_provision(
             &world.package,

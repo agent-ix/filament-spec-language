@@ -26,9 +26,8 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::{Permutation, SymmetryClass, SymmetryGroup, TransitionSystem};
 use fsl_replay::{
     AppliedReduction, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelStep, ModelTraceObservation, ModelTraceSettlement, ModelTraceValue, ProofCertificate,
-    ReachedLimit, ReductionCause, ResultLabel, SettlementBasis, TemporalCounterexample,
-    TerminalValue,
+    ModelStep, ModelTraceObservation, ModelTraceValue, ProofCertificate, ReachedLimit,
+    ReductionCause, ResultLabel, SettlementBasis, TemporalCounterexample, TerminalValue,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
@@ -452,9 +451,9 @@ fn flagged(subject: Subject) -> Reductions {
 }
 
 /// The settlement replay gives a refutation's counterexample.
-fn reproduced(settlement: &ModelTraceSettlement) -> bool {
+fn reproduced(settlement: &ModelTraceObservation) -> bool {
     matches!(
-        settlement.observation(),
+        settlement,
         ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             ..
@@ -1125,11 +1124,8 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     use crate::por_world::ring;
     use crate::reduction::{constraint, count, infinite};
 
-    let reproduced_any = |settlement: &ModelTraceSettlement| {
-        matches!(
-            settlement.observation(),
-            ModelTraceObservation::Reproduced { .. }
-        )
+    let reproduced_any = |settlement: &ModelTraceObservation| {
+        matches!(settlement, ModelTraceObservation::Reproduced { .. })
     };
 
     // The ring under partial-order reduction.

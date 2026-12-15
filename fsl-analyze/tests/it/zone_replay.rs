@@ -258,7 +258,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
             fsl_replay::ReplayLimits::default(),
             &filament_exact::Cancel::new(),
         );
-        let (cause, code) = refusal(refused.map(|result| result.settlement));
+        let (cause, code) = refusal(refused.map(|result| result.into_observations().0));
         assert_eq!(
             cause,
             ModelTraceRefusal::ClosureStutter {
@@ -648,9 +648,9 @@ pub(crate) fn settlement_request<'a>(
             emission_selections: fsl_replay::spine::request_model_selections(&world.package),
         },
         packet: fsl_replay::WitnessPacket {
-            obligation_identity: Some(fsl_replay::ObligationIdentity::new(
+            obligation_identity: Some(fsl_package::ObligationIdentity::new(
                 node.clone(),
-                derived.then(|| fsl_replay::ModelIdentity::new(node.package().to_owned())),
+                derived.then(|| fsl_package::ModelIdentity::new(node.package().to_owned())),
                 0,
             )),
             occurrence_key: Some(occurrence),
@@ -658,10 +658,10 @@ pub(crate) fn settlement_request<'a>(
             replay_target: if derived {
                 Default::default()
             } else {
-                fsl_replay::ReplayTargetMembers::state_clause(clause.clause().name().to_owned())
+                fsl_replay::ReplayTargetMembers::state_clause(clause.clause().name().clone())
             },
             profile_selections: Some(Vec::new()),
-            run_limits: Some(simulation.meter),
+            run_limits: Some(simulation.limits.meter),
             declared_domains: Some(Vec::new()),
             backend: Some("fsl-en-6".to_owned()),
             trace_position: Some(None),
@@ -678,7 +678,7 @@ pub(crate) fn settlement_request<'a>(
         target: if derived {
             Default::default()
         } else {
-            fsl_replay::RequestTargetWire::state_clause(clause.clause().name().to_owned())
+            fsl_replay::RequestTargetWire::state_clause(clause.clause().name().clone())
         },
         limits: fsl_replay::ReplayLimits::default(),
         stage_limits: std::collections::BTreeMap::new(),
@@ -1608,7 +1608,7 @@ fn the_remaining_timed_rows_settle_as_stated() {
         );
     }
 
-    let world = crate::zone_dense::latching_timers("");
+    let world = crate::zone_dense::zone_dense_fixtures::latching_timers("");
     let deadlock = crate::zone_search::deadlock(&world);
     assert!(
         matches!(&deadlock, ZoneCheckOutcome::Violated { counterexample, .. }

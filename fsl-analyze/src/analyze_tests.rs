@@ -2614,11 +2614,19 @@ mod tests {
                 limit: None,
                 stats: fsl_replay::RunStats::default(),
             },
-            &fsl_replay::ModelCheckLimits::default(),
-            &certificate,
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &fsl_replay::ModelCheckLimits::default(),
+                certificate: &certificate,
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "analyze-test",
+                        "stopped-verdict-must-not-demand-replay",
+                    ),
+                )),
+                cancel: &request,
+            },
             &mut output_owner,
-            &request,
-            |_, _| panic!("the stopped outcome has no replay"),
         )
         .expect("the original verdict settles");
         let snapshot = record

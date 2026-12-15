@@ -34,7 +34,7 @@ use crate::zone_search::{
     reason = "the fixtures are shared by split integration test binaries that each use part of them"
 )]
 #[path = "../support/zone_dense_fixtures.rs"]
-mod zone_dense_fixtures;
+pub(crate) mod zone_dense_fixtures;
 pub(crate) use zone_dense_fixtures::{calls, swap, timers_declaring, ClaimHeader, STEPS};
 
 /// FR-430-AC-3's `Timer`: objects `t1` and `t2` of a `symmetric`
@@ -61,7 +61,7 @@ fn timers_over(latching: bool, body: &str, keys: &[&str], armed: &[&str]) -> Wor
 const CLOCKED: ClaimHeader = (TIMED, "using tt over (t: M::Call) clock \"model-time\"");
 
 /// `outcome` settles V-8 naming symmetry, with no state stored.
-fn refused_symmetry(outcome: ZoneCheckOutcome<&'static str>) {
+fn refused_symmetry(outcome: ZoneCheckOutcome<serde_json::Value>) {
     assert!(
         matches!(
             outcome,
@@ -76,7 +76,7 @@ fn refused_symmetry(outcome: ZoneCheckOutcome<&'static str>) {
     );
 }
 
-fn stored(outcome: &ZoneCheckOutcome<&'static str>) -> u64 {
+fn stored(outcome: &ZoneCheckOutcome<serde_json::Value>) -> u64 {
     match outcome {
         ZoneCheckOutcome::Holds { stats, .. }
         | ZoneCheckOutcome::HoldsReduced { stats, .. }
@@ -142,7 +142,7 @@ fn symmetry_permutes_each_timer_with_its_clock() {
                 Default::default(),
                 &cancel,
             );
-            request.obligation.reductions = swap();
+            request.obligation.reductions = swap().obligation_identity();
             request
         },
         &mut output_admission,
@@ -397,7 +397,7 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
                 Default::default(),
                 &cancel,
             );
-            request.obligation.reductions = por;
+            request.obligation.reductions = por.obligation_identity();
             request
         },
         &mut output_admission,
@@ -549,7 +549,7 @@ fn symmetry_admission_is_judged_before_the_search() {
                 Default::default(),
                 &cancel,
             );
-            request.obligation.reductions = swap();
+            request.obligation.reductions = swap().obligation_identity();
             request
         },
         &mut output_admission,

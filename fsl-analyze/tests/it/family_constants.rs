@@ -72,10 +72,7 @@ fn a_loop_below_a_quantifier_family_constant_does_not_close() {
     );
     let above = replay(&free, &pinging(&free, whole(6))).expect("replays");
     assert!(
-        matches!(
-            above.observation(),
-            ModelTraceObservation::Reproduced { .. }
-        ),
+        matches!(&above, ModelTraceObservation::Reproduced { .. }),
         "{above:?}"
     );
     let fair = retrying_family("fair weak M::Call::work;");

@@ -149,6 +149,7 @@ fn a_refinement_lasso_with_no_loop_delay_is_refused_at_replay() {
             &filament_exact::Cancel::new(),
         ),
         &forged,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
     )
     .expect_err("a zero-delay loop is refused");
     assert!(

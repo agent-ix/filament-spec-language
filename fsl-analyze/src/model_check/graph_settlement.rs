@@ -12,6 +12,9 @@ test_support_public!(pub(crate),
 #[derive(Debug)]
 struct SettledStateGraphRun {
     /// The explored graph and per-instance evidence produced by FR-168.
+    #[cfg(feature = "test-support")]
+    pub run: StateGraphRun,
+    #[cfg(not(feature = "test-support"))]
     pub(crate) run: StateGraphRun,
     /// FR-169 records in item and instance order, aligned with `run.items`.
     pub records: Vec<Vec<StateGraphRecord>>,

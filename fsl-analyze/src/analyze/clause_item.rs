@@ -2478,8 +2478,17 @@ protocol Flow using p over (input: M::Widget) on origin {
             source_observation: None,
         };
         let unavailable = UnavailableEmission::default();
-        let fault = super::super::protocol_item::replay_emission(&inputs, &unavailable)
-            .expect_err("a ten byte output limit refuses the package emission");
+        let fault = complete_provision(
+            crate::provider::package_provision_for_analysis(
+                inputs.package,
+                &acquire_clock_selections(inputs.package, inputs.provision)
+                    .expect("the protocol fixture has a checked clock selection"),
+                inputs.cancel,
+                inputs.limits.subject.emit,
+            ),
+            &unavailable,
+        )
+        .expect_err("a ten byte output limit refuses the package emission");
         assert!(matches!(fault, ReplayRefusal::Fault(_)));
         let kept = unavailable
             .take()

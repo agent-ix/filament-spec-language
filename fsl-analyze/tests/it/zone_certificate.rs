@@ -124,12 +124,13 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
     let (world, certificate) = no_late_reply();
     let forged = with_unclosed_zone(&certificate, certificate.nodes.len() - 1);
     let other = ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::DeadlockFreedom,
         reductions: fsl_route::reductions::ObligationReductions::default(),
     };
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -326,6 +327,7 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
     let clause_node = &refused.package.checked().temporal_clauses()[0];
     let check = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: refused.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -467,12 +469,13 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
 fn identity_and_budgets_are_checked_first() {
     let (world, certificate) = no_late_reply();
     let other = ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::DeadlockFreedom,
         reductions: fsl_route::reductions::ObligationReductions::default(),
     };
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -846,7 +849,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
 /// it is checked as a proof of that clause.
 pub(crate) fn retarget(mut certificate: Certificate, world: &World) -> Certificate {
     certificate.obligation = ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::Authored(fsl_replay::node_occurrence(
             &world.package.checked().temporal_clauses()[0],
         )),
@@ -1230,6 +1233,7 @@ fn an_identity_mismatch_names_both_identities() {
     let (world, certificate) = no_late_reply();
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(

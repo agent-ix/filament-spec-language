@@ -61,7 +61,7 @@ fn run(simulation: ModelSimulationRequest<'_>) -> Outcome {
             subject: &timed,
             item: ZoneCheckItem::DeadlockFreedom,
             obligation: ItemObligation {
-                subject: SUBJECT,
+                subject: serde_json::Value::String(SUBJECT.to_owned()),
                 kind: ObligationKind::DeadlockFreedom,
                 reductions: Default::default(),
             },
@@ -78,7 +78,7 @@ fn check_over(
     simulation: ModelSimulationRequest<'_>,
     certificate: &Certificate,
     limits: CertificateCheckLimits,
-) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<serde_json::Value>>> {
     let model = simulation
         .input
         .timed_models
@@ -87,6 +87,7 @@ fn check_over(
         .model();
     let result = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&simulation, Vec::new())
                 .expect("original subject"),
             package_provision: Ok(Some(crate::timed_world::package_provision(

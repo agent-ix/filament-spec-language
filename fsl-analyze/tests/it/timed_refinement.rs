@@ -776,6 +776,7 @@ pub(crate) fn replay_attempt(
             &filament_exact::Cancel::new(),
         ),
         payload,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
     )
 }
 
@@ -861,6 +862,7 @@ fn a_timed_refinement_counterexample_with_an_early_step_is_refused() {
             &filament_exact::Cancel::new()
         ),
         &counterexample,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
     )
     .is_err());
 }

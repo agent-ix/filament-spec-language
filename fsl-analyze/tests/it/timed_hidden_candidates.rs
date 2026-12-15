@@ -1201,8 +1201,10 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
     let cancel = Cancel::new();
     let mut replay =
         crate::timed_refinement::replay_request(&world, world.abstract_initials.clone(), &cancel);
-    replay.limits.limits.max_states = LIMITS.max_symbolic_states;
-    replay.limits.limits.max_transitions = LIMITS.max_symbolic_transitions;
+    replay.limits.limits.max_states =
+        usize::try_from(LIMITS.max_symbolic_states).expect("fixture state bound fits usize");
+    replay.limits.limits.max_transitions = usize::try_from(LIMITS.max_symbolic_transitions)
+        .expect("fixture transition bound fits usize");
     let record = settle_timed_refinement(
         &outcome,
         crate::timed_refinement::settlement_request(&world, &replay),

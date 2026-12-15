@@ -391,9 +391,7 @@ fn the_deadlock_item_sees_no_visible_transition_and_reaches_the_terminal_state()
     assert_eq!(plain.kind, CounterexampleKind::Deadlock);
     assert_eq!(plain.prefix.len(), 6);
     assert!(matches!(
-        world
-            .replay(counterexample.as_ref().clone())
-            .into_observation(),
+        world.replay(counterexample.as_ref().clone()),
         ModelTraceObservation::Reproduced { .. }
     ));
 }
@@ -528,9 +526,7 @@ fn fairness_visibility_keeps_the_fair_violation() {
             ]
         );
         assert!(matches!(
-            fixture
-                .replay(Some(0), counterexample.as_ref().clone())
-                .into_observation(),
+            fixture.replay(Some(0), counterexample.as_ref().clone()),
             ModelTraceObservation::Reproduced { .. }
         ));
     }
@@ -748,9 +744,7 @@ fn with_no_fairness_the_arming_ample_sets_remain_and_the_violation_is_found() {
                 panic!("expected a violation, got {outcome:?}");
             };
             assert!(matches!(
-                fixture
-                    .replay(Some(1), counterexample.as_ref().clone())
-                    .into_observation(),
+                fixture.replay(Some(1), counterexample.as_ref().clone()),
                 ModelTraceObservation::Reproduced { .. }
             ));
             (
@@ -867,9 +861,7 @@ fn a_strong_constraint_makes_the_same_writes_visible() {
             panic!("expected a violation, got {outcome:?}");
         };
         assert!(matches!(
-            fixture
-                .replay(Some(3), counterexample.as_ref().clone())
-                .into_observation(),
+            fixture.replay(Some(3), counterexample.as_ref().clone()),
             ModelTraceObservation::Reproduced { .. }
         ));
     }
@@ -943,9 +935,7 @@ fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
         .collect();
     assert_eq!(names, ["step", "step", "bump", "step", "step", "bump"]);
     assert!(matches!(
-        fixture
-            .replay(Some(0), counterexample.as_ref().clone())
-            .into_observation(),
+        fixture.replay(Some(0), counterexample.as_ref().clone()),
         ModelTraceObservation::Reproduced { .. }
     ));
     let plain = fixture
@@ -990,9 +980,7 @@ fn vector(
                 );
             } else {
                 assert!(matches!(
-                    fixture
-                        .replay(Some(0), counterexample.as_ref().clone())
-                        .into_observation(),
+                    fixture.replay(Some(0), counterexample.as_ref().clone()),
                     ModelTraceObservation::Reproduced { .. }
                 ));
             }
@@ -1487,7 +1475,7 @@ fn a_read_free_pure_call_preserves_the_footprint_and_replayed_refutation() {
     };
     for counterexample in [plain, reduced] {
         assert!(matches!(
-            fixture.replay(Some(0), *counterexample).into_observation(),
+            fixture.replay(Some(0), *counterexample),
             ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
@@ -1695,7 +1683,7 @@ fn assert_lasso_over(world: &World, reductions: Reductions, over: &str) {
     let replayed = world.replay_clause(0, *counterexample);
     assert!(
         matches!(
-            replayed.observation(),
+            &replayed,
             ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..

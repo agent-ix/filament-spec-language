@@ -20,7 +20,7 @@
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_replay::{
     CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
-    ModelTraceSettlement, TemporalCounterexample, TerminalValue,
+    TemporalCounterexample, TerminalValue,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
@@ -61,7 +61,7 @@ struct Case {
     /// declares none.
     classes: Vec<Vec<String>>,
     run: Box<dyn Fn(Reductions) -> Outcome>,
-    replay: Box<dyn Fn(TemporalCounterexample) -> ModelTraceSettlement>,
+    replay: Box<dyn Fn(TemporalCounterexample) -> ModelTraceObservation>,
 }
 
 fn classes(classes: &[&[&str]]) -> Vec<Vec<String>> {
@@ -261,7 +261,7 @@ fn fair_whole_symmetry_preserves_every_counterexample_member_and_replays() {
     assert_eq!(reduced, plain, "all concrete witness members must agree");
     for witness in [plain, reduced] {
         assert!(matches!(
-            world.replay_clause(0, witness).observation(),
+            world.replay_clause(0, witness),
             ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
@@ -456,7 +456,7 @@ fn reduced_and_unreduced_runs_agree_over_the_corpus() {
                 }
                 assert!(
                     matches!(
-                        (case.replay)(counterexample.as_ref().clone()).observation(),
+                        (case.replay)(counterexample.as_ref().clone()),
                         ModelTraceObservation::Reproduced { .. }
                     ),
                     "{} under {label}: the counterexample replays",
