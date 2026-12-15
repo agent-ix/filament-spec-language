@@ -15,6 +15,7 @@ use filament_exact::{
     EffectiveId, IntegerDecimalBudget, Meter, NodeKey, Reservation, UnitId, ValueType,
 };
 use std::cell::RefCell;
+use ix_trace_rs::implements;
 
 /// A primitive loan, with the first original failure retained across the
 /// existing reader's unwinding marker. This owns no allowance or backing ledger.
@@ -26,6 +27,7 @@ pub(crate) struct NativeExpressionCaller<'ctx, 'input, 'budget> {
 }
 
 impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
+    #[implements("FR-940-AC-67")]
     pub(crate) fn new(
         input: &'ctx RefCell<&'input mut InputPreparation<'budget>>,
         meter: &'ctx mut Meter,
@@ -39,6 +41,7 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
         }
     }
 
+    #[implements("FR-940-AC-67")]
     fn native<T>(
         &self,
         run: impl FnOnce(&mut InputPreparation<'_>) -> Result<T, InputPreparationFailure>,
@@ -60,6 +63,7 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
         };
         result.map_err(|original| self.fail(BareProtocolPreparationError::Input(original)))
     }
+    #[implements("FR-940-AC-67")]
     fn logical<T>(
         &self,
         run: impl FnOnce(&mut dyn IntegerDecimalBudget) -> Result<T, WireGraphPreparationError>,
@@ -67,6 +71,7 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
         self.native(|input| run(&mut LogicalInput(input)).map_err(InputPreparationFailure::Codec))
     }
 
+    #[implements("FR-940-AC-67")]
     fn typed<T>(&self, result: Result<T, TypeError>) -> Result<T, AdmissionStopped> {
         self.check()?;
         result.map_err(|failure| match failure {
@@ -95,6 +100,7 @@ fn locus() -> NativeJoinLocus {
 }
 
 impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
+    #[implements("FR-940-AC-67")]
     fn take_failure(&self) -> Option<BareProtocolPreparationError> {
         self.failure.borrow_mut().take().or_else(|| {
             self.lookup
@@ -102,6 +108,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
                 .map(BareProtocolPreparationError::Input)
         })
     }
+    #[implements("FR-940-AC-67")]
     fn fail(&self, original: BareProtocolPreparationError) -> AdmissionStopped {
         let mut failure = self.failure.borrow_mut();
         if failure.is_none() {
@@ -114,6 +121,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         }
         AdmissionStopped
     }
+    #[implements("FR-940-AC-67")]
     fn check(&self) -> Result<(), AdmissionStopped> {
         if self.failure.borrow().is_some() {
             return Err(AdmissionStopped);
@@ -123,6 +131,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         }
         Ok(())
     }
+    #[implements("FR-940-AC-67")]
     fn permit_allocation(&self, requested: usize) -> Result<(), AdmissionStopped> {
         self.native(|input| {
             input.charge(CheckedTraversalCharge::AllocationReservation {
@@ -132,18 +141,21 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             Ok(())
         })
     }
+    #[implements("FR-940-AC-67")]
     fn work(&self, units: usize) -> Result<(), AdmissionStopped> {
         self.native(|input| {
             input.work(units as u128)?;
             Ok(())
         })
     }
+    #[implements("FR-940-AC-67")]
     fn storage(&self, bytes: usize) -> Result<(), AdmissionStopped> {
         self.native(|input| {
             input.storage(bytes as u128, bytes as u128)?;
             Ok(())
         })
     }
+    #[implements("FR-940-AC-67")]
     fn copy_id(&self, id: &CheckedNodeId) -> Result<CheckedNodeId, AdmissionStopped> {
         self.native(|input| {
             fsl_package_base::internal::native_row::node(input, locus(), id)?;
@@ -151,6 +163,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
                 .map_err(InputPreparationFailure::Codec)
         })
     }
+    #[implements("FR-940-AC-67")]
     fn compare_ids(
         &self,
         left: &CheckedNodeId,
@@ -160,9 +173,11 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             crate::wire_id::compare_node_ids_native(left, right, input).map_err(Into::into)
         })
     }
+    #[implements("FR-940-AC-67")]
     fn key(&self, graph: &WireGraph, id: &CheckedNodeId) -> Result<NodeKey, AdmissionStopped> {
         self.native(|input| graph.try_key_native(id, input).map_err(Into::into))
     }
+    #[implements("FR-940-AC-67")]
     fn compare_keys(
         &self,
         left: &NodeKey,
@@ -172,33 +187,41 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             crate::wire_id::compare_node_keys_native(left, right, input).map_err(Into::into)
         })
     }
+    #[implements("FR-940-AC-67")]
     fn admit_key_index(&self, key: &NodeKey, entries: usize) -> Result<(), AdmissionStopped> {
         self.native(|input| {
             crate::wire_id::admit_node_key_comparisons_native(key, entries, input)
                 .map_err(Into::into)
         })
     }
+    #[implements("FR-940-AC-67")]
     fn retain_key_input(&self, _key: &NodeKey) -> Result<(), AdmissionStopped> {
         // The genuine admitted graph remains borrowed. Native node copies
         // acquire one outgoing Arc reference; no backing payload is copied.
         self.work(1)
     }
+    #[implements("FR-940-AC-67")]
     fn admit_key_copy(&self, key: &NodeKey) -> Result<(), AdmissionStopped> {
         self.retain_key_input(key)?;
         self.storage(std::mem::size_of::<NodeKey>())
     }
+    #[implements("FR-940-AC-67")]
     fn copy_key(&self, key: &NodeKey) -> Result<NodeKey, AdmissionStopped> {
         self.typed(self.lookup.copy_node(key))
     }
+    #[implements("FR-940-AC-67")]
     fn copy_effective(&self, identity: &EffectiveId) -> Result<EffectiveId, AdmissionStopped> {
         self.typed(self.lookup.copy_effective(identity))
     }
+    #[implements("FR-940-AC-67")]
     fn copy_unit(&self, unit: &UnitId) -> Result<UnitId, AdmissionStopped> {
         self.typed(self.lookup.copy_unit(unit))
     }
+    #[implements("FR-940-AC-67")]
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, AdmissionStopped> {
         self.typed(self.lookup.copy_type(value))
     }
+    #[implements("FR-940-AC-67")]
     fn admit_unit_copy(&self, unit: &UnitId) -> Result<(), AdmissionStopped> {
         self.native(|input| {
             input.storage(1, std::mem::size_of::<UnitId>() as u128)?;
@@ -206,12 +229,14 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             Ok(())
         })
     }
+    #[implements("FR-940-AC-67")]
     fn admit_integer_copy(&self, value: &filament_exact::Integer) -> Result<(), AdmissionStopped> {
         self.native(|input| {
             fsl_package_base::internal::native_row::integer(input, locus(), value)?;
             Ok(())
         })
     }
+    #[implements("FR-940-AC-67")]
     fn admit_type_copy(&self, value: &ValueType) -> Result<(), AdmissionStopped> {
         self.native(|input| {
             input.storage(1, std::mem::size_of::<ValueType>() as u128)?;
@@ -219,6 +244,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             Ok(())
         })
     }
+    #[implements("FR-940-AC-67")]
     fn retain_enum_members_input(
         &self,
         _members: &filament_semantic_value::enumeration::EnumMemberIndex,
@@ -227,6 +253,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         // the actual outgoing reference before the existing shallow clone.
         self.work(1)
     }
+    #[implements("FR-940-AC-67")]
     fn construct_type_input(
         &self,
         build: &mut dyn FnMut() -> Result<ValueType, filament_exact::ReservationDenied>,
@@ -237,6 +264,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         Ok(value)
     }
 
+    #[implements("FR-940-AC-67")]
     fn allocation(
         &self,
         result: Result<(), std::collections::TryReserveError>,
@@ -247,10 +275,12 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-940-AC-67")]
     fn overflow(&self) -> AdmissionStopped {
         self.fail(WireGraphPreparationError::SizeOverflow.into())
     }
 
+    #[implements("FR-940-AC-67")]
     fn text(&self, original: &str) -> Result<String, AdmissionStopped> {
         self.work(original.len())?;
         self.storage(original.len())?;
@@ -260,6 +290,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         Ok(copied)
     }
 
+    #[implements("FR-940-AC-67")]
     fn integer_u64(
         &self,
         value: &filament_exact::Integer,
@@ -280,6 +311,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         Ok(value.to_u64())
     }
 
+    #[implements("FR-940-AC-67")]
     fn parse_integer(
         &self,
         text: &str,
@@ -305,6 +337,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-940-AC-67")]
     fn literal_read<'a>(
         &self,
         term: &'a filament_contract_model::CheckedTerm,
@@ -336,6 +369,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-940-AC-67")]
     fn literal_value(
         &self,
         value: filament_contract_model::CheckedLiteralValue<'_>,
@@ -358,6 +392,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-940-AC-67")]
     fn object_fields<'a>(
         &self,
         package: &'a filament_contract_model::CheckedPackageV2,
@@ -373,6 +408,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             .map_err(|original| super::caller::field_error(self, original))
     }
 
+    #[implements("FR-940-AC-67")]
     fn record_fields<'a>(
         &self,
         package: &'a filament_contract_model::CheckedPackageV2,
@@ -388,6 +424,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             .map_err(|original| super::caller::field_error(self, original))
     }
 
+    #[implements("FR-940-AC-67")]
     fn member_type<'a>(
         &self,
         reader: filament_contract_model::CheckedMemberTypeReader<'a>,
@@ -401,6 +438,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         )
     }
 
+    #[implements("FR-940-AC-67")]
     fn node_kind(
         &self,
         package: &filament_contract_model::CheckedPackageV2,
@@ -425,6 +463,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-940-AC-67")]
     fn effective_equal(
         &self,
         left: &EffectiveId,
@@ -443,6 +482,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         Ok(left == right)
     }
 
+    #[implements("FR-940-AC-67")]
     fn equality_refusal(
         &self,
         index: &super::super::WireIndex<'_>,
@@ -451,6 +491,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         self.logical(|budget| Ok(index.equality_refusal_with(root, budget)?))
     }
 
+    #[implements("FR-940-AC-67")]
     fn declaration_index(
         &self,
         package: &filament_contract_model::CheckedPackageV2,
@@ -464,6 +505,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         })
     }
 
+    #[implements("FR-940-AC-67")]
     fn structural_key<'a>(
         &self,
         package: &'a filament_contract_model::CheckedPackageV2,
@@ -488,6 +530,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-940-AC-67")]
     fn references<'a>(
         &self,
         term: &'a filament_contract_model::CheckedTerm,
@@ -506,6 +549,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         })
     }
 
+    #[implements("FR-940-AC-67")]
     fn binders<'a>(
         &self,
         admitted: &'a filament_contract_model::CheckedPackageV2,
@@ -589,6 +633,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
 /// initialized inspection storage, before their actual buffer allocation.
 struct LogicalInput<'a, 'b>(&'a mut InputPreparation<'b>);
 impl Reservation for LogicalInput<'_, '_> {
+    #[implements("FR-940-AC-67")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
         self.0
             .storage(bytes as u128, bytes as u128)
@@ -597,6 +642,7 @@ impl Reservation for LogicalInput<'_, '_> {
     }
 }
 impl IntegerDecimalBudget for LogicalInput<'_, '_> {
+    #[implements("FR-940-AC-67")]
     fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
         self.0
             .work(u128::from(units))

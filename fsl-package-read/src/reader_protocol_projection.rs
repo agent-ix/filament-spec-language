@@ -6273,6 +6273,7 @@ pub(crate) struct TypeReader<'a> {
 impl<'projection> TypeReader<'projection> {
     /// The explicit projection caller owns primitive admission when supplied;
     /// otherwise the retained native type loan keeps its original contract.
+    #[implements("FR-940-AC-67")]
     fn set_preparation(&mut self, preparation: Option<&'projection dyn ReaderProvision>) {
         self.preparation = preparation;
         if preparation.is_some() {
