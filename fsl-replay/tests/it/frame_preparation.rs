@@ -336,7 +336,37 @@ fn frame_preparation_native_source_check_emit_and_package_read_boundaries() {
         ReplayLimits::default(),
     ))
     .unwrap();
-    let check_work = emitted.build_provenance().usage.s3;
+    // Stage provenance counts all S3 meter polls, including assembly. The
+    // checker's own work ceiling is a distinct native counter. Locate its
+    // boundary through that counter's actual typed denials, not poll counts.
+    let accepted = |bound: u64| {
+        let operand = format!("s3.work_units={bound}");
+        let caller = CallerLimits::from_operands([operand.as_str()]).unwrap();
+        match prepare_frame_replay_selection(&wire, &caller, &Cancel::new()) {
+            Ok(_) => true,
+            Err(FrameReplayPreparationRefusal::Native(refusal)) => {
+                assert_eq!(
+                    refusal.code(),
+                    Code::StageLimitExceeded,
+                    "native checker denial required: {refusal:?}"
+                );
+                false
+            }
+            Err(other) => panic!("native checker counter must own its denial: {other:?}"),
+        }
+    };
+    let mut denied = 0;
+    assert!(!accepted(denied), "zero caller checker work must be denied");
+    let mut check_work = CallerLimits::default().spine.checking.work_budget();
+    assert!(accepted(check_work));
+    while check_work - denied > 1 {
+        let middle = denied + (check_work - denied) / 2;
+        if accepted(middle) {
+            check_work = middle;
+        } else {
+            denied = middle;
+        }
+    }
     let native_bytes = emitted.package().bytes().len() as u64;
     for (setting, exact) in [
         ("s1.input_bytes", SOURCE.len() as u64),

@@ -129,7 +129,9 @@ pub fn read_corpus_witness_value(
         read.poll()?;
         let value = fsl_foundation::unique_json::read(raw)
             .map_err(|error| RequestDefect::new(pointer, error.to_string()))?;
-        witness_with(&value, pointer, proved_graph, &read)
+        let value = witness_with(&value, pointer, proved_graph, &read)?;
+        read.poll()?;
+        Ok(value)
     })();
     result.map_err(|error: LeafFailure| error.located(pointer))
 }
@@ -151,7 +153,9 @@ pub fn read_corpus_declared_domain(
         read.poll()?;
         let value = fsl_foundation::unique_json::read(raw)
             .map_err(|error| RequestDefect::new(pointer, error.to_string()))?;
-        declared_domain_with(&value, pointer, proved_graph, &read)
+        let domain = declared_domain_with(&value, pointer, proved_graph, &read)?;
+        read.poll()?;
+        Ok(domain)
     })();
     result.map_err(|error: LeafFailure| error.located(pointer))
 }
