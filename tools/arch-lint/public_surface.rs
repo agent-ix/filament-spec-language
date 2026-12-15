@@ -2989,7 +2989,7 @@ impl ExportCollector<'_> {
 /// the path really is the std wrapper is decided where it is resolved.
 fn std_wrapper_argument(path: &syn::TypePath) -> Option<&syn::Type> {
     let segment = path.path.segments.last()?;
-    if !matches!(segment.ident.to_string().as_str(), "Option" | "Result") {
+    if !matches!(logical_name(&segment.ident).as_str(), "Option" | "Result") {
         return None;
     }
     let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
@@ -3028,7 +3028,7 @@ fn vec_argument(path: &syn::TypePath) -> Option<&syn::Type> {
         .path
         .segments
         .iter()
-        .map(|segment| segment.ident.to_string())
+        .map(|segment| logical_name(&segment.ident))
         .collect();
     if !matches!(names.as_slice(), [name] if name == "Vec")
         && !matches!(names.as_slice(), [root, module, name] if matches!(root.as_str(), "std" | "alloc") && module == "vec" && name == "Vec")
@@ -3611,15 +3611,18 @@ fn locally_constructed_variants(
         module: Vec<String>,
         owner: Option<Vec<String>>,
         local_types: Vec<BTreeSet<String>>,
+        local_modules: usize,
         units: BTreeSet<ApiKey>,
         constructed: BTreeSet<ApiKey>,
     }
     impl Constructors<'_, '_> {
         #[implements("FR-060-AC-11")]
         fn shadowed(&self, name: &str) -> bool {
+            let name = logical_name(name);
             self.local_types.iter().rev().any(|scope| {
-                scope.contains(name)
-                    || (scope.contains("*") && !matches!(name, "crate" | "self" | "super" | "Self"))
+                scope.contains(&name)
+                    || (scope.contains("*")
+                        && !matches!(name.as_str(), "crate" | "self" | "super" | "Self"))
             })
         }
 
@@ -3628,7 +3631,7 @@ fn locally_constructed_variants(
             self.local_types.push(
                 generics
                     .type_params()
-                    .map(|parameter| parameter.ident.to_string())
+                    .map(|parameter| logical_name(&parameter.ident))
                     .collect(),
             );
         }
@@ -3642,6 +3645,11 @@ fn locally_constructed_variants(
                 .collect();
             let mut candidates = Vec::new();
             if segments.first().is_some_and(|first| self.shadowed(first)) {
+                return;
+            }
+            if self.local_modules > 0
+                && !matches!(segments.first().map(String::as_str), Some("crate" | "Self"))
+            {
                 return;
             }
             match segments.first().map(String::as_str) {
@@ -3663,9 +3671,17 @@ fn locally_constructed_variants(
                 }
             }
             for candidate in candidates {
-                let resolved = self
-                    .resolver
-                    .resolve(self.package, &candidate, UseNamespace::Any);
+                let mut resolved =
+                    self.resolver
+                        .resolve(self.package, &candidate, UseNamespace::Any);
+                if resolved.targets.is_empty() {
+                    let logical: Vec<_> = candidate.iter().map(logical_name).collect();
+                    if logical != candidate {
+                        resolved = self
+                            .resolver
+                            .resolve(self.package, &logical, UseNamespace::Any);
+                    }
+                }
                 if resolved.targets.is_empty() {
                     continue;
                 }
@@ -3723,16 +3739,19 @@ fn locally_constructed_variants(
                 if let syn::Stmt::Item(item) = statement {
                     match item {
                         Item::Enum(item) => {
-                            names.insert(item.ident.to_string());
+                            names.insert(logical_name(&item.ident));
                         }
                         Item::Struct(item) => {
-                            names.insert(item.ident.to_string());
+                            names.insert(logical_name(&item.ident));
                         }
                         Item::Type(item) => {
-                            names.insert(item.ident.to_string());
+                            names.insert(logical_name(&item.ident));
                         }
                         Item::Union(item) => {
-                            names.insert(item.ident.to_string());
+                            names.insert(logical_name(&item.ident));
+                        }
+                        Item::Mod(item) => {
+                            names.insert(logical_name(&item.ident));
                         }
                         Item::Use(item) => {
                             let mut leaves = Vec::new();
@@ -3742,7 +3761,7 @@ fn locally_constructed_variants(
                                     names.insert("*".into());
                                 }
                                 if let Some(name) = rename.or_else(|| path.last().cloned()) {
-                                    names.insert(name);
+                                    names.insert(logical_name(name));
                                 }
                             }
                         }
@@ -3759,9 +3778,16 @@ fn locally_constructed_variants(
 
         #[implements("FR-060-AC-11")]
         fn visit_item_mod(&mut self, item: &'ast ItemMod) {
+            let local = !self.local_types.is_empty();
+            if local {
+                self.local_modules += 1;
+            }
             self.module.push(item.ident.to_string());
             syn::visit::visit_item_mod(self, item);
             self.module.pop();
+            if local {
+                self.local_modules -= 1;
+            }
         }
         #[implements("FR-060-AC-11")]
         fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
@@ -3788,7 +3814,11 @@ fn locally_constructed_variants(
             let owner = self.owner.take();
             self.push_generics(&item.generics);
             self.owner = type_path(&item.self_ty)
-                .filter(|path| !path.first().is_some_and(|first| self.shadowed(first)))
+                .filter(|path| {
+                    !path.first().is_some_and(|first| self.shadowed(first))
+                        && (self.local_modules == 0
+                            || path.first().is_some_and(|first| first == "crate"))
+                })
                 .map(|path| {
                     let mut candidate = self.module.clone();
                     candidate.extend(path.iter().cloned());
@@ -3828,6 +3858,7 @@ fn locally_constructed_variants(
         module: Vec::new(),
         owner: None,
         local_types: Vec::new(),
+        local_modules: 0,
         units: BTreeSet::new(),
         constructed: BTreeSet::new(),
     };
@@ -3846,6 +3877,11 @@ fn locally_constructed_variants(
 
 /// All collectors consume this same production-only syntax tree.
 struct ProductionSyntax;
+
+fn logical_name(name: impl ToString) -> String {
+    let name = name.to_string();
+    name.strip_prefix("r#").unwrap_or(&name).to_owned()
+}
 
 #[implements("FR-060-AC-10", "FR-060-AC-11")]
 fn test_syntax(attributes: &[Attribute]) -> bool {
@@ -4002,6 +4038,14 @@ impl VisitMut for ProductionSyntax {
     fn visit_expr_match_mut(&mut self, expression: &mut syn::ExprMatch) {
         expression.arms.retain(|arm| !test_syntax(&arm.attrs));
         syn::visit_mut::visit_expr_match_mut(self, expression);
+    }
+
+    fn visit_expr_struct_mut(&mut self, expression: &mut syn::ExprStruct) {
+        expression.fields = std::mem::take(&mut expression.fields)
+            .into_iter()
+            .filter(|field| !test_syntax(&field.attrs))
+            .collect();
+        syn::visit_mut::visit_expr_struct_mut(self, expression);
     }
 }
 
@@ -4206,19 +4250,19 @@ impl TypeScope {
         for item in &items {
             match item {
                 syn::Item::Struct(item) => {
-                    names.insert(item.ident.to_string(), false);
+                    names.insert(logical_name(&item.ident), false);
                 }
                 syn::Item::Enum(item) => {
-                    names.insert(item.ident.to_string(), false);
+                    names.insert(logical_name(&item.ident), false);
                 }
                 syn::Item::Union(item) => {
-                    names.insert(item.ident.to_string(), false);
+                    names.insert(logical_name(&item.ident), false);
                 }
                 syn::Item::Type(item) => {
-                    names.insert(item.ident.to_string(), false);
+                    names.insert(logical_name(&item.ident), false);
                 }
                 syn::Item::Mod(item) => {
-                    names.insert(item.ident.to_string(), false);
+                    names.insert(logical_name(&item.ident), false);
                 }
                 syn::Item::Use(item) => {
                     let mut leaves = Vec::new();
@@ -4226,7 +4270,7 @@ impl TypeScope {
                     for (path, rename, glob) in leaves {
                         if !glob {
                             if let Some(bound) = rename.or_else(|| path.last().cloned()) {
-                                names.insert(bound, false);
+                                names.insert(logical_name(bound), false);
                             }
                         }
                     }
@@ -4251,6 +4295,7 @@ impl TypeScope {
         let mut leaves = Vec::new();
         flatten_use(tree, Vec::new(), &mut leaves);
         for (path, rename, glob) in leaves {
+            let path: Vec<_> = path.into_iter().map(logical_name).collect();
             let standard_root = path.first().is_some_and(|root| {
                 matches!(root.as_str(), "std" | "core" | "alloc") && names.get(root) != Some(&false)
             });
@@ -4286,6 +4331,7 @@ impl TypeScope {
                 continue;
             }
             if let Some(bound) = rename.or_else(|| path.last().cloned()) {
+                let bound = logical_name(bound);
                 let standard = standard_root
                     && matches!(path.as_slice(), [root, module, name]
                     if name == &bound && (
@@ -4304,7 +4350,7 @@ fn standard_path_unshadowed(path: &syn::TypePath, scopes: &[TypeScope]) -> bool 
         .path
         .segments
         .first()
-        .map(|segment| segment.ident.to_string())
+        .map(|segment| logical_name(&segment.ident))
     else {
         return false;
     };
@@ -5618,6 +5664,11 @@ struct WorkspaceResolver<'a> {
 impl<'a> WorkspaceResolver<'a> {
     #[implements("FR-060-AC-11")]
     fn standard_vec_path(&self, package: &str, candidates: &[Reference]) -> bool {
+        let standard = |path: &[String]| {
+            let path: Vec<_> = path.iter().map(logical_name).collect();
+            matches!(path.as_slice(), [root, module, name]
+                if matches!(root.as_str(), "std" | "alloc") && module == "vec" && name == "Vec")
+        };
         for candidate in candidates {
             if candidate.package != package {
                 return false;
@@ -5630,32 +5681,18 @@ impl<'a> WorkspaceResolver<'a> {
                 .get(&(package.into(), module.to_vec()))
                 .and_then(|scope| scope.named.get(name))
             {
-                return bindings.len() == 1
-                    && matches!(
-                        bindings[0]
-                            .source
-                            .iter()
-                            .map(String::as_str)
-                            .collect::<Vec<_>>()
-                            .as_slice(),
-                        ["std" | "alloc", "vec", "Vec"]
-                    );
+                return bindings.len() == 1 && standard(&bindings[0].source);
             }
-            if matches!(
-                candidate
-                    .path
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .as_slice(),
-                ["std" | "alloc", "vec", "Vec"]
-            ) {
+            if standard(&candidate.path) {
                 return true;
             }
         }
-        candidates
-            .iter()
-            .all(|candidate| candidate.path.last().is_some_and(|name| name == "Vec"))
+        candidates.iter().all(|candidate| {
+            candidate
+                .path
+                .last()
+                .is_some_and(|name| logical_name(name) == "Vec")
+        })
     }
 
     #[implements("FR-060-AC-11")]
