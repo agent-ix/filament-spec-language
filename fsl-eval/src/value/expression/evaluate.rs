@@ -25,6 +25,7 @@ use super::consequent::{
     ConsequentObservation, ConsequentObservationRefusal, ConsequentState, ContextEntry,
     OccurrenceParts,
 };
+use super::population::{bound_refusal, CheckedBounds};
 use super::protocol_slot::charges::{BinderCharges, ChargeRouting, Owner, Owners};
 #[cfg(test)]
 use super::s6a::separation::InvocationIdentity;
@@ -565,54 +566,6 @@ fn single_target(
     Ok(elements.pop())
 }
 
-/// FR-380: `objects` lists no more objects of the population `bound` limits
-/// than its authored maximum; otherwise `cardinality_out_of_bound`/
-/// `above-maximum` naming the maximum and the count, as an unbounded
-/// reading of a population with a declared maximum refuses (FR-084).
-#[implements("FR-380-AC-7")]
-fn check_authored_bound(
-    objects: &ObjectEnvironment,
-    (key, maximum): (&DeclarationKey, u64),
-) -> Result<(), Halt> {
-    match population_bound_refusal(objects,key,maximum).map_err(Halt::Fault)? {
-        Some(refusal) => Err(Halt::Stop(Stop::Refused(refusal))),
-        None => Ok(()),
-    }
-}
-
-/// The evaluation that refuses with `refusal` and originates nowhere.
-pub(super) fn refused_evaluation(refusal: Refusal) -> Evaluation {
-    Evaluation {
-        outcome: FamilyOutcome::Evaluated(Outcome::Refused(refusal)),
-        location: None,
-        losses: Vec::new(),
-        frame_depth: 0,
-        peak_live_occurrences: 0,
-    }
-}
-
-#[implements("FR-380-AC-7")]
-pub(super) fn population_bound_refusal(
-    objects: &ObjectEnvironment,
-    population: &DeclarationKey,
-    maximum: u64,
-) -> Result<Option<Refusal>, InternalFault> {
-    let Some(count) = objects
-        .population_size(&PopulationKey::from_declaration(population))
-        .filter(|count| *count > maximum)
-    else {
-        return Ok(None);
-    };
-    let maximum = CardinalityBound::new(0, maximum)
-        .map_err(|_| InternalFault::new("S6a", "authored-population-bound-invalid"))?;
-    Ok(Some(Refusal::CardinalityOutOfBound {
-        violation: BoundViolation::AboveMaximum,
-        kind: CollectionKind::Set,
-        bound: maximum,
-        count,
-    }))
-}
-
 /// The scratch meter for the ordering-part numeric-equality decision. Its
 /// charges do not reach the evaluation's own meter (FR-397 "Evaluate once"),
 /// and this decision retains no projection bytes.
@@ -1066,6 +1019,7 @@ pub(crate) struct Machine<'a, 'm, N> {
     /// and function table, or a bytes-only package's own world (FR-533).
     world: World<'a>,
     objects: &'a ObjectEnvironment,
+    checked_population_bounds: Option<CheckedBounds<'a>>,
     native_funding: Option<NativeFunding<'m>>,
     /// Actual checked/admitted original declarations, never derived from values.
     clock_declarations:
@@ -1319,6 +1273,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self
     }
 
+    /// Reuse bounds already checked across this clause's admitted observations.
+    #[implements("FR-380-AC-7", "FR-940-AC-86")]
+    pub(super) fn with_checked_population_bounds(
+        mut self,
+        bounds: Option<CheckedBounds<'a>>,
+    ) -> Self {
+        self.checked_population_bounds = bounds;
+        self
+    }
+
     /// Seed the same original scope through the native borrowed-row copier.
     /// A stopped seed never returns a machine that can run a partial scope.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -1497,6 +1461,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Self {
             world,
             objects,
+            checked_population_bounds: None,
             native_funding: Some(NativeFunding::OrdinaryNoQuota(
                 fsl_foundation::native_allocation::NoQuotaReservation,
             )),
@@ -6854,6 +6819,28 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         self.family == EvaluationFamily::Protocol
     }
 
+    /// Walks outside a clause preflight still enforce their own authored bound.
+    #[implements("FR-380-AC-7")]
+    fn check_walk_bound(
+        &self,
+        node: N,
+        objects: &ObjectEnvironment,
+        bound @ (population, maximum): (&DeclarationKey, u64),
+    ) -> Result<(), Halt> {
+        if self
+            .checked_population_bounds
+            .as_ref()
+            .is_some_and(|checked| checked.covers(bound, node.reader_point()))
+        {
+            return Ok(());
+        }
+        let key = PopulationKey::from_declaration(population);
+        match bound_refusal(objects, &key, maximum).map_err(Halt::Fault)? {
+            Some(refusal) => Err(Halt::Stop(Stop::Refused(refusal))),
+            None => Ok(()),
+        }
+    }
+
     /// FR-107: `reaches(source, target, edge)`, evaluated as
     /// `value-accounting.md`'s "Model and graph evaluation" paragraph
     /// states: charge `graph.expand` for `source` and enqueue it; for each
@@ -6871,7 +6858,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         edge: &FieldRef,
     ) -> Result<bool, Halt> {
         if let Some(bound) = node.reader_point().and_then(|(p, i)| p.population_bound(i)) {
-            check_authored_bound(self.objects_for(node)?, bound)?;
+            self.check_walk_bound(node, self.objects_for(node)?, bound)?;
         }
         charge_named(self.meter, ChargePoint::GraphExpand)?;
         let mut discovered: BTreeSet<ObjectReference> = BTreeSet::new();
@@ -6924,7 +6911,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             .map(|bound| (&bound.population, bound.maximum))
             .or_else(|| node.reader_point().and_then(|(p, i)| p.population_bound(i)))
         {
-            check_authored_bound(objects, bound)?;
+            self.check_walk_bound(node, objects, bound)?;
         }
         let refuse =
             |cause: NavigationRefusal| Halt::Family(FamilyResult::Refused(Box::new(cause)));

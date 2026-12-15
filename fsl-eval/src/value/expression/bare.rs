@@ -11,7 +11,7 @@
 mod join;
 #[cfg(feature = "test-support")]
 pub(super) mod funded_state;
-use super::population::projected_refusal;
+use super::population::{self, Preflight};
 pub(crate) use join::{
     evaluate_join_predicate, evaluate_prepared_package_join_with_points_diagnostic,
 };
@@ -1305,13 +1305,10 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     use filament_checked::model::observation::Observation;
     let (meter, session, identity) = invocation;
     let clause = &projected.clause;
-    if let Some(refusal) = projected_refusal(clause.projection(), observations)? {
-        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-            cause: fsl_foundation::budget::DiagnosticStop::KernelRefused(refusal),
-            location: None,
-            locus: None,
-        });
-    }
+    let bounds = match population::projected(clause.projection(), observations)? {
+        Preflight::Passed(bounds) => bounds,
+        Preflight::Refused(refusal) => return Ok(population::diagnostic_refusal(refusal)),
+    };
     let current = match clause.observation() {
         Observation::Current => observations.current.as_ref(),
         Observation::Pre => observations.pre.as_ref(),
@@ -1368,6 +1365,7 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
         &[],
     )
     .with_clock_declarations(declarations)
+    .with_checked_population_bounds(Some(bounds))
     .with_prepared_pre_reads(clause.projection());
     let run = match machine {
         Ok(machine) => {
@@ -2007,13 +2005,14 @@ fn run_state_clause(
         receiver_path,
     } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
-    if let Some(refusal) = projected_refusal(clause.projection(), observations)
+    let bounds = match population::projected(clause.projection(), observations)
         .map_err(CallFailure::Fault)?
     {
-        return Ok(ClauseEvaluation::new(
-            super::evaluate::refused_evaluation(refusal), trail, receiver_path,
-        ));
-    }
+        Preflight::Passed(bounds) => bounds,
+        Preflight::Refused(refusal) => {
+            return Ok(population::clause_refusal(refusal, trail, receiver_path))
+        }
+    };
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
         clause
             .projection()
@@ -2033,6 +2032,7 @@ fn run_state_clause(
         &[],
     )
     .with_clock_declarations(clock_declarations(package)?)
+    .with_checked_population_bounds(Some(bounds))
     .with_ordinary_allocation(allocation)
     .with_reference_origins(reference_origins)
     .with_trail(trail)

@@ -957,13 +957,10 @@ fn evaluate_state_clause_frame_diagnostic_using<
 
     let (meter, session, identity) = invocation;
     use filament_checked::model::observation::Observation;
-    if let Some(refusal) = population::authored_refusal(clause.population_bounds(), observations)? {
-        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-            cause: fsl_foundation::budget::DiagnosticStop::KernelRefused(refusal),
-            location: None,
-            locus: None,
-        });
-    }
+    let bounds = match population::authored(clause.population_bounds(), observations)? {
+        population::Preflight::Passed(bounds) => bounds,
+        population::Preflight::Refused(refusal) => return Ok(population::diagnostic_refusal(refusal)),
+    };
     let current = match clause.observation() {
         Observation::Current => observations.current.as_ref(),
         Observation::Pre => observations.pre.as_ref(),
@@ -1016,6 +1013,7 @@ fn evaluate_state_clause_frame_diagnostic_using<
         meter,
         package.checked().dispatch_tables(),
     )
+    .with_checked_population_bounds(Some(bounds))
     .with_session_limits(session)
     .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity)
     .with_reference_origins(reference_origins);
@@ -3981,15 +3979,14 @@ pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
     // FR-380-AC-7: an observation listing more objects of a bounded
     // population the clause ranges over than its maximum refuses before
     // any charge, whether or not a `reaches` of the body is evaluated.
-    if let Some(refusal) = population::authored_refusal(
-        setup.declaration.population_bounds(), observations,
-    ).map_err(CallFailure::Fault)? {
-        return Ok(ClauseEvaluation::new(
-            evaluate::refused_evaluation(refusal),
-            setup.trail,
-            setup.receiver_path,
-        ));
-    }
+    let bounds = match population::authored(setup.declaration.population_bounds(), observations)
+        .map_err(CallFailure::Fault)?
+    {
+        population::Preflight::Passed(bounds) => bounds,
+        population::Preflight::Refused(refusal) => {
+            return Ok(population::clause_refusal(refusal, setup.trail, setup.receiver_path));
+        }
+    };
     let mut env = s6a::protocol_clause::ProtocolClauseEnv::new(
         package,
         Some(setup.declaration),
@@ -3999,6 +3996,7 @@ pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
         setup.trail,
     )
     .with_type_environment(types)
+    .with_checked_population_bounds(bounds)
     .with_reference_origins(setup.reference_origins)
     .with_ordinary_allocation(allocation);
     let evaluation = evaluate_declaration(
