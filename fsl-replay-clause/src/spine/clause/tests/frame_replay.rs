@@ -12,11 +12,11 @@ pub(super) use crate::wire_fixture::{IDENTITY, witness_source, request_from_pack
 use crate::wire_fixture::AUTHORITY;
 use fsl_replay_spine::spine::OperationName;
 use fsl_replay_base::result::ReplaySource;
-use fsl_replay_base::witness::{ClaimedChange, FamilyPayload, FrameCounterexample, Witness, WitnessEnvelope, WitnessPacket};
+use fsl_replay_base::witness::{ClaimedChange, FamilyPayload, FrameCounterexample, WitnessEnvelope, WitnessPacket};
 use fsl_replay_base::target::{FrameOperation, ReplayTarget};
 use fsl_replay_base::result::{DisagreementCause, ReplayResult, ReplayResultVerdict, WitnessSettlement};
 use fsl_replay_base::identity::ProfileSelection;
-use fsl_replay_base::request::{ReplayRequestRefusal, StateEnvironment};
+use fsl_replay_base::request::ReplayRequestRefusal;
 use fsl_replay_certificate_check::execute::refusal::{ReplayRefusal, causes::FrameIdentityMismatch};
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use crate::spine::clause::FrameReplayResult;

@@ -15,7 +15,6 @@ mod family_incomplete_call_wire_tests {
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use ix_trace_rs::trace;
-    use std::collections::BTreeMap;
 
     fn report(disposition: ClauseDisposition) -> ClauseRunReport {
         ClauseRunReport {

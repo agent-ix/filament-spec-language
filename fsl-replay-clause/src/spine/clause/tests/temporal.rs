@@ -18,10 +18,10 @@ use super::receiver_frames::{counter, fixture, snapshot, unit_and_packages};
 use super::*;
 use crate::observed_temporal_fixture::{
     observed_replay_request, replay_observed, rewrite_observed_packet, rewrite_observed_payload,
-    ObservedReplayExpectation, ObservedReplayInput,
+    ObservedReplayExpectation,
 };
 use crate::spine::clause::ClauseRunReport;
-use crate::temporal_fixture::{over, temporal_clock_selections, TEMPORAL_MOD_UNDEFINED};
+use crate::temporal_fixture::{over, temporal_clock_selections};
 use crate::temporal_input_fixture::assert_undecided;
 use crate::temporal_input_fixture::{
     exit_code, finite_window_binding, ghost, outcome, progressed_binding, request, timestamped,
@@ -30,7 +30,7 @@ use crate::temporal_input_fixture::{
 pub(in crate::spine::clause::tests) use crate::temporal_input_fixture::{finite, lasso, Unit};
 use filament_exact::Identifier;
 use fsl_replay_base::proof_result::SettlementBasis;
-use fsl_replay_spine::spine::{OverObject, TemporalTraceRefusal, TemporalVerdict, TraceInput};
+use fsl_replay_spine::spine::{TemporalTraceRefusal, TemporalVerdict, TraceInput};
 use std::collections::BTreeMap;
 
 const OPERATIONS: &[&str] = &["noop"];
@@ -307,7 +307,10 @@ fn replay_facade_preserves_and_matches_an_observed_undefined_value() {
         &[0, 1, 2],
         None,
         2,
-        ObservedReplayExpectation::Undefined(cause.clone()),
+        ObservedReplayExpectation::Undefined {
+            cause: cause.clone(),
+            atom_index: None,
+        },
     );
     let reproduced = replay_observed(packet, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the undefined temporal packet is admissible");
@@ -333,9 +336,12 @@ fn replay_facade_preserves_and_matches_an_observed_undefined_value() {
         &[0, 1, 2],
         None,
         1,
-        ObservedReplayExpectation::Undefined(fsl_eval::temporal::UndefinedCause::Kernel(
-            filament_exact::Undefined::DivisionByZero,
-        )),
+        ObservedReplayExpectation::Undefined {
+            cause: fsl_eval::temporal::UndefinedCause::Kernel(
+                filament_exact::Undefined::DivisionByZero,
+            ),
+            atom_index: None,
+        },
     );
     let inconclusive = replay_observed(packet, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the undefined temporal packet is admissible");
@@ -368,7 +374,10 @@ fn an_observed_undefined_on_each_guard_settles_inconclusive() {
         &[2, 0, 1],
         None,
         0,
-        ObservedReplayExpectation::Undefined(cause.clone()),
+        ObservedReplayExpectation::Undefined {
+            cause: cause.clone(),
+            atom_index: None,
+        },
     );
     let replayed = replay_observed(packet, fsl_replay_base::bounds::ReplayLimits::default())
         .expect("the observed guarded packet is admissible");
@@ -577,7 +586,6 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
 }
 
 /// Build an FR-331 observed temporal request for a generated temporal unit.
-
 /// `Bounded` (`eventually[0,1] holds(c.value = 2)`) over `Finite` 0, 1, 2 is
 /// a violation at position 0.
 #[trace("TC-840", "FR-330-AC-1")]
@@ -1753,15 +1761,15 @@ fn snapshot_window_report(
                 atom_regions: report.atom_regions.clone(),
                 named_atom_region: report.named_atom_region.clone(),
                 premises: crate::spine::clause::FiniteWindowPremises {
-                    scope: premises.scope.into(),
-                    execution: premises.execution.into(),
+                    scope: premises.scope,
+                    execution: premises.execution,
                     assessment: match premises.assessment {
                         fsl_eval::temporal::Assessment::Completed => {
                             FiniteWindowAssessment::Completed
                         }
                         fsl_eval::temporal::Assessment::Failed => FiniteWindowAssessment::Failed,
                     },
-                    completeness: premises.completeness.into(),
+                    completeness: premises.completeness,
                     watermark: premises.watermark,
                     authoritative_origin: premises.lower_boundary
                         == fsl_eval::temporal::LowerBoundary::AuthoritativeOrigin,

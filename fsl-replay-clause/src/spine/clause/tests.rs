@@ -41,7 +41,7 @@ use crate::clause_request_fixture::config_version_invocation_selection;
 use crate::clause_compile_fixture::{compose, compiled};
 use crate::composition_fixture::ComposedUnit;
 use crate::nodes_fixture::{PACKAGE_IDENTITY, node_type, population_identity, domain_document,
-    unit_and_packages, model_header_json, snapshot_bytes, no_cycle_selection, request, no_cycle_request};
+    unit_and_packages, snapshot_bytes, no_cycle_selection, request, no_cycle_request};
 use crate::clause_request_fixture::config_version_invocation_bytes;
 use crate::clause_request_fixture::{source, document_identity_json,
     config_version_request_for, config_version_request,

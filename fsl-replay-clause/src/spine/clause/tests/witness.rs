@@ -14,7 +14,7 @@ use super::frame_replay::{
 };
 use super::*;
 pub(super) use crate::witness_fixture::{Snapshot, run, decisive_witness_wire};
-use crate::witness_fixture::{CLAUSES, witness_unit_text, selection, clause_request};
+use crate::witness_fixture::{witness_unit_text, selection, clause_request};
 use fsl_replay_engine::execute::{separate, settle_separation, stopped_reason, SeparationOutcome};
 use fsl_replay_engine::model_check::derivation::derive_separating_witness;
 use fsl_replay_base::proof_result::SettlementBasis;
@@ -2630,8 +2630,8 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     let record = derive();
     let repeated = derive();
     assert!(records_equal(
-        Some(&(record)),
-        Some(&(repeated)),
+        Some(&record),
+        Some(&repeated),
         &mut comparison_owner
     ));
 
@@ -2641,8 +2641,8 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         .as_ref()
         .expect("the clause run carries its decisive comparison");
     assert!(records_equal(
-        Some((&record)),
-        Some((native_record)),
+        Some(&record),
+        Some(native_record),
         &mut comparison_owner
     ));
     let native_bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
@@ -2812,8 +2812,8 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     .expect("the public entry ignores the payload witness")
     .expect("MatchesParent has a decisive comparison");
     assert!(records_equal(
-        Some(&(derived_from_different)),
-        Some(&(record)),
+        Some(&derived_from_different),
+        Some(&record),
         &mut comparison_owner
     ));
 
@@ -2823,8 +2823,8 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         .record()
         .expect("the absent comparison record settles with the derived record");
     assert!(records_equal(
-        Some((replay_record)),
-        Some((&record)),
+        Some(replay_record),
+        Some(&record),
         &mut comparison_owner
     ));
     assert_eq!(encoded(replay_record), native_witness);
@@ -2906,13 +2906,11 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
         panic!("the absent quantifier record remains a one-sided mismatch");
     };
     assert!(records_equal(
-        Some((derived.as_ref())),
-        Some(
-            (&derive(&unit, "AllBelow", Snapshot::High, "mid")
-                .expect("AllBelow derives a quantifier record")
-                .1
-                .expect("the AllBelow record is decisive"))
-        ),
+        Some(derived.as_ref()),
+        Some(&derive(&unit, "AllBelow", Snapshot::High, "mid")
+            .expect("AllBelow derives a quantifier record")
+            .1
+            .expect("the AllBelow record is decisive")),
         &mut comparison_owner
     ));
 
@@ -3800,8 +3798,8 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
     let cause = witness_arm(&result).disagreement().unwrap();
     let text = cause.to_json(None).expect("the cause encodes");
     assert!(disagreements_equal(
-        Some(&(DisagreementCause::from_json(&text, &unit.compiled.package, None).unwrap())),
-        Some((cause)),
+        Some(&DisagreementCause::from_json(&text, &unit.compiled.package, None).unwrap()),
+        Some(cause),
         &mut comparison_owner
     ));
 
@@ -3852,8 +3850,8 @@ fn tc_744_the_witness_cause_round_trips_and_reads_strictly() {
         failure: failure.clone(),
     };
     assert!(!disagreements_equal(
-        Some((cause)),
-        Some(&(other)),
+        Some(cause),
+        Some(&other),
         &mut comparison_owner
     ));
 }

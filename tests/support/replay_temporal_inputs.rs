@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Original private temporal source and trace inputs shared by owner tests.
-use crate::temporal_fixture::{over, fixture};
+use crate::temporal_fixture::over;
 use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRun, ClauseRunReport};
 use fsl_replay_spine::spine::{ClauseRunRequest, ClauseRunSelection, TemporalVerdict, TraceInput};
 use fsl_semantics::model::observation::DocumentRef;
@@ -200,10 +200,6 @@ pub(crate) enum Unit {
     /// FR-330-AC-14/15's `Each`, `PastEnd` and `Between`, over the
     /// event-position false-extension profile, `on origin`.
     DescentBounded,
-    /// `Decisive`: FR-283-AC-10's `forall` over a collection, built inside
-    /// the atom from `c.value`, and `Plain`, an atom no quantifier decides,
-    /// each activated at every position under the bounded profile.
-    Decisive,
     /// `RefusedAfterTrue`, `FalseThenRefused` and `RefusedWhole`: `holds`
     /// atoms whose S6a result is a kernel `integer_out_of_domain` refusal
     /// where `c.value` is 1 or more (FR-327 "Refused condition"), under the
@@ -229,7 +225,6 @@ impl Unit {
             Self::AggregateModel
             | Self::Guarded
             | Self::GuardUndefined
-            | Self::Decisive
             | Self::DescentBounded
             | Self::Refusing
             | Self::InUnitRefused => {
@@ -450,15 +445,6 @@ impl Unit {
                  clock \"model-steps\" on origin \
                  { always holds(refusingCount(c.value) = 0) }\n",
             ),
-            Self::Decisive => {
-                "function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] \
-                 pure { xs }\n\
-                 temporal Decisive using t over (c: Counters::Counter) clock \"model-steps\" \
-                 on each (q: Counters::Counter) \
-                 { always[0,0] holds(forall(n in ints(sequence[3, c.value, 5]): n > 0)) }\n\
-                 temporal Plain using t over (c: Counters::Counter) clock \"model-steps\" \
-                 on each (q: Counters::Counter) { always[0,0] holds(c.value > 0) }\n"
-            }
         }
     }
 }
@@ -585,16 +571,16 @@ pub(crate) fn timestamped_named(
 }
 /// `name` over a finite trace of `values`.
 pub(crate) fn finite(unit: Unit, name: &str, values: &[i64]) -> ClauseRunRequest {
-    request(
-        unit,
-        |labels| ClauseRunSelection::Temporal {
-            name: name.to_owned(),
-            trace: TraceInput::Finite(labels.to_vec()),
-            over: over("c1"),
-            ledger: None,
-        },
-        values,
-    )
+    request(unit, |labels| finite_selection(name, labels), values)
+}
+
+pub(crate) fn finite_selection(name: &str, labels: &[DocumentRef]) -> ClauseRunSelection {
+    ClauseRunSelection::Temporal {
+        name: name.to_owned(),
+        trace: TraceInput::Finite(labels.to_vec()),
+        over: over("c1"),
+        ledger: None,
+    }
 }
 
 /// `Reaches` over `Finite` 0, 1, 2 with an `over` naming key `ghost`.

@@ -730,7 +730,8 @@ fn replay_function_control(
 /// observation for the public replay boundary to authenticate.
 struct FunctionControl {
     request: ReplayRequest,
-    compiled: super::Recompiled,
+    // Keep the recompiled checked closure through the control's original drop point.
+    _compiled: super::Recompiled,
     claim: super::FunctionClaim,
     selected: super::Selected,
 }
@@ -754,7 +755,7 @@ fn function_control(wire: ReplayRequestWire) -> Result<FunctionControl, ReplayRe
     let selected = super::select(declaring, name, claim.kind())?;
     Ok(FunctionControl {
         request,
-        compiled,
+        _compiled: compiled,
         claim,
         selected,
     })

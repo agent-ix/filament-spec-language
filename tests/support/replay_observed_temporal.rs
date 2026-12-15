@@ -21,8 +21,10 @@ use std::collections::BTreeMap;
 const OPERATIONS: &[&str] = &["noop"];
 pub(crate) enum ObservedReplayExpectation {
     Formula,
-    Undefined(fsl_eval::temporal::UndefinedCause),
-    UndefinedAtNode(fsl_eval::temporal::UndefinedCause, usize),
+    Undefined {
+        cause: fsl_eval::temporal::UndefinedCause,
+        atom_index: Option<usize>,
+    },
 }
 pub(crate) struct ObservedReplayInput {
     pub(crate) wire: ReplayRequestWire,
@@ -165,34 +167,30 @@ pub(crate) fn observed_replay_request(
         ObservedReplayExpectation::Formula => {
             fsl_replay_base::model_check::counterexample::ObservedTemporalKind::Formula
         }
-        ObservedReplayExpectation::Undefined(cause) => {
-            let locus = clause_node
-                .clause()
-                .formula()
-                .nodes()
-                .iter()
-                .position(|node| {
-                    matches!(node, filament_checked::model::temporal::FormulaNode::Holds)
-                })
-                .and_then(|index| clause_node.clause().formula().node_id(index))
-                .map(|node| {
-                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
-                })
-                .expect("the formula has a holds atom");
-            fsl_replay_base::model_check::counterexample::ObservedTemporalKind::UndefinedEvaluation {
-                locus: fsl_eval::temporal::ObservedLocus::Atom(locus),
-                cause,
-            }
-        }
-        ObservedReplayExpectation::UndefinedAtNode(cause, index) => {
-            let locus = clause_node
-                .clause()
-                .formula()
-                .node_id(index)
-                .map(|node| {
-                    filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
-                })
-                .expect("the formula node exists");
+        ObservedReplayExpectation::Undefined { cause, atom_index } => {
+            let locus = match atom_index {
+                None => clause_node
+                    .clause()
+                    .formula()
+                    .nodes()
+                    .iter()
+                    .position(|node| {
+                        matches!(node, filament_checked::model::temporal::FormulaNode::Holds)
+                    })
+                    .and_then(|index| clause_node.clause().formula().node_id(index))
+                    .map(|node| {
+                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
+                    })
+                    .expect("the formula has a holds atom"),
+                Some(index) => clause_node
+                    .clause()
+                    .formula()
+                    .node_id(index)
+                    .map(|node| {
+                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
+                    })
+                    .expect("the formula node exists"),
+            };
             fsl_replay_base::model_check::counterexample::ObservedTemporalKind::UndefinedEvaluation {
                 locus: fsl_eval::temporal::ObservedLocus::Atom(locus),
                 cause,

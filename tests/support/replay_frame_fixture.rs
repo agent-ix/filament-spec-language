@@ -94,21 +94,23 @@ pub(crate) fn frame_input(
         edit(&mut document);
         document.to_string().into_bytes()
     });
-    let mut request = request_builder(ClauseRunSelection::Frame {
+    let request = request_builder(ClauseRunSelection::Frame {
         operation: operation(operation_name),
         invocation: invocation.clone(),
     });
-    request.snapshots.insert(pre.clone(), pre_bytes);
-    request.snapshots.insert(post.clone(), post_bytes);
-    request
-        .invocations
-        .insert(invocation.clone(), invocation_bytes);
-    FrameInput {
+    let mut input = FrameInput {
         invocation,
         pre,
         post,
         request,
-    }
+    };
+    input.request.snapshots.insert(input.pre.clone(), pre_bytes);
+    input.request.snapshots.insert(input.post.clone(), post_bytes);
+    input
+        .request
+        .invocations
+        .insert(input.invocation.clone(), invocation_bytes);
+    input
 }
 
 /// changed-version: `child.versionNumber` moves from 2 to 3, nothing else

@@ -4,12 +4,11 @@
 //! frame modifies exactly `versionNumber` and creates and deletes nothing.
 
 use super::*;
-pub(super) use crate::frame_fixture::{identifier, object, snapshot, FrameInput, frame_input, run};
-use crate::frame_fixture::{operation, changed_version, link_witness, link_report};
-use fsl_replay_spine::spine::{CallOutcome, CallRefusal, OperationName};
-use filament_exact::Identifier;
+pub(super) use crate::frame_fixture::{identifier, object, snapshot, frame_input, run};
+use crate::frame_fixture::{operation, changed_version, link_report};
+use fsl_replay_spine::spine::OperationName;
 use fsl_semantics::model::observation::{
-    AdmissionFailure, AdmissionRecord, FrameChange, FrameWitness,
+    AdmissionFailure, AdmissionRecord, FrameChange,
 };
 
 /// The admission record of a stage-`admit` refusal or incomplete.
@@ -226,7 +225,6 @@ fn native_result_two_refuses_broken_frame_witness_members() {
 /// TC-1037 row 2's finding as a check-time witness: the evaluated `Link`
 /// of `Pump-housing-Tank` at `p1`-`t1`, `removed`, in population `Q`.
 /// Routing pin (no criterion claimed): a link finding is a violation at `evaluate`, exit 10,
-
 /// FR-267-AC-12 (TC-1037 row 13): a link finding writes the `link` change
 /// with its closed members and reads back to the equal witness, for
 /// `removed` and `added`.

@@ -20,7 +20,10 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         &[0, 1, 2],
         None,
         2,
-        ObservedReplayExpectation::Undefined(cause.clone()),
+        ObservedReplayExpectation::Undefined {
+            cause: cause.clone(),
+            atom_index: None,
+        },
     );
     wrong_cause = rewrite_observed_payload(wrong_cause, |payload| {
         let crate::ObservedTemporalKind::UndefinedEvaluation { cause, .. } = &mut payload.kind
@@ -137,7 +140,10 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
         &[0, 1, 2],
         None,
         2,
-        ObservedReplayExpectation::UndefinedAtNode(cause.clone(), 0),
+        ObservedReplayExpectation::Undefined {
+            cause: cause.clone(),
+            atom_index: Some(0),
+        },
     );
     let replayed = replay_observed(wrong_locus, crate::ReplayLimits::default())
         .expect("the mismatched-locus packet is admissible");
