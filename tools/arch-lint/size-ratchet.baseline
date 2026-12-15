@@ -508,7 +508,6 @@ baseline	function	fsl-package-write/src/emit/monitor_plan.rs	emit_monitor_plan#1
 baseline	function	fsl-package-write/src/emit/value_validity_requirements.rs	append#1	317
 baseline	function	fsl-package-read/src/protocol_selection.rs	select#1	380
 baseline	function	fsl-package-read/src/reader_protocol_projection.rs	project_application#1	775
-baseline	function	fsl-package-read/src/reader_protocol_projection.rs	projection#1	368
 baseline	function	fsl-replay-clause/src/canonical_atom.rs	print#1	415
 baseline	function	fsl-replay-certificate-check/src/certificate/zone_certificate.rs	auxiliary_pieces#1	380
 baseline	function	fsl-replay-certificate-check/src/certificate/zone_certificate.rs	check_zone_certificate_with_time_source#1	418
