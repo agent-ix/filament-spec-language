@@ -112,6 +112,7 @@ impl<'a> ExistentialCheckSubject<'a> {
 
     /// Recheck the native witness or trap on the same system as the binding.
     #[implements("FR-181-AC-12", "FR-940-AC-17")]
+    #[implements("FR-170-AC-12")]
     #[doc(hidden)]
     pub fn replay(
         &self,
