@@ -3,7 +3,7 @@
 
 use super::*;
 
-fn original_limits(world: &World, claim: &str) -> fsl_replay::ProbabilityDocumentLimits {
+pub(super) fn original_limits(world: &World, claim: &str) -> fsl_replay::ProbabilityDocumentLimits {
     let original = request(world, claim);
     fsl_replay::ProbabilityDocumentLimits::for_exact(
         &original.limits,
@@ -12,7 +12,7 @@ fn original_limits(world: &World, claim: &str) -> fsl_replay::ProbabilityDocumen
 }
 
 /// The check with its own work scope: the result and the work it consumed.
-fn check_measured(
+pub(super) fn check_measured(
     world: &World,
     claim: &str,
     document: &Value,
