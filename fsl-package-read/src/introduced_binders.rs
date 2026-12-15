@@ -3,7 +3,7 @@
 //! admission", rule 3).
 //!
 //! A `let`, a collection query (`map`, `filter`, `forall`, `exists`, `count`,
-//! `sum`) and a `case` arm each open a scope. Within that scope the binder they
+//! `sum`, `only`, `flat_map`, `fold`, `reduce`) and a `case` arm each open a scope. Within that scope the binder they
 //! name hides every other binder of the same name, so a `value`/`parameter`
 //! node reached under it is the introduced binder and is not a source of the
 //! slot. This module walks the admitted terms with that scoping, and the slot's
@@ -100,6 +100,18 @@ pub(crate) fn is_ieee_operand(name: &str) -> bool {
     name == "#ieee_operand"
 }
 
+/// The accumulator holds a group with one named leaf, the element binding.
+#[implements("FR-390-AC-41", "FR-940-AC-86")]
+pub(crate) fn fold_binding(value: &CheckedTerm) -> Option<&CheckedTerm> {
+    let CheckedTerm::Aggregate { members, .. } = value else {
+        return None;
+    };
+    let [element] = members.as_slice() else {
+        return None;
+    };
+    Some(element)
+}
+
 /// `#[string_edge]`: operation identities are the admitted wire's fixed
 /// operation vocabulary.
 #[ix_trace_rs::string_edge]
@@ -130,8 +142,10 @@ fn opening<'t>(identity: Option<&str>, arguments: &'t [CheckedTerm]) -> Opening<
                 (Map | FlatMap | Filter | Forall | Exists | Count | Sum | Only, [], body) => {
                     (None, body, None)
                 }
-                (Fold, [_], CheckedTerm::Binding { name, value, .. })
-                | (Reduce, [], CheckedTerm::Binding { name, value, .. }) => {
+                (Fold, [_], group) | (Reduce, [], group) => {
+                    let Some(CheckedTerm::Binding { name, value, .. }) = fold_binding(group) else {
+                        return Opening::None;
+                    };
                     (Some(name.as_ref()), value.as_ref(), rest.first())
                 }
                 _ => return Opening::None,

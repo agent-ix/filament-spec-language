@@ -148,11 +148,11 @@ impl ReaderBuilder<'_, '_> {
         else {
             return Err(fault("reader-fold-has-source-and-accumulator").into());
         };
-        let CheckedTerm::Binding {
+        let Some(CheckedTerm::Binding {
             name: inner,
             value: step,
             ..
-        } = value.as_ref()
+        }) = crate::introduced_binders::fold_binding(value)
         else {
             return Err(fault("reader-fold-has-element-binding").into());
         };

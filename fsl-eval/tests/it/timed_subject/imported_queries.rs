@@ -2,8 +2,8 @@
 //! Query the native snapshots through source and strictly admitted model inputs.
 
 use super::{
-    model_request, option_bits, option_sequence_world, system, with_bare, ModelSystem, TimedStop,
-    TimedSystem, World, METER,
+    model_request, option_bits, option_sequence_world, system, with_bare, ModelSystem, TimedSystem,
+    World, METER,
 };
 use ix_trace_rs::trace;
 
@@ -28,7 +28,10 @@ fn with_timed_system(
 }
 
 fn enabled(held: &ModelSystem<'_>, bits: &[bool]) -> bool {
-    let timed = TimedSystem::new(held, "M").expect("a timed subject");
+    let [only] = held.input().timed_models else {
+        panic!("the fixture has a single dense model")
+    };
+    let timed = TimedSystem::new(held, only.model()).expect("a timed subject");
     let initial = timed
         .initial()
         .expect("native initial domain")
@@ -42,13 +45,18 @@ fn enabled(held: &ModelSystem<'_>, bits: &[bool]) -> bool {
         .any(|(step, _)| step.operation().contains("Call/work\""))
 }
 
-fn check(guard: &str, cases: &[(&[bool], bool)]) {
+fn check(
+    guard: &str,
+    cases: &[(&[bool], bool)],
+    inspect: impl FnOnce(&fsl_package::BarePackage<'_>),
+) {
     let world = option_sequence_world(
         &[],
         &format!("pre Query using v on M::Call::work {{ {guard} }}\n"),
     );
     let source = system(&world);
-    with_timed_system(&world, |_, package| {
+    with_timed_system(&world, |bare, package| {
+        inspect(bare);
         for &(bits, expected) in cases {
             assert_eq!(enabled(&source, bits), expected, "source {guard} {bits:?}");
             assert_eq!(enabled(package, bits), expected, "package {guard} {bits:?}");
@@ -62,77 +70,53 @@ fn checked_slot_quantifiers_test_actual_presence_on_both_routes() {
     check(
         "forall(e in self.q: present(e))",
         &[(&[], true), (&[true, false], false)],
+        |bare| assert_domain(bare, true),
     );
     check(
         "exists(e in self.q: present(e))",
         &[(&[], false), (&[true, false], true)],
+        |bare| assert_domain(bare, false),
     );
 }
 
 #[trace("FR-940-AC-86")]
 #[test]
 fn checked_only_reads_the_selected_population_member_on_both_routes() {
-    check("only(c in M::calls: c.phase) = 0", &[(&[], true)]);
-    check("only(c in M::calls: c.phase) = 1", &[(&[], false)]);
+    check("only(c in M::calls: c.phase) = 0", &[(&[], true)], |_| {});
+    check("only(c in M::calls: c.phase) = 1", &[(&[], false)], |_| {});
 }
 
-#[trace("FR-940-AC-86", "FR-230-AC-67")]
-#[test]
-fn standalone_slot_domain_under_a_record_keeps_the_source_refusal() {
-    use super::{ident, json, only, shape, timer_sequence_document, world_holding, Json};
-    let mut model: Json = serde_json::from_slice(&timer_sequence_document(Some(2))).unwrap();
-    let timer = model["types"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|ty| ty["identity"] == ident("Timer"))
-        .expect("Timer");
-    timer["fields"][0]["multiplicity"] = shape(Some(2), true, false);
-    let record = json!({"record":{"type":ident("Timer"),"fields":{"n":{"integer":"0"}}}});
-    let world = world_holding(
-        serde_json::to_vec(&model).unwrap(), "",
-        &only(&["work"], "pre Nested using v on M::Call::work { size(self.ts) >= 1 and size(self.ts[0].x) > 0 }\n"),
-        json!({"t":record,"ts":{"sequence":[record]}}),
-    );
-    let refusal = |model: &ModelSystem<'_>| {
-        let timed = TimedSystem::new(model, "M").expect("nested clock subject");
-        let state = timed.initial().expect("initial state").remove(0);
-        let Err(TimedStop::Expansion(stop)) = timed.steps(&state) else {
-            panic!("standalone slot domain was read as a clock")
-        };
-        assert_eq!(stop.cause.code(), "runtime_invariant");
-        assert_eq!(stop.cause.cause(), "established-invariant-broken");
-        stop
-    };
-    let expected = refusal(&system(&world));
-    with_timed_system(&world, |bare, model| {
-        assert_domain(&world, bare);
-        assert_eq!(refusal(model), expected);
-    });
-}
-
-fn assert_domain(world: &super::World, bare: &fsl_package::BarePackage<'_>) {
-    use filament_checked::node::{CheckedLiteral, NodeKind};
-    use filament_exact::{Integer, Value, ValueType};
+fn assert_domain(bare: &fsl_package::BarePackage<'_>, expected_all: bool) {
+    use filament_checked::node::NodeKind;
+    use filament_contract_model::CheckedTerm;
+    use filament_exact::{CardinalityBound, CollectionKind, ValueType};
     let clause = bare
         .state_clause_declarations()
         .unwrap()
         .into_iter()
-        .find(|clause| clause.name == "Nested")
+        .find(|clause| clause.name == "Query")
         .unwrap();
     let projected = bare
         .project_state_clause(&clause.identity, &clause.name)
         .unwrap();
     let expression = projected.projection();
+    let Some(NodeKind::SlotPresence { all, field, .. }) = expression.kind(expression.root()) else {
+        panic!("quantified presence")
+    };
+    assert_eq!(*all, expected_all);
+    assert_eq!(field.name, "q");
     let (index, node) = expression
         .nodes
         .iter()
         .enumerate()
-        .find(|(i, node)| {
+        .find(|(index, node)| {
             matches!(node.kind, NodeKind::PlaceReference { .. })
-                && matches!(expression.value_type(*i), Some(ValueType::Collection(_)))
+                && matches!(
+                    expression.value_type(*index),
+                    Some(ValueType::Collection(_))
+                )
         })
-        .expect("collection-typed selector domain");
+        .expect("the original selector set");
     let NodeKind::PlaceReference {
         reference,
         place,
@@ -141,32 +125,34 @@ fn assert_domain(world: &super::World, bare: &fsl_package::BarePackage<'_>) {
     else {
         unreachable!()
     };
+    assert!(slots.is_empty());
     assert!(
         matches!(expression.kind(*reference), Some(NodeKind::Local(slot)) if *slot == projected.parameters()[0].1)
     );
-    let [outer] = slots.as_slice() else {
-        panic!("one retained selector")
+    let Some(ValueType::Collection(set)) = expression.value_type(index) else {
+        unreachable!()
     };
-    assert!(
-        matches!(expression.kind(*outer), Some(NodeKind::Literal(CheckedLiteral(Value::Integer(n)))) if *n == Integer::from(0_i64))
-    );
-    let body = world
-        .package
-        .checked()
-        .state_clause("Nested")
-        .unwrap()
-        .body();
-    let mut pending = vec![body.root()];
-    while let Some(node) = pending.pop() {
-        if let NodeKind::PlaceReference {
-            place: original, ..
-        } = node.kind()
-        {
-            assert_eq!(place, original);
-            assert_eq!(expression.value_type(index), Some(node.value_type()));
-            return;
-        }
-        pending.extend(node.children());
-    }
-    panic!("source has no checked selector domain")
+    assert_eq!(set.kind(), CollectionKind::Set);
+    assert_eq!(set.element(), &ValueType::Integer);
+    assert_eq!(set.bound(), Some(CardinalityBound::at_most(2)));
+    let application = bare
+        .package()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|term| Some(&term.node_id) == node.term.as_ref())
+        .expect("slot domain term");
+    let CheckedTerm::Application {
+        operation,
+        arguments,
+        ..
+    } = &application.body
+    else {
+        panic!("domain application")
+    };
+    assert_eq!(operation.identity(), Some("filament.op.option.slots"));
+    let [CheckedTerm::Reference { target }, _] = arguments.as_slice() else {
+        panic!("place and owner")
+    };
+    assert_eq!(bare.node_key(target).as_ref(), Some(place));
 }

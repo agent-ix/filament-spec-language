@@ -34,11 +34,13 @@ expectations below and compare ordered charges for scalar calls.
    the same sequence through a function that repeats each digit twice.
 4. Test the sole member's phase in a one-member population using `only`.
    Apply both presence quantifiers to the empty clock sequence and to
-   two elements with only the first present, as in TC-2663. Separately
-   request a standalone clock selector set through a record element.
+   two elements with only the first present, as in TC-2663. Inspect
+   the admitted selector set's original place, owner and element type.
+   Separately check a standalone read of the clock selector set.
 5. Read a relationship in both directions, follow a field edge, upcast
    an object reference and call the overridden and base operations on
-   their respective receivers. Read the refinement history field for the
+   their respective receivers. Include a dispatch whose foreign model
+   locations are unavailable. Read the refinement history field for the
    selected concrete object at the row boundary.
 6. Convert both String and Text to integer, rational, decimal, float
    and quantity values. Check Text length, decimal rounding, rational
@@ -60,11 +62,13 @@ expectations below and compare ordered charges for scalar calls.
    returns 123 and reduce returns 23. Flat map returns 2, 2, 3, 3.
 4. The sole phase equals 0 and differs from 1. Forall and exists yield
    true and false on the empty sequence, false and true on the mixed one.
-   The standalone selector set preserves its place and outer selector.
-   Both routes refuse the standalone read for the same reason.
+   The checked quantifier uses the original place, its receiver and
+   `Set<Integer>[0, 2]`. Checking rejects a standalone use at its operand
+   before package emission.
 5. Navigation and reachability follow the declared end and field.
    Upcasting retains the bound reference. The override returns 7 and the
-   base operation returns 1. History projects the selected concrete
+   base operation returns 1. Unavailable foreign model locations yield
+   a typed dispatch refusal. History projects the selected concrete
    object type and field `last`. Enclosing execution refuses the history
    form (QSL-4826).
 6. Conversions retain their declared targets. Rounding −1.35 to one
