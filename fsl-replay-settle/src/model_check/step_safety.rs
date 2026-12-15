@@ -504,10 +504,10 @@ mod folding_tests {
         ));
         assert_eq!(
             failure,
-            OutputAdmissionFailure::Work {
+            OutputAdmissionFailure::OutputBytes {
                 limit: 0,
                 consumed: 0,
-                requested: 1
+                requested: u64::try_from(SharedCertificateLocus::fixture_retained_bytes()).unwrap()
             }
         );
     }
