@@ -927,11 +927,22 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
         }
     }
 
-    for (aliases, root) in support_test_roots(&workspace_root)? {
+    for (aliases, root, unit_only) in support_test_roots(&workspace_root)? {
+        let production_files = if unit_only {
+            active_source_files(&workspace_root, &root)?
+        } else {
+            BTreeSet::new()
+        };
         for source in active_source_files_including_tests(&workspace_root, &root)? {
             let syntax = syntax_file(&workspace_root, &source)?;
-            for reference in file_uses(
-                &syntax,
+            let selected = if unit_only && production_files.contains(&source) {
+                unit_test_syntax(&syntax)
+            } else {
+                syntax.clone()
+            };
+            for reference in file_uses_in_context(
+                &selected,
+                Some(&syntax),
                 &aliases,
                 &type_paths,
                 &item_index,
@@ -1266,7 +1277,7 @@ fn excluded_package_path(path: &Path) -> bool {
     path.starts_with("tools") || path.starts_with("xtask") || path.starts_with("tests")
 }
 
-type SupportTestRoot = (BTreeMap<String, String>, PathBuf);
+type SupportTestRoot = (BTreeMap<String, String>, PathBuf, bool);
 
 #[implements("FR-060-AC-11")]
 fn support_test_roots(workspace_root: &Path) -> Result<Vec<SupportTestRoot>, String> {
@@ -1313,6 +1324,47 @@ fn support_test_roots(workspace_root: &Path) -> Result<Vec<SupportTestRoot>, Str
             continue;
         }
         let mut target_paths = BTreeSet::new();
+        let mut unit_paths = BTreeSet::new();
+        if tool {
+            let lib = data.get("lib");
+            if (lib.is_some()
+                || package.get("autolib").and_then(toml::Value::as_bool) != Some(false))
+                && lib
+                    .and_then(|value| value.get("test"))
+                    .and_then(toml::Value::as_bool)
+                    != Some(false)
+            {
+                unit_paths.insert(
+                    member.join(
+                        lib.and_then(|value| value.get("path"))
+                            .and_then(toml::Value::as_str)
+                            .unwrap_or("src/lib.rs"),
+                    ),
+                );
+            }
+            if package.get("autobins").and_then(toml::Value::as_bool) != Some(false) {
+                unit_paths.insert(member.join("src/main.rs"));
+                for pattern in ["src/bin/*.rs", "src/bin/*/main.rs"] {
+                    for path in glob::glob(&member.join(pattern).to_string_lossy())
+                        .map_err(|error| format!("public-surface: {error}"))?
+                    {
+                        unit_paths
+                            .insert(path.map_err(|error| format!("public-surface: {error}"))?);
+                    }
+                }
+            }
+            if let Some(bins) = data.get("bin").and_then(toml::Value::as_array) {
+                for bin in bins {
+                    if let Some(path) = bin.get("path").and_then(toml::Value::as_str) {
+                        if bin.get("test").and_then(toml::Value::as_bool) != Some(false) {
+                            unit_paths.insert(member.join(path));
+                        } else {
+                            unit_paths.remove(&member.join(path));
+                        }
+                    }
+                }
+            }
+        }
         if let Some(targets) = data
             .get(if fuzz { "bin" } else { "test" })
             .and_then(toml::Value::as_array)
@@ -1359,12 +1411,16 @@ fn support_test_roots(workspace_root: &Path) -> Result<Vec<SupportTestRoot>, Str
         );
         let mut aliases = package.dependencies;
         aliases.extend(package.dev_dependencies);
-        for path in target_paths {
+        for (path, unit_only) in target_paths
+            .into_iter()
+            .map(|path| (path, false))
+            .chain(unit_paths.into_iter().map(|path| (path, true)))
+        {
             if path.is_file() {
                 let path = fs::canonicalize(&path)
                     .map_err(|error| format!("io: {error} ({})", path.display()))?;
                 if path.starts_with(&member) {
-                    roots.push((aliases.clone(), path));
+                    roots.push((aliases.clone(), path, unit_only));
                 }
             }
         }
@@ -3002,8 +3058,14 @@ impl<'ast> Visit<'ast> for TypePathCollector {
 }
 
 impl<'ast> Visit<'ast> for ExportCollector<'_> {
+    #[implements("FR-060-AC-10", "FR-060-AC-11")]
     fn visit_item(&mut self, item: &'ast Item) {
-        if item_attributes(item).is_some_and(crate::walk::has_cfg_test) {
+        if item_attributes(item).is_some_and(|attributes| {
+            crate::walk::has_cfg_test(attributes)
+                || attributes
+                    .iter()
+                    .any(|attribute| attribute.path().is_ident("test"))
+        }) {
             return;
         }
         syn::visit::visit_item(self, item);
@@ -3590,6 +3652,9 @@ fn locally_constructed_variants(
     }
     impl<'ast> Visit<'ast> for Constructors<'_, '_> {
         #[implements("FR-060-AC-11")]
+        fn visit_pat(&mut self, _pattern: &'ast syn::Pat) {}
+
+        #[implements("FR-060-AC-11")]
         fn visit_item_mod(&mut self, item: &'ast ItemMod) {
             self.module.push(item.ident.to_string());
             syn::visit::visit_item_mod(self, item);
@@ -3693,7 +3758,12 @@ impl VisitMut for ProductionSyntax {
 
     #[implements("FR-060-AC-10", "FR-060-AC-11")]
     fn visit_item_mut(&mut self, item: &mut Item) {
-        if item_attributes(item).is_some_and(crate::walk::has_cfg_test) {
+        if item_attributes(item).is_some_and(|attributes| {
+            crate::walk::has_cfg_test(attributes)
+                || attributes
+                    .iter()
+                    .any(|attribute| attribute.path().is_ident("test"))
+        }) {
             *item = Item::Verbatim(proc_macro2::TokenStream::new());
         } else {
             syn::visit_mut::visit_item_mut(self, item);
@@ -3824,12 +3894,78 @@ fn file_uses(
     value_shapes: &BTreeMap<Reference, ReturnShape>,
     resolver: &WorkspaceResolver<'_>,
 ) -> BTreeSet<WorkspaceUse> {
+    file_uses_in_context(
+        syntax,
+        None,
+        aliases,
+        type_paths,
+        item_index,
+        trait_items_by_owner,
+        value_shapes,
+        resolver,
+    )
+}
+
+#[implements("FR-060-AC-11")]
+fn unit_test_syntax(syntax: &syn::File) -> syn::File {
+    if crate::walk::has_cfg_test(&syntax.attrs) {
+        return syntax.clone();
+    }
+    struct Tests {
+        items: Vec<Item>,
+    }
+    impl<'ast> Visit<'ast> for Tests {
+        #[implements("FR-060-AC-11")]
+        fn visit_item(&mut self, item: &'ast Item) {
+            if item_attributes(item).is_some_and(|attributes| {
+                crate::walk::has_cfg_test(attributes)
+                    || attributes
+                        .iter()
+                        .any(|attribute| attribute.path().is_ident("test"))
+            }) {
+                self.items.push(item.clone());
+            } else {
+                syn::visit::visit_item(self, item);
+            }
+        }
+    }
+    let mut tests = Tests { items: Vec::new() };
+    tests.visit_file(syntax);
+    syn::File {
+        shebang: None,
+        attrs: Vec::new(),
+        items: tests.items,
+    }
+}
+
+#[implements("FR-060-AC-11")]
+fn file_uses_in_context(
+    syntax: &syn::File,
+    context: Option<&syn::File>,
+    aliases: &BTreeMap<String, String>,
+    type_paths: &BTreeSet<Reference>,
+    item_index: &ItemIndex,
+    trait_items_by_owner: &BTreeMap<Reference, Vec<Reference>>,
+    value_shapes: &BTreeMap<Reference, ReturnShape>,
+    resolver: &WorkspaceResolver<'_>,
+) -> BTreeSet<WorkspaceUse> {
     let mut imports = ImportCollector {
         dependencies: aliases,
         local_aliases: BTreeMap::new(),
         references: BTreeSet::new(),
     };
     imports.visit_file(syntax);
+    if let Some(context) = context {
+        let mut contextual = ImportCollector {
+            dependencies: aliases,
+            local_aliases: BTreeMap::new(),
+            references: BTreeSet::new(),
+        };
+        contextual.visit_file(context);
+        for (name, reference) in contextual.local_aliases {
+            imports.local_aliases.entry(name).or_insert(reference);
+        }
+    }
     let mut visitor = UseVisitor {
         dependencies: aliases,
         local_aliases: &imports.local_aliases,
@@ -7194,8 +7330,8 @@ mod tests {
     #[test]
     #[trace("FR-060-AC-11")]
     fn qsl4755_cause2_sequences_keep_identity_and_unknown_receivers_unknown() {
-        let root = workspace_use_fixture("fn inspect(slice: &[provider::Family], array: [provider::Family; 2], foreign: &provider::Foreign) { for family in slice.iter().rev() { let _ = family.domain; } for family in array { let _ = family.bound; } for family in foreign.iter() { let _ = family.unknown; } } mod shadow { struct Vec<T>(T); fn inspect(value: Vec<provider::Family>) { for family in value.iter() { let _ = family.shadowed; } } }", "");
-        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Family { pub domain: usize, pub bound: usize, pub unknown: usize, pub shadowed: usize } pub struct Foreign; impl Foreign { pub fn iter(&self) {} }").expect("provider");
+        let root = workspace_use_fixture("fn inspect(slice: &[provider::Family], array: [provider::Family; 2], foreign: &provider::Foreign) { for family in slice.iter().rev() { let _ = family.domain; } for family in array { let _ = family.bound; } for family in foreign.iter() { let _ = family.unknown; } } mod shadow { struct Vec<T>(T); impl<T> Vec<T> { fn iter(&self) -> impl Iterator<Item=&T> { std::iter::once(&self.0) } } fn inspect(value: Vec<provider::Family>) { for family in value.iter() { let _ = family.shadowed; } } }", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Family { pub domain: usize, pub bound: usize, pub unknown: usize, pub shadowed: usize } pub struct Foreign; impl Foreign { pub fn iter(&self) -> impl Iterator<Item=Family> { std::iter::empty() } }").expect("provider");
         let scan = scan_public_surface(root.path()).expect("sequence identity scan");
         for (path, unused) in [
             ("Family::domain", false),
@@ -7221,7 +7357,7 @@ mod tests {
     fn qsl4755_cause3_verified_fuzz_and_tool_tests_only_credit_gated_items() {
         let root = workspace_use_fixture("", "");
         fs::write(root.path().join("Cargo.toml"), "[workspace]\nmembers = [\"provider\", \"consumer\", \"xtask\"]\nexclude = [\"fuzz\"]\nresolver = \"2\"\n").expect("workspace");
-        fs::write(root.path().join("provider/src/lib.rs"), "#[cfg(feature = \"test-support\")] pub mod support { pub struct Value; pub fn fuzzed() -> Value { Value } pub fn tested() {} pub fn tool_production_only() {} pub fn unused() {} } pub fn ungated() {} #[cfg(feature = \"ordinary\")] pub fn unknown_gate() {}").expect("provider");
+        fs::write(root.path().join("provider/src/lib.rs"), "#[cfg(feature = \"test-support\")] pub mod support { pub struct Value; pub fn fuzzed() -> Value { Value } pub fn tested() {} pub fn unit_tested() {} pub fn tool_production_only() {} pub fn unused() {} } pub fn ungated() {} #[cfg(feature = \"ordinary\")] pub fn unknown_gate() {}").expect("provider");
         for directory in ["fuzz/targets", "xtask/src", "xtask/tests"] {
             fs::create_dir_all(root.path().join(directory)).expect("root directories");
         }
@@ -7230,7 +7366,7 @@ mod tests {
         fs::write(root.path().join("xtask/Cargo.toml"), "[package]\nname = \"xtask\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nprovider = { path = \"../provider\", features = [\"test-support\"] }\n").expect("tool manifest");
         fs::write(
             root.path().join("xtask/src/lib.rs"),
-            "fn tool() { provider::support::tool_production_only(); }",
+            "use provider::support::tool_production_only; fn tool() { tool_production_only(); } #[cfg(test)] mod checks { #[test] fn unit() { provider::support::unit_tested(); } }",
         )
         .expect("tool production");
         fs::write(
@@ -7242,6 +7378,7 @@ mod tests {
         for (kind, path, unused) in [
             ("function", "support::fuzzed", false),
             ("function", "support::tested", false),
+            ("function", "support::unit_tested", false),
             ("struct", "support::Value", false),
             ("function", "support::tool_production_only", true),
             ("function", "support::unused", true),
