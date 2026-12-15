@@ -514,6 +514,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     #[implements("FR-262-AC-14")]
+    #[implements("FR-1012-AC-19")]
     fn timed_state_of_prefix(
         &self,
         prefix: &PlanView<'_>,
@@ -574,6 +575,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements("FR-1012-AC-19")]
     fn same_state(&self, left: &ModelSimState, right: &ModelSimState) -> Result<bool, RuleStop> {
         fsl_eval::automaton::policy_states_equal(
             self.system,
@@ -585,6 +587,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements("FR-1012-AC-19")]
     fn dense_delay(
         &self,
         current: &fsl_eval::simulation::model::TimedState,
@@ -653,6 +656,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         Ok(selected)
     }
 
+    #[implements("FR-1012-AC-16", "FR-1012-AC-19")]
     fn timed_tail_period(&self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
         let timed = self.timed.as_ref().ok_or_else(|| {
             RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(

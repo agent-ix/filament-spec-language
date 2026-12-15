@@ -2697,6 +2697,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     /// Original model-key admission is distinct from native predicate stops.
+    #[implements("FR-1012-AC-16", "FR-1012-AC-19")]
     pub(crate) fn plan_tail_diverges_with_budget(
         &self,
         state: &TimedState,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original timed clause truth over an operation plan's actual stamped states.
 
+use ix_trace_rs::implements;
+
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::Meter;
 
@@ -17,6 +19,7 @@ use crate::temporal::{evaluate_timed_clause, TemporalOutcome, TemporalRefusal, T
 /// # Errors
 /// Original temporal, checked-call and consuming-use failures are moved into
 /// the requesting plan owner's existing error union before letters are dropped.
+#[implements("FR-1012-AC-16", "FR-1012-AC-17", "FR-1012-AC-19")]
 pub fn read_timed_plan_clause<E>(
     node: &CheckedTemporalClauseNode,
     prepared: &PreparedClauseLetters<'_, '_>,
