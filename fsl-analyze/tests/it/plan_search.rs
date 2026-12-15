@@ -251,6 +251,7 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
 }
 
 /// The `incomplete` cause of a stopped rule evaluation.
+#[implements("FR-1012-AC-19")]
 fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
@@ -396,7 +397,7 @@ use fsl_engine_plan::plan_search::{
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::plan_certificate_transport::CertificateKind;
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde_json::json;
 
 use crate::counter::UNLIMITED;

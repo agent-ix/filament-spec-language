@@ -51,6 +51,7 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
 }
 
 #[implements("FR-755-AC-2")]
+#[implements("FR-1012-AC-19")]
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
         RuleStop::NativePolicy(original) => native_failure(PlanSearchError::NativePolicy(original)),
