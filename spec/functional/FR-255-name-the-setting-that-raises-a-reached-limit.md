@@ -457,7 +457,7 @@ observation, identity, I2-read and accounting settings:
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
-`i2.native_join_storage`, `i2.read_storage_bytes`, all ten `accounting.*` settings,
+`i2.native_join_storage`, `i2.read_storage_bytes`, all eleven `accounting.*` settings,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
@@ -494,7 +494,7 @@ it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnos
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
-`i2.native_join_storage`, `i2.read_storage_bytes`, all ten `accounting.*` settings,
+`i2.native_join_storage`, `i2.read_storage_bytes`, all eleven `accounting.*` settings,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
@@ -534,7 +534,7 @@ request can execute: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`,
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
-`i2.native_join_storage`, `i2.read_storage_bytes`, all ten `accounting.*` settings,
+`i2.native_join_storage`, `i2.read_storage_bytes`, all eleven `accounting.*` settings,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
@@ -567,12 +567,12 @@ An item's `temporal.limits.max_states`, `max_transitions` and
 timed model; that refusal is made once the program is compiled, before any
 item runs.
 
-“All ten `accounting.*` settings” expands to `accounting.integer_bits`,
+“All eleven `accounting.*` settings” expands to `accounting.integer_bits`,
 `accounting.decimal_digits`, `accounting.scale_expansion`,
 `accounting.text_input_bytes`, `accounting.text_scalars`,
 `accounting.normalized_scalars`, `accounting.unit_edges`,
-`accounting.value_occurrences`, `accounting.work_units`, and
-`accounting.result_units`. The thirteen `temporal_evidence.*` names are
+`accounting.value_occurrences`, `accounting.work_units`,
+`accounting.result_units`, and `accounting.projection_bytes`. The thirteen `temporal_evidence.*` names are
 `temporal_evidence.formula_nodes`,
 `temporal_evidence.instances`, `temporal_evidence.positions`,
 `temporal_evidence.valuations`, `temporal_evidence.captures`,
@@ -624,12 +624,12 @@ The operation lists' grouped names expand to these exact `--limit` spellings:
 - The four certificate names are `certificate_check.max_certificate_edges`,
   `certificate_check.max_certificate_bytes`,
   `certificate_check.max_working_bytes`, and `certificate_check.max_rank`.
-- The ten accounting names are `accounting.integer_bits`,
+- The eleven accounting names are `accounting.integer_bits`,
   `accounting.decimal_digits`, `accounting.scale_expansion`,
   `accounting.text_input_bytes`, `accounting.text_scalars`,
   `accounting.normalized_scalars`, `accounting.unit_edges`,
-  `accounting.value_occurrences`, `accounting.work_units`, and
-  `accounting.result_units`.
+  `accounting.value_occurrences`, `accounting.work_units`,
+  `accounting.result_units`, and `accounting.projection_bytes`.
 - The thirteen temporal-evidence names (not accepted by replay under this
   operation matrix) are
   `temporal_evidence.formula_nodes`, `temporal_evidence.instances`,
@@ -680,7 +680,7 @@ registers it.
 
 ## Accounting setting names
 
-The S6a evaluation of a call charges the ten counters of
+The S6a evaluation of a call charges the eleven counters of
 `filament.value.accounting/v1` (FSpec FR-323 `limits`), which the call's
 accounting limits (`filament_exact::ScalarLimits`) bound. Each counter's
 setting name is `accounting`, a dot and its `filament.value.accounting/v1`
@@ -694,7 +694,7 @@ Behavior 6 names them: `PopulationAdmissionLimitsV1`'s as `admission.*` and
 `admission.work_units` and `model.work_units` are three settings of three
 independent counters. No setting-table or engine-table name starts with
 `accounting.`, so no accounting name equals another table's name. A bare
-counter name is no setting. The table lists all ten. Each row's default is the
+counter name is no setting. The table lists all eleven. Each row's default is the
 bound a call gets when the caller does not configure that counter, the
 defaults FR-100 gives a `1-draft` run.
 
@@ -710,6 +710,7 @@ defaults FR-100 gives a `1-draft` run.
 | `accounting.value_occurrences` | `value_occurrences` | 18446744073709551615 (`u64::MAX`) |
 | `accounting.work_units` | `work_units` | 1000000 units |
 | `accounting.result_units` | `result_units` | 18446744073709551615 (`u64::MAX`) |
+| `accounting.projection_bytes` | `projection_bytes` | 18446744073709551615 (`u64::MAX`) |
 
 For an EN-4 or EN-5 model-subject run, `accounting.work_units` is the one
 cumulative candidate and clause-work allowance of
@@ -930,7 +931,7 @@ evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
 | FR-255-AC-5 | The settings operation given `s9.nodes=1`, given `s3.nodes=ten`, given `s3.nodes=-1`, and given `s3.nodes=5` and `s3.nodes=6` together, each returns a usage refusal naming the offending operand, and no stage runs. | Test (TC-721) |
 | FR-255-AC-6 | A compile with no limit configured at any entry point runs each stage at the defaults the table lists, and the effective limits a checked package records equal those defaults; an unconfigured format operation uses 1048576 output bytes. | Test (TC-721, TC-931) |
 | FR-255-AC-7 | FR-100's `seven` (`tests/fixtures/spine-compile.native`), called under the accounting limits the settings operation returns for the operand `accounting.work_units=0`, settles `Incomplete` naming counter `work_units`, bound 0, count 1 and setting `accounting.work_units`; its outcome names setting `accounting.work_units`. Under the operand `accounting.work_units=1000000` the same call completes with 7. | Test (TC-921) |
-| FR-255-AC-8 | For each of the ten rows of the accounting table, the settings operation given `accounting.<counter>=123456789` returns accounting limits with that counter at 123456789 and the other nine at their accounting-table defaults; given no operand, it returns accounting limits equal to the accounting-table defaults; given `accounting.work_units=18446744073709551615`, it returns `work_units` at `u64::MAX`. | Test (TC-921) |
+| FR-255-AC-8 | For each of the eleven rows of the accounting table, the settings operation given `accounting.<counter>=123456789` returns accounting limits with that counter at 123456789 and the other ten at their accounting-table defaults; given no operand, it returns accounting limits equal to the accounting-table defaults; given `accounting.work_units=18446744073709551615`, it returns `work_units` at `u64::MAX`. | Test (TC-921) |
 | FR-255-AC-9 | The settings operation given `depth=1`, the bare counter `work_units=1` and `accounting=1` each returns a usage refusal with cause unknown setting; given `accounting.work_units=ten`, `accounting.work_units=-1` and `accounting.work_units=18446744073709551616` each returns cause not an integer; given `accounting.work_units=5` and `accounting.work_units=6` together returns cause repeated naming `accounting.work_units=6`. Each refusal names its operand, and no stage runs. | Test (TC-921) |
 | FR-255-AC-10 | A replay request whose `stage_limits` holds the entry `accounting.work_units` at `B` decodes, and its call runs with `work_units` at `B` whatever the request's accounting limits give `work_units`, and with every other counter at the request's accounting-limits value. For FR-098-AC-9's counterexample, the entry `accounting.work_units` one below the argument's node count settles `inconclusive` with cause `NoValue`, naming `work_units`, and the entry raised to fit replays. | Test (TC-921) |
 | FR-255-AC-11 | Two replay requests that differ only in how they reach the same effective accounting limits, one carrying every counter in its accounting limits and no accounting entry in `stage_limits`, the other carrying `accounting.work_units` and `accounting.value_occurrences` only as `stage_limits` entries over accounting limits holding other values for them, give the same function-level value-parity claim identity (`claim()`, FR-357) on every outcome, settle the same, and charge the same. | Test (TC-921) |
@@ -1042,7 +1043,7 @@ Named exceptions to the literal-limit rule: the value-check `evaluate` and
 1,048,576 (not `u64::MAX`); the position walk of a checked type environment in
 the value-check target's extent classification passes `u64::MAX` because the
 package's own `s3.nodes` bounds the types it reads and a refusal leaves the
-extent unclassified; FR-100's default accounting leaves the nine counters
+extent unclassified; FR-100's default accounting leaves the ten counters
 other than `work_units` at `u64::MAX`; and every `SCALAR_LIMITS_UNLIMITED`
 meter in `fsl-eval` is test code. `make limit-literals` fails on any
 other production use of a type's maximum, an `UNLIMITED` constant or an

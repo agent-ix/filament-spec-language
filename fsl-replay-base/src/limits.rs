@@ -38,7 +38,7 @@ use spine_limits::{default_accounting, SpineLimits, DEFAULT_WORK_UNITS};
 use statistical_limits::{StatisticalLimits, TimedSampling};
 
 /// The call's accounting limits (`filament.value.accounting/v1`): each of the
-/// ten counters is an [`AccountingSetting`] named `accounting.<counter>` (FR-255's
+/// eleven counters is an [`AccountingSetting`] named `accounting.<counter>` (FR-255's
 /// accounting table). A newtype over the foreign [`ScalarLimits`]. The
 /// default is FR-100's: `work_units` 1,000,000 and every other counter
 /// `u64::MAX`.
