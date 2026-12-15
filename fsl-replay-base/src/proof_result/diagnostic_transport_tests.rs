@@ -4,7 +4,7 @@ use crate::NativeProtocolPrefixRefusal;
 use fsl_foundation::budget::{
     DiagnosticCause, DiagnosticGrant, DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream,
 };
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 
 pub fn grant() -> DiagnosticGrant {
     DiagnosticGrant {
@@ -26,6 +26,7 @@ pub fn grant() -> DiagnosticGrant {
     }
 }
 
+#[implements("FR-289-AC-3")]
 pub fn with_stop(stop: DiagnosticStop) -> TerminalRecord {
     let grant = grant();
     let owner = grant.budget(&filament_exact::Cancel::new());
