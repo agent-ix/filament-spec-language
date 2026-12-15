@@ -74,9 +74,10 @@ pub(super) fn invariant_item<'a>(
     let item = ModelCheckItem::Invariant {
         clause: fsl_replay::InvariantClause::of(clause),
     };
+    let search = limits.effective_model_check_search();
     let request = ModelCheckRequest {
-        fingerprint: limits.model_check_search.fingerprint,
-        spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
+        fingerprint: search.fingerprint,
+        spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         workers: 1,
         temporal_clock_selections: &[],
         subject: subject(binding),
@@ -232,9 +233,10 @@ impl<'a> PackageInvariantSubject<'a> {
             simulation: self.simulation(),
             proof_bounds: self.form.proof_bounds.clone(),
         };
+        let search = self.limits.effective_model_check_search();
         let request = ModelCheckRequest {
-            fingerprint: self.limits.model_check_search.fingerprint,
-            spill_memory_ceiling_bytes: self.limits.model_check_search.spill_memory_ceiling_bytes,
+            fingerprint: search.fingerprint,
+            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(),

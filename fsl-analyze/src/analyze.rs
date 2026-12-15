@@ -916,9 +916,9 @@ fn replay_documents(
     Ok(output)
 }
 
-/// Model bounds recorded as exact FR-331 accounting counts. Byte allowances
-/// belong outside this group even when enforced by the same engine.
-const MODEL_CHECK_COUNTS: [Setting; 10] = [
+/// Model bounds recorded as exact FR-331 accounting counts. This includes
+/// the spill ceiling because EN-1 reports the supplied byte count.
+const MODEL_CHECK_COUNTS: [Setting; 11] = [
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
@@ -929,6 +929,7 @@ const MODEL_CHECK_COUNTS: [Setting; 10] = [
     Setting::ModelCheckMaxLiveInstances,
     Setting::ModelCheckMaxStoreBuffer,
     Setting::ModelCheckMaxMessages,
+    Setting::ModelCheckSpillMemoryCeilingBytes,
 ];
 
 /// The analysis-item engine settings a caller can pass to `analyze`, and to
@@ -938,8 +939,8 @@ const MODEL_CHECK_COUNTS: [Setting; 10] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 48] = {
-    let mut settings = [Setting::IdentityInputBytes; 48];
+pub const ENGINE_SETTINGS: [Setting; 49] = {
+    let mut settings = [Setting::IdentityInputBytes; 49];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
@@ -1553,6 +1554,19 @@ pub struct ModelCheckSearchOptions {
 }
 
 impl AnalyzeLimits {
+    /// Search options shared by request identity and EN-1 execution.
+    /// An explicit caller ceiling overrides the typed search option.
+    #[must_use]
+    pub fn effective_model_check_search(&self) -> ModelCheckSearchOptions {
+        ModelCheckSearchOptions {
+            spill_memory_ceiling_bytes: self
+                .engines
+                .get(Setting::ModelCheckSpillMemoryCeilingBytes)
+                .or(self.model_check_search.spill_memory_ceiling_bytes),
+            ..self.model_check_search
+        }
+    }
+
     /// The `stage_limits` a replay request carries so the replay re-read of
     /// the package runs under the caller's `i2.*` limits and not the published
     /// defaults (FR-255 "Lifecycle caller-limit coverage"). Only the `i2.*`
@@ -7573,6 +7587,26 @@ mod proof_value_tests {
 mod caller_count_tests {
     use super::{AnalyzeRefusal, EngineBounds, Setting};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-49")]
+    fn explicit_spill_ceiling_overrides_the_typed_search_option() {
+        let mut limits = super::AnalyzeLimits::published(super::DeadlineSupply::Unbounded);
+        limits.model_check_search.spill_memory_ceiling_bytes = Some(512);
+        assert_eq!(
+            limits.effective_model_check_search(),
+            limits.model_check_search
+        );
+        assert!(limits
+            .engines
+            .set(Setting::ModelCheckSpillMemoryCeilingBytes, 37));
+        assert_eq!(
+            limits
+                .effective_model_check_search()
+                .spill_memory_ceiling_bytes,
+            Some(37)
+        );
+    }
 
     #[test]
     #[trace("FR-255-AC-49")]

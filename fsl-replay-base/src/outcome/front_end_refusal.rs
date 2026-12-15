@@ -665,6 +665,7 @@ impl CompileRefusal {
                 | Setting::ModelCheckMaxLiveInstances
                 | Setting::ModelCheckMaxStoreBuffer
                 | Setting::ModelCheckMaxMessages
+                | Setting::ModelCheckSpillMemoryCeilingBytes
                 | Setting::ExpansionMaxCandidates
                 | Setting::MonitorMaxWindowValues
                 | Setting::MonitorRetainedPositions

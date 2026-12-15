@@ -206,13 +206,11 @@ impl<'a> PackageHyperSubject<'a> {
                 form.reductions.constraint.as_deref(),
             );
             let used_reductions = std::cell::Cell::new(false);
+            let search = self.limits.effective_model_check_search();
             let outcome = match check_hyper_capturing_reductions(
                 HyperCheckRequest {
-                    fingerprint: self.limits.model_check_search.fingerprint,
-                    spill_memory_ceiling_bytes: self
-                        .limits
-                        .model_check_search
-                        .spill_memory_ceiling_bytes,
+                    fingerprint: search.fingerprint,
+                    spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                     clause: source_clause,
                     evaluator_clause: &evaluator_clause,
                     subjects: subjects
@@ -355,10 +353,11 @@ impl<'a> PackageHyperSubject<'a> {
             Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
         };
         search_parameters(accounting, &simulation, None);
+        let search = limits.effective_model_check_search();
         let run = match crate::model_check::check_single_existential_capturing(
             crate::model_check::SingleExistentialRequest {
-                fingerprint: limits.model_check_search.fingerprint,
-                spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
+                fingerprint: search.fingerprint,
+                spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                 clause: source_clause,
                 evaluator_clause,
                 subject,
