@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native temporal clause readings for model behaviours and operation plans.
 
-use std::collections::BTreeMap;
-
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::Category;
@@ -37,6 +35,61 @@ pub fn read_plan_clause(
     read_clause_with_boundary(system, node, states, boundary, meter)
 }
 
+/// Read original prepared policy letters without projecting away native stops.
+/// The plan owner admits and retains `instances` and `prepared` on its existing
+/// meter; separate evaluations borrow them and keep their own capture storage.
+///
+/// # Errors
+/// The original temporal refusal, including native construction and faults.
+pub fn read_prepared_plan_clause(
+    node: &CheckedTemporalClauseNode,
+    prepared: &crate::simulation::model::PreparedClauseLetters<'_, '_>,
+    instances: &[crate::model_subject::ModelInstance],
+    states: &[ModelSimState],
+    closed: bool,
+    meter: &mut Meter,
+) -> Result<crate::temporal::TemporalOutcome, crate::temporal::TemporalRefusal> {
+    use crate::temporal::{TemporalOutcome, TemporalRefusal};
+    let len = u64::try_from(states.len()).map_err(|_| TemporalRefusal::TraceTooLong)?;
+    let mut unsettled = None;
+    for instance in instances {
+        let mut letters = prepared.reader();
+        let mut temporal_letters = ModelTemporalLetters {
+            letters: &mut letters,
+            instance,
+            states,
+            node,
+            capture_values: Vec::new(),
+            selected_activation: None,
+        };
+        let outcome = if closed {
+            crate::temporal::evaluate_plan_stutter(
+                node.clause(),
+                len,
+                &mut temporal_letters,
+                meter,
+            )?
+        } else {
+            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, meter)?
+        };
+        match outcome {
+            TemporalOutcome::Holds => {}
+            TemporalOutcome::Violated { .. }
+            | TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::FamilyIncomplete(_)
+            | TemporalOutcome::FamilyIncompleteShared(_)
+            | TemporalOutcome::WindowLimitReached(_)
+            | TemporalOutcome::MissingFairnessPremise { .. } => return Ok(outcome),
+            other => {
+                if unsettled.is_none() {
+                    unsettled = Some(other);
+                }
+            }
+        }
+    }
+    Ok(unsettled.unwrap_or(TemporalOutcome::Holds))
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ClauseBoundary {
     Open,
@@ -63,10 +116,10 @@ pub(super) fn read_clause_with_boundary(
         let mut letters = system.clause_letters(node)?;
         let mut temporal_letters = ModelTemporalLetters {
             letters: &mut letters,
-            instance,
+            instance: &instance,
             states,
             node,
-            capture_values: BTreeMap::new(),
+            capture_values: Vec::new(),
             selected_activation: None,
         };
         let outcome = match boundary {
@@ -124,11 +177,11 @@ pub(super) fn read_clause_with_boundary(
 
 pub(super) struct ModelTemporalLetters<'l, 's, 'a> {
     pub(super) letters: &'l mut ClauseLetters<'s, 'a>,
-    pub(super) instance: crate::model_subject::ModelInstance,
+    pub(super) instance: &'l crate::model_subject::ModelInstance,
     pub(super) states: &'l [ModelSimState],
     pub(super) node: &'l CheckedTemporalClauseNode,
     /// Capture values fixed at each origin or activating position.
-    pub(super) capture_values: BTreeMap<u64, Vec<Value>>,
+    pub(super) capture_values: Vec<(u64, Vec<Value>)>,
     /// The on-each activation whose captures subsequent atoms read.
     pub(super) selected_activation: Option<u64>,
 }
@@ -171,12 +224,24 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
                 self.selected_activation.unwrap_or_else(|| position.index())
             }
         };
-        let captures = self
-            .capture_values
-            .get(&capture_position)
-            .map_or(&[][..], Vec::as_slice);
+        let captures = match super::capture_storage::find_capture(
+            &self.capture_values,
+            capture_position,
+            meter,
+        )? {
+            Ok(index) => self.capture_values[index].1.as_slice(),
+            Err(_) if self.node.clause().captures().is_empty() => &[],
+            Err(_) => {
+                return Err(crate::temporal::LetterStop::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "model-based-test",
+                        "captured-activation-has-retained-values",
+                    ),
+                ))
+            }
+        };
         self.letters
-            .atom_with_captures(atom, &self.instance, self.state(position)?, captures, meter)
+            .atom_with_captures(atom, self.instance, self.state(position)?, captures, meter)
             .map_err(Into::into)
     }
 
@@ -187,7 +252,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         crate::model_subject::ModelLetters::activation(
             self.letters,
-            &self.instance,
+            self.instance,
             self.state(position)?,
             meter,
         )
@@ -201,9 +266,14 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     ) -> Result<crate::temporal::CaptureReading, crate::temporal::LetterStop> {
         let (reading, values) = self
             .letters
-            .captures_with_values(&self.instance, self.state(position)?, meter)
+            .captures_with_values(self.instance, self.state(position)?, meter)
             .map_err(crate::temporal::LetterStop::from)?;
-        self.capture_values.insert(position.index(), values);
+        super::capture_storage::retain_capture(
+            &mut self.capture_values,
+            position.index(),
+            values,
+            meter,
+        )?;
         Ok(reading)
     }
 
@@ -213,14 +283,6 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         activation: crate::temporal::TemporalPosition,
     ) -> Result<(), crate::temporal::LetterStop> {
         let position = activation.index();
-        if !self.capture_values.contains_key(&position) {
-            return Err(crate::temporal::LetterStop::Fault(
-                filament_semantic_value::catalog::InternalFault::new(
-                    "model-based-test",
-                    "captured-activation-has-retained-values",
-                ),
-            ));
-        }
         self.selected_activation = Some(position);
         Ok(())
     }

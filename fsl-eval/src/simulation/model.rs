@@ -84,7 +84,7 @@ use packed::CanonicalModelSnapshot;
 pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 mod model_based_test;
 pub use model_based_test::{
-    read_clause, read_plan_clause, run_model_based_state_invariant,
+    read_clause, read_plan_clause, read_prepared_plan_clause, run_model_based_state_invariant,
     run_model_based_state_invariant_with_value_bits, run_model_based_test,
     run_model_based_test_with_system, run_model_based_test_with_value_bits, ClauseReading,
     ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,

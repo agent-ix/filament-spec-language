@@ -251,6 +251,18 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
 /// The `incomplete` cause of a stopped rule evaluation.
 fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
+        RuleStop::Letters(refusal) => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(RuleStop::Letters(refusal))),
+        )),
+        RuleStop::TemporalOutcome(outcome) => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(RuleStop::TemporalOutcome(outcome))),
+        )),
+        RuleStop::Temporal(refusal) => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal))),
+        )),
+        RuleStop::SharedFamilyIncomplete(cause) => {
+            PlanStopCause::SharedFamilySemanticIncomplete(cause)
+        }
         RuleStop::Fault(fault) => {
             PlanStopCause::NativeFailure(Box::new(PlanSearchError::Fault(fault)))
         }
@@ -287,6 +299,15 @@ fn checker_stop_cause(
 
     match stop {
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
+            Failure::Temporal(refusal) => {
+                PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
+            }
+            Failure::Letters(refusal) => {
+                PlanSearchError::RuleStopped(Box::new(RuleStop::Letters(refusal)))
+            }
+            Failure::TemporalOutcome(outcome) => {
+                PlanSearchError::RuleStopped(Box::new(RuleStop::TemporalOutcome(outcome)))
+            }
             Failure::Fault(fault) => PlanSearchError::Fault(fault),
             Failure::Expansion(stop) => PlanSearchError::Expansion(Box::new(stop)),
             Failure::NativeEvaluation(outcome) => {
@@ -312,6 +333,9 @@ fn checker_stop_cause(
         }
         Stop::InvariantUndetermined { invariant, state } => {
             PlanStopCause::InvariantUndetermined { invariant, state }
+        }
+        Stop::SharedFamilySemanticIncomplete(cause) => {
+            PlanStopCause::SharedFamilySemanticIncomplete(cause)
         }
         Stop::FamilySemanticIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
         Stop::RetainedFamilySemanticIncomplete(source) => {

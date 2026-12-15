@@ -24,9 +24,10 @@ use serde::{Deserialize, Serialize};
 
 mod graph_reads;
 use graph_reads::{frame_by_anchor, function_name, operation_anchor, state_clause_of};
+mod capture_storage;
 mod plan_clause;
-pub use plan_clause::read_plan_clause;
 use plan_clause::{read_clause_with_boundary, ClauseBoundary, ModelTemporalLetters};
+pub use plan_clause::{read_plan_clause, read_prepared_plan_clause};
 
 use crate::simulation::order::Expanded;
 use crate::simulation::{
@@ -4827,10 +4828,10 @@ fn temporal_result(
         let mut letters = system.clause_letters(node)?;
         let mut temporal_letters = ModelTemporalLetters {
             letters: &mut letters,
-            instance: instance.clone(),
+            instance: &instance,
             states: &states,
             node,
-            capture_values: BTreeMap::new(),
+            capture_values: Vec::new(),
             selected_activation: None,
         };
         let mut meter = Meter::new(system.meter_limits());

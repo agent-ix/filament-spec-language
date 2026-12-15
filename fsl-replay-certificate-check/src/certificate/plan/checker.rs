@@ -53,6 +53,14 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
 #[implements("FR-755-AC-2")]
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
+        RuleStop::Letters(refusal) => native_failure(PlanSearchError::Letters(refusal)),
+        RuleStop::TemporalOutcome(outcome) => {
+            native_failure(PlanSearchError::TemporalOutcome(outcome))
+        }
+        RuleStop::Temporal(refusal) => native_failure(PlanSearchError::Temporal(refusal)),
+        RuleStop::SharedFamilyIncomplete(cause) => {
+            PlanStopCause::SharedFamilySemanticIncomplete(cause)
+        }
         RuleStop::Fault(fault) => native_failure(PlanSearchError::Fault(fault)),
         RuleStop::NativeConstruction(stop) => native_failure(PlanSearchError::Expansion(stop)),
         RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {

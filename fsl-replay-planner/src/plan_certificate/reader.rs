@@ -35,9 +35,7 @@ use filament_semantic_value::stop::Stop as ValueStop;
 use fsl_eval::automaton::{PolicyContext, PolicyState, PolicyStateError, StepPolicy};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
-use fsl_eval::simulation::model::{
-    read_clause, read_plan_clause, ClauseReading, PreparedClauseLetters,
-};
+use fsl_eval::simulation::model::{read_prepared_plan_clause, PreparedClauseLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
@@ -1131,13 +1129,13 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         &mut self,
         index: usize,
         node: &'a CheckedTemporalClauseNode,
-    ) -> Result<Option<PreparedClauseLetters<'a, 'a>>, RuleStop> {
+    ) -> Result<PreparedClauseLetters<'a, 'a>, RuleStop> {
         self.policy_charge(
             filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
                 .work(Integer::from(1_i64)),
         )?;
         if let Some(letters) = self.policy_letters.get_mut(index).and_then(Option::take) {
-            return Ok(Some(letters));
+            return Ok(letters);
         }
         let prepared = match self
             .system
@@ -1148,8 +1146,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 return Err(self.policy_stop(error));
             }
             Err(fsl_eval::simulation::model::LettersPreparationError::Admission(error)) => {
-                self.fault.get_or_insert_with(|| error.to_string());
-                return Ok(None);
+                return Err(RuleStop::Letters(error));
             }
         };
         while self.policy_letters.len() <= index {
@@ -1166,7 +1163,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             self.policy_letters = cache;
             admitted?;
         }
-        Ok(Some(prepared))
+        Ok(prepared)
     }
 
     #[implements("FR-1012-AC-1", "FR-1012-AC-10", "FR-1012-AC-11", "FSpec-FR-803-AC-8")]
@@ -1236,9 +1233,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         } else {
             Vec::new()
         };
-        let Some(prepared) = self.prepared_policy_letters(index, node)? else {
-            return Ok(MonitorStep::Reject);
-        };
+        let prepared = self.prepared_policy_letters(index, node)?;
         let mut letters = None;
         let result = (|| {
             let mut after = Vec::new();
@@ -1350,6 +1345,78 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         result.map_err(|error| self.policy_stop(error))
     }
 
+    fn history_reading(
+        &mut self,
+        policy: usize,
+        states: &[ModelSimState],
+        closed: bool,
+    ) -> Result<bool, RuleStop> {
+        use fsl_eval::temporal::TemporalOutcome;
+        if self.policy_instances.is_none() {
+            let _ = self.has_empty_policy_instance()?;
+        }
+        let node = self.policies.get(policy).copied().ok_or_else(|| {
+            RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "plan-policy",
+                "selected-policy-is-admitted",
+            ))
+        })?;
+        let instances = self
+            .policy_instances
+            .as_ref()
+            .and_then(|all| all.get(policy))
+            .and_then(Option::as_ref)
+            .cloned()
+            .ok_or_else(|| {
+                RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "plan-policy",
+                    "selected-policy-has-native-reference-instances",
+                ))
+            })?;
+        let prepared = self.prepared_policy_letters(policy, node)?;
+        let outcome = read_prepared_plan_clause(
+            node,
+            &prepared,
+            &instances,
+            states,
+            closed,
+            &mut self.system.evaluation_meter(),
+        );
+        if let Some(slot) = self.policy_letters.get_mut(policy) {
+            *slot = Some(prepared);
+        }
+        let outcome = outcome.map_err(|refusal| match refusal {
+            fsl_eval::temporal::TemporalRefusal::Fault(fault) => RuleStop::Fault(fault),
+            fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome) => match *outcome {
+                fsl_eval::simulation::model::ClauseOutcome::Incomplete(incomplete) => {
+                    self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit)
+                }
+                fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => {
+                    RuleStop::FamilyIncomplete(cause)
+                }
+                other => RuleStop::Temporal(
+                    fsl_eval::temporal::TemporalRefusal::NativeConstruction(Box::new(other)),
+                ),
+            },
+            other => RuleStop::Temporal(other),
+        })?;
+        match outcome {
+            TemporalOutcome::Holds => Ok(true),
+            TemporalOutcome::Violated { .. } => Ok(false),
+            TemporalOutcome::Undefined(_)
+            | TemporalOutcome::InsufficientData(_)
+            | TemporalOutcome::Pending => Ok(!closed),
+            TemporalOutcome::Incomplete(incomplete) => {
+                Err(self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))
+            }
+            TemporalOutcome::FamilyIncomplete(cause) => Err(RuleStop::FamilyIncomplete(cause)),
+            TemporalOutcome::FamilyIncompleteShared(cause) => {
+                Err(RuleStop::SharedFamilyIncomplete(cause))
+            }
+            other => Err(RuleStop::TemporalOutcome(other)),
+        }
+    }
+
     /// Policy `policy` after reading `state` following `prefix`: rejected
     /// when every continuation violates the clause (FSpec FR-803), else the
     /// id of the prefix it has now read.
@@ -1367,25 +1434,8 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             &mut self.system.evaluation_meter(),
         );
         appended.map_err(|error| self.policy_stop(error))?;
-        let Some(&node) = self.policies.get(policy) else {
+        if !self.history_reading(policy, &prefix, false)? {
             return Ok(MonitorStep::Reject);
-        };
-        match read_clause(
-            self.system,
-            node,
-            &prefix,
-            false,
-            &mut self.system.evaluation_meter(),
-        ) {
-            Ok(ClauseReading::Violated) => return Ok(MonitorStep::Reject),
-            Ok(ClauseReading::Incomplete { counter, value }) => {
-                return Err(self.evaluation_stop(counter, value));
-            }
-            Ok(ClauseReading::Holds | ClauseReading::Undecided) => {}
-            Err(error) => {
-                self.fault.get_or_insert_with(|| error.to_string());
-                return Ok(MonitorStep::Reject);
-            }
         }
         let retained = fsl_eval::automaton::retain_policy_trace(
             self.system,
@@ -1891,27 +1941,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 ),
             ));
         }
-        let Some(&node) = self.policies.get(policy) else {
-            return Ok(false);
-        };
-        Ok(
-            match read_plan_clause(
-                self.system,
-                node,
-                &states,
-                &mut self.system.evaluation_meter(),
-            ) {
-                Ok(ClauseReading::Holds) => true,
-                Ok(ClauseReading::Incomplete { counter, value }) => {
-                    return Err(self.evaluation_stop(counter, value));
-                }
-                Ok(ClauseReading::Violated | ClauseReading::Undecided) => false,
-                Err(error) => {
-                    self.fault.get_or_insert_with(|| error.to_string());
-                    false
-                }
-            },
-        )
+        self.history_reading(policy, &states, true)
     }
 
     fn goal(&mut self, plan: &PlanView<'_>) -> Result<bool, RuleStop> {
