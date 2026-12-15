@@ -253,6 +253,12 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
 /// The `incomplete` cause of a stopped rule evaluation.
 fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
+        RuleStop::NativePolicy(original) => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativePolicy(original))),
+        )),
+        RuleStop::NativeTimed(original) => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(original))),
+        )),
         RuleStop::NativeCopy(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(original))),
         )),
@@ -309,6 +315,12 @@ fn checker_stop_cause(
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
+            }
+            Failure::NativePolicy(original) => {
+                PlanSearchError::RuleStopped(Box::new(RuleStop::NativePolicy(original)))
+            }
+            Failure::NativeTimed(original) => {
+                PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(original)))
             }
             Failure::NativeCopy(original) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(original)))
@@ -1751,6 +1763,123 @@ fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
 /// A genuine authored native model, retaining its declared operation order.
 fn native_plan_world(model: &str, contracts: &str, start: &[(&str, serde_json::Value)]) -> World {
     native_plan_world_with_clauses(model, contracts, &[], start)
+}
+
+/// Original published timed model, with an empty plan and an authored policy.
+fn timed_empty_policy_world(activation: &str, formula: &str, invariant: &str) -> World {
+    let document = filament_specification::published_file(
+        "proposals/planning-v1/fixtures/timed-go/model.semantic-ir.json",
+    )
+    .expect("FSpec publishes the native timed model")
+    .to_vec();
+    World::new(
+        Domain {
+            package: "example/plan-timed-go",
+            object: "Machine",
+            population: "machines",
+            document,
+        },
+        &format!(
+            "profile p = \"filament.model.complete/v1\";\n\
+             profile timedPolicy = \"filament.temporal.timed/v1\";\n\
+             dimension Time; unit s : Time = rational(1,1); time M dense unit s;\n\
+             pre CanGo using p on M::Machine::go {{ self.x >= 2 s and not self.done }}\n\
+             post Go using p on M::Machine::go {{ self.done }}\n\
+             {invariant}\n\
+             type Lengths = Int[0,0];\n\
+             synthesis Reach using t grammar M::Machine domain Lengths satisfies {{ true }};\n\
+             temporal Keep using timedPolicy over (c: M::Machine) clock \"model-time\" {activation} {{ {formula} }}\n"
+        ),
+        "filament.temporal.complete/v1",
+        &[],
+        &[("c", json!({"done":{"boolean":false}}))],
+    )
+}
+
+/// Timed completion reads native infinite stutter, captures and initial past;
+/// a native upper-bound invariant cannot be certified as a divergent tail.
+#[test]
+#[trace("FR-1012-AC-16", "FR-1012-AC-17", "FSpec-FR-803-AC-5")]
+fn native_timed_empty_plan_reads_truth_and_requires_divergent_tail() {
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+    for (activation, formula, invariant, expected) in [
+        (
+            "on origin",
+            "always[0 s,4 s] holds(not c.done)",
+            "",
+            PlanStatus::Optimal,
+        ),
+        (
+            "on origin",
+            "eventually[0 s,4 s] holds(c.done)",
+            "",
+            PlanStatus::Infeasible,
+        ),
+        (
+            "on origin",
+            "capture d: Boolean = c.done; always[0 s,4 s] holds(c.done = d)",
+            "",
+            PlanStatus::Optimal,
+        ),
+        (
+            "on each (q: M::Machine) when (not q.done)",
+            "once[2 s,3 s] holds(not c.done)",
+            "",
+            PlanStatus::Infeasible,
+        ),
+        (
+            "on origin",
+            "always[0 s,4 s] holds(not c.done)",
+            "time invariant TailBound when { true } { self.x <= 0 s }",
+            PlanStatus::Infeasible,
+        ),
+        (
+            "on origin",
+            "always[0 s,4 s] holds(not c.done)",
+            "time invariant TailBound when { false } { self.x <= 0 s }",
+            PlanStatus::Optimal,
+        ),
+    ] {
+        let world = timed_empty_policy_world(activation, formula, invariant);
+        let system = world_system(&world);
+        let node = &world.package.checked().temporal_clauses()[0];
+        let mut rules = CheckedPlanReader::new(
+            &world.package,
+            &world.package.checker_record().syntheses()[0],
+            &system,
+            vec![node],
+            UNLIMITED,
+        )
+        .expect("the actual zero-length timed policy admits");
+        let result = search_source_with(
+            &world,
+            &system,
+            &mut rules,
+            vec![node],
+            UNLIMITED,
+            PlanSearchRequest {
+                lengths: PlanLengths::new(0, 0).unwrap(),
+                limits: PlanSearchLimits::default(),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        )
+        .expect("native timed policy evaluation retains its result");
+        assert_eq!(
+            result.status, expected,
+            "{activation}: {formula}; {invariant}"
+        );
+        assert!(result.certified, "{result:?}");
+        assert_eq!(
+            result.certificate.as_ref().unwrap().outcome,
+            CertificateOutcome::Accepted
+        );
+        if expected == PlanStatus::Optimal {
+            assert!(result.plan.as_ref().unwrap().steps.is_empty());
+        } else {
+            assert!(result.plan.is_none());
+        }
+    }
 }
 
 fn native_plan_world_with_clauses(

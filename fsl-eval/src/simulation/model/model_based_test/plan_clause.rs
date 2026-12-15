@@ -65,6 +65,7 @@ where
             node,
             capture_values: Vec::new(),
             selected_activation: None,
+            plan_stutter: false,
         };
         let outcome = if closed {
             crate::temporal::evaluate_plan_stutter(node.clause(), len, &mut temporal_letters, meter)
@@ -127,6 +128,7 @@ pub(super) fn read_clause_with_boundary(
             node,
             capture_values: Vec::new(),
             selected_activation: None,
+            plan_stutter: false,
         };
         let outcome = match boundary {
             ClauseBoundary::PlanStutter => crate::temporal::evaluate_plan_stutter(
@@ -190,6 +192,8 @@ pub(super) struct ModelTemporalLetters<'l, 's, 'a> {
     pub(super) capture_values: Vec<(u64, Vec<Value>)>,
     /// The on-each activation whose captures subsequent atoms read.
     pub(super) selected_activation: Option<u64>,
+    /// Only the plan adapter maps transient/periodic positions to final state.
+    pub(super) plan_stutter: bool,
 }
 
 impl ModelTemporalLetters<'_, '_, '_> {
@@ -205,6 +209,11 @@ impl ModelTemporalLetters<'_, '_, '_> {
                 ),
             )
         })?;
+        let index = if self.plan_stutter {
+            index.min(self.states.len().saturating_sub(1))
+        } else {
+            index
+        };
         self.states.get(index).ok_or_else(|| {
             crate::temporal::LetterStop::Fault(
                 filament_semantic_value::catalog::InternalFault::new(

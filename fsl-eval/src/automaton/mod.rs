@@ -36,6 +36,7 @@ pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, 
 
 pub use policy_native::{
     append_policy_stamp, append_policy_state, copy_policy_delay, copy_policy_stamps,
-    copy_policy_trace, grow_policy_storage, policy_tick_duration, retain_policy_trace,
+    copy_policy_trace, grow_policy_storage, policy_plan_tail_diverges, policy_states_equal,
+    policy_tick_duration, policy_timed_initial, policy_timed_trace, retain_policy_trace,
     PolicyTraceIndex,
 };

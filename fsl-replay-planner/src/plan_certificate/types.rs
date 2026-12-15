@@ -267,6 +267,10 @@ pub enum RuleStop {
     NativeUse(fsl_eval::value::TemporalUseFailure),
     /// Original native numeric capacity/allocation failure, retained whole.
     NativeCopy(filament_exact::IdentityCopyError<std::convert::Infallible>),
+    /// Original model-policy operation failure not reduced to cancellation.
+    NativePolicy(fsl_eval::automaton::PolicyStateError),
+    /// Original native timed predicate or move stop, retained whole.
+    NativeTimed(fsl_eval::simulation::model::TimedStop),
     /// The original refusal of native clause bindings.
     Letters(fsl_eval::simulation::model::LettersRefusal),
     /// A native temporal settlement that supplies no Boolean policy decision.

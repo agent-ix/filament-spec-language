@@ -515,44 +515,55 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     fn timed_state_of_prefix(
         &self,
         prefix: &PlanView<'_>,
-    ) -> Result<Option<fsl_eval::simulation::model::TimedState>, fsl_eval::simulation::ExpansionStop>
-    {
+    ) -> Result<Option<fsl_eval::simulation::model::TimedState>, RuleStop> {
         let Some(timed) = self.timed.as_ref() else {
             return Ok(None);
         };
         let Some(first) = prefix.states.first() else {
             return Ok(None);
         };
-        let Some(mut current) = timed
-            .initial()?
-            .into_iter()
-            .find(|state| self.same_state(state.discrete(), first))
-        else {
+        let initial = fsl_eval::automaton::policy_timed_initial(timed)
+            .map_err(|error| self.policy_stop(error))?
+            .map_err(RuleStop::NativeConstruction)?;
+        let mut selected = None;
+        for state in initial {
+            if self.same_state(state.discrete(), first)? {
+                selected = Some(state);
+                break;
+            }
+        }
+        let Some(mut current) = selected else {
             return Ok(None);
         };
         for (index, step) in prefix.steps.iter().enumerate() {
             let Some(next_index) = index.checked_add(1) else {
                 return Ok(None);
             };
-            let Some(target) = prefix.states.get(next_index) else {
+            let Some(next_state) = prefix.states.get(next_index) else {
                 return Ok(None);
             };
             let Some((receiver, arguments)) = step.native_values() else {
                 return Ok(None);
             };
-            let Some(delayed) = timed.delay(&current, step.delay()).ok().flatten() else {
+            let Some(delayed) = timed
+                .delay(&current, step.delay())
+                .map_err(RuleStop::NativeTimed)?
+            else {
                 return Ok(None);
             };
-            let Some((_, reached)) = timed
-                .steps_for_candidate(&delayed, step.invocation(), receiver, arguments, target)
-                .ok()
-                .and_then(|states| {
-                    states.into_iter().find(|(candidate, reached)| {
-                        self.same_state(candidate.post(), target)
-                            && self.same_state(reached.discrete(), target)
-                    })
-                })
-            else {
+            let candidates = timed
+                .steps_for_candidate(&delayed, step.invocation(), receiver, arguments, next_state)
+                .map_err(RuleStop::NativeTimed)?;
+            let mut selected = None;
+            for (candidate, reached) in candidates {
+                if self.same_state(candidate.post(), next_state)?
+                    && self.same_state(reached.discrete(), next_state)?
+                {
+                    selected = Some(reached);
+                    break;
+                }
+            }
+            let Some(reached) = selected else {
                 return Ok(None);
             };
             current = reached;
@@ -561,13 +572,14 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-    fn same_state(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
-        let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
-        self.system
-            .state_key(left, limits)
-            .ok()
-            .zip(self.system.state_key(right, limits).ok())
-            .is_some_and(|((left, _), (right, _))| left == right)
+    fn same_state(&self, left: &ModelSimState, right: &ModelSimState) -> Result<bool, RuleStop> {
+        fsl_eval::automaton::policy_states_equal(
+            self.system,
+            left,
+            right,
+            &mut self.system.evaluation_meter(),
+        )
+        .map_err(|error| self.policy_stop(error))
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
@@ -576,9 +588,13 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         current: &fsl_eval::simulation::model::TimedState,
         step: &PlanStep,
         post: &ModelSimState,
-    ) -> Option<(Rational, Rational, bool)> {
-        let timed = self.timed.as_ref()?;
-        let (receiver, arguments) = step.native_values()?;
+    ) -> Result<Option<(Rational, Rational, bool)>, RuleStop> {
+        let Some(timed) = self.timed.as_ref() else {
+            return Ok(None);
+        };
+        let Some((receiver, arguments)) = step.native_values() else {
+            return Ok(None);
+        };
         let guards = timed
             .guarded_steps_for_candidate(
                 current.discrete(),
@@ -587,19 +603,17 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 arguments,
                 post,
             )
-            .ok()?;
-        let invariants = match timed.invariants(current.discrete()) {
-            Ok(invariants) => invariants,
-            Err(_) => return None,
-        };
-        let urgent = match timed.is_urgent(current.discrete()) {
-            Ok(urgent) => urgent,
-            Err(_) => return None,
-        };
+            .map_err(RuleStop::NativeTimed)?;
+        let invariants = timed
+            .invariants(current.discrete())
+            .map_err(RuleStop::NativeTimed)?;
+        let urgent = timed
+            .is_urgent(current.discrete())
+            .map_err(RuleStop::NativeTimed)?;
         let scale = delay_grid_scale(timed.model());
         let mut selected: Option<(Rational, Rational, bool)> = None;
         for guarded in guards {
-            if !self.same_state(guarded.post(), post) {
+            if !self.same_state(guarded.post(), post)? {
                 continue;
             }
             for part in guarded.parts() {
@@ -611,24 +625,61 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 if urgent && !delay.is_zero() {
                     continue;
                 }
-                let delayed = timed.delay(current, &delay).ok()?;
-                let Some(delayed) = delayed else {
+                let Some(delayed) = timed
+                    .delay(current, &delay)
+                    .map_err(RuleStop::NativeTimed)?
+                else {
                     continue;
                 };
-                let reached = timed
+                let candidates = timed
                     .steps_over_candidates(vec![guarded.clone()], &delayed)
-                    .ok()?
-                    .into_iter()
-                    .any(|(candidate, state)| {
-                        self.same_state(candidate.post(), post)
-                            && self.same_state(state.discrete(), post)
-                    });
+                    .map_err(RuleStop::NativeTimed)?;
+                let mut reached = false;
+                for (candidate, state) in candidates {
+                    if self.same_state(candidate.post(), post)?
+                        && self.same_state(state.discrete(), post)?
+                    {
+                        reached = true;
+                        break;
+                    }
+                }
                 if reached && selected.as_ref().is_none_or(|(kept, _, _)| delay < *kept) {
                     selected = Some((delay, infimum, attained));
                 }
             }
         }
-        selected
+        Ok(selected)
+    }
+
+    fn timed_tail_period(&self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
+        let timed = self.timed.as_ref().ok_or_else(|| {
+            RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "plan-policy",
+                "timed-policy-has-original-native-time-source",
+            ))
+        })?;
+        let state = self.timed_state_of_prefix(plan)?.ok_or_else(|| {
+            RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "plan-policy",
+                "completed-plan-retains-native-timed-path",
+            ))
+        })?;
+        let divergent = fsl_eval::automaton::policy_plan_tail_diverges(timed, &state)
+            .map_err(|error| self.policy_stop(error))?
+            .map_err(RuleStop::NativeTimed)?;
+        if !divergent {
+            return Ok(None);
+        }
+        let period = match timed.tick_period() {
+            Some(period) => fsl_eval::automaton::copy_policy_delay(
+                self.system,
+                period,
+                &mut self.system.evaluation_meter(),
+            )
+            .map_err(|error| self.policy_stop(error))?,
+            None => Rational::from_integer(Integer::one()),
+        };
+        Ok(Some(period))
     }
 
     /// The plan value of `view`, its steps numbered from `first`.
@@ -1054,7 +1105,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     }
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-    fn policy_stop(&mut self, error: PolicyStateError) -> RuleStop {
+    fn policy_stop(&self, error: PolicyStateError) -> RuleStop {
         match error {
             PolicyStateError::NativeCopy(original) => RuleStop::NativeCopy(original),
             PolicyStateError::Invalid => RuleStop::Fault(
@@ -1062,9 +1113,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     "plan-policy", "the-original-policy-representation-is-valid",
                 ),
             ),
-            PolicyStateError::Accounting(incomplete) => {
-                self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit)
-            }
+            PolicyStateError::Accounting(incomplete) => RuleStop::Accounting {
+                counter: incomplete.limit_kind.as_str(),
+                value: incomplete.limit,
+            },
             PolicyStateError::IdentityLimit { value } => RuleStop::IdentityLimit { value },
             PolicyStateError::Cancelled(cause) => RuleStop::Cancelled(cause),
             PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Cancelled(
@@ -1087,10 +1139,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 let stop = fsl_eval::simulation::ExpansionStop::allocation(requested);
                 RuleStop::NativeConstruction(stop)
             }
-            other => {
-                self.fault.get_or_insert_with(|| other.to_string());
-                RuleStop::Cancelled(filament_exact::CancelCause::Requested)
-            }
+            other => RuleStop::NativePolicy(other),
         }
     }
 
@@ -1396,7 +1445,9 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         &mut self,
         policy: usize,
         states: &[ModelSimState],
+        stamps: &mut Vec<Rational>,
         closed: bool,
+        tail_period: Option<Rational>,
     ) -> Result<bool, RuleStop> {
         use fsl_eval::temporal::TemporalOutcome;
         if self.policy_instances.is_none() {
@@ -1425,14 +1476,35 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     ))
                 })?;
             let prepared = self.prepared_policy_letters(policy, node)?;
-            let outcome = read_prepared_plan_clause::<RuleStop>(
-                node,
-                &prepared,
-                instances,
-                states,
-                closed,
-                &mut self.system.evaluation_meter(),
-            );
+            let outcome = if node.clause().profile() == TemporalProfile::Timed {
+                let trace = fsl_eval::automaton::policy_timed_trace(
+                    self.system,
+                    std::mem::take(stamps),
+                    tail_period,
+                    &mut self.system.evaluation_meter(),
+                )
+                .map_err(|error| self.policy_stop(error))?
+                .map_err(RuleStop::Temporal)?;
+                let reading = fsl_eval::simulation::model::read_timed_plan_clause::<RuleStop>(
+                    node,
+                    &prepared,
+                    instances,
+                    states,
+                    &trace,
+                    &mut self.system.evaluation_meter(),
+                );
+                *stamps = trace.into_stamps();
+                reading
+            } else {
+                read_prepared_plan_clause::<RuleStop>(
+                    node,
+                    &prepared,
+                    instances,
+                    states,
+                    closed,
+                    &mut self.system.evaluation_meter(),
+                )
+            };
             if let Some(slot) = self.policy_letters.get_mut(policy) {
                 *slot = Some(prepared);
             }
@@ -1490,7 +1562,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             &mut self.system.evaluation_meter(),
         );
         appended.map_err(|error| self.policy_stop(error))?;
-        if !self.history_reading(policy, &prefix, false)? {
+        if !self.history_reading(policy, &prefix, &mut stamps, false, None)? {
             return Ok(MonitorStep::Reject);
         }
         let retained = fsl_eval::automaton::retain_policy_trace(
@@ -1795,15 +1867,13 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 Some((Rational::from_integer(Integer::zero()), elapsed, true))
             }
             filament_checked::model::temporal::TimeSourceKind::Dense => {
-                let current = self
-                    .timed_state_of_prefix(prefix)
-                    .map_err(RuleStop::NativeConstruction)?;
+                let current = self.timed_state_of_prefix(prefix)?;
                 let Some(current) = current else {
                     self.fault
                         .get_or_insert_with(|| "a timed plan prefix cannot be replayed".to_owned());
                     return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
                 };
-                self.dense_delay(&current, step, post)
+                self.dense_delay(&current, step, post)?
             }
         };
         Ok(timed.map(|(delay, infimum, attained)| {
@@ -2005,7 +2075,35 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 ),
             ));
         }
-        self.history_reading(policy, &states, true)
+        let timed = self
+            .policies
+            .get(policy)
+            .is_some_and(|node| node.clause().profile() == TemporalProfile::Timed);
+        let mut stamps = if timed {
+            fsl_eval::automaton::copy_policy_stamps(
+                self.system,
+                policy,
+                monitor,
+                &self.trace_ids,
+                &mut self.system.evaluation_meter(),
+            )
+            .map_err(|error| self.policy_stop(error))?
+        } else {
+            Vec::new()
+        };
+        let tail = if timed {
+            let native_view = PlanView {
+                states: &states,
+                ..*plan
+            };
+            let Some(period) = self.timed_tail_period(&native_view)? else {
+                return Ok(false);
+            };
+            Some(period)
+        } else {
+            None
+        };
+        self.history_reading(policy, &states, &mut stamps, true, tail)
     }
 
     fn goal(&mut self, plan: &PlanView<'_>) -> Result<bool, RuleStop> {

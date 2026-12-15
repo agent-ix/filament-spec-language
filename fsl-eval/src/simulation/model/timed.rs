@@ -39,6 +39,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::PlaceConstraint;
 use ix_trace_rs::implements;
 
+use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::timed::CheckedClockConstraint;
 use filament_checked::model::timed::CheckedClockFamily;
@@ -2686,6 +2687,90 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ) -> Result<bool, TimedStop> {
         Ok(self.invariants_in(state, policy)?.is_empty()
             && !self.is_urgent_in(state, None, policy)?)
+    }
+
+    /// Whether the final state can stutter with unbounded time. Every clock
+    /// advances at rate one, without resets, and invariant guards read the
+    /// unchanged discrete state. An upper/equality bound forbids this tail;
+    /// lower bounds must hold now and then remain true. Urgency forbids delay.
+    /// The state must belong to this original native timed subject.
+    ///
+    /// # Errors
+    /// Original model-key admission is distinct from native predicate stops.
+    pub(crate) fn plan_tail_diverges_with_budget(
+        &self,
+        state: &TimedState,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+        on_native_failure: &mut impl FnMut(filament_exact::IdentityCopyError<std::convert::Infallible>),
+    ) -> Result<Result<bool, TimedStop>, super::ModelKeyError> {
+        let scope = super::key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            let constraints = self.invariants_in(&state.discrete, Some(&scope))?;
+            for constraint in constraints {
+                scope.work(1)?;
+                if matches!(
+                    constraint.op(),
+                    ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
+                ) {
+                    return Ok(false);
+                }
+                let Some(value) = state.clocks.get(constraint.place()) else {
+                    return Err(TimedStop::UnplacedElement {
+                        live: self.live_clocks(&state.discrete),
+                        placed: u64::try_from(state.clocks.values().len()).unwrap_or(u64::MAX),
+                    });
+                };
+                let order = match scope.compare_rationals(value, constraint.bound()) {
+                    Ok(order) => order,
+                    Err(filament_exact::ValueFundingError::Policy(original)) => {
+                        return Err(TimedStop::Expansion(original))
+                    }
+                    Err(filament_exact::ValueFundingError::Allocation { requested }) => {
+                        on_native_failure(filament_exact::IdentityCopyError::Allocation {
+                            requested,
+                        });
+                        return Err(TimedStop::Expansion(super::walk::exhausted(
+                            crate::simulation::ExpansionLimit::EvaluationMeter(
+                                filament_exact::LimitKind::WorkUnits,
+                            ),
+                        )));
+                    }
+                    Err(filament_exact::ValueFundingError::Capacity { requested }) => {
+                        on_native_failure(filament_exact::IdentityCopyError::Capacity {
+                            requested,
+                        });
+                        return Err(TimedStop::Expansion(super::walk::exhausted(
+                            crate::simulation::ExpansionLimit::EvaluationMeter(
+                                filament_exact::LimitKind::WorkUnits,
+                            ),
+                        )));
+                    }
+                };
+                if order.is_lt() || (order.is_eq() && constraint.op() == ClockOp::Greater) {
+                    return Ok(false);
+                }
+            }
+            self.is_urgent_in(&state.discrete, None, Some(&scope))
+                .map(|urgent| !urgent)
+        })();
+        if let Some(original) = scope.refused.borrow_mut().take() {
+            return Err(original);
+        }
+        if result.is_err() {
+            return Ok(result);
+        }
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        Ok(result)
     }
 
     /// Every step enabled at `state` by its data precondition, in canonical
