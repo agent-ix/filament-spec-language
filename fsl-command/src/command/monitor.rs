@@ -1520,7 +1520,7 @@ pub(super) fn run_bytes(
         Records::Batch,
         &mut |event| events.push(event.as_value().clone()),
         settle,
-        &Cancel::new(),
+        settle.cancel,
         None,
     )?;
     Ok(RunResult {

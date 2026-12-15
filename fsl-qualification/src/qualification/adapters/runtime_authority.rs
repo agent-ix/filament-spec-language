@@ -212,6 +212,7 @@ pub(super) fn with_settlement<R>(
     bytes: &[u8],
     expected: &Expected,
     compilation: SpineLimits,
+    cancel: &Cancel,
     settle: impl Fn(
         Result<Execution, Failure>,
         Option<&Result<AdmittedPlanAuthority, OwnerRefusal>>,
@@ -253,7 +254,6 @@ pub(super) fn with_settlement<R>(
         source: NativeJoinLocusSource::ReachedRow(input.locus.0),
         form: "fsl_authority_selection",
     };
-    let cancel = Cancel::new();
     let report = admit(
         inputs,
         file,
@@ -263,7 +263,7 @@ pub(super) fn with_settlement<R>(
         validation,
         &mut budget,
         locus,
-        &cancel,
+        cancel,
         |result, budget| match result {
             Err(failure) => settle(Err(failure), None, Some(budget)),
             Ok(native) => {

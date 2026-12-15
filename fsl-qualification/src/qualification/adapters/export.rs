@@ -11,7 +11,11 @@ use super::{Execution, Failure, Inputs};
 
 #[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-45")]
-pub(super) fn execute(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure> {
+pub(super) fn execute(
+    inputs: &Inputs<'_>,
+    operands: &[String],
+    cancel: &fsl_replay::Cancel,
+) -> Result<Execution, Failure> {
     let (file, bytes) =
         super::native_run::request(inputs, fsl_foundation::wire_format::WireFormat::RunRequest)?
             .ok_or_else(|| {
@@ -50,6 +54,8 @@ pub(super) fn execute(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execut
         ..RequestOverrides::default()
     };
     let outcome = match command::run(&fsl_command::command::RunRequest {
+        cancel: Some(cancel),
+        execution_cancel: Some(cancel),
         export: Some(ExportSelection::Ordinary),
         limits: RunLimits::default(),
         overrides,

@@ -59,6 +59,7 @@ pub(in crate::qualification) fn with_settlement<C: NativeI11Caller, R>(
     vector: &Vector,
     root: &Path,
     caller: &C,
+    cancel: &Cancel,
     settle: impl Fn(Result<Execution, Failure>) -> R,
 ) -> Option<R> {
     if vector.subject.consumer_type != ConsumerType::Runtime
@@ -78,10 +79,9 @@ pub(in crate::qualification) fn with_settlement<C: NativeI11Caller, R>(
             "I11 requires a complete expected value",
         ))));
     }
-    let cancel = Cancel::new();
     let prepared = match panic_to_tool(|| {
         caller
-            .prepare(bytes, &cancel)
+            .prepare(bytes, cancel)
             .map_err(|error| Failure::decode("/fixture/preparation", error.to_string()))
     }) {
         Ok(prepared) => prepared,
@@ -110,7 +110,7 @@ pub(in crate::qualification) fn with_settlement<C: NativeI11Caller, R>(
         .path()
         .join(request_path.parent().unwrap_or(Path::new("")));
     let invocation =
-        panic_to_tool(|| Ok(caller.invoke(&prepared, &input_root, history.path(), &cancel)));
+        panic_to_tool(|| Ok(caller.invoke(&prepared, &input_root, history.path(), cancel)));
     let report = match invocation {
         Err(failure) => settle(Err(failure)),
         Ok(native) => {

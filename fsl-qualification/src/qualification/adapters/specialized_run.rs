@@ -71,6 +71,7 @@ pub(super) fn execute(
     bytes: &[u8],
     operands: &[String],
     host: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
@@ -107,13 +108,12 @@ pub(super) fn execute(
         accounting: (!accounting.is_empty()).then_some(&accounting),
         ..RequestOverrides::default()
     };
-    let cancel = fsl_replay::Cancel::new();
     let host = host.ok_or_else(|| Failure::decode("", "specialized host was not preflighted"))?;
     let result = host.run_specialized(
         &directory.path().join(&file.path),
         RunLimits::default(),
         &overrides,
-        &cancel,
+        cancel,
     );
     let (bytes, category, additional_native_value) = match result {
         Ok(result) => {

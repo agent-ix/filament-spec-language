@@ -68,6 +68,12 @@ pub enum Error {
     /// A command-line invocation was malformed.
     #[error("usage: {0}")]
     Usage(&'static str),
+    /// The original caller stopped the qualification request.
+    #[error("qualify: cancelled ({})", match .0 {
+        fsl_replay::CancelCause::Requested => "requested",
+        fsl_replay::CancelCause::Deadline => "deadline",
+    })]
+    Cancelled(fsl_replay::CancelCause),
     /// A corpus preflight or invocation refused before any vector ran.
     #[error("qualify: {0}")]
     QualificationRefusal(String),
@@ -112,7 +118,8 @@ impl Error {
     pub fn code(&self) -> Code {
         match self {
             Self::Usage(_) => Code::Usage,
-            Self::QualificationRefusal(_)
+            Self::Cancelled(_)
+            | Self::QualificationRefusal(_)
             | Self::QualificationScopeRefusal { .. }
             | Self::QualificationHostRefusal { .. } => Code::Qualification,
             Self::Io { .. } => Code::Io,

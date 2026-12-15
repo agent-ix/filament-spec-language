@@ -14,8 +14,9 @@ pub(super) fn execute(
     bytes: &[u8],
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
-    execute_selected(inputs, file, bytes, operands, analysis, false)
+    execute_selected(inputs, file, bytes, operands, analysis, cancel, false)
 }
 
 /// Recording qualification also accepts the original listed package handoff.
@@ -26,8 +27,9 @@ pub(super) fn execute_recording(
     bytes: &[u8],
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
-    execute_selected(inputs, file, bytes, operands, analysis, true)
+    execute_selected(inputs, file, bytes, operands, analysis, cancel, true)
 }
 
 #[implements("FR-287-AC-15")]
@@ -39,6 +41,7 @@ fn execute_selected(
     bytes: &[u8],
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
     package_allowed: bool,
 ) -> Result<Execution, Failure> {
     let document = fsl_foundation::unique_json::read(bytes)
@@ -69,14 +72,13 @@ fn execute_selected(
     }
     let directory = super::listed_request_directory(inputs, file, bytes, &[])?;
     let limits = command_limits(operands)?;
-    let cancel = fsl_replay::Cancel::new();
     let analysis =
         analysis.ok_or_else(|| Failure::decode("", "analysis host was not preflighted"))?;
     let result = analysis.analyze(
         &directory.path().join(&file.path),
         RunLimits::default(),
         &limits,
-        &cancel,
+        cancel,
     );
     let bytes = match result {
         Ok(result) => result
@@ -217,8 +219,15 @@ mod tests {
             unreadable_bytes: vec![],
         };
         let host = Host::default();
-        let execution = execute_recording(&inputs, &request_file, &bytes, &[], Some(&host))
-            .expect("the corpus adapter delegates package admission to public analyze");
+        let execution = execute_recording(
+            &inputs,
+            &request_file,
+            &bytes,
+            &[],
+            Some(&host),
+            &fsl_replay::Cancel::new(),
+        )
+        .expect("the corpus adapter delegates package admission to public analyze");
         assert_eq!(host.calls.get(), 1);
         assert_eq!(execution.actual["category"], "refusal");
         assert_eq!(

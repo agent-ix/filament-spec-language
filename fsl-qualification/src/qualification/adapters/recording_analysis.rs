@@ -40,11 +40,12 @@ pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(inputs, WireFormat::AnalyzeRequest)?
         .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/1 request"))?;
     let execution =
-        super::native_analyze::execute_recording(inputs, file, bytes, operands, analysis)?;
+        super::native_analyze::execute_recording(inputs, file, bytes, operands, analysis, cancel)?;
     let bytes = execution
         .bytes
         .as_deref()
@@ -439,7 +440,7 @@ mod tests {
                 bytes[1]
             );
             let missing = supplied(&files[..1], &bytes[..1]);
-            assert!(execute(&missing, &[], Some(&NeverHost)).is_err());
+            assert!(execute(&missing, &[], Some(&NeverHost), &fsl_replay::Cancel::new()).is_err());
             let duplicate_files = vec![
                 InputFile {
                     kind: InputKind::Input,
@@ -463,7 +464,8 @@ mod tests {
             assert!(execute(
                 &supplied(&duplicate_files, &duplicate_bytes),
                 &[],
-                Some(&NeverHost)
+                Some(&NeverHost),
+                &fsl_replay::Cancel::new()
             )
             .is_err());
         }
@@ -473,7 +475,13 @@ mod tests {
                 kind: InputKind::Input,
                 path: "request.json".into(),
             }];
-            let error = execute(&supplied(&files, &bytes), &[], Some(&NeverHost)).unwrap_err();
+            let error = execute(
+                &supplied(&files, &bytes),
+                &[],
+                Some(&NeverHost),
+                &fsl_replay::Cancel::new(),
+            )
+            .unwrap_err();
             assert_eq!(error.pointer, "/request/package/directory");
         }
         let bytes = vec![
@@ -490,7 +498,13 @@ mod tests {
                 path: "../program.fsl".into(),
             },
         ];
-        assert!(execute(&supplied(&files, &bytes), &[], Some(&NeverHost)).is_err());
+        assert!(execute(
+            &supplied(&files, &bytes),
+            &[],
+            Some(&NeverHost),
+            &fsl_replay::Cancel::new()
+        )
+        .is_err());
     }
 
     #[test]

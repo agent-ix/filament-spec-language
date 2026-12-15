@@ -826,7 +826,14 @@ pub(crate) fn execute_with_parts_and_parity(
     matrix: Option<&[crate::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
 ) -> Result<Execution> {
-    execute_with_host(fspec, operands, matrix, parity_runner, None)
+    execute_with_host(
+        fspec,
+        operands,
+        matrix,
+        parity_runner,
+        None,
+        &fsl_replay::Cancel::new(),
+    )
 }
 
 #[implements(
@@ -845,6 +852,7 @@ pub(crate) fn execute_with_host(
     matrix: Option<&[crate::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution> {
     let prepared = prepare(fspec, operands)?;
     let selection = ResolvedSelection::resolve(&prepared);
@@ -863,8 +871,9 @@ pub(crate) fn execute_with_host(
         &selection,
         matrix,
         parity_runner,
+        cancel,
         |vector, root, limits, overrides, schemas| {
-            execute_vector_with_analysis(vector, root, limits, overrides, schemas, analysis)
+            execute_vector_with_analysis(vector, root, limits, overrides, schemas, analysis, cancel)
         },
     )
 }
@@ -878,6 +887,7 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     parity_runner: Option<ParityRunner<'_>>,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
     caller: &C,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution> {
     let prepared = prepare(fspec, operands)?;
     let selection = ResolvedSelection::resolve(&prepared);
@@ -887,12 +897,15 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
         &selection,
         matrix,
         parity_runner,
+        cancel,
         |vector, root, limits, overrides, schemas| {
-            adapters::execute_i11_with_settlement(vector, root, caller, |result| {
+            adapters::execute_i11_with_settlement(vector, root, caller, cancel, |result| {
                 settle_execution(vector, result)
             })
             .unwrap_or_else(|| {
-                execute_vector_with_analysis(vector, root, limits, overrides, schemas, analysis)
+                execute_vector_with_analysis(
+                    vector, root, limits, overrides, schemas, analysis, cancel,
+                )
             })
         },
     )
@@ -957,6 +970,7 @@ fn execute_prepared(
     selection: &ResolvedSelection,
     matrix: Option<&[crate::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
+    cancel: &fsl_replay::Cancel,
     mut run_vector: impl FnMut(
         &Vector,
         &Path,
@@ -988,7 +1002,13 @@ fn execute_prepared(
         if !selection.contains(&vector.id) {
             continue;
         }
+        if let Some(cause) = cancel.cause() {
+            return Err(Error::Cancelled(cause));
+        }
         let (report, bytes) = run_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
+        if let Some(cause) = cancel.cause() {
+            return Err(Error::Cancelled(cause));
+        }
         vector_counts
             .entry(vector.capability_id.clone())
             .or_insert_with(empty_vector_counts)
@@ -1378,6 +1398,7 @@ fn execute_vector_with_analysis(
     overrides: &[String],
     schemas: &adapters::Schemas,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> (VectorReport, Option<Vec<u8>>) {
     adapters::with_settlement(
         vector,
@@ -1385,7 +1406,7 @@ fn execute_vector_with_analysis(
         limits,
         overrides,
         schemas,
-        analysis,
+        adapters::Dispatch { analysis, cancel },
         |result| settle_execution(vector, result),
     )
 }
@@ -1884,6 +1905,82 @@ mod tests {
     use fsl_foundation::unique_json::{self, Deep};
     use ix_trace_rs::trace;
 
+    #[test]
+    #[trace("FR-350-AC-85")]
+    fn cancellation_at_dispatch_boundaries_discards_even_the_last_completed_vector() {
+        use fsl_replay::{Cancel, CancelCause};
+        use serde_json::json;
+
+        let fspec = super::fspec_dir();
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let source = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Keep using v(): Boolean pure { true }\n";
+        std::fs::write(root.join("unit.native"), source).unwrap();
+        let format = |id| {
+            json!({
+                "id":id, "capability_id":"V1-TOOL-004", "class":"positive",
+                "subject":{"consumer_type":"tool","operation":"format"},
+                "applicability":{"consumer_types":["tool"]},
+                "input":{"files":[{"kind":"source","path":"unit.native"}]},
+                "expected":{"disposition":"value","value":source}
+            })
+        };
+        let corpus = json!({
+            "contract_version":"filament.conformance-corpus/v1",
+            "vectors":[format("first"),format("last")], "results":[],
+            "coverage":{"primary":[{"capability_id":"V1-TOOL-004",
+                "applicability":{"consumer_types":["tool"],
+                    "semantic_profiles":["filament.value.complete/v1"]}}],
+                "criteria_rollups":[], "consumer_rollups":[]}
+        });
+        std::fs::write(
+            root.join("complete-v1.json"),
+            serde_json_canonicalizer::to_vec(&corpus).unwrap(),
+        )
+        .unwrap();
+        let args = ["--corpus".into(), root.as_os_str().to_owned()];
+        for (stop_after, cause) in [
+            (0, CancelCause::Requested),
+            (1, CancelCause::Deadline),
+            (2, CancelCause::Requested),
+        ] {
+            let prepared = super::prepare(fspec.path(), &args).unwrap();
+            let selection = super::ResolvedSelection::resolve(&prepared);
+            assert_eq!(selection.vector_ids.len(), 2);
+            let cancel = Cancel::new();
+            let mut dispatched = Vec::new();
+            if stop_after == 0 {
+                cancel.cancel(cause);
+            }
+            let error = super::execute_prepared(
+                prepared,
+                &selection,
+                Some(&[]),
+                None,
+                &cancel,
+                |vector, root, limits, overrides, schemas| {
+                    dispatched.push(vector.id.clone());
+                    let result = super::execute_vector_with_analysis(
+                        vector, root, limits, overrides, schemas, None, &cancel,
+                    );
+                    assert!(result.0.actual.as_str().unwrap().contains("function Keep"));
+                    assert!(result.1.is_some());
+                    if dispatched.len() == stop_after {
+                        cancel.cancel(cause);
+                    }
+                    result
+                },
+            )
+            .err()
+            .expect("no partial execution or verdict");
+            assert_eq!(dispatched, &["first", "last"][..stop_after]);
+            assert!(matches!(error, crate::Error::Cancelled(original) if original == cause));
+            assert_eq!(error.code(), crate::Code::Qualification);
+            assert_eq!(error.exit_code(), 2);
+            assert!(error.to_string().contains("cancelled"));
+        }
+    }
+
     #[trace("FR-350-AC-27")]
     #[test]
     fn protocol_analyze_oracle_ignores_only_exploration_counts() {
@@ -2150,6 +2247,7 @@ mod tests {
     ) -> crate::error::Result<super::Execution> {
         #[cfg(feature = "test-support")]
         let execution = crate::qualify::execute(&crate::qualify::QualifyInputs {
+            cancel: None,
             fspec: fspec.to_path_buf(),
             operands: operands.to_vec(),
             matrix: None,

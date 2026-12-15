@@ -24,6 +24,7 @@ pub(super) fn execute(
     inputs: &Inputs<'_>,
     overrides: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(inputs, WireFormat::AnalyzeRequest)?
         .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/1 request"))?;
@@ -45,7 +46,8 @@ pub(super) fn execute(
             "requires local-projection or realizability",
         ));
     }
-    let execution = super::native_analyze::execute(inputs, file, bytes, overrides, analysis)?;
+    let execution =
+        super::native_analyze::execute(inputs, file, bytes, overrides, analysis, cancel)?;
     let actual = project(&execution.actual)?;
     Ok(Execution {
         actual: Deep::new(actual),

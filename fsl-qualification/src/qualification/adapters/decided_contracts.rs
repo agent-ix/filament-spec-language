@@ -443,7 +443,7 @@ fn document_failure(
 /// Read a native source into the producer's checked package, then query the
 /// requested typed view through `fsl_inspect::query_view`.
 #[implements("FSpec-FR-304-AC-4", "FSpec-FR-304-AC-5", "FSpec-FR-304-AC-6")]
-pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
+pub(super) fn view(inputs: &Inputs<'_>, cancel: &fsl_replay::Cancel) -> Result<Execution, Failure> {
     let (request_file, request_bytes) = inputs.one(InputKind::Input)?;
     let document = match fsl_inspect::query::ViewDocument::from_bytes(request_bytes) {
         Ok(document) => document,
@@ -452,7 +452,6 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
     let (source, source_bytes) = inputs.one(InputKind::Source)?;
     let identity =
         fsl_foundation::SourceIdentity::new("agent-ix", format!("qualification:{}", source.path));
-    let cancel = fsl_replay::Cancel::new();
     let limits = fsl_replay::spine::SpineLimits::default();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
@@ -461,12 +460,12 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
             bytes: source_bytes,
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
     let packages = fsl_model_intake::package_input(inputs.models())
         .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
-    let admitted = fsl_replay::spine::select(parsed.value(), &packages, limits.model, &cancel)
+    let admitted = fsl_replay::spine::select(parsed.value(), &packages, limits.model, cancel)
         .map_err(|error| Failure::decode("/input/files", format!("{error:?}")))?;
     let checked = fsl_replay::spine::check(
         parsed.value(),
@@ -475,17 +474,20 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
             admitted.value(),
             &fsl_replay::spine::DependencyInput::default(),
             limits,
-            &cancel,
+            cancel,
         ),
     )
     .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?;
-    let emitted = fsl_replay::spine::package(checked.value(), limits.package, &cancel)
+    let emitted = fsl_replay::spine::package(checked.value(), limits.package, cancel)
         .map_err(|error| Failure::decode(&source.path, format!("{error:?}")))?
         .into_value();
     let sources = fsl_inspect::RenderSources::from_sources(emitted.sources().iter().cloned())
         .with_source_map(Arc::new(emitted.emission().source_map().clone()));
-    let query = match document.bind("qualification", checked.value().package(), emitted.emission())
-    {
+    let query = match document.bind(
+        "qualification",
+        checked.value().package(),
+        emitted.emission(),
+    ) {
         Ok(query) => query,
         Err(error) => return document_failure(error, &request_file.path),
     };
@@ -495,7 +497,7 @@ pub(super) fn view(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
         &sources,
         fsl_inspect::InspectLimits::default(),
         fsl_replay::RenderLimits::default(),
-        &cancel,
+        cancel,
     ) {
         Ok(result) => result.into_value(),
         Err(fsl_foundation::diagnostic::StageFailure::Refused(cause)) => {
@@ -565,7 +567,7 @@ mod tests {
             files: vec![(&input_file, request), (&source_file, SOURCE.to_vec())],
             unreadable_bytes: Vec::new(),
         };
-        view(&inputs)
+        view(&inputs, &fsl_replay::Cancel::new())
     }
 
     fn attachment(cycle: bool, mismatch: bool) -> Attachment {

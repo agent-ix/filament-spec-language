@@ -3297,7 +3297,8 @@ baseline	fsl-qualification	field	parity::ParityReport::unbuildable
 baseline	fsl-qualification	field	parity::ParityReport::units
 baseline	fsl-qualification	field	qualification::Execution::outcome
 baseline	fsl-qualification	field	qualification::Execution::outputs
-baseline	fsl-qualification	field	qualify::QualifyInputs::_marker
+# QSL-4331 cec14c6c and edf1363f. Driver src/qualification.rs and tests/common/native_qualification.rs must adopt the handle and cancellation error at pin intake.
+baseline	fsl-qualification	field	qualify::QualifyInputs::cancel	replaces	fsl-qualification	field	qualify::QualifyInputs::_marker
 baseline	fsl-qualification	field	qualify::QualifyInputs::fspec
 baseline	fsl-qualification	field	qualify::QualifyInputs::operands
 baseline	fsl-qualification	field	refinement::layering::Report::exit
@@ -9953,6 +9954,7 @@ baseline	fsl-qualification	reexport	DifferentialFinding::right
 baseline	fsl-qualification	reexport	DifferentialFinding::right_route
 baseline	fsl-qualification	reexport	DifferentialReport::excluded
 baseline	fsl-qualification	reexport	Error
+baseline	fsl-qualification	reexport	Error::Cancelled
 baseline	fsl-qualification	reexport	Error::Io
 baseline	fsl-qualification	reexport	Error::QualificationHostRefusal
 baseline	fsl-qualification	reexport	Error::QualificationRefusal
@@ -10076,6 +10078,7 @@ baseline	fsl-qualification	variant	differential::RouteComparison::NotComparable
 baseline	fsl-qualification	variant	error::Code::Io
 baseline	fsl-qualification	variant	error::Code::Qualification
 baseline	fsl-qualification	variant	error::Code::Usage
+baseline	fsl-qualification	variant	error::Error::Cancelled
 baseline	fsl-qualification	variant	error::Error::Io
 baseline	fsl-qualification	variant	error::Error::QualificationHostRefusal
 baseline	fsl-qualification	variant	error::Error::QualificationRefusal

@@ -57,6 +57,7 @@ pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(
         inputs,
@@ -104,7 +105,6 @@ pub(super) fn execute(
     let read_limits = ReadLimits {
         input_bytes: caller.replay_input_bytes(),
     };
-    let cancel = fsl_replay::Cancel::new();
     let host = analysis.ok_or_else(|| Failure::decode("", "analysis host was not preflighted"))?;
     // The resolver assigns this sole explicit root before its derived items.
     // The operation revalidates that index as its own effective composition.
@@ -112,7 +112,7 @@ pub(super) fn execute(
         path: &directory.path().join(&file.path),
         limits: RunLimits::default(),
         caller: &caller,
-        cancel: &cancel,
+        cancel,
         request_index: 0,
         settlement,
         read_limits: &read_limits,

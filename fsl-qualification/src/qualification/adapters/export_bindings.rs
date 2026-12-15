@@ -90,7 +90,11 @@ struct FrameNodes {
 }
 
 #[implements("FR-350-AC-81")]
-pub(super) fn execute(inputs: &Inputs<'_>, limits: &CallerLimits) -> Result<Execution, Failure> {
+pub(super) fn execute(
+    inputs: &Inputs<'_>,
+    limits: &CallerLimits,
+    cancel: &Cancel,
+) -> Result<Execution, Failure> {
     let mut paths = BTreeSet::new();
     for (file, _) in &inputs.files {
         let path = super::safe_input_path(&file.path, "/input/files")?;
@@ -144,7 +148,6 @@ pub(super) fn execute(inputs: &Inputs<'_>, limits: &CallerLimits) -> Result<Exec
         }
     };
     let source_identity = fsl_foundation::SourceIdentity::new("agent-ix", &source.path);
-    let cancel = Cancel::new();
     let parsed = match spine::parse(
         &spine::ParseRequest {
             source: &source_identity,
@@ -152,12 +155,12 @@ pub(super) fn execute(inputs: &Inputs<'_>, limits: &CallerLimits) -> Result<Exec
             bytes,
         },
         limits.spine.source,
-        &cancel,
+        cancel,
     ) {
         Ok(parsed) => parsed.into_value(),
         Err(failure) => return super::front_end_failure(failure),
     };
-    let selected = match spine::select(&parsed, &packages, limits.spine.model, &cancel) {
+    let selected = match spine::select(&parsed, &packages, limits.spine.model, cancel) {
         Ok(selected) => selected.into_value(),
         Err(failure) => return super::front_end_failure(failure),
     };
@@ -169,13 +172,13 @@ pub(super) fn execute(inputs: &Inputs<'_>, limits: &CallerLimits) -> Result<Exec
             &selected,
             &dependencies,
             limits.spine,
-            &cancel,
+            cancel,
         ),
     ) {
         Ok(checked) => checked.into_value(),
         Err(failure) => return super::front_end_failure(failure),
     };
-    let _emitted = match spine::package(&checked, limits.spine.package, &cancel) {
+    let _emitted = match spine::package(&checked, limits.spine.package, cancel) {
         Ok(emitted) => emitted.into_value(),
         Err(failure) => return super::front_end_failure(failure),
     };

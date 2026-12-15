@@ -77,6 +77,7 @@ pub(super) fn execute(
     file: &InputFile,
     bytes: &[u8],
     operands: &[String],
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
@@ -119,6 +120,8 @@ pub(super) fn execute(
     };
     let negotiation = NoAnalysis(Cell::new(false));
     let result = command::run(&fsl_command::command::RunRequest {
+        cancel: Some(cancel),
+        execution_cancel: Some(cancel),
         overrides,
         ..fsl_command::command::RunRequest::new(&directory.path().join(&file.path), &negotiation)
     });

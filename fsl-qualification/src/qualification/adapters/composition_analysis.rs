@@ -35,6 +35,7 @@ pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(
         inputs,
@@ -56,7 +57,8 @@ pub(super) fn execute(
             "requires a composition and one independent control",
         ));
     }
-    let execution = super::native_analyze::execute(inputs, file, bytes, operands, analysis)?;
+    let execution =
+        super::native_analyze::execute(inputs, file, bytes, operands, analysis, cancel)?;
     let mut projected = Vec::new();
     for item in super::array(&execution.actual["items"], "/items")? {
         let claim_name = super::text(&item["claim_name"], "/items/claim_name")?;
