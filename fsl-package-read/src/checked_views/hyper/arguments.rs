@@ -17,6 +17,8 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+mod traversal;
+
 pub(super) enum Mode<'a, E> {
     #[cfg(feature = "test-support")]
     Bare,
@@ -265,7 +267,7 @@ impl<'a, 'p> Selection<'a, 'p> {
         mut bind: impl FnMut(&CheckedNodeId) -> Result<(), BareClauseRefusal>,
     ) -> Result<(normal::Conjunct<'p>, Vec<StepRead>), E> {
         let bad = || malformed(self.claim);
-        let mut found = BTreeMap::new();
+        let mut reads = Vec::new();
         let mut seen = BTreeSet::new();
         let mut slots = BTreeMap::new();
         let mut universal = true;
@@ -292,7 +294,9 @@ impl<'a, 'p> Selection<'a, 'p> {
                     let level = group_member(&node.body, "level")
                         .and_then(integer)
                         .ok_or_else(bad)?;
-                    if found.contains_key(&level) {
+                    // S3 assigns each distinct written read its first-use
+                    // position before any symmetric operand normalization.
+                    if level != slots.len() {
                         return Err(bad().into());
                     }
                     budget.node(id)?;
@@ -304,27 +308,22 @@ impl<'a, 'p> Selection<'a, 'p> {
                             + size_of::<CheckedNodeId>(),
                     )?;
                     let (index, slot, read) = self.slot(id, trace, label, mode, budget)?;
+                    for previous in slots.values() {
+                        if same_label(previous, &slot, budget)? {
+                            return Err(bad().into());
+                        }
+                    }
+                    bind(id)?;
+                    if let Some(read) = read {
+                        reads.push(read);
+                    }
                     universal &= self.quantifiers[index].kind
                         != fsl_semantics::check::QuantifierKind::Exists;
                     slots.insert(id.clone(), slot);
-                    found.insert(level, (id, read));
                     continue;
                 }
             }
-            for next in node.body.reference_targets() {
-                budget.charge(1, size_of::<&CheckedNodeId>())?;
-                work.push(next);
-            }
-        }
-        let mut reads = Vec::new();
-        for (expected, (level, (id, read))) in found.into_iter().enumerate() {
-            if expected != level {
-                return Err(bad().into());
-            }
-            bind(id)?;
-            if let Some(read) = read {
-                reads.push(read)
-            }
+            traversal::push_children(&node.body, root, &mut work, budget)?;
         }
         Ok((
             normal::Conjunct {
@@ -334,6 +333,43 @@ impl<'a, 'p> Selection<'a, 'p> {
             },
             reads,
         ))
+    }
+}
+
+/// Compare decoded labels, retaining the written type even if two names
+/// resolve to the same inherited declaration.
+fn same_label(
+    left: &normal::Slot,
+    right: &normal::Slot,
+    budget: &mut normal::Budget<'_>,
+) -> Result<bool, BareClauseRefusal> {
+    use normal::Slot::{Argument, Ordinary};
+    budget.charge(1, 0)?;
+    match (left, right) {
+        (Ordinary(kind, a), Ordinary(other, b)) => Ok(kind == other && a == b),
+        (
+            Argument {
+                trace: a,
+                object,
+                operation,
+                parameter,
+            },
+            Argument {
+                trace: b,
+                object: ty,
+                operation: op,
+                parameter: name,
+            },
+        ) if a == b => {
+            for (x, y) in [(object, ty), (operation, op), (parameter, name)] {
+                budget.charge(1 + x.len().min(y.len()), 0)?;
+                if x != y {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        _ => Ok(false),
     }
 }
 

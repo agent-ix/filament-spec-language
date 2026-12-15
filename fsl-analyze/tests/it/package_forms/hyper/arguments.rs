@@ -185,6 +185,120 @@ fn member<'a>(wire: &'a mut Json, slot: &str, field: &str) -> &'a mut Json {
 
 const FIRST: &str = "arg_sa_sCounter_ssetTo_sm";
 
+#[test]
+fn contiguous_levels_must_follow_first_distinct_decoded_use() {
+    const SECOND: &str = "arg_sb_sCounter_ssetTo_sm";
+    let docs = [model()];
+    let source = counter::package(&docs[0], &clause(SAME));
+    let claim = source.checked().hyper_clauses()[0].occurrence().unwrap();
+    // Only slot metadata changes below. Keep the actual selected condition
+    // from the original graph, so a foreign condition cannot cause refusal.
+    let condition = read(
+        &source,
+        &docs,
+        |_| {},
+        |bare, input| {
+            let form = input.hyper_clause_form(claim).expect("original form");
+            let row = &form.match_conjuncts[0];
+            let projection = bare.project_hyper_match(claim, &row.condition).unwrap();
+            assert_eq!(projection.local_slot(&row.binders[0]), Some(0));
+            assert_eq!(projection.local_slot(&row.binders[1]), Some(1));
+            row.condition.clone()
+        },
+    );
+    for duplicate in [None, Some(FIRST), Some("arg_s_x61_sCounter_ssetTo_sm")] {
+        read(
+            &source,
+            &docs,
+            |wire| {
+                assert_eq!(*member(wire, FIRST, "level"), "0");
+                assert_eq!(*member(wire, SECOND, "level"), "1");
+                if let Some(name) = duplicate {
+                    *member(wire, SECOND, "name") = json!(name);
+                } else {
+                    *member(wire, FIRST, "level") = json!("1");
+                    *member(wire, SECOND, "level") = json!("0");
+                }
+            },
+            |bare, input| {
+                let malformed = |error| {
+                    assert!(
+                        matches!(
+                            error,
+                            BareClauseRefusal::Selection(BareSelectionFailure::Slot(
+                                SlotSelectionFailure::MalformedNode(ref node)
+                            )) if node == claim.node()
+                        ),
+                        "mutation {duplicate:?}: {error:?}"
+                    );
+                };
+                for result in [
+                    input.hyper_clause(claim, 10_000),
+                    input
+                        .hyper_clause_with_source(claim, 10_000)
+                        .map(|(clause, _)| clause),
+                ] {
+                    let Err(PendingClauseForm::Read(error)) = result else {
+                        panic!("expected malformed read for {duplicate:?}");
+                    };
+                    malformed(error);
+                }
+                malformed(
+                    bare.project_hyper_match(claim, &condition)
+                        .err()
+                        .expect("projection must reject the same malformed binders"),
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn repeated_reads_share_one_level_but_inherited_written_owners_stay_distinct() {
+    let docs = [model()];
+    let source = counter::package(
+        &docs[0],
+        &clause(
+            "a.step.Counter::setTo.m = a.step.Counter::setTo.m and \
+                 a.step.Counter::setTo.m = a.step.Child::setTo.m",
+        ),
+    );
+    let claim = source.checked().hyper_clauses()[0].occurrence().unwrap();
+    read(
+        &source,
+        &docs,
+        |_| {},
+        |bare, input| {
+            let form = input.hyper_clause_form(claim).unwrap();
+            let [repeated, inherited] = form.match_conjuncts.as_slice() else {
+                panic!("two conjuncts")
+            };
+            assert_eq!(repeated.binders.len(), 1);
+            assert_eq!(inherited.binders.len(), 2);
+            assert_eq!(repeated.binders[0], inherited.binders[0]);
+            assert_ne!(inherited.binders[0], inherited.binders[1]);
+            assert_eq!(inherited.slots[0], inherited.slots[1]);
+            assert_ne!(repeated.normal, inherited.normal);
+            for row in [repeated, inherited] {
+                let projection = bare.project_hyper_match(claim, &row.condition).unwrap();
+                for (level, binder) in row.binders.iter().enumerate() {
+                    assert_eq!(projection.local_slot(binder), Some(level));
+                }
+            }
+            for rebuilt in [
+                input.hyper_clause(claim, 10_000).unwrap(),
+                input.hyper_clause_with_source(claim, 10_000).unwrap().0,
+            ] {
+                let steps = rebuilt.package_steps();
+                let predicates = steps.mu_universal();
+                assert_eq!(predicates.len(), 2);
+                assert_eq!(predicates[0].slots().len(), 1);
+                assert_eq!(predicates[1].slots().len(), 2);
+            }
+        },
+    );
+}
+
 fn transition(n: &str, m: &str) -> ModelTransition {
     ModelTransition::new(
         fsl_semantics::model::key::declaration_identity_text(&counter::key("Counter/setTo"))
