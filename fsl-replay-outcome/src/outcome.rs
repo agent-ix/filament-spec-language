@@ -10208,9 +10208,9 @@ mod tests {
             wire,
             &packages,
             ValueClaim {
-                generated: ScalarOutcome::Value(filament_exact::Value::Integer(
+                generated: ScalarOutcome::Value(Box::new(filament_exact::Value::Integer(
                     filament_exact::Integer::from(2_i64),
-                )),
+                ))),
             },
             ReplayLimits::default(),
             &mut output,
