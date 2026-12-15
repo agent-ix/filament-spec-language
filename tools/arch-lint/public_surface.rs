@@ -6573,6 +6573,24 @@ mod tests {
 
     #[test]
     #[trace("FR-060-AC-11")]
+    fn qsl4755_review_fnd003_glob_impl_self_owner_stays_unknown() {
+        let root = workspace_use_fixture("fn inspect(_: provider::Cause) {}", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub enum Cause { Dormant } mod hidden { pub enum Cause { Dormant } } fn unrelated() { use crate::hidden::*; impl Cause { fn local() -> Self { Self::Dormant } } }").unwrap();
+        assert!(
+            scan_public_surface(root.path())
+                .unwrap()
+                .unused
+                .contains_key(&ApiKey {
+                    package: "provider".into(),
+                    kind: "variant".into(),
+                    path: "Cause::Dormant".into()
+                }),
+            "glob-imported local impl must not assign the public enum's Self owner"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
     fn qsl4755_review_fnd004_std_rename_is_not_vector_identity() {
         for (import, ty, used) in [
             (
