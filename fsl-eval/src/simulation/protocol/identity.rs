@@ -9,6 +9,9 @@
 
 mod send_record;
 
+#[doc(hidden)]
+pub mod shape;
+
 use filament_canonical::{Encode, Error, Sink, Writer};
 use filament_exact::ObjectReference;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -250,10 +253,16 @@ impl IdentityProjection for ChannelIdentity<'_> {
     const TAG: Option<&'static str> = Some("channel");
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
-        emit("name", IdentityValue::Text(self.name))?;
-        emit("instance", IdentityValue::Ordinal(self.instance))
+        shape::emit_fields(
+            &shape::CHANNEL_FIELDS,
+            [
+                Some(IdentityValue::Text(self.name)),
+                Some(IdentityValue::Ordinal(self.instance)),
+            ],
+            emit,
+        )
     }
 }
 
@@ -268,35 +277,9 @@ impl IdentityProjection for RecommendationIdentity<'_> {
     const TAG: Option<&'static str> = Some("protocol-recommendation");
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
-        if let Members::Recommendation {
-            role,
-            operation,
-            receiver,
-            arguments,
-        } = &self.0.members
-        {
-            emit(
-                "node",
-                IdentityValue::Text(self.0.node.as_deref().unwrap_or_default()),
-            )?;
-            emit("role", IdentityValue::Text(role))?;
-            emit(
-                "instance",
-                self.0.thread.as_ref().map_or(
-                    IdentityValue::Unsupported("a-recommendation-has-a-thread"),
-                    |thread| IdentityValue::Ordinal(thread.instance),
-                ),
-            )?;
-            emit("operation", IdentityValue::Text(operation))?;
-            emit("receiver", IdentityValue::Tree(receiver))?;
-            emit("arguments", IdentityValue::Trees(arguments))?;
-            if let Some(actor) = &self.0.actor {
-                emit("actor", IdentityValue::Reference(&actor.object))?;
-            }
-        }
-        Ok(())
+        shape::project(self.0, shape::RECOMMENDATION_FIELDS, emit)
     }
 }
 
@@ -739,6 +722,30 @@ impl StepKind {
             | Self::Retire => false,
         }
     }
+
+    const ALL: [Self; 21] = [
+        Self::Attempt,
+        Self::Recommend,
+        Self::Event,
+        Self::Send,
+        Self::Receive,
+        Self::Duplicate,
+        Self::Lose,
+        Self::Fork,
+        Self::Join,
+        Self::Timeout,
+        Self::Finish,
+        Self::Memory,
+        Self::Fence,
+        Self::CAttempt,
+        Self::CEnd,
+        Self::CFail,
+        Self::CTimeout,
+        Self::CExpire,
+        Self::Activate,
+        Self::Spawn,
+        Self::Retire,
+    ];
 
     fn text(self) -> &'static str {
         match self {
@@ -2404,22 +2411,30 @@ impl IdentityProjection for PathStep {
     const TAG: Option<&'static str> = None;
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
         match self {
             Self::Branch {
                 node,
                 branch,
                 ordinal,
-            } => {
-                emit("node", IdentityValue::Text(node))?;
-                emit("branch", IdentityValue::Text(branch))?;
-                emit("ordinal", IdentityValue::Ordinal(*ordinal))
-            }
-            Self::Compensation { template, ordinal } => {
-                emit("template", IdentityValue::Text(template))?;
-                emit("ordinal", IdentityValue::Ordinal(*ordinal))
-            }
+            } => shape::emit_fields(
+                &shape::BRANCH,
+                [
+                    Some(IdentityValue::Text(node)),
+                    Some(IdentityValue::Text(branch)),
+                    Some(IdentityValue::Ordinal(*ordinal)),
+                ],
+                emit,
+            ),
+            Self::Compensation { template, ordinal } => shape::emit_fields(
+                &shape::COMPENSATION,
+                [
+                    Some(IdentityValue::Text(template)),
+                    Some(IdentityValue::Ordinal(*ordinal)),
+                ],
+                emit,
+            ),
         }
     }
 }
@@ -2428,10 +2443,16 @@ impl IdentityProjection for ThreadPath {
     const TAG: Option<&'static str> = Some("thread-path");
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
-        emit("instance", IdentityValue::Ordinal(self.instance))?;
-        emit("steps", IdentityValue::Steps(&self.steps))
+        shape::emit_fields(
+            &shape::PATH,
+            [
+                Some(IdentityValue::Ordinal(self.instance)),
+                Some(IdentityValue::Steps(&self.steps)),
+            ],
+            emit,
+        )
     }
 }
 
@@ -2439,12 +2460,18 @@ impl IdentityProjection for MessageOccurrence {
     const TAG: Option<&'static str> = Some("message-occurrence");
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
-        emit("instance", IdentityValue::Ordinal(self.instance))?;
-        emit("node", IdentityValue::Text(&self.node))?;
-        emit("path", IdentityValue::Thread(&self.path))?;
-        emit("ordinal", IdentityValue::Ordinal(self.ordinal))
+        shape::emit_fields(
+            &shape::OCCURRENCE,
+            [
+                Some(IdentityValue::Ordinal(self.instance)),
+                Some(IdentityValue::Text(&self.node)),
+                Some(IdentityValue::Thread(&self.path)),
+                Some(IdentityValue::Ordinal(self.ordinal)),
+            ],
+            emit,
+        )
     }
 }
 
@@ -2464,12 +2491,18 @@ impl IdentityProjection for BusinessEffectOccurrence {
     #[implements("FR-894-AC-10")]
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
-        emit("instance", IdentityValue::Ordinal(self.instance))?;
-        emit("node", IdentityValue::Text(&self.node))?;
-        emit("path", IdentityValue::Thread(&self.path))?;
-        emit("ordinal", IdentityValue::Ordinal(self.ordinal))
+        shape::emit_fields(
+            &shape::OCCURRENCE,
+            [
+                Some(IdentityValue::Ordinal(self.instance)),
+                Some(IdentityValue::Text(&self.node)),
+                Some(IdentityValue::Thread(&self.path)),
+                Some(IdentityValue::Ordinal(self.ordinal)),
+            ],
+            emit,
+        )
     }
 }
 
@@ -2483,11 +2516,17 @@ fn registration_fields<'a, E>(
     template: &'a str,
     thread: &'a ThreadPath,
     ordinal: u64,
-    mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+    emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
 ) -> Result<(), E> {
-    emit("template", IdentityValue::Text(template))?;
-    emit("thread", IdentityValue::Thread(thread))?;
-    emit("ordinal", IdentityValue::Ordinal(ordinal))
+    shape::emit_fields(
+        &shape::REGISTRATION_FIELDS,
+        [
+            Some(IdentityValue::Text(template)),
+            Some(IdentityValue::Thread(thread)),
+            Some(IdentityValue::Ordinal(ordinal)),
+        ],
+        emit,
+    )
 }
 
 impl IdentityProjection for RegistrationIdentity<'_> {
@@ -2540,118 +2579,9 @@ impl IdentityProjection for ProtocolTransition {
     )]
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
-        emit("step", IdentityValue::Text(self.kind.text()))?;
-        if let Some(thread) = &self.thread {
-            emit("thread", IdentityValue::Thread(thread))?;
-        }
-        if let Some(node) = &self.node {
-            emit("node", IdentityValue::Text(node))?;
-        }
-        if let Some(actor) = &self.actor {
-            emit("actor", IdentityValue::Reference(&actor.object))?;
-        }
-        if let Some(message) = &self.message {
-            emit("message", IdentityValue::Message(message))?;
-        }
-        if let Some(delivery) = self.received_delivery() {
-            emit("message", IdentityValue::Message(delivery.message()))?;
-            emit("delivery", IdentityValue::Ordinal(delivery.index()))?;
-        }
-        if let Some(effect) = &self.business_effect {
-            emit("effect_occurrence", IdentityValue::Effect(effect))?;
-        }
-        match &self.members {
-            Members::Attempt {
-                operation,
-                receiver,
-                arguments,
-                choice,
-                ..
-            } => {
-                emit("operation", IdentityValue::Text(operation))?;
-                emit("receiver", IdentityValue::Tree(receiver))?;
-                emit("arguments", IdentityValue::Trees(arguments))?;
-                if let Some(choice) = choice {
-                    emit("memory_choice", IdentityValue::Choice(choice))?;
-                }
-            }
-            Members::Recommendation {
-                operation,
-                receiver,
-                arguments,
-                ..
-            } => {
-                emit("operation", IdentityValue::Text(operation))?;
-                emit("receiver", IdentityValue::Tree(receiver))?;
-                emit("arguments", IdentityValue::Trees(arguments))?;
-                emit("recommendation", IdentityValue::Recommendation(self))?
-            }
-            Members::Control => {}
-            Members::Record { record, count } => {
-                emit("record", IdentityValue::Tree(record))?;
-                if let Some(count) = count {
-                    emit("count", IdentityValue::Ordinal(*count))?;
-                }
-            }
-            Members::Channel {
-                name,
-                instance,
-                entry,
-            } => {
-                emit("channel", IdentityValue::Channel(name, *instance))?;
-                emit("entry", IdentityValue::Tree(entry))?;
-            }
-            Members::Memory { identity } => emit("memory_step", IdentityValue::Memory(identity))?,
-            Members::Fence { ordering } => emit("ordering", IdentityValue::Text(ordering.label()))?,
-            Members::CAttempt {
-                operation,
-                receiver,
-                arguments,
-                record,
-                template,
-                registration,
-                ..
-            } => {
-                emit("operation", IdentityValue::Text(operation))?;
-                emit("receiver", IdentityValue::Tree(receiver))?;
-                emit("arguments", IdentityValue::Trees(arguments))?;
-                emit("record", IdentityValue::Tree(record))?;
-                emit("template", IdentityValue::Text(template))?;
-                emit("registration", IdentityValue::Registration(registration))?;
-            }
-            Members::COutcome {
-                record,
-                template,
-                registration,
-            } => {
-                emit("template", IdentityValue::Text(template))?;
-                emit("registration", IdentityValue::Registration(registration))?;
-                emit("record", IdentityValue::Tree(record))?;
-            }
-            Members::CEnd {
-                template,
-                registration,
-                record,
-            } => {
-                emit("template", IdentityValue::Text(template))?;
-                emit("registration", IdentityValue::Registration(registration))?;
-                if let Some(record) = record {
-                    emit("record", IdentityValue::Tree(record))?;
-                }
-            }
-            Members::Role {
-                role,
-                object,
-                instance,
-            } => {
-                emit("role", IdentityValue::Text(role))?;
-                emit("object", IdentityValue::Reference(object))?;
-                emit("instance", IdentityValue::Ordinal(*instance))?;
-            }
-        }
-        Ok(())
+        shape::project(self, shape::fields(self.kind), emit)
     }
 }
 

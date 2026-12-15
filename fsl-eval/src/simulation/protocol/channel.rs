@@ -33,7 +33,7 @@ use super::{
     ProtocolSystem, QueueKey,
 };
 use crate::simulation::expansion::ExpansionStop;
-use crate::simulation::model::encode::{value_enc, Enc};
+use crate::simulation::model::encode::value_enc;
 use crate::simulation::model::{
     ModelFinding, ModelKeyError, ModelKeyExpansionError, ModelSimState,
 };
@@ -428,13 +428,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
                 continue;
             }
-            let enc = Enc::tagged(
-                "queue-entry",
-                vec![
-                    ("message", message_occurrence.enc()),
-                    ("delivery", Enc::text("0")),
-                    ("payload", value_enc(&payload, self.model.typing())),
-                ],
+            let enc = super::identity::shape::queue_entry(
+                &message_occurrence,
+                0,
+                value_enc(&payload, self.model.typing()),
             );
             let entry = Entry {
                 send: node,
@@ -573,13 +570,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for index in 0..count {
             gathered.budget.charge()?;
             let delivery = next_delivery.checked_add(index).ok_or_else(broken)?;
-            let enc = Enc::tagged(
-                "queue-entry",
-                vec![
-                    ("message", message.enc()),
-                    ("delivery", Enc::text(delivery.to_string())),
-                    ("payload", value_enc(&payload, self.model.typing())),
-                ],
+            let enc = super::identity::shape::queue_entry(
+                &message,
+                delivery,
+                value_enc(&payload, self.model.typing()),
             );
             let entry = Entry {
                 send: node,
@@ -1007,13 +1001,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 ProtocolRefusal::fault("a-delivery-index-does-not-overflow")
                             })?);
                         let delivery = DeliveryIdentity::new(entry.message.clone(), next_delivery);
-                        let encoded = Enc::tagged(
-                            "queue-entry",
-                            vec![
-                                ("message", entry.message.enc()),
-                                ("delivery", Enc::text(next_delivery.to_string())),
-                                ("payload", value_enc(&entry.payload, self.model.typing())),
-                            ],
+                        let encoded = super::identity::shape::queue_entry(
+                            &entry.message,
+                            next_delivery,
+                            value_enc(&entry.payload, self.model.typing()),
                         );
                         let duplicate = Entry {
                             delivery: next_delivery,

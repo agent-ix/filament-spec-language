@@ -324,6 +324,13 @@ fn spell_identities(
         .map_err(|refusal| WireDefect::new(refusal.into_pointer(), WireDefectKind::Invalid))
 }
 
+/// Check an FR-181 value of a supplied protocol identity. Object identities
+/// remain text until the replay compares them to re-executed references.
+#[doc(hidden)]
+pub fn validate_protocol_value(value: &Value, pointer: &str) -> Result<(), WireDefect> {
+    typed::walk(value, pointer, typed::Domain::Protocol)
+}
+
 /// The wire form of the protocol transition identity `transition`: the
 /// engine's identity with each object reference written as FSpec FR-181's
 /// typed reference. `None` for an identity with no spelling.
@@ -593,7 +600,10 @@ mod typed {
         };
         for name in map.keys() {
             if !required.contains(&name.as_str()) && !optional.contains(&name.as_str()) {
-                return refuse(&child(pointer, name), WireDefectKind::UnknownMember);
+                return refuse(
+                    &crate::shared_wire::join_pointer(&[pointer, "/"], Some(name)),
+                    WireDefectKind::UnknownMember,
+                );
             }
         }
         for name in required {
@@ -661,11 +671,23 @@ mod typed {
     #[ix_trace_rs::string_edge]
     #[implements("FR-356-AC-5")]
     pub(super) fn typed_value(value: &Value, pointer: &str) -> Result<(), WireDefect> {
+        walk(value, pointer, Domain::Model)
+    }
+
+    /// Model trace arguments have a smaller schema than the payloads that
+    /// a protocol record can carry.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Domain {
+        Model,
+        Protocol,
+    }
+
+    pub(super) fn walk(value: &Value, pointer: &str, domain: Domain) -> Result<(), WireDefect> {
         let mut stack: Vec<Pending<'_>> = Vec::new();
-        stack.extend(typed_shallow(value, pointer)?);
+        stack.extend(typed_shallow(value, pointer, domain)?);
         while let Some(top) = stack.last_mut() {
             match top.next_child()? {
-                Some((inner, at)) => stack.extend(typed_shallow(inner, &at)?),
+                Some((inner, at)) => stack.extend(typed_shallow(inner, &at, domain)?),
                 None => {
                     stack.pop();
                 }
@@ -680,6 +702,12 @@ mod typed {
         Elements {
             items: std::iter::Enumerate<std::slice::Iter<'v, Value>>,
             base: String,
+            nullable: bool,
+        },
+        Map {
+            items: std::iter::Enumerate<std::slice::Iter<'v, Value>>,
+            base: String,
+            pending: Option<(&'v Value, String)>,
         },
         Fields {
             items: std::iter::Enumerate<std::slice::Iter<'v, Value>>,
@@ -692,9 +720,29 @@ mod typed {
         fn next_child(&mut self) -> Result<Option<(&'v Value, String)>, WireDefect> {
             match self {
                 Self::One(inner) => Ok(inner.take()),
-                Self::Elements { items, base } => Ok(items
-                    .next()
+                Self::Elements {
+                    items,
+                    base,
+                    nullable,
+                } => Ok(items
+                    .find(|(_, item)| !*nullable || !item.is_null())
                     .map(|(index, element)| (element, child(base, index)))),
+                Self::Map {
+                    items,
+                    base,
+                    pending,
+                } => {
+                    if let Some(value) = pending.take() {
+                        return Ok(Some(value));
+                    }
+                    let Some((index, entry)) = items.next() else {
+                        return Ok(None);
+                    };
+                    let at = child(base, index);
+                    let row = object(entry, &at, &["key", "value"], &[])?;
+                    *pending = Some((member(row, "value"), child(&at, "value")));
+                    Ok(Some((member(row, "key"), child(&at, "key"))))
+                }
                 Self::Fields { items, base } => {
                     for (index, field) in items.by_ref() {
                         let at = child(base, index);
@@ -716,11 +764,15 @@ mod typed {
     fn typed_shallow<'v>(
         value: &'v Value,
         pointer: &str,
+        domain: Domain,
     ) -> Result<Option<Pending<'v>>, WireDefect> {
-        let Some(kind) = value.get("type").and_then(Value::as_str) else {
-            return refuse(pointer, WireDefectKind::WrongKind);
-        };
         let at = |name: &str| child(pointer, name);
+        let kind = match value.get("type") {
+            Some(Value::String(kind)) => kind.as_str(),
+            None if value.is_object() => return refuse(&at("type"), WireDefectKind::Missing),
+            Some(_) => return refuse(&at("type"), WireDefectKind::WrongKind),
+            None => return refuse(pointer, WireDefectKind::WrongKind),
+        };
         let hex = |name: &str, width: usize, even: bool| -> Result<(), WireDefect> {
             let spelling = member_str(value, name).unwrap_or("");
             let digits = spelling
@@ -744,6 +796,7 @@ mod typed {
                 Ok(Some(Pending::Elements {
                     items: items.iter().enumerate(),
                     base,
+                    nullable: domain == Domain::Protocol && kind == "tuple",
                 }))
             };
         let checked: Result<(), WireDefect> = match kind {
@@ -799,6 +852,31 @@ mod typed {
                     _ => refuse(&at("value"), WireDefectKind::WrongKind),
                 }
             }
+            "bytes" | "string" | "json_object" | "uuid" | "timestamp" | "clock_reference"
+                if domain == Domain::Protocol =>
+            {
+                let field = match kind {
+                    "timestamp" => "nanoseconds",
+                    "clock_reference" => "place_id",
+                    _ => "value",
+                };
+                let map = object(value, pointer, &["type", field], &[])?;
+                if member(map, field).is_string() {
+                    Ok(())
+                } else {
+                    refuse(&at(field), WireDefectKind::WrongKind)
+                }
+            }
+            "map" if domain == Domain::Protocol => {
+                let map = object(value, pointer, &["type", "entries"], &[])?;
+                let base = at("entries");
+                let items = array(member(map, "entries"), &base)?;
+                return Ok(Some(Pending::Map {
+                    items: items.iter().enumerate(),
+                    base,
+                    pending: None,
+                }));
+            }
             "option" => {
                 let map = object(value, pointer, &["type", "value"], &[])?;
                 match member(map, "value") {
@@ -849,7 +927,12 @@ mod typed {
                     &[],
                 )?;
                 node_id(member(map, "universe"), &at("universe"))?;
-                effective_id(member(map, "object_type"), &at("object_type"))?;
+                let object_type = member(map, "object_type");
+                if domain == Domain::Protocol {
+                    protocol_effective_id(object_type, &at("object_type"))?;
+                } else {
+                    effective_id(object_type, &at("object_type"))?;
+                }
                 text(member(map, "identity"), &at("identity")).map(drop)
             }
             _ => refuse(&at("type"), WireDefectKind::UnknownVariant),
@@ -859,6 +942,52 @@ mod typed {
 
     fn member_str<'v>(value: &'v Value, name: &str) -> Option<&'v str> {
         value.get(name).and_then(Value::as_str)
+    }
+
+    // The shared identity reader records the enclosing maps and the failed
+    // rule. Complete the supplied-trace pointer down to its offending leaf.
+    fn protocol_effective_id(value: &Value, pointer: &str) -> Result<(), WireDefect> {
+        use crate::identity::FormDefectKind;
+        let Err(defect) = crate::identity::read_effective_chain(value) else {
+            return Ok(());
+        };
+        let original = defect.at.last() == Some(&"original");
+        let mut at = pointer.to_owned();
+        let mut current = value;
+        for name in defect.at {
+            at = child(&at, name);
+            current = &current[name];
+        }
+        match defect.kind {
+            FormDefectKind::UnknownMember(name) => refuse(
+                &crate::shared_wire::join_pointer(&[&at, "/"], Some(name)),
+                WireDefectKind::UnknownMember,
+            ),
+            FormDefectKind::MissingMember => {
+                let names = if original {
+                    ["package", "node"]
+                } else {
+                    ["owner_effective_type", "original"]
+                };
+                let missing = if current.get(names[0]).is_none() {
+                    names[0]
+                } else {
+                    names[1]
+                };
+                refuse(&child(&at, missing), WireDefectKind::Missing)
+            }
+            FormDefectKind::WrongKind | FormDefectKind::NoOriginal => {
+                if current.is_object() && original {
+                    let member = if current["package"].is_string() {
+                        "node"
+                    } else {
+                        "package"
+                    };
+                    return refuse(&child(&at, member), WireDefectKind::WrongKind);
+                }
+                refuse(&at, WireDefectKind::WrongKind)
+            }
+        }
     }
 
     fn effective_id(value: &Value, pointer: &str) -> Result<(), WireDefect> {
