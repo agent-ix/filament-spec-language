@@ -121,7 +121,7 @@ fn timed_policy_regions_and_actual_captures_agree_between_source_and_package() {
         let from_package = run(
             directory.path(),
             json!({
-                "models":[], "package":{"directory":"handoff"}, "synthesis":synthesis
+                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis
             }),
         );
         assert_eq!(
@@ -195,7 +195,7 @@ fn timed_delay_precedes_operation_order_with_disjoint_policy_alternatives() {
     let from_package = run(
         directory.path(),
         json!({
-            "models":[], "package":{"directory":"handoff"}, "synthesis":synthesis
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis
         }),
     );
     assert_eq!(from_source.0, 0, "{}", from_source.1);

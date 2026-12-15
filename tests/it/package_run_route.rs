@@ -363,7 +363,7 @@ fn step_profile_plan_tails_agree_between_source_and_strict_package_runs() {
                 compile(directory.path(), &unit, json!({"models":models}));
                 let from_package = run(
                     directory.path(),
-                    json!({"models":[],"package":{"directory":"handoff"},"synthesis":synthesis}),
+                    json!({"models":models,"package":{"directory":"handoff"},"synthesis":synthesis}),
                 );
                 assert_eq!(
                     from_source.0,
