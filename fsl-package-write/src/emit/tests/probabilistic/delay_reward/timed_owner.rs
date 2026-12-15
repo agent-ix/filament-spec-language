@@ -36,7 +36,7 @@ fn clock_policy_checks_each_admitted_probability_predicate_position() {
     let clock = "holds(c.alpha >= 3 ms)";
     let plain = "holds(true)";
     let mut declarations = vec![
-        "profile inf = \"filament.temporal.infinite/v1\";".to_owned(),
+        "profile inf = \"filament.temporal.infinite-trace/v1\";".to_owned(),
         "reward cost on ConfigVersion::attemptUpdate = 1;".to_owned(),
     ];
     let mut cases = Vec::new();
