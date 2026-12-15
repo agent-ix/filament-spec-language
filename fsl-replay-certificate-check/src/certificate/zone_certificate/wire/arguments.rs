@@ -135,6 +135,7 @@ enum Direction<'a> {
 /// The wire carries only the IR node. As in OperationIdentities, repeated
 /// applications of the same declaration agree, but two owners make the URI
 /// ambiguous. Keep the checked signature borrowed throughout the scan.
+#[implements("FR-244-AC-9")]
 fn signature<'a, T>(
     operation: &str,
     applications: impl IntoIterator<Item = (&'a DeclarationKey, T)>,
