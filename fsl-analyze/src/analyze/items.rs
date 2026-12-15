@@ -2513,6 +2513,8 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
     use fsl_replay::ProtocolSystemsRefusal;
     match refusal {
         ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
+            PendingPackageForm::InvalidBinding => Refusal::Failed(
+                CatalogCode::new("invalid_model_binding", "malformed-declaration")),
             PendingPackageForm::Preparation(failure) => preparation_refusal(failure),
             PendingPackageForm::Task(fsl_package::TaskInputRefusal::Preparation(stop)) => {
                 preparation_refusal(

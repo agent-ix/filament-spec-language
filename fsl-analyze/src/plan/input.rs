@@ -317,7 +317,7 @@ fn package_callable(
         let declaration = OccurrenceKey::new(key.clone(), filament_exact::Origin::new(
             filament_exact::Role::new(occurrence.role.as_wire()), occurrence.ordinal));
         if node.method.name != "model_based_test" || node.bound.is_none() { return Ok((key, false)) }
-        let function = fsl_package::analysis_view::ValueFunction {
+        let function = fsl_package::ValueFunction {
             node: candidate.node_id.clone(), name: String::new(), declaration: occurrence.clone(),
         };
         let parameters = package.model.value_parameters_for(declaring, &function, &declaration)
