@@ -1026,6 +1026,48 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
     }
 }
 
+#[trace("FR-940-AC-65", "FR-254-AC-12")]
+#[test]
+fn a_program_clock_claim_keeps_source_completion_at_its_original_sample_limit() {
+    let world = timed_world::world(
+        &document(),
+        PROFILES,
+        &body(&named("ClockStat", AC_12[1].1)),
+    );
+    let workspace = Workspace::new("program-clock-original-sample-limit");
+    let unit = String::from_utf8(world.extra.unit.clone()).unwrap();
+    let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
+    let path = request_over(
+        &workspace,
+        &unit,
+        &world.documents.document,
+        &snapshots,
+        serde_json::json!({"items": [{"claim": "ClockStat", "kind": "probabilistic-satisfaction",
+            "probabilistic": {"evidence": "statistical", "method": {"type": "okamoto"},
+                "seed": "0", "max_witnesses": 0, "limits": {"max_samples": 1}}}]}),
+    );
+    let run = analyze(&path);
+    let result = run.document();
+    let items = result["items"].as_array().unwrap();
+    let [item] = items.as_slice() else {
+        panic!("the original source completion: {result}")
+    };
+    assert_eq!(item["request_index"], 0);
+    assert_eq!(item["claim_name"], "ClockStat");
+    assert_eq!(item["record"]["result"], "incomplete", "{result}");
+    assert_eq!(item["record"]["cause"]["limit"], "max_samples", "{result}");
+    assert_eq!(item["record"]["cause"]["value"], 1, "{result}");
+    assert!(
+        item["record"]["cause"]["required"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            > 1
+    );
+    assert_eq!(item["request"]["probabilistic"]["limits"]["max_samples"], 1);
+}
+
 /// FR-230 "Clock constraints and guards": a clock in a measure's threshold
 /// is no predicate or guard, and no atomic clock constraint: it is read as a
 /// value the measure is compared with, so it refuses
