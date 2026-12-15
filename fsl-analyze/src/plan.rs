@@ -1276,6 +1276,7 @@ fn types_consume_value_bits(
 fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
     Some(match refusal {
         crate::analyze::AnalyzeRefusal::HyperTerminalRetention(_)
+        | crate::analyze::AnalyzeRefusal::ProtocolSelection { .. }
         | crate::analyze::AnalyzeRefusal::TaskReplay(_)
         | crate::analyze::AnalyzeRefusal::TaskCounterexampleWire(_)
         | crate::analyze::AnalyzeRefusal::ProviderOutputAdmission(_)
