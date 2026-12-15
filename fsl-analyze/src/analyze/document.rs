@@ -2302,8 +2302,7 @@ pub fn resolve_items(
     limits: &AnalyzeLimits,
 ) -> Vec<ResolvedItem> {
     resolve_items_with_protocol_ordinals(
-        package,
-        subject,
+        ItemResolutionSubject { package, subject },
         selections,
         registry,
         units,
@@ -2313,13 +2312,20 @@ pub fn resolve_items(
     )
 }
 
+/// The checked package and original default subject used to resolve request items.
+pub struct ItemResolutionSubject<'package, 'subject> {
+    /// The original checked package whose claims are selected.
+    pub package: &'package CheckedPackage,
+    /// The caller's original default subject selection.
+    pub subject: &'subject SubjectSelection,
+}
+
 /// Resolve items while retaining physical protocol control ordinals from the
 /// emitted package used by a source-fallback route.
 #[implements("FR-940-AC-54", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FSpec-FR-521-AC-2")]
 pub fn resolve_items_with_protocol_ordinals(
-    package: &CheckedPackage,
-    subject: &SubjectSelection,
+    resolution: ItemResolutionSubject<'_, '_>,
     selections: Option<&[ItemSelection]>,
     registry: &Registry,
     units: &[RawSourceRef],
@@ -2327,6 +2333,7 @@ pub fn resolve_items_with_protocol_ordinals(
     limits: &AnalyzeLimits,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
 ) -> Vec<ResolvedItem> {
+    let ItemResolutionSubject { package, subject } = resolution;
     match selections {
         Some(selections) => {
             let mut compositions = composition_item::Context {
@@ -2361,8 +2368,7 @@ pub fn resolve_items_with_protocol_ordinals(
                     for occurrence in occurrences {
                         let index = RequestIndex::new(resolved.len());
                         resolved.push(resolve_one_at_occurrence_with_protocol_ordinals(
-                            package,
-                            subject,
+                            ItemResolutionSubject { package, subject },
                             index,
                             selection,
                             registry,
@@ -2380,8 +2386,7 @@ pub fn resolve_items_with_protocol_ordinals(
                         premises.push((index, selected.premises));
                     }
                     None => resolved.push(resolve_one_at_occurrence_with_protocol_ordinals(
-                        package,
-                        subject,
+                        ItemResolutionSubject { package, subject },
                         index,
                         selection,
                         registry,
