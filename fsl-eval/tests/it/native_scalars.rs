@@ -23,6 +23,9 @@ use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
+mod operations;
+mod text;
+
 const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
@@ -414,7 +417,6 @@ fn with_routes<T>(
     functions: &str,
     check: impl FnOnce(&CheckedPackage, &fsl_package::BarePackage<'_>) -> T,
 ) -> T {
-    use fsl_model_intake::package_input;
     use fsl_semantics::library::LibraryName;
     let package = package(functions);
     let emission = fsl_package::emit(

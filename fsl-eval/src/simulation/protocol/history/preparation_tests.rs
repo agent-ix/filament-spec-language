@@ -15,6 +15,8 @@ use super::admission::ProjectionStop;
 use super::values::{NativeValues, ValueConstructionStop};
 use crate::simulation::model::{DiagnosticValueAdmission, ModelKeyExpansionError};
 
+mod text_equality;
+
 const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
     held: 0,
