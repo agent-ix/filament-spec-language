@@ -84,7 +84,7 @@ mod replay_model;
 )]
 pub(crate) use replay_model::{
     replay_model_packages, replay_model_trace, replay_model_trace_with_temporal_selections,
-    replay_with_model_input,
+    replay_with_model_input, settle_plugin_request,
 };
 
 #[allow(

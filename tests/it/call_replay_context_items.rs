@@ -10,7 +10,6 @@ use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::{BackendId, SourceIdentity};
-use fsl_replay::settle::plugin_counterexample_record;
 use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
@@ -134,8 +133,12 @@ fn a_members_item_bounds_build_a_request_that_replays() {
     );
     assert_eq!(wire.invocation.as_ref(), Some(&invocation));
     assert_eq!(wire.source_invocation.as_ref(), Some(&invocation));
-    let replayed = crate::support::replay_with_model_input(wire, ReplayLimits::default());
-    let record = plugin_counterexample_record(member.request_index(), plugin.clone(), replayed);
+    let record = crate::support::settle_plugin_request(
+        wire,
+        member.request_index(),
+        plugin.clone(),
+        ReplayLimits::default(),
+    );
     assert!(
         matches!(
             record.value(),
