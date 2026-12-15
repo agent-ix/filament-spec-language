@@ -28,7 +28,7 @@ use filament_exact::{Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_engine_kernel::model_check::refinement_kernel::{
+use fsl_replay_engine::contract_execution::refinement_kernel::{
     abstract_classes, candidate_lasso_has_fair_run,
     candidate_lasso_has_fair_run_with_recurring_edge, check_step, physical_clock_block_count,
     AbstractClass,
@@ -412,7 +412,7 @@ impl Product<'_, '_> {
         for (index, initial) in run.timed.initial()?.iter().enumerate() {
             run.poll()?;
             let state = initial.discrete().clone();
-            let verdict = fsl_engine_kernel::model_check::refinement_kernel::check_initial(
+            let verdict = fsl_replay_engine::contract_execution::refinement_kernel::check_initial(
                 &self.refinement,
                 concrete,
                 self.abstract_system,

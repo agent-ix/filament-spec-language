@@ -3795,7 +3795,7 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 /// native cause or consuming the record's diagnostic fields.
 #[doc(hidden)]
 #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-pub fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
+pub fn cause_value<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>) -> Option<serde_json::Value> {
     let item = OutcomeItem::terminal_item(record);
     let ItemCauseMember::Present { cause: Some(cause) } = item.cause else {
         return None;
@@ -3904,14 +3904,14 @@ impl OutcomeItem {
     #[implements("FR-290-AC-16", "FSpec-FR-331-AC-39", "FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6", "FR-159-AC-3", "FR-621-AC-15")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    fn terminal_item(record: &TerminalRecord) -> Self {
+    fn terminal_item<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>) -> Self {
         Self::terminal_item_with_basis(record, BasisPreparation::Legacy)
     }
 
     /// The cause member of a terminal item, built outside the caller's frame.
     #[inline(never)]
-    fn terminal_cause(
-        record: &TerminalRecord,
+    fn terminal_cause<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         value: &TerminalValue,
         preparation: &mut BasisPreparation,
     ) -> Option<ItemCause> {
@@ -4140,8 +4140,8 @@ impl OutcomeItem {
 
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    fn terminal_item_with_basis(
-        record: &TerminalRecord,
+    fn terminal_item_with_basis<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         mut preparation: BasisPreparation,
     ) -> Self {
         let value = record.value();

@@ -645,7 +645,7 @@ pub(super) fn item_outcome(
     }
     let proved = label == ItemLabel::Proved;
     let cause = match value {
-        TerminalValue::Inconclusive(_) => fsl_replay_outcome::outcome::cause_value(&result.record)
+        TerminalValue::Inconclusive(_) => result.record.cause_value()
             .map(|value| PlannerCause::Wire {
                 member: "cause",
                 value: Arc::new(value),
@@ -659,7 +659,7 @@ pub(super) fn item_outcome(
                 value: Arc::new(diagnostic.clone()),
             })
             .or_else(|| {
-                fsl_replay_outcome::outcome::cause_value(&result.record).map(|value| {
+                result.record.cause_value().map(|value| {
                     PlannerCause::Wire {
                         member: "cause",
                         value: Arc::new(value),
@@ -672,7 +672,7 @@ pub(super) fn item_outcome(
             .as_ref()
             .map_or_else(
                 || {
-                    fsl_replay_outcome::outcome::cause_value(&result.record).map(|value| {
+                    result.record.cause_value().map(|value| {
                         PlannerCause::Wire {
                             member: "cause",
                             value: Arc::new(value),
