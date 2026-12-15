@@ -112,7 +112,18 @@ pub(super) fn execute(inputs: &Inputs<'_>, limits: &CallerLimits) -> Result<Exec
     }
     let (source, bytes) = inputs.one(InputKind::Source)?;
     let (_, selectors) = inputs.one(InputKind::Input)?;
-    drop(unique_json::read(selectors).map_err(|error| Failure::decode("/input", error))?);
+    let shape = unique_json::read(selectors).map_err(|error| Failure::decode("/input", error))?;
+    let rows = shape
+        .as_array()
+        .ok_or_else(|| Failure::decode("/input", "selectors must be an ordered array"))?;
+    for (index, row) in rows.iter().enumerate() {
+        if !row.is_object() {
+            return Err(Failure::decode(
+                format!("/input/{index}"),
+                "a selector must be an object",
+            ));
+        }
+    }
     let selectors: Vec<OccurrenceWire> = serde_json::from_slice(selectors)
         .map_err(|error| Failure::decode("/input", error.to_string()))?;
     let items = selectors

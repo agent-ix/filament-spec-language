@@ -383,14 +383,40 @@ fn repeated_unknown_and_element_free_selectors_keep_ordered_rows() {
 #[test]
 #[trace("FR-350-AC-81")]
 fn malformed_ambiguous_and_unsafe_export_inputs_fail_closed() {
+    let fixture = config_fixture(true);
+    let original: Value = serde_json::from_slice(
+        &std::fs::read(fixture.directory.path().join("items.json")).unwrap(),
+    )
+    .unwrap();
+    let mut tuple = original.clone();
+    let row = &original[0];
+    assert!(
+        row["ordinal"].is_number(),
+        "original canonical numeric ordinal"
+    );
+    tuple[0] = json!([row["node_id"], row["role"], row["ordinal"]]);
+    let mut extra = original.clone();
+    extra[0]["extra"] = json!(true);
+    let mut bad_node = original.clone();
+    bad_node[0]["node_id"] = json!("bad");
+    let encoded = serde_json::to_string(&original).unwrap();
+    let node_member = format!("\"node_id\":{}", row["node_id"]);
+    let duplicate = encoded.replacen(&node_member, &format!("{node_member},{node_member}"), 1);
+    assert_ne!(
+        encoded, duplicate,
+        "duplicate mutation changes one valid row"
+    );
     for selectors in [
-        b"{}".as_slice(),
-        b"[{\"node_id\":\"bad\",\"role\":\"claim\",\"ordinal\":\"0\"}]",
-        b"[{\"node_id\":\"bad\",\"node_id\":\"other\",\"role\":\"claim\",\"ordinal\":\"0\"}]",
-        b"[{\"node_id\":\"bad\",\"role\":\"claim\",\"ordinal\":\"0\",\"extra\":true}]",
+        b"{}".to_vec(),
+        serde_json::to_vec(&bad_node).unwrap(),
+        serde_json::to_vec(&tuple).unwrap(),
+        duplicate.into_bytes(),
+        serde_json::to_vec(&extra).unwrap(),
     ] {
-        let fixture = config_fixture(true);
         std::fs::write(fixture.directory.path().join("items.json"), selectors).unwrap();
+        let inputs = Inputs::read(&fixture.vector, fixture.directory.path()).unwrap();
+        let failure = execute(&inputs, &CallerLimits::default()).unwrap_err();
+        assert_eq!(failure.cause, Some("corpus-decode"));
         assert_eq!(
             fixture.run(),
             (VectorOutcome::ToolFailure, CapabilityOutcome::ToolFailure)
