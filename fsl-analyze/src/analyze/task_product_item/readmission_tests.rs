@@ -164,6 +164,46 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
     }
 }
 
+#[trace("FR-289-AC-3", "FR-237-AC-16", "FSpec-FR-331-AC-87")]
+#[test]
+fn task_native_seal_keeps_the_original_output_retention_first_denial() {
+    let world = world();
+    let (claim, candidate) = candidate(&world);
+    let subject = fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap();
+    let system = world.system();
+    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let cancel = Cancel::new();
+    let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
+    let mut output = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 3,
+        output_bytes: 0,
+    });
+    output.admit_work(3).unwrap();
+    let refused = readmit_task_counterexample(
+        RequestIndex::new(0),
+        &product,
+        &subject,
+        &claim,
+        Some(candidate),
+        &mut fsl_replay::TaskReplayResources {
+            accounting: &mut meter,
+            identity: system.identity_limits(),
+            cancel: &cancel,
+        },
+        &mut output,
+    );
+    let Err(Refusal::ReplayMaterialization(original)) = refused else {
+        panic!("retaining the checked context must return its original owner refusal");
+    };
+    assert!(matches!(*original, fsl_replay::ReplayRefusal::OutputAdmission(
+        fsl_foundation::budget::OutputAdmissionFailure::Work { limit: 3, consumed: 3, requested: 1 }
+    )));
+    assert_eq!(output.work_units(), 3);
+    assert_eq!(output.output_bytes(), 0);
+    assert!(meter.consumed(filament_exact::LimitKind::WorkUnits) > 0,
+        "the one independent replay precedes the new retained context");
+}
+
 #[trace("FR-237-AC-16")]
 #[test]
 fn task_readmission_executes_the_public_native_wire_refusal_variant() {

@@ -55,6 +55,27 @@ pub use settling::hybrid_plugin_proof_record;
 ///
 /// Raw observations have a different, non-promotable owner.
 ///
+/// Direct and shared raw refutations are refused by the provider's
+/// nonrefuting transport; genuine nonrefuting values retain their backend.
+///
+/// ```
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalRecordRefusal, TerminalValue};
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn nonrefuting_contract() {
+///     for value in [TerminalValue::Refuted, TerminalValue::Shared(std::sync::Arc::new(TerminalValue::Refuted))] {
+///         assert!(matches!(TerminalRecord::from_nonrefuting_value(RequestIndex::new(0), BackendId::new("provider"), value),
+///             Err(TerminalRecordRefusal::RefutedWithoutCounterexample)));
+///     }
+///     let record = TerminalRecord::from_nonrefuting_value(RequestIndex::new(0), BackendId::new("provider"),
+///         TerminalValue::Proved { basis: ProofBasis::Exhaustive, certification: Certification::Uncertified }).unwrap();
+///     assert_eq!(record.backend().map(BackendId::as_str), Some("provider"));
+/// }
+/// nonrefuting_contract();
+/// ```
+///
 /// ```compile_fail,E0599
 /// use fsl_replay_settle::TerminalRecord;
 /// use fsl_replay_base::result::ReplayResult;
