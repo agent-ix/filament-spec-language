@@ -3764,6 +3764,14 @@ fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification
             for (formula, kept) in [
                 ("always[0,4] holds(c.number >= 0)", true),
                 ("eventually[0,4] holds(c.number = 2)", false),
+                (
+                    "capture n: Int[0,2] = c.number; eventually[0,4] holds(c.number = n + 1)",
+                    true,
+                ),
+                (
+                    "capture n: Int[0,2] = c.number; always[0,4] holds(c.number = n)",
+                    false,
+                ),
             ] {
                 let world = plan_tail_world(profile, terminal, formula);
                 let system = world_system(&world);
@@ -4521,6 +4529,7 @@ fn positive_source_policy_accounting_and_cancellation_keep_the_original_session(
     use fsl_replay::plan_certificate::CheckedPlanReader;
     for world in [
         positive_policy_world("always holds(c.number >= 0)"),
+        positive_policy_world("capture n: Int[0,4] = c.number; always holds(c.number >= n)"),
         plan_tail_world(
             model_world::BOUNDED,
             false,
