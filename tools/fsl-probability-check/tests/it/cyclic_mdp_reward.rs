@@ -192,6 +192,7 @@ fn mixed_infinite_base() -> String {
         )
 }
 
+#[trace("FR-255-AC-23", "FR-201-AC-46")]
 #[test]
 fn mixed_infinite_base_preserves_the_default_work_limit() {
     reset_exact_work_checkpoints();

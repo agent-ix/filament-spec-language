@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use ix_trace_rs::trace;
+
 const FR_255: &str =
     include_str!("../../spec/functional/FR-255-name-the-setting-that-raises-a-reached-limit.md");
 
+#[trace("FR-255-AC-3", "FR-255-AC-8")]
 #[test]
 fn the_accounting_table_matches_every_typed_counter_and_default() {
     let defaults = fsl_replay::AccountingLimits::default().bounds();
@@ -52,7 +55,7 @@ fn is_setting_name(value: &str) -> bool {
     segments.next().is_some_and(is_identifier) && segments.all(is_identifier)
 }
 
-#[ix_trace_rs::trace("TC-1161", "FR-255-AC-12")]
+#[trace("TC-1161", "FR-255-AC-12")]
 #[test]
 fn every_fr255_limit_and_setting_name_matches_the_backend_provider_schema() {
     let mut table = None;

@@ -764,6 +764,7 @@ fn extended_reward_cmp(
 /// Recompute the states whose expected total reward is infinite, using only
 /// the independently enumerated product graph and the checked objective.
 #[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
+#[implements("FR-201-AC-44", "FR-201-AC-45")]
 fn expected_reward_infinite_states(
     graph: &CheckerGraph,
     objective: ProbabilityObjective,
@@ -965,6 +966,7 @@ struct ExpectedRewardInput<'a, 'limits, 'control> {
 }
 
 #[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
+#[implements("FR-201-AC-44", "FR-201-AC-45")]
 fn check_expected_reward_exact(
     input: ExpectedRewardInput<'_, '_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
@@ -1678,6 +1680,7 @@ pub(super) fn check_with_value_bound_control<'a, 'control>(
 
 #[implements("FR-1042-AC-19")]
 #[implements("FR-201-AC-3")]
+#[implements("FR-201-AC-45")]
 #[implements("FSpec-FR-412-AC-5", "FR-201-AC-67")]
 #[implements("FR-203-AC-24")]
 fn check_with_context(

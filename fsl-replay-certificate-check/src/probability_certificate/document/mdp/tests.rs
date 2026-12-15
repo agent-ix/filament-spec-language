@@ -229,6 +229,7 @@ fn check_minimum_reward_rows(
     })
 }
 
+#[trace("FR-201-AC-44", "FR-201-AC-45")]
 #[test]
 fn minimum_expected_reward_zero_cost_traps_check_infinity_kind_before_progress() {
     for dead_end in [false, true] {
