@@ -3,7 +3,7 @@
 use ix_trace_rs::implements;
 
 use super::{
-    AnalysisView, BTreeMap, Capability, CheckedNodeId, ExtentClassification, ItemSelection,
+    AnalysisView, Capability, CheckedNodeId, ExtentClassification, ItemSelection,
     PackageRunError, PackageValue, PendingFamily, PendingPackageFamily, Registry,
     RequestIndex, Resolution, ResolvedItem, SubjectSelection,
 };
