@@ -1617,7 +1617,7 @@ fn a_model_based_test_over_a_package_matches_source() {
 }
 
 #[test]
-#[trace("FR-1039-AC-20", "FR-752-AC-12")]
+#[trace("FR-1039-AC-20")]
 fn model_based_test_selection_is_checked_before_initial_snapshot_io() {
     for selection in [
         json!({"clause": "Origin", "seed": 1, "max_cases": 1, "max_trace_length": 2}),

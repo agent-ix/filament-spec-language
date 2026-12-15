@@ -334,7 +334,7 @@ fn matching_model_test_retains_the_source_record_without_source() {
     assert_eq!(repeated.1["model_based_test"], actual.1["model_based_test"]);
 }
 
-#[trace("FR-1039-AC-20", "FR-752-AC-23", "FR-940-AC-71", "FSpec-FR-190-AC-10")]
+#[trace("FR-1039-AC-20", "FR-940-AC-71", "FSpec-FR-190-AC-10")]
 #[test]
 fn value_model_tests_share_generation_shrinking_and_replayable_assignments() {
     let program = format!("{PROGRAM}\npredicate Bounded using v (x: Int[0, 5]): Boolean {{ x <= 3 }}\n");

@@ -5312,7 +5312,6 @@ impl<'a> ModelSystem<'a> {
         self.member_domains(true)
     }
 
-    #[implements("FR-281-AC-22", "FR-120-AC-38")]
     pub(crate) fn own_field_ordinal(&self, owner: &EffectiveId, name: &str) -> Option<usize> {
         if let Some(ordinal) = self.evaluator().own_field_ordinal(owner, name) {
             return Some(ordinal);
@@ -5332,6 +5331,7 @@ impl<'a> ModelSystem<'a> {
         names.binary_search_by(|candidate| candidate.as_str().cmp(name)).ok()
     }
 
+    #[implements("FR-281-AC-22", "FR-120-AC-38")]
     fn member_domains(&self, preserve_types: bool) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
         let mut roots = Vec::new();
         let mut root = |node: Option<NodeKey>, base: Vec<u32>, value_type: &ValueType| {

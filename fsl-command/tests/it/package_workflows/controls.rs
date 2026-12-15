@@ -203,7 +203,7 @@ fn the_selected_frame_node_retains_its_caseless_contract_diagnostic_on_both_rout
     assert_eq!(run(root, true, package_plan(plan_request()), &BTreeMap::new()), plan);
 }
 
-#[trace("FR-752-AC-23", "FR-1039-AC-20", "FSpec-FR-190-AC-32")]
+#[trace("FR-1039-AC-20", "FSpec-FR-190-AC-32")]
 #[test]
 fn temporal_model_tests_share_the_existing_trace_oracle_and_shrinker() {
     let directory = fixture();
