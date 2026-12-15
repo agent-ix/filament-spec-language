@@ -280,20 +280,52 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
 
 #[trace("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
 #[test]
-fn complete_timed_source_still_projects_every_original_root() {
+fn complete_timed_source_retains_ordinary_refusal_without_unavailability() {
     fixture(false, |bare, packages| {
+        let cancel = Cancel::new();
         let mut budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
-        let owner = prepare(bare, packages, &mut budget, &Cancel::new(), false).unwrap();
-        assert_eq!(owner.unavailable_sources.timed_model_nodes().len(), 2);
-        assert_eq!(owner.timed_models.len(), 2);
-        assert_eq!(
-            owner
-                .task_sets
+        let (_, mut available) =
+            UnavailableSourceModels::read(bare, true, true, Some(&mut budget), &cancel, None)
+                .unwrap();
+        let original_node = {
+            let mut preparation = InputPreparation::new(Some(&mut budget), &cancel, locus());
+            available.prepare_timed_models(&mut preparation).unwrap();
+            assert_eq!(available.timed_model_nodes().len(), 2);
+            let claim = bare.package().schedulability_claims().next().unwrap();
+            assert!(
+                available
+                    .task_refusal(
+                        claim.declaration(),
+                        claim.occurrence().ordinal,
+                        &mut preparation,
+                    )
+                    .unwrap()
+                    .is_none(),
+                "a complete source has no unavailable task fault"
+            );
+            let source_owner =
+                &bare.supply().unwrap().identities.source_objects()[0].structural_node;
+            available
+                .timed_model_nodes()
                 .iter()
-                .map(|set| set.claims().len())
-                .sum::<usize>(),
-            1
-        );
+                .find(|root| &root.model == source_owner)
+                .unwrap()
+                .metadata
+                .node_id
+                .clone()
+        };
+        for retain in [false, true] {
+            // A complete source stays in the ordinary reader's strict subset:
+            // its timed root is not converted into an unavailable-source omission.
+            let Err(PendingPackageForm::Form { form, node }) =
+                prepare(bare, packages, &mut budget, &cancel, retain)
+            else {
+                panic!("the complete source must retain the ordinary Form refusal category")
+            };
+            assert_eq!(form, UnreadModelForm::TimedModel);
+            assert_eq!(form.name(), "timed-model", "the original refusal cause");
+            assert_eq!(node, original_node, "the original refusal location");
+        }
     });
 }
 

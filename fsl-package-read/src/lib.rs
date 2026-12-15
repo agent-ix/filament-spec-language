@@ -4,9 +4,9 @@
 
 extern crate alloc;
 #[cfg(feature = "std")]
-pub mod source_model_availability;
-#[cfg(feature = "std")]
 pub mod input_preparation;
+#[cfg(feature = "std")]
+pub mod source_model_availability;
 #[cfg(feature = "std")]
 use ix_trace_rs::implements;
 
