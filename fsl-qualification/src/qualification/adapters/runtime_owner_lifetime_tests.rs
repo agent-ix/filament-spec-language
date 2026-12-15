@@ -100,6 +100,7 @@ fn native_authority_refusal_and_original_ledger_survive_full_report_and_projecti
                 bytes,
                 &vector.expected,
                 compilation,
+                &fsl_replay::Cancel::new(),
                 |execution, native, budget| {
                     let native = native.expect("the original native refusal is alive");
                     let Err(runtime_authority::OwnerRefusal::Authority(

@@ -23,7 +23,6 @@ mod cyclic_mdp_reward_certificate;
 mod cyclic_reward_certificate;
 mod cyclic_state_certificate;
 mod exact_mdp_avoidance;
-mod exact_probabilistic;
 mod exact_probabilistic_fr196;
 mod exact_probabilistic_item;
 mod exact_probabilistic_zero_binding;

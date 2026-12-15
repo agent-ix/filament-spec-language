@@ -3424,16 +3424,13 @@ fn package_parallel_send_preserves_weak_model_reads() {
                 );
             }
             let package = analyze(&ws.path("analyze-package.json"));
-            let mut source_item = source.item(0);
-            let mut package_item = package.item(0);
+            let source_item = source.item(0);
+            let package_item = package.item(0);
             if memory == "ra" {
-                let key = "load_buffering_diagnostics";
-                assert!(source_item["record"].get(key).is_none());
-                assert!(package_item.get(key).is_none());
-                let take = |owner: &mut Value| owner.as_object_mut().unwrap().remove(key).unwrap();
-                let native = take(&mut source_item);
-                assert!(native.is_object());
-                assert_eq!(native, take(&mut package_item["record"]));
+                assert_eq!(
+                    item_diagnostics(&source_item),
+                    item_diagnostics(&package_item)
+                );
             }
             assert_eq!(package_item, source_item, "{}", package.document());
             assert_eq!(package.exit, source.exit);
@@ -4188,9 +4185,21 @@ fn native_diagnostic_request_requires_grant_on_both_protocol_routes() {
     }
 }
 
-/// The active source route preserves the exact zero-retained-byte Prove cause.
-/// The package counterpart is separately retained below while QSL-4723 owns
-/// its pre-dispatch i2.work_units refusal.
+/// The stream is an object beside the record. Even a null member inside
+/// the record would be a second placement.
+fn item_diagnostics(item: &Value) -> &Value {
+    let key = "load_buffering_diagnostics";
+    let record = item["record"].as_object().expect("a result record");
+    assert!(
+        !record.contains_key(key),
+        "unexpected nested stream: {item}"
+    );
+    let stream = item.get(key).expect("the result item carries its stream");
+    assert!(stream.is_object(), "expected an item-level stream: {item}");
+    stream
+}
+
+/// The source route preserves the exact zero-retained-byte Prove cause.
 #[trace(
     "FR-226-AC-13",
     "FR-226-AC-15",
@@ -4198,7 +4207,7 @@ fn native_diagnostic_request_requires_grant_on_both_protocol_routes() {
     "FSpec-FR-833-AC-20"
 )]
 #[test]
-fn prove_reads_native_diagnostics_in_the_canonical_record_on_both_routes() {
+fn prove_reads_native_diagnostics_in_the_canonical_record_on_source_route() {
     prove_reads_native_diagnostics_on_route("source");
 }
 
@@ -4265,17 +4274,7 @@ fn prove_reads_native_diagnostics_on_route(route: &str) {
         fsl_replay::outcome::accounting::AccountingSettlement::Result
     );
     assert!(item["accounting"].is_object(), "{route}: {item}");
-    let stream_value = if route == "package" {
-        assert!(item.get("load_buffering_diagnostics").is_none());
-        &item["record"]["load_buffering_diagnostics"]
-    } else {
-        assert!(
-            item.get("load_buffering_diagnostics").is_some(),
-            "source diagnostic stream must travel with the returned outcome item: {item}"
-        );
-        assert!(item["record"].get("load_buffering_diagnostics").is_none());
-        &item["load_buffering_diagnostics"]
-    };
+    let stream_value = item_diagnostics(item);
     let stream: fsl_replay::RecordedDiagnosticStream = serde_json::from_value(stream_value.clone())
         .expect("the returned item holds the native diagnostic stream");
     let DiagnosticWarningStream::Incomplete {
@@ -4489,19 +4488,13 @@ fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() 
     let source = analyze(&source_request);
     let package = package_run(&ws, &source_request);
     assert_eq!(label(&source.item(0)), label(&package.item(0)));
+    assert_eq!(package.item(0), source.item(0));
     assert_eq!(source.exit, package.exit);
     for (route, run) in [("source", source), ("package", package)] {
         let item = run.item(0);
-        assert_eq!(label(&item), "proved", "{item}");
+        assert_eq!(label(&item), "proved", "{route}: {item}");
         assert_eq!(item["record"]["settled_by"], "result", "{item}");
-        let diagnostic_value = if route == "package" {
-            assert!(item.get("load_buffering_diagnostics").is_none());
-            &item["record"]["load_buffering_diagnostics"]
-        } else {
-            assert!(item.get("load_buffering_diagnostics").is_some());
-            assert!(item["record"].get("load_buffering_diagnostics").is_none());
-            &item["load_buffering_diagnostics"]
-        };
+        let diagnostic_value = item_diagnostics(&item);
         let stream = serde_json::from_value::<fsl_replay::RecordedDiagnosticStream>(
             diagnostic_value.clone(),
         )
@@ -4543,6 +4536,10 @@ fn the_ra_litmus_claim_has_source_and_package_route_parity() {
     assert_eq!(diagnostic["cause"]["setting"], "analysis.retained_bytes");
     assert_eq!(diagnostic["cause"]["value"], "0");
     assert_eq!(diagnostic["warnings"], json!([]));
+    assert_eq!(
+        item_diagnostics(&source.item(0)),
+        item_diagnostics(&package.item(0))
+    );
     assert_eq!(item, source.item(0));
     assert_eq!(package.exit, source.exit);
 }

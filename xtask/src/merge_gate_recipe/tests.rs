@@ -661,11 +661,41 @@ fn a_changed_helper_only_module_runs_every_module_of_each_binary_that_declares_i
     for expected in [
         pair("it_model_check", "component_certificate"),
         pair("it_model_check", "liveness"),
-        pair("it_probabilistic", "exact_probabilistic"),
+        pair("it_probabilistic", "bounded_closure"),
     ] {
         assert!(runs.contains(&expected), "{expected:?}");
     }
     assert!(runs.iter().all(|(_, filter)| filter != "liveness_support"));
+    assert!(runs
+        .iter()
+        .all(|(target, _)| target != "it_probabilistic_product"));
+
+    let recipe = plan(
+        workspace_root(),
+        &["fsl-analyze/tests/it/exact_probabilistic.rs"],
+    );
+    assert_eq!(
+        integration_runs(&recipe, "fsl-analyze"),
+        [pair("it_probabilistic_product", "exact_probabilistic")]
+    );
+    assert_eq!(
+        integration_targets_for_exact_filter(
+            workspace_root(),
+            "fsl-analyze",
+            "exact_probabilistic::a_consumed_key_budget_refuses_at_the_same_reservation",
+        )
+        .expect("the product budget control has one target"),
+        ["it_probabilistic_product"]
+    );
+
+    let recipe = plan(workspace_root(), &["fsl-analyze/tests/it/prob_world.rs"]);
+    let runs = integration_runs(&recipe, "fsl-analyze");
+    for expected in [
+        pair("it_probabilistic", "bounded_closure"),
+        pair("it_probabilistic_product", "exact_probabilistic"),
+    ] {
+        assert!(runs.contains(&expected), "{expected:?}");
+    }
 
     // The two refinement binaries declare this one.
     let recipe = plan(

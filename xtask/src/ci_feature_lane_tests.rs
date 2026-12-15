@@ -95,6 +95,8 @@ const DEFAULT_COMMANDS: &[&[&str]] = &[
         "fsl-analyze",
         "--test",
         "it_probabilistic",
+        "--test",
+        "it_probabilistic_product",
     ],
     &[
         "test",
@@ -314,6 +316,8 @@ const ALL_COMMANDS: &[&[&str]] = &[
         "fsl-analyze",
         "--test",
         "it_probabilistic",
+        "--test",
+        "it_probabilistic_product",
         "--all-features",
     ],
     &[

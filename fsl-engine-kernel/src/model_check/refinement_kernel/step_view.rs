@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-578: a read-only view of a linked protocol's steps for a
+//! FR-578: read-only views of a linked protocol's steps for a
 //! protocol-level refinement decided outside FSL.
 //!
-//! The view is the protocol's reachable state graph under the one `fsl-eval`
+//! Both views explore the reachable graph under the one `fsl-eval`
 //! protocol transition system, read through [`AbstractProtocolSystem`]: no
-//! step rule is stated here. Each step keeps its `fsl-eval` transition, its
-//! kind, its control's and channel's checked node ids and its binder record;
-//! the view decides nothing about hiding, refinement or composition.
+//! step rule is stated here. The exact view retains each concrete transition
+//! and its binder record. The projected view exposes only the selected
+//! channel observations and can lift a path by expanding the system again.
 //!
 //! A protocol the system steps only up to a bound is never a view: a
 //! construct `fsl-eval` refuses to step, an `activation on each` clause and a
@@ -20,8 +20,14 @@ use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKind};
 
-use super::protocol_system::AbstractProtocolSystem;
+use super::protocol_system::{
+    AbstractProtocolSystem, ProtocolAssumptionFairness, ProtocolCandidate,
+};
+use fsl_eval::simulation::StateKey;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames;
+
+pub(super) mod projected;
 
 pub(super) use fsl_replay_base::refinement::vocabulary::{
     ProtocolStep, ProtocolStepView, ProtocolSteps, StateIndex, StepViewRefusal, UnsteppedConstruct,
@@ -49,42 +55,72 @@ pub fn step_view_over(
     subject: &ProtocolSubject<'_>,
     max_states: usize,
 ) -> Result<ProtocolStepView, StepViewRefusal> {
+    let Some(system) = open(subject, &mut unstepped)? else {
+        return Ok(ProtocolStepView::Unsupported(unstepped));
+    };
+    let graph = explore(
+        &system,
+        names,
+        max_states,
+        |state| system.state_key(state).map(|(_, key)| key),
+        std::convert::identity,
+    )?;
+    Ok(ProtocolStepView::Steps(ProtocolSteps {
+        states: graph.index.len(),
+        initial: graph.initial,
+        final_states: graph.final_states,
+        steps: graph.steps,
+        assumptions: graph.assumptions,
+    }))
+}
+
+#[implements("FR-578-AC-3", "FR-578-AC-8")]
+fn open<'a>(
+    subject: &ProtocolSubject<'a>,
+    unstepped: &mut Vec<UnsteppedConstruct>,
+) -> Result<Option<AbstractProtocolSystem<'a>>, StepViewRefusal> {
     let model = ModelSystem::new(subject.model.simulation.clone())
         .map_err(|failure| StepViewRefusal::Admission(Box::new(failure)))?;
     let system = match AbstractProtocolSystem::new(model, subject) {
         Ok(system) => system,
         Err(ProtocolRefusal::Unsupported(construct)) => {
             unstepped.push(UnsteppedConstruct::Construct(construct));
-            return Ok(ProtocolStepView::Unsupported(unstepped));
+            return Ok(None);
         }
         Err(refusal)
             if refusal.code() == fsl_foundation::diagnostic::Code::UnsupportedConstruct =>
         {
             unstepped.push(UnsteppedConstruct::Refused(refusal));
-            return Ok(ProtocolStepView::Unsupported(unstepped));
+            return Ok(None);
         }
         // A replicated role the subject gives no population is still the
         // dynamic construct, not a request fault.
-        Err(_) if !unstepped.is_empty() => return Ok(ProtocolStepView::Unsupported(unstepped)),
+        Err(_) if !unstepped.is_empty() => return Ok(None),
         Err(refusal) => return Err(StepViewRefusal::Protocol(refusal)),
     };
-    if !unstepped.is_empty() {
-        return Ok(ProtocolStepView::Unsupported(unstepped));
-    }
-    explore(&system, names, max_states).map(ProtocolStepView::Steps)
+    Ok(unstepped.is_empty().then_some(system))
 }
 
-fn explore(
+struct Exploration<E> {
+    index: BTreeMap<StateKey, StateIndex>,
+    initial: Vec<StateIndex>,
+    final_states: Vec<StateIndex>,
+    steps: Vec<E>,
+    assumptions: Vec<ProtocolAssumptionFairness>,
+}
+
+#[implements("FR-578-AC-1", "FR-578-AC-2", "FR-578-AC-4", "FR-578-AC-8")]
+fn explore<E>(
     system: &AbstractProtocolSystem<'_>,
     names: &ArenaNames,
     max_states: usize,
-) -> Result<ProtocolSteps, StepViewRefusal> {
-    let mut index: BTreeMap<Vec<u8>, StateIndex> = BTreeMap::new();
+    key_of: impl Fn(&ProtocolCandidate) -> Result<StateKey, EncodingRefusal>,
+    project: impl Fn(ProtocolStep) -> E,
+) -> Result<Exploration<E>, StepViewRefusal> {
+    let mut index = BTreeMap::new();
     let mut pending = VecDeque::new();
     let mut admit = |state, pending: &mut VecDeque<_>| -> Result<StateIndex, StepViewRefusal> {
-        let (key, _) = system
-            .state_key(&state)
-            .map_err(StepViewRefusal::Encoding)?;
+        let key = key_of(&state).map_err(StepViewRefusal::Encoding)?;
         if let Some(found) = index.get(&key) {
             return Ok(*found);
         }
@@ -110,34 +146,55 @@ fn explore(
     // States are expanded in discovery order, so the steps are appended in
     // ascending source index.
     while let Some((at, state)) = pending.pop_front() {
-        let ((expansion, terminal), cut) = system
-            .successors_cut_and_terminal(&state)?
-            .ok_or(StepViewRefusal::Fault)?;
-        if cut.memory || cut.instances {
-            return Err(StepViewRefusal::Cut(at));
+        let (successors, intended) = expand(system, &state, at)?;
+        if intended {
+            final_states.push(at);
         }
-        if expansion.findings.iter().any(undetermined) {
-            return Err(StepViewRefusal::Undetermined(at));
-        }
-        match terminal {
-            TerminalClass::Intended => final_states.push(at),
-            TerminalClass::NotTerminal | TerminalClass::Deadlocked => {}
-            TerminalClass::Undefined { .. } | TerminalClass::Undecided { .. } => {
-                return Err(StepViewRefusal::Undetermined(at))
-            }
-        }
-        for (transition, successor) in expansion.successors {
+        for (transition, successor) in successors {
             let to = admit(successor, &mut pending)?;
-            steps.push(step(system, names, at, to, transition)?);
+            steps.push(project(step(system, names, at, to, transition)?));
         }
     }
-    Ok(ProtocolSteps {
-        states: index.len(),
+    Ok(Exploration {
+        index,
         initial,
         final_states,
         steps,
         assumptions: system.assumption_fairness()?,
     })
+}
+
+type Successors = Vec<(ProtocolTransition, ProtocolCandidate)>;
+
+#[implements(
+    "FR-578-AC-2",
+    "FR-578-AC-7",
+    "FR-578-AC-8",
+    "FR-578-AC-9",
+    "FR-578-AC-10"
+)]
+fn expand(
+    system: &AbstractProtocolSystem<'_>,
+    state: &ProtocolCandidate,
+    at: StateIndex,
+) -> Result<(Successors, bool), StepViewRefusal> {
+    let ((expansion, terminal), cut) = system
+        .successors_cut_and_terminal(state)?
+        .ok_or(StepViewRefusal::Fault)?;
+    if cut.memory || cut.instances {
+        return Err(StepViewRefusal::Cut(at));
+    }
+    if expansion.findings.iter().any(undetermined) {
+        return Err(StepViewRefusal::Undetermined(at));
+    }
+    let intended = match terminal {
+        TerminalClass::Intended => true,
+        TerminalClass::NotTerminal | TerminalClass::Deadlocked => false,
+        TerminalClass::Undefined { .. } | TerminalClass::Undecided { .. } => {
+            return Err(StepViewRefusal::Undetermined(at))
+        }
+    };
+    Ok((expansion.successors, intended))
 }
 
 /// Whether `finding` leaves its state's behaviour undetermined: an
@@ -155,6 +212,13 @@ fn undetermined(finding: &ModelFinding) -> bool {
     }
 }
 
+#[implements(
+    "FR-578-AC-1",
+    "FR-578-AC-7",
+    "FR-578-AC-8",
+    "FR-578-AC-9",
+    "FR-578-AC-10"
+)]
 fn step(
     system: &AbstractProtocolSystem<'_>,
     names: &ArenaNames,

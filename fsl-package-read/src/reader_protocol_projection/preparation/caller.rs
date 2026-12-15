@@ -15,6 +15,9 @@ use fsl_foundation::budget::DiagnosticPreparationBudget;
 
 use crate::bare_slot::BareProtocolPreparationError;
 
+mod input;
+pub(crate) use input::{with_input, LiteralOwner};
+
 /// A private unwinding marker. The original error is moved into PreparationCaller,
 /// never rendered, cloned, or replaced by this marker at the paid boundary.
 #[derive(Clone, Copy)]
@@ -150,15 +153,15 @@ pub trait ReaderProvision {
     fn copy_type(&self, value: &ValueType) -> Result<ValueType, AdmissionStopped>;
 }
 
-/// Both capabilities come from the actual invocation. The meter is retained
-/// here for the original literal kernels; no default/session meter is minted.
+/// Both capabilities come from the actual invocation. Diagnostic callers
+/// supply their kernel meter and native model readers supply the input loan.
 /// RefCell permits original read-only lookup methods to admit their native
 /// comparison and copy work without mutating semantic reader state.
-pub struct PreparationCaller<'a> {
+pub struct PreparationCaller<'a, M = &'a mut Meter> {
     budget: RefCell<&'a mut dyn DiagnosticPreparationBudget>,
     failure: RefCell<Option<BareProtocolPreparationError>>,
     #[doc(hidden)]
-    pub meter: RefCell<&'a mut Meter>,
+    pub meter: RefCell<M>,
 }
 
 impl<'a> PreparationCaller<'a> {
@@ -170,7 +173,9 @@ impl<'a> PreparationCaller<'a> {
             meter: RefCell::new(meter),
         }
     }
+}
 
+impl<M> PreparationCaller<'_, M> {
     #[implements("FR-226-AC-13")]
     pub fn take_failure(&self) -> Option<BareProtocolPreparationError> {
         self.failure.borrow_mut().take()
@@ -200,7 +205,7 @@ impl<'a> PreparationCaller<'a> {
     }
 }
 
-impl ReaderProvision for PreparationCaller<'_> {
+impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
     #[implements("FR-226-AC-13")]
     fn take_failure(&self) -> Option<BareProtocolPreparationError> {
         PreparationCaller::take_failure(self)
@@ -382,7 +387,7 @@ impl ReaderProvision for PreparationCaller<'_> {
             value,
             type_id,
             index,
-            Some(&mut **self.meter.borrow_mut()),
+            Some(&mut *self.meter.borrow_mut()),
             Some(self),
         );
         self.check()?;

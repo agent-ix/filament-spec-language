@@ -214,22 +214,30 @@ it and canonicalises it wherever the item does not.
   hold a step identity read (FSpec FR-828), so the obligation is the only
   thing that places a channel or an effect node in a read set.
 - **Canonical form.** For a protocol state `s` and the item, `canon(s)` is
-  `s` with, in each protocol instance, the following changes. A send node
-  and path with a pending interval send (FSpec FR-426, FR-509) keeps its
-  ordinals, messages and indices unchanged.
+  `s` with, in each protocol instance, the following changes. The
+  renaming and its inverse use the original identities throughout. In
+  particular, discard a drained message's history before reusing its rank.
   1. **Message ordinals**, for each send node `n` and path `p` whose channel
-     is outside the message read set: the `next-delivery` entry of every
-     message of `(n, p)` with no queued copy is removed; the `m` messages of
-     `(n, p)` that have a queued copy are renumbered `0, 1, …, m - 1` in
-     queue order of their first queued copy (a `fifo` or send-ordered
+     is outside the message read set: remove the `next-delivery` entry of
+     each completed message with no queued copy. Rank the `m` distinct
+     completed messages of `(n, p)` with queued copies from 0 to `m - 1`.
+     For a blocking interval send capable of a continuation (upper count
+     greater than one), use ascending concrete message ordinal before,
+     during and after a pending send. Give the pending message rank `m`,
+     even with no queued copy. Use these ranks in the pending reference,
+     every queued copy and every retained `next-delivery` key.
+     For other sends use queue order of the first queued copy (a `fifo` or send-ordered
      `unordered` queue's order; on any other `unordered` queue, ascending
-     payload bytes, then ascending number of queued copies), in every queue
-     entry and `next-delivery` key that names them; and the
-     `message-ordinal` bound of `(n, p)` is set to `m`, and removed when `m`
-     is 0. Messages tied in that order have equal payloads and equal numbers
-     of copies, so swapping their ordinals changes no byte of the result.
+     payload bytes, then ascending number of queued copies), renaming every
+     queued copy and retained `next-delivery` key. Ties there have equal
+     payloads and copy counts. In both cases the `message-ordinal` bound of
+     `(n, p)` is `m`, absent at zero. A pending send has yet to advance it.
   2. **Delivery indices**, for each message of a channel outside the
-     delivery read set: its queued copies are renumbered `0, 1, …, k - 1` in
+     delivery read set: a pending message keeps its exact delivery indices
+     and `next-delivery` even when the queue has drained. Its remaining
+     count and next index are bounded by the authored interval maximum
+     (FSpec FR-426, FR-509). For a completed message, its `k` queued
+     copies are renumbered `0, 1, …, k - 1` in
      queue order (on an `unordered` queue that is not send-ordered,
      ascending JCS bytes of the entries with the delivery member omitted;
      copies tied there are byte-identical apart from the label), and its
@@ -290,22 +298,27 @@ it and canonicalises it wherever the item does not.
 `canon` is sound because the relation "equal cycle keys" is a bisimulation of
 `ProtocolSystem` that preserves everything the item checks. Let `s` and `t`
 have equal cycle keys. Outside the read sets they differ only by a
-relabelling of the ordinals of their queued messages and the indices of
-their queued copies, and in identity history: the `next-delivery` entries of
-messages with no queued copy and the values of the `message-ordinal` and
+relabelling of the ordinals of their queued or pending messages and the indices of
+their completed messages' queued copies, and in identity history: the `next-delivery` entries of
+completed messages with no queued copy and the values of the `message-ordinal` and
 `next-delivery` bounds, and the `business-effect-ordinal` bounds of effect
 nodes outside the effect read set. A label is used only as an identity
 token. ST-4 picks an entry by send node, payload and position, and ST-5 by
-entry and capacity. A message with no queued copy enables no step, since
-`receive`, `duplicate` and `lose` each need a queued copy and a pending send
-is left unchanged by `canon`; no step's enabledness reads an effect ordinal
-(ST-2 reads the attempt's binder, not the ordinal). A `send`, `duplicate` or
+entry and capacity. Match the corresponding copy by rank and index even on
+an unordered queue. A completed message with no queued copy enables no step.
+A pending send can resume with an empty queue. The matching continuation
+uses the same rank, payload, path, remaining count and next delivery index.
+Completion makes that message the newest completed one if a copy survives.
+Removing an older message's last copy compresses ranks in the same order
+on both sides, including the pending rank. Thus a new partial send always
+takes the same next rank on both sides. No step's enabledness reads an effect
+ordinal (ST-2 reads the attempt's binder, not the ordinal). A fresh `send`, `duplicate` or
 effect `event` step takes a fresh label: the send node's next ordinal on its
 path, the message's next index, or the effect node's next ordinal on its
 path. The
 matching steps in `s` and `t` may take different labels, but each label is
 greater than every label of the same kind still in use, and `canon` gives
-the new message or copy the same position-based rank in both post-states, so
+the new message or copy the same rank in both post-states, so
 the post-states have equal cycle keys. So for each step of `s` there is a
 step of `t` of the same kind, thread, node and channel, the same counted
 status (PB-3), and the same payload and binder value, whose identity differs
@@ -346,6 +359,7 @@ proof or lasso.
 | FR-205-AC-16 | Unread business-effect ordinals close a loop (FSpec FR-425-AC-16). Protocol `Charge` over the `Fill` model of AC-1: `run repeat { attempt Pay; effect Paid of Pay }`, a `repeat` with no maximum, `Pay` an operation that writes nothing and is always enabled; the claim `always holds(c.v = 0)`, which holds no step identity read. After `k` iterations the state with the root back at `Pay` has `business-effect-ordinal` `k` for `Paid` on `(0)` (none for `k` = 0), so the states for `k` = 0, 1 and 2 have three different `ProtocolKey`s; `canon` removes the entry, so the three have one cycle key, the initial state's. The `k`-th `event(Paid)` of a counterexample or replayed lasso carries the concrete effect occurrence key with ordinal `k - 1`, never relabelled. EN-1 explores finitely many product states and settles `Holds` (`proved`), and the lasso with an empty prefix and loop `attempt(Pay)`, `event(Paid)` closes on cycle keys under FR-217. A cycle key that keeps the ordinal never closes the loop and settles `BoundReached`, which this criterion rejects. | Test (TC-650) |
 | FR-205-AC-17 | Read business-effect ordinals stay apart. Over AC-16's `Charge`, the effect item: clause `on each` with `when (present(filament::protocol::effect(Charge::Paid)))`, capture `e` of that occurrence, formula `not eventually[1, *] holds(filament::protocol::effect(Charge::Paid) = some(e))` under `filament.temporal.infinite-trace/v1` ("no `Paid` occurrence is established twice", which has no counterexample). Its effect read set is `{Charge::Paid}` and its message and delivery read sets are empty, so the states for `k` = 0, 1 and 2 keep their `business-effect-ordinal` entries and have three different cycle keys; EN-1 with `max_depth` 8 settles `inconclusive` `BoundReached{depth: 8}` and no run settles `proved`; the loop `attempt(Pay)`, `event(Paid)` offered as a lasso refuses under FR-217 and FR-329 as a loop that does not close. A variant `Charge3`, `Charge` with a second effect node declared after the `repeat` (`run sequence { repeat { attempt Pay; effect Paid of Pay }; attempt Close; effect Other of Close }`, `Close` never enabled), whose clause reads `filament::protocol::effect(Charge3::Other)` instead, keeps `Paid` outside the effect read set, so the loop states keep one cycle key and the item settles `Holds` (`proved`). | Test (TC-650) |
 | FR-205-AC-18 | Over AC-1's `Fill` unit with the universe `[c, d]`, the one initial state holding an object under `c` only, binding `k` to `c` builds, and binding `k` to `d` refuses `invalid_runtime_input`/`invalid-value` naming `k` and `d`; with an empty initial list, binding `k` to `d` is not refused, and the item over the subject settles `inconclusive`, `NoInitialState`. | Test (TC-650) |
+| FR-205-AC-19 | For repeated blocking `[3,3]` sends into a capacity-two FIFO, lifting from the first partial send through the next preserves concrete message ordinals 0 and 1 and closes on equal unread cycle keys. The pending rank counts distinct completed messages with live copies. After both pending copies drain, the next delivery index remains 2 even when drained history and the new rank both name ordinal 0. Concrete keys and cycle keys with message or delivery reads distinguish the rounds. | Test (TC-650) |
 
 
 ## Dependencies
