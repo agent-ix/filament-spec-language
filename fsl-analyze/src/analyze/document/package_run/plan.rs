@@ -106,7 +106,7 @@ pub(crate) fn settle_plan_step(
         declaration,
         callable,
         claim,
-        node.claim.occurrence.role,
+        node.claim.occurrence.role.clone(),
         &selection,
         cancel,
     )? {
