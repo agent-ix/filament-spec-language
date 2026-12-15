@@ -6,9 +6,7 @@ use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{AnalysisView, BarePackage, RefinementView};
-use fsl_replay_base::refinement::package::history::{
-    prepare_package_history, PreparedPackageHistory,
-};
+use fsl_replay_base::refinement::package::{prepare_package_history, PreparedPackageHistory};
 use ix_trace_rs::implements;
 
 use fsl_replay_base::refinement::package::vocabulary::{

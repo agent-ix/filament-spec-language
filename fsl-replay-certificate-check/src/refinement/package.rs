@@ -10,9 +10,7 @@ use filament_semantic_value::fairness::{
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package_read::bare::BarePackage;
 use fsl_package_read::refinement_view::RefinementView;
-use fsl_replay_base::refinement::package::history::{
-    prepare_package_history, PreparedPackageHistory,
-};
+use fsl_replay_base::refinement::package::{prepare_package_history, PreparedPackageHistory};
 use fsl_semantics::check::AbstractSide;
 use ix_trace_rs::implements;
 
