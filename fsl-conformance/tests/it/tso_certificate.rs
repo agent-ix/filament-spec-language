@@ -468,11 +468,17 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
     });
     let record = settle_protocol_check(
         diagnostic,
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ProtocolSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &request,
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(InternalFault::new(
+                "tso-certificate",
+                "diagnostic-lasso-must-not-demand-replay",
+            ))),
+            cancel: &Cancel::new(),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a diagnostic lasso must not enter standard replay"),
     )
     .expect("the complete TSO fixture settles");
     assert!(matches!(
