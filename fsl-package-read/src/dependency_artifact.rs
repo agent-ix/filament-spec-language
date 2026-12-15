@@ -9,6 +9,7 @@ use filament_contract_model::{
 };
 use fsl_package_base::{Emission, V2ReadLimits};
 use fsl_semantics::library::{bundle::DefinitionCatalog, LibraryName};
+use ix_trace_rs::implements;
 use std::sync::Arc;
 
 /// One dependency package and the exact bytes used by its strict read.
@@ -22,6 +23,7 @@ impl AdmittedDependencyPackage {
     ///
     /// # Errors
     /// Preserves the original strict-reader refusal and its resource limits.
+    #[implements("FR-1051-AC-43")]
     pub fn read(
         bytes: Vec<u8>,
         evidence: &CheckedPackageEvidence,
@@ -43,6 +45,7 @@ impl AdmittedDependencyPackage {
     }
 
     /// Retain a source read's own admitted dependency and original emission.
+    #[implements("FR-1051-AC-43")]
     pub fn from_source_read<'read>(
         read: &'read AdmittedPackageRead<'_>,
         identity: &LibraryName,
@@ -80,6 +83,7 @@ pub struct DependencyArtifact {
 
 impl DependencyArtifact {
     /// Associate the dependency's witnesses with the original read.
+    #[implements("FR-1051-AC-43")]
     pub fn from_admission(
         read: AdmittedDependencyPackage,
         identities: (Arc<[u8]>, ReadIdentityRows),
@@ -117,6 +121,7 @@ impl DependencyArtifact {
         }
     }
 
+    #[implements("FR-1051-AC-43")]
     pub(crate) fn admitted_bytes(&self) -> Option<&[u8]> {
         let (binding, bytes) = self.admission.as_ref()?;
         (self.package.retains(binding) && Arc::ptr_eq(bytes, &self.bytes)).then_some(bytes.as_ref())

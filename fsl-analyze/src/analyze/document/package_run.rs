@@ -1723,6 +1723,7 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 #[implements("FR-940-AC-57")]
 #[implements("FR-1048-AC-4")]
 #[implements("FR-940-AC-64")]
+#[implements("FR-940-AC-6", "FR-850-AC-9")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 fn resolve_names<'s>(
@@ -3880,7 +3881,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// whose identity `name` is, as the source route's `resolve_derived`
     /// resolves it: at the selection's `model_root` anchor with the
     /// `generated` occurrence 0.
-    #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
+    #[implements("FR-124-AC-12", "FR-850-AC-9", "FSpec-FR-368-AC-22")]
     fn deadlock(
         &self,
         index: RequestIndex,

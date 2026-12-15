@@ -200,7 +200,7 @@ impl<'p> BarePackage<'p> {
     /// is this package's or an attached library's, before anything is joined;
     /// otherwise the original native join denial, without a partially joined
     /// view.
-    #[implements("FR-531-AC-61")]
+    #[implements("FR-531-AC-61", "FR-1051-AC-43")]
     pub fn with_dependency_artifacts(
         mut self,
         artifacts: &'p [crate::DependencyArtifact],

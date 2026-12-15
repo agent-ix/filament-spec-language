@@ -8,6 +8,7 @@ use crate::{
     IdentityFileRefusal, NativeJoinFailure, ReadEqualityRows, ReadIdentityRows,
 };
 use filament_contract_model::{CheckedPackageV2, NativeJoinBudget};
+use ix_trace_rs::implements;
 use std::sync::Arc;
 
 /// Why the source acquisition's witnesses could not be supplied.
@@ -67,6 +68,7 @@ fn rows(
     /// [`SourceSupplyRefusal::Native`] for the first unpaid charge or row
     /// refusal; [`SourceSupplyRefusal::Incomplete`] when the acquisition
     /// retained no emission or admission for a library its lock selects.
+#[implements("FR-1051-AC-43")]
 pub fn source_supply(
         read: &AdmittedPackageRead<'_>,
         budget: &mut NativeJoinBudget,

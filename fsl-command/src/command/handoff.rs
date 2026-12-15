@@ -349,6 +349,7 @@ pub(super) fn supply_extension_definitions(
 }
 
 #[implements("FR-110-AC-16")]
+#[implements("FR-1051-AC-43")]
 pub(super) fn admit(
     intake: &mut Intake<'_>,
     directory: &str,

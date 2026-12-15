@@ -500,6 +500,7 @@ impl AdmittedPackageRead<'_> {
         self.emission.package().bytes()
     }
 
+    #[implements("FR-1051-AC-43")]
     pub(crate) fn dependency_read(
         &self,
         identity: &LibraryName,
