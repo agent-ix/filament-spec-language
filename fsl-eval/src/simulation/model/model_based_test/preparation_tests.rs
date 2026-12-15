@@ -16,11 +16,33 @@ fn with_callable<T>(
         std::sync::Arc<std::sync::Mutex<NativeJoinBudget>>,
     ) -> T,
 ) -> T {
+    with_callable_source(
+        work,
+        "function Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n",
+        run,
+    )
+}
+
+fn with_callable_source<T>(
+    work: u64,
+    declarations: &str,
+    run: impl FnOnce(
+        super::super::super::PackageModelInput<'_>,
+        ModelBasedTestRequest<'_>,
+        std::sync::Arc<std::sync::Mutex<NativeJoinBudget>>,
+    ) -> T,
+) -> T {
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}"
+    );
     let parsed = fsl_cst::parse(
-        &fsl_cst::ParserContext::new(), fsl_foundation::SourceIdentity::new("test", "prepared-authority"),
-        "prepared.native", b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n",
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "prepared-authority"),
+        "prepared.native",
+        source.as_bytes(),
         fsl_cst::SyntaxLimits::default(),
-    ).unwrap();
+    )
+    .unwrap();
     let declarations = fsl_semantics::check::PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
@@ -109,6 +131,30 @@ fn with_callable<T>(
         position_limit: 100,
     };
     run(input, request, budget)
+}
+
+#[trace("FR-752-AC-26", "FR-753-AC-11")]
+#[test]
+fn stopped_literal_helper_preparation_publishes_no_private_authorization() {
+    for declarations in [
+        "function Piece using v(x: Int[0,1]): Text[0,8; nfc] pure { if x = 0 then Text(\"é\") else Text(\"b\") }\nfunction Target using v(x: Int[0,1]): Boolean pure { Piece(x) = Text(\"é\") }\n",
+        "function Piece using v(x: Int[0,1]): JsonObject pure { if x = 0 then JsonObject(\"1.5\") else JsonObject(\"1e+30\") }\nfunction Target using v(x: Int[0,1]): Boolean pure { Piece(x) = JsonObject(\"1.5\") }\n",
+    ] {
+        let complete = with_callable_source(u64::MAX, declarations, |input, request, budget| {
+            input.prepare_model_based_target(&request).unwrap();
+            assert_eq!(input.model_test_preparation.lock().unwrap().entries.len(), 1);
+            let paid = budget.lock().unwrap().consumed().work;
+            paid
+        });
+        with_callable_source(complete - 1, declarations, |input, request, budget| {
+            native_denial(input.prepare_model_based_target(&request).unwrap_err());
+            assert!(
+                input.model_test_preparation.lock().unwrap().entries.is_empty(),
+                "an actual failed literal preparation must not publish its tuple"
+            );
+            assert!(budget.lock().unwrap().first_unpaid().is_some());
+        });
+    }
 }
 
 fn native_denial(error: ModelBasedTestError) {
