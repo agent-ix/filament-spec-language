@@ -932,7 +932,7 @@ dependencies = [
 [[package]]
 name = "filament-checked"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=84326a0eab4f6bf5d961f37e9056f7cf1ee1b232#84326a0eab4f6bf5d961f37e9056f7cf1ee1b232"
+source = "git+https://github.com/agent-ix/filament-eval?rev=212ba64f3a48521347e781b8c9394747525b30f5#212ba64f3a48521347e781b8c9394747525b30f5"
 dependencies = [
  "filament-exact",
  "filament-semantic-value",
@@ -945,7 +945,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.3"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=ee947e3a85663936d5bc8b27ac2210e2443b9a30#ee947e3a85663936d5bc8b27ac2210e2443b9a30"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=965cb952d5c6190766954cf1fdc6b95d1407b4ee#965cb952d5c6190766954cf1fdc6b95d1407b4ee"
 dependencies = [
  "filament-canonical",
  "filament-exact",
@@ -971,7 +971,7 @@ dependencies = [
 [[package]]
 name = "filament-eval"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=84326a0eab4f6bf5d961f37e9056f7cf1ee1b232#84326a0eab4f6bf5d961f37e9056f7cf1ee1b232"
+source = "git+https://github.com/agent-ix/filament-eval?rev=212ba64f3a48521347e781b8c9394747525b30f5#212ba64f3a48521347e781b8c9394747525b30f5"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -984,7 +984,7 @@ dependencies = [
 [[package]]
 name = "filament-eval-corpus"
 version = "0.1.7"
-source = "git+https://github.com/agent-ix/filament-eval?rev=84326a0eab4f6bf5d961f37e9056f7cf1ee1b232#84326a0eab4f6bf5d961f37e9056f7cf1ee1b232"
+source = "git+https://github.com/agent-ix/filament-eval?rev=212ba64f3a48521347e781b8c9394747525b30f5#212ba64f3a48521347e781b8c9394747525b30f5"
 dependencies = [
  "filament-eval",
  "filament-exact",
@@ -996,8 +996,8 @@ dependencies = [
 
 [[package]]
 name = "filament-exact"
-version = "0.3.0"
-source = "git+https://github.com/agent-ix/filament-exact?rev=d4d9096c732b1e6c374c502eb9f53f9a98b148f6#d4d9096c732b1e6c374c502eb9f53f9a98b148f6"
+version = "0.3.1"
+source = "git+https://github.com/agent-ix/filament-exact?rev=126fb3e343d1f54243a14b79f2c0b15b42639d64#126fb3e343d1f54243a14b79f2c0b15b42639d64"
 dependencies = [
  "allocator-api2",
  "arrayvec",
@@ -1018,8 +1018,8 @@ dependencies = [
 
 [[package]]
 name = "filament-mltl"
-version = "0.2.0"
-source = "git+https://github.com/agent-ix/filament-mltl?rev=82b3b86fadc2416247b67ec1e08382de82d032fa#82b3b86fadc2416247b67ec1e08382de82d032fa"
+version = "0.2.1"
+source = "git+https://github.com/agent-ix/filament-mltl?rev=9b6c5f4bceabf65bf735c823436d70d297c11ddc#9b6c5f4bceabf65bf735c823436d70d297c11ddc"
 dependencies = [
  "filament-observation",
  "serde",
@@ -1032,8 +1032,8 @@ dependencies = [
 
 [[package]]
 name = "filament-observation"
-version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-observation?rev=802cb0601eb36323111d00d49659f2c4a5529c99#802cb0601eb36323111d00d49659f2c4a5529c99"
+version = "0.1.2"
+source = "git+https://github.com/agent-ix/filament-observation?rev=3c152b728ecb5c0015b1cad8e0308503a8cd54c0#3c152b728ecb5c0015b1cad8e0308503a8cd54c0"
 dependencies = [
  "filament-canonical",
  "filament-exact",
@@ -1046,7 +1046,7 @@ dependencies = [
 [[package]]
 name = "filament-semantic-value"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3#39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=8414e7dc96b94bd46938c0ce7bde45a8f4c0cd02#8414e7dc96b94bd46938c0ce7bde45a8f4c0cd02"
 dependencies = [
  "filament-canonical",
  "filament-exact",
@@ -2482,7 +2482,7 @@ dependencies = [
 [[package]]
 name = "fsv-failing-allocator"
 version = "0.0.0"
-source = "git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3#39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=8414e7dc96b94bd46938c0ce7bde45a8f4c0cd02#8414e7dc96b94bd46938c0ce7bde45a8f4c0cd02"
 
 [[package]]
 name = "futures-core"
