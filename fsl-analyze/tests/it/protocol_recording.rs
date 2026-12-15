@@ -70,8 +70,8 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
             output_bytes: u64::MAX,
         },
     );
-    assert_eq!(left.obligations.len(), right.obligations.len());
-    for (left, right) in left.obligations.iter().zip(&right.obligations) {
+    assert_eq!(left.obligations().len(), right.obligations().len());
+    for (left, right) in left.obligations().iter().zip(right.obligations()) {
         assert_eq!(left.obligation, right.obligation);
         assert_eq!(left.verdict, right.verdict);
         assert_eq!(left.cause, right.cause);
@@ -90,17 +90,17 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
         assert_eq!(left.violations.as_slice(), right.violations.as_slice());
         assert_eq!(left.awaiting.as_slice(), right.awaiting.as_slice());
     }
-    assert_eq!(left.closure.state, right.closure.state);
-    assert_eq!(left.closure.producer, right.closure.producer);
-    assert_eq!(left.closure.premises.len(), right.closure.premises.len());
-    for (left, right) in left.closure.premises.iter().zip(&right.closure.premises) {
+    assert_eq!(left.closure().state, right.closure().state);
+    assert_eq!(left.closure().producer, right.closure().producer);
+    assert_eq!(left.closure().premises.len(), right.closure().premises.len());
+    for (left, right) in left.closure().premises.iter().zip(&right.closure().premises) {
         assert_eq!(left.kind, right.kind);
         assert_eq!(left.instance, right.instance);
         assert_eq!(left.node, right.node);
         assert_eq!(left.role_instance, right.role_instance);
     }
-    assert_eq!(left.facts.len(), right.facts.len());
-    for (left, right) in left.facts.iter().zip(&right.facts) {
+    assert_eq!(left.facts().len(), right.facts().len());
+    for (left, right) in left.facts().iter().zip(right.facts()) {
         use fsl_analyze::protocol_analysis::recording::RecordingFact;
         match (left, right) {
             (
@@ -228,11 +228,11 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
             _ => panic!("recording fact variant parity"),
         }
     }
-    assert_eq!(left.global.label, right.global.label);
-    assert_eq!(left.global.basis, right.global.basis);
-    assert_eq!(left.global.complete, right.global.complete);
-    assert_eq!(left.global.cause, right.global.cause);
-    assert_eq!(left.trace_position, right.trace_position);
+    assert_eq!(left.global().label, right.global().label);
+    assert_eq!(left.global().basis, right.global().basis);
+    assert_eq!(left.global().complete, right.global().complete);
+    assert_eq!(left.global().cause, right.global().cause);
+    assert_eq!(left.trace_position(), right.trace_position());
     match (left.native_facts(), right.native_facts()) {
         (Some(left), Some(right)) => {
             assert_eq!(left.evidence_refusal(), right.evidence_refusal());
@@ -285,7 +285,7 @@ fn origin_recording_requires_selection_and_inherits_the_exact_header_key() {
     )
     .unwrap();
     assert!(assessment
-        .obligations
+        .obligations()
         .iter()
         .any(|row| { row.obligation.instance.as_ref() == Some(&workflow_key()) }));
     let wrong_header = assess_recording(
@@ -478,9 +478,9 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .expect("the actual first causal prefix");
     assert!(first.owner_refusal().is_none());
     assert!(first.evidence_refusal().is_none());
-    assert!(prefixes[0].obligations.iter().any(|row| row.witness == [1]));
+    assert!(prefixes[0].obligations().iter().any(|row| row.witness == [1]));
     assert!(prefixes[0]
-        .obligations
+        .obligations()
         .iter()
         .flat_map(|row| &row.witness)
         .all(|index| *index == 1));
@@ -526,11 +526,11 @@ fn empty_on_each_selection_binds_no_instance_and_supplies_no_lifecycle_authority
     for bindings in [None, Some(&empty)] {
         let assessment =
             assess_recording(&package, run.to_string().as_bytes(), None, bindings).unwrap();
-        assert_eq!(assessment.global.label, "inconclusive");
-        assert_eq!(assessment.global.cause.as_deref(), Some("incomplete-input"));
-        assert!(!assessment.global.complete);
+        assert_eq!(assessment.global().label, "inconclusive");
+        assert_eq!(assessment.global().cause.as_deref(), Some("incomplete-input"));
+        assert!(!assessment.global().complete);
         assert!(assessment
-            .obligations
+            .obligations()
             .iter()
             .all(|row| row.obligation.instance.is_none()));
     }
@@ -799,12 +799,12 @@ fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
     )
     .expect("readable run");
     assert_eq!(
-        assessed.global.label, "proved",
+        assessed.global().label, "proved",
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
     assert!(assessed
-        .obligations
+        .obligations()
         .iter()
         .all(|entry| entry.verdict == RecordingVerdict::Satisfied));
 
@@ -819,14 +819,14 @@ fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
     )
     .expect("readable run");
     assert_eq!(
-        assessed.global.label, "inconclusive",
+        assessed.global().label, "inconclusive",
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
-    assert!(assessed.obligations.iter().any(|entry| {
+    assert!(assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "control" && entry.verdict == RecordingVerdict::Pending
     }));
-    assert!(assessed.obligations.iter().any(|entry| {
+    assert!(assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "closure" && entry.verdict == RecordingVerdict::Pending
     }));
 }
@@ -866,11 +866,11 @@ fn a_false_control_guard_on_a_second_instance_refutes() {
     let assessed =
         assess_recording(&package, run.to_string().as_bytes(), None, None).expect("readable run");
     assert_eq!(
-        assessed.global.label, "refuted",
+        assessed.global().label, "refuted",
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
-    assert!(assessed.obligations.iter().any(|entry| {
+    assert!(assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "control"
             && entry.obligation.instance.as_ref() == Some(&second_workflow_key())
             && entry.obligation.node.as_deref() == Some("Flow::Main::Decide")
@@ -900,11 +900,11 @@ fn an_empty_closed_recording_does_not_prove_vacuously() {
     )
     .expect("readable run");
     assert_ne!(
-        assessed.global.label, "proved",
+        assessed.global().label, "proved",
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
-    assert!(assessed.obligations.iter().any(|entry| {
+    assert!(assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "closure" && entry.verdict == RecordingVerdict::Violated
     }));
 }
@@ -927,14 +927,14 @@ fn an_incomplete_closure_is_admitted_and_keeps_closure_pending() {
         None,
     )
     .expect("incomplete is an admitted closure state");
-    assert_eq!(assessed.closure.state, "incomplete");
+    assert_eq!(assessed.closure().state, "incomplete");
     assert_eq!(
-        assessed.global.label, "inconclusive",
+        assessed.global().label, "inconclusive",
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
-    assert!(!assessed.global.complete);
-    assert!(assessed.obligations.iter().any(|entry| {
+    assert!(!assessed.global().complete);
+    assert!(assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "closure" && entry.verdict == RecordingVerdict::Pending
     }));
 }
@@ -990,7 +990,7 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
             role_instance: Some(role_instance(identity)),
         };
     assert_eq!(
-        assessed.closure.premises,
+        assessed.closure().premises,
         vec![
             fsl_analyze::protocol_analysis::recording::RecordingPremise {
                 kind: fsl_analyze::protocol_analysis::recording::RecordingPremiseKind::Execution,
@@ -1005,15 +1005,15 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
         ]
     );
     assert_eq!(
-        assessed.global.label, "inconclusive",
+        assessed.global().label, "inconclusive",
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
-    assert!(!assessed.global.complete);
-    assert!(assessed.obligations.iter().any(|entry| {
+    assert!(!assessed.global().complete);
+    assert!(assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "closure" && entry.verdict == RecordingVerdict::Pending
     }));
-    assert!(assessed.obligations.iter().any(|entry| {
+    assert!(assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "join"
             && entry.obligation.node.as_deref() == Some("R::Main::Both")
             && entry.verdict == RecordingVerdict::Satisfied
@@ -1102,13 +1102,13 @@ fn fanout_join_policies_do_not_reuse_a_member_closure_for_another_member() {
         )
         .expect("readable partial fan-out closure");
         assert!(
-            assessed.obligations.iter().any(|entry| {
+            assessed.obligations().iter().any(|entry| {
                 entry.obligation.kind == "join"
                     && entry.obligation.node.as_deref() == Some("R::Main::Both")
                     && entry.verdict == RecordingVerdict::Pending
             }),
             "policy {policy}: {:#?}",
-            assessed.obligations
+            assessed.obligations()
         );
     }
 }
@@ -1162,7 +1162,7 @@ fn a_declared_but_wrongly_owned_role_is_an_unexpected_observation() {
     )
     .expect("known role and node");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "enabledness"
                 && entry.verdict == RecordingVerdict::Violated
                 && entry.cause
@@ -1170,7 +1170,7 @@ fn a_declared_but_wrongly_owned_role_is_an_unexpected_observation() {
                 && entry.witness == [0]
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -1195,7 +1195,7 @@ fn a_node_repeated_outside_a_repeat_is_unexpected() {
         None,
     )
     .expect("readable run");
-    assert!(assessed.obligations.iter().any(|entry| {
+    assert!(assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "enabledness"
             && entry.obligation.node.as_deref() == Some("Flow::Main::Placed")
             && entry.verdict == RecordingVerdict::Violated
@@ -1229,11 +1229,11 @@ fn two_cases_of_one_choice_are_not_a_single_decision() {
     )
     .expect("readable run");
     assert_eq!(
-        assessed.global.label, "refuted",
+        assessed.global().label, "refuted",
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
-    assert!(assessed.obligations.iter().any(|entry| {
+    assert!(assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "enabledness"
             && entry.obligation.node.as_deref() == Some("Flow::Main::Decide::no")
             && entry.verdict == RecordingVerdict::Violated
@@ -1264,9 +1264,9 @@ fn a_send_in_an_unselected_choice_branch_is_unexpected() {
         None,
     )
     .expect("known send node");
-    assert_eq!(assessed.global.label, "refuted");
+    assert_eq!(assessed.global().label, "refuted");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "enabledness"
                 && entry.verdict == RecordingVerdict::Violated
                 && entry.cause
@@ -1274,7 +1274,7 @@ fn a_send_in_an_unselected_choice_branch_is_unexpected() {
                 && entry.witness == [0]
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -1307,11 +1307,11 @@ fn a_closed_path_does_not_require_actions_in_an_unselected_case() {
     )
     .expect("readable run");
     assert_ne!(
-        assessed.global.label, "refuted",
+        assessed.global().label, "refuted",
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
-    assert!(!assessed.obligations.iter().any(|entry| {
+    assert!(!assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "causal-edge"
             && entry
                 .obligation
@@ -1351,7 +1351,7 @@ fn a_false_bound_event_constraint_is_a_violated_obligation() {
     )
     .expect("known event node");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "constraint"
                 && entry.obligation.node.as_deref() == Some("Flow::Main::Placed")
                 && entry.verdict == RecordingVerdict::Violated
@@ -1360,7 +1360,7 @@ fn a_false_bound_event_constraint_is_a_violated_obligation() {
                 && entry.witness == [0]
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -1410,15 +1410,15 @@ fn receive_before_send_is_a_causal_order_violation() {
         None,
     )
     .expect("well-formed recording");
-    assert_eq!(assessed.global.label, "refuted");
+    assert_eq!(assessed.global().label, "refuted");
     assert_eq!(
-        assessed.trace_position,
+        assessed.trace_position(),
         Some(0),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "causal-order"
                 && entry.verdict == RecordingVerdict::Violated
                 && entry.cause
@@ -1426,7 +1426,7 @@ fn receive_before_send_is_a_causal_order_violation() {
                 && entry.witness == [0, 3]
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -1457,24 +1457,24 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
 
     let out_of_window = assess(json!({"c": 130}), "open");
     assert!(
-        out_of_window.obligations.iter().any(|entry| {
+        out_of_window.obligations().iter().any(|entry| {
             entry.obligation.kind == "window"
                 && entry.verdict == RecordingVerdict::Violated
                 && entry.witness == [0]
         }),
         "{:#?}",
-        out_of_window.obligations
+        out_of_window.obligations()
     );
 
     let missing_reading = assess(json!({}), "open");
     assert!(
-        missing_reading.obligations.iter().any(|entry| {
+        missing_reading.obligations().iter().any(|entry| {
             entry.obligation.kind == "window"
                 && entry.verdict == RecordingVerdict::Pending
                 && entry.witness.is_empty()
         }),
         "{:#?}",
-        missing_reading.obligations
+        missing_reading.obligations()
     );
     let serialized = serde_json::to_value(&missing_reading).expect("assessment serializes");
     let window = serialized["obligations"]
@@ -1487,7 +1487,7 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
 
     let closed_missing = assess(json!({}), "closed");
     let window = closed_missing
-        .obligations
+        .obligations()
         .iter()
         .find(|entry| entry.obligation.kind == "window")
         .expect("window row");
@@ -1532,19 +1532,19 @@ fn assert_duplicate_effects(assessment: &RecordingAssessment, expected: &[[usize
     use fsl_analyze::protocol_analysis::recording::RecordingCause;
 
     let rows: Vec<_> = assessment
-        .obligations
+        .obligations()
         .iter()
         .filter(|row| row.obligation.kind == "duplicate-effect")
         .collect();
     assert_eq!(rows.len(), expected.len(), "{rows:?}");
     if !rows.is_empty() {
-        assert_eq!(assessment.global.label, "refuted");
+        assert_eq!(assessment.global().label, "refuted");
     }
     for pair in rows.windows(2) {
         assert_ne!(pair[0].publication_key, pair[1].publication_key);
     }
     let facts: Vec<_> = assessment
-        .facts
+        .facts()
         .iter()
         .filter_map(|fact| match fact {
             RecordingFact::DuplicateBusinessEffect { observations, .. } => Some(observations),
@@ -1592,7 +1592,7 @@ fn assert_m_z_a(package: &fsl_package::CheckedPackage, [m, z, a]: [usize; 3]) {
     .expect("independent observer");
     assert_duplicate_effects(&assessment, &[[m, z], [m, a]]);
     let keys: Vec<_> = assessment
-        .facts
+        .facts()
         .iter()
         .filter_map(|fact| match fact {
             RecordingFact::DuplicateBusinessEffect {
@@ -1667,7 +1667,7 @@ fn duplicate_effect_equal_replay_adds_no_obligation() {
     let effect = paid_effect("z", "op");
     let assessment = assess_paid(json!([effect, effect]));
     assert_duplicate_effects(&assessment, &[]);
-    assert!(assessment.facts.iter().any(|fact| matches!(
+    assert!(assessment.facts().iter().any(|fact| matches!(
         fact,
         RecordingFact::ReplayedObservation {
             observations: 2,
@@ -1765,7 +1765,7 @@ fn two_effect_keys_for_one_paid_occurrence_report_a_duplicate_fact() {
     ]));
 
     let duplicates: Vec<_> = assessed
-        .facts
+        .facts()
         .iter()
         .filter_map(|fact| match fact {
             RecordingFact::DuplicateBusinessEffect {
@@ -1778,7 +1778,7 @@ fn two_effect_keys_for_one_paid_occurrence_report_a_duplicate_fact() {
             _ => None,
         })
         .collect();
-    assert_eq!(duplicates.len(), 1, "{:#?}", assessed.facts);
+    assert_eq!(duplicates.len(), 1, "{:#?}", assessed.facts());
     assert_eq!(duplicates[0].0, &Some(json!("registration-1")));
     assert_eq!(duplicates[0].1.instance, workflow_key());
     assert_eq!(duplicates[0].1.node, "Pay::Main::Paid");
@@ -1786,7 +1786,7 @@ fn two_effect_keys_for_one_paid_occurrence_report_a_duplicate_fact() {
     assert_eq!(duplicates[0].1.ordinal, 0);
     assert_eq!(duplicates[0].2, &vec![json!("effect-1"), json!("effect-2")]);
     assert_eq!(duplicates[0].3, "duplicate");
-    let facts = serde_json::to_value(&assessed.facts).expect("facts serialize");
+    let facts = serde_json::to_value(assessed.facts()).expect("facts serialize");
     assert!(facts.as_array().is_some_and(|facts| {
         facts
             .iter()
@@ -1825,7 +1825,7 @@ fn failed_attempt_then_successful_retry_has_one_effect_and_no_duplicate() {
             )
             .expect("readable forward attempts with original recovery evidence");
             let attempts: Vec<_> = assessed
-                .facts
+                .facts()
                 .iter()
                 .filter(|fact| matches!(fact, RecordingFact::AttemptOutcome { .. }))
                 .collect();
@@ -1843,7 +1843,7 @@ fn failed_attempt_then_successful_retry_has_one_effect_and_no_duplicate() {
                 ])
             );
             let successful_forward: Vec<_> = assessed
-                .facts
+                .facts()
                 .iter()
                 .filter_map(|fact| match fact {
                     RecordingFact::AttemptOutcome {
@@ -1868,11 +1868,11 @@ fn failed_attempt_then_successful_retry_has_one_effect_and_no_duplicate() {
             assert_eq!(effects[0]["keys"]["registration"], "registration-1");
             assert_eq!(effects[0]["occurrence"], json!({"path":[], "ordinal":0}));
             assert!(!assessed
-                .facts
+                .facts()
                 .iter()
                 .any(|fact| matches!(fact, RecordingFact::DuplicateBusinessEffect { .. })));
             let recoveries: Vec<_> = assessed
-                .facts
+                .facts()
                 .iter()
                 .filter(|fact| matches!(fact, RecordingFact::Recovery { .. }))
                 .collect();
@@ -1919,7 +1919,7 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
             )
             .expect("readable forward attempts with original recovery evidence");
             let attempts: Vec<_> = assessed
-                .facts
+                .facts()
                 .iter()
                 .filter(|fact| matches!(fact, RecordingFact::AttemptOutcome { .. }))
                 .collect();
@@ -1937,7 +1937,7 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
                 ])
             );
             let successful_forward: Vec<_> = assessed
-                .facts
+                .facts()
                 .iter()
                 .filter_map(|fact| match fact {
                     RecordingFact::AttemptOutcome {
@@ -1967,7 +1967,7 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
                 assert_eq!(effect["occurrence"], json!({"path":[], "ordinal":0}));
             }
             let duplicates: Vec<_> = assessed
-                .facts
+                .facts()
                 .iter()
                 .filter_map(|fact| match fact {
                     RecordingFact::DuplicateBusinessEffect {
@@ -1980,7 +1980,7 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(duplicates.len(), 1, "{:#?}", assessed.facts);
+            assert_eq!(duplicates.len(), 1, "{:#?}", assessed.facts());
             let (registration, occurrence, keys, value) = duplicates[0];
             assert_eq!(registration, &Some(json!("registration-1")));
             assert_eq!(occurrence.instance, workflow_key());
@@ -1990,7 +1990,7 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
             assert_eq!(keys, &vec![json!("effect-1"), json!("effect-2")]);
             assert_eq!(value, "duplicate");
             let recoveries: Vec<_> = assessed
-                .facts
+                .facts()
                 .iter()
                 .filter(|fact| matches!(fact, RecordingFact::Recovery { .. }))
                 .collect();
@@ -2016,25 +2016,25 @@ fn distinct_effect_occurrences_and_repeated_effect_keys_are_not_duplicates() {
         second_occurrence
     ]));
     assert!(!distinct
-        .facts
+        .facts()
         .iter()
         .any(|fact| matches!(fact, RecordingFact::DuplicateBusinessEffect { .. })));
 
     let repeated_effect = paid_effect("effect-replayed", "operation-replayed");
     let replayed = assess_paid(json!([repeated_effect.clone(), repeated_effect]));
     assert!(!replayed
-        .facts
+        .facts()
         .iter()
         .any(|fact| matches!(fact, RecordingFact::DuplicateBusinessEffect { .. })));
     assert_eq!(
         replayed
-            .facts
+            .facts()
             .iter()
             .filter(|fact| matches!(fact, RecordingFact::ReplayedObservation { .. }))
             .count(),
         1,
         "{:#?}",
-        replayed.facts
+        replayed.facts()
     );
 }
 
@@ -2043,7 +2043,7 @@ fn distinct_effect_occurrences_and_repeated_effect_keys_are_not_duplicates() {
 #[test]
 fn v1_protocol_017_duplicate_delivery_is_classified_against_the_channel_premise() {
     let admitted = assess_duplicate_delivery("at-least-once");
-    assert!(admitted.facts.iter().any(|fact| matches!(
+    assert!(admitted.facts().iter().any(|fact| matches!(
         fact,
         RecordingFact::DuplicateDelivery {
             channel,
@@ -2052,7 +2052,7 @@ fn v1_protocol_017_duplicate_delivery_is_classified_against_the_channel_premise(
             ..
         } if channel == "Order" && delivery_keys == &vec![json!("d-0"), json!("d-1")] && value == "duplicate"
     )));
-    assert!(admitted.obligations.iter().any(|entry| {
+    assert!(admitted.obligations().iter().any(|entry| {
         entry.obligation.kind == "channel-premise"
             && entry.obligation.node.as_deref() == Some("Order")
             && entry.verdict == RecordingVerdict::Pending
@@ -2068,10 +2068,10 @@ fn v1_protocol_017_duplicate_delivery_is_classified_against_the_channel_premise(
 
     let refused = assess_duplicate_delivery("exactly-once-premise");
     assert!(refused
-        .facts
+        .facts()
         .iter()
         .any(|fact| matches!(fact, RecordingFact::DuplicateDelivery { .. })));
-    assert!(refused.obligations.iter().any(|entry| {
+    assert!(refused.obligations().iter().any(|entry| {
         entry.obligation.kind == "channel-premise"
             && entry.obligation.node.as_deref() == Some("Order")
             && entry.verdict == RecordingVerdict::Violated
@@ -2105,7 +2105,7 @@ fn a_closed_empty_recording_reports_static_causal_edges_as_missing() {
     )
     .expect("empty recording remains assessable");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "causal-edge"
                 && entry.verdict == RecordingVerdict::Violated
                 && entry.cause
@@ -2113,7 +2113,7 @@ fn a_closed_empty_recording_reports_static_causal_edges_as_missing() {
                 && entry.witness.is_empty()
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -2136,7 +2136,7 @@ fn compensation_windows_are_assessed_for_each_instance() {
     let assessed =
         assess_recording(&package, run.to_string().as_bytes(), None, None).expect("readable run");
     let windows = assessed
-        .obligations
+        .obligations()
         .iter()
         .filter(|entry| entry.obligation.kind == "window")
         .collect::<Vec<_>>();
@@ -2170,14 +2170,14 @@ fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_sa
     )
     .expect("readable open paid recording");
     assert!(
-        assessed_open.obligations.iter().any(|entry| {
+        assessed_open.obligations().iter().any(|entry| {
             entry.obligation.kind == "compensation"
                 && entry.verdict == RecordingVerdict::Pending
                 && entry.awaiting == ["compensation-effect".to_owned()]
                 && entry.witness == [0]
         }),
         "{:#?}",
-        assessed_open.obligations
+        assessed_open.obligations()
     );
 
     let mut closed = open;
@@ -2194,7 +2194,7 @@ fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_sa
     )
     .expect("readable paid recording");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "compensation"
                 && entry.obligation.instance.as_ref() == Some(&workflow_key())
                 && entry.verdict == RecordingVerdict::Satisfied
@@ -2203,7 +2203,7 @@ fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_sa
                 && entry.witness == [0]
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -2239,7 +2239,7 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
             )
             .expect("equal replay");
             let replay_entry = replay_assessed
-                .obligations
+                .obligations()
                 .iter()
                 .find(|entry| entry.obligation.kind == "compensation")
                 .expect("registration obligation");
@@ -2260,7 +2260,7 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
             )
             .expect("readable retry run");
             let retry_entry = retry_assessed
-                .obligations
+                .obligations()
                 .iter()
                 .find(|entry| entry.obligation.kind == "compensation")
                 .expect("registration obligation");
@@ -2285,7 +2285,7 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
             )
             .expect("readable ordering violation");
             let before_entry = before_assessed
-                .obligations
+                .obligations()
                 .iter()
                 .find(|entry| entry.obligation.kind == "compensation")
                 .expect("registration obligation");
@@ -2317,7 +2317,7 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
             )
             .expect("closed compensation attempt missing recovery");
             let missing_entry = missing_assessed
-                .obligations
+                .obligations()
                 .iter()
                 .find(|entry| entry.obligation.kind == "compensation")
                 .expect("registration obligation");
@@ -2353,7 +2353,7 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
             )
             .expect("three compensation ordering violations are assessed");
             let entry = assessed
-                .obligations
+                .obligations()
                 .iter()
                 .find(|entry| entry.obligation.kind == "compensation")
                 .expect("one compensation obligation");
@@ -2491,7 +2491,7 @@ fn closed_compensation_without_forward_effect_is_misordered() {
             )
             .expect("readable closed recording");
             let entry = assessed
-                .obligations
+                .obligations()
                 .iter()
                 .find(|entry| entry.obligation.kind == "compensation")
                 .expect("compensation entry");
@@ -2525,7 +2525,7 @@ fn an_unregistered_compensation_is_not_required_when_its_effect_was_not_observed
     )
     .expect("readable paid recording");
     assert!(!assessed
-        .obligations
+        .obligations()
         .iter()
         .any(|entry| entry.obligation.kind == "compensation"));
 }
@@ -2560,13 +2560,13 @@ fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
             )
             .expect("readable run");
             assert!(
-                assessed.obligations.iter().any(|entry| {
+                assessed.obligations().iter().any(|entry| {
                     entry.obligation.kind == "compensation"
                         && entry.verdict == RecordingVerdict::Satisfied
                         && entry.witness == [2, 0, 1]
                 }),
                 "{:#?}",
-                assessed.obligations
+                assessed.obligations()
             );
         },
     );
@@ -2637,7 +2637,7 @@ fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_select
                 )
                 .expect("recording");
                 let entry = assessment
-                    .obligations
+                    .obligations()
                     .iter()
                     .find(|entry| entry.obligation.kind == "compensation")
                     .expect("compensation row");
@@ -2646,7 +2646,7 @@ fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_select
                 let direct = serde_json::to_value(entry).expect("direct compensation row");
                 assert_eq!(direct["attempt_outcomes"], outcomes);
                 let mut labels: Vec<_> = assessment
-                    .facts
+                    .facts()
                     .iter()
                     .filter_map(|fact| match fact {
                         RecordingFact::AttemptOutcome { outcome, .. } => Some(outcome.as_str()),
@@ -2665,7 +2665,7 @@ fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_select
 fn direct_compensation_without_attempts_keeps_the_empty_attempt_array() {
     let assessment = assess_paid(json!([paid_effect("effect-1", "operation-1")]));
     let mut compensation_count = 0;
-    for entry in &assessment.obligations {
+    for entry in assessment.obligations() {
         let direct = serde_json::to_value(entry).expect("direct obligation");
         if entry.obligation.kind == "compensation" {
             compensation_count += 1;
@@ -2693,7 +2693,7 @@ fn compensation_attempts_require_the_original_closed_outcome_label() {
         )
         .expect("admitted FR-236 attempt label");
         let entry = assessment
-            .obligations
+            .obligations()
             .iter()
             .find(|entry| entry.obligation.kind == "compensation")
             .expect("compensation row");
@@ -2761,7 +2761,7 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
     )
     .expect("readable run");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "channel-premise"
                 && entry.obligation.node.as_deref() == Some("Order")
                 && entry.verdict == RecordingVerdict::Violated
@@ -2769,7 +2769,7 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
                     == Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Missing)
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 
     let zero_capacity = base.replace("capacity 4", "capacity 0");
@@ -2778,7 +2778,7 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
     let assessed = assess_recording(&package, open.as_bytes(), Some(&workflow_key()), None)
         .expect("readable run");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "channel-premise"
                 && entry.obligation.node.as_deref() == Some("Order")
                 && entry.verdict == RecordingVerdict::Violated
@@ -2786,7 +2786,7 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
                     == Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Unexpected)
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 
     let loss_source = base
@@ -2816,7 +2816,7 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
     )
     .expect("readable run");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "channel-premise"
                 && entry.obligation.node.as_deref() == Some("Order")
                 && entry.verdict == RecordingVerdict::Violated
@@ -2824,7 +2824,7 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
                     == Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Missing)
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -2854,14 +2854,14 @@ fn a_receive_correlated_to_a_send_on_another_channel_is_wrongly_correlated() {
         None,
     )
     .expect("the cross-channel correlation is a conformance violation");
-    assert!(assessed.obligations.iter().any(|entry| {
+    assert!(assessed.obligations().iter().any(|entry| {
         entry.obligation.kind == "channel-premise"
             && entry.obligation.node.as_deref() == Some("Order")
             && entry.verdict == RecordingVerdict::Violated
             && entry.cause
                 == Some(fsl_analyze::protocol_analysis::recording::RecordingCause::WronglyCorrelated)
             && entry.witness == [1, 0]
-    }), "{:#?}", assessed.obligations);
+    }), "{:#?}", assessed.obligations());
 }
 
 /// Trace: control obligations.
@@ -2894,7 +2894,7 @@ fn repeat_control_reports_a_run_over_its_checked_maximum() {
     )
     .expect("readable run");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "control"
                 && entry.obligation.node.as_deref() == Some("Pay::Main::Loop")
                 && entry.verdict == RecordingVerdict::Violated
@@ -2902,7 +2902,7 @@ fn repeat_control_reports_a_run_over_its_checked_maximum() {
                     == Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Duplicated)
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -2936,13 +2936,13 @@ fn repeated_nodes_within_the_checked_repeat_bound_remain_enabled() {
     )
     .expect("readable run");
     assert!(
-        !assessed.obligations.iter().any(|entry| {
+        !assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "enabledness"
                 && entry.obligation.node.as_deref() == Some("Pay::Main::Loop::Body::Paid")
                 && entry.verdict == RecordingVerdict::Violated
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -2973,19 +2973,19 @@ fn mixed_cases_across_repeat_iterations_remain_pending() {
     )
     .expect("readable run");
     assert_ne!(
-        assessed.global.label, "refuted",
+        assessed.global().label, "refuted",
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "control"
                 && entry.obligation.node.as_deref() == Some("Pay::Main::Loop::Body::Decide")
                 && entry.obligation.instance.as_ref() == Some(&workflow_key())
                 && entry.verdict == RecordingVerdict::Pending
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -3021,14 +3021,14 @@ fn fanout_choice_guard_uses_the_binder_for_its_role_instance() {
     )
     .expect("readable replicated-role choice observations");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "control"
                 && entry.obligation.node.as_deref() == Some("R::Main::Decide")
                 && entry.verdict == RecordingVerdict::Violated
                 && entry.witness == [2, 3]
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -3075,7 +3075,7 @@ fn repeated_same_case_checks_each_guard_observation() {
     )
     .expect("readable repeated-choice recording");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "control"
                 && entry.obligation.node.as_deref() == Some("Flow::Main::Loop::Body::Decide")
                 && entry.verdict == RecordingVerdict::Violated
@@ -3083,7 +3083,7 @@ fn repeated_same_case_checks_each_guard_observation() {
                 && entry.witness.contains(&5)
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
     let ws = crate::analyze_cli_support::Workspace::new("native-repeated-constraint-order");
     let mut run = run;
@@ -3116,14 +3116,14 @@ fn repeated_same_case_checks_each_guard_observation() {
     let item = result.item(0);
     assert_eq!(
         crate::analyze_cli_support::label(&item),
-        assessed.global.label,
+        assessed.global().label,
         "{}",
         result.document()
     );
-    assert_eq!(item["global"]["complete"], assessed.global.complete);
+    assert_eq!(item["global"]["complete"], assessed.global().complete);
     assert_eq!(
         item["counterexample"]["trace_position"],
-        json!(assessed.trace_position)
+        json!(assessed.trace_position())
     );
     let rows = item["obligations"]
         .as_array()
@@ -3171,13 +3171,13 @@ fn parallel_join_obligation_reads_branch_closure_premises() {
     )
     .expect("readable run");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "join"
                 && entry.obligation.node.as_deref() == Some("Flow::Main::Both")
                 && entry.verdict == RecordingVerdict::Satisfied
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -3208,13 +3208,13 @@ fn check_control_evaluates_its_checked_body_against_prior_recorded_state() {
         )
         .expect("readable run");
         assert!(
-            assessed.obligations.iter().any(|entry| {
+            assessed.obligations().iter().any(|entry| {
                 entry.obligation.kind == "control"
                     && entry.obligation.node.as_deref() == Some("Pay::Main::Gate")
                     && entry.verdict == expected
             }),
             "{condition}: {:#?}",
-            assessed.obligations
+            assessed.obligations()
         );
     }
 }
@@ -3253,13 +3253,13 @@ fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
     )
     .expect("readable run");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "join"
                 && entry.obligation.node.as_deref() == Some("Flow::Main::Both")
                 && entry.verdict == RecordingVerdict::Satisfied
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 
     let mut incomplete = run;
@@ -3307,7 +3307,7 @@ fn v1_protocol_017_fifo_channel_premise_detects_reversed_delivery_order() {
     )
     .expect("readable run");
     assert!(
-        assessed.obligations.iter().any(|entry| {
+        assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "channel-premise"
                 && entry.obligation.node.as_deref() == Some("Order")
                 && entry.verdict == RecordingVerdict::Violated
@@ -3315,7 +3315,7 @@ fn v1_protocol_017_fifo_channel_premise_detects_reversed_delivery_order() {
                     == Some(fsl_analyze::protocol_analysis::recording::RecordingCause::Misordered)
         }),
         "{:#?}",
-        assessed.obligations
+        assessed.obligations()
     );
 }
 
@@ -3336,12 +3336,12 @@ fn closure_workflow_premise_is_retained_as_recorded_fact() {
         None,
     )
     .expect("readable run");
-    assert_eq!(assessed.closure.premises.len(), 1);
+    assert_eq!(assessed.closure().premises.len(), 1);
     assert_eq!(
-        assessed.closure.premises[0].kind,
+        assessed.closure().premises[0].kind,
         fsl_analyze::protocol_analysis::recording::RecordingPremiseKind::Workflow
     );
-    assert_eq!(assessed.closure.premises[0].node, "Pay::Main::Spend");
+    assert_eq!(assessed.closure().premises[0].node, "Pay::Main::Spend");
 }
 
 /// The order protocol requiring a guarded `on each` clause over `Ack` whose
@@ -3379,12 +3379,12 @@ fn requirement_item(closure: &str) -> (RecordingVerdict, RecordingGlobalResult) 
     )
     .expect("readable run");
     let verdict = assessed
-        .obligations
+        .obligations()
         .iter()
         .find(|entry| entry.obligation.kind == "requirement")
-        .unwrap_or_else(|| panic!("a requirement obligation: {:#?}", assessed.obligations))
+        .unwrap_or_else(|| panic!("a requirement obligation: {:#?}", assessed.obligations()))
         .verdict;
-    (verdict, assessed.global)
+    (verdict, assessed.global().clone())
 }
 
 /// A requirement whose guard never holds creates no obligation: a closed
@@ -3506,8 +3506,8 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
         None,
     )
     .expect("same actual assessment before publication");
-    assert_eq!(rows.len(), assessment.obligations.len());
-    for (published, direct) in rows.iter().zip(&assessment.obligations) {
+    assert_eq!(rows.len(), assessment.obligations().len());
+    for (published, direct) in rows.iter().zip(assessment.obligations()) {
         let mut expected = serde_json::to_value(direct).expect("original raw obligation row");
         match direct.obligation.kind.as_str() {
             "causal-edge" => expected["obligation"]["kind"] = json!("causal-order"),
