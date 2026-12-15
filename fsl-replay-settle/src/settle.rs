@@ -7,6 +7,7 @@ use fsl_replay_base::proof_result::{ValueCheckUnsupported};
 use ix_trace_rs::implements;
 
 pub mod cross_check;
+pub mod closed_form;
 pub mod entry;
 pub mod plugin;
 pub mod plugin_replay;

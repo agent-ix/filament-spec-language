@@ -12,4 +12,5 @@ pub use fsl_replay_settle::statistical::settle::{
 };
 pub use fsl_replay_base::statistical::settle::vocabulary::UnsettledRefusal;
 pub use fsl_replay_settle::settle::zone_check;
+pub use fsl_replay_settle::settle::closed_form::{closed_form_terminal, ClosedFormTerminalRefusal};
 

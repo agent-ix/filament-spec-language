@@ -2223,6 +2223,9 @@ pub enum AnalyzeRefusal {
             >,
         >,
     },
+    /// A checked closed-form result belongs to a different selected occurrence.
+    #[error("closed-form settlement belongs to another claim")]
+    ClosedFormClaim(Box<fsl_replay_certificate_check::certificate::closed_form::settle::ClosedFormSettlement>),
     /// A provider returned a shared proof before the trust policy's owning phase.
     #[error("hybrid trust certification encountered a prematurely shared proof")]
     HybridCertificationPhase(Box<fsl_replay::HybridSettlement>),
@@ -2626,6 +2629,7 @@ impl AnalyzeRefusal {
             Self::HybridCertificationPhase(_)
             | Self::ProtocolCertificationPhase(_)
             | Self::FiniteReplaySourcePhase(_)
+            | Self::ClosedFormClaim(_)
             | Self::ClosedFormRetentionInvariant { .. } => {
                 let code = fsl_foundation::Code::RuntimeInvariant;
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
@@ -6709,16 +6713,11 @@ fn settle(
         })?,
         EngineReport::ClosedForm(report) => boxed_arm(|| {
             let schedule_item::ClosedFormReport {
-                value,
+                terminal: settled_terminal,
                 outcome,
                 miss,
             } = *report;
-            // A refuted value without its miss evidence is an engine fault,
-            // never a verdict.
-            let settlement = terminal(
-                TerminalRecord::of_closed_form(index, backend.clone(), value, &outcome)
-                    .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
-            );
+            let settlement = terminal(settled_terminal);
             AnalyzeRecord {
                 closed_form: Some(Box::new(outcome)),
                 schedule_miss: miss.map(Box::new),

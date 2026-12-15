@@ -355,6 +355,39 @@ fn the_settlement_names_the_claim_the_checker_admitted() {
     assert_eq!(right.claim(), &ok);
 }
 
+#[test]
+#[trace("FR-289-AC-3", "FR-248-AC-6")]
+fn closed_form_terminal_keeps_native_miss_and_binds_the_original_claim() {
+    use fsl_replay::settle::{closed_form_terminal, ClosedFormTerminalRefusal};
+    let package = pair_package();
+    let ok = claim_key(&package, "PairOk");
+    let miss = claim_key(&package, "PairFp");
+    let mut output = owner(1 << 20);
+    for (claim, subject, expected) in [(&ok, pair(3), Category::Success), (&miss, pair(4), Category::Violation)] {
+        let checked = CheckedSchedule::from_checked(&package, claim).unwrap();
+        let settlement = checked.settle(analysed(&subject), &Cancel::new());
+        let (record, outcome) = closed_form_terminal(
+            fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("en-7"),
+            claim, settlement, &mut output,
+        ).unwrap();
+        assert_eq!(record.value().category(), expected);
+        assert_eq!(matches!(outcome, ClosedFormOutcome::Miss(_)), expected == Category::Violation);
+    }
+    let checked = CheckedSchedule::from_checked(&package, &miss).unwrap();
+    let settlement = checked.settle(analysed(&pair(4)), &Cancel::new());
+    let prefix = (output.work_units(), output.output_bytes());
+    let error = closed_form_terminal(
+        fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("en-7"),
+        &ok, settlement, &mut output,
+    ).unwrap_err();
+    let ClosedFormTerminalRefusal::ForeignClaim(original) = error else {
+        panic!("a foreign checked occurrence refuses before retention");
+    };
+    assert_eq!(original.claim(), &miss);
+    assert!(matches!(original.value(), TerminalValue::Refuted));
+    assert_eq!((output.work_units(), output.output_bytes()), prefix);
+}
+
 /// FR-248-AC-5: a claim occurrence the package does not hold is refused as
 /// unresolved, and an item whose claim the checker cannot admit settles
 /// `Failed` rather than over the producer's subject.
@@ -374,6 +407,7 @@ fn an_occurrence_the_package_lacks_is_unresolved_and_its_item_fails() {
 
     let item = super::subject_item(
         fsl_foundation::RequestIndex::new(0),
+        other,
         pair(3),
         CheckedSchedule::from_checked(&package, &other).ok(),
         "PairFp".to_owned(),

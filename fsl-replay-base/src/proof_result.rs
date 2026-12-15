@@ -20,7 +20,6 @@ use crate::proof_result::bound_dimension::BoundDimension;
 use crate::proof_result::certificate_locus::CertificateLocus;
 use crate::proof_result::certificate_rule::CertificateRule;
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
-use crate::proof_result::closed_form_outcome::ClosedFormOutcome;
 use crate::proof_result::native_prefix_refusal::{
     admit_recording_read_charge, NativeProtocolPrefixRefusal,
 };
@@ -3028,28 +3027,6 @@ impl<A> TerminalStorage<A> {
         reproduced: Option<&crate::model_check::counterexample::TemporalCounterexample<T>>,
     ) -> Result<Self, TerminalRecordRefusal> {
         if matches!(value.native_value(), TerminalValue::Refuted) && reproduced.is_none() {
-            return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
-        }
-        Ok(Self::with_backend(request_index, backend, value))
-    }
-
-    /// The record of `value`, FR-248's settlement of the closed-form
-    /// `outcome` produced by `backend`: a `refuted` value only with the miss
-    /// evidence `outcome` carries.
-    ///
-    /// # Errors
-    ///
-    /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
-    /// `refuted` value whose outcome is not a miss.
-    pub fn of_closed_form(
-        request_index: RequestIndex,
-        backend: BackendId,
-        value: TerminalValue,
-        outcome: &ClosedFormOutcome,
-    ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(value.native_value(), TerminalValue::Refuted)
-            && !matches!(outcome, ClosedFormOutcome::Miss(_))
-        {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
         Ok(Self::with_backend(request_index, backend, value))
