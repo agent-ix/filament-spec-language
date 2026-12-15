@@ -99,10 +99,10 @@ fn checked_only_reads_the_selected_population_member_on_both_routes() {
     );
 }
 
-fn assert_domain(bare: &fsl_package::BarePackage<'_>, model: &ModelSystem<'_>, expected_all: bool) {
-    use filament_checked::node::NodeKind;
-    use filament_contract_model::CheckedTerm;
-    use filament_exact::{CardinalityBound, CollectionKind, ValueType};
+fn work_guard(
+    bare: &fsl_package::BarePackage<'_>,
+    model: &ModelSystem<'_>,
+) -> fsl_package::BareStatePredicate {
     // The state-clause node supplies the declaration. The timed guard owns
     // the checked data predicate that runs when the transition is considered.
     let [timed] = model.input().timed_models else {
@@ -140,9 +140,15 @@ fn assert_domain(bare: &fsl_package::BarePackage<'_>, model: &ModelSystem<'_>, e
         .package_expression()
         .unwrap_or_else(|| panic!("missing package expression in {part:?}"));
     assert_eq!(predicate.binders().len(), 1, "only self is free");
-    let projected = bare
-        .project_timed_predicate(predicate)
-        .expect("timed guard");
+    bare.project_timed_predicate(predicate)
+        .expect("timed guard")
+}
+
+fn assert_domain(bare: &fsl_package::BarePackage<'_>, model: &ModelSystem<'_>, expected_all: bool) {
+    use filament_checked::node::NodeKind;
+    use filament_contract_model::CheckedTerm;
+    use filament_exact::{CardinalityBound, CollectionKind, ValueType};
+    let projected = work_guard(bare, model);
     let expression = projected.projection();
     let Some(NodeKind::SlotPresence { all, field, .. }) = expression.kind(expression.root()) else {
         panic!(
