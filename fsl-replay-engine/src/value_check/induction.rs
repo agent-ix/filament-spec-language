@@ -186,19 +186,10 @@ pub(super) fn admitted(
     if form != ClaimForm::Clause {
         return Ok(None);
     }
-    let package = view.package();
-    let nodes = &package.resolved_graph().nodes;
-    let mut matches = nodes
-        .iter()
-        .filter(|node| node.semantic_form.as_ref() == "induction")
-        .filter_map(|node| Some((&node.node_id, package.induction_body(&node.node_id)?)))
-        .filter(|(_, body)| body.property() == property);
-    let Some((identity, body)) = matches.next() else {
+    let nodes = &view.package().resolved_graph().nodes;
+    let Some((identity, body)) = unique_declaration(view, property)? else {
         return Ok(None);
     };
-    if matches.next().is_some() {
-        return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
-    }
     let world = view.world().map_err(|_| missing())?;
     let read = |key: &CheckedNodeId| {
         let declaration = nodes
@@ -267,6 +258,31 @@ pub(super) fn admitted(
     })))
 }
 
+fn unique_declaration<'p>(
+    view: &BarePackage<'p>,
+    property: &CheckedNodeId,
+) -> Result<
+    Option<(
+        &'p CheckedNodeId,
+        filament_contract_model::CheckedInduction<'p>,
+    )>,
+    PackageSelection,
+> {
+    let package = view.package();
+    let mut matches = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .filter(|node| node.semantic_form.as_ref() == "induction")
+        .filter_map(|node| Some((&node.node_id, package.induction_body(&node.node_id)?)))
+        .filter(|(_, body)| body.property() == property);
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(PackageSelection::Selection(ValueCheckSelection::NoForm));
+    }
+    Ok(first)
+}
+
 impl ValueTarget<'_> {
     /// The authored induction of this exact clause, if any.
     #[implements("FSpec-FR-347-AC-2")]
@@ -277,7 +293,62 @@ impl ValueTarget<'_> {
     /// Reconstruct from the admitted graph independently of a provider's selection.
     #[implements("FSpec-FR-347-AC-2")]
     pub fn matches_admitted_induction(&self, view: &BarePackage<'_>) -> bool {
-        let Some(expected) = self.induction() else {
+        let (Evaluator::Source(package), Some(expected)) = (self.evaluator, self.induction())
+        else {
+            return false;
+        };
+        let Some(function) = view.value_function(&self.name.render_dotted()) else {
+            return false;
+        };
+        let Ok(Some((id, body))) = unique_declaration(view, &function.node) else {
+            return false;
+        };
+        if view.node_key(id).as_ref() != Some(expected.identity())
+            || !view
+                .value_function_clause(&function)
+                .is_some_and(|c| c.occurrences.contains(&self.claim))
+        {
+            return false;
+        }
+        // The source-side read has no evaluator supply. Bind every role
+        // and every parameter domain directly to the admitted graph.
+        let graph = package.checker_record().semantic_graph();
+        [
+            (body.property(), &expected.property),
+            (body.base(), &expected.base),
+            (body.step(), &expected.step),
+            (body.order(), &expected.order),
+        ]
+        .into_iter()
+        .all(|(id, role)| {
+            let Some(function) = view.value_function(&role.name.render_dotted()) else {
+                return false;
+            };
+            if &function.node != id || view.node_key(id).as_ref() != Some(&role.key) {
+                return false;
+            }
+            let Some(parameters) = view.value_parameter_nodes(&function) else {
+                return false;
+            };
+            parameters.len() == role.parameters.len()
+                && parameters
+                    .iter()
+                    .zip(&role.parameters)
+                    .all(|((node, domain), parameter)| {
+                        node == &parameter.node
+                            && graph
+                                .node(node.clone())
+                                .and_then(|p| p.semantic_type())
+                                .as_ref()
+                                == Some(domain)
+                    })
+        })
+    }
+
+    /// Recheck the original package when the selected target owns its read.
+    #[implements("FSpec-FR-347-AC-2")]
+    pub fn matches_package_induction(&self) -> bool {
+        let (Evaluator::Package(view), Some(expected)) = (self.evaluator, self.induction()) else {
             return false;
         };
         let Some(function) = view.value_function(&self.name.render_dotted()) else {
@@ -285,12 +356,6 @@ impl ValueTarget<'_> {
         };
         ValueTarget::select_package(view, &function, &self.claim)
             .is_ok_and(|selected| selected.induction() == Some(expected))
-    }
-
-    /// Recheck the original package when the selected target owns its read.
-    #[implements("FSpec-FR-347-AC-2")]
-    pub fn matches_package_induction(&self) -> bool {
-        matches!(self.evaluator, Evaluator::Package(view) if self.matches_admitted_induction(view))
     }
 
     /// A structural proof closed without sampling. The base covers the

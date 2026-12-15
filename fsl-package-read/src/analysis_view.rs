@@ -349,6 +349,32 @@ pub trait AnalysisView: sealed::Sealed {
         own_claim_row(self.claim_names(), name)
     }
 
+    /// Parameter declarations and their domain nodes in signature order.
+    /// This reads admitted references directly, without an evaluator supply.
+    fn value_parameter_nodes(
+        &self,
+        function: &ValueFunction,
+    ) -> Option<Vec<(filament_exact::NodeKey, filament_exact::NodeKey)>> {
+        let package = self.package();
+        let graph = &package.resolved_graph().nodes;
+        let node = graph.iter().find(|node| node.node_id == function.node)?;
+        let (parameters, _) = crate::reader_protocol_projection::function_parts(&node.body)?;
+        let wire = crate::read::wire_graph(package).ok()?;
+        parameters
+            .iter()
+            .map(|term| {
+                let filament_contract_model::CheckedTerm::Reference { target } = term else {
+                    return None;
+                };
+                let parameter = graph.iter().find(|node| node.node_id == *target)?;
+                Some((
+                    wire.key(target).ok()?,
+                    wire.key(&parameter.semantic_type).ok()?,
+                ))
+            })
+            .collect()
+    }
+
     /// FR-940 "Claim names": the pure function or checked induction predicate
     /// a request name selects, with its `declaration` occurrence. The name is matched by the rule
     /// `claim_name` applies ([`qualified_name_matches`]): whole, or by a bare
