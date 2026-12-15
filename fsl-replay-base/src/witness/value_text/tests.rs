@@ -85,6 +85,42 @@ fn fault(text: &str) -> EntryFault {
     }
 }
 
+#[test]
+#[trace("FR-862-AC-11", "FR-862-AC-13", "FR-862-AC-14")]
+fn native_record_field_name_refusal_retains_original_row_and_bound_order() {
+    use super::BoundedWitnessReadError;
+    use crate::bounds::ReplayLimits;
+    let raw = format!(
+        r#"{{"fields":[{{"name":"ok","value":null}},{{"name":false,"value":null}}],"name":"{}","type":"record"}}"#,
+        h(2)
+    );
+    assert!(matches!(
+        WitnessValue::from_wire_bytes_bounded(
+            raw.as_bytes(),
+            ReplayLimits {
+                input_bytes: raw.len() as u64
+            }
+        ),
+        Err(BoundedWitnessReadError::LocatedValue {
+            fault: EntryFault::Shape,
+            visit: 0,
+            record_field_name: Some(1)
+        })
+    ));
+    assert!(
+        matches!(WitnessValue::from_wire_bytes_bounded(raw.as_bytes(), ReplayLimits {input_bytes: raw.len() as u64 - 1}),
+        Err(BoundedWitnessReadError::Bound(BoundExceeded { actual, .. })) if actual == raw.len() as u128)
+    );
+    assert_eq!(
+        WitnessValue::from_wire_bytes(raw.as_bytes()),
+        Err(EntryFault::Shape)
+    );
+    let valid = raw.replace("false", "\"later\"");
+    assert!(
+        matches!(WitnessValue::from_wire_bytes(valid.as_bytes()), Ok(WitnessValue::Record { ref fields, .. }) if fields.len() == 2 && fields[1].name == "later" && fields.iter().all(|field| matches!(field.slot, WitnessSlot::Absent)))
+    );
+}
+
 fn h(fill: u8) -> String {
     let text = crate::id_text::node_text(&id(fill)).expect("a fixture node spells");
     let quoted = serde_json::to_string(&text).expect("text quotes");

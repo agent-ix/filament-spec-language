@@ -13313,3 +13313,38 @@ origin	fsl-replay-certificate-check	method	model_check::replay::observations::Mo
 origin	fsl-eval	method	simulation::protocol::ProtocolSystem::has_pending_exactly_once_delivery
 # QSL-4802 coordinator d0c665c2 (QSL-4755). The guard misses the nested impl of ProtocolSystem::rejected_relationship called across crates by fsl-engine-protocol/src/protocol_analysis/finite_replay/related.rs:39.
 origin	fsl-eval	method	simulation::protocol::steps::related_replay::ProtocolSystem::rejected_relationship
+# QSL-4792 / FR-060-AC-11 / QSL-4555; QSL-4334 rulings 2db6bce3 and 2787daa0.
+# Provenance db962362 and supplement 6e7c178a: PROPOSED Codegen consumer
+# crates/replay/src/replay/retained_frame.rs::replay_retained_frame (metadata e1a7699b).
+# These new calls are not shipped. The normal fsl_replay facade already reexports
+# prepare_frame_replay_selection, PreparedFrameReplaySelection,
+# FrameReplayAssociationReason and FrameReplayPreparationRefusal; those items
+# need no unused-item row. Closed preparation error arms: Native, Selection,
+# Association (original requested/selected obligation and operation), Cancelled.
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::into_model_inputs
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::model_inputs
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_anchor
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_frame
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_package
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::request
+origin	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::site
+# Same authority/provenance: PROPOSED Driver consumer
+# fsl-cli/src/frame_replay.rs::FrameTransport::packet (metadata 2847975f).
+# No current new calls. Driver alone consumes these lexical E leaf APIs;
+# Codegen is the proposed preparation/getter consumer above.
+# Error variants retain caller pointer and original defect, bound or cause.
+origin	fsl-command	enum	replay_request::ReplayLeafReadError
+origin	fsl-command	function	replay_request::read_corpus_declared_domain
+origin	fsl-command	function	replay_request::read_corpus_witness_value
+origin	fsl-command	method	replay_request::ReplayLeafReadError::pointer
+origin	fsl-command	variant	replay_request::ReplayLeafReadError::Bound
+origin	fsl-command	variant	replay_request::ReplayLeafReadError::Cancelled
+origin	fsl-command	variant	replay_request::ReplayLeafReadError::Request
+# QSL-4792 exact native FSL consumer facts; scanner classifies these as test-only.
+# The following are internal native services, not additional downstream APIs.
+# Actual foreign caller: fsl-replay-certificate-check/src/execute/recompile.rs:633.
+origin	fsl-replay-base	method	request::package::ReplayPackage::admit_bounded
+# Actual foreign caller: fsl-replay-certificate-check/src/request/decoder.rs:307.
+origin	fsl-replay-base	trait-item	result::ReplaySourceExt::measured_bytes_with
+# Existing original codec caller: fsl-replay-certificate-check/src/proof_result/plugin_read.rs:988.
+origin	fsl-replay-base	method	witness::value_text::WitnessValue::from_wire_bytes
