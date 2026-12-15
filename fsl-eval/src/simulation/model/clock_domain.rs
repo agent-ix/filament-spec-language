@@ -290,7 +290,7 @@ impl ModelSystem<'_> {
         )
     }
 
-    #[implements("FR-1040-AC-13")]
+    #[implements("FR-1040-AC-13", "FR-230-AC-78")]
     fn clock_reference_candidates_using(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
@@ -417,6 +417,7 @@ impl ModelSystem<'_> {
 
     /// Count live tuples before constructing identities. A sparse holder
     /// with no live places still supersedes the rectangular range.
+    #[implements("FR-226-AC-13", "FR-230-AC-78")]
     fn selector_choices<'a>(
         &self,
         path: &[PathEntry],
@@ -479,7 +480,7 @@ impl ModelSystem<'_> {
         })
     }
 
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-230-AC-78")]
     fn build_clock_reference_choices(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
@@ -1088,6 +1089,7 @@ fn selector_ranges(
 
 /// Every selector tuple below the given maxima, the first slot most
 /// significant, ascending.
+#[implements("FR-230-AC-78")]
 fn product(
     ranges: &[(Decimal, u64)],
     sparse: Option<&[Vec<u64>]>,

@@ -3,7 +3,7 @@
 
 use super::*;
 
-#[implements("FR-125-AC-9")]
+#[implements("FR-125-AC-9", "FR-230-AC-78")]
 pub(super) fn build_configured<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     work: WorkScope,

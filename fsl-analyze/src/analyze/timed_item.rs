@@ -255,7 +255,7 @@ fn run(
 /// limit is a resource stop (`incomplete`). Only the refusals the package and the
 /// checker rule out (a missing timed model, a broken extent check) stay an
 /// engine fault.
-#[implements("FR-239-AC-4")]
+#[implements("FR-239-AC-4", "FR-230-AC-78")]
 pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
     if let TimedSubjectRefusal::NotSimulated(refusal) = refusal {
         if let Some(requested) = refusal.allocation_requested() {

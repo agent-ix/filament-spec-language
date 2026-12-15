@@ -39,6 +39,7 @@ pub enum ReferenceOutputError {
 impl ReferenceOutputError {
     /// The shared run boundary's existing code and cause for this refusal.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-230-AC-78")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         if let Self::UseSource(cause) = self {
             return cause.catalog_code();
@@ -95,6 +96,7 @@ impl ReferenceOutputError {
 
     /// The shared codec's full member pointer, empty for catalog admission.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-230-AC-78")]
     pub fn pointer(&self) -> &str {
         match self {
             Self::Catalog(_) | Self::BudgetUnavailable => "",
@@ -111,6 +113,7 @@ impl ReferenceOutputError {
 
     /// The original caller cancellation, without replacement or display parsing.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-230-AC-78")]
     pub fn cancellation(&self) -> Option<filament_exact::CancelCause> {
         match self {
             Self::Catalog(_) | Self::UseSource(_) | Self::UseForm(_) | Self::BudgetUnavailable => {

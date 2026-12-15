@@ -680,6 +680,7 @@ fn undecided<T, O, E>(_: E) -> Step<T, O> {
     Err(Halt::Refusal(ZoneCertificateRefusal::Undecided))
 }
 
+#[implements("FR-230-AC-78")]
 fn timed_halt<O>(stop: TimedStop, cancel: &Cancel, timed: &TimedSystem<'_, '_>) -> Halt<O> {
     match stop {
         TimedStop::MaxClocks { max_clocks } => Halt::Verdict(ZoneCertificateVerdict::Stopped(
@@ -969,6 +970,7 @@ fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<
 }
 
 /// A refinement's abstract candidate blocks have static clock coordinates.
+#[implements("FR-230-AC-78")]
 fn auxiliary_source<'c, 'a, O>(
     refined: Option<&Refined<'c, 'a>>,
     timed: &TimedSystem<'_, '_>,
@@ -1004,6 +1006,7 @@ fn auxiliary_source<'c, 'a, O>(
 #[implements("FR-245-AC-16")]
 #[implements("FR-245-AC-18", "FR-125-AC-13", "FR-125-AC-23")]
 #[implements("FR-245-AC-19")]
+#[implements("FR-230-AC-78")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
@@ -1713,10 +1716,12 @@ struct StateGraphClaim<'a> {
 }
 
 impl<O> Checker<'_, '_, O> {
+    #[implements("FR-230-AC-78")]
     fn shape_meter(&self) -> Meter {
         self.shapes.meter().with_cancel(self.cancel.clone())
     }
 
+    #[implements("FR-230-AC-78")]
     fn free_inactive_banks(&self, state: &ModelSimState, zone: &mut Zone) -> Step<(), O> {
         if self.timed.has_nested_banks() && !zone.is_empty() {
             let live = self
@@ -1926,6 +1931,7 @@ impl<O> Checker<'_, '_, O> {
         "FR-245-AC-12",
         "FSpec-FR-418-AC-10"
     )]
+    #[implements("FR-230-AC-78")]
     fn members(&self) -> Step<(), O> {
         let certificate = self.certificate;
         if certificate.scale <= Integer::zero() {
@@ -2288,6 +2294,7 @@ impl<O> Checker<'_, '_, O> {
         Ok(())
     }
 
+    #[implements("FR-230-AC-78")]
     fn invariants(&self, state: &ModelSimState) -> Step<Vec<PlaceConstraint>, O> {
         self.timed
             .invariants(state)
@@ -2331,6 +2338,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// `zone` within `state`'s invariants, time let elapse unless it is
     /// urgent, and within them again.
+    #[implements("FR-230-AC-78")]
     fn settle(&self, state: &ModelSimState, zone: &mut Zone) -> Step<(), O> {
         let invariants = self.invariants(state)?;
         self.constrain(zone, &invariants)?;
@@ -2414,6 +2422,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// Each initial symbolic state is covered by a named initial node of
     /// its discrete state and claim-automaton state.
+    #[implements("FR-230-AC-78")]
     fn initial(&mut self) -> Step<(), O> {
         if self.live.is_some() {
             return self.live_initial_nodes();
@@ -3512,6 +3521,7 @@ impl<O> Checker<'_, '_, O> {
     /// The liveness product's initial nodes: for each initial state and
     /// instance, each position-0 successor is covered by a named initial
     /// node of its discrete state, automaton state, mark and cell.
+    #[implements("FR-230-AC-78")]
     fn live_initial_nodes(&mut self) -> Step<(), O> {
         let certificate = self.certificate;
         let cancel = self.cancel;
@@ -3559,6 +3569,7 @@ impl<O> Checker<'_, '_, O> {
     /// transition identity is compared with the recomputed one by its wire
     /// spelling, as a certificate read without the package holds it.
     #[implements("FR-120-AC-40")]
+    #[implements("FR-230-AC-78")]
     fn reach(&mut self) -> Step<(), O> {
         let certificate = self.certificate;
         let mut queue: Vec<usize> = (0..self.states.len())
@@ -3992,6 +4003,7 @@ impl<O> Checker<'_, '_, O> {
     /// ([`Self::refutes_undefined_guards`]), and refuses `Undecided`
     /// otherwise.
     #[implements("FR-245-AC-13")]
+    #[implements("FR-230-AC-78")]
     pub(super) fn steps_at(&self, state: &ModelSimState) -> Step<Vec<GuardedStep>, O> {
         let expanded = self
             .timed
@@ -4008,6 +4020,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// Whether `node` violates the item at some valuation of its zone.
     #[implements("FR-245-AC-13")]
+    #[implements("FR-230-AC-78")]
     fn bad(&self, node: usize) -> Step<bool, O> {
         let state = self.state(node)?;
         if self.time_lock
@@ -4399,6 +4412,7 @@ impl<O> Checker<'_, '_, O> {
     }
 
     /// The exact zone of an initial state the initial node `node` holds.
+    #[implements("FR-230-AC-78")]
     fn initial_zone(&self, node: usize) -> Step<Option<Zone>, O> {
         let listed = &self.certificate.nodes[node];
         let result = self
@@ -4413,6 +4427,7 @@ impl<O> Checker<'_, '_, O> {
         result.err().unwrap_or(Ok(None))
     }
 
+    #[implements("FR-230-AC-78")]
     fn initial_match(&self, listed: &CertNode, state: &ModelSimState) -> Step<Option<Zone>, O> {
         if self.state_key(state)? != listed.state_key {
             return Ok(None);
@@ -4789,6 +4804,7 @@ fn computed_bounds(
     Some((lows, highs))
 }
 
+#[implements("FR-230-AC-78")]
 fn uniform_banks(timed: &TimedSystem<'_, '_>, bounds: &LuBounds) -> bool {
     (0..timed.places().len()).all(|i| {
         timed.bank_start(i).is_none_or(|start| {

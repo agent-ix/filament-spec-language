@@ -5,12 +5,15 @@
 use super::super::{encode, key_budget::KeyScope, ModelKeyBudget, ModelKeyError};
 use super::*;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use ix_trace_rs::implements;
 
 impl ClockPlace {
+    #[implements("FR-230-AC-78")]
     pub(super) fn is_nested_bank(&self) -> bool {
         self.bank.is_some()
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn append_bank(
         &self,
         places: &mut Vec<Self>,
@@ -58,6 +61,7 @@ pub(super) struct Layout(Vec<Option<Vec<usize>>>);
 impl Layout {
     /// A Clock argument denotes its original path even if a preceding row
     /// becomes empty and that argument's physical position changes.
+    #[implements("FR-230-AC-78")]
     pub(super) fn destination(
         &self,
         places: &[ClockPlace],
@@ -76,6 +80,7 @@ impl Layout {
             .map(|offset| start + offset)
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn slots<'p>(&'p self, place: &'p ClockPlace) -> Option<&'p [usize]> {
         match place.bank {
             None => Some(&place.slots),
@@ -83,6 +88,7 @@ impl Layout {
         }
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn find(
         &self,
         places: &[ClockPlace],
@@ -106,17 +112,20 @@ impl Layout {
 
 impl TimedSystem<'_, '_> {
     /// Whether some clock coordinates must be resolved in a discrete state.
+    #[implements("FR-230-AC-78")]
     pub fn has_nested_banks(&self) -> bool {
         self.holders.iter().any(ClockPlace::is_nested_bank)
     }
 
     /// Physical representative of a nested owner/template bank, if any.
+    #[implements("FR-230-AC-78")]
     pub fn bank_start(&self, index: usize) -> Option<usize> {
         Some(self.places.get(index)?.bank?.0)
     }
 
     /// Walk one path with a cursor per level. Empty rows advance the
     /// parent's cursor without producing any tuple or consuming a rank.
+    #[implements("FR-230-AC-78")]
     pub(super) fn nested_slots(
         &self,
         holder: &ClockPlace,
@@ -218,6 +227,7 @@ impl TimedSystem<'_, '_> {
         Ok(())
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn layout(
         &self,
         state: &ModelSimState,
@@ -256,6 +266,7 @@ impl TimedSystem<'_, '_> {
     ///
     /// # Errors
     /// Caller funding, cancellation and over-limit states stop the traversal.
+    #[implements("FR-230-AC-78")]
     pub fn live_mask(
         &self,
         state: &ModelSimState,
@@ -288,6 +299,7 @@ impl TimedSystem<'_, '_> {
     /// # Errors
     /// Returns the caller's original key admission or cancellation refusal,
     /// or an unsupported shape for an invalid discrete state.
+    #[implements("FR-230-AC-78")]
     pub fn resolved_clock_place_identities_with_budget(
         &self,
         state: &ModelSimState,

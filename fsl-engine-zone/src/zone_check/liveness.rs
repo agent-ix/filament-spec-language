@@ -585,6 +585,7 @@ impl Run<'_, '_, '_> {
     /// undefined reading: its prefix up to that position, which the rest of
     /// the lasso shows is admitted.
     #[implements("FSpec-FR-161-AC-16")]
+    #[implements("FR-230-AC-78")]
     fn undefined_prefix(
         &mut self,
         live: &Live<'_>,
@@ -921,6 +922,7 @@ impl Run<'_, '_, '_> {
     /// Explore one instance's product breadth first: with no fairness, the
     /// counterexample of the first undefined position with a time-divergent
     /// continuation.
+    #[implements("FR-230-AC-78")]
     fn build(&mut self, live: &mut Live<'_>) -> Result<Option<TemporalCounterexample>, Halt> {
         let mut queue = VecDeque::new();
         if let Some(found) = self.visit_starts(|run, index, initial| {
@@ -1319,6 +1321,7 @@ impl Run<'_, '_, '_> {
 
     /// `piece` held to `state`'s invariants and to `cell`, and let time
     /// elapse within them; `None` when empty.
+    #[implements("FR-230-AC-78")]
     pub(super) fn close(
         &mut self,
         cells: &mut Cells,

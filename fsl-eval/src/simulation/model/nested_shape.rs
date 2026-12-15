@@ -5,6 +5,7 @@ use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, Integer, IntegerInterval, ValueType,
 };
+use ix_trace_rs::implements;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) struct Rows {
@@ -15,6 +16,7 @@ pub(super) struct Rows {
 
 /// Finish the clock count declarations before appending any synthetic
 /// fields, so flat and nested holders see the same original declarations.
+#[implements("FR-230-AC-78")]
 pub(super) fn register(
     input: &ModelCheckInput<'_>,
     model: &StateModel,

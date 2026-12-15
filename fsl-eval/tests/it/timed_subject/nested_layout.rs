@@ -92,6 +92,7 @@ fn names(timed: &TimedSystem<'_, '_>, state: &TimedState) -> Vec<Option<String>>
 }
 
 #[test]
+#[trace("FR-230-AC-78")]
 fn even_an_empty_snapshot_funds_physical_banks_before_expansion() {
     use filament_exact::{CancelCause, LimitKind};
     use fsl_eval::simulation::model::TimedSubjectRefusal;
@@ -149,6 +150,7 @@ fn even_an_empty_snapshot_funds_physical_banks_before_expansion() {
 }
 
 #[test]
+#[trace("FR-230-AC-78")]
 fn sparse_snapshot_guards_and_arguments_use_original_paths() {
     let world = rows(&[0, 0, 1], false);
     let held = system(&world);
@@ -178,6 +180,7 @@ fn sparse_snapshot_guards_and_arguments_use_original_paths() {
 }
 
 #[test]
+#[trace("FR-230-AC-78")]
 fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
     let world = rows(&[1, 1], false);
     let held = system(&world);
@@ -235,6 +238,7 @@ fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
 }
 
 #[test]
+#[trace("FR-230-AC-78")]
 fn bounded_nested_reset_changes_only_the_enabled_clock_argument() {
     let world = rows(&[1, 1], true);
     let held = system(&world);
@@ -254,6 +258,7 @@ fn bounded_nested_reset_changes_only_the_enabled_clock_argument() {
     assert_eq!(next.clocks().values(), [exact(3, 1), exact(0, 1)]);
 }
 
+#[trace("FR-230-AC-78", "FR-120-AC-26")]
 #[test]
 fn a_live_clock_limit_does_not_bound_a_granted_nested_data_field() {
     let world = snapshot(&[1], false, true);

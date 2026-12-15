@@ -37,6 +37,7 @@ fn bare_rows(document: &[u8]) -> Vec<u8> {
     model.to_string().into_bytes()
 }
 
+#[trace("FR-230-AC-78")]
 #[test]
 fn nested_initial_budget_stops_before_the_first_live_excess() {
     let world = world_holding(
@@ -76,6 +77,7 @@ fn nested_initial_budget_stops_before_the_first_live_excess() {
     }
 }
 
+#[trace("FR-230-AC-78")]
 #[test]
 fn nested_abstract_clock_banks_cannot_use_static_refinement_blocks() {
     use crate::timed_refinement::{refinement, safety_request};
@@ -262,6 +264,7 @@ fn check_resource_stops(
     }
 }
 
+#[trace("FR-230-AC-78")]
 #[test]
 fn nested_zone_clock_argument_names_the_later_occupant() {
     use crate::zone_certificate::{claim_within, verdict_within};
@@ -292,6 +295,7 @@ fn nested_zone_clock_argument_names_the_later_occupant() {
     );
 }
 
+#[trace("FR-230-AC-78")]
 #[test]
 fn nested_zone_rows_follow_each_restored_shape_and_bank() {
     use crate::zone_certificate::{assert_verdict, claim_within, rejected, verdict_within};

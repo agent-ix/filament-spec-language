@@ -246,6 +246,7 @@ pub(super) fn clone_slots<C: Access>(
     Ok(copied)
 }
 
+#[implements("FR-230-AC-78")]
 pub(super) fn sparse<'a, C: Access>(
     rows: &'a [super::super::domain::ClockTuples],
     node: &NodeKey,
@@ -270,7 +271,7 @@ pub(super) fn sparse<'a, C: Access>(
     Ok(None)
 }
 
-#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-13", "FR-230-AC-78")]
 pub(super) fn product<C: Access>(
     ranges: &[(Decimal, u64)],
     sparse: Option<&[Vec<u64>]>,

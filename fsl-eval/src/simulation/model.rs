@@ -3172,6 +3172,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
     #[implements("FR-226-AC-13")]
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-230-AC-78")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -7910,6 +7911,7 @@ impl BoundedDomain {
 /// count's type: every count from `min` to `max`, none when `min` exceeds
 /// `max`, or `min` alone with no maximum (the timed subject ranges it
 /// further).
+#[implements("FR-230-AC-78")]
 fn clock_count_stages(
     counts: &[ClockCount],
     types: &filament_semantic_value::declaration::TypeEnvironment,

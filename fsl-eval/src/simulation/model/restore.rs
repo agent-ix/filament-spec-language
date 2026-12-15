@@ -257,6 +257,7 @@ struct Restore<'s, 'm, 'b> {
     value_nodes: usize,
 }
 impl Restore<'_, '_, '_> {
+    #[implements("FR-230-AC-78")]
     fn state_field(
         &mut self,
         owner: &DeclarationKey,
@@ -313,6 +314,7 @@ impl Restore<'_, '_, '_> {
         self.value(raw, &field.value_type)
     }
 
+    #[implements("FR-230-AC-78")]
     fn clock_bit(&mut self, raw: NodeRef<'_>) -> Result<Value, ModelRestoreError> {
         tagged(raw, "option")?;
         let element = member(raw, "value")?;
@@ -323,6 +325,7 @@ impl Restore<'_, '_, '_> {
         Ok(Value::Boolean(present))
     }
 
+    #[implements("FR-230-AC-78")]
     fn clock_length(&mut self, clocks: &[NodeRef<'_>]) -> Result<Value, ModelRestoreError> {
         for clock in clocks {
             self.tick(1)?;
@@ -898,6 +901,7 @@ impl Restore<'_, '_, '_> {
         }
     }
     #[ix_trace_rs::string_edge]
+    #[implements("FR-230-AC-78")]
     fn state(&mut self, root: NodeRef<'_>) -> Result<ModelState, ModelRestoreError> {
         let system = self.system;
         let mut field_index = BTreeMap::new();

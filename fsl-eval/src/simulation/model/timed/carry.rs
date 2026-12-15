@@ -4,6 +4,7 @@
 
 use super::super::encode;
 use super::*;
+use ix_trace_rs::implements;
 
 impl TimedSystem<'_, '_> {
     /// The carries of the collections the step to `post` wrote whole on
@@ -11,6 +12,7 @@ impl TimedSystem<'_, '_> {
     /// each clock of a slot carried from slot `j` of `g` takes the value of
     /// the clock at the same path below slot `j` of `g`, and each clock of a
     /// fresh slot its literal's constant, pushed onto `resets`.
+    #[implements("FR-230-AC-78")]
     pub(super) fn written(
         &self,
         receiver: &ObjectReference,
@@ -103,6 +105,7 @@ impl TimedSystem<'_, '_> {
     /// element held; one in an element with no match is fresh, at 0. The
     /// receiver's collections a postcondition writes whole are
     /// [`Self::written`]'s.
+    #[implements("FR-230-AC-78")]
     pub(super) fn matched(
         &self,
         receiver: &ObjectReference,
@@ -192,6 +195,7 @@ impl TimedSystem<'_, '_> {
     /// `post`, read collection by collection along the clock's path:
     /// `Some(None)` when its element is fresh, `None` when the path cannot
     /// be read.
+    #[implements("FR-230-AC-78")]
     fn source_slots(
         &self,
         place: &ClockPlace,

@@ -680,6 +680,7 @@ fn held_slots(constraint: &CheckedClockConstraint) -> Option<Vec<u64>> {
 pub const DEFAULT_MAX_CLOCKS: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.saturating_add(1023);
 
 /// Fixed selector ranges. Open nested paths are filled by the state walker.
+#[implements("FR-230-AC-78")]
 pub(super) fn clock_selector_maxima(
     timed: &CheckedTimedModel,
     max_clocks: std::num::NonZeroU64,
@@ -901,7 +902,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         Self::build(system, model, None, max_clocks)
     }
 
-    #[implements("FR-231-AC-5")]
+    #[implements("FR-231-AC-5", "FR-230-AC-78")]
     fn build(
         system: &'s ModelSystem<'a>,
         model: &str,
@@ -1123,10 +1124,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// each object the state holds and each clock field of its type, one
     /// clock outside collections, and below a collection one for each
     /// element it holds, whether or not the element has a listed place.
+    #[implements("FR-230-AC-78")]
     pub fn live_clocks(&self, state: &ModelSimState) -> u64 {
         self.count_live(state, None, false).unwrap_or(u64::MAX)
     }
 
+    #[implements("FR-230-AC-78")]
     fn count_live(
         &self,
         state: &ModelSimState,
@@ -1240,6 +1243,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// [`TimedStop::UnplacedElement`] when a live clock has no place: the
     /// listing is sized so that this never happens within the bound.
+    #[implements("FR-230-AC-78")]
     fn within_max_clocks(
         &self,
         state: &ModelSimState,
@@ -1275,6 +1279,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// ordered set or bag slot of elements with data, which a step matches by equal data
     /// wherever they land (FR-120-AC-26). The refinement zone checker has
     /// not yet mapped these carried clock places.
+    #[implements("FR-230-AC-78")]
     pub fn carries_clocks(&self) -> bool {
         if self.has_nested_banks() {
             return true;
@@ -1348,6 +1353,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// place of `c` at the same slots on the object held under the mapped
     /// key. Returns `None` if the populations disagree on the mapped key
     /// or the mapped object has no corresponding place.
+    #[implements("FR-230-AC-78")]
     pub fn place_images(&self, permutation: &Permutation) -> Option<Vec<usize>> {
         self.places
             .iter()
@@ -1384,6 +1390,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// keeps the written one, so a case switch into a clock case that no
     /// write makes leaves no successor: there is no implicit reset. A reset
     /// of a `Clock` parameter writes the place `instance` binds it to.
+    #[implements("FR-230-AC-78")]
     fn bits_follow(
         &self,
         vector: &super::frames::EnabledVector,
@@ -1517,7 +1524,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         scope.finish_key(self.place_presences_in(state, Some(&scope)))
     }
 
-    #[implements("FR-204-AC-45")]
+    #[implements("FR-204-AC-45", "FR-230-AC-78")]
     fn place_presences_in(
         &self,
         state: &ModelState,
@@ -1696,7 +1703,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .expect("unqualified place lookup has no admission refusal")
     }
 
-    #[implements("FR-204-AC-45")]
+    #[implements("FR-204-AC-45", "FR-230-AC-78")]
     fn place_in(
         &self,
         object: &ObjectReference,
@@ -1718,6 +1725,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// The place of `clock` on `object` at the slots `slots`, one for each
     /// collection on the clock's path.
+    #[implements("FR-230-AC-78")]
     fn place_at(&self, object: &ObjectReference, clock: ClockId, slots: &[u64]) -> Option<usize> {
         self.places.iter().position(|place| {
             place.clock == clock
@@ -1769,7 +1777,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .expect("unqualified live-place read has no admission refusal")
     }
 
-    #[implements("FR-204-AC-45")]
+    #[implements("FR-204-AC-45", "FR-230-AC-78")]
     fn live_in_policy(
         &self,
         place: &ClockPlace,
@@ -1910,7 +1918,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         scope.finish(self.initial_in_scope(Some(&scope)))
     }
 
-    #[implements("FR-204-AC-45", "FR-230-AC-48")]
+    #[implements("FR-204-AC-45", "FR-230-AC-48", "FR-230-AC-78")]
     fn initial_in_scope(
         &self,
         policy: Option<&dyn super::key_budget::KeyPolicy>,
@@ -2411,7 +2419,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// [`ClockSlotRef::Family`] every live slot place of its clock
     /// (FR-230 "Clock constraints on a type"). A place that is not live has
     /// no value to bound.
-    #[implements("FR-204-AC-45")]
+    #[implements("FR-204-AC-45", "FR-230-AC-78")]
     fn over(
         &self,
         object: &ObjectReference,
@@ -2556,6 +2564,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     #[implements("FR-204-AC-45", "FR-231-AC-2")]
+    #[implements("FR-230-AC-78")]
     fn is_urgent_in(
         &self,
         state: &ModelSimState,
@@ -2733,7 +2742,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     /// Identity admission, cancellation and the original timed expansion stop.
-    #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-204-AC-45")]
+    #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-204-AC-45", "FR-230-AC-78")]
     pub fn guarded_expansion_with_budget(
         &self,
         state: &ModelSimState,
@@ -2870,6 +2879,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     /// Returns the same expansion and evaluation stops as ModelSystem actions.
     #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43")]
+    #[implements("FR-230-AC-78")]
     pub fn actions_with_cancel(
         &self,
         state: &ModelSimState,
@@ -2889,6 +2899,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     /// Identity admission and ordinary expansion stops remain distinct.
     #[implements("FR-187-AC-1", "FR-187-AC-2", "FR-204-AC-43", "FR-203-AC-29")]
+    #[implements("FR-230-AC-78")]
     pub fn actions_with_budget(
         &self,
         state: &ModelSimState,
@@ -2924,6 +2935,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     /// Original raw identity/admission/cancellation and expansion refusals.
     #[implements("FR-187-AC-8", "FR-204-AC-45")]
+    #[implements("FR-230-AC-78")]
     pub fn actions_with_budget_and_findings(
         &self,
         state: &ModelSimState,
@@ -2966,7 +2978,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// As [`Self::guarded_steps`], except for an undefined finding.
     #[implements("FR-249-AC-8")]
-    #[implements("FR-226-AC-9")]
+    #[implements("FR-226-AC-9", "FR-230-AC-78")]
     pub fn guarded_expansion(&self, state: &ModelSimState) -> Result<GuardedSteps, TimedStop> {
         self.within_max_clocks(state, None)?;
         let Some(memo) = self.task_guarded.as_ref().filter(|_| {
@@ -3061,7 +3073,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// Rebuild one admitted native invocation's guard and reset metadata.
-    #[implements("FR-231-AC-5")]
+    #[implements("FR-231-AC-5", "FR-230-AC-78")]
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
     pub fn guarded_steps_for_candidate(
         &self,
@@ -3116,7 +3128,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Derive one admitted transition's timed guard, reset, carry and task
     /// metadata. Both full expansions and candidate replay use this path.
-    #[implements("FR-231-AC-5")]
+    #[implements("FR-231-AC-5", "FR-230-AC-78")]
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
     fn guarded_step_for_candidate(
         &self,
@@ -3300,7 +3312,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }))
     }
 
-    #[implements("FR-231-AC-1", "FR-231-AC-5")]
+    #[implements("FR-231-AC-1", "FR-231-AC-5", "FR-230-AC-78")]
     fn compute_guarded_expansion(
         &self,
         state: &ModelSimState,
@@ -3464,6 +3476,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// postcondition resets also binds an absent `Option<Clock>` place
     /// outside collections, which the reset makes present (FSpec
     /// FR-415-AC-21).
+    #[implements("FR-230-AC-78")]
     fn instances(
         &self,
         vector: &super::frames::EnabledVector,
@@ -3550,6 +3563,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// as. The place arguments follow the data arguments, in declared
     /// order, so a data argument keeps its index among the data parameters
     /// that every reader (hyper step reads, footprints) indexes by.
+    #[implements("FR-230-AC-78")]
     fn instance_transition(
         &self,
         transition: &filament_semantic_value::model_transition::ModelTransition,
@@ -3579,7 +3593,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// The place at index `place` as an opaque `clock_place` document.
-    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14", "FR-230-AC-78")]
     fn place_enc(&self, place: usize, layout: &Layout) -> Option<super::encode::Enc> {
         let place = self.places.get(place)?;
         let field = self.model?.clock(place.clock)?;
@@ -3595,6 +3609,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// field and resolved slot path as a bound `Clock` argument. The name
     /// comes from the original source context and never from an engine index.
     /// Dynamic banks require [`Self::resolved_clock_place_identities_with_budget`].
+    #[implements("FR-230-AC-78")]
     pub fn clock_place_identity(&self, place: usize) -> Option<String> {
         self.place_enc(place, &Layout::default())?
             .canonical_text(filament_canonical::Limits::new(
@@ -3610,7 +3625,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     /// Unknown original places and the caller's cancellation, storage, work,
     /// integer-representation, byte-limit or allocator refusal remain typed.
-    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14", "FR-230-AC-78")]
     pub fn clock_place_identity_bytes_with_budget(
         &self,
         place: usize,
@@ -3650,7 +3665,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     /// Missing original places and the caller's identity, storage, work and
     /// cancellation refusals remain typed.
-    #[implements("FR-196-AC-6", "FR-204-AC-45")]
+    #[implements("FR-196-AC-6", "FR-204-AC-45", "FR-230-AC-78")]
     pub fn ordinary_clock_place_identity_bytes_with_budget(
         &self,
         index: usize,
@@ -3671,6 +3686,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     /// The writer's resource/encoding refusal, or an absent source clock place.
+    #[implements("FR-230-AC-78")]
     pub fn encode_clock_place<S: filament_canonical::Sink + ?Sized>(
         &self,
         place: usize,
@@ -3751,6 +3767,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// parameter constrains the place `instance` binds it to; `None` when
     /// that place is not of the constraint's clock, so the part is not this
     /// instance's.
+    #[implements("FR-230-AC-78")]
     fn bound(
         &self,
         state: &ModelSimState,
@@ -3838,6 +3855,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// A broken-invariant [`ExpansionStop`] when a reference field does not
     /// resolve to a present object of the universe, which FR-120's closure
     /// of a required single reference rules out.
+    #[implements("FR-230-AC-78")]
     fn placed(
         &self,
         state: &ModelSimState,
@@ -3887,7 +3905,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// `resource_exhausted`/`insufficient-next-charge` naming
     /// `max_candidates` when the alternatives, a product over the held
     /// slots, would exceed the expansion's `max_candidates`.
-    #[implements("FR-231-AC-5")]
+    #[implements("FR-231-AC-5", "FR-230-AC-78")]
     fn instantiated(
         &self,
         state: &ModelSimState,
@@ -3953,6 +3971,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// [`Self::placed`] with each family slot of a constraint read at `slot`.
+    #[implements("FR-230-AC-78")]
     fn placed_at(
         &self,
         state: &ModelSimState,
@@ -4371,7 +4390,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// [`fsl_foundation::diagnostic::EncodingRefusal`] when the state has no
     /// canonical encoding within the identity limits.
-    #[implements("FR-236-AC-1")]
+    #[implements("FR-236-AC-1", "FR-230-AC-78")]
     fn state_key_encoding(&self, state: &TimedState, layout: &Layout) -> super::encode::Enc {
         let clocks = self
             .places
@@ -4437,7 +4456,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// FR-236's complete canonical timed-state key: discrete state and exact
     /// clock valuation.
-    #[implements("FR-236-AC-1")]
+    #[implements("FR-236-AC-1", "FR-230-AC-78")]
     pub fn state_key(
         &self,
         state: &TimedState,

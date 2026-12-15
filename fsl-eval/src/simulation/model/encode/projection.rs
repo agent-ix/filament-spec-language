@@ -1364,6 +1364,7 @@ fn synthetic_field<S: ValueSink>(
     Ok(false)
 }
 
+#[implements("FR-230-AC-78")]
 pub(super) fn project_object<S: ValueSink>(
     sink: &mut S,
     model: &StateModel,
@@ -1481,6 +1482,7 @@ pub(super) fn project_object<S: ValueSink>(
     })
 }
 
+#[implements("FR-230-AC-78")]
 fn project_clock_row<S: ValueSink>(sink: &mut S, length: &Integer) -> Result<(), S::Error> {
     let count = sink.clock_count(length)?.unwrap_or(0);
     tagged(sink, "sequence", |sink| {

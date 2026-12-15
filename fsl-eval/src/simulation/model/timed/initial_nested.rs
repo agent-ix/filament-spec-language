@@ -19,6 +19,7 @@ struct Funding<'a, 'b> {
 }
 
 impl Funding<'_, '_> {
+    #[implements("FR-230-AC-78")]
     fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
         self.meter.borrow_mut().charge(charge).map_err(|stop| {
             self.denied = Some(stop.limit_kind);
@@ -27,6 +28,7 @@ impl Funding<'_, '_> {
     }
 }
 impl Reservation for Funding<'_, '_> {
+    #[implements("FR-230-AC-78")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.charge(
             Charge::new(ChargePoint::GraphResultRetain)
@@ -35,11 +37,13 @@ impl Reservation for Funding<'_, '_> {
     }
 }
 impl IntegerDecimalBudget for Funding<'_, '_> {
+    #[implements("FR-230-AC-78")]
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
     }
 }
 impl ModelKeyBudget for Funding<'_, '_> {
+    #[implements("FR-230-AC-78")]
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
         self.charge(
             Charge::new(ChargePoint::GraphResultRetain)
@@ -48,6 +52,7 @@ impl ModelKeyBudget for Funding<'_, '_> {
     }
 }
 
+#[implements("FR-230-AC-78")]
 pub(super) fn funded<T>(
     meter: &mut Meter,
     cancel: &Cancel,
@@ -56,6 +61,7 @@ pub(super) fn funded<T>(
     under_meter(&RefCell::new(meter), cancel, run)
 }
 
+#[implements("FR-230-AC-78")]
 fn under_meter<T>(
     meter: &RefCell<&mut Meter>,
     cancel: &Cancel,
@@ -108,6 +114,7 @@ struct Digit {
     upper: u64,
 }
 
+#[implements("FR-230-AC-78")]
 fn holders<'a>(
     system: &'a ModelSystem<'_>,
     state: &'a ModelSimState,
@@ -163,6 +170,7 @@ fn holders<'a>(
     Ok(holders)
 }
 
+#[implements("FR-230-AC-78")]
 fn materialize(
     state: &ModelSimState,
     holders: &[Holder<'_>],
@@ -225,6 +233,7 @@ fn materialize(
 
 /// Walk the prefix tree left to right. A holder's first digit determines
 /// how many following length digits to read before the next holder.
+#[implements("FR-230-AC-78")]
 fn layer<E>(
     holders: &[Holder<'_>],
     total: u64,
@@ -289,6 +298,7 @@ fn layer<E>(
     }
 }
 
+#[implements("FR-230-AC-78")]
 fn next(at: Digit, holder: &Holder<'_>) -> (usize, Option<u64>, u64) {
     let left = match at.rows {
         Some(rows) => rows - 1,
@@ -303,6 +313,7 @@ fn next(at: Digit, holder: &Holder<'_>) -> (usize, Option<u64>, u64) {
 }
 
 impl TimedSystem<'_, '_> {
+    #[implements("FR-230-AC-78")]
     pub(super) fn selectors_at(
         &self,
         state: &ModelSimState,
@@ -377,6 +388,7 @@ impl TimedSystem<'_, '_> {
     ///
     /// # Errors
     /// Returns the original admission stop or the first actual live excess.
+    #[implements("FR-230-AC-78")]
     pub fn visit_initials<E>(
         &self,
         meter: &mut Meter,
@@ -413,6 +425,7 @@ impl TimedSystem<'_, '_> {
         }
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn collect_nested(
         &self,
         policy: Option<&dyn KeyPolicy>,
@@ -452,6 +465,7 @@ impl TimedSystem<'_, '_> {
         }
     }
 
+    #[implements("FR-230-AC-78")]
     fn nested_initials<E>(
         &self,
         policy: &dyn KeyPolicy,

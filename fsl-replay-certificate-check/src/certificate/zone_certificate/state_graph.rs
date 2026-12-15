@@ -76,6 +76,7 @@ impl<O> Checker<'_, '_, O> {
         "FSpec-FR-712-AC-3",
         "FSpec-FR-712-AC-10"
     )]
+    #[implements("FR-230-AC-78")]
     pub(super) fn state_graph(&self) -> Step<Option<CertificateRejection>, O> {
         let Some(state_graph) = &self.state_graph else {
             return malformed(CertificateMember::Nodes);
@@ -249,6 +250,7 @@ impl<O> Checker<'_, '_, O> {
     }
 
     /// The arcs leaving `location`, computing them and their targets once.
+    #[implements("FR-230-AC-78")]
     fn departures(&self, space: &mut Space, location: usize) -> Step<Vec<usize>, O> {
         if let Some(arcs) = &space.leaving[location] {
             return Ok(arcs.clone());

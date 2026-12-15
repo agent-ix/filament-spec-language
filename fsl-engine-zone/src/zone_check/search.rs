@@ -565,6 +565,7 @@ impl From<DbmError> for Halt {
     "FR-239-AC-15"
 )]
 #[implements("FR-235-AC-10")]
+#[implements("FR-230-AC-78")]
 pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
     cancel: &Cancel,
@@ -1400,6 +1401,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         Ok(())
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn timed<T>(&self, result: Result<T, TimedStop>) -> Result<T, Halt> {
         result.map_err(|stop| match stop {
             TimedStop::Expansion(_) if self.cancel.cause().is_some() => {
@@ -1414,6 +1416,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
 
     /// Admit each initial before generating the next shape. A conclusive
     /// result or a stop from the consumer takes priority over later shapes.
+    #[implements("FR-230-AC-78")]
     pub(super) fn visit_starts<T>(
         &mut self,
         mut visit: impl FnMut(
@@ -1569,6 +1572,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     }
 
     /// [`Self::settle`] with bounds in units of `1 / factor`.
+    #[implements("FR-230-AC-78")]
     pub(super) fn settle_at(
         &self,
         state: &ModelSimState,
@@ -1584,6 +1588,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         self.free_inactive_banks(state, zone)
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn free_inactive_banks(
         &self,
         state: &ModelSimState,
@@ -1675,6 +1680,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         Ok(found)
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn search(&mut self) -> Result<Searched, Halt> {
         let dim = self.dim();
         let mut queue = VecDeque::new();
@@ -1850,6 +1856,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// covered. A covered state is charged to no storage budget, so the
     /// coverage test comes before the charge.
     #[implements("FR-239-AC-16")]
+    #[implements("FR-230-AC-78")]
     pub(super) fn insert_at(
         &mut self,
         state: ModelSimState,

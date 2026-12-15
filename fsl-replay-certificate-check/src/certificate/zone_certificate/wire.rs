@@ -72,6 +72,7 @@ fn native_edge_read(
     }
 }
 
+#[implements("FR-230-AC-78")]
 fn source_names<'a, 's, 'm, E: From<ZoneCertificateWireError>>(
     source: &'a TimedSystem<'s, 'm>,
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
@@ -410,6 +411,7 @@ pub(super) fn write_references<O>(
     )
 }
 
+#[implements("FR-230-AC-78")]
 fn write_wire<O, E: From<ZoneCertificateWireError>>(
     certificate: &ZoneCertificate<O>,
     identity: Value,
@@ -599,6 +601,7 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
     Ok(Value::Object(map))
 }
 
+#[implements("FR-230-AC-78")]
 fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal>>(
     value: &Value,
     obligation: O,

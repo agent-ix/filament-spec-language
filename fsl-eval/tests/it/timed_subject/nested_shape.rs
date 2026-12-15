@@ -54,6 +54,7 @@ fn bytes(held: &ModelSystem<'_>, state: &TimedState) -> Vec<u8> {
         .0
 }
 
+#[trace("FR-230-AC-78")]
 #[test]
 fn nested_lengths_reach_the_first_real_excess_and_restore_by_shape() {
     let world = fixture(true, None, None, &[]);
@@ -115,6 +116,7 @@ fn nested_lengths_reach_the_first_real_excess_and_restore_by_shape() {
     }
 }
 
+#[trace("FR-230-AC-78")]
 #[test]
 fn nested_joint_layers_order_holders_and_respect_declared_row_bound() {
     let world = fixture(true, Some(shape(None, true, false)), Some(2), &[]);
@@ -163,6 +165,7 @@ fn nested_joint_layers_order_holders_and_respect_declared_row_bound() {
     ));
 }
 
+#[trace("FR-230-AC-78")]
 #[test]
 fn nested_cursor_stops_before_a_later_layer() {
     use fsl_eval::simulation::{ExpansionLimit, CANCELLED_STOP};
@@ -212,6 +215,7 @@ fn nested_cursor_stops_before_a_later_layer() {
     ));
 }
 
+#[trace("FR-230-AC-78")]
 #[test]
 fn flat_clock_keys_keep_the_original_sequence_of_shells() {
     let plain = fixture(false, None, None, &[]);
@@ -247,6 +251,7 @@ fn flat_clock_keys_keep_the_original_sequence_of_shells() {
 
 /// The point operation can choose the single live place, plus any valid
 /// original reference data, even when that earlier row is now empty.
+#[trace("FR-230-AC-78", "FR-106-AC-80")]
 #[test]
 fn nested_clock_domain_uses_actual_selectors_and_retains_inactive_seeds() {
     use fsl_semantics::model::clock_reference::identity::PlaceIdentity;

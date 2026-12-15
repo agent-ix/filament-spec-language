@@ -14,6 +14,7 @@ use fsl_eval::simulation::model::{
     ModelKeyBudget, ModelKeyError, ModelRestoreBudget, ModelRestoreError,
 };
 use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
+use ix_trace_rs::implements;
 
 pub(super) enum Names<'a, 's, 'm> {
     Flat(Vec<String>),
@@ -21,6 +22,7 @@ pub(super) enum Names<'a, 's, 'm> {
 }
 
 /// A closed scheduler product has composite keys and no source LU rows.
+#[implements("FR-230-AC-78")]
 pub(super) fn source_model<'a, 's, 'm>(
     names: Option<&Names<'a, 's, 'm>>,
     product: Option<&TaskProductCertificate>,
@@ -43,6 +45,7 @@ pub(super) enum Layout<'a> {
 }
 
 impl Layout<'_> {
+    #[implements("FR-230-AC-78")]
     pub(super) fn name(&self, index: usize) -> Option<&str> {
         match self {
             Self::Flat(names) => Some(&names[index]),
@@ -52,6 +55,7 @@ impl Layout<'_> {
         }
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn reserve_rows<E: From<ZoneCertificateWireError>>(
         &self,
         rows: &mut Vec<Value>,
@@ -74,6 +78,7 @@ impl Layout<'_> {
     }
 }
 
+#[implements("FR-230-AC-78")]
 fn reserve<E>(
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
     bytes: usize,
@@ -86,6 +91,7 @@ fn reserve<E>(
     Ok(())
 }
 
+#[implements("FR-230-AC-78")]
 fn failure<E: From<ZoneCertificateWireError>>(
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
     pointer: String,
@@ -118,6 +124,7 @@ fn failure<E: From<ZoneCertificateWireError>>(
 }
 
 impl Names<'_, '_, '_> {
+    #[implements("FR-230-AC-78")]
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Flat(names) => names.len(),
@@ -125,6 +132,7 @@ impl Names<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn fixed_len(&self) -> usize {
         match self {
             Self::Flat(names) => names.len(),
@@ -132,6 +140,7 @@ impl Names<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-230-AC-78")]
     pub(super) fn resolve<E: From<ZoneCertificateWireError>>(
         &self,
         index: usize,
@@ -196,6 +205,7 @@ struct Admission<'b, 'a, 's, 'c, 'm, 'r, E> {
 }
 
 impl<E: From<ZoneCertificateWireError>> Admission<'_, '_, '_, '_, '_, '_, E> {
+    #[implements("FR-230-AC-78")]
     fn charge(&mut self, charge: Charge) -> Result<(), ReservationDenied> {
         self.meter.charge(charge).map_err(|cause| {
             self.stop = Some(failure(
@@ -209,6 +219,7 @@ impl<E: From<ZoneCertificateWireError>> Admission<'_, '_, '_, '_, '_, '_, E> {
 }
 
 impl<E: From<ZoneCertificateWireError>> Reservation for Admission<'_, '_, '_, '_, '_, '_, E> {
+    #[implements("FR-230-AC-78")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         if self.resources.references.is_none() {
             return self.charge(
@@ -226,6 +237,7 @@ impl<E: From<ZoneCertificateWireError>> Reservation for Admission<'_, '_, '_, '_
 impl<E: From<ZoneCertificateWireError>> IntegerDecimalBudget
     for Admission<'_, '_, '_, '_, '_, '_, E>
 {
+    #[implements("FR-230-AC-78")]
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         if self.resources.references.is_none() {
             return self.charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)));
@@ -243,6 +255,7 @@ impl<E: From<ZoneCertificateWireError>> IntegerDecimalBudget
 }
 
 impl<E: From<ZoneCertificateWireError>> ModelKeyBudget for Admission<'_, '_, '_, '_, '_, '_, E> {
+    #[implements("FR-230-AC-78")]
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
         self.charge(
             Charge::new(ChargePoint::GraphResultRetain)
@@ -254,11 +267,13 @@ impl<E: From<ZoneCertificateWireError>> ModelKeyBudget for Admission<'_, '_, '_,
 impl<E: From<ZoneCertificateWireError>> ModelRestoreBudget
     for Admission<'_, '_, '_, '_, '_, '_, E>
 {
+    #[implements("FR-230-AC-78")]
     fn meter(&mut self) -> &mut Meter {
         self.meter
     }
 }
 
+#[implements("FR-230-AC-78")]
 pub(super) fn prepare<E>(
     nested: Option<&TimedSystem<'_, '_>>,
     bounds: &mut LuBounds,
@@ -276,6 +291,7 @@ pub(super) fn prepare<E>(
     Ok(assigned)
 }
 
+#[implements("FR-230-AC-78")]
 pub(super) fn expand<E: From<ZoneCertificateWireError>>(
     timed: &TimedSystem<'_, '_>,
     scale: &Integer,

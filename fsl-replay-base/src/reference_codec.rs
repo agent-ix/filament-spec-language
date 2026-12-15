@@ -539,6 +539,7 @@ pub trait ReferenceScopeExt: Sized {
 }
 
 impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
+    #[implements("FR-230-AC-78")]
     fn resource_identity(
         &self,
     ) -> (
@@ -552,6 +553,7 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
             self.scope.cancel.clone(),
         )
     }
+    #[implements("FR-230-AC-78")]
     fn resource_key_error(&mut self, error: ModelKeyError) -> ReferenceCodecError {
         self.scope.stopped(error)
     }

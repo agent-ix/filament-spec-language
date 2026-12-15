@@ -410,6 +410,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// The cell constants of `state`: each clock constraint of a
     /// fairness-constrained step's enabledness there (FR-232).
+    #[implements("FR-230-AC-78")]
     fn atoms(&self, state: &ModelSimState) -> Step<Vec<CellAtom>, O> {
         let live = self.live()?;
         let mut atoms = Vec::new();
@@ -502,6 +503,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// `zone` within `state`'s invariants and `cell`, time let elapse
     /// within them unless the state is urgent.
+    #[implements("FR-230-AC-78")]
     pub(super) fn settle_within(
         &self,
         state: &ModelSimState,
@@ -527,6 +529,7 @@ impl<O> Checker<'_, '_, O> {
     /// Whether a behaviour may idle forever at `state`: under a dense
     /// source a quiescent state where time elapses, under a tick source
     /// one that enables no step.
+    #[implements("FR-230-AC-78")]
     fn idles_at(&self, state: &ModelSimState) -> Step<bool, O> {
         Ok(match self.timed.tick_period() {
             Some(_) => self.live_steps(state)?.is_empty(),
@@ -534,6 +537,7 @@ impl<O> Checker<'_, '_, O> {
         })
     }
 
+    #[implements("FR-230-AC-78")]
     fn live_steps(&self, state: &ModelSimState) -> Step<Vec<GuardedStep>, O> {
         self.timed
             .guarded_steps(state)
@@ -542,6 +546,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// FR-240's product successors of node `node`, at `state` with
     /// automaton state `q`, mark `mark` and `zone`.
+    #[implements("FR-230-AC-78")]
     pub(super) fn live_successors(
         &self,
         node: usize,
@@ -753,6 +758,7 @@ impl<O> Checker<'_, '_, O> {
     /// divergence set is omitted, using the independently checked component
     /// reasons and their positioned nodes.
     #[implements("FR-245-AC-1", "FR-131-AC-1", "FR-131-AC-2")]
+    #[implements("FR-230-AC-78")]
     fn non_zeno(&self, _components: &Components) -> Step<(), O> {
         let live = self.live()?;
         let count = self.certificate.nodes.len();
@@ -1098,6 +1104,7 @@ impl<O> Checker<'_, '_, O> {
 
     /// `member`'s steps at node `node`'s state and the node's zone, held to
     /// its invariants.
+    #[implements("FR-230-AC-78")]
     fn member_steps(
         &self,
         member: &FairnessMember,
