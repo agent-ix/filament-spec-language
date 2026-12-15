@@ -6666,6 +6666,46 @@ mod tests {
 
     #[test]
     #[trace("FR-060-AC-11")]
+    fn qsl4755_review_fnd004_glob_container_identity_is_verified_on_both_sides() {
+        let mut failures = Vec::new();
+        for (container, fake, argument, operation, standard_path, standard_glob) in [
+            ("Vec", "pub type Vec<'a,T> = std::slice::Chunks<'a,T>;", "Vec<'_,provider::Element>", "for row in xs { let _ = row.len(); }", "std::vec::Vec", "std::vec::*"),
+            ("Option", "pub struct Option<T>(std::marker::PhantomData<T>); impl<T> Option<T> { pub fn unwrap(self) -> Other { Other } } pub struct Other; impl Other { pub fn len(&self) -> usize { 0 } }", "Option<provider::Element>", "let _ = xs.unwrap().len();", "std::option::Option", "std::option::*"),
+            ("Result", "pub struct Result<T,E>(std::marker::PhantomData<(T,E)>); impl<T,E> Result<T,E> { pub fn unwrap(self) -> Other { Other } } pub struct Other; impl Other { pub fn len(&self) -> usize { 0 } }", "Result<provider::Element,()>", "let _ = xs.unwrap().len();", "std::result::Result", "std::result::*"),
+        ] {
+            let genuine_argument = match container { "Vec" => "Vec<provider::Element>", _ => argument };
+            for (imports, ty, used) in [
+                (format!("mod fake {{ {fake} }} use fake::*;"), argument, false),
+                (format!("mod fake {{ {fake} }} use fake::*; use {standard_path};"), genuine_argument, true),
+                (format!("use {standard_glob};"), genuine_argument, true),
+                (String::new(), genuine_argument, true),
+            ] {
+                let root = workspace_use_fixture(&format!("{imports} fn scan(xs: {ty}) {{ {operation} }}"), "");
+                fs::write(root.path().join("provider/src/lib.rs"), "pub struct Element; impl Element { pub fn len(&self) -> usize { 0 } }").unwrap();
+                let key = ApiKey { package: "provider".into(), kind: "method".into(), path: "Element::len".into() };
+                if scan_public_surface(root.path()).unwrap().unused.contains_key(&key) == used { failures.push(format!("consumer {container}, used={used}, {imports}")); }
+            }
+            let provider_fake = fake.replace("provider::", "");
+            let returned = match container { "Vec" => "Vec<'a,Element>", "Option" => "Option<Element>", _ => "Result<Element,()>" };
+            let genuine_returned = match container { "Vec" => "Vec<Element>", _ => returned };
+            for (imports, returned, used) in [
+                (format!("mod fake {{ {provider_fake} }} use fake::*;"), returned, false),
+                (format!("use {standard_path};"), genuine_returned, true),
+            ] {
+                let root = workspace_use_fixture(&format!("fn scan() {{ let xs = provider::open(); {operation} }}"), "");
+                fs::write(root.path().join("provider/src/lib.rs"), format!("{imports} pub struct Element; impl Element {{ pub fn len(&self) -> usize {{ 0 }} }} pub fn open<'a>() -> {returned} {{ unimplemented!() }}")).unwrap();
+                let key = ApiKey { package: "provider".into(), kind: "method".into(), path: "Element::len".into() };
+                if scan_public_surface(root.path()).unwrap().unused.contains_key(&key) == used { failures.push(format!("provider {container}, used={used}, {imports}")); }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "container identity mismatches: {failures:#?}"
+        );
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
     fn qsl4755_review_fnd005_excluded_tool_tests_do_not_qualify() {
         for included in [false, true] {
             let root = workspace_use_fixture("", "");
