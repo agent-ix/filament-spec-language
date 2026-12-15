@@ -114,11 +114,17 @@ pub(super) fn execute(
         &overrides,
         &cancel,
     );
-    let (bytes, category) = match result {
+    let (bytes, category, additional_native_value) = match result {
         Ok(result) => {
-            if document["request"].get("synthesis").is_some() && result.outcome.is_none() {
-                synthesis_family(result.value.as_value())?;
-            }
+            let plan_family =
+                if document["request"].get("synthesis").is_some() && result.outcome.is_none() {
+                    matches!(
+                        synthesis_family(result.value.as_value())?,
+                        SynthesisFamily::Plan
+                    )
+                } else {
+                    false
+                };
             let category = Category::ALL
                 .into_iter()
                 .find(|category| category.exit_code() == result.exit_code)
@@ -141,14 +147,14 @@ pub(super) fn execute(
                 )
                 .map_err(|error| Failure::decode("", error.to_string()))?;
             }
-            (bytes, category)
+            (bytes, category, native_value && (lowering || plan_family))
         }
         Err(error) => {
             let outcome = error.outcome_document(fsl_replay::Operation::Execute);
             let category = outcome.category();
             let bytes = fsl_command::outcome_format::outcome_document_bytes(&outcome)
                 .map_err(|error| Failure::decode("", error.to_string()))?;
-            (bytes, category)
+            (bytes, category, false)
         }
     };
     let actual = fsl_foundation::unique_json::read(&bytes)
@@ -156,7 +162,13 @@ pub(super) fn execute(
     Ok(Execution {
         actual,
         bytes: Some(bytes),
-        partition: super::partition(category),
+        // A typed lowering/plan semantic status is part of its complete value.
+        // An oracle mismatch remains a mismatch even when that status is not success.
+        partition: if additional_native_value && category != Category::InternalFailure {
+            super::Partition::Result
+        } else {
+            super::partition(category)
+        },
     })
 }
 
