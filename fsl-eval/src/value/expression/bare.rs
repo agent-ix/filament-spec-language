@@ -9,6 +9,8 @@
 //! `CheckedBody`, a source graph) reaches any step.
 
 mod join;
+mod population;
+use population::projected_refusal;
 pub(crate) use join::{
     evaluate_join_predicate, evaluate_prepared_package_join_with_points_diagnostic,
 };
@@ -1302,6 +1304,13 @@ fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
     use filament_checked::model::observation::Observation;
     let (meter, session, identity) = invocation;
     let clause = &projected.clause;
+    if let Some(refusal) = projected_refusal(clause.projection(), observations)? {
+        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: fsl_foundation::budget::DiagnosticStop::KernelRefused(refusal),
+            location: None,
+            locus: None,
+        });
+    }
     let current = match clause.observation() {
         Observation::Current => observations.current.as_ref(),
         Observation::Pre => observations.pre.as_ref(),
@@ -1984,6 +1993,13 @@ pub(super) fn evaluate_state_clause_observed_using_allocation(
         receiver_path,
     } = super::bind_clause(clause.observation(), &names, binds_result, observations)?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
+    if let Some(refusal) = projected_refusal(clause.projection(), observations)
+        .map_err(CallFailure::Fault)?
+    {
+        return Ok(ClauseEvaluation::new(
+            super::evaluate::refused_evaluation(refusal), trail, receiver_path,
+        ));
+    }
     let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
         clause
             .projection()

@@ -423,6 +423,11 @@ impl<'p> BarePackage<'p> {
         canonical.into_iter().cloned().collect()
     }
 
+    /// Original population identities and their selected member types.
+    pub(crate) fn population_declarations(&self) -> impl Iterator<Item = &PopulationMembers> {
+        self.populations.iter().flat_map(|entries| entries.values())
+    }
+
     /// The selected object declarations, or `Err` when their projection or
     /// the catalog was refused (FR-533 "Observation admission", step 3).
     pub(crate) fn object_declarations(

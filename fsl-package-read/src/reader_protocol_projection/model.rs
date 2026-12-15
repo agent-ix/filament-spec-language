@@ -12,7 +12,9 @@ use filament_exact::EffectiveId;
 use operation::Model;
 
 mod dispatch;
-pub(super) use dispatch::Dispatch;
+pub(super) use dispatch::{Dispatch, DispatchRefusal};
+mod population;
+pub(super) use population::PopulationBound;
 
 impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-390-AC-41", "FR-531-AC-64", "FR-531-AC-65")]
@@ -221,6 +223,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 relationship,
                 role,
                 near,
+                // The anonymous domain has no source label. Its actual declaration
+                // and maximum live on the projection, as for a field-edge walk.
                 population: None,
             }),
             _ => Err(fault("reader-relationship-has-admitted-operands").into()),

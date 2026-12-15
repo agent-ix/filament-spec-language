@@ -569,8 +569,8 @@ fn single_target(
 /// than its authored maximum; otherwise `cardinality_out_of_bound`/
 /// `above-maximum` naming the maximum and the count, as an unbounded
 /// reading of a population with a declared maximum refuses (FR-084).
-fn check_authored_bound(objects: &ObjectEnvironment, bound: &AuthoredBound) -> Result<(), Halt> {
-    match authored_bound_refusal(objects, bound).map_err(Halt::Fault)? {
+fn check_authored_bound(objects: &ObjectEnvironment, (key, maximum): (&DeclarationKey,u64)) -> Result<(), Halt> {
+    match population_bound_refusal(objects,key,maximum).map_err(Halt::Fault)? {
         Some(refusal) => Err(Halt::Stop(Stop::Refused(refusal))),
         None => Ok(()),
     }
@@ -593,13 +593,21 @@ pub(super) fn authored_bound_refusal(
     objects: &ObjectEnvironment,
     bound: &AuthoredBound,
 ) -> Result<Option<Refusal>, InternalFault> {
+    population_bound_refusal(objects, &bound.population, bound.maximum)
+}
+
+pub(super) fn population_bound_refusal(
+    objects: &ObjectEnvironment,
+    population: &DeclarationKey,
+    maximum: u64,
+) -> Result<Option<Refusal>, InternalFault> {
     let Some(count) = objects
-        .population_size(&PopulationKey::from_declaration(&bound.population))
-        .filter(|count| *count > bound.maximum)
+        .population_size(&PopulationKey::from_declaration(population))
+        .filter(|count| *count > maximum)
     else {
         return Ok(None);
     };
-    let maximum = CardinalityBound::new(0, bound.maximum)
+    let maximum = CardinalityBound::new(0, maximum)
         .map_err(|_| InternalFault::new("S6a", "authored-population-bound-invalid"))?;
     Ok(Some(Refusal::CardinalityOutOfBound {
         violation: BoundViolation::AboveMaximum,
@@ -3873,6 +3881,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         StateModelUndefined::PreconditionFalse(failure),
                     ))));
                 }
+                Self::enter_dispatch(node, body_function)?;
                 let callable = node
                     .callee(self.world.graph(), body_function)
                     .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
@@ -6864,6 +6873,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         target: &ObjectReference,
         edge: &FieldRef,
     ) -> Result<bool, Halt> {
+        if let Some(bound) = node.reader_point().and_then(|(p, i)| p.population_bound(i)) {
+            check_authored_bound(self.objects_for(node)?, bound)?;
+        }
         charge_named(self.meter, ChargePoint::GraphExpand)?;
         let mut discovered: BTreeSet<ObjectReference> = BTreeSet::new();
         discovered.insert(source.clone());
@@ -6910,7 +6922,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         // FR-380: a population with an authored bound holds at most that
         // many objects; more refuses `cardinality_out_of_bound` before any
         // charge, and is no resource outcome (ADR-014 B-1).
-        if let Some(bound) = population {
+        if let Some(bound) = population
+            .map(|bound| (&bound.population, bound.maximum))
+            .or_else(|| node.reader_point().and_then(|(p, i)| p.population_bound(i)))
+        {
             check_authored_bound(objects, bound)?;
         }
         let refuse =
