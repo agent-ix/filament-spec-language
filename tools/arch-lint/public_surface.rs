@@ -757,7 +757,7 @@ enum ShapeWrapper {
     Sequence,
 }
 
-#[implements("FR-060-AC-11")]
+#[implements("FR-060-AC-10", "FR-060-AC-11")]
 fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
     let workspace_root = absolute_root(workspace_root)?;
     let packages = packages(&workspace_root)?;
@@ -3012,6 +3012,7 @@ fn strip_type(mut ty: &syn::Type) -> &syn::Type {
     }
 }
 
+#[implements("FR-060-AC-11")]
 fn vec_argument(path: &syn::TypePath) -> Option<&syn::Type> {
     let names: Vec<_> = path
         .path
@@ -4654,6 +4655,7 @@ enum Inferred {
 }
 
 impl Inferred {
+    #[implements("FR-060-AC-11")]
     fn from_return(shape: &ReturnShape) -> Self {
         let mut inferred = shape.payload.clone().map_or(Self::Unknown, Self::Provider);
         for wrapper in shape.wrappers.iter().rev() {
