@@ -117,9 +117,9 @@ pub(crate) fn settle_plan_step(
     resolved.item.options.max_cases = bound.and_then(std::num::NonZeroU64::new);
     resolved.item.options.required = true;
     if node.method.name == "hybrid_solver" {
-        let fairness = match &resolved.item.form {
+        let fairness: std::collections::BTreeSet<_> = match &resolved.item.form {
             Some(ItemForm::Temporal(form)) => form.fairness.iter().map(|constraint| constraint.kind()).collect(),
-            _ => Vec::new(),
+            _ => Default::default(),
         };
         resolved.item.form = Some(ItemForm::Hybrid(super::super::super::HybridItem::default()));
         resolved.candidates = registry.candidates_for_temporal_dynamics(
