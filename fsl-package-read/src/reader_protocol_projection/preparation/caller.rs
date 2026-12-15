@@ -138,9 +138,7 @@ pub trait ReaderProvision {
     fn copy_unit(&self, unit: &UnitId) -> Result<UnitId, AdmissionStopped>;
     fn construct_type_input(
         &self,
-        build: &mut dyn FnMut(
-            &mut dyn DiagnosticPreparationBudget,
-        ) -> Result<ValueType, filament_exact::ReservationDenied>,
+        build: &mut dyn FnMut() -> Result<ValueType, filament_exact::ReservationDenied>,
     ) -> Result<ValueType, AdmissionStopped>;
     fn retain_enum_members_input(
         &self,
@@ -770,13 +768,11 @@ impl ReaderProvision for PreparationCaller<'_> {
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn construct_type_input(
         &self,
-        build: &mut dyn FnMut(
-            &mut dyn DiagnosticPreparationBudget,
-        ) -> Result<ValueType, filament_exact::ReservationDenied>,
+        build: &mut dyn FnMut() -> Result<ValueType, filament_exact::ReservationDenied>,
     ) -> Result<ValueType, AdmissionStopped> {
         self.admitted(|budget| {
             budget
-                .construct_type_input(build)
+                .construct_type_input(&mut |_| build())
                 .map_err(|_| WireGraphPreparationError::Denied.into())
         })
     }
@@ -817,7 +813,7 @@ impl IntegerDecimalBudget for CopyPermission<'_> {
 }
 
 #[implements("FR-226-AC-13")]
-fn field_error(
+pub(super) fn field_error(
     caller: &dyn ReaderProvision,
     original: filament_contract_model::CheckedModelFieldReadError<AdmissionStopped>,
 ) -> AdmissionStopped {

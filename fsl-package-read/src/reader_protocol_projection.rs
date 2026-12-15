@@ -3334,7 +3334,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn types(&self) -> TypeReader<'_> {
         let mut types = self.index.types();
-        types.preparation = self.preparation;
+        types.set_preparation(self.preparation);
         types
     }
 
@@ -5677,7 +5677,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         };
         let index = self.index;
         let mut types = index.types();
-        types.preparation = self.preparation;
+        types.set_preparation(self.preparation);
         if let Some(owner) = types.source_identity(field_declaration) {
             let declarations = self
                 .index
@@ -6113,7 +6113,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn value_type(&self, id: &CheckedNodeId) -> Result<ValueType, BuildError> {
         let mut types = self.index.types();
-        types.preparation = self.preparation;
+        types.set_preparation(self.preparation);
         match node_value_type(&types, id) {
             Ok(value_type) => Ok(value_type),
             Err(TypeError::Unsupported) => self
@@ -6247,7 +6247,16 @@ pub(crate) struct TypeReader<'a> {
     pub(crate) native_preparation: Option<&'a dyn preparation::native_type::NativeTypeProvision>,
 }
 
-impl TypeReader<'_> {
+impl<'projection> TypeReader<'projection> {
+    /// The explicit projection caller owns primitive admission when supplied;
+    /// otherwise the retained native type loan keeps its original contract.
+    fn set_preparation(&mut self, preparation: Option<&'projection dyn ReaderProvision>) {
+        self.preparation = preparation;
+        if preparation.is_some() {
+            self.native_preparation = None;
+        }
+    }
+
     #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn literal_read<'a>(
         &self,
@@ -6381,7 +6390,7 @@ impl TypeReader<'_> {
             Some(caller) => {
                 let mut factory = Some(factory);
                 caller
-                    .construct_type_input(&mut |_| {
+                    .construct_type_input(&mut || {
                         // The controlled owner invokes the ORIGINAL factory once.
                         let factory = factory
                             .take()
@@ -7876,7 +7885,7 @@ fn literal_value_using(
     Some(Ok(match value {
         Literal::None => {
             let mut types = index.types();
-            types.preparation = preparation;
+            types.set_preparation(preparation);
             let ValueType::Option(ref payload) = project_literal_type_using(type_id, &types)?
             else {
                 return None;
@@ -7902,7 +7911,7 @@ fn literal_value_using(
                 _ => unreachable!("paid literal preparation borrows both original capabilities"),
             };
             let mut types = index.types();
-            types.preparation = preparation;
+            types.set_preparation(preparation);
             let literal_type = project_literal_type_using(type_id, &types)?;
             match &literal_type {
                 ValueType::Quantity(unit) => {
@@ -7945,7 +7954,7 @@ fn literal_value_using(
         }
         Literal::Text(value) => {
             let mut types = index.types();
-            types.preparation = preparation;
+            types.set_preparation(preparation);
             let checked_type = types.node(type_id)?;
             if has_kind(
                 types.admitted,
@@ -8031,7 +8040,7 @@ fn literal_value_using(
         }
         Literal::Enum(case) => {
             let mut types = index.types();
-            types.preparation = preparation;
+            types.set_preparation(preparation);
             let projection = types.projection(type_id)?.as_ref().ok()?;
             let ValueType::Enum(shape) = projection.value_type() else {
                 return None;
