@@ -999,21 +999,29 @@ fn package_timed_postconditions_preserve_the_clock_reset() {
     );
 }
 
-/// Multiple preconditions conjoin their clock bounds on both routes: the
-/// stronger second guard prevents a send before 1 ms.
+/// Multiple preconditions retain independent lower and upper clock bounds
+/// in the joined guard, and certify the same timed witness on both routes.
 #[trace("FR-940-AC-39", "FR-230-AC-54")]
 #[test]
 fn package_timed_preconditions_conjoin_their_clock_guards() {
     let ws = Workspace::new("timed-package-precondition-ambiguity");
-    let unit = direct_package_milliseconds(rpc_unit(
+    let body = direct_package_milliseconds(crate::analyze_family_support::rpc_body_with(
         4,
+        ">= 1",
+        ">=",
         "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n",
     ))
     .replace(
         "pre SendIdle using v on M::Call::send { self.phase = 0 }",
-        "pre SendIdle using v on M::Call::send { self.phase = 0 and self.x >= 0 ms }\n\
-         pre SendIdleAgain using v on M::Call::send { self.phase = 0 and self.x >= 1 ms }",
+        "pre SendIdle using v on M::Call::send { self.phase = 0 and self.x >= 1 ms }\n\
+         pre SendIdleAgain using v on M::Call::send { self.phase = 0 and self.x <= 2 ms }",
     );
+    let world = crate::timed_world::world(
+        &crate::zone_search::rpc_document(),
+        crate::zone_search::TIMED,
+        &body,
+    );
+    let unit = String::from_utf8(world.extra.unit.clone()).expect("the authored unit is UTF-8");
     assert_eq!(unit.matches("pre SendIdle").count(), 2);
     let source_path = request_over(
         &ws,
@@ -1026,7 +1034,77 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
     let source_request: Value =
         serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
             .expect("source request JSON");
-    let (members, _) = package_selection(&ws, &source_request["request"]);
+    let (members, bytes) = package_selection(&ws, &source_request["request"]);
+    let request = world.request();
+    let admitted = fsl_package::admit_checked_package(
+        &bytes,
+        request.packages,
+        fsl_package::V2ReadLimits::fixture(),
+    )
+    .expect("the same compiled package is admitted");
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let identities = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
+    let identities = fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut budget)
+        .expect("the original identity rows join");
+    let equality = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
+    let equality = fsl_package::ReadEqualityRows::read(&equality, &admitted)
+        .expect("the original equality rows join");
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .expect("the original package supply joins");
+    let retained = fsl_eval::simulation::model::PackageModelInput::of(
+        &bare,
+        request.packages,
+        request.limits.normalization,
+    )
+    .expect("the timed input is admitted");
+    let consumer = retained.input();
+    let [model] = consumer.timed_models else {
+        panic!("one retained timed model");
+    };
+    let model_name = model.model().to_owned();
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        fsl_eval::simulation::model::ModelSimulationRequest {
+            input: consumer,
+            ..request
+        },
+    )
+    .expect("the same snapshot and population bind to the package");
+    let timed = TimedSystem::new(&system, &model_name).expect("the carried timed model");
+    let initial = timed.initial().expect("the original initial state");
+    let [initial] = initial.as_slice() else {
+        panic!("one original initial state");
+    };
+    let sends: Vec<_> = timed
+        .guarded_steps(initial.discrete())
+        .expect("the admitted guards expand")
+        .into_iter()
+        .filter(|step| step.operation().contains("ix://test/timed/Call/send"))
+        .collect();
+    assert!(!sends.is_empty(), "the send has genuine successors");
+    let whole = |value: i64| Rational::from_integer(Integer::from(value));
+    for send in &sends {
+        assert_eq!(send.guards(), ["SendIdle", "SendIdleAgain"]);
+        let [part] = send.parts() else {
+            panic!("one conjunctive guard part: {send:?}");
+        };
+        assert_eq!(part.len(), 2, "both independent constraints: {send:?}");
+        assert!(part.iter().all(|constraint| constraint.place() == 0));
+        let enabled = |value| {
+            part.iter()
+                .all(|constraint| constraint.holds(&[whole(value)][..]))
+        };
+        assert!(!enabled(0), "the first clause excludes an early send");
+        assert!(enabled(1));
+        assert!(enabled(2));
+        assert!(!enabled(3), "the second clause excludes a late send");
+    }
     let package_path = ws.write(
         "package-precondition-ambiguity.json",
         json!({"format": "native-analyze/1", "request": members})

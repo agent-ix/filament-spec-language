@@ -333,7 +333,7 @@ fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
     });
 }
 
-/// FR-940-AC-6: the model-check input retains a source object's population,
+/// FR-740-AC-6: the model-check input retains a source object's population,
 /// operation effect and probabilistic declarations from the carried rows.
 #[trace("TC-3012", "FR-940-AC-6", "FR-740-AC-6")]
 #[test]
@@ -346,11 +346,15 @@ fn the_model_check_input_retains_source_object_population_and_effects() {
     through_the_route("source-object-probabilistic", &package, |bare| {
         let input = PackageModelInput::of(bare, &packages(), ModelNormalizationLimits::default())
             .expect("the carried source-object declarations admit");
-        let tables =
-            fsl_semantics::model::state::selected_declaration_tables(input.refinement_model());
-        let [table] = tables.as_slice() else {
-            panic!("one retained source model")
+        let owners = input
+            .refinement_model()
+            .normalized_models()
+            .expect("the original normalized owners are retained");
+        let [owner] = owners else {
+            panic!("one retained source model, found {}", owners.len())
         };
+        assert!(owner.source, "the retained owner is source-owned");
+        let table = fsl_semantics::model::state::ModelDeclarationTable::from_view(owner.view());
         let [source] = package.source_packages() else {
             panic!("one original source model")
         };
