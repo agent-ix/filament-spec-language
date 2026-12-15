@@ -326,8 +326,8 @@ fn assert_replayed(
     assert_eq!(
         mapped.iter().map(fields).collect::<Vec<_>>(),
         [
-            [Integer::from(0), Integer::from(0)],
-            [Integer::from(1), Integer::from(1)]
+            [Integer::from(0_i64), Integer::from(0_i64)],
+            [Integer::from(1_i64), Integer::from(1_i64)]
         ]
     );
 }
