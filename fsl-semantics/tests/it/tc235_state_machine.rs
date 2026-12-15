@@ -706,7 +706,7 @@ fn value_type_supertypes_constraint_keeps_other_intake_refusals() {
         }
     });
 
-    let refusals = intake_refusals(&document);
+    let refusals = normalized_refusals(&document, 23);
     assert_eq!(refusals.len(), 2, "{refusals:?}");
     assert!(
         refusals
