@@ -6578,9 +6578,11 @@ fn write_run(
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
     let base = super::analyze_document_routed_with_precomputed(
-        &mut records,
-        &outcome.counterexamples,
-        routes,
+        super::RoutedRecordViews {
+            records: &mut records,
+            counterexamples: &outcome.counterexamples,
+            routes,
+        },
         &mut outcome.precomputed_outcomes,
         BTreeMap::new(),
         &outcome.shared_recording_outputs,

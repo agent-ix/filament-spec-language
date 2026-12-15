@@ -3006,9 +3006,11 @@ impl AnalyzeOutcome {
             details.entry(detail.request_index).or_insert(detail);
         }
         analyze_document_routed_with_precomputed(
-            &mut self.records,
-            &self.counterexamples,
-            &std::collections::BTreeMap::new(),
+            RoutedRecordViews {
+                records: &mut self.records,
+                counterexamples: &self.counterexamples,
+                routes: &std::collections::BTreeMap::new(),
+            },
             &mut self.precomputed_outcomes,
             conformance,
             &self.shared_recording_outputs,
@@ -3072,9 +3074,11 @@ pub fn analyze_document_routed(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     analyze_document_routed_with_conformance(
-        records,
-        counterexamples,
-        routes,
+        RoutedRecordViews {
+            records,
+            counterexamples,
+            routes,
+        },
         std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
         &std::collections::BTreeMap::new(),
@@ -3083,13 +3087,17 @@ pub fn analyze_document_routed(
     )
 }
 
+struct RoutedRecordViews<'records, 'counterexamples, 'routes> {
+    records: &'records mut [TerminalRecord],
+    counterexamples: &'counterexamples [ItemCounterexample],
+    routes: &'routes std::collections::BTreeMap<RequestIndex, ItemRoute>,
+}
+
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
 #[implements("FR-621-AC-11")]
 fn analyze_document_routed_with_conformance<'a>(
-    records: &mut [TerminalRecord],
-    counterexamples: &[ItemCounterexample],
-    routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    views: RoutedRecordViews<'_, '_, '_>,
     conformance: std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::ProtocolConformanceOutput,
@@ -3103,9 +3111,7 @@ fn analyze_document_routed_with_conformance<'a>(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
     analyze_document_routed_with_precomputed(
-        records,
-        counterexamples,
-        routes,
+        views,
         &mut std::collections::BTreeMap::new(),
         conformance,
         shared_recording_outputs,
@@ -3117,9 +3123,7 @@ fn analyze_document_routed_with_conformance<'a>(
 
 #[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
 fn analyze_document_routed_with_precomputed<'a>(
-    records: &mut [TerminalRecord],
-    counterexamples: &[ItemCounterexample],
-    routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
+    views: RoutedRecordViews<'_, '_, '_>,
     precomputed_outcomes: &mut std::collections::BTreeMap<
         RequestIndex,
         Result<OutcomeItem, OutcomeItemError>,
@@ -3136,6 +3140,11 @@ fn analyze_document_routed_with_precomputed<'a>(
     mut detail_at: impl FnMut(RequestIndex) -> Option<&'a ItemDetail>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
+    let RoutedRecordViews {
+        records,
+        counterexamples,
+        routes,
+    } = views;
     // A loop, not an iterator chain: each adapter adds a frame holding a whole
     // item, which the 512 KiB stack cannot hold.
     let mut items = Vec::with_capacity(records.len());
