@@ -2,7 +2,6 @@
 //! Kept model contracts exclude precondition transfer; unit clauses and own guards prove ranges.
 
 use fsl_command::command::{self, CompileRequest, RunRequest};
-use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -127,11 +126,7 @@ fn kept_contracts_exclude_precondition_range_transfer_through_public_commands() 
                             error.category().exit_code(),
                             serde_json::from_slice(
                                 &fsl_command::outcome_format::outcome_document_bytes(
-                                    &error.outcome_document(if operation == "compile" {
-                                        Operation::Package
-                                    } else {
-                                        Operation::Execute
-                                    }),
+                                    &error.outcome_document(),
                                 )
                                 .unwrap(),
                             )
