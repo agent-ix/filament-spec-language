@@ -2732,6 +2732,24 @@ origin	fsl-engine-kernel	function	model_check::reduce::closure_of_initial
 origin	fsl-engine-kernel	function	model_check::reduce::unoffered_for
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::path::materialize_protocol_path_for_test
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::protocol_transition_class
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:267 step_system (post-release)
+origin	fsl-analyze	function	protocol_analysis::realize::protocol_refinement_view
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:224 TransitionSystem::from_steps (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::assumptions
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:191 TransitionSystem::from_steps (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::edges
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:249 TransitionSystem::from_steps (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::final_states
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:208 TransitionSystem::from_steps (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::initial
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:680 lasso (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::lift
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:800 Counterexample::replay (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::replay
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:211 TransitionSystem::from_steps (post-release)
+origin	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::states
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:994 decide (post-release)
+origin	fsl-replay-base	variant	refinement::vocabulary::RefinementPathError::Exploration
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::read::abstract_internal_names
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::read::abstract_operation_fairness
 origin	fsl-engine-kernel	function	model_check::refinement_kernel::read::abstract_side
