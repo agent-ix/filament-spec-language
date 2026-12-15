@@ -149,14 +149,6 @@ pub(crate) fn settle_plan_step(
         );
         resolved.item.candidates = candidate_list(&resolved.candidates);
     }
-    limits.engines.admit_spill(
-        std::iter::once((
-            &resolved.item,
-            resolved.item.candidates.as_slice(),
-            !resolved.subject.initial_states.is_empty(),
-        )),
-        |claim| state_clause::is_invariant(Some(input), claim),
-    ).map_err(AnalyzeDocumentError::from)?;
     let (disposition, diagnostic) = negotiate.negotiate(&resolved.item, &resolved.candidates);
     let negotiated = NegotiatedItem {
         item: resolved.item,

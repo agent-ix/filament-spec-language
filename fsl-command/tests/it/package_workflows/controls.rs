@@ -3,9 +3,9 @@
 
 use super::*;
 
-#[trace("FR-1039-AC-20", "FR-255-AC-71", "FSpec-FR-331-AC-75")]
+#[trace("FR-1039-AC-20", "FR-255-AC-59")]
 #[test]
-fn plan_steps_share_the_existing_spill_admission_and_exact_ceiling() {
+fn plan_routes_preserve_the_existing_spill_override_refusal_before_dispatch() {
     let declarations = PROGRAM.split("verify Release").next().unwrap();
     for state_search in [false, true] {
         let selected = if state_search {
@@ -25,19 +25,10 @@ fn plan_steps_share_the_existing_spill_admission_and_exact_ceiling() {
         };
         let limits = BTreeMap::from([(Setting::ModelCheckSpillMemoryCeilingBytes, 1)]);
         let expected = run(root, false, request.clone(), &limits);
-        assert_eq!(expected.0, if state_search { 22 } else { 20 }, "{expected:?}");
-        let disposition = &expected.1["verification_plan"]["dispositions"]["selected"];
-        if state_search {
-            assert_eq!(disposition["status"], "incomplete");
-            assert_eq!(disposition["result"]["accounting"]["spill_memory_ceiling_bytes"], 1);
-            assert_eq!(disposition["result"]["record"]["cause"], json!({
-                "kind":"limit-reached", "limit":"spill_memory_bytes", "value":1,
-                "setting":"model_check.spill_memory_ceiling_bytes"
-            }));
-        } else {
-            assert_eq!(disposition["status"], "declined", "code={} cause={} path={} message={}",
-                expected.1["code"], expected.1["cause"], expected.1["path"], expected.1["message"]);
-        }
+        assert_eq!(expected.0, 20, "{expected:?}");
+        assert_eq!(expected.1["code"], "invalid-request");
+        assert_eq!(expected.1["message"], "invalid request: the model_check.spill_memory_ceiling_bytes override cannot be applied to a verification_plan run; remove it");
+        assert!(expected.1.get("verification_plan").is_none(), "no plan dispatch or outcomes");
         std::fs::remove_file(root.join("program.native")).unwrap();
         let actual = run(root, true, package_plan(request), &limits);
         assert_run_equal(&actual, &expected);
