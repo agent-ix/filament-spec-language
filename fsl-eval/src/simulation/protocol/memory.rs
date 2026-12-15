@@ -475,15 +475,7 @@ impl MemoryModel for Sc {
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), crate::simulation::model::ModelKeyError> {
-        component.encode_into(writer).map_err(|error| match error {
-            Error::ReservationDenied { .. } => crate::simulation::model::ModelKeyError::Denied,
-            Error::Allocation { .. } | Error::Limit(_) => {
-                crate::simulation::model::ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
-                )
-            }
-            _ => crate::simulation::model::ModelKeyError::Unsupported("memory component writer"),
-        })
+        borrowed::finish_native(component.encode_into(writer), None, identity)
     }
 
     fn initial(&self) -> ScComponent {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed memory keys through the existing admitted canonical writer.
 
-use std::cell::RefCell;
 use ix_trace_rs::implements;
+use std::cell::RefCell;
 
 use filament_canonical::{
     Error, InitializedKind, Limits, Reservation, ReservationDenied, ReservationRequest, Sink,
@@ -61,7 +61,7 @@ pub(in super::super) fn finish_native(
         return Err(ModelKeyError::Unsupported(reason));
     }
     result.map_err(|error| match error {
-        Error::ReservationDenied { .. } => ModelKeyError::Denied,
+        Error::ReservationDenied { .. } | Error::AdmissionDenied { .. } => ModelKeyError::Denied,
         Error::Allocation { .. } | Error::Limit(_) => ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
         ),
@@ -346,10 +346,30 @@ pub(in super::super) mod tests {
                     writer: &original,
                     bytes: Vec::new(),
                 };
-                assert!(matches!(
-                    scratch.write_bytes(b"native-key"),
-                    Err(Error::ReservationDenied { .. })
-                ));
+                let error = scratch
+                    .write_bytes(b"native-key")
+                    .expect_err("the original owner refuses the first unpaid sort charge");
+                if work == 0 {
+                    assert!(matches!(
+                        error,
+                        Error::AdmissionDenied {
+                            request: ReservationRequest::Work {
+                                kind: WorkKind::DocumentVisit,
+                                units: 10
+                            }
+                        }
+                    ));
+                } else {
+                    assert!(matches!(
+                        error,
+                        Error::AdmissionDenied {
+                            request: ReservationRequest::Initialized {
+                                kind: InitializedKind::WriterBuffer,
+                                bytes: 10
+                            }
+                        }
+                    ));
+                }
                 assert_eq!(
                     scratch.bytes.capacity(),
                     0,
@@ -376,5 +396,31 @@ pub(in super::super) mod tests {
             }
             assert_eq!(owner.0.consumed().storage, 0);
         }
+    }
+
+    #[test]
+    #[trace("FR-120-AC-42", "FR-1051-AC-43")]
+    fn existing_sc_writer_keeps_the_native_work_denial_typed() {
+        use crate::simulation::protocol::{MemoryModel, Sc};
+        let mut owner = Owner::new(0, 1_000_000);
+        let mut output = Vec::new();
+        {
+            let mut writer =
+                Writer::with_reservation(&mut output, Limits::new(1_000_000), &mut owner);
+            let identity = filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: 1_000_000,
+            };
+            assert!(matches!(
+                Sc.write_component_into(&Sc.initial(), identity, &mut writer),
+                Err(crate::simulation::model::ModelKeyError::Denied)
+            ));
+        }
+        assert_eq!(owner.0.consumed().work, 0);
+        assert_eq!(owner.0.consumed().storage, 0);
+        assert_eq!(
+            owner.0.first_unpaid().unwrap().kind,
+            NativeJoinChargeKind::Work
+        );
+        assert_eq!(output.capacity(), 0);
     }
 }
