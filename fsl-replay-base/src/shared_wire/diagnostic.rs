@@ -44,6 +44,45 @@ pub fn undefined_reason(cause: &fsl_eval::temporal::UndefinedCause) -> &'static 
     }
 }
 
+/// Decode the reason-only kernel or family representation. Temporal window
+/// failures carry additional counts and are read by the temporal codec.
+#[doc(hidden)]
+#[implements("FR-072-AC-8")]
+pub fn read_undefined_reason(reason: &str) -> Option<fsl_eval::temporal::UndefinedCause> {
+    use filament_exact::Undefined;
+    use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
+    use fsl_eval::temporal::UndefinedCause;
+    let kernel = [
+        Undefined::DivisionByZero,
+        Undefined::IeeeNotFinite,
+        Undefined::EmptyReduction,
+        Undefined::NoneValue,
+        Undefined::NoElement,
+        Undefined::SumOutOfDomain,
+        Undefined::MalformedNumber,
+    ];
+    if let Some(found) = kernel
+        .into_iter()
+        .find(|item| kernel_undefined_reason(item.clone()) == reason)
+    {
+        return Some(UndefinedCause::Kernel(found));
+    }
+    [
+        UndefinedReason::PreconditionFalse,
+        UndefinedReason::AbsentKey,
+        UndefinedReason::IncompleteClosure,
+        UndefinedReason::OnlyNotOne,
+    ]
+    .into_iter()
+    .find(|item| item.as_str() == reason)
+    .map(|reason| {
+        UndefinedCause::Family(UndefinedRecord {
+            reason,
+            fields: Default::default(),
+        })
+    })
+}
+
 pub use fsl_foundation::budget::{DiagnosticItemContext, DiagnosticReadContext};
 
 /// Why a stream cannot be accepted against the caller's actual request context.

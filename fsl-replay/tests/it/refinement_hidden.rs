@@ -86,7 +86,7 @@ fn decide(
         pre,
         &ConcreteStep {
             position,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
     )
@@ -445,6 +445,7 @@ fn a_set_of_one_side_that_a_reveal_contradicts_is_no_abstract_match() {
     let unit = Unit::coin(1);
     let world = unit.world(&coin_refines(""));
     let pre = RefinementPosition {
+        concrete_protocol: None,
         concrete: coin(&world, true, false, 0),
         history: fsl_replay::HistoryValues::default(),
         abstract_states: vec![world.abstract_state(&[

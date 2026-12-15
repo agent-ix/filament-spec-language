@@ -1440,13 +1440,72 @@ fn each_compensation_outcome_class_needs_its_own_row() {
     let check = |rows: &str| check_over(&pay_unit(rows), pay_models(), None);
     let graph = check(PAY_ROWS).unwrap_or_else(|refusals| panic!("{refusals:?}"));
     assert_one_class_per_compensation_outcome(&graph);
-    for keyword in ["cfail", "ctimeout", "cexpire"] {
-        let omitted = format!("step {keyword} M::Pay::Refund -> stutter;");
-        let Err(found) = check(&without(PAY_ROWS, &omitted)) else {
-            panic!("{keyword}: expected a refusal");
-        };
-        assert_missing_compensation_row(&found, keyword);
-    }
+    missing_outcome("cexpire");
+}
+
+fn missing_outcome(keyword: &str) {
+    let omitted = format!("step {keyword} M::Pay::Refund -> stutter;");
+    let source = pay_unit(&without(PAY_ROWS, &omitted));
+    assert!(source.contains("step M::Acct::refund -> stutter;"));
+    let Err(found) = check_over(&source, pay_models(), None) else {
+        panic!("{keyword}: expected a refusal");
+    };
+    assert_missing_compensation_row(&found, keyword);
+}
+
+#[trace("FR-214-AC-8", "FR-136-AC-14")]
+#[test]
+fn protocol_cfail_without_own_row_is_missing_name_though_operation_row_present() {
+    missing_outcome("cfail");
+}
+
+#[trace("FR-214-AC-8", "FR-136-AC-14")]
+#[test]
+fn protocol_ctimeout_without_own_row_is_missing_name_though_operation_row_present() {
+    missing_outcome("ctimeout");
+}
+
+#[trace("FR-214-AC-8")]
+#[test]
+fn protocol_attempt_and_cattempt_fall_back_to_operation_row() {
+    let source = pay_unit(&without(
+        &without(PAY_ROWS, "step M::Pay::C -> stutter;"),
+        "step M::Pay::Refund -> stutter;",
+    ));
+    let graph =
+        check_over(&source, pay_models(), None).unwrap_or_else(|refusals| panic!("{refusals:?}"));
+    assert_one_class_per_compensation_outcome(&graph);
+    assert_eq!(
+        only_refinement(&graph)
+            .steps()
+            .iter()
+            .filter(|row| matches!(row.class(), CheckedStepClass::Operation(_)))
+            .count(),
+        2
+    );
+}
+
+#[trace("FR-214-AC-8", "FR-214-AC-3")]
+#[test]
+fn protocol_channel_duplicate_and_lose_rows_are_distinct_keys() {
+    let protocol = fill("").replace("role w on M::Node;", "role w on M::Node;
+        channel Ch from w to w carries M::Flag ordering unordered delivery unknown capacity 1 overflow reject;
+        channel Other from w to w carries M::Flag ordering unordered delivery at-most-once capacity 1 overflow reject;");
+    let rows = format!(
+        "{ROWS}
+        step lose M::Fill::Ch -> any;
+        step lose M::Fill::Other -> stutter;"
+    );
+    let complete = format!("{rows}\nstep duplicate M::Fill::Ch -> stutter;");
+    let graph = checks(&unit(&protocol, &complete));
+    assert_eq!(only_refinement(&graph).steps().len(), 9);
+    let found = refused(&unit(&protocol, &rows));
+    assert_eq!(only(&found).pair().1, Some("missing-name"));
+    assert_missing_row(
+        only(&found).refinement(),
+        RowClass::Channel,
+        "duplicate M::Fill::Ch",
+    );
 }
 
 /// A `Pay` over fixture R, `on each` trigger, with a `Refund` template that

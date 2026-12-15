@@ -115,7 +115,7 @@ pub trait StepMapping: sealed::Sealed {
     /// Borrow the original native row without assembling its target.
     fn member_view(&self) -> StepMappingView<'_>;
     /// The exact declared concrete class.
-    fn class(&self) -> &CheckedStepClass;
+    fn class(&self) -> Option<&CheckedStepClass>;
     /// The actual target, without converting package data into checked source.
     fn target(&self) -> MappingTarget<'_>;
 }

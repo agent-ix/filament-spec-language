@@ -201,7 +201,7 @@ pub(super) fn clause(
 #[implements("FR-940-AC-61")]
 pub(super) fn refinement(
     systems: &crate::model_check::refinement_kernel::RefinementSystems<'_>,
-    payload: &fsl_replay::TemporalCounterexample,
+    payload: &fsl_replay::TemporalCounterexample<fsl_replay::ConcreteTransition>,
     mapped: Option<&serde_json::Value>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     cancel: &Cancel,
@@ -217,10 +217,10 @@ pub(super) fn refinement(
 }
 
 #[implements("FR-940-AC-61", "FR-277-AC-14")]
-pub(super) fn refinement_for_systems(
+pub(super) fn refinement_for_systems<T: fsl_replay::outcome::Spelling>(
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
-    payload: &fsl_replay::TemporalCounterexample,
+    payload: &fsl_replay::TemporalCounterexample<T>,
     mapped: Option<&serde_json::Value>,
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
     cancel: &Cancel,

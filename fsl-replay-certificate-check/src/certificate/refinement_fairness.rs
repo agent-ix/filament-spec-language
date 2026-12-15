@@ -16,7 +16,7 @@ fn protocol_inputs(owner: &AbstractProtocolSystem<'_>) -> FairnessInputs {
 }
 
 #[implements("FR-148-AC-6", "FR-148-AC-7", "FR-148-AC-10")]
-fn protocol_authored_fairness_set(
+pub(crate) fn protocol_authored_fairness_set(
     owner: &AbstractProtocolSystem<'_>,
     authored: &[FairnessConstraint],
 ) -> Result<Vec<ProtocolFairness>, ProtocolFairnessError> {
