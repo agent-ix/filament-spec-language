@@ -302,6 +302,69 @@ fn assert_cancelled(
 }
 
 #[test]
+#[trace("FR-289-AC-3", "FR-621-AC-37", "FR-1051-AC-43")]
+fn native_protocol_uncancelled_stops_keep_exact_configured_and_reached_limits_on_both_routes() {
+    both_routes(|route, package, subject, object| {
+        for (budget, expected) in stop_and_proof_budgets().into_iter().take(2) {
+            let cancel = Cancel::new();
+            let mut owner = original_output();
+            let request = projection(package, object, budget);
+            let (result, controls) = settle_protocol_projection(
+                RequestIndex::new(17),
+                BackendId::new("protocol-analysis"),
+                package,
+                &request,
+                &cancel,
+                &mut owner,
+            );
+            let (terminal, artifact) = result.expect("the real limit stop is publishable");
+            assert!(terminal.value().proof_view().is_none(), "{route}");
+            assert_eq!(terminal.verdict_cancellation().unwrap().cause(), None);
+            assert_native_outcome(
+                artifact.as_ref().unwrap().projection_outcome().unwrap(),
+                expected,
+                route,
+            );
+            let held = controls.0.unwrap();
+            assert_eq!(
+                (held.max_states, held.max_transitions),
+                (budget.max_states, budget.max_transitions)
+            );
+            let reached = controls.1.unwrap();
+            assert_eq!(Some(reached.limit), expected, "{route}");
+            assert_eq!(reached.value, 0, "{route}");
+
+            let mut owner = original_output();
+            let request = realizability(package, same_subject(&subject), object, budget);
+            let (result, controls) = settle_protocol_realizability(
+                RequestIndex::new(18),
+                BackendId::new("protocol-analysis"),
+                package,
+                &request,
+                &cancel,
+                &mut owner,
+            );
+            let (terminal, artifact) = result.expect("the real strategy limit stop is publishable");
+            assert!(terminal.value().proof_view().is_none(), "{route}");
+            assert_eq!(terminal.verdict_cancellation().unwrap().cause(), None);
+            assert_native_outcome(
+                artifact.as_ref().unwrap().realizability_outcome().unwrap(),
+                expected,
+                route,
+            );
+            let held = controls.0.unwrap();
+            assert_eq!(
+                (held.max_states, held.max_transitions),
+                (budget.max_states, budget.max_transitions)
+            );
+            let reached = controls.1.unwrap();
+            assert_eq!(Some(reached.limit), expected, "{route}");
+            assert_eq!(reached.value, 0, "{route}");
+        }
+    });
+}
+
+#[test]
 #[trace("FR-289-AC-3", "FR-621-AC-37", "FR-226-AC-13", "FR-1051-AC-43")]
 fn native_protocol_late_cancel_preserves_real_limits_and_skips_publication_on_both_routes() {
     both_routes(|route, package, subject, object| {
