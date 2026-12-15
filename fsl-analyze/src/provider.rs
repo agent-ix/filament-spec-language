@@ -3333,7 +3333,7 @@ fn finish_supported(
                                 &mut ledger, output,
                             );
                             if result.is_err() {
-                                native_denial = fsl_package_base::native_row::NativeRowError::from_budget(&ledger);
+                                native_denial = fsl_package_base::NativeRowError::from_budget(&ledger);
                             }
                             result
                         }

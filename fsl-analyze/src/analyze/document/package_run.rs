@@ -1652,7 +1652,7 @@ fn with_package_settlement<R>(
                 claim_names,
                 routes: admitted_routes,
                 required,
-                reference_budget: Some((reference_budget, reference_identity)),
+                reference_budget: Some((std::sync::Arc::clone(&reference_budget), reference_identity)),
                 cancel: Some(cancel.clone()),
                 source_owner: None,
                 admitted_owner: Some(package),

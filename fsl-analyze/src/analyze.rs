@@ -2151,7 +2151,7 @@ pub enum AnalyzeRefusal {
         /// Original typed native selection/read/identity/allocation refusal.
         original: fsl_replay_settle::settle::mismatch::PackageMismatchRefusal,
         /// Original first-unpaid counters, ceiling and locus, without resetting it.
-        denial: Option<fsl_package_base::native_row::NativeRowError>,
+        denial: Option<fsl_package_base::NativeRowError>,
     },
     /// The existing shared invocation ledger cannot be borrowed after poisoning.
     #[error("the original composition native ledger is poisoned")]
