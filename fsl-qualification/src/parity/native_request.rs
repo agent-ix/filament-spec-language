@@ -576,7 +576,7 @@ mod corpus_subject_tests {
         std::fs::write(root.path().join("unit.native"),
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction f using v(): Boolean pure { true }\n").unwrap();
         let base = json!({"format":"native-run/1","request":{"models":[],
-            "program":{"source":{"file":"unit.native","authority":"test","identity":"parity"}}}});
+            "program":{"source":{"file":"unit.native","authority":"test","identity":"parity","document":"Parity","formal_revision":1}}}});
         let mut vectors = Vec::new();
         for (name, member) in [
             ("function", json!({"call":{"function":"f","arguments":[]}})),

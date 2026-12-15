@@ -513,16 +513,18 @@ synthesis Reach using p grammar Tank domain Lengths satisfies { Reach.final.mode
         )
         .unwrap()
     };
-    // No hybrid validator is registered in this host. Its genuine typed plan
-    // output remains unsupported, rather than being confused with value synthesis.
+    // FSpec FR-819's no-candidate contract names temporal-satisfaction and
+    // hybrid-dynamics. This producer uses elapsed and the FR-805 null members;
+    // no hybrid validator or feasible-plan semantics are claimed here.
     let expected = json!({"synthesis":{
         "format":"filament.plan-outcome/v1","package":"hybrid-subject","declaration":"Reach","status":"unsupported",
-        "objective":{"direction":"minimize","expression":"length","value":null},
+        "objective":{"direction":"minimize","expression":"elapsed","value":null},
         "plan":null,"replay":null,"certificate":null,"certification":null,"bound":null,
         "explored":{"states":0,"work":0,"nan_objectives":0,"undefined_objectives":0},
         "limits":{"plan_search.max_certificate_entries":16777216,"plan_search.max_check_work":100000000,
             "plan_search.max_state_key_bytes":1048576,"plan_search.max_states":10000000,"plan_search.max_work":100000000},
-        "cause":{"type":"unavailable-capability","capability":"hybrid-plan-validation"}
+        "cause":{"code":"unsupported_projection","cause":"unsupported-requested-capability",
+            "capability":"temporal-satisfaction","dynamics":"hybrid-dynamics"}
     }});
     let result = run();
     assert_eq!(&*result.actual, &expected);
@@ -535,7 +537,7 @@ synthesis Reach using p grammar Tank domain Lengths satisfies { Reach.final.mode
         VectorOutcome::Passed
     );
     let mut changed = expected;
-    changed["synthesis"]["cause"]["capability"] = json!("hybrid-plan-validatioN");
+    changed["synthesis"]["cause"]["capability"] = json!("temporal-satisfactioN");
     assert_eq!(
         comparison(&vector(vec![], changed), run()),
         (VectorOutcome::Failed, CapabilityOutcome::Failed)
