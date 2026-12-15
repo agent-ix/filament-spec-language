@@ -1592,7 +1592,6 @@ fn dispatch_model_based_test(
         validate_case_limit(max_cases)?;
         let parameter_types: Vec<ValueType> = function
             .parameters()
-            .iter()
             .map(|(_, value_type)| value_type.clone())
             .collect();
         let _value_bits = install_value_bits(system, max_value_bits, &parameter_types, false)?;
@@ -2453,7 +2452,6 @@ fn run_model_based_value_function(
         .then_some(ModelBasedTestCause::NoEvaluatedCase);
     let size_bounded = function
         .parameters()
-        .iter()
         .enumerate()
         .filter_map(|(index, (_, value_type))| {
             if !matches!(value_type, ValueType::Integer) {
