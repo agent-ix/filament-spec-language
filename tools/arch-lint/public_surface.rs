@@ -941,8 +941,7 @@ fn scan_public_surface(workspace_root: &Path) -> Result<PublicSurface, String> {
                 syntax.clone()
             };
             for reference in file_uses_in_context(
-                &selected,
-                Some(&syntax),
+                (&selected, Some(&syntax)),
                 &aliases,
                 &type_paths,
                 &item_index,
@@ -3826,7 +3825,7 @@ impl VisitMut for ProductionSyntax {
     fn visit_fn_arg_mut(&mut self, argument: &mut syn::FnArg) {
         if let syn::FnArg::Typed(argument) = argument {
             if crate::walk::has_cfg_test(&argument.attrs) {
-                argument.ty = Box::new(syn::parse_quote!(()));
+                *argument.ty = syn::parse_quote!(());
                 return;
             }
         }
@@ -3896,8 +3895,7 @@ fn file_uses(
     resolver: &WorkspaceResolver<'_>,
 ) -> BTreeSet<WorkspaceUse> {
     file_uses_in_context(
-        syntax,
-        None,
+        (syntax, None),
         aliases,
         type_paths,
         item_index,
@@ -3941,8 +3939,7 @@ fn unit_test_syntax(syntax: &syn::File) -> syn::File {
 
 #[implements("FR-060-AC-11")]
 fn file_uses_in_context(
-    syntax: &syn::File,
-    context: Option<&syn::File>,
+    source: (&syn::File, Option<&syn::File>),
     aliases: &BTreeMap<String, String>,
     type_paths: &BTreeSet<Reference>,
     item_index: &ItemIndex,
@@ -3950,6 +3947,7 @@ fn file_uses_in_context(
     value_shapes: &BTreeMap<Reference, ReturnShape>,
     resolver: &WorkspaceResolver<'_>,
 ) -> BTreeSet<WorkspaceUse> {
+    let (syntax, context) = source;
     let mut imports = ImportCollector {
         dependencies: aliases,
         local_aliases: BTreeMap::new(),
