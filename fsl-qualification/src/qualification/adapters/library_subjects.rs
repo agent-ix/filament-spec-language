@@ -183,6 +183,7 @@ fn analyze(
 /// (`Partition::Result`), so a differing expected member settles the vector
 /// `failed`, never `unsupported`. A route that negotiates claim items is
 /// rejected, as in `native_run`: no disposition is simulated.
+#[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-44")]
 fn prove(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure> {
     use fsl_command::command::{prove_with_limits, CommandLimits, RunLimits};

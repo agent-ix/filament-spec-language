@@ -31,6 +31,7 @@ pub(in crate::qualification) fn requires_host(
     })
 }
 
+#[implements("FR-287-AC-15")]
 #[implements(
     "FR-350-AC-37",
     "FR-350-AC-38",

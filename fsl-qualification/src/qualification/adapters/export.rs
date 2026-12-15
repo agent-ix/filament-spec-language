@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use super::{Execution, Failure, Inputs};
 
+#[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-45")]
 pub(super) fn execute(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure> {
     let (file, bytes) =

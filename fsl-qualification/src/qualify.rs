@@ -189,6 +189,7 @@ pub trait NativeAnalysis {
     /// # Errors
     /// The default has no admitted authority and refuses. A supporting host
     /// forwards original command and planner refusals without replacing owners.
+    #[implements("FR-287-AC-15")]
     fn settle_composition(
         &self,
         _path: &Path,

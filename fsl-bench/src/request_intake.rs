@@ -16,6 +16,7 @@ use fsl_command::outcome_format::outcome_document_bytes;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, NegotiationOutcome};
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, Debug)]
@@ -222,6 +223,7 @@ impl RequestIntake {
     }
 }
 
+#[implements("FR-287-AC-15")]
 fn error_exit(error: Box<RunError>) -> u8 {
     let document = error.outcome_document();
     outcome_document_bytes(&document).expect("a typed refusal encodes");
