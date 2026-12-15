@@ -8,7 +8,9 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_package::CheckedPackage;
 use fsl_package_base::ObligationIdentity;
-use fsl_replay_base::certificate::subject::vocabulary::{CheckedSubject, SubjectBinding, SubjectPackage};
+use fsl_replay_base::certificate::subject::vocabulary::{
+    CheckedSubject, SubjectBinding, SubjectPackage,
+};
 use fsl_replay_base::identity::ProfileSelection;
 use fsl_replay_base::model_check::graph_settle::vocabulary::StateGraphMethod;
 use fsl_replay_base::model_check::state_graph::{GraphEvidence, GraphEvidenceEnvelope};
@@ -93,7 +95,7 @@ pub enum GraphReplaySource<'a> {
         /// Original canonical package bytes.
         package_bytes: &'a [u8],
         /// Original dependency/equality/definition handoff.
-        supply: fsl_replay_certificate_check::HandoffSupply<'a>,
+        supply: fsl_replay_base::model_check::replay::vocabulary::HandoffSupply<'a>,
         /// Original admitted package input.
         input: &'a PackageModelInput<'a>,
     },

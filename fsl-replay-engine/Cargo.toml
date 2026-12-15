@@ -14,6 +14,7 @@ test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
 bench-counters = []
 
 [dependencies]
+fsl-route = { path = "../fsl-route" }
 fsl-replay-base = { workspace = true }
 fsl-replay-spine = { workspace = true, features = ["fsl-package"] }
 fsl-replay-certificate-check = { workspace = true }

@@ -138,7 +138,7 @@ pub fn execute_digital_graph<'r, 'p>(
     request: GraphRunRequest<'r, 'p>,
     reading: &'r TimedReplay,
     constraint: Option<&str>,
-    source: crate::graph_replay_preparation::GraphReplaySource<'p>,
+    replay_source: crate::graph_replay_preparation::GraphReplaySource<'p>,
     reductions: &fsl_route::reductions::ObligationReductions,
     replay_limits: fsl_replay_base::bounds::ReplayLimits,
     stage_limits: std::collections::BTreeMap<String, u64>,
@@ -177,7 +177,9 @@ pub fn execute_digital_graph<'r, 'p>(
     });
     let timed = TimedSystem::with_max_clocks(&system, &reading.model, reading.max_clocks)
         .map_err(R::Timed)?;
-    if let Some(locus) = fsl_replay_certificate_check::digital_closed_constraint(&timed) {
+    if let Some(locus) =
+        fsl_replay_certificate_check::not_digitisable::digital_closed_constraint(&timed)
+    {
         return Err(R::Strict(locus));
     }
     let span = package
@@ -186,7 +188,7 @@ pub fn execute_digital_graph<'r, 'p>(
         .map(|facts| facts.span())
         .ok_or(R::Invariant)?;
     if let Some(declined) =
-        fsl_replay_certificate_check::not_digitisable_from_state_graph(claim, span)
+        fsl_replay_certificate_check::not_digitisable::not_digitisable_from_state_graph(claim, span)
     {
         return Err(R::NotDigitisable(declined));
     }
@@ -418,7 +420,7 @@ pub fn execute_digital_graph<'r, 'p>(
         let candidate = evidence.clone();
         let data = crate::graph_replay_preparation::prepare_graph_replay_data(
             request,
-            source,
+            replay_source,
             &candidate,
             None,
             reductions.clone(),
@@ -986,7 +988,7 @@ fn digital_model_steps(
     timed: &TimedSystem<'_, '_>,
     graph: &DigitalStateGraph,
     edges: &[usize],
-) -> Result<Vec<graph::ModelStep>, ()> {
+) -> Result<Vec<fsl_replay_base::model_check::counterexample::ModelStep>, ()> {
     let mut delay = filament_exact::Rational::from_integer(filament_exact::Integer::zero());
     let mut steps = Vec::new();
     for &index in edges {
@@ -998,7 +1000,7 @@ fn digital_model_steps(
         let post_state = timed
             .state_key(graph.nodes.get(edge.to).ok_or(())?)
             .map_err(|_| ())?;
-        steps.push(graph::ModelStep {
+        steps.push(fsl_replay_base::model_check::counterexample::ModelStep {
             transition: transition.clone(),
             post_state,
             delay: Some(delay.clone()),
