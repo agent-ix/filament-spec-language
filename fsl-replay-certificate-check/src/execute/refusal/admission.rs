@@ -23,7 +23,8 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             // The compile path raises no replay-only refusal; one here is a
             // broken invariant, not a caller error. Each is named so that a
             // new variant forces a decision.
-            ReplayRefusal::NativeClause(_)
+            ReplayRefusal::NativeProtocolKey(_)
+            | ReplayRefusal::NativeClause(_)
             | ReplayRefusal::InitialMapping(_)
             | ReplayRefusal::NativeExpansion(_)
             | ReplayRefusal::Provision(_)
