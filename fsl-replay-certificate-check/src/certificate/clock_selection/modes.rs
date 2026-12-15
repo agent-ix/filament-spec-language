@@ -16,8 +16,7 @@ use std::sync::{Arc, Mutex};
 #[trace("FR-1051-AC-43")]
 fn an_infinite_native_reading_accepts_its_absent_optional_binding_table() {
     let world = World::new(
-        "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
-        temporal Clockless using inf over (c: Impl::Counter) clock \"model-steps\" on origin {\n\
+        "temporal Clockless using inf over (c: Impl::Counter) clock \"model-steps\" on origin {\n\
         always holds(c.value >= 0) }\n",
     );
     let emission =
