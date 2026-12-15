@@ -1053,8 +1053,7 @@ impl EngineBounds {
     ///
     /// # Errors
     ///
-    /// [`AnalyzeRefusal::EngineConflict`], [`AnalyzeRefusal::CallerBound`] or
-    /// [`AnalyzeRefusal::UnsupportedSpill`].
+    /// [`AnalyzeRefusal::EngineConflict`] or [`AnalyzeRefusal::CallerBound`].
     #[implements("FR-255-AC-25", "FR-255-AC-49")]
     pub fn admit_items(
         &self,
@@ -1069,12 +1068,25 @@ impl EngineBounds {
         {
             return Err(AnalyzeRefusal::EngineConflict { position, setting });
         }
-        self.admit_spill(resolved.iter().filter_map(|resolved| match resolved {
-            document::ResolvedItem::Claim(claim) if !claim.unrouted => {
-                Some((&claim.item, claim.item.candidates.as_slice()))
-            }
-            _ => None,
-        }))
+        Ok(())
+    }
+
+    fn admit_resolved_spill(
+        &self,
+        resolved: &[document::ResolvedItem],
+        invariant: impl Fn(&OccurrenceKey) -> bool,
+    ) -> Result<(), AnalyzeRefusal> {
+        self.admit_spill(
+            resolved.iter().filter_map(|resolved| match resolved {
+                document::ResolvedItem::Claim(claim) if !claim.unrouted => Some((
+                    &claim.item,
+                    claim.item.candidates.as_slice(),
+                    !claim.subject.initial_states.is_empty(),
+                )),
+                _ => None,
+            }),
+            invariant,
+        )
     }
 
     /// A caller ceiling needs at least one search. The resolved candidates
@@ -1082,37 +1094,19 @@ impl EngineBounds {
     /// a supplied history, even when it has the same protocol binding.
     fn admit_spill<'a>(
         &self,
-        mut items: impl Iterator<Item = (&'a ClaimItem, &'a [Candidate])>,
+        mut items: impl Iterator<Item = (&'a ClaimItem, &'a [Candidate], bool)>,
+        invariant: impl Fn(&OccurrenceKey) -> bool,
     ) -> Result<(), AnalyzeRefusal> {
-        use fsl_route::request::ItemKind;
         if self
             .get(Setting::ModelCheckSpillMemoryCeilingBytes)
             .is_none()
         {
             return Ok(());
         }
-        if items.any(|(item, candidates)| {
-            let backend = match (item.kind, &item.form) {
-                (Capability::GlobalConformance, Some(ItemForm::Temporal(form)))
-                    if item.options.recording.is_none()
-                        && matches!(
-                            form.item_kind,
-                            ItemKind::Formula | ItemKind::DeadlockFreedom
-                        ) =>
-                {
-                    crate::protocol_analysis::manifest::BACKEND_ID
-                }
-                (Capability::TemporalSatisfaction, Some(ItemForm::Temporal(form)))
-                    if form.item_kind != ItemKind::TimeLockFreedom =>
-                {
-                    crate::model_check::manifest::BACKEND_ID
-                }
-                (Capability::OperationContract, _) => crate::model_check::manifest::BACKEND_ID,
-                _ => return false,
-            };
-            candidates
-                .iter()
-                .any(|candidate| candidate.id().as_str() == backend)
+        if items.any(|(item, candidates, model)| {
+            candidates.iter().any(|candidate| {
+                Self::state_search(item, candidate, |claim| model && invariant(claim))
+            })
         }) {
             Ok(())
         } else {
@@ -1120,12 +1114,50 @@ impl EngineBounds {
         }
     }
 
+    fn state_search(
+        item: &ClaimItem,
+        candidate: &Candidate,
+        invariant: impl Fn(&OccurrenceKey) -> bool,
+    ) -> bool {
+        use fsl_route::request::ItemKind;
+        let backend = match (item.kind, &item.form) {
+            (Capability::GlobalConformance, Some(ItemForm::Temporal(form)))
+                if item.options.recording.is_none()
+                    && matches!(
+                        form.item_kind,
+                        ItemKind::Formula | ItemKind::DeadlockFreedom
+                    ) =>
+            {
+                crate::protocol_analysis::manifest::BACKEND_ID
+            }
+            (Capability::TemporalSatisfaction, Some(ItemForm::Temporal(form)))
+                if form.item_kind != ItemKind::TimeLockFreedom =>
+            {
+                crate::model_check::manifest::BACKEND_ID
+            }
+            (Capability::OperationContract, _) if invariant(&item.claim) => {
+                crate::model_check::manifest::BACKEND_ID
+            }
+            _ => return false,
+        };
+        candidate.id().as_str() == backend
+    }
+
+    fn source_invariant(package: &CheckedPackage, claim: &OccurrenceKey) -> bool {
+        package.checked().state_clauses().iter().any(|clause| {
+            clause.is_invariant()
+                && clause.identity() == claim.node()
+                && clause.claim() == claim.origin()
+        })
+    }
+
     /// [`EngineBounds::admit_items`] over a source package, whose models say
     /// which claim is timed.
     ///
     /// # Errors
     ///
-    /// As [`EngineBounds::admit_items`].
+    /// As [`EngineBounds::admit_items`], plus [`AnalyzeRefusal::UnsupportedSpill`]
+    /// when a caller ceiling has no search.
     pub fn admit_source_items(
         &self,
         package: &CheckedPackage,
@@ -1135,7 +1167,8 @@ impl EngineBounds {
     ) -> Result<(), AnalyzeRefusal> {
         self.admit_items(selections, resolved, |claim| {
             document::claim_timed(package, claim, binding)
-        })
+        })?;
+        self.admit_resolved_spill(resolved, |claim| Self::source_invariant(package, claim))
     }
 
     /// Refuse caller bounds outside the model accounting count domain or

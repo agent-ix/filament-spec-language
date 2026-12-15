@@ -5155,7 +5155,7 @@ fn with_settlement<'a, R>(
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(
-        Vec<(RequestIndex, BackendId)>,
+        Vec<(RequestIndex, BackendId, bool)>,
         Vec<Value>,
         Vec<String>,
         BTreeMap<RequestIndex, super::ItemRoute>,
@@ -5342,9 +5342,15 @@ fn with_settlement<'a, R>(
     let selected = negotiated
         .iter()
         .filter_map(|item| {
-            item.disposition
-                .target()
-                .map(|target| (item.item.request_index, target.id().clone()))
+            item.disposition.target().map(|target| {
+                let index = item.item.request_index;
+                let search = !unrouted_items.contains(&index)
+                    && super::EngineBounds::state_search(&item.item, target, |claim| {
+                        !binding.initial.is_empty()
+                            && super::EngineBounds::source_invariant(package, claim)
+                    });
+                (index, target.id().clone(), search)
+            })
         })
         .collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();

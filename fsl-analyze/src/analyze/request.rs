@@ -624,12 +624,18 @@ pub fn analyze(
     analysis.invocation = request.invocation.clone();
     limits
         .engines
-        .admit_spill(request.items.iter().filter_map(|entry| {
-            entry
-                .disposition
-                .target()
-                .map(|target| (&entry.item, std::slice::from_ref(target)))
-        }))
+        .admit_spill(
+            request.items.iter().filter_map(|entry| {
+                entry.disposition.target().map(|target| {
+                    (
+                        &entry.item,
+                        std::slice::from_ref(target),
+                        !request.binding.initial.is_empty(),
+                    )
+                })
+            }),
+            |claim| super::EngineBounds::source_invariant(package, claim),
+        )
         .map_err(fsl_foundation::diagnostic::StageFailure::Refused)?;
     analyze_bound(
         analysis,

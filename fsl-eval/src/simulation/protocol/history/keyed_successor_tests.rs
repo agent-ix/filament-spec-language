@@ -76,12 +76,22 @@ protocol Flow using p over (input: Boolean) on origin {
                 .protocol("Flow")
                 .unwrap();
             let selected = |model| {
-                let mut selected = (*subject).clone();
                 let parallel = subject.memory.parallels()[0].parallel.clone();
-                selected.memory =
-                    ResolvedMemory::resolve(protocol, &[MemorySelection { parallel, model }])
-                        .unwrap();
-                selected
+                crate::model_subject::ProtocolSubject {
+                    model: crate::model_subject::ModelSubject {
+                        simulation: subject.model.simulation.clone(),
+                        proof_bounds: subject.model.proof_bounds.clone(),
+                    },
+                    protocol: subject.protocol.clone(),
+                    over: subject.over.clone(),
+                    roles: subject.roles.clone(),
+                    capacities: subject.capacities.clone(),
+                    memory: ResolvedMemory::resolve(
+                        protocol,
+                        &[MemorySelection { parallel, model }],
+                    )
+                    .unwrap(),
+                }
             };
             let model = || ModelSystem::new(subject.model.simulation.clone()).unwrap();
             compare(

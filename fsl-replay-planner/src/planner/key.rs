@@ -555,7 +555,36 @@ pub(crate) fn read_item_key(item: &Map<String, Value>, pointer: &str) -> Result<
     let temporal_pointer = child(pointer, "temporal");
     let temporal = match (kind, item.get("temporal")) {
         (ClaimKind::TemporalSatisfaction, Some(temporal)) => {
+            if temporal["subject"].get("protocol").is_some() {
+                return Err(Fault::invalid(child(&temporal_pointer, "subject/protocol")));
+            }
             Some(read_temporal(temporal, &temporal_pointer)?)
+        }
+        (ClaimKind::GlobalConformance, Some(temporal)) => {
+            let fields = object(temporal, &temporal_pointer)?;
+            if fields.len() == 1 && fields.contains_key("limits") {
+                // Compensation limits do not participate in a premise slot key.
+                None
+            } else {
+                let key = read_temporal(temporal, &temporal_pointer)?;
+                let protocol = &temporal["subject"]["protocol"];
+                if !matches!(
+                    key.item_kind,
+                    TemporalItemKind::Formula | TemporalItemKind::DeadlockFreedom
+                ) || !key.fairness.is_empty()
+                    || key.stutter_closure
+                    || !protocol["protocol"]
+                        .as_str()
+                        .is_some_and(|name| !name.is_empty())
+                    || item
+                        .get("options")
+                        .is_some_and(|options| options.get("recording").is_some())
+                    || item.contains_key("recording")
+                {
+                    return Err(Fault::invalid(temporal_pointer));
+                }
+                Some(key)
+            }
         }
         (ClaimKind::TemporalSatisfaction, None) => return Err(Fault::missing(temporal_pointer)),
         (_, None) => None,

@@ -188,6 +188,46 @@ fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_
     );
 }
 
+#[test]
+#[trace("FR-621-AC-34", "FR-255-AC-69", "FSpec-FR-331-AC-75")]
+fn spill_ceiling_selection_distinguishes_invariants_from_named_operations() {
+    use fsl_command::command::{self, CommandLimits};
+    use fsl_foundation::RequestIndex;
+    let source = format!("{SOURCE}\ninvariant Capacity using values on Queue::Counter at current {{ self.value <= 2 }}\n");
+    let mut input = request(json!([
+        {"claim":"Capacity","kind":"operation-contract"},
+        {"claim":"SpaceAvailable","kind":"operation-contract","backend":"en-1"},
+        {"claim":"WithinCapacity"}
+    ]));
+    input["request"]["subject"] = json!({
+        "initial_states":[{"authority":"contracts","identity":"queue-start"}],
+        "universes":[{"authority":"contracts","identity":"queue-start"}]
+    });
+    let (_case, path) = counter(source.as_bytes(), &input);
+    let mut caller = CommandLimits::analyze();
+    let (setting, value) =
+        fsl_foundation::setting::parse_operands(["model_check.spill_memory_ceiling_bytes=37"])
+            .unwrap()[0];
+    caller.set(setting, value).unwrap();
+    command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &caller,
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |execution| {
+            let (reader, _) = execution.into_parts();
+            let selection = reader.selection();
+            assert!(selection.is_state_search(RequestIndex::new(0)));
+            assert!(!selection.is_state_search(RequestIndex::new(1)));
+            assert!(selection.is_state_search(RequestIndex::new(2)));
+        },
+    )
+    .unwrap();
+}
+
 /// Preserve the genuine EN-1 stop and change only the meaning it claims.
 /// A 37-byte ceiling stops at the minimum resident size before spill I/O.
 #[test]

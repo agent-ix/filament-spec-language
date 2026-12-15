@@ -68,3 +68,83 @@ fn global_search_causes_are_excluded_from_unrelated_result_kinds() {
         assert!(!schema.is_valid(&result), "{name}");
     }
 }
+
+#[test]
+#[trace("FSpec-FR-331-AC-75", "FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
+fn published_search_pairs_bind_options_to_the_protocol_and_its_cause() {
+    use fsl_replay::planner::{read_result_entry, read_supplied_transfer_premise, ProviderParty};
+    let vectors = crate::published_fspec::json("proposals/backend-provider-v1/vectors.json");
+    for (request, result, option) in [
+        (
+            "global-conformance-search-request",
+            "global-conformance-fingerprint-clean",
+            "fingerprint",
+        ),
+        (
+            "global-conformance-deadlock-request",
+            "global-conformance-spill-reached",
+            "spill_memory_ceiling_bytes",
+        ),
+        (
+            "global-conformance-search-request",
+            "global-conformance-spill-failed",
+            "spill_memory_ceiling_bytes",
+        ),
+    ] {
+        let request = &document(&vectors, request)["request"]["items"][0];
+        let result = &document(&vectors, result)["results"][0];
+        let pair = json!({"request":request,"result":result});
+        let admitted = read_supplied_transfer_premise(&pair).expect("published search pair");
+        assert!(admitted.key().temporal.is_some());
+        let entry = read_result_entry(result, 0, ProviderParty::FirstParty).unwrap();
+        match entry.record.value() {
+            fsl_replay::TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::FingerprintCollisionBound {
+                    fingerprint_bits,
+                    fingerprint_key_inputs,
+                    ..
+                },
+            ) => {
+                assert_eq!((*fingerprint_bits, *fingerprint_key_inputs), (128, 14));
+            }
+            fsl_replay::TerminalValue::SpillStorageFailed(failure) => {
+                assert_eq!(
+                    (
+                        failure.store,
+                        failure.operation,
+                        failure.category,
+                        failure.segment
+                    ),
+                    ("seen-set", "write", "no-space", Some(0))
+                );
+            }
+            fsl_replay::TerminalValue::Incomplete(_) => {
+                assert_eq!(entry.limit_reached.as_ref().unwrap().value, 37);
+            }
+            other => panic!("unexpected search result {other:?}"),
+        }
+        let mut missing = pair.clone();
+        missing["request"].as_object_mut().unwrap().remove(option);
+        assert!(read_supplied_transfer_premise(&missing).is_err());
+        let mut recording = pair.clone();
+        recording["request"]["options"] = json!({"recording":"history"});
+        assert!(read_supplied_transfer_premise(&recording).is_err());
+        let mut other = pair.clone();
+        other["request"] = document(&vectors, "global-conformance-compensation-request")["request"]
+            ["items"][0]
+            .clone();
+        assert!(read_supplied_transfer_premise(&other).is_err());
+        other["request"][option] = request[option].clone();
+        assert!(read_supplied_transfer_premise(&other).is_err());
+        let mut stale = pair;
+        match result["cause"]["type"].as_str().unwrap() {
+            "fingerprint-collision-bound" => {
+                stale["result"]["cause"]["seed"] = json!("00".repeat(32))
+            }
+            "limit-reached" => stale["result"]["cause"]["value"] = json!(38),
+            "spill-storage-failed" => stale["result"]["cause"]["segment"] = json!(0),
+            _ => unreachable!(),
+        }
+        assert!(read_supplied_transfer_premise(&stale).is_err());
+    }
+}
