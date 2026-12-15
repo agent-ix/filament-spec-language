@@ -164,10 +164,7 @@ fn export_unknown_member(members: Value, selection: command::ExportSelection) ->
         Err(error) => error,
     };
     let document: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(fsl_replay::Operation::Export),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
     (

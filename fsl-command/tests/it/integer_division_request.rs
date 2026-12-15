@@ -5,7 +5,6 @@
 use std::path::{Path, PathBuf};
 
 use fsl_command::command;
-use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -61,10 +60,9 @@ fn run_body(law: Option<Value>, function: &str) -> Value {
 }
 
 /// The FR-286 outcome document of a refused command.
-fn outcome(error: &command::RunError, operation: Operation) -> Value {
+fn outcome(error: &command::RunError) -> Value {
     serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(operation))
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap()
 }
@@ -99,10 +97,9 @@ fn division_laws(package: &[u8]) -> Vec<String> {
 }
 
 /// `(code, cause, message)` of a refused command's first diagnostic.
-fn refusal(error: &command::RunError, operation: Operation) -> (String, String, String) {
+fn refusal(error: &command::RunError) -> (String, String, String) {
     let document: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(operation))
-            .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
     let diagnostic = &document["diagnostics"][0];
@@ -229,7 +226,7 @@ fn program_and_library_laws_are_selected_independently_during_run() {
         &crate::negotiation::Fr290,
     ))
     .expect_err("the program law does not supply an imported library's law");
-    let (code, cause, _) = refusal(&error, Operation::Execute);
+    let (code, cause, _) = refusal(&error);
     assert_eq!(
         (code.as_str(), cause.as_str()),
         ("missing_declaration", "missing-selection")
@@ -279,7 +276,7 @@ fn native_run_package_and_integer_division_refuse_before_reading_files() {
     })
     .err()
     .expect("a package cannot be combined with a request-selected law");
-    let (code, _, message) = refusal(&error, Operation::Execute);
+    let (code, _, message) = refusal(&error);
     assert_eq!(code, "invalid-request");
     assert!(message.contains("integer_division"), "{message}");
 }
@@ -308,7 +305,7 @@ fn request_member_and_header_agree_or_conflict() {
     let error = command::compile(&fsl_command::command::CompileRequest::new(&conflicting))
         .map(|outcome| outcome.package_bytes().to_vec())
         .expect_err("the laws conflict");
-    let (code, cause, message) = refusal(&error, Operation::Package);
+    let (code, cause, message) = refusal(&error);
     assert_eq!(
         (code.as_str(), cause.as_str()),
         ("invalid_package", "conflicting-definition")
@@ -338,7 +335,7 @@ fn malformed_or_unknown_member_refuses_before_any_file_is_read() {
         let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
             .map(|outcome| outcome.package_bytes().to_vec())
             .expect_err("the member refuses");
-        let (actual_code, actual_cause, message) = refusal(&error, Operation::Package);
+        let (actual_code, actual_cause, message) = refusal(&error);
         assert_eq!(actual_code, code, "{law}");
         if !cause.is_empty() {
             assert_eq!(actual_cause, cause, "{law}");
@@ -359,7 +356,7 @@ fn malformed_or_unknown_member_refuses_before_any_file_is_read() {
     })
     .err()
     .expect("package and integer_division together refuse");
-    let (code, _, message) = refusal(&error, Operation::Execute);
+    let (code, _, message) = refusal(&error);
     assert_eq!(code, "invalid-request");
     assert!(message.contains("integer_division"), "{message}");
 }
@@ -378,7 +375,7 @@ fn no_member_and_no_header_still_refuses_missing_selection() {
     let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
         .map(|outcome| outcome.package_bytes().to_vec())
         .expect_err("no law is chosen by default");
-    let document = outcome(&error, Operation::Package);
+    let document = outcome(&error);
     let diagnostics = document["diagnostics"].as_array().expect("diagnostics");
     assert_eq!(diagnostics.len(), 2, "one refusal per operator: {document}");
     for diagnostic in diagnostics {
@@ -439,7 +436,7 @@ fn library_entry_takes_its_own_law() {
         &crate::negotiation::Fr290,
     ))
     .expect_err("the library has no law");
-    let (code, cause, _) = refusal(&error, Operation::Execute);
+    let (code, cause, _) = refusal(&error);
     assert_eq!(
         (code.as_str(), cause.as_str()),
         ("missing_declaration", "missing-selection")
@@ -524,7 +521,7 @@ fn top_level_law_reaches_every_unit_of_a_multi_unit_program() {
     let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
         .map(|outcome| outcome.package_bytes().to_vec())
         .expect_err("no unit has a law");
-    let document = outcome(&error, Operation::Package);
+    let document = outcome(&error);
     assert_eq!(
         document["diagnostics"][0]["cause"], "missing-selection",
         "{document}"

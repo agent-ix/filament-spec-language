@@ -132,7 +132,7 @@ fn the_unimported_library_producer_text_holds_its_hint() {
     let Err(error) = command::compile(&fsl_command::command::CompileRequest::new(&path)) else {
         panic!("the call_site selection of an unimported library is refused");
     };
-    let document = error.outcome_document(Operation::Package);
+    let document = error.outcome_document();
     assert_kind("unimported-library", UNIMPORTED, &document);
     let text = fsl_inspect::render_outcome(
         &document,
@@ -212,6 +212,7 @@ fn the_source_producer_text_holds_its_hint() {
 fn the_package_reference_producer_text_holds_its_hint() {
     for cause in [None, Some("missing-selection".to_owned())] {
         let error = RunError::new(
+            Operation::Analyze,
             RunCause::AnalyzePackage {
                 code: Code::MissingImport,
                 cause,
@@ -220,11 +221,7 @@ fn the_package_reference_producer_text_holds_its_hint() {
             },
             fsl_command::Sources::default(),
         );
-        assert_kind(
-            "package-reference",
-            PACKAGE,
-            &error.outcome_document(Operation::Analyze),
-        );
+        assert_kind("package-reference", PACKAGE, &error.outcome_document());
     }
 }
 
@@ -234,6 +231,7 @@ fn the_package_reference_producer_text_holds_its_hint() {
 #[trace("TC-3210")]
 fn a_call_site_fault_is_an_internal_failure_at_stage_i1() {
     let error = RunError::new(
+        Operation::Package,
         RunCause::CallSite(Box::new(fsl_replay::CallSiteRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
                 "call-site",
@@ -245,10 +243,7 @@ fn a_call_site_fault_is_an_internal_failure_at_stage_i1() {
     assert_eq!(error.category(), Category::InternalFailure);
     assert_eq!(error.category().exit_code(), 30);
     let wire: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(Operation::Package),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
     assert_outcome_schema(&wire);

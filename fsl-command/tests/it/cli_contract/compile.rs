@@ -79,10 +79,8 @@ fn an_unadmitted_language_has_a_typed_selection_cause() {
     assert_eq!(value["cause"], "unsupported-selection", "{value}");
 
     let document: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(fsl_replay::Operation::Package),
-        )
-        .expect("the outcome serializes"),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+            .expect("the outcome serializes"),
     )
     .expect("the outcome is JSON");
     assert_eq!(
@@ -115,10 +113,8 @@ fn an_unknown_profile_has_a_typed_selection_cause() {
     assert_eq!(value["cause"], "unsupported-selection", "{value}");
 
     let document: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(fsl_replay::Operation::Package),
-        )
-        .expect("the outcome serializes"),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+            .expect("the outcome serializes"),
     )
     .expect("the outcome is JSON");
     assert_eq!(
@@ -528,7 +524,7 @@ fn compile_without_the_selected_model_carries_the_model_selection() {
     }) else {
         panic!("the compile is refused");
     };
-    let document = error.outcome_document(fsl_replay::Operation::Package);
+    let document = error.outcome_document();
     let text = fsl_inspect::render_outcome(
         &document,
         fsl_inspect::RenderForm::Text,

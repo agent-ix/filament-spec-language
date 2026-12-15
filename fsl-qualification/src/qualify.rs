@@ -189,6 +189,7 @@ pub trait NativeAnalysis {
     /// # Errors
     /// The default has no admitted authority and refuses. A supporting host
     /// forwards original command and planner refusals without replacing owners.
+    #[implements("FR-287-AC-15")]
     fn settle_composition(
         &self,
         _path: &Path,
@@ -202,6 +203,7 @@ pub trait NativeAnalysis {
     ) -> std::result::Result<fsl_replay::planner::PlannerResult, Box<fsl_command::command::RunError>>
     {
         Err(Box::new(fsl_command::command::RunError::new(
+            fsl_replay::Operation::Analyze,
             fsl_command::command::RunCause::AnalyzeComposition(Box::new(
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::BudgetUnavailable,
             )),

@@ -732,6 +732,7 @@ impl GeneratePackageItemError {
     /// therefore called only after the executor has resolved the row's item.
     #[implements("FSpec-FR-834-AC-5")]
     #[implements("FR-255-AC-19")]
+    #[implements("FR-287-AC-15")]
     pub fn settlement_for_item(
         &self,
         request_index: usize,
@@ -745,6 +746,7 @@ impl GeneratePackageItemError {
         };
         if let Some(limit) = limit {
             let original = super::RunError::new(
+                fsl_replay::Operation::Generate,
                 super::RunCause::PackageReadLimit {
                     limit: Box::new(limit),
                     pointer: None,
@@ -753,7 +755,7 @@ impl GeneratePackageItemError {
                 },
                 crate::Sources::default(),
             )
-            .outcome_document(fsl_replay::Operation::Generate);
+            .outcome_document();
             return match GenerateSettlement::from_diagnostics(
                 GenerateTerminal::Incomplete,
                 original.diagnostics().to_vec(),
@@ -3334,6 +3336,7 @@ fn cancelled_result(
 #[implements("FR-280-AC-12")]
 #[implements("FSpec-FR-834-AC-9")]
 #[implements("FR-255-AC-16")]
+#[implements("FR-287-AC-15")]
 pub fn generate_bytes<E: GenerateExecutor>(
     directory: &Path,
     bytes: &[u8],
@@ -3354,8 +3357,12 @@ pub fn generate_bytes<E: GenerateExecutor>(
     ) {
         Ok(inputs) => inputs,
         Err(cause) => {
-            let original = super::RunError::new(cause, crate::Sources::from_sources([]))
-                .outcome_document(fsl_replay::Operation::Generate);
+            let original = super::RunError::new(
+                fsl_replay::Operation::Generate,
+                cause,
+                crate::Sources::from_sources([]),
+            )
+            .outcome_document();
             let terminal = terminal_for_category(original.category())?;
             let settlement =
                 GenerateSettlement::from_diagnostics(terminal, original.diagnostics().to_vec())?;

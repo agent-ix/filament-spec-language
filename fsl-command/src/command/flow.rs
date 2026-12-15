@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::Negotiate;
+use ix_trace_rs::implements;
 #[cfg(test)]
 use fsl_route::CandidateOutcome;
 #[cfg(test)]
@@ -27,8 +28,10 @@ pub enum FlowAnalyzeError {
     Native(Box<super::RunError>),
 }
 
+#[implements("FR-287-AC-15")]
 fn invalid_report(reason: impl Into<String>) -> FlowAnalyzeError {
     FlowAnalyzeError::Native(Box::new(super::RunError::new(
+        fsl_replay::Operation::Analyze,
         super::RunCause::AnalyzeRequest {
             member: "flow-report".to_owned(),
             reason: reason.into(),

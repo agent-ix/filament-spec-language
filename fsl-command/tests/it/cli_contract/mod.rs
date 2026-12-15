@@ -24,7 +24,6 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, MonitorProviders, RequestOverrides, RunLimits};
-use fsl_replay::Operation;
 use serde_json::Value;
 
 mod analyze;
@@ -106,8 +105,8 @@ impl Outcome {
         }
     }
 
-    fn refusal(error: &command::RunError, operation: Operation) -> Self {
-        let document = error.outcome_document(operation);
+    fn refusal(error: &command::RunError) -> Self {
+        let document = error.outcome_document();
         Self::from_document(&document, error.category().exit_code())
     }
 
@@ -211,7 +210,7 @@ pub(crate) fn compile(
             written.package = Some(outcome.package_bytes().to_vec());
             written
         }
-        Err(error) => Outcome::refusal(&error, Operation::Package),
+        Err(error) => Outcome::refusal(&error),
     }
 }
 
@@ -227,7 +226,7 @@ pub(crate) fn run(path: &Path, limits: RunLimits, overrides: &RequestOverrides<'
             Some(document) => Outcome::from_document(document, result.exit_code),
             None => Outcome::from_value(result.value.as_value(), result.exit_code),
         },
-        Err(error) => Outcome::refusal(&error, Operation::Execute),
+        Err(error) => Outcome::refusal(&error),
     }
 }
 
@@ -249,7 +248,7 @@ pub(crate) fn analyze_under(
         cancel,
     ) {
         Ok(result) => Outcome::from_value(result.value.as_value(), result.exit_code),
-        Err(error) => Outcome::refusal(&error, Operation::Analyze),
+        Err(error) => Outcome::refusal(&error),
     }
 }
 
@@ -277,7 +276,7 @@ pub(crate) fn export(path: &Path, overrides: &RequestOverrides<'_>) -> Outcome {
                 .expect("an export result carries its outcome document");
             Outcome::from_document(document, result.exit_code)
         }
-        Err(error) => Outcome::refusal(&error, Operation::Export),
+        Err(error) => Outcome::refusal(&error),
     }
 }
 
@@ -393,7 +392,7 @@ pub(crate) fn monitor_under_limits(
         }
         Err(error) => {
             assert!(events.is_empty(), "a refusal writes no event: {events:?}");
-            Stream::Refused(Outcome::refusal(&error, Operation::Monitor))
+            Stream::Refused(Outcome::refusal(&error))
         }
     }
 }

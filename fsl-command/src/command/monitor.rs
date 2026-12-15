@@ -1404,6 +1404,7 @@ struct MonitorExecution<'a, 'prepare, InputRecords> {
     target_preparer: Option<&'prepare mut TargetPreparer<'prepare>>,
 }
 
+#[implements("FR-287-AC-15")]
 fn monitor_inner<InputRecords>(
     execution: MonitorExecution<'_, '_, InputRecords>,
 ) -> std::result::Result<MonitorSummary, Box<RunError>>
@@ -1429,18 +1430,25 @@ where
         .require(super::limits::LimitedOperation::Monitor)
         .map_err(|mismatch| {
             Box::new(RunError::new(
+                fsl_replay::Operation::Monitor,
                 invalid("limits", mismatch.to_string()),
                 crate::Sources::default(),
             ))
         })?;
-    let engines = super::analyze::engines_with(providers, options)
-        .map_err(|cause| Box::new(RunError::new(cause, crate::Sources::default())))?;
+    let engines = super::analyze::engines_with(providers, options).map_err(|cause| {
+        Box::new(RunError::new(
+            fsl_replay::Operation::Monitor,
+            cause,
+            crate::Sources::default(),
+        ))
+    })?;
     let settle = Settle {
         negotiate,
         engines: &engines,
         cancel,
     };
-    super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
+    let operation = fsl_replay::Operation::Monitor;
+    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
         super::request_shape::admit(super::request_shape::Family::Monitor, bytes)?;
         drive(
             DriveRequest {

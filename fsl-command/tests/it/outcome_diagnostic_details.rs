@@ -9,7 +9,7 @@ use fsl_command::command::{self, RunLimits};
 use fsl_cst::SyntaxLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{parse, ParseRequest};
-use fsl_replay::{Operation, OutcomeDocument};
+use fsl_replay::OutcomeDocument;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -58,10 +58,8 @@ fn refused(unit: &str, function: &str, arguments: Value) -> (Value, Value) {
     })
     .err()
     .unwrap_or_else(|| panic!("{function} refuses"));
-    let document = fsl_command::outcome_format::outcome_document_bytes(
-        &error.outcome_document(Operation::Execute),
-    )
-    .expect("the document encodes");
+    let document = fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+        .expect("the document encodes");
     let envelope = error.value().expect("the envelope encodes");
     (serde_json::from_slice(&document).unwrap(), envelope)
 }
