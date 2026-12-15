@@ -306,6 +306,44 @@ impl crate::BarePackage<'_> {
         self.project_refinement_row_with_parameter(term, Some(receiver), region, world, true)
     }
 
+    /// Project an admitted operation step's receiver at its semantic owner.
+    /// The step's own retained region authenticates the row even when the
+    /// receiver node has several source occurrences inside that region.
+    ///
+    /// # Errors
+    /// Refuses a foreign view, a missing step region or an unsupported receiver.
+    #[implements("FR-142-AC-4", "FR-149-AC-11")]
+    pub fn project_refinement_step_receiver(
+        &self,
+        view: RefinementView<'_>,
+        ordinal: usize,
+        world: &crate::BareWorld,
+    ) -> Result<crate::ReaderProtocolProjection, RefinementRowRefusal> {
+        use RefinementViewCode as Code;
+        if !std::ptr::eq(view.package(), self.package()) || !world.belongs_to(self) {
+            return Err(RefinementViewRefusal::new(Code::WrongForm, "refinement row owner").into());
+        }
+        let step = view
+            .steps()
+            .get(ordinal)
+            .ok_or_else(|| RefinementViewRefusal::new(Code::WrongForm, "refinement step"))?;
+        view.step_region(ordinal)
+            .ok_or_else(|| RefinementViewRefusal::new(Code::RowSource, "authored step source"))?;
+        let filament_contract_model::RefinementStepTarget::Operation { receiver, .. } =
+            &step.target
+        else {
+            return Err(RefinementViewRefusal::new(Code::WrongForm, "step receiver").into());
+        };
+        let owner = filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
+            name: format!(
+                "refinement {} step {ordinal} ({}) receiver",
+                view.name(),
+                step.source_class,
+            ),
+        };
+        self.project_refinement_expression(receiver, None, world, false, owner)
+    }
+
     #[ix_trace_rs::string_edge]
     fn project_refinement_row_with_parameter(
         &self,
@@ -321,9 +359,6 @@ impl crate::BarePackage<'_> {
             return Err(unsupported(Code::Expression, "inline mapping expression").into());
         };
         let package = self.package();
-        let root = self
-            .node_key(target)
-            .ok_or_else(|| unsupported(Code::Expression, "mapping expression identity"))?;
         let sources: Vec<_> = package
             .source_map()
             .iter()
@@ -355,6 +390,30 @@ impl crate::BarePackage<'_> {
                 return Err(unsupported(Code::RowSource, "ambiguous mapping row source").into());
             }
         };
+        let owner = filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
+            name: format!("refinement row {}..{}", site.start, site.end),
+        };
+        self.project_refinement_expression(term, receiver, world, allow_operation_parameter, owner)
+    }
+
+    #[ix_trace_rs::string_edge]
+    fn project_refinement_expression(
+        &self,
+        term: &CheckedTerm,
+        receiver: Option<&CheckedTerm>,
+        world: &crate::BareWorld,
+        allow_operation_parameter: bool,
+        owner: filament_semantic_value::location::ExpressionOwner,
+    ) -> Result<crate::ReaderProtocolProjection, RefinementRowRefusal> {
+        use RefinementViewCode as Code;
+        let unsupported = |code, fact| RefinementViewRefusal::new(code, fact);
+        let CheckedTerm::Reference { target } = term else {
+            return Err(unsupported(Code::Expression, "inline mapping expression").into());
+        };
+        let root = self
+            .node_key(target)
+            .ok_or_else(|| unsupported(Code::Expression, "mapping expression identity"))?;
+        let package = self.package();
         let mut binders = Vec::new();
         let mut seen_binders = std::collections::BTreeSet::new();
         let mut unsupported_parameter = false;
@@ -412,13 +471,7 @@ impl crate::BarePackage<'_> {
             )
         })?;
         let projection = walker
-            .project_term(
-                &root,
-                &binders,
-                filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
-                    name: format!("refinement row {}..{}", site.start, site.end),
-                },
-            )
+            .project_term(&root, &binders, owner)
             .map_err(crate::bare_term::walk_failure)
             .map_err(RefinementRowRefusal::Projection)?;
         if projection.has_unrepresented_types(world.types()) {
