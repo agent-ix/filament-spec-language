@@ -4403,66 +4403,74 @@ fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
 fn positive_source_policy_accounting_and_cancellation_keep_the_original_session() {
     use filament_exact::{CancelCause, ScalarLimits};
     use fsl_replay::plan_certificate::CheckedPlanReader;
-    let world = positive_policy_world("always holds(c.number >= 0)");
-    let system = world_system(&world);
-    let node = &world.package.checked().temporal_clauses()[0];
-    let initial = system
-        .try_initial()
-        .expect("the fixture native initial domain constructs")
-        .remove(0);
-    for (counter, limits) in [
-        (
-            "work_units",
-            ScalarLimits {
-                work_units: 0,
-                ..UNLIMITED
-            },
-        ),
-        (
-            "result_units",
-            ScalarLimits {
-                result_units: 0,
-                projection_bytes: 0,
-                ..UNLIMITED
-            },
+    for world in [
+        positive_policy_world("always holds(c.number >= 0)"),
+        plan_tail_world(
+            model_world::BOUNDED,
+            false,
+            "always[0,4] holds(c.number >= 0)",
         ),
     ] {
-        let mut rules = CheckedPlanReader::new(
-            &world.package,
-            &world.package.checker_record().syntheses()[0],
-            &system,
-            vec![node, node],
-            limits,
-        )
-        .unwrap();
-        assert!(
-            matches!(rules.policy_start(0,&initial),Err(RuleStop::Accounting {counter:actual,value:0}) if actual == counter)
-        );
-    }
-    for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let system = world_system(&world);
-        let mut rules = CheckedPlanReader::new(
-            &world.package,
-            &world.package.checker_record().syntheses()[0],
-            &system,
-            vec![node],
-            UNLIMITED,
-        )
-        .unwrap();
-        let MonitorStep::Continue(bytes) = rules.policy_start(0, &initial).unwrap() else {
-            panic!("safe initial state")
-        };
-        let cancel = Cancel::new();
-        system.cancel_plan_with(&cancel);
-        cancel.cancel(cause);
-        assert!(matches!(
-            rules.policy_advance(0, &bytes, &initial),
-            Err(RuleStop::Cancelled(actual)) if actual == cause
-        ));
-        assert!(matches!(
-            rules.policy_accepts(0, &bytes, &initial),
-            Err(RuleStop::Cancelled(actual)) if actual == cause
-        ));
+        let node = &world.package.checked().temporal_clauses()[0];
+        let initial = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
+        for (counter, limits) in [
+            (
+                "work_units",
+                ScalarLimits {
+                    work_units: 0,
+                    ..UNLIMITED
+                },
+            ),
+            (
+                "result_units",
+                ScalarLimits {
+                    result_units: 0,
+                    projection_bytes: 0,
+                    ..UNLIMITED
+                },
+            ),
+        ] {
+            let mut rules = CheckedPlanReader::new(
+                &world.package,
+                &world.package.checker_record().syntheses()[0],
+                &system,
+                vec![node, node],
+                limits,
+            )
+            .unwrap();
+            assert!(
+                matches!(rules.policy_start(0,&initial),Err(RuleStop::Accounting {counter:actual,value:0}) if actual == counter)
+            );
+        }
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let system = world_system(&world);
+            let mut rules = CheckedPlanReader::new(
+                &world.package,
+                &world.package.checker_record().syntheses()[0],
+                &system,
+                vec![node],
+                UNLIMITED,
+            )
+            .unwrap();
+            let MonitorStep::Continue(bytes) = rules.policy_start(0, &initial).unwrap() else {
+                panic!("safe initial state")
+            };
+            let cancel = Cancel::new();
+            system.cancel_plan_with(&cancel);
+            cancel.cancel(cause);
+            assert!(matches!(
+                rules.policy_advance(0, &bytes, &initial),
+                Err(RuleStop::Cancelled(actual)) if actual == cause
+            ));
+            assert!(matches!(
+                rules.policy_accepts(0, &bytes, &initial),
+                Err(RuleStop::Cancelled(actual)) if actual == cause
+            ));
+        }
     }
 }
 
