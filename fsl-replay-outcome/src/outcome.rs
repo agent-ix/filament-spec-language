@@ -2413,7 +2413,7 @@ impl RecordingFailureStorage {
                     },
                 ))
             })?;
-            for (_at, field) in RecordingHeaderStorage::FIELDS.iter().enumerate() {
+            for field in &RecordingHeaderStorage::FIELDS {
                 let capacity =
                     if matches!(*field, "pointer" | "locus" | "detail" | "member" | "path") {
                         pointer_capacity
@@ -3823,20 +3823,11 @@ impl OutcomeItem {
         mut self,
         terminal: TerminalRecord,
     ) -> (Self, TerminalRecord) {
-        let mut diagnostic = self.load_buffering_diagnostics.take();
-        let mut terminal = match terminal.try_map_load_buffering_diagnostics(|original| {
-            if original.is_some() {
-                Err((original, ()))
-            } else {
-                Ok(diagnostic.take())
-            }
-        }) {
-            Ok(terminal) => terminal,
-            Err((terminal, ())) => {
-                self.load_buffering_diagnostics = diagnostic;
-                return (self, terminal);
-            }
-        };
+        if terminal.load_buffering_diagnostics().is_some() {
+            return (self, terminal);
+        }
+        let diagnostic = self.load_buffering_diagnostics.take();
+        let mut terminal = terminal.map_load_buffering_diagnostics(|_| diagnostic);
         let mut refreshed = Self::from_terminal(&mut terminal);
         refreshed.diagnostics = std::mem::replace(&mut self.diagnostics, ItemDiagnostics::empty());
         refreshed.notes = std::mem::take(&mut self.notes);
@@ -6988,7 +6979,7 @@ impl OutcomeDocument {
                 let fields = fsl_replay_base::result::keep_incomplete_fields_json(cause, owner)?;
                 let value_path = cause
                     .source_value_path()
-                    .map(|path| runtime_value_path_json(path, output_owner.as_deref_mut()))
+                    .map(|path| runtime_value_path_json(path, output_owner))
                     .transpose()?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::FamilyIncomplete {
                     code: cause.code.clone(),
