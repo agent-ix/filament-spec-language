@@ -4,6 +4,7 @@
 //! the replay of its counterexample.
 
 use filament_exact::Cancel;
+use fsl_engine_kernel::model_check::spill::{Frontier, SeenSet, SpillStorageError};
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
@@ -38,6 +39,7 @@ pub(super) enum PendingFinishError {
     Expansion(ExpansionStop),
     Initial(Box<ProtocolRefusal>),
     Key(EncodingRefusal),
+    Storage(SpillStorageError),
 }
 
 impl PendingFinishError {
@@ -53,6 +55,9 @@ impl PendingFinishError {
             }
             Self::Key(refusal) => {
                 crate::analyze::items::model_refusal(ModelCheckRefusal::Encoding(refusal))
+            }
+            Self::Storage(error) => {
+                crate::analyze::items::model_refusal(ModelCheckRefusal::SpillStorage(error))
             }
         }
     }
@@ -103,6 +108,76 @@ pub(super) fn pending_finish_counterexample(
     }
 }
 
+/// A state lives only until expansion. The first incoming edge remains
+/// available for a witness even after its parent has been expanded.
+struct Discovery<S, E> {
+    state: Option<Box<S>>,
+    initial_state: usize,
+    incoming: Option<(usize, Box<E>)>,
+}
+
+struct PendingSearch<S, E> {
+    frontier: Frontier,
+    seen: SeenSet,
+    nodes: Vec<Discovery<S, E>>,
+}
+
+impl<S, E> PendingSearch<S, E> {
+    #[implements("FR-126-AC-34")]
+    fn new() -> Self {
+        Self {
+            frontier: Frontier::new(None),
+            seen: SeenSet::new(),
+            nodes: Vec::new(),
+        }
+    }
+
+    #[implements("FR-126-AC-32", "FR-896-AC-15")]
+    fn discover(
+        &mut self,
+        identity: &[u8],
+        state: S,
+        initial_state: usize,
+        incoming: Option<(usize, E)>,
+    ) -> Result<(), SpillStorageError> {
+        if self.seen.get(identity)?.is_some() {
+            return Ok(());
+        }
+        let handle = self.nodes.len();
+        self.seen.insert(identity, handle, None, &mut None)?;
+        self.frontier.push_back(handle, &mut None)?;
+        self.nodes.push(Discovery {
+            state: Some(Box::new(state)),
+            initial_state,
+            incoming: incoming.map(|(parent, step)| (parent, Box::new(step))),
+        });
+        Ok(())
+    }
+
+    #[implements("FR-126-AC-32")]
+    fn pop(&mut self) -> Result<Option<(usize, Box<S>)>, SpillStorageError> {
+        Ok(self.frontier.pop_front()?.map(|handle| {
+            let state = self.nodes[handle]
+                .state
+                .take()
+                .expect("one pop per discovery");
+            (handle, state)
+        }))
+    }
+
+    /// Only a winning path needs a prefix. Move the original edges into it.
+    #[implements("FR-126-AC-32", "FR-896-AC-2")]
+    fn prefix(mut self, mut handle: usize) -> Vec<E> {
+        let mut prefix = Vec::new();
+        while let Some((parent, step)) = self.nodes[handle].incoming.take() {
+            prefix.push(*step);
+            handle = parent;
+        }
+        prefix.reverse();
+        prefix
+    }
+}
+
 /// The first state, breadth first, that offers `finish` while an
 /// exactly-once-premise delivery is pending, as a deadlock counterexample.
 ///
@@ -120,26 +195,13 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     limits: fsl_replay::ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<PendingFinish, PendingFinishError> {
-    use std::collections::{BTreeSet, VecDeque};
-
-    struct Pending<M: fsl_eval::simulation::protocol::MemoryModel> {
-        initial_state: usize,
-        state: fsl_eval::simulation::protocol::ProtocolState<M>,
-        prefix: Vec<fsl_replay::ModelStep<ProtocolTransition>>,
-    }
-
-    let mut queue = VecDeque::new();
-    let mut seen = BTreeSet::new();
+    let mut search = PendingSearch::new();
     for (initial_state, state) in system.initial_iter().enumerate() {
         let state = state.map_err(|refusal| PendingFinishError::Initial(Box::new(refusal)))?;
         let (bytes, _) = system.state_key(&state).map_err(PendingFinishError::Key)?;
-        if seen.insert(bytes) {
-            queue.push_back(Pending {
-                initial_state,
-                state,
-                prefix: Vec::new(),
-            });
-        }
+        search
+            .discover(&bytes, state, initial_state, None)
+            .map_err(PendingFinishError::Storage)?;
     }
     let max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
     let max_transitions = u64::try_from(limits.limits.max_transitions).unwrap_or(u64::MAX);
@@ -149,12 +211,8 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     };
     let mut expanded = 0_u64;
     let mut transitions = 0_u64;
-    while let Some(Pending {
-        initial_state,
-        state,
-        prefix,
-    }) = queue.pop_front()
-    {
+    while let Some((handle, state)) = search.pop().map_err(PendingFinishError::Storage)? {
+        let initial_state = search.nodes[handle].initial_state;
         if let Some(source) = cancel.cause() {
             return Ok(PendingFinish::Cut {
                 cause: fsl_replay::IncompleteCause::Cancelled { source },
@@ -180,7 +238,7 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
         {
             return Ok(PendingFinish::Found(Box::new(TemporalCounterexample {
                 initial_state,
-                prefix,
+                prefix: search.prefix(handle),
                 over_binding: None,
                 fairness: Vec::new(),
                 kind: CounterexampleKind::Deadlock,
@@ -200,19 +258,14 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
             }
             transitions += 1;
             let (bytes, key) = system.state_key(&next).map_err(PendingFinishError::Key)?;
-            if seen.insert(bytes) {
-                let mut next_prefix = prefix.clone();
-                next_prefix.push(fsl_replay::ModelStep {
-                    transition,
-                    post_state: key,
-                    delay: None,
-                });
-                queue.push_back(Pending {
-                    initial_state,
-                    state: next,
-                    prefix: next_prefix,
-                });
-            }
+            let step = fsl_replay::ModelStep {
+                transition,
+                post_state: key,
+                delay: None,
+            };
+            search
+                .discover(&bytes, next, initial_state, Some((handle, step)))
+                .map_err(PendingFinishError::Storage)?;
         }
     }
     Ok(PendingFinish::Absent)
@@ -306,6 +359,36 @@ mod tests {
     use super::super::clone_protocol_subject;
     use super::*;
     use crate::counter::CounterStarts as _;
+
+    #[trace("FR-126-AC-32", "FR-896-AC-15", "TC-2532")]
+    #[test]
+    fn pending_search_keeps_the_original_root_and_first_edges_after_expansion() {
+        let mut search = PendingSearch::new();
+        search.discover(b"a", 0, 0, None).unwrap();
+        search.discover(b"a", 1, 1, None).unwrap();
+        search.discover(b"b", 2, 2, None).unwrap();
+        let (a, first) = search.pop().unwrap().unwrap();
+        assert_eq!(*first, 0);
+        assert!(search.nodes[a].state.is_none());
+        let (b, second) = search.pop().unwrap().unwrap();
+        assert_eq!(*second, 2);
+        assert_eq!(search.nodes[b].initial_state, 2);
+        assert!(search.pop().unwrap().is_none());
+
+        for (key, step) in [(b"c", "first"), (b"c", "parallel"), (b"d", "other")] {
+            search.discover(key, 3, 2, Some((b, step))).unwrap();
+        }
+        let (c, _) = search.pop().unwrap().unwrap();
+        search.discover(b"e", 4, 2, Some((c, "winning"))).unwrap();
+        let (d, _) = search.pop().unwrap().unwrap();
+        search.discover(b"e", 5, 2, Some((d, "later"))).unwrap();
+        let (e, state) = search.pop().unwrap().unwrap();
+        assert_eq!(*state, 4);
+        assert_eq!(search.nodes[e].initial_state, 2);
+        assert!(search.nodes.iter().all(|node| node.state.is_none()));
+        assert!(search.pop().unwrap().is_none());
+        assert_eq!(search.prefix(e), ["first", "winning"]);
+    }
 
     /// FR-896-AC-13: a stopped expansion is the search's error with its
     /// cause; a holding check is refused with it, and a check that already
