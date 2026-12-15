@@ -1255,6 +1255,7 @@ fn replay_claim_undefined(
     Ok(false)
 }
 
+#[implements("FR-289-AC-3", "FR-170-AC-5")]
 fn bind_over(
     system: &ModelSystem<'_>,
     claim: &CheckedStateGraphClaim,

@@ -57,6 +57,7 @@ pub use fsl_replay_engine::graph_settlement_replay::GraphReplayData;
 ///
 /// # Errors
 /// Return the same completion with the original replay or retention refusal.
+#[implements("FR-289-AC-3", "FR-1051-AC-43")]
 pub fn settle_timed_graph_completion<'a>(
     completion: fsl_replay_certificate_check::certificate::zone_certificate::CheckedStateGraphCertificate<'a>,
     method: &StateGraphMethod,
