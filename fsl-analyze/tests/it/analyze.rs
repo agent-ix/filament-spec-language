@@ -31,9 +31,8 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     settle_model_check, CertificateRule, Certification, CounterexampleKind, IncompleteCause,
-    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
+    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
     ModelTraceValue, ProofBasis, RunStats, TemporalCounterexample, TerminalValue,
-    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition};
 use fsl_route::{Candidate, EvidenceKind, ManifestMembers, Mode, ProviderOrigin};
@@ -212,14 +211,14 @@ fn a_broken_item_settles_refuted_and_its_counterexample_replays() {
         .expect("the counterexample replays");
     assert!(
         matches!(
-            replayed.settlement,
-            ModelTraceSettlement::Reproduced {
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 ..
             }
         ),
         "{:?}",
-        replayed.settlement
+        replayed.settlement()
     );
 }
 
@@ -250,9 +249,7 @@ fn three_items_give_three_records_the_first_unsupported_naming_its_kind() {
                 derived_deadlock(broken.model_item()),
                 model_item(
                     index(2),
-                    invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
-                        panic!("a proved item replays nothing")
-                    }),
+                    invariant.model_item(&world, ModelCheckLimits::default()),
                 )
                 .expect("a clause run"),
             ],
@@ -441,11 +438,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
             .expect("the declared analysis output allowance admits this request")
         })
     };
-    let accepted = run(
-        invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
-            panic!("a proved item replays nothing")
-        }),
-    );
+    let accepted = run(invariant.model_item(&world, ModelCheckLimits::default()));
     assert!(matches!(
         value(&accepted),
         TerminalValue::Proved {
@@ -454,9 +447,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
         }
     ));
 
-    let mut foreign = invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
-        panic!("a proved item replays nothing")
-    });
+    let mut foreign = invariant.model_item(&world, ModelCheckLimits::default());
     foreign.certificate =
         invariant.request_with(&world, fsl_replay::CheckItem::DeadlockFreedom, UNLIMITED);
     let rejected = run(foreign);
@@ -486,9 +477,7 @@ fn a_proof_with_no_core_checker_settles_proved_uncertified_naming_its_engine() {
     let world = world(CONTRACT, &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let run = |reduced: bool| {
-        let mut item = invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
-            panic!("a proved item replays nothing")
-        });
+        let mut item = invariant.model_item(&world, ModelCheckLimits::default());
         item.request.reductions.partial_order = reduced;
         only({
             let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -536,36 +525,39 @@ fn a_proof_with_no_core_checker_settles_proved_uncertified_naming_its_engine() {
 fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
     let case = case(&counter_body(""), &[0]);
     let run = |alter: fn(&mut TemporalCounterexample)| {
-        let mut item = case.model_item();
-        item.replay = Box::new(|payload, cancel, _output_admission| {
-            let mut payload = payload.clone();
-            alter(&mut payload);
-            replay(&case, payload, cancel)
-        });
-        only({
-            let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-                fsl_analyze::analyze::DeadlineSupply::Unbounded,
-            );
-            let mut output_admission =
-                crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            analyze_items(
-                &en1(),
-                vec![derived_deadlock(item)],
-                &Cancel::new(),
-                fsl_replay::CertificationPolicy::AdmitAny,
-                &mut output_admission,
-            )
-            .expect("the declared analysis output allowance admits this request")
-        })
+        let mut payload = crate::model_settle_support::counterexample(&case);
+        alter(&mut payload);
+        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        );
+        let mut output_admission =
+            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        settle_model_check(
+            ModelCheckOutcome::Violated {
+                counterexample: Box::new(payload),
+                stats: case.outcome.stats(),
+            },
+            fsl_replay::ModelSettlementRequest {
+                certificate: &case.request(),
+                limits: &ModelCheckLimits::default(),
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                reading: None,
+                replay: Ok(case.replay_data()),
+                cancel: &Cancel::new(),
+            },
+            &mut output_admission,
+        )
+        .expect("the declared analysis output allowance admits this request")
+        .value
     };
 
     assert!(matches!(
-        value(&run(|payload| {
+        run(|payload| {
             payload.prefix.pop();
-        })),
+        }),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
-    assert!(matches!(value(&run(|_| {})), TerminalValue::Refuted));
+    assert!(matches!(run(|_| {}), TerminalValue::Refuted));
 }
 
 /// FR-281-AC-6 (TC-763 step 4), over EN-1: the proved item with its
@@ -592,11 +584,7 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &en1(),
-            vec![model_item(
-                index(0),
-                invariant.model_item(&world, limits, |_, _, _| panic!("nothing to replay")),
-            )
-            .expect("a clause run")],
+            vec![model_item(index(0), invariant.model_item(&world, limits)).expect("a clause run")],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -624,9 +612,7 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
             &en1(),
             vec![model_item(
                 index(0),
-                invariant.model_item(&world, ModelCheckLimits::default(), |_, _, _| {
-                    panic!("a cancelled item runs nothing")
-                }),
+                invariant.model_item(&world, ModelCheckLimits::default()),
             )
             .expect("a clause run")],
             &cancel,
@@ -643,46 +629,31 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
     ));
 }
 
-/// FR-281-AC-7 (TC-763 step 5): an EN-1 refutation by an undefined claim
-/// evaluation. The counterexample is the Counter subject's deadlock
-/// counterexample with its kind set to the undefined evaluation at its last
-/// state, and its replay is the real replay of that deadlock with the
-/// reproduced value replaced by the undefined one: the test does not build a
-/// real authored clause whose replay reproduces the undefined evaluation
-/// (QSL-1096 makes that replay possible). The item settles `refuted`, category
-/// violation, with cause `undefined-evaluation` whose `where` names the state
-/// and whose `cause` is the undefined reason, and the document writes no
-/// `undefined` label.
+/// FR-281-AC-7: an authored precondition's division by zero is independently
+/// reproduced and written as a refutation with its actual location and cause.
 #[trace("TC-763", "FR-281-AC-7")]
 #[test]
 fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
-    let case = case(&counter_body(""), &[0]);
-    let mut counterexample = crate::model_settle_support::counterexample(&case);
+    const GUARD: &str = "pre CanInc using v on M::Counter::inc { q(2 - self.value) >= 0 }\n\
+        post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }\n";
+    let body = format!(
+        "{GUARD}{}",
+        clause_text("Bounded", "", "always holds(c.value <= 3)")
+    );
+    let case = kernel_case(
+        &body,
+        "function q using v(x: Integer): Integer pure { 6 mod x }\n",
+        &[2],
+    );
+    let counterexample = crate::model_settle_support::counterexample(&case);
     let last = counterexample.prefix.len() as u64;
-    let evaluation = UndefinedEvaluation {
-        site: UndefinedSite {
-            position: last,
-            state_key: {
-                let system =
-                    fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
-                        .expect("the model admits");
-                let (bytes, _) = system
-                    .state_key(
-                        &system
-                            .initial_states()
-                            .expect("the fixture native initial domain constructs")[0],
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
-                    .expect("encodes");
-                fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
-            },
-            locus: UndefinedLocus::Contract("CanInc".to_owned()),
-            transition: None,
-            time: None,
-        },
-        cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
+    let CounterexampleKind::UndefinedEvaluation(evaluation) = &counterexample.kind else {
+        panic!("the native precondition evaluation is undefined: {counterexample:?}");
     };
-    counterexample.kind = CounterexampleKind::UndefinedEvaluation(evaluation.clone());
+    assert_eq!(
+        evaluation.cause,
+        UndefinedCause::Kernel(Undefined::DivisionByZero)
+    );
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -693,44 +664,24 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
             counterexample: Box::new(counterexample.clone()),
             stats: RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &case.request(),
-        &mut output_admission,
-        &Cancel::new(),
-        |payload, _output_owner| {
-            let mut result = replay(
-                &case,
-                crate::model_settle_support::counterexample(&case),
-                &filament_exact::Cancel::new(),
-            )?;
-            result.settlement = ModelTraceSettlement::Reproduced {
-                value: ModelTraceValue::Undefined(evaluation.clone()),
-                trace_position: payload.trace_position(),
-            };
-            Ok(result)
+        fsl_replay::ModelSettlementRequest {
+            certificate: &case.request(),
+            limits: &ModelCheckLimits::default(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(case.replay_data()),
+            cancel: &Cancel::new(),
         },
+        &mut output_admission,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(settled.value, TerminalValue::Refuted));
     // The undefined counterexample rides the record `analyze` settles for an
     // EN-1 item whose run violated it and whose replay reproduced it.
-    let mut item = case.model_item();
-    item.replay = Box::new(|payload, cancel, _output_owner| {
-        let mut result = replay(
-            &case,
-            crate::model_settle_support::counterexample(&case),
-            cancel,
-        )?;
-        result.settlement = ModelTraceSettlement::Reproduced {
-            value: ModelTraceValue::Undefined(evaluation.clone()),
-            trace_position: payload.trace_position(),
-        };
-        Ok(result)
-    });
     let mut record = only({
         analyze_items(
             &en1(),
-            vec![derived_deadlock(item)],
+            vec![derived_deadlock(case.model_item())],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -738,12 +689,6 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         .expect("the declared analysis output allowance admits this request")
     });
     assert!(matches!(value(&record), TerminalValue::Refuted));
-    record
-        .model_check
-        .as_mut()
-        .and_then(|model| model.counterexample.as_mut())
-        .expect("the record carries the counterexample")
-        .kind = CounterexampleKind::UndefinedEvaluation(evaluation.clone());
     let (node, origin, _) = case
         .checked()
         .checker_record()

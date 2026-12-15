@@ -21,7 +21,6 @@ use filament_checked::model::hyper::HyperUnsupported;
 use filament_exact::{Cancel, Origin, Role, Undefined};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::Category;
-use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{analyze_items, hyper_form_item, DispositionKind, Engines};
 use fsl_analyze::model_check::ModelCheckRefusal;
@@ -33,8 +32,8 @@ use fsl_replay::{
     settle_hyper_check, settle_hyper_form, BoundCovers, Code, DisagreementCause, Execution,
     HyperCounterexample, HyperCounterexampleKind, HyperOutcome, HyperRecord, HyperReductionCause,
     HyperSettleRefusal, IncompleteCause, InconclusiveCause, LimitOrigin, ModelCheckLimit,
-    ModelCheckLimits, ModelTraceSettlement, ReachedLimit, ReplayRefusal, ResultLabel, RunStats,
-    SettlementBasis, TerminalValue, Truth, UnavailabilityCause, UndecidedCause, EXPLICIT_STATE,
+    ModelCheckLimits, ReachedLimit, ResultLabel, RunStats, SettlementBasis, TerminalValue, Truth,
+    UnavailabilityCause, UndecidedCause, EXPLICIT_STATE,
 };
 use fsl_route::reductions::Reductions;
 use fsl_route::request::items_from_requirements;
@@ -65,22 +64,30 @@ fn settle_under(
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
 ) -> HyperRecord {
+    try_settle_under(world, outcome, limits, requested).expect("the outcome settles")
+}
+
+fn try_settle_under(
+    world: &World,
+    outcome: HyperOutcome,
+    limits: &ModelCheckLimits,
+    requested: &[ModelCheckLimit],
+) -> Result<HyperRecord, HyperSettleRefusal> {
     let cancel = Cancel::new();
-    let certificate = fsl_replay::ProductClosureRequest {
-        subject: world.replay_request(&cancel).subject,
-        meter: crate::counter::UNLIMITED,
-    };
+    let mut replay = world.replay_request(&cancel);
+    replay.max_witness_set = limits.max_witness_set;
+    replay.max_states = u64::try_from(limits.limits.max_states).unwrap();
+    replay.identity = limits.identity;
     let mut output_owner = fixture_output_admission();
     settle_hyper_check(
         outcome,
-        limits,
-        requested,
-        Some(&certificate),
+        &fsl_replay::HyperSettlementRequest {
+            replay,
+            limits: *limits,
+            requested,
+        },
         &mut output_owner,
-        &cancel,
-        |counterexample, _output_owner| world.replay_under(counterexample, limits.max_witness_set),
     )
-    .expect("the outcome settles")
 }
 
 fn run(world: &World, limits: ModelCheckLimits) -> HyperOutcome {
@@ -213,46 +220,18 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
         other => panic!("expected a violation, got {other:?}"),
     };
     extra.traces.push(extra.traces[0].clone());
-    let mut output_owner = fixture_output_admission();
-    let refused = settle_hyper_check(
+    let refused = settle(
+        &world,
         HyperOutcome::Violated {
             counterexample: Box::new(extra),
             stats: RunStats::default(),
         },
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _output_owner| world.replay(counterexample),
-    )
-    .expect("settles");
+    );
     assert!(matches!(
         refused.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
     ));
     assert_eq!(refused.counterexample, None);
-
-    let mut output_owner = fixture_output_admission();
-    let failed = settle_hyper_check(
-        outcome,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_: &HyperCounterexample, _output_owner| -> Result<ModelTraceSettlement, ReplayRefusal> {
-            Err(ReplayRefusal::Fault(InternalFault::new(
-                "test",
-                "replay-faults",
-            )))
-        },
-    )
-    .expect("settles");
-    assert!(matches!(failed.value, TerminalValue::Failed));
-    assert_eq!(failed.label, ResultLabel::Failed);
-    assert_eq!(failed.value.category(), Category::InternalFailure);
-    assert_eq!(failed.counterexample, None);
 }
 
 /// The outcome of an HP-3 clause whose Linked existential `match` calls a
@@ -557,12 +536,10 @@ fn a_record_states_each_limit_with_where_its_value_came_from() {
     assert_eq!(seen(&stopped_record), expected(0, LimitOrigin::Requested));
 }
 
-/// A `Holds` outcome settles no record: it would settle `proved` only after
-/// FR-163's product-closure certificate checker accepts its certificate, and
-/// the certificate and the checker are not built.
+/// A native holding run is settled using its original product scope.
 #[trace("TC-607")]
 #[test]
-fn a_holds_outcome_settles_no_record_until_the_product_closure_checker_exists() {
+fn a_holds_outcome_uses_its_original_product_scope() {
     let secure = World::new(
         Vault::Secure,
         false,
@@ -572,43 +549,28 @@ fn a_holds_outcome_settles_no_record_until_the_product_closure_checker_exists() 
     let outcome = run(&secure, ModelCheckLimits::default());
     // FR-174-AC-7: a run that proves its claim reports `HoldsReduced`.
     assert!(matches!(outcome, HyperOutcome::HoldsReduced { .. }));
-    let mut output_owner = fixture_output_admission();
-    let result = settle_hyper_check(
-        outcome,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _output_owner| panic!("a holds outcome replays nothing"),
-    );
-    assert!(matches!(
-        result,
-        Err(fsl_replay::HyperSettleRefusal::CertificateRequestMissing)
-    ));
+    let record = settle(&secure, outcome);
+    assert_eq!(record.label, ResultLabel::Proved);
+    assert!(record.counterexample.is_none());
 }
 
-/// A plain `Holds` outcome waits for the same checker as `HoldsReduced`.
+/// A holding row with no certificate is rejected by the independent checker.
 #[trace("TC-607")]
 #[test]
-fn a_plain_holds_outcome_settles_no_record_until_the_product_closure_checker_exists() {
+fn a_plain_holds_outcome_without_certificates_is_rejected() {
     let outcome = HyperOutcome::Holds {
         certificates: Vec::new(),
         stats: RunStats::default(),
     };
-    let mut output_owner = fixture_output_admission();
-    let result = settle_hyper_check(
+    let result = try_settle_under(
+        &leaky_lockstep(),
         outcome,
         &ModelCheckLimits::default(),
         &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _output_owner| panic!("a holds outcome replays nothing"),
     );
     assert!(matches!(
         result,
-        Err(fsl_replay::HyperSettleRefusal::CertificateRequestMissing)
+        Err(fsl_replay::HyperSettleRefusal::Certificate(_))
     ));
 }
 
@@ -622,15 +584,11 @@ fn a_plain_holds_outcome_settles_no_record_until_the_product_closure_checker_exi
 #[test]
 fn a_reduction_outcome_settles_by_its_cause_and_a_reduced_hold_waits_for_the_checker() {
     let settle = |outcome: HyperOutcome| {
-        let mut output_owner = fixture_output_admission();
-        settle_hyper_check(
+        try_settle_under(
+            &leaky_lockstep(),
             outcome,
             &ModelCheckLimits::default(),
             &[],
-            None,
-            &mut output_owner,
-            &Cancel::new(),
-            |_, _output_owner| panic!("a reduction outcome replays nothing"),
         )
     };
     let record = settle(HyperOutcome::Reduction {
@@ -666,10 +624,7 @@ fn a_reduction_outcome_settles_by_its_cause_and_a_reduced_hold_waits_for_the_che
         reductions: Vec::new(),
         stats: RunStats::default(),
     });
-    assert!(matches!(
-        reduced,
-        Err(HyperSettleRefusal::CertificateRequestMissing)
-    ));
+    assert!(matches!(reduced, Err(HyperSettleRefusal::Certificate(_))));
 }
 
 /// Each clause S3 classifies `Other` settles `unsupported`,
@@ -929,17 +884,7 @@ fn a_step_relation_proof_is_never_certified_without_a_checked_certificate() {
     let outcome = HyperOutcome::HoldsUnchecked {
         stats: RunStats::default(),
     };
-    let mut output_owner = fixture_output_admission();
-    let record = settle_hyper_check(
-        outcome,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _output_owner| panic!("a holds outcome replays nothing"),
-    )
-    .expect("an unchecked holding outcome settles");
+    let record = settle(&leaky_lockstep(), outcome);
     assert!(matches!(
         record.value,
         TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked)
@@ -960,17 +905,7 @@ fn clean_fingerprint_completion_settles_inconclusive_without_evidence() {
         fingerprint_key_inputs: 7,
         stats: RunStats::default(),
     };
-    let mut output_owner = fixture_output_admission();
-    let record = settle_hyper_check(
-        outcome,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _output_owner| panic!("clean fingerprint completion replays no counterexample"),
-    )
-    .expect("a fingerprint completion settles");
+    let record = settle(&leaky_lockstep(), outcome);
 
     assert_eq!(record.label, ResultLabel::Inconclusive);
     assert_eq!(record.basis, SettlementBasis::Unsettled);
@@ -997,16 +932,6 @@ fn an_undecided_relation_run_settles_inconclusive_not_failed() {
         cause: UndecidedCause::UndecidedSuccessor,
         stats: RunStats::default(),
     };
-    let mut output_owner = fixture_output_admission();
-    let record = settle_hyper_check(
-        outcome,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |_, _output_owner| panic!("an undecided outcome replays nothing"),
-    )
-    .expect("an undecided outcome settles");
+    let record = settle(&leaky_lockstep(), outcome);
     assert_eq!(record.label, ResultLabel::Inconclusive);
 }

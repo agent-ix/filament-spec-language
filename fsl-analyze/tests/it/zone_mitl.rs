@@ -113,7 +113,7 @@ fn a_settles_certificate_is_checked_against_the_rebuilt_automaton() {
     let mut certificate = proved(decide(&world));
     let strict = settles(4, "[0 ms, 3 ms)");
     certificate.obligation = ItemObligation {
-        subject: SUBJECT,
+        subject: serde_json::Value::String(SUBJECT.to_owned()),
         kind: ObligationKind::Authored(fsl_replay::node_occurrence(
             &strict.package.checked().temporal_clauses()[0],
         )),

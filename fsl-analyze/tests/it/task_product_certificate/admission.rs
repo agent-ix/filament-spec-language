@@ -180,7 +180,11 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
 }
 
 pub(crate) fn sole_alias(mode: bool) -> World {
-    let switch = if mode { "mode S hi on N::Call::fire_b;\n" } else { "" };
+    let switch = if mode {
+        "mode S hi on N::Call::fire_b;\n"
+    } else {
+        ""
+    };
     world(
         &document(&[], &[("fire_b", &["phase"])]), TIMED, &format!(
             "model N = \"test/timed\";\n{DENSE}\
@@ -198,7 +202,12 @@ fn unrelated_task_declarations_leave_a_genuine_no_release_product_accepted() {
     let world = unrelated_declarations();
     let certificate = no_release_certificate(&world, "NFp");
     assert_task_verdict(
-        verdict(&world, "NFp", &certificate, CertificateCheckLimits::default()),
+        verdict(
+            &world,
+            "NFp",
+            &certificate,
+            CertificateCheckLimits::default(),
+        ),
         Ok(ZoneCertificateVerdict::Accepted),
         format_args!("unrelated releases do not enter N"),
     );
@@ -303,6 +312,7 @@ fn check_wrong_model_producer_certificate(world: &World) {
     let certificate = checked(stored);
     let result = check_zone_certificate(
         ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap(),
             package_provision: Ok(None),
             model: "N",

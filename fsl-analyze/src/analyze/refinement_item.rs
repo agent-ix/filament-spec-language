@@ -23,7 +23,7 @@ use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{
-    replay_refinement_trace, settle_refinement, settle_refinement_refusal, AbstractInitial,
+    settle_refinement, settle_refinement_refusal, AbstractInitial,
     RefinementReplayRequest, RefinementTraceSettlement, SimulationCertificateRequest,
     TemporalCounterexample,
 };
@@ -265,15 +265,15 @@ fn run(
         // the abstract image of each of its positions.
         let mut steps = None;
         let mut output = Ok(None);
-        let replay = |payload: &TemporalCounterexample<fsl_replay::ConcreteTransition>| {
-            let settled = replay_refinement_trace(&replay_request, payload)?;
-            if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
-                let reopen = || {
-                    fsl_replay::ReplayRefusal::Fault(InternalFault::new(
-                        "analyze",
-                        "the-refinement-subjects-reopen",
-                    ))
-                };
+        let settled = match settle_refinement(outcome, &replay_request, output_owner) {
+            Ok(settled) => settled,
+            Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
+        };
+        if let (Some(payload), Some(replayed)) = (
+            settled.record.counterexample.as_deref(),
+            settled.replay_settlement.as_ref(),
+        ) {
+            if let RefinementTraceSettlement::Reproduced { mapped, .. } = replayed.borrowed_settlement() {
                 let visit =
                     |systems: crate::model_check::refinement_kernel::RefinementSystems<'_>| {
                         steps = Some(counterexample_steps(refinement, &systems, mapped)?);
@@ -286,41 +286,26 @@ fn run(
                         );
                         Ok::<_, fsl_replay::ReplayRefusal>(())
                     };
-                crate::model_check::refinement_kernel::with_source_abstract_world(
-                    refinement,
-                    concrete,
-                    package,
-                    |owner| {
+                let reopened = crate::model_check::refinement_kernel::with_source_abstract_world(
+                    refinement, concrete, package, |owner| {
                         crate::model_check::refinement_kernel::with_bound_systems(
-                            refinement,
-                            concrete,
-                            owner,
-                            abstract_initial.clone(),
+                            refinement, concrete, owner, abstract_initial.clone(),
                             (
                                 replay_request.subject.concrete_protocol_binding.as_ref(),
-                                form.abstract_protocol_binding.as_ref(),
+                                replay_request.subject.abstract_protocol_binding.as_ref(),
                             ),
-                            form.limits.limits.max_states,
-                            visit,
-                        )
-                        .map_err(|_| reopen())?
+                            form.limits.limits.max_states, visit,
+                        ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))?
                     },
-                )
-                .map_err(|_| reopen())??;
+                ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))
+                    .and_then(|result| result);
+                if let Err(error) = reopened {
+                    return Ok(EngineReport::Refused(model_settlement_refusal(
+                        fsl_replay::ModelCheckSettlementError::ReplayMaterialization(Box::new(error)),
+                    )?));
+                }
             }
-            Ok(settled)
-        };
-        let settled = match settle_refinement(
-            outcome,
-            &form.limits,
-            &replay_request.subject,
-            output_owner,
-            cancel,
-            replay,
-        ) {
-            Ok(settled) => settled,
-            Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
-        };
+        }
         super::accounting::update(&mut accounting, |core| {
             super::settlement::accounting::model_parameters(core, &settled.record, output_owner)
         });

@@ -20,8 +20,8 @@ use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     settle_model_check, DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckItem,
-    ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceRefusal, ModelTraceSettlement,
-    ReplayRefusal, ResultLabel, RunStats, TemporalCounterexample, TerminalValue,
+    ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceObservation,
+    ModelTraceRefusal, ReplayRefusal, ResultLabel, RunStats, TemporalCounterexample, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -355,8 +355,8 @@ fn a_loop_that_enables_nothing_starved_and_a_stutter_loop_are_fair() {
         .is_some_and(|lasso| lasso.terminal_stutter));
     let result = replay_with(&stutter, payload).expect("reproduces");
     assert!(matches!(
-        result.settlement,
-        ModelTraceSettlement::Reproduced { .. }
+        result.settlement(),
+        ModelTraceObservation::Reproduced { .. }
     ));
 }
 
@@ -372,32 +372,43 @@ pub(crate) fn settle_en1(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let (clause_node, occurrence) = crate::lasso_replay::clause_identity(fixture);
     settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &subject(
+        fsl_replay::ModelSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
+                &subject(
+                    &fixture.package,
+                    &fixture.documents,
+                    fixture.initial.clone(),
+                    &fixture.keys,
+                    UNLIMITED,
+                ),
+                &[],
+                &ModelCheckItem::Clause {
+                    clause: &fixture.clauses[0],
+                    letters: &letters,
+                },
+                Some(&fsl_replay::node_occurrence(
+                    &fixture.package.checked().temporal_clauses()[0],
+                )),
+                fsl_replay::SmtEncodingLimits::default(),
+            )
+            .expect("the certificate request names the subject's package and clause"),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Ok(crate::model_settle_support::source_trace_data(
                 &fixture.package,
-                &fixture.documents,
-                fixture.initial.clone(),
-                &fixture.keys,
-                UNLIMITED,
-            ),
-            &[],
-            &ModelCheckItem::Clause {
-                clause: &fixture.clauses[0],
-                letters: &letters,
-            },
-            Some(&fsl_replay::node_occurrence(
-                &fixture.package.checked().temporal_clauses()[0],
+                &fixture.unit,
+                clause_node,
+                occurrence,
+                &fixture.temporal_clock_selections,
             )),
-            fsl_replay::SmtEncodingLimits::default(),
-        )
-        .expect("the certificate request names the subject's package and clause"),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |payload, _replay_owner| replay_with(fixture, payload),
     )
     .expect("the fixture native construction succeeds")
 }

@@ -23,7 +23,7 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::clause_item::{replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
-use super::items::{run_model_item, CounterexampleReplayFn, ModelItem};
+use super::items::{run_model_item, ModelItem};
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
 use crate::model_check::ModelCheckRequest;
@@ -50,7 +50,6 @@ pub(super) fn invariant_item<'a>(
     })?;
     let name =
         QualifiedName::new(vec![filament_exact::Identifier::new(clause.name()).ok()?]).ok()?;
-    let reference_budget = super::clause_item::replay_budget(input);
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
         input: input.clone(),
@@ -98,45 +97,32 @@ pub(super) fn invariant_item<'a>(
         },
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
-    let replay_binding = binding.clone();
-    let max_candidates = form.max_candidates;
     let occurrence = claim.clone();
-    let replay: Box<CounterexampleReplayFn<'a>> = Box::new(
-        move |payload: &TemporalCounterexample,
-              cancel: &filament_exact::Cancel,
-              output_owner: &mut fsl_foundation::budget::OutputAdmission| {
-            replay_over(
-                &ReplayInputs {
-                    cancel,
-                    reference_budget: reference_budget.clone(),
-                    backend: en1::BACKEND_ID,
-                    package,
-                    binding: &replay_binding,
-                    limits: &limits,
-                    provision,
-                    max_candidates,
-                    timed: None,
-                    stutter_closure: false,
-                    invocation: None,
-                    source_observation: None,
-                },
-                ReplayShape {
-                    target: RequestTargetWire::state_clause(name.clone()),
-                    members: ReplayTargetMembers::state_clause(name.clone()),
-                    node: occurrence.node().clone(),
-                    occurrence: occurrence.clone(),
-                    transcript: CLAUSE_TRANSCRIPT,
-                },
-                payload,
-                output_owner,
-            )
+    let replay = super::clause_item::trace_replay_data(
+        fsl_replay::TraceReplayRoute::Source {
+            bytes: provision.wire_entries(),
+            dependencies: super::request::dependency_wires(package),
+            emission_selections: super::clause_item::acquire_clock_selections(package, provision),
         },
+        binding,
+        &limits,
+        ReplayShape {
+            target: RequestTargetWire::state_clause(name.clone()),
+            members: ReplayTargetMembers::state_clause(name.clone()),
+            node: occurrence.node().clone(),
+            occurrence: occurrence.clone(),
+            transcript: CLAUSE_TRANSCRIPT,
+        },
+        en1::BACKEND_ID,
+        None,
+        None,
     );
     Some(
         run_model_item(
             index,
             Some(DeclarationFamily::StateModel),
             ModelItem {
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 request,
                 stutter_closure: false,
                 certificate,
@@ -280,18 +266,48 @@ impl<'a> PackageInvariantSubject<'a> {
             index,
             Some(DeclarationFamily::StateModel),
             ModelItem {
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 request,
                 stutter_closure: false,
                 certificate,
                 engines: self.limits.engines,
-                replay: Box::new(
-                    move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
-                        self.replay(payload, cancel, output_owner)
-                    },
-                ),
+                replay: self.settlement_replay_data(),
             },
         )
         .claimed(claim)
+    }
+
+    fn settlement_replay_data(
+        &self,
+    ) -> Result<fsl_replay::TraceReplayData<'a>, fsl_replay::ReplayRefusal> {
+        let fault = || {
+            fsl_replay::ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "analyze",
+                "invariant-name",
+            ))
+        };
+        let name = QualifiedName::new(vec![
+            filament_exact::Identifier::new(&self.clause.name).map_err(|_| fault())?
+        ])
+        .map_err(|_| fault())?;
+        super::clause_item::trace_replay_data(
+            fsl_replay::TraceReplayRoute::Package {
+                bytes: self.package_bytes,
+                supply: self.supply,
+            },
+            &self.binding,
+            &self.limits,
+            ReplayShape {
+                target: RequestTargetWire::state_clause(name.clone()),
+                members: ReplayTargetMembers::state_clause(name),
+                node: self.claim.node().clone(),
+                occurrence: self.claim.clone(),
+                transcript: CLAUSE_TRANSCRIPT,
+            },
+            en1::BACKEND_ID,
+            None,
+            None,
+        )
     }
 
     /// FR-128's replay of `payload` over the package bytes and the handoff

@@ -718,7 +718,7 @@ fn readmit_task_counterexample(
                     payload,
                     resources,
                 ) {
-                    Ok(fsl_replay::ModelTraceSettlement::Reproduced { .. }) => Ok(true),
+                    Ok(settled) if matches!(settled.observation(), fsl_replay::ModelTraceObservation::Reproduced { .. }) => Ok(true),
                     Ok(_) => Ok(false),
                     Err(error) => {
                         native_refusal = Some(error);
@@ -1006,6 +1006,7 @@ struct TaskProofClaim<'a> {
 /// and the checker runs on what it read, so `proved` rests on the bytes
 /// emitted and never on the producer's in-memory value.
 #[implements("FR-1051-AC-4", "FR-286-AC-31")]
+#[implements("FR-1051-AC-43")]
 fn prove<'a>(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
@@ -1134,6 +1135,7 @@ fn prove<'a>(
     });
     let certificate = match super::items::zone_certificate_with_provision(
         fsl_replay::ZoneCertificateRequest {
+            identity: product.source().system().identity_limits(),
             subject,
             package_provision: Ok(None),
             model,

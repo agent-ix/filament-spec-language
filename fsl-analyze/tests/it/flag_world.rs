@@ -39,7 +39,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::AtomReading;
 use fsl_replay::{
-    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement, ModelTraceSubject,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation, ModelTraceSubject,
     TemporalCounterexample,
 };
 use fsl_route::reductions::Reductions;
@@ -478,7 +478,7 @@ impl World {
     }
 
     /// FR-128: replay `payload` as the clause's counterexample.
-    pub(crate) fn replay(&self, payload: TemporalCounterexample) -> ModelTraceSettlement {
+    pub(crate) fn replay(&self, payload: TemporalCounterexample) -> ModelTraceObservation {
         replay_unit(
             &ReplayUnit {
                 checked: &self.package,

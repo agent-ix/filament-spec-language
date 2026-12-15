@@ -151,7 +151,7 @@ mod generated {
 
     use fsl_proptest_policy as prop;
     use fsl_replay::{
-        CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
+        CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
     };
     use fsl_route::reductions::{Reductions, SymmetryDeclaration};
     use ix_trace_rs::trace;
@@ -503,7 +503,7 @@ mod generated {
                 .map(|(label, counterexample)| {
                     let world = &world;
                     scope.spawn(move || match world.replay_clause(0, counterexample) {
-                        ModelTraceSettlement::Reproduced { .. } => Ok(()),
+                        ModelTraceObservation::Reproduced { .. } => Ok(()),
                         other => Err(format!(
                             "{label} counterexample does not replay: {other:?}\n{}",
                             subject.describe(skew)

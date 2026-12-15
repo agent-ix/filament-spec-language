@@ -10,7 +10,7 @@
 
 use super::contracts::{invariant_observations, verdict, ClauseEvaluationVerdict};
 use super::walk::{exhausted, stop, walk_of};
-use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
+use super::{ClauseInfo, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::simulation::reduction::ConstraintValue;
 use filament_semantic_value::location::ExpressionLocation;
@@ -64,6 +64,37 @@ impl ModelSystem<'_> {
             .iter()
             .find(|clause| clause.name == name)
             .ok_or_else(|| stop(BROKEN))?;
+        self.constraint_clause_value(state, clause)
+    }
+
+    /// Evaluate the exact admitted current-state clause at `node`.
+    /// A foreign or unknown node never falls back to a clause of the same name.
+    ///
+    /// # Errors
+    /// Preserves [`Self::constraint_value`]'s native evaluation stops; an
+    /// unknown clause identity is the same native invariant failure.
+    #[implements("FR-1051-AC-44", "FR-158-AC-1")]
+    pub fn constraint_value_at(
+        &self,
+        state: &ModelSimState,
+        node: &filament_exact::NodeKey,
+    ) -> Result<ConstraintValue, ExpansionStop> {
+        let clause = self
+            .clauses
+            .invariants
+            .iter()
+            .find(|clause| &clause.identity == node)
+            .ok_or_else(|| stop(BROKEN))?;
+        self.constraint_clause_value(state, clause)
+    }
+
+    /// One evaluation relation for name and identity selection.
+    #[implements("FR-158-AC-1")]
+    fn constraint_clause_value(
+        &self,
+        state: &ModelSimState,
+        clause: &ClauseInfo,
+    ) -> Result<ConstraintValue, ExpansionStop> {
         let walk = walk_of(self, state, None)?;
         let mut order: Vec<usize> = (0..walk.rows.len()).collect();
         order.sort_by(|left, right| walk.rows[*left].reference.cmp(&walk.rows[*right].reference));
@@ -124,5 +155,36 @@ impl ModelSystem<'_> {
         } else {
             ConstraintValue::Holds
         })
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-1051-AC-44", "FR-158-AC-1")]
+    #[test]
+    fn keyed_clause_reads_keep_duplicate_names_and_foreign_nodes_distinct() {
+        super::super::key_purpose_tests::fixture_with_source(
+            b"language \"ix:native\" edition \"1-draft\"; profile v = \"filament.model.complete/v1\"; model M = \"example/config-version\"; invariant Allow using v on M::ConfigVersion at current { true } invariant Deny using v on M::ConfigVersion at current { false }",
+            |source, package| {
+                for mut system in [source, package] {
+                    let allow = system.clauses.invariants.iter().find(|row| row.name == "Allow").unwrap().identity.clone();
+                    let deny = system.clauses.invariants.iter().find(|row| row.name == "Deny").unwrap().identity.clone();
+                    // The selector names coincide while their genuine checked
+                    // identities and qualified expression bindings stay distinct.
+                    for row in &mut system.clauses.invariants {
+                        row.name = "Alias".to_owned();
+                    }
+                    let state = system.initial_states().unwrap().first().unwrap();
+                    assert!(matches!(system.constraint_value(state, "Alias"), Ok(ConstraintValue::Holds)));
+                    assert!(matches!(system.constraint_value_at(state, &allow), Ok(ConstraintValue::Holds)));
+                    assert!(matches!(system.constraint_value_at(state, &deny), Ok(ConstraintValue::Boundary)));
+                    let foreign = filament_exact::NodeKey::new("foreign", vec![filament_exact::PathSegment::Text("Allow".to_owned())], 0).unwrap();
+                    assert!(system.constraint_value_at(state, &foreign).is_err());
+                }
+            },
+        );
     }
 }

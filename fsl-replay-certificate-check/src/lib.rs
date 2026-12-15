@@ -111,7 +111,7 @@ use fsl_replay_base::model_check::counterexample::{
     UndefinedSite,
 };
 use fsl_replay_base::model_check::limits::meter_bound;
-use fsl_replay_base::model_check::replay::vocabulary::{HandoffSupply, ModelTraceReplayResult};
+use fsl_replay_base::model_check::replay::vocabulary::HandoffSupply;
 use fsl_replay_base::model_check::state_graph::StateGraphPropertyForm;
 use fsl_replay_base::probability_certificate_data::ExactProbabilityValue;
 use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
@@ -127,6 +127,7 @@ use limits::spine_limits::StageLimits;
 use limits::{AccountingLimits, CertificateCheckLimits};
 use model_check::refinement_replay::{ProtocolAssumptionReplaySettlement, RefinementReplayRequest};
 use model_check::replay::read_native_protocol_node_key;
+use model_check::replay::ModelTraceReplayResult;
 use not_digitisable::{
     digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable,
 };

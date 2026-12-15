@@ -29,6 +29,7 @@ use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, Observat
 use ix_trace_rs::trace;
 
 use crate::counter::UNLIMITED;
+use crate::model_settle_support::{handoff_package, Handoff};
 use crate::hyper_world::{
     declarations, document, key, other_document, other_key, snapshot, unit_text_with_functions,
     Vault,
@@ -261,70 +262,8 @@ impl OneIdentity {
     }
 }
 
-/// The package written to its handoff bytes, with the rows of its supply.
-pub(crate) struct Handoff {
-    pub(crate) bytes: Vec<u8>,
-    admitted: fsl_package::CheckedPackageV2,
-    identities: fsl_package::ReadIdentityRows,
-    equality: fsl_package::ReadEqualityRows,
-    identity_bytes: Vec<u8>,
-    equality_bytes: Vec<u8>,
-    definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog,
-}
-
 fn handoff(world: &Two) -> Handoff {
     handoff_package(&world.package, &world.packages)
-}
-
-pub(crate) fn handoff_package(
-    package: &CheckedPackage,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-) -> Handoff {
-    let emission = fsl_package::emit(
-        package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
-    )
-    .expect("emits");
-    let bytes = emission.package().bytes().to_vec();
-    let admitted = fsl_package::admit_checked_package(&bytes, packages, V2ReadLimits::fixture())
-        .expect("the strict reader admits the bytes");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
-        .expect("the equality rows");
-    Handoff {
-        identity_bytes: identities.to_bytes(&admitted).expect("identities.json"),
-        equality_bytes: equality.to_bytes(&admitted).expect("equality.json"),
-        bytes,
-        admitted,
-        identities,
-        equality,
-        definition_catalog: fsl_semantics::library::bundle::DefinitionCatalog::default(),
-    }
-}
-
-impl Handoff {
-    pub(crate) fn bare(&self) -> BarePackage<'_> {
-        BarePackage::new(&self.admitted)
-            .with_supply(
-                BareSupply {
-                    identities: &self.identities,
-                    equality: Some(&self.equality),
-                },
-                &mut V2ReadLimits::fixture().native_join_budget(),
-            )
-            .expect("the supply joins")
-    }
-
-    pub(crate) fn supply(&self) -> fsl_replay::HandoffSupply<'_> {
-        fsl_replay::HandoffSupply {
-            dependencies: &[],
-            identities: &self.identity_bytes,
-            equality: Some(&self.equality_bytes),
-            definition_catalog: &self.definition_catalog,
-        }
-    }
 }
 
 /// The class of every state `system` reaches, breadth first.
@@ -878,35 +817,40 @@ fn an_undefined_terminal_of_two_models_runs_and_replays_as_on_the_source_route()
         ),
         "{counterexample:?}"
     );
-    let source_replay = (source_item().replay)(
-        &counterexample,
-        &filament_exact::Cancel::new(),
-        &mut graph_output_owner,
-    )
-    .expect("the source replays");
-    let package_replay = (package_item().replay)(
-        &counterexample,
-        &filament_exact::Cancel::new(),
-        &mut graph_output_owner,
-    )
-    .expect("the bytes replay");
+    let replay_cancel = filament_exact::Cancel::new();
+    let mut replay = |item: fsl_analyze::analyze::ModelItem<'_>| {
+        item.replay.expect("the original acquisition data").model(
+            &item.certificate,
+            &item.request.limits,
+            &item.clocks,
+            None,
+            &counterexample,
+            item.stutter_closure,
+            &mut graph_output_owner,
+            &replay_cancel,
+        )
+    };
+    let source_replay = replay(source_item()).expect("the source replays");
+    let package_replay = replay(package_item()).expect("the bytes replay");
     let (
-        fsl_replay::ModelTraceSettlement::Reproduced {
+        fsl_replay::ModelTraceObservation::Reproduced {
             value: source_value,
             trace_position: source_position,
         },
-        fsl_replay::ModelTraceSettlement::Reproduced {
+        fsl_replay::ModelTraceObservation::Reproduced {
             value: package_value,
             trace_position: package_position,
         },
-    ) = (&source_replay.settlement, &package_replay.settlement)
+    ) = (source_replay.settlement(), package_replay.settlement())
     else {
         panic!("both original model replays must reproduce their native result");
     };
     assert_eq!(source_value, package_value);
     assert_eq!(source_position, package_position);
     assert_eq!(
-        source_replay.terminals.mismatch(&package_replay.terminals),
+        source_replay
+            .terminals()
+            .mismatch(package_replay.terminals()),
         None
     );
     assert!(world.text.contains("model N"));

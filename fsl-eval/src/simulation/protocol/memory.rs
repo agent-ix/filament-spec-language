@@ -5,6 +5,8 @@
 
 use std::borrow::Cow;
 
+pub(super) mod borrowed;
+
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::memory::MemoryModelName;
@@ -467,21 +469,14 @@ impl Encode for ScComponent {
 impl MemoryModel for Sc {
     type Component = ScComponent;
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_component_into<S: Sink + ?Sized>(
         &self,
         component: &Self::Component,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         writer: &mut Writer<'_, S>,
     ) -> Result<(), crate::simulation::model::ModelKeyError> {
-        component.encode_into(writer).map_err(|error| match error {
-            Error::ReservationDenied { .. } => crate::simulation::model::ModelKeyError::Denied,
-            Error::Allocation { .. } | Error::Limit(_) => {
-                crate::simulation::model::ModelKeyError::Encoding(
-                    fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
-                )
-            }
-            _ => crate::simulation::model::ModelKeyError::Unsupported("memory component writer"),
-        })
+        borrowed::finish_native(component.encode_into(writer), None, identity)
     }
 
     fn initial(&self) -> ScComponent {

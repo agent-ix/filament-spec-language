@@ -18,8 +18,8 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{
-    ModelSimState, ModelSimulationRequest, ModelSystem, PredicateReading, TerminalClass,
-    TimedSystem,
+    ModelSimState, ModelSimulationRequest, ModelSystem, PredicateReading, ReferenceBudget,
+    TerminalClass, TimedSystem,
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
@@ -61,7 +61,10 @@ pub struct GraphInput<'a> {
     packages: &'a ModelPackageInput,
     subject: &'a ModelTraceSubject,
     provision: &'a PackageProvision,
+    expected: Option<&'a crate::model_check::state_graph::StateGraphInstanceOutcome>,
     cancel: &'a Cancel,
+    reference_budget: Option<ReferenceBudget>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
 }
 
 impl AsRef<(ReplayRequest, crate::limits::CallerLimits)> for GraphInput<'_> {
@@ -77,6 +80,9 @@ pub fn preflight_graph<'a>(
     packages: &'a ModelPackageInput,
     subject: &'a ModelTraceSubject,
     provision: &'a PackageProvision,
+    expected: Option<&'a crate::model_check::state_graph::StateGraphInstanceOutcome>,
+    reference_budget: Option<ReferenceBudget>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
     cancel: &'a Cancel,
 ) -> Result<GraphInput<'a>, ReplayRefusal> {
@@ -111,7 +117,10 @@ pub fn preflight_graph<'a>(
         packages,
         subject,
         provision,
+        expected,
         cancel,
+        reference_budget,
+        identity,
     })
 }
 
@@ -143,9 +152,12 @@ pub fn check_graph(
     let GraphInput {
         subject,
         provision,
+        expected,
         cancel,
         packages,
         compilation,
+        reference_budget,
+        identity,
     } = input;
     let (request, caller) = &compilation;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
@@ -207,8 +219,12 @@ pub fn check_graph(
     }
 
     let documents = request.byte_provision().snapshots();
+    let mut model_input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+    if let Some((budget, limits)) = reference_budget {
+        model_input = model_input.with_reference_budget(budget, limits);
+    }
     let simulation = ModelSimulationRequest {
-        input: fsl_eval::simulation::model::ModelCheckInput::source(package),
+        input: model_input,
         packages,
         snapshots: &documents,
         initial: subject.initial.clone(),
@@ -221,7 +237,10 @@ pub fn check_graph(
             emit: caller.spine.package.emit().with_read(caller.spine.imports),
         },
     };
-    let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+    let system = ModelSystem::new_with_cancel(simulation.clone(), cancel)
+        .map_err(ReplayRefusal::Admission)?
+        .with_identity_limits(identity);
+    system.cancel_plan_with(cancel);
     // The kind is what the replay resolved, never a caller's say-so: a
     // state-graph claim or a single-existential clause.
     let expected_kind = if claim.is_some() {
@@ -283,6 +302,9 @@ pub fn check_graph(
         }
     };
     let model_limits = caller.engines.model_check;
+    if let (Some(instance), Some(claim)) = (expected, claim) {
+        bind_instance(&system, claim, &evidence, instance)?;
+    }
     let state_graph_truth = match claim {
         Some(claim) => state_graph_truth(
             &system,
@@ -353,8 +375,13 @@ pub fn replay_model_graph_from_package(
     packages: &ModelPackageInput,
     supply: crate::HandoffSupply<'_>,
     subject: &ModelTraceSubject,
+    expected: Option<&crate::model_check::state_graph::StateGraphInstanceOutcome>,
+    reference_budget: Option<ReferenceBudget>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
+    cancel: &Cancel,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    crate::model_check::replay::poll_cancel(cancel)?;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
     let request = crate::request::decoder::decode_package_route(wire, replay_limits)?;
     let ReplaySource::ModelGraph(envelope) = request.source() else {
@@ -427,9 +454,16 @@ pub fn replay_model_graph_from_package(
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
         .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
-    let input =
-        fsl_eval::simulation::model::PackageModelInput::of(&bare, packages, caller.spine.model)
-            .map_err(|_| fault("package-route-input"))?;
+    let mut input = super::replay::package_model_input(
+        &bare,
+        packages,
+        caller.spine.model,
+        cancel,
+        reference_budget.as_ref(),
+    )?;
+    if let Some((budget, limits)) = reference_budget {
+        input = input.with_reference_budget(budget, limits);
+    }
     let claim = input
         .state_graph_claim(
             envelope.occurrence_key(),
@@ -453,7 +487,10 @@ pub fn replay_model_graph_from_package(
             emit: caller.spine.package.emit().with_read(caller.spine.imports),
         },
     };
-    let system = ModelSystem::new(simulation.clone()).map_err(ReplayRefusal::Admission)?;
+    let system = ModelSystem::new_with_cancel(simulation.clone(), cancel)
+        .map_err(ReplayRefusal::Admission)?
+        .with_identity_limits(identity);
+    system.cancel_plan_with(cancel);
     admit_subject_part(
         envelope,
         &simulation,
@@ -490,7 +527,9 @@ pub fn replay_model_graph_from_package(
         ),
     )?;
     let model_limits = caller.engines.model_check;
-    let cancel = Cancel::new();
+    if let Some(instance) = expected {
+        bind_instance(&system, &claim, &evidence, instance)?;
+    }
     let state_graph_truth = state_graph_truth(
         &system,
         simulation,
@@ -501,7 +540,7 @@ pub fn replay_model_graph_from_package(
         None,
         model_limits,
         request.stage_limits(),
-        &cancel,
+        cancel,
     )?;
     Ok(crate::result::ReplayResult::ModelGraph(replay_evidence(
         &system,
@@ -560,6 +599,7 @@ fn state_graph_truth<S>(
         let over = graph_over(system, claim, evidence)?;
         let (verdict, decision) = check_state_graph_certificate(
             ZoneCertificateRequest {
+                identity: system.identity_limits(),
                 subject: crate::certificate::subject::checked_subject(&simulation, Vec::new())
                     .ok_or(ReplayRefusal::ModelGraphMismatch {
                         member: "zone_subject",
@@ -1201,6 +1241,93 @@ fn replay_claim_undefined(
         }
     }
     Ok(false)
+}
+
+fn bind_instance(
+    system: &ModelSystem<'_>,
+    claim: &CheckedStateGraphClaim,
+    evidence: &GraphEvidence<crate::model_check::state_graph::WitnessSourceWire>,
+    instance: &crate::model_check::state_graph::StateGraphInstanceOutcome,
+) -> Result<(), ReplayRefusal> {
+    use crate::model_check::state_graph::StateGraphOutcome;
+    if graph_over(system, claim, evidence)? != instance.over {
+        return Err(refused(ModelTraceRefusal::OverBinding));
+    }
+    let matches = match (&instance.outcome, evidence) {
+        (
+            StateGraphOutcome::Witnessed { paths, .. }
+            | StateGraphOutcome::WitnessedUnchecked { paths, .. }
+            | StateGraphOutcome::HoldsReduced {
+                witnesses: Some(paths),
+                ..
+            },
+            GraphEvidence::Witness {
+                paths: evidence, ..
+            },
+        ) => {
+            paths.len() == evidence.len()
+                && paths.iter().zip(evidence).all(|(native, (path, source))| {
+                    matches!(path, WitnessPath::Path(path) if path == &native.path)
+                        && same_witness_source(source, &native.source)
+                })
+        }
+        (
+            StateGraphOutcome::Trapped { stem: native },
+            GraphEvidence::Trap {
+                stem,
+                closure: TrapClosure::StateGraph,
+                ..
+            },
+        ) => native == stem,
+        (
+            StateGraphOutcome::PathPair {
+                stem: native,
+                first: a,
+                second: b,
+            },
+            GraphEvidence::PathPair {
+                stem,
+                first,
+                second,
+                ..
+            },
+        ) => native == stem && a == first && b == second,
+        (
+            StateGraphOutcome::Undefined {
+                stem: native,
+                undefined: original,
+            },
+            GraphEvidence::Undefined {
+                stem, undefined, ..
+            },
+        ) => native == stem && original == undefined,
+        _ => false,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(ReplayRefusal::ModelGraphMismatch {
+            member: "native_instance_evidence",
+        })
+    }
+}
+
+/// Bind the recorded provenance to the native row without producer encoding.
+fn same_witness_source(
+    recorded: &crate::model_check::state_graph::WitnessSourceWire,
+    native: &crate::model_check::state_graph::WitnessSource,
+) -> bool {
+    use crate::model_check::state_graph::{WitnessSource, WitnessSourceWire};
+    match (recorded, native) {
+        (WitnessSourceWire::Explored, WitnessSource::Explored) => true,
+        (WitnessSourceWire::Sampled { seed, trace_index }, WitnessSource::Sampled(provenance)) => {
+            *seed == provenance.seed.to_string() && *trace_index == provenance.trace.to_string()
+        }
+        (WitnessSourceWire::Unrolled { depth }, WitnessSource::Unrolled { depth: original }) => {
+            *depth == original.to_string()
+        }
+        _ => false,
+    }
 }
 
 fn graph_over<S>(

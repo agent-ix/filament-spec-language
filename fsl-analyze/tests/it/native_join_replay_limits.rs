@@ -17,7 +17,7 @@ use fsl_analyze::analyze::{
     Engines,
 };
 use fsl_foundation::{RequestIndex, Setting, SettingLimits};
-use fsl_replay::{InconclusiveCause, ModelTraceSettlement};
+use fsl_replay::{InconclusiveCause, ModelTraceObservation};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -200,7 +200,7 @@ fn reproduces(
 ) -> bool {
     matches!(
         result,
-        Ok(replay) if matches!(replay.settlement, ModelTraceSettlement::Reproduced { .. })
+        Ok(replay) if matches!(replay.settlement(), ModelTraceObservation::Reproduced { .. })
     )
 }
 

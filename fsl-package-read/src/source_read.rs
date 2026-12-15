@@ -61,7 +61,8 @@ pub mod selected_rows;
 pub use clause_root::emitted_identity as emitted_clause_identity;
 pub(crate) use clause_root::resolve_clause_root_base;
 pub use clause_root::{
-    clause_roots, resolve_clause_root, retained_temporal_over, ClauseRoot, ClauseRootUnresolved,
+    clause_roots, resolve_clause_root, retained_temporal_over, validate_temporal_clock_selection,
+    ClauseRoot, ClauseRootUnresolved,
 };
 mod hybrid;
 #[cfg(all(test, not(feature = "test-support")))]

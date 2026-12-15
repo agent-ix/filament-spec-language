@@ -295,14 +295,12 @@ baseline	fsl-analyze	function	analyze::operation_contract_item::contract_item
 baseline	fsl-analyze	function	analyze::split_records
 baseline	fsl-analyze	function	analyze::terminal_records
 baseline	fsl-analyze	function	analyze::value_validity_item::value_item
-baseline	fsl-analyze	function	model_check::check_and_settle_state_graph
 baseline	fsl-analyze	function	model_check::digital::check_digital
 baseline	fsl-analyze	function	model_check::hyper::check_hyper
 baseline	fsl-analyze	function	model_check::protocol_certificate_request
 baseline	fsl-analyze	function	model_check::smt::temporal_smt_outcome_evidence
 baseline	fsl-analyze	function	monitor_root::progress::admit_progress_view
 baseline	fsl-analyze	function	plan_search::search
-baseline	fsl-analyze	function	protocol_analysis::conformance::replay_counterexample
 baseline	fsl-analyze	function	protocol_analysis::item::projection_item
 baseline	fsl-analyze	function	protocol_analysis::item::realizability_item
 baseline	fsl-analyze	function	protocol_analysis::project::project
@@ -478,10 +476,7 @@ baseline	fsl-analyze	trait	analyze::HybridProcessExchange
 baseline	fsl-analyze	trait	provider::ExternalProvider
 baseline	fsl-analyze	trait-item	analyze::HybridProcessExchange::exchange
 baseline	fsl-analyze	trait-item	provider::ExternalProvider::settle
-baseline	fsl-analyze	type	analyze::items::ProtocolReplayFn
-baseline	fsl-analyze	type	analyze::items::RefinementReplayFn
 baseline	fsl-analyze	type	protocol_analysis::RealizabilityRefusal
-baseline	fsl-analyze	type	step_simulation::InitialReplayFn
 baseline	fsl-analyze	type	value_check::ValueOutcome
 baseline	fsl-analyze	variant	analyze::HybridExchangeError::Cancelled
 baseline	fsl-analyze	variant	analyze::HybridExchangeError::TimedOut
@@ -1294,8 +1289,6 @@ baseline	fsl-engine-explicit	field	model_check::state_graph::GraphNode::depth
 baseline	fsl-engine-explicit	field	model_check::state_graph::GraphNode::identity
 baseline	fsl-engine-explicit	field	model_check::state_graph::GraphNode::key
 baseline	fsl-engine-explicit	field	model_check::state_graph::GraphNode::labels
-baseline	fsl-engine-explicit	field	model_check::state_graph::SettledStateGraphRun::records
-baseline	fsl-engine-explicit	field	model_check::state_graph::SettledStateGraphRun::run
 baseline	fsl-engine-explicit	field	model_check::state_graph::StateGraphRun::deadlock
 baseline	fsl-engine-explicit	field	model_check::state_graph::StateGraphRun::exploration_started
 baseline	fsl-engine-explicit	field	model_check::state_graph::StateGraphRun::fingerprint_key_inputs
@@ -1977,21 +1970,6 @@ baseline	fsl-eval	field	temporal::evidence::work::ClauseWork::future_reach
 baseline	fsl-eval	field	temporal::evidence::work::ClauseWork::history_span
 baseline	fsl-eval	field	temporal::evidence::work::NodeShape::operands
 baseline	fsl-eval	field	temporal::evidence::work::NodeShape::reach
-baseline	fsl-eval	field	temporal::finite_window::outcome::Premises::assessment
-baseline	fsl-eval	field	temporal::finite_window::outcome::Premises::completeness
-baseline	fsl-eval	field	temporal::finite_window::outcome::Premises::cover
-baseline	fsl-eval	field	temporal::finite_window::outcome::Premises::execution
-baseline	fsl-eval	field	temporal::finite_window::outcome::Premises::lower_boundary
-baseline	fsl-eval	field	temporal::finite_window::outcome::Premises::scope
-baseline	fsl-eval	field	temporal::finite_window::outcome::Premises::unit
-baseline	fsl-eval	field	temporal::finite_window::outcome::Premises::watermark
-baseline	fsl-eval	field	temporal::finite_window::outcome::WindowEvaluation::basis
-baseline	fsl-eval	field	temporal::finite_window::outcome::WindowEvaluation::identity
-baseline	fsl-eval	field	temporal::finite_window::outcome::WindowEvaluation::premises
-baseline	fsl-eval	field	temporal::finite_window::outcome::WindowEvaluation::support
-baseline	fsl-eval	field	temporal::finite_window::outcome::WindowEvaluation::undefined_atom
-baseline	fsl-eval	field	temporal::finite_window::outcome::WindowEvaluation::verdict
-baseline	fsl-eval	field	temporal::finite_window::outcome::WindowEvaluation::visits
 baseline	fsl-eval	field	temporal::observed::ObservedWindowRun::result
 baseline	fsl-eval	field	temporal::observed::ObservedWindowRun::stopped
 baseline	fsl-eval	field	temporal::observed_window::ObservedWindowExpressions::filter
@@ -2114,7 +2092,6 @@ baseline	fsl-eval	method	simulation::model::input::PackageModelInput::hyper_clau
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::hyper_clause_with_source
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::of_protocol_refinements_cancellable
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::of_source_objects
-baseline	fsl-eval	method	simulation::model::input::PackageModelInput::of_with_native_budget
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::source_object_probabilistic_model
 baseline	fsl-eval	method	simulation::model::letters::ModelSystem::clause_letters_with_meter
 baseline	fsl-eval	method	simulation::model::letters::ModelSystem::package_clause_letters_for_use
@@ -2726,38 +2703,10 @@ baseline	fsl-eval-kernel	method	fairness::constraint::Constraint::weak
 baseline	fsl-eval-kernel	reexport	Canonicalizer::object_with
 baseline	fsl-eval-kernel	reexport	Canonicalizer::written
 baseline	fsl-eval-kernel	reexport	Enc::shared
-baseline	fsl-export	enum	evidence::replay::ReplayMismatch
-baseline	fsl-export	function	evidence::settle::settle_reproduction
 baseline	fsl-export	function	evidence::settle::settle_trace
-baseline	fsl-export	function	evidence::tlc::decode_trace
 baseline	fsl-export	method	Unlowered::new
 baseline	fsl-export	method	evidence::derivation::Assembled::export
 baseline	fsl-export	method	evidence::outcome::EvidenceOutcome::document
-baseline	fsl-export	module	evidence::replay
-baseline	fsl-export	module	evidence::tlc
-baseline	fsl-export	struct	evidence::tlc::InvalidTrace
-baseline	fsl-export	struct	evidence::tlc::Trace
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::AbsentModelType
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::ExpansionRefused
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::InitialStateMismatch
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::InternalTarget
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::InvalidQualifiedName
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoCandidateBinding
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoInitialObservation
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoModelState
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoObligationIdentity
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoReplaySubject
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoStateKey
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoSuccessorKey
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoTemporalClause
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NotAModelReference
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NotATransition
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NotAnIdentifier
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NotReproduced
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::StateNotAdmitted
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::StateNotBound
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::StateNotDecoded
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::StateNotEncoded
 baseline	fsl-forms	enum	spans::SpansMismatch
 baseline	fsl-forms	field	dispatch::FormsRefusal::recoveries
 baseline	fsl-forms	field	dispatch::FormsRefusal::span
@@ -2920,7 +2869,6 @@ baseline	fsl-model-intake	field	inventory::InventoryPackage::artifacts
 baseline	fsl-model-intake	field	inventory::InventoryPackage::input
 baseline	fsl-model-intake	function	flow_report::lower_with_item_limit
 baseline	fsl-model-intake	function	model_unit::compile_model_unit
-baseline	fsl-model-intake	function	parse_document_with_causes
 baseline	fsl-model-intake	function	parse_neutral_document
 baseline	fsl-model-intake	method	model_unit::CompiledModelUnit::bytes
 baseline	fsl-model-intake	method	model_unit::CompiledModelUnit::identity
@@ -3824,7 +3772,6 @@ baseline	fsl-replay-base	const	result::wire::temporal::MAX_WINDOW_VALUES
 baseline	fsl-replay-base	enum	outcome::hint::HintCatalogError
 baseline	fsl-replay-base	field	certificate::task_product::key::TaskPendingBudgetChange::source_transition
 baseline	fsl-replay-base	field	hybrid_replay::trace::TraceRefusal::fault
-baseline	fsl-replay-base	field	limits::CallerLimits::engines
 baseline	fsl-replay-base	field	limits::CallerLimits::explore
 baseline	fsl-replay-base	field	limits::CallerLimits::workers
 baseline	fsl-replay-base	field	limits::EngineLimits::expansion
@@ -4015,10 +3962,6 @@ baseline	fsl-replay-base	method	target::ReplayTargetMembers::select
 baseline	fsl-replay-base	method	target::RequestTargetWire::imported_function
 baseline	fsl-replay-base	method	witness::Witness::concrete_values
 baseline	fsl-replay-base	method	witness::Witness::decode
-baseline	fsl-replay-base	method	witness::WitnessEnvelope::backend
-baseline	fsl-replay-base	method	witness::WitnessEnvelope::declared_domains
-baseline	fsl-replay-base	method	witness::WitnessEnvelope::obligation_identity
-baseline	fsl-replay-base	method	witness::WitnessEnvelope::profile_selections
 baseline	fsl-replay-base	method	witness::WitnessEnvelope::run_limits
 baseline	fsl-replay-base	method	witness::WitnessEnvelope::to_packet
 baseline	fsl-replay-base	method	witness::WitnessEnvelope::trace_position
@@ -4112,9 +4055,7 @@ baseline	fsl-replay-certificate-check	function	execute::recompile::unit::run_spi
 baseline	fsl-replay-certificate-check	function	model_check::finite_hyper_replay::replay_finite_hyper_refutation
 baseline	fsl-replay-certificate-check	function	model_check::graph_evidence_read::read_item_evidence
 baseline	fsl-replay-certificate-check	function	model_check::refinement_replay::replay_free_delay_refinement_trace
-baseline	fsl-replay-certificate-check	function	model_check::refinement_replay::replay_protocol_assumption_witness
 baseline	fsl-replay-certificate-check	function	model_check::refinement_replay::replay_refinement_trace_accounted
-baseline	fsl-replay-certificate-check	function	model_check::refinement_replay::replay_timed_refinement_trace
 baseline	fsl-replay-certificate-check	function	model_check::replay::native_wire::materialize_recording_read_json
 baseline	fsl-replay-certificate-check	function	model_check::replay::native_wire::read_native_protocol_node_key
 baseline	fsl-replay-certificate-check	function	model_check::replay::native_wire::read_native_protocol_step_owned
@@ -4210,25 +4151,9 @@ baseline	fsl-replay-clause	field	spine::clause::TemporalValuation::behaviours
 baseline	fsl-replay-clause	field	spine::clause::TemporalValuation::positions
 baseline	fsl-replay-clause	field	spine::clause::clause_state::Advance::decided
 baseline	fsl-replay-clause	field	spine::clause::clause_state::Advance::report
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowPremises::assessment
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowPremises::authoritative_origin
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowPremises::completeness
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowPremises::cover
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowPremises::execution
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowPremises::scope
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowPremises::unit
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowPremises::watermark
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::admitted_late
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::atom_regions
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::basis
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::correction
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::identity
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::key
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::late
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::named_atom_region
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::premises
 baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::support
-baseline	fsl-replay-clause	field	spine::clause::temporal::FiniteWindowReport::unmatched_admissions
 baseline	fsl-replay-clause	field	spine::clause::temporal::SharedFiniteWindowReport::atom_names
 baseline	fsl-replay-clause	field	spine::clause::temporal::SharedFiniteWindowReport::evaluation
 baseline	fsl-replay-clause	method	spine::clause::ClauseDisposition::category
@@ -4483,7 +4408,6 @@ baseline	fsl-replay-settle	field	model_check::refinement_settle::RefinementRecor
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::basis
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::canonical_refusal
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::checker
-baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::counterexample
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::execution
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::load_buffering_diagnostics
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::truth
@@ -7073,24 +6997,12 @@ baseline	fsl-engine-probabilistic	variant	exact_probabilistic::witness::WitnessW
 baseline	fsl-engine-protocol	const	protocol_analysis::manifest::ADVERTISED
 baseline	fsl-engine-protocol	const	protocol_analysis::manifest::DOMAINS
 baseline	fsl-engine-protocol	enum	protocol_analysis::finite_replay::DefectKind
-baseline	fsl-engine-protocol	enum	protocol_analysis::finite_replay::ReplayFault
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ClaimReport::evaluation
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ClaimReport::refuted
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ClaimReport::steps
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::derived_target
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::replay
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::subject
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayMaterialization::limits
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayMaterialization::model_subject_occurrence
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayMaterialization::shape
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayMaterialization::subject
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayMaterializationResult::allocation_failure
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayMaterializationResult::replay
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayShape::members
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayShape::node
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayShape::occurrence
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayShape::target
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayShape::transcript
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::PackageFiniteReplay::binding
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::PackageFiniteReplay::bytes
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::PackageFiniteReplay::invocation
@@ -7105,10 +7017,6 @@ baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ReplaySubje
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ReplaySubject::limits
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ReplaySubject::package
 baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::ReplaySubject::protocol
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::Run::binding
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::Run::limits
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::Run::protocol
-baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::Run::subject
 baseline	fsl-engine-protocol	field	protocol_analysis::obligation_order::NodeSubject::anchor
 baseline	fsl-engine-protocol	field	protocol_analysis::obligation_order::NodeSubject::member
 baseline	fsl-engine-protocol	field	protocol_analysis::obligation_order::PublicationKey::occurrence
@@ -7142,8 +7050,6 @@ baseline	fsl-engine-protocol	field	protocol_analysis::recording_request::Recordi
 baseline	fsl-engine-protocol	field	protocol_analysis::recording_request::RecordingCompensationLimits::max_compensation_order_edges
 baseline	fsl-engine-protocol	field	protocol_analysis::recording_request::RecordingCompensationLimits::max_compensation_order_nodes
 baseline	fsl-engine-protocol	field	protocol_analysis::recording_request::RecordingCompensationLimits::max_compensation_registrations
-baseline	fsl-engine-protocol	function	protocol_analysis::finite_replay::package_replay_trace
-baseline	fsl-engine-protocol	function	protocol_analysis::finite_replay::replay_trace
 baseline	fsl-engine-protocol	function	protocol_analysis::manifest::descriptor
 baseline	fsl-engine-protocol	function	protocol_analysis::native_prefix::clone_recording_read_json
 baseline	fsl-engine-protocol	function	protocol_analysis::native_prefix::read_native_protocol_node_key
@@ -7199,38 +7105,12 @@ baseline	fsl-engine-protocol	method	protocol_analysis::recording_workflow_bindin
 baseline	fsl-engine-protocol	method	protocol_analysis::recording_workflow_bindings::RecordingWorkflowBinding::observation
 baseline	fsl-engine-protocol	method	protocol_analysis::recording_workflow_bindings::RecordingWorkflowBinding::try_new
 baseline	fsl-engine-protocol	method	protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings::try_new
-baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::FiniteReplayLimits
-baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::FiniteReplayMaterialization
-baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::FiniteReplayMaterializationResult
-baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::FiniteReplayShape
-baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::PackageFiniteReplay
 baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::ReplaySubject
-baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::Run
-baseline	fsl-engine-protocol	trait	protocol_analysis::finite_replay::FiniteReplayMaterializer
-baseline	fsl-engine-protocol	trait-item	protocol_analysis::finite_replay::FiniteReplayMaterializer::Evaluation
-baseline	fsl-engine-protocol	trait-item	protocol_analysis::finite_replay::FiniteReplayMaterializer::Record
-baseline	fsl-engine-protocol	trait-item	protocol_analysis::finite_replay::FiniteReplayMaterializer::Replay
-baseline	fsl-engine-protocol	trait-item	protocol_analysis::finite_replay::FiniteReplayMaterializer::SettlementError
-baseline	fsl-engine-protocol	trait-item	protocol_analysis::finite_replay::FiniteReplayMaterializer::counterexample
-baseline	fsl-engine-protocol	trait-item	protocol_analysis::finite_replay::FiniteReplayMaterializer::evaluate
-baseline	fsl-engine-protocol	trait-item	protocol_analysis::finite_replay::FiniteReplayMaterializer::finish_evaluation
-baseline	fsl-engine-protocol	trait-item	protocol_analysis::finite_replay::FiniteReplayMaterializer::materialize
-baseline	fsl-engine-protocol	trait-item	protocol_analysis::finite_replay::FiniteReplayMaterializer::settle
 baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::DefectKind::DuplicateMember
 baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::DefectKind::InvalidValue
 baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::DefectKind::MissingMember
 baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::DefectKind::UnknownMember
 baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::DefectKind::WrongValueKind
-baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::ReplayFault::Admission
-baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::ReplayFault::Broken
-baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::ReplayFault::ConflictingIdentity
-baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::ReplayFault::PackageClause
-baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::ReplayFault::PackageUse
-baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::ReplayFault::Protocol
-baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::ReplayFault::RequiresBound
-baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::ReplayFault::Settlement
-baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::ReplayFault::Stopped
-baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::ReplayFault::UnboundCapacity
 baseline	fsl-engine-statistical	const	statistical::manifest::ADVERTISED
 baseline	fsl-engine-statistical	const	statistical::manifest::DOMAINS
 baseline	fsl-engine-statistical	const	statistical::manifest::EVIDENCE_KINDS
@@ -8455,7 +8335,6 @@ baseline	fsl-export	function	evidence::artifact::read
 baseline	fsl-export	function	evidence::outcome::probe_failure
 baseline	fsl-export	function	evidence::outcome::unavailable
 baseline	fsl-export	function	evidence::outcome::unsupported_projection
-baseline	fsl-export	function	evidence::replay::snapshot_value
 baseline	fsl-export	function	evidence::settle::settle_lean
 baseline	fsl-export	function	evidence::settle::settle_tlc
 baseline	fsl-export	function	source::map_compiled_package
@@ -8492,7 +8371,6 @@ baseline	fsl-export	reexport	PopulationBound::new
 baseline	fsl-export	reexport	map_compiled_package
 baseline	fsl-export	struct	evidence::artifact::AdmissionError
 baseline	fsl-export	struct	evidence::settle::SettleContext
-baseline	fsl-export	struct	evidence::tlc::TraceState
 baseline	fsl-export	struct	map::PopulationBound
 baseline	fsl-export	struct	tools::EvidenceBudget
 baseline	fsl-export	struct	tools::Probed
@@ -9118,7 +8996,6 @@ baseline	fsl-foundation	function	serde_object::deserialize_empty_object
 baseline	fsl-foundation	method	backend::EmptyBackendIdentity::category
 baseline	fsl-foundation	method	backend::EmptyBackendIdentity::code
 baseline	fsl-foundation	method	bound::DomainKind::finite_kind
-baseline	fsl-foundation	method	bound::DomainKind::to_wire
 baseline	fsl-foundation	method	bound::IntervalKey::clock_binding
 baseline	fsl-foundation	method	bound::IntervalKey::lower
 baseline	fsl-foundation	method	bound::IntervalKey::new
@@ -9150,7 +9027,6 @@ baseline	fsl-foundation	method	diagnostic::budget::BudgetDenial::project_catalog
 baseline	fsl-foundation	method	diagnostic::crate::source::Source::read
 baseline	fsl-foundation	method	diagnostic::crate::source_map::SourceMap::map_span
 baseline	fsl-foundation	method	diagnostic::crate::source_map::SourceMap::verify
-baseline	fsl-foundation	method	diagnostic::fault::FaultEnvelope::catalog_code
 baseline	fsl-foundation	method	diagnostic::fault::FaultEnvelope::category
 baseline	fsl-foundation	method	diagnostic::fault::FaultEnvelope::invariant
 baseline	fsl-foundation	method	diagnostic::fault::FaultEnvelope::kernel_cause
@@ -13221,3 +13097,55 @@ baseline	fsl-string-edge	variant	error::Error::RulePathOutsideBase
 baseline	fsl-string-edge	variant	error::Error::RuleReasonEmpty
 baseline	fsl-string-edge	variant	error::Error::RulesMalformed
 baseline	fsl-string-edge	variant	error::Error::RulesRead
+# QSL-4555; coordinator 170d7281; fsl-replay-settle/src/model_check/graph_settle.rs:153
+baseline	fsl-replay-engine	method	graph_settlement_replay::GraphReplayData::check
+# QSL-4555; coordinator 170d7281; fsl-replay-settle/src/model_check/settle.rs:812
+baseline	fsl-replay-engine	method	settlement_replay::TraceReplayData::model
+# QSL-4555; coordinator 170d7281; fsl-replay-settle/src/model_check/settle.rs:1376
+baseline	fsl-replay-engine	method	settlement_replay::TraceReplayData::protocol
+# QSL-4555; coordinator 170d7281; fsl-replay-settle/src/settle/zone_check.rs:617
+baseline	fsl-replay-engine	method	settlement_replay::TraceReplayData::zone
+# QSL-4555; coordinator 170d7281; fsl-replay-certificate-check/src/model_check/hyper_replay.rs:139
+baseline	fsl-replay-base	method	model_check::subject_identity::settlement_scope::SubjectIdentity::to_settlement_scope
+# QSL-4555; coordinator 170d7281; fsl-replay-engine/src/settlement_replay.rs:512
+baseline	fsl-replay-certificate-check	method	model_check::replay::observations::ModelTraceReplayResult::terminals
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/analyze/items.rs:1094
+baseline	fsl-replay-settle	method	settle::zone_check::ZoneCheckRecord::certificate_checked
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:330
+baseline	fsl-engine-protocol	enum	protocol_analysis::finite_replay::FiniteReplayReport
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:387
+baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::ClaimReport
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:365
+baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::Claimed::counterexample
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:365
+baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::Claimed::deciding
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:365
+baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::Claimed::evaluation
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:365
+baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::Claimed::over
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:365
+baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::Claimed::steps
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:344
+baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::UndefinedStep::counterexample
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:344
+baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::UndefinedStep::over
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:203
+baseline	fsl-engine-protocol	field	protocol_analysis::finite_replay::FiniteReplayLimits::model_check
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:333
+baseline	fsl-engine-protocol	method	protocol_analysis::finite_replay::ReplaySubject::replay
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:424
+baseline	fsl-engine-protocol	method	protocol_analysis::finite_replay::ReplayFault::letters
+# QSL-4555; coordinator 170d7281; fsl-replay-engine/src/model_check/hyper_smt_query.rs:38
+baseline	fsl-replay-base	field	model_check::hyper_smt_outcome::HyperQueryRequest::clause
+# QSL-4555; coordinator 170d7281; fsl-replay-engine/src/model_check/hyper_smt_query.rs:38
+baseline	fsl-replay-base	field	model_check::hyper_smt_outcome::HyperQueryRequest::subjects
+# QSL-4555; coordinator 170d7281; fsl-replay-engine/src/model_check/hyper_smt_query.rs:38
+baseline	fsl-replay-base	field	model_check::hyper_smt_outcome::HyperQueryRequest::instance
+# QSL-4555; coordinator 170d7281; fsl-analyze/src/protocol_analysis/finite_replay.rs:299
+baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::RefutedClaim
+# QSL-4555; coordinator 170d7281; fsl-replay-certificate-check/src/certificate/clock_selection.rs:80
+baseline	fsl-eval	method	simulation::model::input::PackageModelInput::temporal_clause_with_source
+# QSL-4555; coordinator 170d7281; EXACT MARKER TEST INTERFACE fsl-analyze/tests/it/state_graph_settle.rs:545
+baseline	fsl-analyze	function	model_check::graph_settlement::settle_state_graph_run
+# QSL-4555; coordinator 170d7281 group 2b -> 1; fsl-analyze/src/analyze/items.rs:1650
+baseline	fsl-replay-settle	field	settle::zone_check::TimedRefinementProofData::max_clocks

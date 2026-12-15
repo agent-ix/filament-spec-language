@@ -18,9 +18,9 @@ use std::sync::Mutex;
 
 use filament_exact::{Cancel, CancelCause, ObjectReference};
 use fsl_analyze::model_check::{
-    check_and_settle_state_graph, check_state_graph, inject_spill_failure_once, FingerprintBits,
-    FingerprintOptions, FingerprintSeed, GraphEdge, ModelCheckRefusal, StateGraphNodeIndex,
-    SettledStateGraphRun, StateGraphItem, StateGraphRequest, StateGraphRun,
+    check_state_graph, inject_spill_failure_once, FingerprintBits, FingerprintOptions,
+    FingerprintSeed, GraphEdge, ModelCheckRefusal, SettledStateGraphRun, StateGraphItem,
+    StateGraphNodeIndex, StateGraphRequest, StateGraphRun,
 };
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{
@@ -3450,28 +3450,9 @@ fn settle_undefined(
         no_samples(),
     );
     request.deadlock_freedom = true;
-    check_and_settle_state_graph(
-        request,
-        graph_output_owner,
-        &Cancel::new(),
-        |instance, replay_owner| {
-            let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
-                panic!("an undefined evaluation: {:?}", instance.outcome);
-            };
-            world.replay_evidence(
-                claim,
-                GraphEvidence::Undefined {
-                    stem: stem.clone(),
-                    undefined: undefined.clone(),
-                    over: vec![over.clone()],
-                },
-                keys,
-                ReplayLimits::default(),
-                replay_owner,
-            )
-        },
-    )
-    .expect("the subject is checked")
+    world
+        .settle_requested_graph(request, graph_output_owner, &Cancel::new())
+        .expect("the subject is checked")
 }
 
 /// FR-168-AC-11 (TC-612): the `Guard` precondition has no value at
@@ -3840,32 +3821,10 @@ fn an_unknown_terminal_keeps_a_possible_witness_unchecked() {
          terminal Stop using v on N when { narrow(self.value) = 0 };\n\
          possible AlwaysTrue using v over (c: C::Counter) { true }\n";
     let world = counter_kernel_world(SECOND_ALIAS, body);
-    let claim = world.claim("AlwaysTrue");
-    let over = bound_to(&world, &["c"], "c");
     let request = world.request(&["c"], vec![world.item("AlwaysTrue")], no_samples());
-    let settled = check_and_settle_state_graph(
-        request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |instance, replay_owner| {
-            let StateGraphOutcome::WitnessedUnchecked { paths, .. } = &instance.outcome else {
-                panic!(
-                    "an unknown terminal leaves the witness unchecked: {:?}",
-                    instance.outcome
-                );
-            };
-            let witness = paths.first().expect("one initial-state witness");
-            Ok(world.replay_witness(
-                claim,
-                Some(over.clone()),
-                witness.path.clone(),
-                witness.source.clone(),
-                &["c"],
-                replay_owner,
-            ))
-        },
-    )
-    .expect("the state-graph run and witness replay complete");
+    let settled = world
+        .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+        .expect("the state-graph run and witness replay complete");
 
     assert!(matches!(
         settled.run.items[0][0].outcome,
@@ -3906,13 +3865,9 @@ fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
         "function narrow using v(x: Integer): Int[0, 0] pure { x }\n",
     );
     let request = world.request(&["v"], vec![world.item("Never")], no_samples());
-    let settled = check_and_settle_state_graph(
-        request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |_, _replay_owner| panic!("a no-witness item has no evidence to replay"),
-    )
-    .expect("the completed state-graph run settles");
+    let settled = world
+        .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+        .expect("the completed state-graph run settles");
 
     crate::state_graph::assert_outcome_fields(
         &(settled.run.items[0][0].outcome),
@@ -3966,32 +3921,10 @@ fn an_intended_terminal_alias_settles_a_possible_item_with_undefined_sibling() {
             "possible AlwaysTrue using v over (x: M::Vault) { true }",
             "",
         );
-        let claim = world.claim("AlwaysTrue");
-        let over = bound_to(&world, &["v"], "v");
         let request = world.request(&["v"], vec![world.item("AlwaysTrue")], no_samples());
-        let settled = check_and_settle_state_graph(
-            request,
-            &mut graph_output_owner,
-            &Cancel::new(),
-            |instance, replay_owner| {
-                let StateGraphOutcome::Witnessed { paths, .. } = &instance.outcome else {
-                    panic!(
-                        "intended terminal keeps the witness decisive: {:?}",
-                        instance.outcome
-                    );
-                };
-                let witness = paths.first().expect("one initial-state witness");
-                Ok(world.replay_witness(
-                    claim,
-                    Some(over.clone()),
-                    witness.path.clone(),
-                    witness.source.clone(),
-                    &["v"],
-                    replay_owner,
-                ))
-            },
-        )
-        .expect("the state-graph run and witness replay complete");
+        let settled = world
+            .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+            .expect("the state-graph run and witness replay complete");
 
         assert!(settled.run.graph.open.is_empty());
         assert!(matches!(
@@ -4102,13 +4035,9 @@ fn a_boundary_state_of_the_selected_constraint_is_open_and_never_expanded() {
         let mut request = world.request(&["a"], vec![world.item("ReachesTwo")], no_samples());
         request.reductions.constraint = Some("Low".to_owned());
         request.deadlock_freedom = true;
-        let settled = check_and_settle_state_graph(
-            request,
-            &mut graph_output_owner,
-            &Cancel::new(),
-            |instance, _replay_owner| panic!("no evidence to replay: {:?}", instance.outcome),
-        )
-        .expect("the subject is checked");
+        let settled = world
+            .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+            .expect("the subject is checked");
         let result = &settled.run;
         assert_eq!(result.graph.nodes.len(), stored);
         assert_eq!(result.graph.edges.len(), stored - 1);

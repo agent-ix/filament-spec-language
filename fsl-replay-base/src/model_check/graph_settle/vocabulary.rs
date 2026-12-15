@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Stored method parameters and request context for state-graph settlement.
 
+use crate::certificate::subject::vocabulary::CheckedSubject;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
-use fsl_eval::model_subject::ModelSubject;
 use fsl_package_base::TemporalClockSelection;
 
 use crate::limits::model_check_limits::ModelCheckLimits;
@@ -25,7 +25,7 @@ pub struct StateGraphMethod {
 /// Request context used to settle one state-graph item instance.
 pub struct StateGraphSettlementContext<'context, 'subject> {
     pub(super) method: &'context StateGraphMethod,
-    pub(super) subject: &'context ModelSubject<'subject>,
+    pub(super) subject: &'context CheckedSubject<'subject>,
     pub(super) claim: &'context CheckedStateGraphClaim,
     pub(super) temporal_clock_selections: &'context [TemporalClockSelection],
 }
@@ -34,7 +34,7 @@ impl<'context, 'subject> StateGraphSettlementContext<'context, 'subject> {
     /// Build the settlement context from the run's checked claim and subject.
     pub fn new(
         method: &'context StateGraphMethod,
-        subject: &'context ModelSubject<'subject>,
+        subject: &'context CheckedSubject<'subject>,
         claim: &'context CheckedStateGraphClaim,
         temporal_clock_selections: &'context [TemporalClockSelection],
     ) -> Self {
@@ -48,11 +48,18 @@ impl<'context, 'subject> StateGraphSettlementContext<'context, 'subject> {
 }
 
 #[doc(hidden)]
-pub fn settlement_inputs<'a, 's>(context: StateGraphSettlementContext<'a, 's>) -> (
+pub fn settlement_inputs<'a, 's>(
+    context: StateGraphSettlementContext<'a, 's>,
+) -> (
     &'a StateGraphMethod,
-    &'a ModelSubject<'s>,
+    &'a CheckedSubject<'s>,
     &'a CheckedStateGraphClaim,
     &'a [TemporalClockSelection],
 ) {
-    (context.method, context.subject, context.claim, context.temporal_clock_selections)
+    (
+        context.method,
+        context.subject,
+        context.claim,
+        context.temporal_clock_selections,
+    )
 }

@@ -162,7 +162,8 @@ fn with_models(inspect: impl Fn(&str, &ModelSystem<'_>, &ReferenceBudget, &Cance
         &bare,
         &world.documents.packages,
         ModelNormalizationLimits::default(),
-        &mut package_budget.0.lock().unwrap(),
+        &package_cancel,
+        Some(&mut package_budget.0.lock().unwrap()),
     )
     .expect("actual admitted package model owner");
     let mut packaged = world.subject(compiled.checked(), selected).simulation;

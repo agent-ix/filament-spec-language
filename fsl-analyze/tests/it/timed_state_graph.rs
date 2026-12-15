@@ -1782,6 +1782,7 @@ fn decide_listing(
     forge(&mut certificate);
     fsl_replay::check_state_graph_certificate(
         fsl_replay::ZoneCertificateRequest {
+            identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(

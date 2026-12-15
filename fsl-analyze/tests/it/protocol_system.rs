@@ -35,8 +35,8 @@ use fsl_foundation::diagnostic::Code;
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::{
     settle_protocol_check, CounterexampleKind, InconclusiveCause, ModelCheckItem, ModelCheckLimits,
-    ModelCheckOutcome, ModelCheckRecord, ModelStep, ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceSubject, ProofBasis, ProtocolTraceSubject, ReplayLimits,
+    ModelCheckOutcome, ModelCheckRecord, ModelStep, ModelTraceObservation, ModelTraceRefusal,
+    ModelTraceReplayResult, ModelTraceSubject, ProofBasis, ProtocolTraceSubject, ReplayLimits,
     ReplayRefusal, ResultLabel, TemporalCounterexample, TerminalValue, UndefinedLocus,
 };
 use fsl_route::deadlock::ProtocolTemporalItem;
@@ -53,6 +53,7 @@ use crate::fill::{
 };
 use crate::model_settle_support::{envelope_at, protocol_anchor, request};
 
+mod global_settlement_contracts;
 mod replay_boundary_cases;
 
 /// The checked protocol `name` of `graph` with the facts the checker keeps
@@ -97,6 +98,17 @@ pub(crate) struct Case {
 }
 
 impl Case {
+    /// Original source transport for the independent protocol replay.
+    pub(crate) fn replay_data(&self, protocol: &str) -> fsl_replay::TraceReplayData<'static> {
+        let (node, occurrence) = protocol_anchor(&self.checked, protocol);
+        crate::model_settle_support::source_trace_data(
+            &self.checked,
+            unit_text_with(PROTOCOL_PROFILE, &self.body).as_bytes(),
+            node,
+            occurrence,
+            &[],
+        )
+    }
     /// This case with the capacity binding `capacities`.
     pub(crate) fn bound(mut self, capacities: &[(&str, u64)]) -> Self {
         self.capacities = capacities
@@ -287,20 +299,23 @@ impl Case {
     ) -> ModelCheckRecord<ProtocolTransition> {
         settle_protocol_check(
             outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::protocol_certificate_request(
-                self.subject(protocol),
-                &[],
-                ModelCheckItem::DeadlockFreedom,
-                None,
-                None,
-                None,
-                None,
-            )
-            .expect("the protocol item names its package"),
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &fsl_analyze::model_check::protocol_certificate_request(
+                    self.subject(protocol),
+                    &[],
+                    ModelCheckItem::DeadlockFreedom,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("the protocol item names its package"),
+                cancel: &Cancel::new(),
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                replay: Ok(self.replay_data(protocol)),
+            },
             output_owner,
-            &Cancel::new(),
-            |payload, _owner| self.replay(protocol, payload.clone()),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -364,11 +379,21 @@ fn assert_source_provision_refusal(
         crate::analyze_cli_support::output_admission_for_limits(&limits);
     let record = settle_protocol_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &certificate,
+        fsl_replay::ProtocolSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &certificate,
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                case.temporal_clock_selections.clone(),
+            ),
+            replay: Err(ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+            cancel: &Cancel::new(),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a failed certificate check has no replay"),
     )
     .expect("the missing-provision refusal settles");
     assert!(matches!(record.value, TerminalValue::Failed));
@@ -466,11 +491,19 @@ fn non_clause_provision_errors_preserve_main_baseline() {
             crate::analyze_cli_support::output_admission_for_limits(&limits);
         let record = settle_protocol_check(
             outcome,
-            &ModelCheckLimits::default(),
-            request,
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: request,
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                replay: Err(ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "proof-replay-not-demanded",
+                    ),
+                )),
+                cancel: &Cancel::new(),
+            },
             &mut output_owner,
-            &Cancel::new(),
-            |_, _| panic!("a Holds deadlock result has no replay"),
         )
         .expect("the fixture native construction succeeds");
         let label = record.label;
@@ -1233,11 +1266,19 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = settle_protocol_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &request,
+        fsl_replay::ProtocolSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &request,
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            replay: Err(ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "no-initial-state-has-no-replay",
+                ),
+            )),
+            cancel: &Cancel::new(),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_, _owner| panic!("NoInitialState has no replay"),
     )
     .expect("the empty protocol settles without native construction failure");
     assert!(matches!(
@@ -1969,7 +2010,10 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
         .replay("Fill", counterexample.clone())
         .expect("the counterexample replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "reproduced-with-evaluated-witness: {replayed:?}"
     );
     let record = case.settle("Fill", outcome, &mut protocol_output_owner);
@@ -2036,6 +2080,7 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
         panic!("one deadlock-freedom item");
     };
     let item = ProtocolItem {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -2062,7 +2107,7 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(|payload, _owner| case.replay("Fill", payload.clone())),
+        replay: Ok(case.replay_data("Fill")),
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -2147,8 +2192,13 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     let [(derived, obligation)] = &items_of_kind(&written, ItemKind::DeadlockFreedom)[..] else {
         panic!("one native item")
     };
-    let calls = std::cell::Cell::new(0);
+    assert!(
+        matches!(case.deadlock("Fill"), ModelCheckOutcome::Violated { counterexample, .. }
+        if !counterexample.prefix.is_empty()),
+        "actual native counterexample"
+    );
     let item = ProtocolItem {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -2175,11 +2225,7 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(|payload, _owner| {
-            assert!(!payload.prefix.is_empty(), "actual native counterexample");
-            calls.set(calls.get() + 1);
-            Err(crate::model_settle_support::allocation_refusal(7332))
-        }),
+        replay: Err(crate::model_settle_support::allocation_refusal(7332)),
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -2196,7 +2242,6 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     .expect("the explicit analysis request admits its output");
     let (mut records, found) = split_records(records, &case.checked);
     assert!(found.is_empty());
-    assert_eq!(calls.get(), 1);
     crate::model_settle_support::assert_allocation_outcome(
         &mut records,
         7332,
@@ -2896,6 +2941,7 @@ fn analyzed(
         panic!("one deadlock-freedom item");
     };
     let item = ProtocolItem {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -2922,7 +2968,7 @@ fn analyzed(
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(|payload, _owner| case.replay("P", payload.clone())),
+        replay: Ok(case.replay_data("P")),
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -3015,11 +3061,10 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
 
     let payload = violated(&refuted).clone();
     assert!(matches!(
-        at_one.replay("P", payload.clone()),
-        Ok(ModelTraceReplayResult {
-            settlement: ModelTraceSettlement::Reproduced { .. },
-            ..
-        })
+        at_one
+            .replay("P", payload.clone())
+            .map(|result| result.into_observations().0),
+        Ok(ModelTraceObservation::Reproduced { .. })
     ));
     let ModelCheckOutcome::Violated { stats, .. } = &refuted else {
         panic!("a violation");
@@ -3223,7 +3268,10 @@ fn a_protocol_replay_refuses_a_stale_or_disabled_step() {
         .replay("Fill", counterexample.clone())
         .expect("the counterexample replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
     let mut stale = counterexample.clone();
@@ -3323,7 +3371,10 @@ fn a_protocol_replay_checks_each_send_record() {
         .replay("P", counterexample.clone())
         .expect("the counterexample replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 
@@ -3818,7 +3869,10 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
     .expect_err("an unbound capacity and an unbounded root are not explored") else {
         panic!("requires-bound");
     };
-    assert!(expected.domains.is_some(), "the Integer finish is unbounded");
+    assert!(
+        expected.domains.is_some(),
+        "the Integer finish is unbounded"
+    );
     assert_eq!(expected.capacities.len(), 1);
 
     let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "P");
@@ -3869,7 +3923,13 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(|_, _| panic!("a refused item has no counterexample")),
+        replay: Err(ReplayRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "test",
+                "refused-item-replay-not-demanded",
+            ),
+        )),
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -3898,7 +3958,10 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
     let Some(Payload::Unbounded {
         bound: Some(actual),
         ..
-    }) = disposed.diagnostic.as_ref().map(|diagnostic| &diagnostic.payload)
+    }) = disposed
+        .diagnostic
+        .as_ref()
+        .map(|diagnostic| &diagnostic.payload)
     else {
         panic!("the payload keeps the requires-bound: {disposed:?}");
     };

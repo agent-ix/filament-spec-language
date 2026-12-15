@@ -7222,6 +7222,7 @@ fn replay_row_output_failure(row_position: usize, error: &CauseCodecError) -> Ou
         .with_diagnostics(vec![diagnostic])
 }
 
+#[implements("FR-286-AC-21")]
 fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
     match refusal {
         ReplayRefusal::WitnessCodec(error) => match error.catalog().0 {
@@ -7238,6 +7239,11 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::ObservedTemporalRefusal(fsl_eval::temporal::TemporalRefusal::Fault(_))
         | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => None,
         ReplayRefusal::ConsumingUse { .. }
+        | ReplayRefusal::NativeProtocolKey(_)
+        | ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::InitialMapping(_)
+        | ReplayRefusal::NativeExpansion(_)
+        | ReplayRefusal::Provision(_)
         | ReplayRefusal::FamilyIncomplete(_)
         | ReplayRefusal::Request(_)
         | ReplayRefusal::Package(_)
@@ -7248,6 +7254,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         | ReplayRefusal::SourceCount(_)
         | ReplayRefusal::PackageSources(_)
         | ReplayRefusal::PackageRead(_)
+        | ReplayRefusal::PackageWireRead(_)
         | ReplayRefusal::CatalogPackage(_)
         | ReplayRefusal::DependencySources { .. }
         | ReplayRefusal::DependencySelections(_)

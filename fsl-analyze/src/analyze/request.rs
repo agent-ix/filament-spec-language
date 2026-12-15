@@ -80,7 +80,7 @@ impl SourceProvision {
         })
     }
 
-    pub(super) fn wire_entries(&self) -> Vec<(String, String, Vec<u8>)> {
+    pub(crate) fn wire_entries(&self) -> Vec<(String, String, Vec<u8>)> {
         self.entries
             .iter()
             .map(|((authority, identity), bytes)| {
@@ -1088,7 +1088,7 @@ fn add_dependencies(
     Some(())
 }
 
-pub(super) fn dependency_wires(
+pub(crate) fn dependency_wires(
     package: &fsl_package::CheckedPackage,
 ) -> Vec<fsl_replay::DependencyEntryWire> {
     let mut pending = package.dependencies().iter().collect::<Vec<_>>();
@@ -1395,6 +1395,7 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FSpec-FR-520-AC-11")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-940-AC-67")]
+#[implements("FR-1051-AC-43")]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -1525,6 +1526,7 @@ fn work<'a>(
                             } else {
                                 crate::protocol_analysis::conformance::global_behavior_item(
                                     item.request_index,
+                                    item.kind,
                                     analysis,
                                     binding.clone(),
                                     *limits,

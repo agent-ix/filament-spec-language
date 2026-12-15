@@ -99,19 +99,26 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     };
     let (subject, claim) = super::replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let mut replay_accounting =
+        filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
         cancel: &replay_cancel,
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
-    fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &native, &mut replay_resources)
-        .expect("the public checker reconstructs and replays the honest prefix");
+    fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        max_clocks,
+        &native,
+        &mut replay_resources,
+    )
+    .expect("the public checker reconstructs and replays the honest prefix");
     assert!(
         matches!(
             fsl_replay::replay_task_product_counterexample(&subject, &claim, max_clocks, &native, &mut replay_resources),
-            Ok(fsl_replay::ModelTraceSettlement::Inconclusive(
+            Ok(settlement) if matches!(settlement.observation(), fsl_replay::ModelTraceObservation::Inconclusive(
                 fsl_replay::DisagreementCause::Verdicts { .. }
             ))
         ),

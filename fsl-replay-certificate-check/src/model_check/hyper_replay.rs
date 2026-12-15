@@ -88,11 +88,12 @@ use crate::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
     HyperUndefined, MatchWitness, StepMark,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     disagreement, expand, fault, no_value_cause, refused, state_key_of, unfair_constraint,
-    LoopState, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue, Position,
+    LoopState, ModelTraceObservation, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
+    Position,
 };
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 pub(crate) mod letters;
 
@@ -109,8 +110,44 @@ pub enum MatchWitnessCheck {
 pub(crate) type HyperAtoms<'a> = &'a dyn HyperLetters;
 
 pub(crate) mod matcher;
+mod smt_product;
 pub mod subject;
 pub use subject::HyperReplayRequest;
+
+/// Bind an SMT candidate to the independently reconstructed hyper selection.
+/// A mismatch is data for refusal, never a replay or settlement verdict.
+///
+/// # Errors
+/// Preserves native preflight, allocation, owner and cancellation refusals.
+#[implements("FR-1051-AC-43")]
+pub fn check_smt_product_binding(
+    request: &HyperReplayRequest<'_, '_>,
+    candidate: &fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<Option<fsl_replay_base::model_check::hyper_smt_outcome::ProductMember>, ReplayRefusal> {
+    use fsl_replay_base::model_check::hyper_smt_outcome::ProductMember;
+    subject::with_subjects(&request.subject, |clause, systems| {
+        smt_product::admit_instance(request, clause, systems)?;
+        if clause.occurrence() != Some(candidate.clause()) {
+            return Ok(Some(ProductMember::Clause));
+        }
+        if candidate.subjects().len() != request.subject.subjects.len() {
+            return Ok(Some(ProductMember::Subjects));
+        }
+        for (candidate, selected) in candidate.subjects().iter().zip(&request.subject.subjects) {
+            let supplied = candidate
+                .to_settlement_scope(owner)
+                .map_err(ReplayRefusal::ValueMaterialization)?;
+            if supplied != smt_product::checked_scope(selected, owner)? {
+                return Ok(Some(ProductMember::Subjects));
+            }
+        }
+        if candidate.instance() != request.instance {
+            return Ok(Some(ProductMember::Instance));
+        }
+        Ok(None)
+    })
+}
 
 /// What replaying a hyper counterexample reads beside the traces: the
 /// recompiled clause, each trace variable's admitted system, the instance the
@@ -173,6 +210,7 @@ pub fn replay_model_relation_tuple(
     subject::with_relation(request, |replay| {
         replay_model_relation_on(replay, counterexample)
     })
+    .map(ModelTraceSettlement::new)
 }
 
 /// Replay an HP-1 tuple through its route's evaluator without source inputs.
@@ -184,7 +222,7 @@ pub fn replay_model_relation_tuple(
 fn replay_model_relation_on(
     replay: &ModelRelationReplayInput<'_, '_>,
     counterexample: &HyperCounterexample,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     let executions = replay.relation.executions();
     let aliases = replay.relation.execution_aliases();
     let undefined_claim = match &counterexample.kind {
@@ -295,7 +333,7 @@ fn replay_model_relation_on(
         .map_err(|_| fault("checked-relation-body-evaluates"))?;
     Ok(match (undefined_claim, evaluation) {
         (None, fsl_eval::value::ModelRelationEvaluation::Refuted) => {
-            ModelTraceSettlement::Reproduced {
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 trace_position: Some(0),
             }
@@ -315,14 +353,14 @@ fn replay_model_relation_on(
             {
                 no_value()
             } else {
-                ModelTraceSettlement::Reproduced {
+                ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::HyperUndefined(claimed.clone()),
                     trace_position: Some(0),
                 }
             }
         }
         (_, fsl_eval::value::ModelRelationEvaluation::Holds) => {
-            ModelTraceSettlement::Inconclusive(disagreement(Category::Success))
+            ModelTraceObservation::Inconclusive(disagreement(Category::Success))
         }
         (_, fsl_eval::value::ModelRelationEvaluation::Refuted) => no_value(),
         (_, fsl_eval::value::ModelRelationEvaluation::Undefined(_))
@@ -359,13 +397,14 @@ pub fn replay_hyper_trace_tuple(
     subject::with_replay(request, |replay| {
         replay_hyper_trace_on(replay, counterexample)
     })
+    .map(ModelTraceSettlement::new)
 }
 
 #[implements("FR-183-AC-1")]
 fn replay_hyper_trace_on(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     if counterexample.kind == HyperCounterexampleKind::StepTuple {
         return Err(shape_error(
             "a step-tuple counterexample is replayed against its checked relation",
@@ -564,8 +603,8 @@ const VISIBLE_LISTED: &str = "marks a step visible whose operation is in the `al
 const UNEQUAL_VISIBLE: &str = "holds traces of unequal visible step counts";
 const POSITION_NOT_VISIBLE: &str = "names a joint position other than its visible step count";
 
-fn no_value() -> ModelTraceSettlement {
-    ModelTraceSettlement::Inconclusive(no_value_cause())
+fn no_value() -> ModelTraceObservation {
+    ModelTraceObservation::Inconclusive(no_value_cause())
 }
 
 fn shape_error(reason: &'static str) -> ReplayRefusal {
@@ -988,7 +1027,7 @@ fn lockstep(
     counterexample: &HyperCounterexample,
     executed: &[Vec<Position>],
     loop_entry: u64,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     if universal_lasso(replay, counterexample, executed, loop_entry)?.is_none() {
         return Ok(no_value());
     }
@@ -1018,12 +1057,12 @@ fn lockstep(
         _ => fault("the-evaluator-reads-the-lasso"),
     })?;
     Ok(match outcome {
-        TemporalOutcome::Violated { at } => ModelTraceSettlement::Reproduced {
+        TemporalOutcome::Violated { at } => ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: Some(at.index()),
         },
         TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_) => no_value(),
-        other => ModelTraceSettlement::Inconclusive(disagreement(other.category())),
+        other => ModelTraceObservation::Inconclusive(disagreement(other.category())),
     })
 }
 
@@ -1039,7 +1078,7 @@ fn witness_exhausted(
     executed: &[Vec<Position>],
     loop_entry: u64,
     position: u64,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     if universal_lasso(replay, counterexample, executed, loop_entry)?.is_none() {
         return Ok(no_value());
     }
@@ -1135,22 +1174,22 @@ fn witness_exhausted(
             current = next.ok_or_else(|| fault("a-matched-step-is-a-product-successor"))?;
         }
         let Property::Witnesses(set) = &current.property else {
-            return Ok(ModelTraceSettlement::Inconclusive(disagreement(
+            return Ok(ModelTraceObservation::Inconclusive(disagreement(
                 Category::Violation,
             )));
         };
         if set.is_empty() {
             return Ok(if joint == position {
-                ModelTraceSettlement::Reproduced {
+                ModelTraceObservation::Reproduced {
                     value: ModelTraceValue::Truth(false),
                     trace_position: Some(counterexample.trace_position),
                 }
             } else {
-                ModelTraceSettlement::Inconclusive(disagreement(Category::Success))
+                ModelTraceObservation::Inconclusive(disagreement(Category::Success))
             });
         }
     }
-    Ok(ModelTraceSettlement::Inconclusive(disagreement(
+    Ok(ModelTraceObservation::Inconclusive(disagreement(
         Category::Success,
     )))
 }
@@ -1211,7 +1250,7 @@ fn drops_a_member(finding: &HyperFinding) -> bool {
 fn halted(
     replay: &HyperReplay<'_, '_>,
     product: &WitnessProduct<'_, '_>,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     witness_halt_result(product.take_halt(), replay.max_witness_set)
 }
 
@@ -1219,13 +1258,13 @@ fn halted(
 fn witness_halt_result(
     halt: Option<HyperProductHalt>,
     max_witness_set: u64,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     match halt {
         Some(HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause)))
         | Some(HyperProductHalt::ConstraintFamilyIncomplete(cause)) => {
-            Ok(ModelTraceSettlement::FamilyIncomplete(*cause))
+            Ok(ModelTraceObservation::FamilyIncomplete(*cause))
         }
-        Some(HyperProductHalt::WitnessSet(count)) => Ok(ModelTraceSettlement::Stopped {
+        Some(HyperProductHalt::WitnessSet(count)) => Ok(ModelTraceObservation::Stopped {
             reached: ReachedLimit {
                 limit: ModelCheckLimit::MaxWitnessSet,
                 value: max_witness_set,
@@ -1233,7 +1272,9 @@ fn witness_halt_result(
             count: Some(count),
         }),
         Some(HyperProductHalt::Encoding(error)) => Err(refused(ModelTraceRefusal::Identity(error))),
-        Some(HyperProductHalt::Fault(_) | HyperProductHalt::Atom(AtomStop::Fault(_))) => Err(fault("the-witness-product-expands")),
+        Some(HyperProductHalt::Fault(_) | HyperProductHalt::Atom(AtomStop::Fault(_))) => {
+            Err(fault("the-witness-product-expands"))
+        }
         Some(_) => Ok(no_value()),
         None => Err(fault("a-halted-product-recorded-its-halt")),
     }
@@ -1305,7 +1346,7 @@ fn undefined(
     counterexample: &HyperCounterexample,
     executed: &[Vec<Position>],
     claimed: &HyperUndefined,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     let steps = counterexample.steps();
     let automaton = translate_negation(
         replay.evaluator_clause.formula(),
@@ -1361,7 +1402,7 @@ fn undefined(
                 // The path is one member's: a step `μ_E` rejects is not one
                 // it took.
                 Some(MatchReading::Fails) => {
-                    return Ok(ModelTraceSettlement::Inconclusive(disagreement(
+                    return Ok(ModelTraceObservation::Inconclusive(disagreement(
                         Category::Success,
                     )));
                 }
@@ -1421,18 +1462,18 @@ fn undefined(
         }
     }
     let Some(found) = found else {
-        return Ok(ModelTraceSettlement::Inconclusive(disagreement(
+        return Ok(ModelTraceObservation::Inconclusive(disagreement(
             Category::Success,
         )));
     };
     let evaluated = evaluated(replay, executed, &found)?;
     Ok(if evaluated == *claimed {
-        ModelTraceSettlement::Reproduced {
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::HyperUndefined(evaluated),
             trace_position: Some(claimed.position),
         }
     } else {
-        ModelTraceSettlement::Inconclusive(disagreement(Category::Violation))
+        ModelTraceObservation::Inconclusive(disagreement(Category::Violation))
     })
 }
 
@@ -1446,7 +1487,7 @@ fn closed_undefined(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
     claimed: &HyperUndefined,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     let clause = replay.clause;
     about_clause(replay, counterexample, clause.quantifiers().len())?;
     let aligned = !clause.align_skip().is_empty();
@@ -1506,7 +1547,7 @@ fn closed_undefined(
     };
     let tuple: Vec<&ClosedExecution> = executions.iter().collect();
     let Some(found) = first_closed_undefined(&inputs, &replay.systems, &tuple)? else {
-        return Ok(ModelTraceSettlement::Inconclusive(disagreement(
+        return Ok(ModelTraceObservation::Inconclusive(disagreement(
             Category::Success,
         )));
     };
@@ -1519,10 +1560,10 @@ fn closed_undefined(
         }
         ClosedFirst::NoValue => return Ok(no_value()),
         ClosedFirst::FamilyIncomplete(cause) => {
-            return Ok(ModelTraceSettlement::FamilyIncomplete(*cause));
+            return Ok(ModelTraceObservation::FamilyIncomplete(*cause));
         }
         ClosedFirst::FamilyIncompleteShared(cause) => {
-            return Ok(ModelTraceSettlement::FamilyIncompleteShared(cause));
+            return Ok(ModelTraceObservation::FamilyIncompleteShared(cause));
         }
     };
     let quantifiers = clause.quantifiers();
@@ -1552,12 +1593,12 @@ fn closed_undefined(
         ..found.undefined
     };
     Ok(if evaluated == *claimed {
-        ModelTraceSettlement::Reproduced {
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::HyperUndefined(evaluated),
             trace_position: Some(claimed.position),
         }
     } else {
-        ModelTraceSettlement::Inconclusive(disagreement(Category::Violation))
+        ModelTraceObservation::Inconclusive(disagreement(Category::Violation))
     })
 }
 
@@ -1793,7 +1834,7 @@ fn evaluated(
 fn projected(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     if replay.clause.form() != Some(HyperForm::ProjectionAligned) {
         return Err(shape_error(
             "is of a clause that is not a projection-aligned hyperproperty",
@@ -1892,7 +1933,7 @@ fn projected(
             return Ok(no_value());
         }
         other => {
-            return Ok(ModelTraceSettlement::Inconclusive(disagreement(
+            return Ok(ModelTraceObservation::Inconclusive(disagreement(
                 other.category(),
             )));
         }
@@ -1912,7 +1953,7 @@ fn projected(
             _ => low = middle,
         }
     }
-    Ok(ModelTraceSettlement::Reproduced {
+    Ok(ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Truth(false),
         trace_position: Some(u64::try_from(high - 1).unwrap_or(u64::MAX)),
     })
@@ -2005,7 +2046,7 @@ impl TupleLetters for ProjectedLetters<'_> {
 fn closed(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
-) -> Result<ModelTraceSettlement, ReplayRefusal> {
+) -> Result<ModelTraceObservation, ReplayRefusal> {
     let clause = replay.clause;
     let exists = match clause.form() {
         Some(HyperForm::Universal | HyperForm::ProjectionAligned) => false,
@@ -2116,12 +2157,12 @@ fn closed(
     };
     let reproduced = |position: u64| {
         if position == counterexample.trace_position {
-            ModelTraceSettlement::Reproduced {
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 trace_position: Some(position),
             }
         } else {
-            ModelTraceSettlement::Inconclusive(disagreement(Category::Violation))
+            ModelTraceObservation::Inconclusive(disagreement(Category::Violation))
         }
     };
     if !exists {
@@ -2134,7 +2175,7 @@ fn closed(
             }
             ClosedVerdict::Violated { at } => reproduced(at),
             ClosedVerdict::Holds => {
-                ModelTraceSettlement::Inconclusive(disagreement(Category::Success))
+                ModelTraceObservation::Inconclusive(disagreement(Category::Success))
             }
             ClosedVerdict::UniversalUnmatched | ClosedVerdict::ExistentialUnmatched => {
                 return Err(refused(ModelTraceRefusal::HyperUnmatched {
@@ -2146,10 +2187,10 @@ fn closed(
             | ClosedVerdict::Undefined(_)
             | ClosedVerdict::Incomplete { .. } => no_value(),
             ClosedVerdict::FamilyIncomplete(cause) => {
-                ModelTraceSettlement::FamilyIncomplete(*cause)
+                ModelTraceObservation::FamilyIncomplete(*cause)
             }
             ClosedVerdict::FamilyIncompleteShared(cause) => {
-                ModelTraceSettlement::FamilyIncompleteShared(cause)
+                ModelTraceObservation::FamilyIncompleteShared(cause)
             }
         });
     }
@@ -2159,7 +2200,7 @@ fn closed(
         match closed_executions(system, horizon, limit, &BTreeSet::new(), replay.cancel) {
             Ok(list) => lists.push(list),
             Err(ClosedStop::Executions { .. }) => {
-                return Ok(ModelTraceSettlement::Stopped {
+                return Ok(ModelTraceObservation::Stopped {
                     reached: ReachedLimit {
                         limit: ModelCheckLimit::MaxStates,
                         value: replay.max_states,
@@ -2180,14 +2221,14 @@ fn closed(
         match search_partner(&inputs, &universal, &existentials, replay.max_witness_set) {
             PartnerSearch::Exhausted { position } => reproduced(position),
             PartnerSearch::Witnessed => {
-                ModelTraceSettlement::Inconclusive(disagreement(Category::Success))
+                ModelTraceObservation::Inconclusive(disagreement(Category::Success))
             }
             PartnerSearch::UniversalUnmatched => {
                 return Err(refused(ModelTraceRefusal::HyperUnmatched {
                     joint: counterexample.trace_position,
                 }));
             }
-            PartnerSearch::TooMany { limit } => ModelTraceSettlement::Stopped {
+            PartnerSearch::TooMany { limit } => ModelTraceObservation::Stopped {
                 reached: ReachedLimit {
                     limit: ModelCheckLimit::MaxWitnessSet,
                     value: limit,
@@ -2215,7 +2256,9 @@ mod identity_halt_tests {
     fn a_witness_encoding_halt_reaches_the_typed_replay_projection() {
         let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
         let Err(ReplayRefusal::ModelTrace(refusal)) = witness_halt_result(
-            Some(HyperProductHalt::Encoding(EncodingRefusal::Limit(limit.clone()))),
+            Some(HyperProductHalt::Encoding(EncodingRefusal::Limit(
+                limit.clone(),
+            ))),
             1,
         ) else {
             panic!("the witness halt must refuse with the typed identity limit");
