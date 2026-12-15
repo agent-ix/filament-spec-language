@@ -922,7 +922,6 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
         }
     }
 
-    let workspace = Workspace::new("explicit-statistical-clock-policy");
     let unit = String::from_utf8(world.extra.unit.clone()).unwrap();
     let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
     for (name, method) in [
@@ -930,6 +929,7 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
         ("PlainStat", "okamoto"),
         ("ClockStat", "invalid-method"),
     ] {
+        let workspace = Workspace::new(&format!("explicit-statistical-{name}-{method}"));
         let request = request_over(
             &workspace,
             &unit,
@@ -951,9 +951,25 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
         );
         let result = run.document();
         if method == "invalid-method" {
-            assert_eq!(run.exit, 2, "{result}");
             assert_eq!(
-                result["diagnostics"][0]["code"], "invalid_value",
+                run.exit,
+                fsl_foundation::Code::InvalidRuntimeInput
+                    .category()
+                    .exit_code(),
+                "{result}"
+            );
+            let items = result["items"].as_array().unwrap();
+            let [item] = items.as_slice() else {
+                panic!("one original invalid request: {result}")
+            };
+            assert_eq!(item["request_index"], 0);
+            assert_eq!(item["claim_name"], "ClockStat");
+            assert_eq!(
+                item["record"]["diagnostic"]["code"], "invalid_runtime_input",
+                "{result}"
+            );
+            assert_eq!(
+                item["record"]["diagnostic"]["cause"], "invalid-value",
                 "{result}"
             );
             continue;
