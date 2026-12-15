@@ -21,7 +21,8 @@ pub(crate) use crate::result::wire::temporal::{
     MAX_WINDOW_VALUES, ReasonWire, TemporalWire, retained_family_wire, semantic_incomplete_fields,
 };
 pub use crate::result::wire::temporal::{GuardRead, UndefinedLocusRead};
-pub(crate) use crate::result::wire::temporal::{replay_locus_wire, replay_outcome_wire};
+#[cfg(test)]
+use crate::result::wire::temporal::replay_outcome_wire;
 use super::{NativeRunReadError, NativeRunResultError};
 use crate::limits::AccountingLimits;
 use crate::model_check::counterexample::{
