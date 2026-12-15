@@ -14,6 +14,7 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::trace;
 use serde_json::json;
 
+use super::package_probabilistic_parity::read_package_claim;
 use crate::analyze_cli_support::{
     analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
@@ -614,16 +615,6 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
             &mut budget,
         )
         .expect("the handoff supply joins");
-    let selected = fsl_package::AnalysisView::claim_name(&bare, "TooLikely")
-        .expect("the package names its probabilistic claim");
-    let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&selected.declaration)
-            .expect("the claim has a structural key"),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            selected.occurrence.ordinal,
-        ),
-    );
     let package_form = {
         let caller_cancel = filament_exact::Cancel::new();
         let mut preparation = fsl_package::input_preparation::InputPreparation::new(
@@ -634,31 +625,24 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
                 form: "timed-model-input",
             },
         );
-        let graph = bare.package().resolved_graph();
-        let timed_keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-            graph.nodes.iter().map(|node| &node.node_id),
-            &graph.operand_rows,
-            &mut preparation,
-        )
-        .expect("the original graph prepares");
-        let timed_nodes = fsl_package::TimedModelNodes::from_admitted_funded(
-            bare.package(),
-            &mut preparation,
-        )
-        .expect("the original timed projection prepares");
-        bare.probability_claim_form(&occurrence, &timed_nodes, &timed_keys, &mut preparation)
-    }
-    .expect("the exact eventuality form reads from the package");
-    let package_predicate = match &package_form.form {
-        fsl_semantics::check::PackageProbabilityClaimBody::Eventually { predicate, .. } => {
-            predicate
-        }
-        _ => panic!("the fixture is a package eventuality"),
+        read_package_claim(&bare, "TooLikely", &mut preparation)
     };
+    let ProbForm::Reach {
+        target: ReachTarget::Eventually(package_predicate),
+        ..
+    } = package_form.form()
+    else {
+        panic!("the fixture is a package eventuality");
+    };
+    assert!(package_predicate.body().is_none());
+    assert_eq!(package_predicate.package_claim(), package_form.occurrence());
+    let package_predicate = package_predicate
+        .package_node()
+        .expect("package predicate node");
     if claim.contains("under every scheduler") {
         assert_eq!(
-            package_form.scheduler,
-            filament_checked::model::probabilistic::ProbScheduler::Every
+            package_form.scheduler(),
+            &filament_checked::model::probabilistic::ProbScheduler::Every
         );
     }
 
@@ -709,7 +693,7 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         .expect("the source probability predicate evaluates");
     let actual = bare
         .evaluate_probability_predicate(ProbabilityPredicateInput {
-            claim: &package_form.occurrence,
+            claim: package_form.occurrence().unwrap(),
             predicate: package_predicate,
             types: bare.world().expect("the package world").types(),
             objects: &objects,
