@@ -2504,7 +2504,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
         Err(error) => return Err(error.into()),
     };
     let value = match checked {
-        ExactProbabilityCertificateCheck::Accepted(accepted) => (*accepted).value,
+        ExactProbabilityCertificateCheck::Accepted(accepted) => accepted.value,
         ExactProbabilityCertificateCheck::Rejected(rejection) => {
             return Err(Error::CertificateRejected(rejection));
         }

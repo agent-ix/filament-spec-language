@@ -2285,7 +2285,7 @@ impl ProtocolReplay<'_> {
         system: &ProtocolSystem<'_, M>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let payload = self.payload;
-        let evaluator_clause = self.clause.map(|clause| clause);
+        let evaluator_clause = self.clause;
         let clause = evaluator_clause.as_ref();
         let result_of = |settlement| ModelTraceReplayResult {
             settlement,

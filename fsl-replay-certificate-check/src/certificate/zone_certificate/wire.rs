@@ -257,13 +257,14 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
     ) -> Result<(ZoneCertificate<O>, Value), ZoneCertificateReferenceError> {
         let mut resources = WireResources::new(references, Into::into, Into::into);
         let names = source
-            .map(|source| source_names(source, &mut resources))
+            .map(
+                #[expect(clippy::result_large_err, reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials.")]
+                |source| source_names(source, &mut resources),
+            )
             .transpose()?;
         let task_product = value
             .get("task_product")
-            .map(
-                #[expect(clippy::result_large_err, reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials.")]
-                |member| {
+            .map(|member| {
                 resources
                     .references
                     .as_deref_mut()
@@ -392,14 +393,15 @@ pub(super) fn write_references<O>(
 ) -> Result<Value, ZoneCertificateReferenceError> {
     let mut resources = WireResources::new(references, Into::into, Into::into);
     let names = source
-        .map(|source| source_names(source, &mut resources))
+        .map(
+            #[expect(clippy::result_large_err, reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials.")]
+            |source| source_names(source, &mut resources),
+        )
         .transpose()?;
     let task_product = certificate
         .task_product
         .as_ref()
-        .map(
-            #[expect(clippy::result_large_err, reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials.")]
-            |member| {
+        .map(|member| {
             resources
                 .references
                 .as_deref_mut()

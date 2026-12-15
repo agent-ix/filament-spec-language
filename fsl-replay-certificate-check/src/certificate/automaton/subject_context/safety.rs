@@ -12,6 +12,7 @@ use super::context::{
 };
 use filament_canonical::{Node, NodeRef};
 use filament_checked::model::protocol::ProtocolNodeId;
+#[cfg(test)]
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::fairness::PropertyForm;

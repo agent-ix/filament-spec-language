@@ -673,7 +673,7 @@ impl HybridSettlement {
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
         meter: &mut HybridReplayMeter,
-        mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+        output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     ) -> Result<Self, HybridReplayRefusal> {
         let exhausted = |meter: &HybridReplayMeter| Self::without_counterexample(work_stop(meter));
         let unchecked = certificate.map(CertificateRecord::unchecked);
