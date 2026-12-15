@@ -672,7 +672,8 @@ use fsl_foundation::task_transition::{
 use fsl_replay_base::solver_status;
 use fsl_replay_base::task_transition;
 pub use model_check::digital_state_graph::{
-    explore_digital_state_graph, DigitalGraphEdge, DigitalGraphLimit, DigitalStateGraph,
+    explore_digital_state_graph, explore_digital_state_graph_with, DigitalGraphEdge,
+    DigitalGraphLimit, DigitalStateGraph,
 };
 pub use solver_status::SolverStatus;
 pub use task_transition::TaskTransitionTemplate;

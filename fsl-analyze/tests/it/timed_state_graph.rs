@@ -43,6 +43,74 @@ fn run(name: &str, reset: bool, items: Value) -> Run {
     ))
 }
 
+#[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-34", "FR-621-AC-37")]
+#[test]
+fn digital_graph_search_preserves_traps_and_counts_all_discoveries() {
+    use crate::analyze_cli_support::native_with_search_controls;
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    let selected = FingerprintOptions {
+        bits: FingerprintBits::Bits128,
+        seed: FingerprintSeed::from_hex(&"7b".repeat(32)).unwrap(),
+    };
+    let run = |fingerprint, ceiling| {
+        let ws = Workspace::new("timed-graph-search");
+        let path = request_over(
+            &ws,
+            &unit(true),
+            &crate::zone_search::rpc_document(),
+            &[rpc_snapshot()],
+            json!({"items":[
+                {"claim":"ReplyPossible","options":{"method":"digital-clocks"}},
+                {"claim":"LatePossible","options":{"method":"digital-clocks"}}
+            ]}),
+        );
+        let result = native_with_search_controls(&ws, &path, fingerprint, ceiling);
+        fsl_replay::read_outcome_document(&serde_json::to_vec(&result).unwrap()).unwrap();
+        result["items"].clone()
+    };
+    for fp in [None, Some(selected)] {
+        let memory = run(fp, None);
+        let disk = run(fp, Some(1024));
+        for i in 0..2 {
+            assert_eq!(disk[i]["accounting"]["spill_memory_ceiling_bytes"], 1024);
+            assert_eq!(memory[i]["record"], disk[i]["record"]);
+            assert_eq!(memory[i]["exploration"], disk[i]["exploration"]);
+            assert_eq!(
+                memory[i]["accounting"]["fingerprint"],
+                disk[i]["accounting"]["fingerprint"]
+            );
+        }
+        assert_eq!(label(&disk[1]), "refuted", "{disk}");
+        assert_eq!(disk[1]["replay"]["reproduced"], true);
+        if fp.is_some() {
+            let cause = &disk[0]["record"]["cause"];
+            assert_eq!(label(&disk[0]), "inconclusive");
+            assert_eq!(cause["kind"], "fingerprint-collision-bound");
+            let attempts = cause["fingerprint_key_inputs"].as_u64().unwrap();
+            // This subject has one initial state. Every edge presents a
+            // destination to discovery, including returns to earlier nodes.
+            assert_eq!(
+                disk[0]["exploration"]["transitions"],
+                (attempts - 1).to_string()
+            );
+            for item in disk.as_array().unwrap() {
+                assert_eq!(
+                    item["accounting"]["fingerprint"]["key_inputs"],
+                    attempts.to_string()
+                );
+            }
+        } else {
+            assert_eq!(label(&disk[0]), "proved");
+        }
+    }
+    let denied = run(Some(selected), Some(1));
+    for item in denied.as_array().unwrap() {
+        assert_eq!(label(item), "incomplete");
+        assert_eq!(item["record"]["cause"]["limit"], "spill_memory_bytes");
+        assert_eq!(item["accounting"]["fingerprint"]["key_inputs"], "0");
+    }
+}
+
 fn rpc_empty_snapshot() -> Vec<u8> {
     let mut snapshot: Value = serde_json::from_slice(&rpc_snapshot()).expect("snapshot JSON");
     snapshot["populations"][0]["objects"] = json!([]);

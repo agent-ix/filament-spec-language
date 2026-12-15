@@ -67,6 +67,8 @@ use crate::zone_check::{
 };
 use fsl_replay::settle::zone_check::undecided_cause;
 
+mod digital_search;
+
 /// The property form of a checked claim.
 fn property_form(form: &StateGraphForm) -> StateGraphPropertyForm {
     match StateGraphFormKind::of(form) {
@@ -491,14 +493,10 @@ fn run_digital(
             read.form.max_candidates,
         )
     });
-    let graph = match fsl_replay::explore_digital_state_graph(
-        &timed,
-        max_states,
-        max_transitions,
-        cancel,
-    ) {
+    let limits = (max_states, max_transitions);
+    let graph = match digital_search::explore(read, &timed, limits, cancel, accounting) {
         Ok(graph) => graph,
-        Err(limit) => return graph_limit_refusal(limit, cancel),
+        Err(report) => return *report,
     };
     if read.claim.occurrence().is_none() {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
@@ -773,7 +771,9 @@ fn run_digital(
             break;
         }
     }
-    super::reference_output::graph(&system, combined_report(read, fold), cancel)
+    let mut report = combined_report(read, fold);
+    digital_search::settle_clean(&mut report, read, accounting);
+    super::reference_output::graph(&system, report, cancel)
 }
 
 #[implements("FR-243-AC-6")]
