@@ -13,6 +13,8 @@ use crate::hyper_world::{
     ident, non_interference, opaque, request_files_over_starts, Vault, STARTS,
 };
 
+mod interval_stops;
+
 /// Settle `claim` of `declaration` over `vault` from the source and from the
 /// admitted package alone, and assert the one document and verdict.
 fn parity(name: &str, vault: Vault, declaration: &str, claim: &str, expected: &str, exit: i32) {
