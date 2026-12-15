@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Plan cost and field classification over the evaluator's original node sources.
+
+use filament_checked::node::{Arithmetic, CheckedNode, NodeKind, Visit};
+use filament_checked::CheckedBody;
+use filament_exact::{NodeKey, Value, ValueType};
+
+use super::node_source::NodeSource;
+
+/// Whether an original checked body reads a field of this exact plan record.
+pub fn plan_reads_field(body: &CheckedBody, record: &NodeKey, field: &str) -> bool {
+    reads_field(body.root(), record, field)
+}
+
+/// Whether a checked objective is an additive sum of independent plan steps.
+pub fn plan_is_step_sum(body: &CheckedBody, plan: &NodeKey) -> bool {
+    is_step_sum(body.root(), plan)
+}
+
+/// Select the sum part of a root sum plus an admitted numeric constant.
+pub fn plan_step_sum_node(root: CheckedNode<'_>) -> CheckedNode<'_> {
+    step_sum_node(root)
+}
+
+pub(super) fn reads_field<'a, N: NodeSource<'a>>(root: N, record: &NodeKey, field: &str) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if matches!(node.kind(), NodeKind::Field { field: read, .. }
+            if read.name() == field && &read.declaration() == record)
+        {
+            return true;
+        }
+        pending.extend(node.children());
+    }
+    false
+}
+
+pub(super) fn is_step_sum<'a, N: NodeSource<'a>>(root: N, plan: &NodeKey) -> bool {
+    let root = step_sum_node(root);
+    if !matches!(
+        root.value_type(),
+        ValueType::Integer | ValueType::Int(_) | ValueType::Rational(_) | ValueType::Decimal(_)
+    ) {
+        return false;
+    }
+    if matches!(root.kind(), NodeKind::Field { field, .. }
+        if field.name() == "length" && &field.declaration() == plan)
+    {
+        return true;
+    }
+    let NodeKind::Query {
+        visit: Visit::Sum,
+        source,
+        body: term,
+        ..
+    } = root.kind()
+    else {
+        return false;
+    };
+    if !matches!(root.at(*source).kind(), NodeKind::Field { field, .. }
+        if field.name() == "steps" && &field.declaration() == plan)
+    {
+        return false;
+    }
+    let mut pending = vec![root.at(*term)];
+    while let Some(node) = pending.pop() {
+        let reads_plan = match node.kind() {
+            NodeKind::Local(_) => node.value_type() == &ValueType::Composite(plan.clone()),
+            NodeKind::Field { field, .. } => &field.declaration() == plan,
+            _ => false,
+        };
+        if reads_plan {
+            return false;
+        }
+        pending.extend(node.children());
+    }
+    true
+}
+
+pub(super) fn step_sum_node<'a, N: NodeSource<'a>>(root: N) -> N {
+    let (left, right) = match root.kind() {
+        NodeKind::Arithmetic(Arithmetic::Add, left, right)
+        | NodeKind::Rational {
+            operator: filament_exact::ArithmeticOperator::Add,
+            left,
+            right,
+            ..
+        }
+        | NodeKind::Decimal {
+            operator: filament_exact::ArithmeticOperator::Add,
+            left,
+            right,
+            ..
+        } => (root.at(*left), root.at(*right)),
+        _ => return root,
+    };
+    if matches!(
+        left.kind(),
+        NodeKind::Query {
+            visit: Visit::Sum,
+            ..
+        }
+    ) && constant_offset(right)
+    {
+        left
+    } else {
+        root
+    }
+}
+
+fn constant_offset<'a, N: NodeSource<'a>>(mut node: N) -> bool {
+    loop {
+        match node.kind() {
+            NodeKind::Literal(literal) => {
+                return matches!(
+                    N::literal(literal),
+                    Value::Integer(_) | Value::Rational(_) | Value::Decimal(_)
+                );
+            }
+            NodeKind::Negate(inner)
+            | NodeKind::RationalNegate(inner, _)
+            | NodeKind::DecimalNegate(inner, _)
+            | NodeKind::Coerce(inner, _) => node = node.at(*inner),
+            _ => return false,
+        }
+    }
+}

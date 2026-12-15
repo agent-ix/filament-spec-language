@@ -18,7 +18,7 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::timed::CheckedTimedModel;
-use filament_checked::node::{Arithmetic, NodeKind, Visit};
+use filament_checked::node::{Arithmetic, NodeKind};
 use filament_checked::{CheckedBody, CheckedNode};
 use filament_exact::{
     from_admitted, from_admitted_slots, CollectionKind, CollectionType, EnumMember, FieldValue,
@@ -348,13 +348,13 @@ impl<'a> CheckedPlanReader<'a> {
             shape
                 .inline()
                 .iter()
-                .any(|name| reads_field(body, shape.state(), name))
+                .any(|name| fsl_eval::value::plan_reads_field(body, shape.state(), name))
         };
         let goal_reads_final_attributes = attributes(synthesis.satisfies());
         let objective_reads_final_attributes = synthesis.objective().is_some_and(attributes);
         let objective_reads_probability = synthesis
             .objective()
-            .is_some_and(|body| reads_field(body, plan_key, "probability"));
+            .is_some_and(|body| fsl_eval::value::plan_reads_field(body, plan_key, "probability"));
         if goal_reads_final_attributes || objective_reads_final_attributes {
             use fsl_eval::simulation::TransitionSystem;
             let unique = system
@@ -1408,7 +1408,7 @@ impl<'a> CheckedPlanReader<'a> {
             return Ok(None);
         };
         Ok(
-            match self.evaluate_node(step_sum_node(body.root()), value)? {
+            match self.evaluate_node(fsl_eval::value::plan_step_sum_node(body.root()), value)? {
                 Evaluated::Value(value) => Some(value),
                 Evaluated::Undefined => None,
             },
@@ -1582,71 +1582,6 @@ fn update_upper(upper: &mut Option<(Rational, bool)>, value: Rational, closed: b
 }
 
 /// Whether `body` reads the field `field` of the record `record`.
-fn reads_field(body: &CheckedBody, record: &filament_exact::NodeKey, field: &str) -> bool {
-    let mut pending = vec![body.root()];
-    while let Some(node) = pending.pop() {
-        if matches!(
-            node.kind(),
-            NodeKind::Field { field: read, .. }
-                if read.name() == field && &read.declaration() == record
-        ) {
-            return true;
-        }
-        pending.extend(node.children());
-    }
-    false
-}
-
-/// Split only a root sum plus constant. The explicit `sum<N>` expression
-/// grammar also reaches this classifier and admits nonconstant additions.
-fn step_sum_node(root: CheckedNode<'_>) -> CheckedNode<'_> {
-    let (left, right) = match root.kind() {
-        NodeKind::Arithmetic(Arithmetic::Add, left, right)
-        | NodeKind::Rational {
-            operator: filament_exact::ArithmeticOperator::Add,
-            left,
-            right,
-            ..
-        }
-        | NodeKind::Decimal {
-            operator: filament_exact::ArithmeticOperator::Add,
-            left,
-            right,
-            ..
-        } => (root.at(*left), root.at(*right)),
-        _ => return root,
-    };
-    if matches!(
-        left.kind(),
-        NodeKind::Query {
-            visit: Visit::Sum,
-            ..
-        }
-    ) && constant_offset(right)
-    {
-        left
-    } else {
-        root
-    }
-}
-
-fn constant_offset(mut node: CheckedNode<'_>) -> bool {
-    loop {
-        match node.kind() {
-            NodeKind::Literal(literal) => {
-                return matches!(
-                    &literal.0,
-                    Value::Integer(_) | Value::Rational(_) | Value::Decimal(_)
-                );
-            }
-            NodeKind::Negate(inner)
-            | NodeKind::RationalNegate(inner, _)
-            | NodeKind::DecimalNegate(inner, _)
-            | NodeKind::Coerce(inner, _) => node = node.at(*inner),
-            _ => return false,
-        }
-    }
-}
 
 impl PlanRules for CheckedPlanReader<'_> {
     type StepKey = (
@@ -1949,7 +1884,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         let value_type = self
             .synthesis
             .objective()
-            .map(|body| step_sum_node(body.root()).value_type().clone())
+            .map(|body| fsl_eval::value::plan_step_sum_node(body.root()).value_type().clone())
             .unwrap_or(ValueType::Integer);
         let added = collections::sum_exact(
             &value_type,
@@ -2021,7 +1956,7 @@ impl PlanRules for CheckedPlanReader<'_> {
             return Ok(Some(Rational::from_integer(Integer::zero())));
         };
         let root = body.root();
-        if step_sum_node(root).id() == root.id() {
+        if fsl_eval::value::plan_step_sum_node(root).id() == root.id() {
             return Ok(Some(Rational::from_integer(Integer::zero())));
         }
         let right = match root.kind() {

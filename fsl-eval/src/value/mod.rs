@@ -216,3 +216,5 @@ mod map_order_tests {
         assert!(map_entry(&held, &integer(11)).is_none());
     }
 }
+
+pub use expression::{plan_is_step_sum, plan_reads_field, plan_step_sum_node};

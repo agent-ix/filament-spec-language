@@ -8086,6 +8086,8 @@ pub fn convert_text_value(
 }
 
 pub(super) mod node_source;
+mod plan_classification;
+pub use plan_classification::{plan_is_step_sum, plan_reads_field, plan_step_sum_node};
 pub(super) mod reader_source;
 mod world;
 
