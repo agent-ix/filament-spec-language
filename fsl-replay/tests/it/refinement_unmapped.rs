@@ -11,8 +11,8 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::refinement::{check_step, map_state};
 use fsl_replay::ObjectKey;
 use fsl_replay::{
-    ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef,
-    RefinementPosition, StepArgument, StepVerdict, Taken, Undetermined,
+    ConcreteStep, EvalFailure, HistoryValues, MappingFailure, MappingRowRef, RefinementPosition,
+    StepArgument, StepVerdict, Taken, Undetermined,
 };
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -212,6 +212,7 @@ fn a_step_argument_nesting_references_reaches_the_abstract_operation_lifted() {
         &concrete,
         &abstracted,
         &RefinementPosition {
+            concrete_protocol: None,
             concrete: pre.clone(),
             history: HistoryValues::default(),
             abstract_states: vec![abstract_pre],
@@ -220,7 +221,7 @@ fn a_step_argument_nesting_references_reaches_the_abstract_operation_lifted() {
         },
         &ConcreteStep {
             position: 1,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
     )
@@ -351,6 +352,7 @@ fn the_receiver_lifts_against_the_type_that_declares_the_operation() {
         &concrete,
         &abstracted,
         &RefinementPosition {
+            concrete_protocol: None,
             concrete: pre.clone(),
             history: HistoryValues::default(),
             abstract_states: vec![mapped(&pre)],
@@ -359,7 +361,7 @@ fn the_receiver_lifts_against_the_type_that_declares_the_operation() {
         },
         &ConcreteStep {
             position: 1,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
     )
@@ -444,6 +446,7 @@ fn a_step_argument_naming_an_unmapped_type_is_undetermined_at_the_argument() {
         &concrete,
         &abstracted,
         &RefinementPosition {
+            concrete_protocol: None,
             concrete: pre.clone(),
             history: HistoryValues::default(),
             abstract_states: vec![clean],
@@ -452,7 +455,7 @@ fn a_step_argument_naming_an_unmapped_type_is_undetermined_at_the_argument() {
         },
         &ConcreteStep {
             position: 1,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
     )
@@ -1196,6 +1199,7 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
                 &concrete,
                 &abstracted,
                 &RefinementPosition {
+                    concrete_protocol: None,
                     concrete: pre.clone(),
                     history: HistoryValues::default(),
                     abstract_states: vec![mapped(&pre)],
@@ -1204,7 +1208,7 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
                 },
                 &ConcreteStep {
                     position: 1,
-                    transition: Some(&transition),
+                    transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
                     post: &reached,
                 },
             )

@@ -866,7 +866,7 @@ impl Product<'_, '_> {
             &self.positions[node.q],
             &ConcreteStep {
                 position: widen(node.depth.saturating_add(1)),
-                transition: transition.map(|(_, transition)| transition),
+                transition: transition.map(|(_, transition)| fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::Model(transition.clone())).as_ref(),
                 post,
             },
         );

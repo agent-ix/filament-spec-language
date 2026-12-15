@@ -58,7 +58,7 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         &position,
         &ConcreteStep {
             position: 1,
-            transition: Some(&transition),
+            transition: Some(&ConcreteTransition::Model(transition.clone())),
             post: &post,
         },
         u64::MAX,
@@ -85,6 +85,8 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         .expect("both constraints name declared operations");
     let cancel = Cancel::new();
     let mut run = Run {
+        concrete_protocol: None,
+        fairness: Vec::new(),
         accounting: None,
         refinement: &world.refinement(),
         concrete: &systems.concrete,

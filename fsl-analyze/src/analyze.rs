@@ -1967,6 +1967,7 @@ impl ItemDetail {
     #[implements("FR-237-AC-16")]
     fn of(record: &mut AnalyzeRecord) -> Self {
         let model = record.model_check.as_deref();
+        let refinement = record.refinement_check.as_deref();
         let protocol = record.protocol_check.as_deref();
         Self {
             readmission_entered: record
@@ -1984,6 +1985,7 @@ impl ItemDetail {
             recording_refusal: record.recording_refusal.clone(),
             exploration: model
                 .and_then(|model| model.exploration)
+                .or_else(|| refinement.and_then(|record| record.exploration))
                 .or_else(|| {
                     record
                         .hyper_check
@@ -1994,6 +1996,7 @@ impl ItemDetail {
                 .or_else(|| record.state_graph.as_ref().map(|graph| graph.exploration)),
             checker: model
                 .and_then(|model| model.checker)
+                .or_else(|| refinement.and_then(|record| record.checker))
                 .or_else(|| {
                     record
                         .task_product
@@ -2145,6 +2148,19 @@ pub enum AnalyzeRefusal {
         /// The output owner's denial of the replacement metadata.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
+    /// A concrete refinement record could not be retained.
+    #[error("native refinement metadata retention refused: {failure:?}")]
+    RefinementMetadataRetention {
+        /// Original record with the concrete transition identities.
+        original: Box<ModelCheckRecord<fsl_replay::ConcreteTransition>>,
+        /// The denial that prevented retention.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// The original refinement and terminal retention failure.
+    #[error("refinement terminal retention refused: {0:?}")]
+    RefinementTerminalRetention(
+        Box<fsl_replay::ModelCheckTerminalRetentionError<fsl_replay::ConcreteTransition>>,
+    ),
     /// The model's canonical retaining adapter returned its exact original record and failure.
     #[error("model terminal retention refused: {0:?}")]
     ModelTerminalRetention(Box<fsl_replay::ModelCheckTerminalRetentionError<ModelTransition>>),
@@ -2450,6 +2466,8 @@ impl PartialEq for ItemCounterexample {
 /// the in-process engines produce.
 #[derive(Debug)]
 pub enum Counterexample {
+    /// A replayed refinement over concrete model or protocol transitions.
+    Refinement(Box<TemporalCounterexample<fsl_replay::ConcreteTransition>>),
     /// A hyperproperty's reproduced tuple of model behaviours.
     Hyper(Box<fsl_replay::HyperCounterexample>),
     /// EN-1 and EN-6's temporal counterexample over a model subject, with
@@ -2611,6 +2629,7 @@ impl AnalyzeRefusal {
             Self::ProviderOutputAdmission(failure)
             | Self::HybridCertificateRetention { failure, .. }
             | Self::ModelMetadataRetention { failure, .. }
+            | Self::RefinementMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
             | Self::FiniteReplayRetention { failure, .. }
             | Self::ClosedFormRetention { failure, .. }
@@ -2632,6 +2651,14 @@ impl AnalyzeRefusal {
                 }
             },
             Self::ModelTerminalRetention(error) => match error.as_ref() {
+                fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
+                    failure, ..
+                } => output_retention_document(operation, failure),
+                fsl_replay::ModelCheckTerminalRetentionError::Terminal { .. } => {
+                    retention_invariant_document(operation, self.to_string())
+                }
+            },
+            Self::RefinementTerminalRetention(error) => match error.as_ref() {
                 fsl_replay::ModelCheckTerminalRetentionError::OutputAdmission {
                     failure, ..
                 } => output_retention_document(operation, failure),
@@ -3017,6 +3044,7 @@ fn item_stage(
                     if matches!(found.decision, fsl_replay::protocol_analysis::ProjectionDecision::ActingInstance { .. }))
             }
             Counterexample::Hyper(_)
+            | Counterexample::Refinement(_)
             | Counterexample::Temporal { .. }
             | Counterexample::Protocol { .. }
             | Counterexample::Probabilistic(_)
@@ -3520,7 +3548,7 @@ pub(crate) enum EngineReport {
     /// EN-1's record over a refinement (FR-630), with the counterexample's
     /// per-position abstract images and FR-146 step records.
     Refinement(
-        Box<ModelCheckRecord>,
+        Box<ModelCheckRecord<fsl_replay::ConcreteTransition>>,
         Option<serde_json::Value>,
         Option<fsl_replay::ReferenceOutput>,
         Option<fsl_replay::RetainedRefinementTraceSettlement>,
@@ -4349,6 +4377,9 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub non_zeno: Option<fsl_replay::NonZeno>,
     /// EN-1's full record, carrying the counterexample of a `refuted` item.
     pub model_check: Option<Box<ModelCheckRecord<ModelTransition, ProtocolDiagnosticSource>>>,
+    /// The concrete transition and fairness evidence retained by refinement replay.
+    pub refinement_check:
+        Option<Box<ModelCheckRecord<fsl_replay::ConcreteTransition, ProtocolDiagnosticSource>>>,
     /// EN-1's full record over a protocol subject, carrying the
     /// counterexample of a `refuted` item.
     pub protocol_check: Option<Box<ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>>>,
@@ -4503,6 +4534,7 @@ impl<Record> AnalyzeRecord<Record> {
             settlement,
             non_zeno,
             model_check,
+            refinement_check,
             protocol_check,
             zone_check,
             value_check,
@@ -4555,6 +4587,7 @@ impl<Record> AnalyzeRecord<Record> {
                             settlement,
                             non_zeno,
                             model_check,
+                            refinement_check,
                             protocol_check,
                             zone_check,
                             value_check,
@@ -4607,6 +4640,7 @@ impl<Record> AnalyzeRecord<Record> {
             settlement,
             non_zeno,
             model_check,
+            refinement_check,
             protocol_check,
             zone_check,
             value_check,
@@ -4674,6 +4708,7 @@ impl AnalyzeRecord {
             settlement,
             non_zeno: None,
             model_check: None,
+            refinement_check: None,
             protocol_check: None,
             zone_check: None,
             value_check: None,
@@ -4780,16 +4815,7 @@ impl AnalyzeRecord {
         {
             return Some(fsl_replay::hyper_counterexample_wire(found, claim));
         }
-        if let Some(found) = self
-            .model_check
-            .as_ref()
-            .and_then(|record| record.counterexample.as_deref())
-            .or_else(|| {
-                self.zone_check
-                    .as_ref()
-                    .and_then(|record| record.counterexample())
-            })
-        {
+        if let Some(found) = self.refinement_counterexample() {
             return Some(
                 fsl_replay::temporal_wire(found, self.over_reference.as_ref(), claim).map(
                     |mut wire| {
@@ -4802,6 +4828,9 @@ impl AnalyzeRecord {
                     },
                 ),
             );
+        }
+        if let Some(found) = self.counterexample() {
+            return Some(fsl_replay::temporal_wire(found, self.over_reference.as_ref(), claim));
         }
         if let Some(found) = self.protocol_counterexample() {
             return Some(match &self.protocol_subject {
@@ -4913,6 +4942,13 @@ impl AnalyzeRecord {
             return Some(Counterexample::Hyper(Box::new(found)));
         }
         if let Some(found) = self
+            .refinement_check
+            .as_mut()
+            .and_then(|record| record.counterexample.take())
+        {
+            return Some(Counterexample::Refinement(found));
+        }
+        if let Some(found) = self
             .model_check
             .as_mut()
             .and_then(|record| record.counterexample.take())
@@ -5006,6 +5042,16 @@ impl AnalyzeRecord {
             })
     }
 
+    /// The recorded model or protocol trace of a replayed refinement.
+    #[implements("FR-630-AC-14")]
+    pub fn refinement_counterexample(
+        &self,
+    ) -> Option<&TemporalCounterexample<fsl_replay::ConcreteTransition>> {
+        self.refinement_check
+            .as_ref()
+            .and_then(|record| record.counterexample.as_deref())
+    }
+
     /// The counterexample a `refuted` item over a protocol subject carries.
     pub fn protocol_counterexample(&self) -> Option<&TemporalCounterexample<ProtocolTransition>> {
         self.protocol_check
@@ -5038,6 +5084,7 @@ impl AnalyzeRecord {
         let kind = self
             .counterexample()
             .map(|counterexample| &counterexample.kind)
+            .or_else(|| self.refinement_counterexample().map(|item| &item.kind))
             .or_else(|| {
                 self.protocol_counterexample()
                     .map(|counterexample| &counterexample.kind)
@@ -5162,6 +5209,7 @@ impl Counterexample {
     /// when it was.
     fn undefined_cause(&self) -> Option<(String, String)> {
         match self {
+            Self::Refinement(counterexample) => undefined_cause(Some(&counterexample.kind), None),
             Self::Temporal { counterexample, .. } => {
                 undefined_cause(Some(&counterexample.kind), None)
             }
@@ -6178,11 +6226,6 @@ enum Overlay {
         Box<fsl_package::occurrence_source::UseSourceRefusal>,
         OccurrenceKey,
     ),
-    Refinement(
-        Option<serde_json::Value>,
-        Option<fsl_replay::ReferenceOutput>,
-        Option<fsl_replay::RetainedRefinementTraceSettlement>,
-    ),
 }
 
 /// The record names `engine`, the one `Engines` holds for the item's
@@ -6198,6 +6241,7 @@ enum Overlay {
 #[implements("FR-531-AC-30")]
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
+#[implements("FR-144-AC-12")]
 #[implements("FR-255-AC-1")]
 fn settle(
     index: RequestIndex,
@@ -6235,10 +6279,6 @@ fn settle(
                 overlays.push(Overlay::Clause(over, non_zeno, wire));
                 pending_report = EngineReport::Model(model);
             }
-            EngineReport::Refinement(model, steps, wire, replay) => {
-                overlays.push(Overlay::Refinement(steps, wire, replay));
-                pending_report = EngineReport::Model(model);
-            }
             other => break other,
         }
     };
@@ -6261,8 +6301,7 @@ fn settle(
     let mut settled: Box<AnalyzeRecord> = match report {
         EngineReport::Accounted { .. }
         | EngineReport::RecordingIdentity { .. }
-        | EngineReport::Clause(..)
-        | EngineReport::Refinement(..) => {
+        | EngineReport::Clause(..) => {
             unreachable!("report decorators are unwrapped before settlement")
         }
         EngineReport::ConsumingUse { .. } => {
@@ -6280,6 +6319,25 @@ fn settle(
                 hyper_check: Some(hyper),
                 backend_counterexample: wire,
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
+            })
+        })?,
+        EngineReport::Refinement(model, steps, wire, replay) => fallible_arm(|| {
+            let (settled, refinement) =
+                retain_model_record(model, index, backend, output_admission)
+                    .map_err(|error| match error {
+                        NativeModelRetention::Metadata { original, failure } => {
+                            AnalyzeRefusal::RefinementMetadataRetention { original, failure }
+                        }
+                        NativeModelRetention::Terminal(error) => {
+                            AnalyzeRefusal::RefinementTerminalRetention(error)
+                        }
+                    })?;
+            Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
+                refinement_check: Some(refinement),
+                refinement_steps: steps,
+                refinement_replay: replay,
+                backend_counterexample: wire,
+                ..AnalyzeRecord::of(index, terminal(settled))
             })
         })?,
         EngineReport::Model(model) => {
@@ -6983,11 +7041,6 @@ fn settle(
             Overlay::Clause(over, non_zeno, wire) => {
                 settled.over_reference = over;
                 settled.non_zeno = non_zeno;
-                settled.backend_counterexample = wire;
-            }
-            Overlay::Refinement(steps, wire, replay) => {
-                settled.refinement_steps = steps;
-                settled.refinement_replay = replay;
                 settled.backend_counterexample = wire;
             }
         }

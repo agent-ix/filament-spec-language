@@ -52,6 +52,8 @@ pub(crate) fn run_with_spill(
 ) -> RefinementOutcome {
     check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes,
             refinement,
@@ -61,7 +63,6 @@ pub(crate) fn run_with_spill(
             },
             abstract_package: package,
             abstract_initial: abstract_initials.into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -82,7 +83,9 @@ pub(crate) fn holds(outcome: &RefinementOutcome) {
 }
 
 /// The lasso `outcome`'s liveness half refutes with.
-pub(crate) fn lasso(outcome: RefinementOutcome) -> TemporalCounterexample {
+pub(crate) fn lasso(
+    outcome: RefinementOutcome,
+) -> TemporalCounterexample<fsl_replay::ConcreteTransition> {
     assert!(matches!(outcome.safety, SafetyOutcome::Holds { .. }));
     let Some(LivenessHalf::Checked(ModelCheckOutcome::Violated { counterexample, .. })) =
         outcome.liveness
@@ -95,12 +98,14 @@ pub(crate) fn lasso(outcome: RefinementOutcome) -> TemporalCounterexample {
 /// The settlement FR-145 replay gives `payload` over `world`.
 pub(crate) fn replayed(
     world: &AuxWorld<'_>,
-    payload: &TemporalCounterexample,
+    payload: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
 ) -> RefinementTraceSettlement {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
             cancel: &filament_exact::Cancel::new(),
             subject: fsl_replay::SimulationCertificateRequest {
+                concrete_protocol_binding: None,
+                abstract_protocol_binding: None,
                 concrete: fsl_analyze::analyze::checked_subject(
                     &world.concrete_request(AUX_UNLIMITED),
                     Vec::new(),
@@ -109,7 +114,6 @@ pub(crate) fn replayed(
                 refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
                 abstract_initial: world.abstract_initials().into(),
             },
-            abstract_protocol_binding: None,
             limits: ModelCheckLimits::default(),
             retained: None,
         },
@@ -119,7 +123,10 @@ pub(crate) fn replayed(
 }
 
 /// Replay reproduces exactly the failure `payload` records.
-pub(crate) fn assert_reproduced(world: &AuxWorld<'_>, payload: &TemporalCounterexample) {
+pub(crate) fn assert_reproduced(
+    world: &AuxWorld<'_>,
+    payload: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
+) {
     match replayed(world, payload) {
         RefinementTraceSettlement::Reproduced { failure, .. } => {
             assert_eq!(Some(failure), payload.refinement);

@@ -21,6 +21,8 @@ use serde_json::{json, Value};
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
 mod composition_analysis;
+#[cfg(test)]
+mod corpus_subject_tests;
 mod decided_contracts;
 mod export;
 mod library_subjects;
@@ -336,7 +338,13 @@ fn compile_native_request(
 }
 
 /// Stage a public product request with only its explicitly listed dependencies.
-#[implements("FR-350-AC-26", "FR-350-AC-27", "FR-350-AC-73")]
+#[implements(
+    "FR-350-AC-26",
+    "FR-350-AC-27",
+    "FR-350-AC-73",
+    "FR-350-AC-78",
+    "FR-350-AC-80"
+)]
 fn listed_request_directory(
     inputs: &Inputs<'_>,
     request_file: &InputFile,
@@ -625,6 +633,7 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     "FR-350-AC-67",
     "FR-350-AC-68"
 )]
+#[implements("FR-350-AC-77", "FR-350-AC-78", "FR-350-AC-79", "FR-350-AC-80")]
 fn execute(
     vector: &Vector,
     root: &Path,
@@ -648,7 +657,9 @@ fn execute(
             {
                 let document = fsl_foundation::unique_json::read(bytes)
                     .map_err(|message| Failure::decode("/input/files", message))?;
-                if specialized_run::selects(&document) {
+                if specialized_run::selects(&document)
+                    || crate::lowering_run_input::selects(&document)
+                {
                     return specialized_run::execute(inputs, file, bytes, overrides, analysis);
                 }
                 native_run::execute(inputs, file, bytes, overrides)

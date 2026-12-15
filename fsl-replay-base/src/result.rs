@@ -34,7 +34,7 @@ use fsl_package_base::CheckedPackage;
 use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::hybrid_replay::counterexample::HybridCounterexample;
 use crate::hybrid_replay::{ExactRecord, ReplayRecord, StaticReplay};
-use crate::model_check::counterexample::ObservedTemporalKind;
+use crate::model_check::counterexample::{ObservedTemporalKind, RefinementFailure, UndefinedEvaluation};
 
 use crate::model_check::state_graph::GraphEvidenceEnvelope;
 use crate::witness::{
@@ -448,10 +448,41 @@ impl ReplayResultVerdict {
     }
 }
 
-/// Why a replay settled `inconclusive` (FR-072-AC-2): typed, never a
-/// display string. Each case carries both verdicts.
+/// One failure and its matching evaluation in a refinement replay disagreement.
+#[derive(Clone, Debug, Eq)]
+pub struct FailureEvidence {
+    /// The recorded or independently recomputed failure.
+    pub failure: RefinementFailure,
+    /// Present exactly for undefined mapping and contract failures.
+    pub evaluation: Option<UndefinedEvaluation>,
+}
+
+impl PartialEq for FailureEvidence {
+    /// FR-323 compares the catalogued reason. Diagnostic fields attached
+    /// to a family reason are outside the disagreement object.
+    #[implements("FR-072-AC-8", "FR-145-AC-10")]
+    fn eq(&self, other: &Self) -> bool {
+        use crate::shared_wire::diagnostic::undefined_reason;
+        self.failure == other.failure && match (&self.evaluation, &other.evaluation) {
+            (None, None) => true,
+            (Some(left), Some(right)) => {
+                left.site == right.site && undefined_reason(&left.cause) == undefined_reason(&right.cause)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Why a replay settled `inconclusive` (FR-072-AC-2, FR-072-AC-8).
 #[derive(Debug)]
 pub enum DisagreementCause {
+    /// Replay found a different refinement failure.
+    Failure {
+        /// What the counterexample records.
+        expected: Box<FailureEvidence>,
+        /// What replay actually found.
+        recomputed: Box<FailureEvidence>,
+    },
     /// The replay completed a value, and its verdict differs from the
     /// proved one.
     Verdicts {
@@ -524,8 +555,10 @@ impl HybridTraceDisagreement {
 
 impl DisagreementCause {
     /// The reason's wire spelling.
+    #[implements("FR-072-AC-8")]
     pub const fn as_str(&self) -> &'static str {
         match self {
+            Self::Failure { .. } => "failure",
             Self::Verdicts { .. } => "verdicts",
             Self::NoValue { .. } => "no-value",
             Self::Witness { .. } => "witness",
@@ -534,22 +567,24 @@ impl DisagreementCause {
     }
 
     /// The verdict the original proving run reached.
+    #[implements("FR-072-AC-8")]
     pub fn proved(&self) -> Option<ReplayResultVerdict> {
         match self {
             Self::Verdicts { proved, .. }
             | Self::NoValue { proved, .. }
             | Self::Witness { proved, .. } => Some(*proved),
-            Self::HybridTrace(_) => None,
+            Self::HybridTrace(_) | Self::Failure { .. } => None,
         }
     }
 
     /// The verdict the replay run reached.
+    #[implements("FR-072-AC-8")]
     pub fn replayed(&self) -> Option<ReplayResultVerdict> {
         match self {
             Self::Verdicts { replayed, .. }
             | Self::NoValue { replayed, .. }
             | Self::Witness { replayed, .. } => Some(*replayed),
-            Self::HybridTrace(_) => None,
+            Self::HybridTrace(_) | Self::Failure { .. } => None,
         }
     }
 
@@ -592,9 +627,13 @@ impl DisagreementCause {
     /// The bytes of this cause's variable-length members: the nested
     /// witness records and the failure's strings, location and refusal
     /// fields. Zero for a verdict-only cause.
+    #[implements("FR-072-AC-5")]
     pub(crate) fn measured_bytes(&self) -> usize {
         match self {
             Self::Verdicts { .. } | Self::NoValue { .. } => 0,
+            Self::Failure { expected, recomputed } => expected
+                .measured_bytes()
+                .saturating_add(recomputed.measured_bytes()),
             Self::Witness {
                 given,
                 derived,

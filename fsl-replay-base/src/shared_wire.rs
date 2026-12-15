@@ -20,7 +20,26 @@ mod rational;
 pub mod request_clocks;
 mod state;
 mod transition;
+pub(crate) use transition::typed::typed_value;
 pub(crate) mod wire_values;
+
+/// The length of `value`'s JSON encoding, counted without building it.
+#[implements("FR-072-AC-5")]
+pub(crate) fn encoded_bytes(value: &serde_json::Value) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // The sink admits every write and a `Value`'s keys are strings.
+    serde_json::to_writer(&mut count, value).map_or(usize::MAX, |()| count.0)
+}
 
 /// The authority label of a position that carries a record sample.
 #[doc(hidden)]

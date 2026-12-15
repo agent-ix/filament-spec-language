@@ -1281,6 +1281,8 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::ProviderOutputAdmission(_)
         | crate::analyze::AnalyzeRefusal::ReplayMaterialization(_)
         | crate::analyze::AnalyzeRefusal::ModelMetadataRetention { .. }
+        | crate::analyze::AnalyzeRefusal::RefinementMetadataRetention { .. }
+        | crate::analyze::AnalyzeRefusal::RefinementTerminalRetention(_)
         | crate::analyze::AnalyzeRefusal::ProtocolMetadataRetention { .. }
         | crate::analyze::AnalyzeRefusal::ModelTerminalRetention(_)
         | crate::analyze::AnalyzeRefusal::ProtocolTerminalRetention(_)

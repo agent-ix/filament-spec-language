@@ -553,7 +553,7 @@ impl<'de> Deserialize<'de> for TransitionIdentity<'_> {
 /// FSpec FR-181's `TypedValue` shape check of a transition's receiver and
 /// arguments: the one definition, read by every format that checks a source
 /// transition's members, whichever side of the checker boundary it is on.
-mod typed {
+pub(crate) mod typed {
     use filament_exact::Integer;
     use ix_trace_rs::implements;
     use serde_json::{Map, Value};
@@ -672,7 +672,7 @@ mod typed {
     /// FR-181): a closed object per `type`.
     #[ix_trace_rs::string_edge]
     #[implements("FR-356-AC-5")]
-    pub(super) fn typed_value(value: &Value, pointer: &str) -> Result<(), WireDefect> {
+    pub(crate) fn typed_value(value: &Value, pointer: &str) -> Result<(), WireDefect> {
         walk(value, pointer, Domain::Model)
     }
 

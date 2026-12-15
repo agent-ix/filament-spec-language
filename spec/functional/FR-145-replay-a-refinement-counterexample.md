@@ -117,21 +117,37 @@ count.
 - **Systems.** Replay SHALL build the concrete `ModelSystem` and the abstract system from the counterexample's subjects and pass both to `check_initial` and `check_step` (FR-141).
 - **Prefix.** For a safety failure it SHALL run `check_step` (or
   `check_initial` for `InitialNotAbstract`) at each position and stop at
-  the first failure. A failure equal in kind and position to the recorded
-  one SHALL settle `reproduced-with-evaluated-witness`. A failure of a
-  different kind or at a different position, or no failure, SHALL settle
-  `inconclusive`, `ReplayParity`.
+  the first failure. An equal failure and matching witness SHALL settle
+  `reproduced-with-evaluated-witness`. A different failure SHALL settle
+  `inconclusive`, `ReplayParity`, with FR-072's `Failure` pair. Comparing
+  undefined evaluations includes the row or clause, position, state key,
+  locus, guarded transition, time and catalogued reason. A replay that
+  finds no failure keeps `Verdicts` with replayed success. An equal
+  failure with a different witness keeps `Verdicts` with replayed violation.
+  For protocol relations, any qualifying recorded label and either
+  recorded relation kind that holds first suffice. Otherwise replay
+  reports the first actual failure in FSpec FR-379 order.
 - **Lasso.** For `Divergence` or `AbstractUnfair` it SHALL recompute history
   values and candidate sets over the prefix and one pass of the loop, and
   refuse `invalid_runtime_input`/`invalid-value` when those at the loop's
-  last position differ from those at its entry. It SHALL check the loop
+  last position differ from those at its entry. Before applying fairness,
+  it SHALL check FR-148 observable divergence over an abstract protocol.
+  On an all-stutter loop, each position must have a visible class enabled
+  by every candidate there. Replay SHALL name the least such class at
+  entry and no constraint, independently of the recorded failure.
+  For liveness it SHALL check the loop
   fair under `F_C`, reading enabledness from the concrete system at every
   loop state (over a protocol subject, ADR-027 PA-1's classes with the
   scheduler constraints), refusing an unfair loop with
-  `invalid_runtime_input`/`invalid-value`. It SHALL then check that the
-  recorded `F_A` constraint is enabled at every loop state's mapped state
-  and taken by no loop step, and classify the loop as `Divergence` when
-  every loop step is `Taken::Stutter` and `AbstractUnfair` otherwise.
+  `invalid_runtime_input`/`invalid-value`. It SHALL then recompute the
+  violations of `F_A` even when the recorded constraint is absent.
+  For an ordinary mapped model a violated class is taken by no loop
+  step and enabled at every mapped loop state for weak fairness or at
+  some mapped loop state for strong fairness. Among violations it SHALL
+  prefer the recorded constraint if present, otherwise the first in
+  declaration order. For either strength it SHALL classify a violation
+  as `Divergence` when every loop step is `Taken::Stutter` and
+  `AbstractUnfair` otherwise. FR-899 governs candidate graphs.
   Agreement with the recorded failure SHALL settle
   `reproduced-with-evaluated-witness`; disagreement SHALL settle
   `inconclusive`, `ReplayParity`.
@@ -176,6 +192,9 @@ count.
 | FR-145-AC-7 | FR-148's strengthened-assumption paired lasso reproduces `ProtocolAssumptionNotEstablished{reason: strengthened}` only when both paths close in the paired product, every specification assumption holds and the named implementation assumption fails; replay keeps the item inconclusive. A `relation-undetermined` result with no violating paired lasso reproduces only when the exact identities, finite paired prefixes and `ContractUndetermined` fairness-predicate locus agree. A changed identity, path, reason or locus settles `inconclusive`, `ReplayParity`. | Test (TC-553) |
 | FR-145-AC-8 | A replayed `Undefined` result reproduces only when its recorded position, row, locus and cause all equal the evaluator's first matching undefined result; changing any one of those fields settles `inconclusive` with `ReplayParity`. | Test |
 | FR-145-AC-9 | Ordinary, timed and free-delay refinement requests borrow the original caller Cancel. Pre-cancellation and cancellation during replay or endpoint components preserve Requested/Deadline as the typed replay refusal with no mapped evidence; automatic readmission uses the invocation handle. The corresponding uncancelled honest and forged witnesses retain their previous results. | Test |
+| FR-145-AC-10 | A timed or untimed replay that finds a different failure records both failures, including a changed position, rejection cause, undefined site, violated fairness constraint, lasso kind or an earlier failing step. Equal failures never form a pair. No failure, no value, cancellation and a reached limit keep their respective verdict disagreement, no-value cause, refusal and stop. | Test |
+| FR-145-AC-11 | A strong stuttering loop and a terminal stutter reproduce divergence, and a taking loop reproduces abstract unfairness. Switching each kind retains the exact pair. A claim naming undeclared flipA on the flipA cycle retains the actual flipB violation, while the flipB cycle reports replayed success. Changing the visible class or adding a constraint to Twice::a1 retains the unedited observable failure. Observable divergence reproduces even on a concrete protocol cycle starving a default scheduler branch, while an ordinary unfair liveness lasso is refused. | Test |
+| FR-145-AC-12 | Replay of the two-protocol TickForever lasso with its declared concrete and abstract bindings reproduces the failure. Exchanging these bindings refuses the subject before comparing evidence. | Test |
 
 ## Dependencies
 

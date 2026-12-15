@@ -26,7 +26,6 @@
 //! (ADR-023 XC-1), so the `step-relation` form always settles
 //! `no-implementation-engine`.
 
-use fsl_replay_base::contract_check::vocabulary::ContractCaseExt as _;
 pub use crate::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
@@ -46,6 +45,7 @@ use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_package_base::CheckedPackage;
+use fsl_replay_base::contract_check::vocabulary::ContractCaseExt as _;
 use fsl_replay_base::contract_check::vocabulary::ContractCaseExt as _;
 use fsl_semantics::check::{AbstractionKey, CheckedAbstractionRelation};
 use fsl_semantics::model::state::ModelState;
@@ -1682,6 +1682,7 @@ fn contract_target_simulation_step(
         &history,
     ) {
         Ok(mapped) => RefinementPosition {
+            concrete_protocol: None,
             concrete: state.state().clone(),
             history,
             abstract_states: vec![mapped.visible],
@@ -1700,6 +1701,7 @@ fn contract_target_simulation_step(
                 }
             };
             let unmapped = RefinementPosition {
+                concrete_protocol: None,
                 concrete: state.state().clone(),
                 history: initial_history(refinement, target.concrete, state.state()),
                 abstract_states: Vec::new(),
@@ -1712,7 +1714,11 @@ fn contract_target_simulation_step(
                 &unmapped,
                 &ConcreteStep {
                     position: 1,
-                    transition: Some(&first.transition),
+                    transition: Some(
+                        &crate::certificate::simulation::vocabulary::ConcreteTransition::Model(
+                            first.transition.clone(),
+                        ),
+                    ),
                     post: &first.post,
                 },
             );
@@ -1751,7 +1757,11 @@ fn contract_target_simulation_step(
             &position,
             &ConcreteStep {
                 position: 1,
-                transition: Some(&step.transition),
+                transition: Some(
+                    &crate::certificate::simulation::vocabulary::ConcreteTransition::Model(
+                        step.transition.clone(),
+                    ),
+                ),
                 post: &step.post,
             },
         );
@@ -1762,7 +1772,11 @@ fn contract_target_simulation_step(
             &position,
             &ConcreteStep {
                 position: 1,
-                transition: Some(&step.transition),
+                transition: Some(
+                    &crate::certificate::simulation::vocabulary::ConcreteTransition::Model(
+                        step.transition.clone(),
+                    ),
+                ),
                 post: &step.post,
             },
         )

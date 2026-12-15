@@ -942,6 +942,7 @@ fn own_item<'a>(package: &'a CheckedPackage, item: CertifiedItem<'a>) -> Option<
 #[implements("FR-245-AC-1", "FR-1051-AC-4")]
 #[implements("FR-245-AC-16")]
 #[implements("FR-245-AC-18", "FR-125-AC-13", "FR-125-AC-23")]
+#[implements("FR-245-AC-19")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,
@@ -2701,7 +2702,11 @@ impl<O> Checker<'_, '_, O> {
             &pre,
             &ConcreteStep {
                 position: 1,
-                transition: Some(concrete_step.transition()),
+                transition: Some(
+                    &crate::certificate::simulation::vocabulary::ConcreteTransition::Model(
+                        concrete_step.transition().clone(),
+                    ),
+                ),
                 post: concrete_step.post(),
             },
         )
@@ -3184,7 +3189,11 @@ impl<O> Checker<'_, '_, O> {
                 &pre,
                 &ConcreteStep {
                     position: u64::try_from(index).unwrap_or(u64::MAX),
-                    transition: Some(step.transition()),
+                    transition: Some(
+                        &crate::certificate::simulation::vocabulary::ConcreteTransition::Model(
+                            step.transition().clone(),
+                        ),
+                    ),
                     post: step.post(),
                 },
             )
@@ -3363,7 +3372,8 @@ impl<O> Checker<'_, '_, O> {
             }
             None => {}
         }
-        position_matches(self.timed.system(), abstract_system, listed, position).or_else(undecided)
+        position_matches(self.timed.system(), abstract_system, None, listed, position)
+            .or_else(undecided)
     }
 
     /// Record the position `at` holds, once.

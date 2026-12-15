@@ -74,7 +74,7 @@ pub(crate) fn concrete_protocol(
 ) -> Option<&filament_exact::NodeKey> {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => owner.concrete_protocol(),
-        RefinementMemberView::Package(_) => None,
+        RefinementMemberView::Package(owner) => owner.concrete_protocol.as_ref(),
     }
 }
 
@@ -135,6 +135,7 @@ pub fn step_mappings(
 }
 
 /// Iterate authored operation-fairness constraints on the concrete side.
+#[implements("FR-137-AC-1")]
 pub fn concrete_operation_fairness(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
@@ -149,11 +150,12 @@ pub fn concrete_operation_fairness(
                     RefinementFairness::Scheduler(_) => None,
                 }),
         ),
-        RefinementMemberView::Package(_) => Box::new(std::iter::empty()),
+        RefinementMemberView::Package(owner) => Box::new(owner.concrete_fairness.iter()),
     }
 }
 
 /// Iterate authored operation-fairness constraints on the abstract side.
+#[implements("FR-137-AC-1")]
 pub fn abstract_operation_fairness(
     refinement: &dyn RefinementRead,
 ) -> Box<dyn Iterator<Item = &FairnessConstraint> + '_> {
@@ -168,7 +170,7 @@ pub fn abstract_operation_fairness(
                     RefinementFairness::Scheduler(_) => None,
                 }),
         ),
-        RefinementMemberView::Package(_) => Box::new(std::iter::empty()),
+        RefinementMemberView::Package(owner) => Box::new(owner.abstract_fairness.iter()),
     }
 }
 
