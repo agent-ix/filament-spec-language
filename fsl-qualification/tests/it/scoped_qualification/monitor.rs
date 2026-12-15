@@ -191,9 +191,13 @@ fn malformed_mixed_and_unlisted_monitor_inputs_remain_named_failures() {
         "shape",
         "duplicate",
         "mixed",
+        "mixed-native",
+        "mixed-owner",
+        "mixed-i11",
         "unlisted",
         "unlisted-state",
         "unlisted-ledger",
+        "missing-listed-source",
         "malformed-envelope",
     ] {
         let mut fixture = fixture();
@@ -227,6 +231,39 @@ fn malformed_mixed_and_unlisted_monitor_inputs_remain_named_failures() {
                     .unwrap()
                     .push(json!({"kind":"call","path":"call.json"}));
             }
+            "mixed-native" => {
+                fixture.file(
+                    "other-native.json",
+                    br#"{"format":"native-run/1","request":{}}"#,
+                );
+                fixture.document["vectors"][2]["input"]["files"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"kind":"input","path":"other-native.json"}));
+            }
+            "mixed-owner" => {
+                fixture.file(
+                    "other-owner.json",
+                    &serde_json::to_vec(
+                        &json!({"fixture":fsl_qualification::runtime_owner_input::PLAN_AUTHORITY}),
+                    )
+                    .unwrap(),
+                );
+                fixture.document["vectors"][2]["input"]["files"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"kind":"input","path":"other-owner.json"}));
+            }
+            "mixed-i11" => {
+                fixture.file("manifest-selection.txt", b"refund-fixture/1\n");
+                fixture.document["vectors"][2]["input"]["files"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"kind":"bytes","path":"manifest-selection.txt"}));
+            }
+            "missing-listed-source" => {
+                std::fs::remove_file(fixture.corpus.join("run-011.native")).unwrap();
+            }
             "unlisted" => {
                 request["request"]["records"] = json!("unlisted.jsonl");
             }
@@ -249,6 +286,9 @@ fn malformed_mixed_and_unlisted_monitor_inputs_remain_named_failures() {
                 .any(|case| case.id == "b-monitor" && !case.expected_refusal),
             "{defect}: {report:#?}"
         );
+        if defect == "missing-listed-source" {
+            assert!(report.unbuildable.iter().any(|case| case.id == "b-monitor" && matches!(&case.cause, fsl_qualification::UnbuildableCause::UnreadableFile(path) if path == "run-011.native")));
+        }
         assert_eq!(
             report.not_selected, 0,
             "a malformed batch gains no exemption: {defect}"
@@ -257,4 +297,42 @@ fn malformed_mixed_and_unlisted_monitor_inputs_remain_named_failures() {
         assert_eq!(code, 1, "{defect}: {report}");
         assert_eq!(part(&report, "corpus")["result"], "failed");
     }
+}
+
+#[test]
+#[trace("FR-563-AC-22")]
+fn monitor_auxiliaries_before_the_envelope_do_not_become_requests() {
+    let mut fixture = fixture();
+    fixture.document["vectors"][2]["input"]["files"]
+        .as_array_mut()
+        .unwrap()
+        .rotate_right(1);
+    fixture.write();
+    let report = parity(&fixture);
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(report.not_selected, 1);
+    assert_eq!(report.units, 1);
+    let (code, report, calls, _) = hosted(&fixture);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(calls, 1);
+}
+
+#[test]
+#[trace("FR-563-AC-22", "FR-563-AC-11")]
+fn monitor_dependency_path_refusal_retains_the_unsafe_path_cause() {
+    let mut fixture = fixture();
+    fixture.document["vectors"][2]["input"]["files"][1]["path"] = json!("../outside.native");
+    fixture.write();
+    let report = parity(&fixture);
+    assert_eq!(report.exit_code(), 1);
+    assert_eq!(report.not_selected, 0);
+    assert!(report.unbuildable.iter().any(|case| case.id == "b-monitor" && matches!(&case.cause, fsl_qualification::UnbuildableCause::UnsafePath(path) if path == "../outside.native")));
+    assert!(
+        qualify::execute_with_backends(
+            &fixture.inputs(&[A, B]),
+            &[(ExecutionBackendChoice::Jit, &Interpreter, None)]
+        )
+        .is_err(),
+        "whole-corpus safe-path validation still applies before a host or report"
+    );
 }

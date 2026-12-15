@@ -140,9 +140,9 @@ pub(super) fn build(
         {
             let input = crate::qualification::Input {
                 files: serde_json::from_value(Value::Array(files.to_vec()))
-                    .map_err(|_| UnbuildableCause::InvalidCall(path.to_owned()))?,
+                    .map_err(|_| UnbuildableCause::MissingMember("/input/files"))?,
             };
-            return if crate::qualification::admits_monitor_batch(root, &input) {
+            return if crate::qualification::admits_monitor_batch(root, &input)? {
                 Ok(NativeCase::NotSelected)
             } else {
                 Err(UnbuildableCause::InvalidCall(path.to_owned()))

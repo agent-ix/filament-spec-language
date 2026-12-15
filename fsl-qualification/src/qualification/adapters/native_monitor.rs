@@ -60,6 +60,10 @@ pub(super) fn request<'a>(
     let mut malformed = Vec::new();
     let mut other_native_paths = Vec::new();
     for (file, bytes) in &inputs.files {
+        if file.kind == InputKind::Bytes && crate::runtime_owner_input::selects_i11_manifest(bytes)
+        {
+            other_native_paths.push(file.path.clone());
+        }
         if file.kind != InputKind::Input {
             continue;
         }
@@ -70,6 +74,10 @@ pub(super) fn request<'a>(
                 continue;
             }
         };
+        if crate::runtime_owner_input::selects(&document) {
+            other_native_paths.push(file.path.clone());
+            continue;
+        }
         match document.get("format").and_then(Value::as_str) {
             Some(format) if format == WireFormat::MonitorRequest.as_str() => {
                 candidates.push((*file, bytes.as_slice(), document));

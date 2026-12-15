@@ -295,9 +295,17 @@ impl<'a> Inputs<'a> {
     }
 }
 
-pub(super) fn admits_monitor_batch(root: &Path, input: &super::Input) -> bool {
-    Inputs::read_files(&input.files, root, false)
-        .is_ok_and(|inputs| native_monitor::is_valid_batch(&inputs))
+pub(super) fn admits_monitor_batch(
+    root: &Path,
+    input: &super::Input,
+) -> Result<bool, crate::UnbuildableCause> {
+    for file in &input.files {
+        safe_input_path(&file.path, "/input/files")
+            .map_err(|_| crate::UnbuildableCause::UnsafePath(file.path.clone()))?;
+    }
+    let inputs = Inputs::read_files(&input.files, root, false)
+        .map_err(|failure| crate::UnbuildableCause::UnreadableFile(failure.pointer))?;
+    Ok(native_monitor::is_valid_batch(&inputs))
 }
 
 /// Execute a corpus native-compile request through the public command route.
@@ -1473,6 +1481,7 @@ fn panic_to_tool<T>(run: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failu
 
 /// Owner-native values outlive the callback that constructs the full report.
 #[implements("FR-1062-AC-3", "FR-1063-AC-2", "FR-1063-AC-3")]
+#[implements("FR-563-AC-22")]
 pub(super) fn with_settlement<R>(
     vector: &Vector,
     root: &Path,
@@ -1489,6 +1498,17 @@ pub(super) fn with_settlement<R>(
     if vector.subject.consumer_type == ConsumerType::Runtime
         && vector.subject.operation == Operation::Run
     {
+        // The monitor owner identifies JSON Lines and snapshot auxiliaries
+        // before a different request owner tries to decode them as envelopes.
+        match panic_to_tool(|| native_monitor::request(&inputs)) {
+            Err(failure) => return settle(Err(failure)),
+            Ok(Some(_)) => {
+                return settle(panic_to_tool(|| {
+                    execute(vector, root, limits, overrides, schemas, analysis, &inputs)
+                }));
+            }
+            Ok(None) => {}
+        }
         match panic_to_tool(|| runtime_authority::request(&inputs)) {
             Err(failure) => return settle(Err(failure)),
             Ok(Some((file, bytes))) => {

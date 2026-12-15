@@ -18,7 +18,10 @@ use crate::Outcome;
 
 mod adapters;
 
-pub(crate) fn admits_monitor_batch(root: &Path, input: &Input) -> bool {
+pub(crate) fn admits_monitor_batch(
+    root: &Path,
+    input: &Input,
+) -> std::result::Result<bool, crate::UnbuildableCause> {
     adapters::admits_monitor_batch(root, input)
 }
 pub mod runtime_i11;

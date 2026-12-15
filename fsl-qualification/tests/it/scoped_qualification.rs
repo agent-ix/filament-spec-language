@@ -22,7 +22,7 @@ use tempfile::TempDir;
 const A: &str = "V1-EXPR-001";
 const B: &str = "V1-EXPR-002";
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Keep using v(): Boolean pure { true }\n";
-const BAD_SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Keep using v(): Boolean pure { absent }\n";
+const BAD_SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Keep using v(): Boolean pure { 1 }\n";
 
 struct Fixture {
     _root: TempDir,
@@ -43,9 +43,9 @@ impl Fixture {
             std::fs::write(path, bytes).unwrap();
         }
         let completed = json!({"disposition":"value","value":{
-            "kind":"completed","value":{"boolean":true}
+            "kind":"completed","value":{"type":"boolean","value":true}
         }});
-        let refusal = json!({"disposition":"refusal","code":"missing_declaration","cause":"missing-name","details":{}});
+        let refusal = json!({"disposition":"refusal","code":"ill_typed","cause":"type-mismatch","details":{}});
         let call = json!({"kind":"call","path":"call.json"});
         let vector = |id: &str, capability: &str, class: &str, source: &str, expected: &Value| {
             json!({
