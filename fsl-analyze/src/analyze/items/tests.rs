@@ -839,8 +839,8 @@ fn statistical_refusals_follow_the_table() {
     let settled = |source: &dyn Fn() -> StatisticalRefusal| match statistical_refusal(source()) {
         EngineReport::Statistical(record, _) => {
             let expected = settle_statistical_refusal(source()).expect("a terminal record");
-            assert_eq!(record.diagnostic, expected.diagnostic);
-            match (&record.value, &expected.value) {
+            assert_eq!(record.diagnostic(), expected.diagnostic());
+            match (record.value(), expected.value()) {
                 (TerminalValue::Failed, TerminalValue::Failed) => {}
                 (
                     TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -870,8 +870,8 @@ fn statistical_refusals_follow_the_table() {
     let outside = CatalogCode::new("integer_out_of_domain", "outside-domain");
     let family =
         settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::FamilyRefused(outside)));
-    assert!(matches!(family.value.native_value(), TerminalValue::Failed));
-    assert_eq!(family.diagnostic, Some(outside));
+    assert!(matches!(family.value().native_value(), TerminalValue::Failed));
+    assert_eq!(family.diagnostic(), Some(outside));
 
     let exhausted = settled(&|| {
         StatisticalRefusal::PredicateRefused(ClauseOutcome::Incomplete(Incomplete {
@@ -883,13 +883,13 @@ fn statistical_refusals_follow_the_table() {
         }))
     });
     assert!(matches!(
-        exhausted.value,
+        exhausted.value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached { value: 9, .. })
     ));
 
     let broken = settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean));
-    assert!(matches!(broken.value.native_value(), TerminalValue::Failed));
-    assert_eq!(broken.diagnostic, Some(BROKEN));
+    assert!(matches!(broken.value().native_value(), TerminalValue::Failed));
+    assert_eq!(broken.diagnostic(), Some(BROKEN));
 
     let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal) {
         EngineReport::Refused(refusal) => code(&refusal),

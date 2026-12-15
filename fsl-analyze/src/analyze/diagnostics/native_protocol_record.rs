@@ -485,7 +485,7 @@ mod tests {
             };
             let terminal = TerminalRecord::incomplete(
                 index,
-                BackendId::new("en-1"),
+                fsl_foundation::BackendId::new("en-1"),
                 IncompleteCause::CertificateUnchecked,
             );
             let record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));

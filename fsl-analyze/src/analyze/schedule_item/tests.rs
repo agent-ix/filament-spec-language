@@ -405,11 +405,12 @@ fn an_occurrence_the_package_lacks_is_unresolved_and_its_item_fails() {
         Err(CertificateRefusal::ClaimRootUnresolved)
     ));
 
+    let selected = CheckedSchedule::from_checked(&package, &other).ok();
     let item = super::subject_item(
         fsl_foundation::RequestIndex::new(0),
         other,
         pair(3),
-        CheckedSchedule::from_checked(&package, &other).ok(),
+        selected,
         "PairFp".to_owned(),
         "ms".to_owned(),
         1_000,
