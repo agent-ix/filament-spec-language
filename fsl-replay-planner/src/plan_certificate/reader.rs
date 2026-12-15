@@ -1908,6 +1908,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         }))
     }
 
+    #[implements("FSpec-FR-802-AC-7")]
     fn extend_step_sum(
         &mut self,
         plan: &PlanView<'_>,
