@@ -342,10 +342,7 @@ temporal StaysLow using t over (s: Load) clock "steps" on origin {
     rejected(&path, "monitor", None);
 }
 
-#[trace("FR-255-AC-59", "FR-255-AC-24")]
-#[test]
-fn native_replay() {
-    unavailable(CommandLimits::replay(), "replay");
+fn replay_case() -> (tempfile::TempDir, Value) {
     let dir = case();
     let example: Value =
         serde_json::from_str(&command::request_example("native-replay/1", None).unwrap()).unwrap();
@@ -366,18 +363,58 @@ fn native_replay() {
     let control = command::run(&command::RunRequest::new(&path, &Fr290)).unwrap_err();
     assert_eq!(control.value().unwrap()["stage"], "source");
     assert_eq!(control.value().unwrap()["code"], "invalid_syntax");
-    rejected(&path, "replay", None);
+    (dir, example)
+}
+
+fn refused_replay_member(dir: &Path, mut body: Value, name: &str) {
+    body["request"]["stage_limits"][name] = json!("17");
+    let path = request(dir, body);
+    let err = command::run(&command::RunRequest::new(&path, &Fr290)).unwrap_err();
+    let value = err.value().unwrap();
+    assert_eq!(value["code"], "invalid-request");
+    assert_eq!(value["stage"], "request");
+    assert_eq!(err.category().exit_code(), 20);
+    let message = value["message"].as_str().unwrap();
+    assert!(
+        message.contains("invalid_runtime_input/unknown-member"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("/stage_limits/{name}")),
+        "{message}"
+    );
+}
+
+#[trace("FR-255-AC-59", "FR-255-AC-24")]
+#[test]
+fn native_replay() {
+    unavailable(CommandLimits::replay(), "replay");
+    let (dir, example) = replay_case();
+    rejected(&dir.path().join("request.json"), "replay", None);
     for (_, name, _) in SETTINGS {
-        let mut body = example.clone();
-        body["request"]["stage_limits"][name] = json!("17");
-        let path = request(dir.path(), body);
-        let err = command::run(&command::RunRequest::new(&path, &Fr290)).unwrap_err();
-        let value = err.value().unwrap();
-        let exit = err.category().exit_code();
-        assert_eq!(value["code"], "invalid-request");
-        assert_eq!(value["stage"], "request");
-        assert_eq!(exit, 20);
-        assert!(value.to_string().contains(&format!("/stage_limits/{name}")));
+        refused_replay_member(dir.path(), example.clone(), name);
+    }
+}
+
+#[trace("FR-255-AC-24")]
+#[test]
+fn native_replay_refuses_library_only_extraction_limits() {
+    let (dir, example) = replay_case();
+    for name in ["extraction.source_bytes", "extraction.lines"] {
+        refused_replay_member(dir.path(), example.clone(), name);
+    }
+}
+
+#[trace("FR-255-AC-24")]
+#[test]
+fn replay_listing_excludes_library_only_extraction_limits() {
+    let names = command::accepted_settings(RunRoute::Replay);
+    let mut caller = CommandLimits::replay();
+    for key in [Setting::ExtractionSourceBytes, Setting::ExtractionLines] {
+        let name = SettingName::Stage(key);
+        assert!(!names.contains(&name));
+        assert!(!caller.bounds().iter().any(|(setting, _)| *setting == key));
+        assert_eq!(caller.set(name, 17).unwrap_err().setting, name);
     }
 }
 

@@ -375,7 +375,9 @@ pub struct LimitAboveReader {
 pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
     !matches!(
         setting,
-        Setting::ReplayInputBytes
+        Setting::ExtractionSourceBytes
+            | Setting::ExtractionLines
+            | Setting::ReplayInputBytes
             | Setting::FormatOutputBytes
             | Setting::RenderOutputBytes
             | Setting::ExportOutputBytes

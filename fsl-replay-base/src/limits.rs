@@ -812,7 +812,9 @@ mod tests {
     use super::spine_limits::StageLimits;
     use super::*;
 
-    const COMMAND_OWNED_SETTINGS: [Setting; 8] = [
+    const OUTSIDE_CALLER_LIMITS: [Setting; 10] = [
+        Setting::ExtractionSourceBytes,
+        Setting::ExtractionLines,
         Setting::GenerateOutputBytes,
         Setting::GenerateWorkUnits,
         Setting::MonitorMaxWindowValues,
@@ -974,13 +976,13 @@ mod tests {
     /// defaults however the entries were built. The stage-driven half, an input that reached
     /// a limit and passes once it is raised, is
     /// `a_reached_limit_is_raised_by_the_settings_operation_and_by_a_request`.
-    #[trace("TC-721", "FR-255-AC-4", "FR-255-AC-12", "FR-255-AC-13")]
+    #[trace("TC-721", "FR-255-AC-4", "FR-255-AC-12", "FR-255-AC-13", "FR-255-AC-24")]
     #[test]
     fn the_settings_operation_and_a_request_take_every_setting() {
         for setting in Setting::ALL {
-            // The monitor and generate settings belong to their command's own limits
-            // (`fsl_command::command::CommandLimits`), not to a replayed stage.
-            if COMMAND_OWNED_SETTINGS.contains(setting) {
+            // S0 extraction belongs to the library's CheckLimits. Monitor
+            // and generate own their respective command settings.
+            if OUTSIDE_CALLER_LIMITS.contains(setting) {
                 let operand = format!("{}=123456789", setting.name());
                 let refusal = CallerLimits::from_operands([operand.as_str()]).unwrap_err();
                 assert_eq!(refusal.cause, UsageCause::UnavailableSetting);
