@@ -479,45 +479,6 @@ pub struct ProviderRequest<'r> {
 }
 
 impl<'r> ProviderRequest<'r> {
-    /// Select one value-validity item together with the exact target paired
-    /// with it by this admitted request.
-    ///
-    /// # Errors
-    /// Returns a typed refusal when `index` is absent, ambiguous, paired to a
-    /// non-value target, or does not match the target's exact occurrence.
-    #[implements("FR-1065-AC-1", "FR-1065-AC-6")]
-    pub fn scalar_query_selection(
-        &self,
-        index: RequestIndex,
-    ) -> Result<ScalarQuerySelection<'_, 'r>, ScalarQuerySelectionRefusal> {
-        let mut matches = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.index() == index);
-        let Some((position, item)) = matches.next() else {
-            return Err(ScalarQuerySelectionRefusal::MissingItem);
-        };
-        if matches.next().is_some() {
-            return Err(ScalarQuerySelectionRefusal::DuplicateItem);
-        }
-        let target = match self.targets.get(position) {
-            Some(ProviderTarget::Value(target)) => *target,
-            Some(ProviderTarget::Contract(_) | ProviderTarget::Composition(_)) => {
-                return Err(ScalarQuerySelectionRefusal::NonValueTarget);
-            }
-            None => return Err(ScalarQuerySelectionRefusal::MissingTarget),
-        };
-        if target.claim() != item.occurrence() {
-            return Err(ScalarQuerySelectionRefusal::MismatchedOccurrence);
-        }
-        Ok(ScalarQuerySelection {
-            request: self,
-            position,
-            target,
-        })
-    }
-
     /// The package's dependency closure by identity with each package's v2
     /// bytes, empty when it imports nothing.
     pub fn dependencies(&self) -> &[fsl_replay::HybridProcessDependency] {
