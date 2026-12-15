@@ -25,6 +25,7 @@ pub fn plan_step_sum_node(root: CheckedNode<'_>) -> CheckedNode<'_> {
     step_sum_node(root)
 }
 
+/// Whether an original admitted node reads a field of this exact record.
 pub fn reads_field<'a, N: PlanNode<'a>>(root: N, record: &NodeKey, field: &str) -> bool {
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
@@ -38,6 +39,7 @@ pub fn reads_field<'a, N: PlanNode<'a>>(root: N, record: &NodeKey, field: &str) 
     false
 }
 
+/// Whether the original objective is a sum of independent step costs.
 #[implements("FSpec-FR-802-AC-7")]
 pub fn is_step_sum<'a, N: PlanNode<'a>>(root: N, plan: &NodeKey) -> bool {
     let root = step_sum_node(root);
@@ -81,6 +83,7 @@ pub fn is_step_sum<'a, N: PlanNode<'a>>(root: N, plan: &NodeKey) -> bool {
     true
 }
 
+/// Borrow the independent sum before an admitted constant offset.
 #[implements("FSpec-FR-802-AC-7")]
 pub fn step_sum_node<'a, N: PlanNode<'a>>(root: N) -> N {
     let (left, right) = match root.kind() {
