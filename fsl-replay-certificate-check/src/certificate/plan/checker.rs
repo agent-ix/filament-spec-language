@@ -765,7 +765,7 @@ mod tests {
     /// The independent reader preserves native observation stops before it
     /// can decide a compact policy or issue a certificate verdict.
     #[test]
-    #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-1012-AC-19", "FR-755-AC-2")]
+    #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-1012-AC-19")]
     fn checker_compact_policy_keeps_the_original_identity_refusal() {
         use filament_semantic_value::identity_limits::IdentityLimits;
         use fsl_foundation::diagnostic::EncodingRefusal;
