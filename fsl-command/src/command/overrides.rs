@@ -7,17 +7,17 @@
 use std::fmt;
 
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
-use fsl_foundation::{Setting, SettingLimits, SettingName};
+use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
 use fsl_replay::spine::{RequestClocks, SpineLimits};
 use fsl_replay::{AccountingLimits, CallerLimits};
 use fsl_semantics::model::observation::ObservationLimits;
 use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
 
-use super::{CommandLimits, RequestOverrides, Result, RunCause};
+use super::{CommandLimits, LimitedOperation, RequestOverrides, Result, RunCause};
 
-/// A run route, in its source or package form. [`RunRoute::reads`] is the one
-/// statement of the override members each one applies.
+/// A command route, distinguishing source and package forms where their
+/// [`accepted_settings`] differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunRoute {
     /// A source `synthesis` run, before its selected declaration is read.
@@ -64,8 +64,12 @@ pub enum RunRoute {
     PackageExport,
     /// An `export_evidence` run.
     ExportEvidence,
-    /// A `check` run.
+    /// A direct source check with [`super::CheckInputs`].
     Check,
+    /// A `run` request containing `argv: ["check", ...]` takes no overrides.
+    CheckArgv,
+    /// An analysis with [`CommandLimits::analyze`].
+    Analyze,
 }
 
 impl fmt::Display for RunRoute {
@@ -93,7 +97,8 @@ impl fmt::Display for RunRoute {
             Self::Export => "export",
             Self::PackageExport => "package export",
             Self::ExportEvidence => "export_evidence",
-            Self::Check => "check",
+            Self::Check | Self::CheckArgv => "check",
+            Self::Analyze => "analyze",
         })
     }
 }
@@ -181,22 +186,66 @@ struct Reads {
     accounting: bool,
     clocks: bool,
     output: bool,
-    /// The setting families the route applies, or `None` where the
-    /// operation's own setting table decides ([`command_limits`]).
-    settings: Option<&'static [Family]>,
+    settings: StageSettings,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum StageSettings {
+    Families(&'static [Family]),
+    Operation(LimitedOperation),
+    Spine,
+}
+
+impl Reads {
+    fn accepts(self, name: SettingName) -> bool {
+        let SettingName::Stage(setting) = name else {
+            return self.accounting;
+        };
+        match self.settings {
+            StageSettings::Families(held) => family(setting).is_some_and(|f| held.contains(&f)),
+            StageSettings::Operation(operation) => {
+                CommandLimits::operation_exposes(operation, setting)
+            }
+            StageSettings::Spine => SpineLimits::default().set_bound(setting, 0),
+        }
+    }
+}
+
+/// The stage and accounting settings a caller can supply for this route.
+///
+/// This is the route's allowlist before reading the request. The command
+/// still checks request-specific constraints, including JIT-only preparation
+/// for a source call, provider items for monitor engine settings, selected
+/// synthesis declarations and duplicate bounds supplied in the request.
+/// Use [`RunRoute::ExportEvidence`] for the target-tool run and
+/// [`RunRoute::Export`] for ordinary source export.
+#[must_use]
+pub fn accepted_settings(route: RunRoute) -> Vec<SettingName> {
+    let reads = route.reads();
+    Setting::ALL
+        .iter()
+        .copied()
+        .map(SettingName::Stage)
+        .chain(
+            AccountingSetting::ALL
+                .into_iter()
+                .map(SettingName::Accounting),
+        )
+        .filter(|name| reads.accepts(*name))
+        .collect()
 }
 
 const NOTHING: Reads = Reads {
     accounting: false,
     clocks: false,
     output: false,
-    settings: Some(&[]),
+    settings: StageSettings::Families(&[]),
 };
 
 /// What a run that compiles one unit and evaluates it applies.
 macro_rules! compiling {
     ($($more:ident),*) => {
-        Some(&[
+        StageSettings::Families(&[
             Family::Compile,
             Family::Model,
             Family::Imports,
@@ -221,7 +270,7 @@ impl RunRoute {
         match self {
             Self::Synthesis | Self::PlanSynthesis => evaluates(compiling!(Observation)),
             Self::ValueSynthesis => evaluates(compiling!()),
-            Self::PackageSynthesis => evaluates(Some(&[Family::Imports])),
+            Self::PackageSynthesis => evaluates(StageSettings::Families(&[Family::Imports])),
             Self::ModelBasedTest => evaluates(compiling!(Observation, Expansion)),
             Self::RefinementTransfer | Self::TlLowering | Self::ValueInvariants => {
                 clocked(compiling!(Observation))
@@ -229,23 +278,26 @@ impl RunRoute {
             Self::Call => clocked(compiling!(Observation, Admission, Prepare)),
             Self::Clause | Self::Items => clocked(compiling!(Observation, Progress)),
             Self::VerificationPlan => clocked(compiling!(Observation, Expansion)),
-            Self::PackageCall => evaluates(Some(&[
+            Self::PackageCall => evaluates(StageSettings::Families(&[
                 Family::Model,
                 Family::Imports,
                 Family::Observation,
                 Family::Admission,
             ])),
-            Self::PackageClause => evaluates(Some(&[
+            Self::PackageClause => evaluates(StageSettings::Families(&[
                 Family::Model,
                 Family::Imports,
                 Family::Observation,
                 Family::Progress,
             ])),
-            Self::PackageTlLowering => {
-                evaluates(Some(&[Family::Model, Family::Imports, Family::Observation]))
-            }
-            Self::Monitor => clocked(None),
-            Self::Replay => evaluates(None),
+            Self::PackageTlLowering => evaluates(StageSettings::Families(&[
+                Family::Model,
+                Family::Imports,
+                Family::Observation,
+            ])),
+            Self::Monitor => clocked(StageSettings::Operation(LimitedOperation::Monitor)),
+            Self::Replay => evaluates(StageSettings::Operation(LimitedOperation::Replay)),
+            Self::Analyze => evaluates(StageSettings::Operation(LimitedOperation::Analyze)),
             Self::Compile => Reads {
                 clocks: true,
                 output: true,
@@ -263,7 +315,7 @@ impl RunRoute {
             },
             Self::PackageExport => Reads {
                 output: true,
-                settings: Some(&[Family::Imports, Family::Export]),
+                settings: StageSettings::Families(&[Family::Imports, Family::Export]),
                 ..NOTHING
             },
             // FR-1022: the evidence route re-derives the export from source and
@@ -272,7 +324,11 @@ impl RunRoute {
                 settings: compiling!(Export, Evidence),
                 ..NOTHING
             },
-            Self::Check => NOTHING,
+            Self::Check => Reads {
+                settings: StageSettings::Spine,
+                ..NOTHING
+            },
+            Self::CheckArgv => NOTHING,
         }
     }
 }
@@ -349,24 +405,19 @@ pub(super) fn admit(route: RunRoute, overrides: &RequestOverrides<'_>) -> Result
     if clocks.is_some() && !reads.clocks {
         return Err(unapplied(route, "clocks"));
     }
-    if !reads.accounting {
-        if let Some(setting) = accounting
-            .into_iter()
-            .flatten()
-            .map(|(name, _)| name)
-            .next()
-        {
-            return Err(unapplied(route, setting.name()));
-        }
-    }
-    if let Some(held) = reads.settings {
-        if let Some(setting) = limits
-            .into_iter()
-            .flatten()
-            .map(|(setting, _)| *setting)
-            .find(|setting| !family(*setting).is_some_and(|family| held.contains(&family)))
-        {
-            return Err(unapplied(route, setting.name()));
+    let named = accounting
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| SettingName::Accounting(*name))
+        .chain(
+            limits
+                .into_iter()
+                .flatten()
+                .map(|(name, _)| SettingName::Stage(*name)),
+        );
+    for name in named {
+        if !reads.accepts(name) {
+            return Err(unapplied(route, name.name()));
         }
     }
     Ok(())
@@ -480,6 +531,33 @@ pub(super) fn command_limits(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-59")]
+    fn evidence_tool_receives_exactly_the_requested_bound() {
+        let defaults = RequestOverrides::default().evidence_limits();
+        assert_eq!(defaults.max_wall_time, 120);
+        assert_eq!(defaults.max_memory, 2_147_483_648);
+        assert_eq!(defaults.max_output, 4_194_304);
+        assert_eq!(defaults.max_artifact, 16_777_216);
+        for (setting, _) in defaults.bounds() {
+            let map = std::collections::BTreeMap::from([(setting, 17)]);
+            let overrides = RequestOverrides {
+                limits: Some(&map),
+                ..Default::default()
+            };
+            let mut expected = defaults;
+            match setting {
+                Setting::ExportEvidenceMaxWallTime => expected.max_wall_time = 17,
+                Setting::ExportEvidenceMaxMemory => expected.max_memory = 17,
+                Setting::ExportEvidenceMaxOutput => expected.max_output = 17,
+                Setting::ExportEvidenceMaxArtifact => expected.max_artifact = 17,
+                _ => panic!("unexpected evidence setting {setting}"),
+            }
+            assert_eq!(overrides.evidence_limits(), expected);
+            assert_eq!(overrides.spine_limits().evidence, defaults);
+        }
+    }
 
     /// FR-255-AC-24: the published limits state the I2 read limits once and
     /// `emit` carries the same value, and a caller's `emit.output_bytes`

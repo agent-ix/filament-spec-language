@@ -701,9 +701,10 @@ impl CallerLimits {
         Ok(limits)
     }
 
-    fn parts(&self) -> [&dyn SettingLimits; 11] {
+    fn parts(&self) -> [&dyn SettingLimits; 12] {
         [
             &self.spine,
+            &self.spine.evidence,
             &self.library,
             &self.admission,
             &self.observation,
@@ -774,6 +775,11 @@ impl SettingLimits for CallerLimits {
     }
 
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        // Evidence is stored alongside the spine for callers, but it is
+        // never a compile-stage setting.
+        if self.spine.evidence.set_bound(setting, bound) {
+            return true;
+        }
         let parts: [&mut dyn SettingLimits; 11] = [
             &mut self.spine,
             &mut self.library,

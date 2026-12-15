@@ -171,7 +171,7 @@ fn run_with_host(
         body,
         &assembled,
         host,
-        overrides.spine_limits().evidence,
+        overrides.evidence_limits(),
         env!("CARGO_PKG_VERSION"),
     )
     .map_err(settlement_error)?;

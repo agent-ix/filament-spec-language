@@ -65,6 +65,7 @@ pub use monitor::{
     MonitorSummary, TargetPreparer,
 };
 pub use output::NativeResult;
+pub use overrides::{accepted_settings, RunRoute};
 pub use prove::{
     prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits,
     prove_with_providers_and_limits_and_certification, ProveResult, ProveRunControls,
@@ -3236,7 +3237,7 @@ fn check_argv(
     if arguments.first().copied() != Some("check") {
         return Ok(None);
     }
-    overrides::admit(overrides::RunRoute::Check, overrides)?;
+    overrides::admit(overrides::RunRoute::CheckArgv, overrides)?;
     let mut markdown = false;
     let mut fences = false;
     let mut format = None;
@@ -5674,6 +5675,15 @@ impl RequestOverrides<'_> {
     /// The published stage limits with each stage setting the caller names.
     fn spine_limits(&self) -> fsl_replay::spine::SpineLimits {
         let mut limits = fsl_replay::spine::SpineLimits::default();
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
+        }
+        limits
+    }
+
+    /// Only a target-tool run takes these settings, after route admission.
+    fn evidence_limits(&self) -> fsl_replay::spine::EvidenceLimits {
+        let mut limits = fsl_replay::spine::EvidenceLimits::default();
         for (setting, bound) in self.limits.into_iter().flatten() {
             fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
         }

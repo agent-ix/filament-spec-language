@@ -41,7 +41,8 @@ pub struct SpineLimits {
     /// The export limits a caller supplied (`export.*`, FR-1015): each is
     /// `None` until given, so a request that also names one is refused.
     pub export: ExportLimits,
-    /// The `export_evidence.*` limits of a target-tool run (FR-1022).
+    /// Storage for the caller's target-tool bounds (FR-1022). Only the global
+    /// caller settings and evidence route expose them, outside compile stages.
     pub evidence: EvidenceLimits,
 }
 
@@ -86,7 +87,6 @@ impl fsl_foundation::SettingLimits for SpineLimits {
         bounds.extend(self.progress.bounds());
         bounds.extend(self.package.bounds());
         bounds.extend(self.export.bounds());
-        bounds.extend(self.evidence.bounds());
         bounds
     }
 
@@ -100,7 +100,6 @@ impl fsl_foundation::SettingLimits for SpineLimits {
             || self.progress.set_bound(setting, bound)
             || self.package.set_bound(setting, bound)
             || self.export.set_bound(setting, bound)
-            || self.evidence.set_bound(setting, bound)
     }
 }
 
