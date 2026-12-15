@@ -8,6 +8,10 @@ use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocus
 use filament_exact::Cancel;
 use fsl_package_base::{wire_id::WireGraph, V2ReadLimits};
 use ix_trace_rs::trace;
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, OnceLock,
+};
 
 struct Fixture {
     package: &'static [u8],
@@ -113,6 +117,96 @@ fn decode(
 
 fn number(value: u64) -> Rational {
     Rational::from_integer(Integer::from(value))
+}
+
+#[trace("FR-940-AC-67")]
+#[test]
+fn predicate_policy_preserves_mid_key_and_between_position_cancellation() {
+    for between in [false, true] {
+        let polls = Arc::new(AtomicUsize::new(0));
+        let trip = Arc::new(AtomicUsize::new(usize::MAX));
+        let armed = Arc::new(AtomicBool::new(false));
+        let retained = Arc::new(OnceLock::<Cancel>::new());
+        let weak = Arc::downgrade(&retained);
+        let seen = Arc::clone(&polls);
+        let threshold = Arc::clone(&trip);
+        let active = Arc::clone(&armed);
+        let cancel = Cancel::observing(move || {
+            if active.load(Ordering::SeqCst)
+                && seen.fetch_add(1, Ordering::SeqCst) + 1 == threshold.load(Ordering::SeqCst)
+            {
+                weak.upgrade()
+                    .unwrap()
+                    .get()
+                    .unwrap()
+                    .cancel(filament_exact::CancelCause::Deadline);
+            }
+        });
+        retained.set(cancel.clone()).unwrap();
+        let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let stopped = with_fixture(&PLACES, &mut original, &cancel, |bare, context| {
+            let occurrence = occurrence(bare, context, "Alpha");
+            let (_, read, _) = bare
+                .probability_claim_read_in(&occurrence, Some(context))
+                .unwrap();
+            let ProbabilisticClaimForm::ExpectedElapsed { until, .. } = &read.form else {
+                panic!("the real emitted timed claim")
+            };
+            let form = decode(bare, &occurrence, context).unwrap();
+            let (claim, _) = fsl_semantics::check::package_claim(form);
+            let ProbForm::MeanTime { until: decoded, .. } = claim.form() else {
+                panic!("the real decoded timed claim")
+            };
+            let data = decoded.clock_parts().unwrap()[0]
+                .data()
+                .unwrap()
+                .package_node()
+                .unwrap();
+            let plain = &context.node(bare, data).unwrap().unwrap().node_id;
+            armed.store(true, Ordering::SeqCst);
+            assert!(!bare
+                .reads_a_clock_predicate(&occurrence, [plain], context)
+                .unwrap());
+            let first_position_polls = polls.swap(0, Ordering::SeqCst);
+            assert!(first_position_polls > 17);
+            let boundary = if between {
+                first_position_polls.checked_add(1).unwrap()
+            } else {
+                17
+            };
+            trip.store(boundary, Ordering::SeqCst);
+            let mut first = None;
+            for _ in 0..2 {
+                let error = bare
+                    .reads_a_clock_predicate(&occurrence, [plain, until], context)
+                    .unwrap_err();
+                let ProbabilityReadFailure::Preparation(original) = error else {
+                    panic!("the original cancellation, not policy")
+                };
+                let stop = original.stop().unwrap();
+                assert!(matches!(
+                    stop,
+                    crate::input_preparation::InputPreparationStop::Native(
+                        filament_contract_model::CheckedTraversalBudgetError::Cancelled {
+                            cause: filament_exact::CancelCause::Deadline,
+                            ..
+                        }
+                    )
+                ));
+                assert_eq!(*first.get_or_insert(stop), stop);
+                assert_eq!(polls.load(Ordering::SeqCst), boundary);
+            }
+            first.unwrap()
+        });
+        let crate::input_preparation::InputPreparationStop::Native(
+            filament_contract_model::CheckedTraversalBudgetError::Cancelled { paid, .. },
+        ) = stopped
+        else {
+            panic!("the original native stop")
+        };
+        assert_eq!(original.consumed(), paid);
+        assert_eq!(original.first_unpaid(), None);
+    }
 }
 
 #[trace("FR-254-AC-14", "FR-230-AC-32")]
