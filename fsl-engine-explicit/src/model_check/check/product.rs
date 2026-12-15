@@ -6,6 +6,39 @@ use super::{fingerprint, BoundedState, FingerprintOptions, ProductKey};
 use fsl_engine_kernel::model_check::spill::{Journal, Scratch, SeenSet, SpillStorageError};
 use ix_trace_rs::implements;
 
+/// The original, in-memory identity supplied by the evaluator. Compare
+/// slices directly in root and successor ordering, without a second copy
+/// or the file-transfer buffers used by general StateKey ordering.
+pub(super) struct Original(pub(super) super::StateKey);
+
+impl std::ops::Deref for Original {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+}
+
+impl PartialEq for Original {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_bytes() == other.0.as_bytes()
+    }
+}
+
+impl Eq for Original {}
+
+impl PartialOrd for Original {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Original {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.as_bytes().cmp(other.0.as_bytes())
+    }
+}
+
 // The state's bytes are borrowed from the original candidate. Reserve the
 // largest digest and the streaming writer in addition to the common stores.
 pub(super) const WORKSPACE: u64 = (size_of::<Identity>() + 16) as u64;
@@ -35,7 +68,7 @@ impl Identity {
     #[implements("FR-126-AC-33", "FR-126-AC-34")]
     pub(super) fn lookup(
         &mut self,
-        product: &ProductKey,
+        product: ProductKey<'_>,
         options: Option<FingerprintOptions>,
         ceiling: Option<u64>,
         scratch: &mut Option<Scratch>,
@@ -58,7 +91,7 @@ impl Identity {
         for state in monitor {
             self.number(state.index())?;
         }
-        self.number(*distance)?;
+        self.number(distance)?;
         self.number(canonical.len())?;
         for state in canonical {
             match state {

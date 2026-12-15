@@ -2990,17 +2990,7 @@ fn every_behavior_result(
     let Some(global_claim) = claim else {
         return Ok(internal_fault());
     };
-    let primary_spill_stop = matches!(
-        &outcome,
-        fsl_replay::ModelCheckOutcome::Stopped {
-            limit: Some(fsl_replay::ReachedLimit {
-                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
-                ..
-            }),
-            ..
-        }
-    );
-    let pending_delivery = if exactly_once && !primary_spill_stop {
+    let pending_delivery = if exactly_once && pending_delivery::can_scan_after(&outcome) {
         pending_finish_counterexample(
             &scan_subject,
             form.limits,
