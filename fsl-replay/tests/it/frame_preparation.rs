@@ -392,23 +392,26 @@ fn frame_preparation_native_source_check_emit_and_package_read_boundaries() {
     }
 }
 
-#[test]
-fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
+fn clocked_fixture(program_clock: &str, dependency_clock: &str) -> (ReplayRequestWire, Vec<u8>) {
     use filament_contract_model::ClockConfiguration;
     let source = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.model.complete/v1\";\n\
+        profile u = \"filament.value.complete/v1\";\n\
         profile w = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
         import \"test/clocklib\" as L;\n\
         model Config = \"example/config-version\";\n\
         record Reading { level: Int[0, 9]; }\n\
+        function own using u(): Boolean pure { true }\n\
         pre Guard using v on Config::ConfigVersion::attemptUpdate { true }\n\
         temporal UnitLate using w over (r: Reading) clock \"unit-ms\" on origin { eventually[0,5] holds(r.level > 0) }\n";
+    let source = source.replace("unit-ms", program_clock);
     let library = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
         profile w = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
         record Reading { level: Int[0, 9]; }\n\
         function flag using v(): Boolean pure { true }\n\
         temporal LibraryLate using w over (r: Reading) clock \"library-s\" on origin { eventually[0,5] holds(r.level > 0) }\n";
+    let library = library.replace("library-s", dependency_clock);
     let dependencies = DependencyInput::new([SuppliedLibrary {
         identity: "test/clocklib".to_owned(),
         source: SourceIdentity::new("test", "clocklib"),
@@ -421,8 +424,8 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
     };
     let clocks = RequestClocks::for_replay(
         ("test".to_owned(), "unit".to_owned()),
-        BTreeMap::from([("unit-ms".to_owned(), clock("ms"))]),
-        BTreeMap::from([("library-s".to_owned(), clock("s"))]),
+        BTreeMap::from([(program_clock.to_owned(), clock("ms"))]),
+        BTreeMap::from([(dependency_clock.to_owned(), clock("s"))]),
     )
     .unwrap();
     let models = fsl_model_intake::package_input([MODEL]).unwrap();
@@ -461,6 +464,12 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
             library.as_bytes().to_vec(),
         ),
     ];
+    (wire, site.package)
+}
+
+#[test]
+fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
+    let (mut wire, package) = clocked_fixture("unit-ms", "library-s");
     let prepared = prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new())
         .unwrap_or_else(|error| {
             panic!("recorded distinct clock namespaces must prepare: {error:?}")
@@ -471,7 +480,15 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
         &wire.obligation_identity
     );
     drop(prepared);
-    let mut missing: serde_json::Value = serde_json::from_slice(&site.package).unwrap();
+    let (conflicting, _) = clocked_fixture("shared", "shared");
+    assert!(
+        matches!(prepare_frame_replay_selection(&conflicting, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error,
+            ReplayRefusal::PackageWithIdentity { refusal: ReplayPackageAdmissionRefusal::Refused { refusal, .. }, .. }
+                if refusal.cause == Some(filament_contract_model::CheckedPackageRefusalCause::ConflictingDefinition))),
+        "the original strict reader rejects conflicting configurations under one clock name"
+    );
+    let mut missing: serde_json::Value = serde_json::from_slice(&package).unwrap();
     missing["lock"]
         .as_object_mut()
         .unwrap()
@@ -489,7 +506,7 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
         "a program row must not replace its missing dependency clock row"
     );
 
-    wire.package = ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap();
+    wire.package = ReplayPackage::read(&package, ReplayLimits::default().input_bytes).unwrap();
     wire.dependencies[0].refinement_internals =
         Some(vec![filament_contract_model::CheckedRefinementInternal {
             refinement: "Absent".into(),
@@ -503,12 +520,12 @@ fn frame_preparation_keeps_program_and_dependency_clock_namespaces() {
     );
 
     wire.dependencies[0].refinement_internals = None;
-    let mut wrong_mode: serde_json::Value = serde_json::from_slice(&site.package).unwrap();
+    let mut wrong_mode: serde_json::Value = serde_json::from_slice(&package).unwrap();
     let function = wrong_mode["semantic_graph"]["nodes"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|node| node["node_tag"] == "function")
+        .find(|node| node["semantic_form"] == "function")
         .expect("the temporal/state package emits functions");
     function["check_mode"] = serde_json::json!("invalid-mode");
     wire.package = ReplayPackage::read(
