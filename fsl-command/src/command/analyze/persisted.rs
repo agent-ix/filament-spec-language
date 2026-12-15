@@ -1630,12 +1630,9 @@ impl<'a> AnalyzeReadContext<'a> {
             .structural_value(found)
             .map_err(|error| AnalyzeReadError::Identity(error.to_string()))?;
         if let Some(obligation) = target.induction() {
-            induction::resolve_enum_names(obligation, &mut structural)?;
+            return induction::replay(&target, obligation, &mut structural, self.cancel, remaining);
         }
         let assignments = fsl_replay::read_assignment_counterexample(&structural)?;
-        if let Some(obligation) = target.induction() {
-            return induction::replay(&target, obligation, assignments, self.cancel, remaining);
-        }
         if assignments.len() != target.parameters().len() {
             return Err(AnalyzeReadError::Context("/items/counterexample/values"));
         }

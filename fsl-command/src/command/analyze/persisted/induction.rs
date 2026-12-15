@@ -1,51 +1,112 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Reproduce a stored induction assignment against the independently selected declaration.
 
-use super::{assignment_value, AnalyzeReadError};
-use filament_exact::{Cancel, Value};
+use super::AnalyzeReadError;
+use filament_exact::Cancel;
+use filament_semantic_value::supplied_stop::SuppliedCause;
 use fsl_analyze::value_check::ValueCounterexample;
 use fsl_foundation::budget::BudgetStop;
-use fsl_replay::value_check::{InductionObligation, ParameterDomain, ValueTarget};
-use fsl_replay::{CanonicalAssignment, WitnessValue};
-use fsl_semantics::value::enumeration::mint_variant_id;
+use fsl_replay::value_check::{InductionObligation, ValueTarget};
+use fsl_replay::ReplayRefusal;
 use ix_trace_rs::implements;
+use serde_json::Value;
+use std::collections::BTreeMap;
 
-/// FR-120 writes an enum's declaration as canonical {node, package} text.
-/// The witness reader needs the structural node text instead. Only replace
-/// the name after matching the checked domain's exact spelling and case.
+const INVALID_VALUE: AnalyzeReadError = AnalyzeReadError::Context("/items/counterexample/value");
+
+#[implements("FSpec-FR-347-AC-3")]
+fn conversion_error(refusal: ReplayRefusal) -> AnalyzeReadError {
+    match refusal {
+        ReplayRefusal::Cancelled(cause) => AnalyzeReadError::Cancelled(cause),
+        ReplayRefusal::Fault(fault) => AnalyzeReadError::Evaluation(fault),
+        ReplayRefusal::Storage { .. } => AnalyzeReadError::ReplayLimit,
+        ReplayRefusal::UnsupportedHelper(_) => {
+            AnalyzeReadError::Unsupported("/items/counterexample/value")
+        }
+        ReplayRefusal::Supplied(stop) => match stop.cause {
+            SuppliedCause::Cancelled(cause) => AnalyzeReadError::Cancelled(cause),
+            SuppliedCause::Limit(_) | SuppliedCause::Storage(_) | SuppliedCause::Capacity(_) => {
+                AnalyzeReadError::ReplayLimit
+            }
+            SuppliedCause::Input { .. } => INVALID_VALUE,
+        },
+        _ => INVALID_VALUE,
+    }
+}
+
+/// Translate FR-120 names to structural witness identities at every depth.
+/// Only checked package declarations supply keys. Typed argument admission
+/// then checks each key against its particular slot in the induction domain.
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
-pub(super) fn resolve_enum_names(
-    obligation: &InductionObligation,
-    counterexample: &mut serde_json::Value,
+fn resolve_names(
+    target: &ValueTarget<'_>,
+    counterexample: &mut Value,
+    cancel: &Cancel,
 ) -> Result<(), AnalyzeReadError> {
     let Some(entries) = counterexample
         .get_mut("values")
-        .and_then(|v| v.as_array_mut())
+        .and_then(Value::as_array_mut)
     else {
-        // The assignment reader diagnoses malformed envelopes.
+        // Leave malformed envelopes to the authoritative assignment reader.
         return Ok(());
     };
-    let invalid = || AnalyzeReadError::Context("/items/counterexample/value");
-    for entry in entries {
-        let Some(value) = entry.get_mut("value").filter(|v| v["type"] == "enum") else {
+    let mut pending: Vec<_> = entries
+        .iter_mut()
+        .filter_map(|entry| entry.get_mut("value"))
+        .collect();
+    let mut names = Vec::new();
+    while let Some(value) = pending.pop() {
+        if let Some(cause) = cancel.tripped() {
+            return Err(AnalyzeReadError::Cancelled(cause));
+        }
+        match value {
+            Value::Array(values) => pending.extend(values),
+            Value::Object(fields) => {
+                let named = matches!(
+                    fields.get("type").and_then(Value::as_str),
+                    Some("enum" | "record" | "tuple" | "union")
+                );
+                for (key, child) in fields {
+                    if named && key == "name" {
+                        names.push(child);
+                    } else {
+                        pending.push(child);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut declarations = BTreeMap::new();
+    let keys = target.induction_declarations().map_err(conversion_error)?;
+    for key in &keys {
+        if let Some(cause) = cancel.tripped() {
+            return Err(AnalyzeReadError::Cancelled(cause));
+        }
+        let Some(name) = fsl_eval::simulation::model::run_declaration_name(key) else {
             continue;
         };
-        let filament_exact::ValueType::Enum(shape) = obligation.domain() else {
-            return Err(invalid());
-        };
-        let member = value["member"].as_str().ok_or_else(invalid)?;
-        let variant = shape
-            .variants()
-            .find(|v| v.case() == member)
-            .ok_or_else(invalid)?;
-        let name = fsl_eval::simulation::model::run_declaration_name(variant.owner())
-            .ok_or_else(invalid)?;
-        if value["name"] != name {
-            return Err(invalid());
-        }
-        value["name"] = fsl_foundation::node_wire::node_key_to_text(variant.owner())
-            .map_err(|_| invalid())?
+        declarations
+            .entry(name)
+            .and_modify(|prior| {
+                if *prior != Some(key) {
+                    *prior = None;
+                }
+            })
+            .or_insert(Some(key));
+    }
+    for name in names {
+        let key = declarations
+            .get(name.as_str().ok_or(INVALID_VALUE)?)
+            .copied()
+            .flatten()
+            .ok_or(INVALID_VALUE)?;
+        *name = fsl_foundation::node_wire::node_key_to_text(key)
+            .map_err(|_| INVALID_VALUE)?
             .into();
     }
     Ok(())
@@ -55,10 +116,12 @@ pub(super) fn resolve_enum_names(
 pub(super) fn replay(
     target: &ValueTarget<'_>,
     obligation: &InductionObligation,
-    assignments: Vec<CanonicalAssignment>,
+    counterexample: &mut Value,
     cancel: &Cancel,
     remaining: &mut u64,
 ) -> Result<ValueCounterexample, AnalyzeReadError> {
+    resolve_names(target, counterexample, cancel)?;
+    let mut assignments = fsl_replay::read_assignment_counterexample(counterexample)?;
     let parameters = match assignments.len() {
         1 => obligation.base_parameters(),
         2 => obligation.step_parameters(),
@@ -66,15 +129,23 @@ pub(super) fn replay(
     };
     // The wire reader already rejected duplicate keys. Resolve by declaration
     // identity so reversed wire order never reverses the induction step.
-    let mut ordered = Vec::with_capacity(parameters.len());
+    let mut witnesses = Vec::with_capacity(parameters.len());
     for parameter in parameters {
         let node = parameter.node();
-        let assignment = assignments
+        let index = assignments
             .iter()
-            .find(|entry| entry.parameter == node)
+            .position(|entry| entry.parameter == node)
             .ok_or(AnalyzeReadError::Context("/items/counterexample/parameter"))?;
-        ordered.push((node, role_value(parameter.domain(), &assignment.value)?));
+        witnesses.push(assignments.swap_remove(index).value);
     }
+    let values = target
+        .induction_values(&witnesses, cancel)
+        .map_err(conversion_error)?;
+    let ordered: Vec<_> = parameters
+        .iter()
+        .map(|parameter| parameter.node())
+        .zip(values)
+        .collect();
     let (result, cases, exhausted) = target
         .replay_induction(&ordered, cancel, *remaining)
         .map_err(AnalyzeReadError::Evaluation)?;
@@ -93,27 +164,4 @@ pub(super) fn replay(
         parameters: ordered.into_iter().map(|(node, _)| node).collect(),
         reproduced,
     })
-}
-
-/// Recover the checked member, including its rank, from the selected base or
-/// step parameter. A member name alone cannot identify its enum.
-#[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
-fn role_value(domain: &ParameterDomain, value: &WitnessValue) -> Result<Value, AnalyzeReadError> {
-    let WitnessValue::Enum {
-        declaration,
-        member,
-    } = value
-    else {
-        return assignment_value(value);
-    };
-    let invalid = || AnalyzeReadError::Context("/items/counterexample/value");
-    let ParameterDomain::Values(members) = domain else {
-        return Err(invalid());
-    };
-    let variant = mint_variant_id(declaration.clone(), member).map_err(|_| invalid())?;
-    members
-        .iter()
-        .find(|value| matches!(value, Value::Enum(found) if found.variant() == &variant))
-        .cloned()
-        .ok_or_else(invalid)
 }
