@@ -48,7 +48,7 @@ fn enabled(held: &ModelSystem<'_>, bits: &[bool]) -> bool {
 fn check(
     guard: &str,
     cases: &[(&[bool], bool)],
-    inspect: impl FnOnce(&fsl_package::BarePackage<'_>),
+    inspect: impl FnOnce(&fsl_package::BarePackage<'_>, &ModelSystem<'_>),
 ) {
     let world = option_sequence_world(
         &[],
@@ -56,7 +56,7 @@ fn check(
     );
     let source = system(&world);
     with_timed_system(&world, |bare, package| {
-        inspect(bare);
+        inspect(bare, package);
         for &(bits, expected) in cases {
             assert_eq!(enabled(&source, bits), expected, "source {guard} {bits:?}");
             assert_eq!(enabled(package, bits), expected, "package {guard} {bits:?}");
@@ -72,38 +72,59 @@ fn checked_slot_quantifiers_test_actual_presence_on_both_routes() {
     check(
         "forall(e in self.q: present(e))",
         &[(&[], true), (&[true, false], false)],
-        |bare| assert_domain(bare, true),
+        |bare, model| assert_domain(bare, model, true),
     );
     check(
         "exists(e in self.q: present(e))",
         &[(&[], false), (&[true, false], true)],
-        |bare| assert_domain(bare, false),
+        |bare, model| assert_domain(bare, model, false),
     );
 }
 
 #[trace("FR-940-AC-86")]
 #[test]
 fn checked_only_reads_the_selected_population_member_on_both_routes() {
-    check("only(c in M::calls: c.phase) = 0", &[(&[], true)], |_| {});
-    check("only(c in M::calls: c.phase) = 1", &[(&[], false)], |_| {});
+    check(
+        "only(c in M::calls: c.phase) = 0",
+        &[(&[], true)],
+        |_, _| {},
+    );
+    check(
+        "only(c in M::calls: c.phase) = 1",
+        &[(&[], false)],
+        |_, _| {},
+    );
 }
 
-fn assert_domain(bare: &fsl_package::BarePackage<'_>, expected_all: bool) {
+fn assert_domain(bare: &fsl_package::BarePackage<'_>, model: &ModelSystem<'_>, expected_all: bool) {
     use filament_checked::node::NodeKind;
     use filament_contract_model::CheckedTerm;
     use filament_exact::{CardinalityBound, CollectionKind, ValueType};
-    let clause = bare
-        .state_clause_declarations()
-        .unwrap()
-        .into_iter()
-        .find(|clause| clause.name == "Query")
-        .unwrap();
+    // The state-clause node supplies the declaration. The timed guard owns
+    // the checked data predicate that runs when the transition is considered.
+    let guard = model.input().timed_models[0]
+        .guards()
+        .iter()
+        .find(|guard| guard.clause() == "Query")
+        .expect("Query guard");
+    let [part] = guard.parts() else {
+        panic!("one guard part")
+    };
+    let predicate = part
+        .data()
+        .expect("presence predicate")
+        .package_expression()
+        .expect("admitted predicate");
+    assert_eq!(predicate.binders().len(), 1, "only self is free");
     let projected = bare
-        .project_state_clause(&clause.identity, &clause.name)
-        .unwrap();
+        .project_timed_predicate(predicate)
+        .expect("timed guard");
     let expression = projected.projection();
     let Some(NodeKind::SlotPresence { all, field, .. }) = expression.kind(expression.root()) else {
-        panic!("quantified presence")
+        panic!(
+            "quantified presence, got {:?}",
+            expression.kind(expression.root())
+        )
     };
     assert_eq!(*all, expected_all);
     assert_eq!(field.name, "q");

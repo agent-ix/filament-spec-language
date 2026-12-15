@@ -4,7 +4,7 @@
 use super::*;
 use crate::bare_term::BareStateClauseDeclaration;
 use filament_checked::model::timed::{CheckedUrgency, ClockElementBinding};
-use filament_contract_model::CheckedSemanticNodeV2;
+use filament_contract_model::{CheckedSemanticNodeV2, CheckedTerm};
 use fsl_semantics::source::UrgencyFacts;
 use fsl_semantics::source::{
     ConstraintEntry, GuardEntry, InvariantEntry, ResetsEntry, TimedModelDraft,
@@ -178,26 +178,26 @@ impl TimedClauses<'_, '_> {
             return Err(bad());
         }
         // A Boolean argument can be the whole data predicate of a clock guard.
-        let mut pending = vec![expression.clone()];
-        let mut visited = BTreeSet::new();
+        // Only free parameters are supplied by the operation. In particular,
+        // a presence quantifier binds its own slot selector.
+        let mut free = BTreeSet::new();
+        crate::introduced_binders::reach_term(
+            &|id| graph_nodes.get(id).copied(),
+            &CheckedTerm::Reference {
+                target: expression.clone(),
+            },
+            None,
+            &mut |node| {
+                free.insert(&node.node_id);
+            },
+        );
         let mut predicate_binders = Vec::new();
-        while let Some(reference) = pending.pop() {
-            if !visited.insert(reference.clone()) {
-                continue;
-            }
-            if package.package().node_kind(&reference)
-                == Some(CheckedNodeKind::Value(ValueForm::Parameter))
-            {
-                let node = graph_nodes.get(&reference).ok_or_else(bad)?;
-                let level = group_member(&node.body, "level")
-                    .and_then(crate::protocol_view::integer)
-                    .ok_or_else(bad)?;
-                predicate_binders.push((level, reference));
-                continue;
-            }
-            if let Some(node) = graph_nodes.get(&reference) {
-                pending.extend(node.body.reference_targets().into_iter().cloned());
-            }
+        for reference in free {
+            let node = graph_nodes.get(reference).ok_or_else(bad)?;
+            let level = group_member(&node.body, "level")
+                .and_then(crate::protocol_view::integer)
+                .ok_or_else(bad)?;
+            predicate_binders.push((level, reference.clone()));
         }
         let has_self = predicate_binders.iter().any(|(level, binder)| {
             *level == 0
