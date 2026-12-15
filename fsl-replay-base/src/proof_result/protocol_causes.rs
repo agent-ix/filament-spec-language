@@ -3,7 +3,6 @@
 //! records it; the analyses are in `protocol_analysis`.
 
 use filament_contract_model::CheckedNodeId;
-use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 /// The cause slug of a construct outside the `bounded-static` profile
