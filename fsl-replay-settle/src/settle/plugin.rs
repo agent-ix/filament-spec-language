@@ -36,6 +36,7 @@ use ix_trace_rs::implements;
 /// }
 /// ```
 #[implements("FR-289-AC-4", "FR-289-AC-5", "FR-289-AC-6")]
+#[implements("FR-289-AC-3")]
 pub fn plugin_counterexample_record(
     request_index: RequestIndex,
     plugin: BackendId,
@@ -46,6 +47,7 @@ pub fn plugin_counterexample_record(
 
 /// Fold only the result produced by this owner's replay. Raw result mapping
 /// stays private, including when a client enables test support.
+#[implements("FR-289-AC-3", "FR-289-AC-4", "FR-289-AC-5", "FR-289-AC-6")]
 pub(crate) fn record_plugin_replay(
     request_index: RequestIndex,
     plugin: BackendId,
