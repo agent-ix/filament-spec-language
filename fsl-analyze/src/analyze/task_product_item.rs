@@ -685,6 +685,7 @@ fn task_counterexample(
 
 /// Read the candidate bytes and replay with the original invocation policies.
 #[implements("FR-237-AC-10", "FR-237-AC-12", "FR-237-AC-16")]
+#[implements("FR-289-AC-3")]
 fn readmit_task_counterexample(
     index: RequestIndex,
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
@@ -790,6 +791,7 @@ fn readmission_result<T>(
 
 /// Construct the same report for an entered replay and a pre-entry search stop.
 #[implements("FR-237-AC-16")]
+#[implements("FR-289-AC-3")]
 fn readmitted_report(
     index: RequestIndex,
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,

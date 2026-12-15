@@ -16,6 +16,7 @@ use fsl_replay_certificate_check::model_check::replay::{
     replay_task_product_counterexample, ModelTraceObservation,
 };
 use fsl_replay_certificate_check::TaskProductTransition;
+use ix_trace_rs::implements;
 
 /// The original independent replay or terminal-retention refusal.
 #[derive(Debug, thiserror::Error)]
@@ -32,6 +33,7 @@ pub enum TaskTerminalRefusal {
 /// An observation returned by a caller is never accepted as authority.
 /// The original replay meter, identity and cancellation are used unchanged;
 /// newly retained subject metadata is funded only after replay reproduces.
+#[implements("FR-289-AC-3", "FR-237-AC-16", "FR-1030-AC-13")]
 pub fn settle_task_counterexample(
     request_index: RequestIndex,
     backend: BackendId,

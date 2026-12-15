@@ -3027,6 +3027,7 @@ impl<A> TerminalStorage<A> {
     ///
     /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
     /// `refuted` value with no reproduced counterexample.
+    #[implements("FR-289-AC-3")]
     pub fn from_nonrefuting_value(
         request_index: RequestIndex,
         backend: BackendId,

@@ -38,6 +38,7 @@ pub(super) fn terminal_by(record: impl FnOnce() -> TerminalRecord) -> AnalysisSe
 /// The record of a task-product search.
 #[implements("FR-356-AC-9")]
 #[implements("FR-237-AC-16")]
+#[implements("FR-289-AC-3")]
 #[inline(never)]
 pub(super) fn task_product(
     index: RequestIndex,
