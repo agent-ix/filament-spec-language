@@ -35,7 +35,7 @@ fn timed_plan_request(
         .map(|index| {
             json!({"key":if index == 0 {"a"} else {"b"},
             "type":"ix://test/plan-time/Machine",
-            "fields":{"done":false,"mark":{"integer":index.to_string()}}})
+            "fields":{"done":{"boolean":false},"mark":{"integer":index.to_string()}}})
         })
         .collect();
     let snapshot = json!({
