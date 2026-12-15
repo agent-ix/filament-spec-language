@@ -92,6 +92,7 @@ enum PreparedTraceReplay<'a> {
 }
 
 impl<'a> TraceReplayData<'a> {
+    #[implements("FR-1051-AC-43")]
     fn envelope<'p, T: fsl_eval::simulation::SubjectTransition>(
         &self,
         payload: &'p TemporalCounterexample<T>,
@@ -149,6 +150,7 @@ impl<'a> TraceReplayData<'a> {
         Ok((envelope, model))
     }
 
+    #[implements("FR-1051-AC-43")]
     fn wire<P: FamilyPayload>(
         self,
         selected: &CheckedSubject<'_>,
@@ -378,6 +380,7 @@ impl<'a> TraceReplayData<'a> {
         )
     }
 
+    #[implements("FR-1051-AC-43")]
     fn model_bound(
         self,
         selected: &CertificateRequest<'_>,
@@ -776,6 +779,7 @@ fn bind_kind(
     }
 }
 
+#[implements("FR-1051-AC-43")]
 pub(crate) fn documents(
     selected: &CheckedSubject<'_>,
     excluded: &[DocumentRef],
@@ -813,6 +817,7 @@ pub(crate) fn documents(
     Ok(result)
 }
 
+#[implements("FR-1051-AC-43")]
 fn admit(
     output: &mut Vec<Vec<u8>>,
     bytes: usize,

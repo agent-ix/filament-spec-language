@@ -151,6 +151,7 @@ struct Projection<'a> {
 }
 
 impl Projection<'_> {
+    #[implements("FR-1051-AC-43")]
     fn reserve<T>(&mut self, values: &mut Vec<T>, additional: usize) -> Result<(), Error> {
         self.owner.admit_work(1).map_err(Error::Policy)?;
         let requested = values
@@ -168,12 +169,14 @@ impl Projection<'_> {
             .map_err(|_| Error::Allocation { requested })
     }
 
+    #[implements("FR-1051-AC-43")]
     fn array(&mut self, length: usize) -> Result<Vec<Value>, Error> {
         let mut values = Vec::new();
         self.reserve(&mut values, length)?;
         Ok(values)
     }
 
+    #[implements("FR-1051-AC-43")]
     fn text(&mut self, text: &str) -> Result<Value, Error> {
         self.owner
             .admit_work(u64::try_from(text.len()).unwrap_or(u64::MAX))
@@ -191,6 +194,7 @@ impl Projection<'_> {
         Ok(Value::String(owned))
     }
 
+    #[implements("FR-1051-AC-43")]
     fn unsigned(&mut self, value: u64) -> Result<Value, Error> {
         // Twenty digits hold every u64 without an intermediate allocation.
         self.owner.admit_work(20).map_err(Error::Policy)?;
@@ -208,6 +212,7 @@ impl Projection<'_> {
         self.text(std::str::from_utf8(&bytes[at..]).expect("decimal digits are UTF-8"))
     }
 
+    #[implements("FR-1051-AC-43")]
     fn strings(&mut self, members: &[String]) -> Result<Value, Error> {
         let mut values = self.array(members.len())?;
         for member in members {
@@ -216,6 +221,7 @@ impl Projection<'_> {
         Ok(Value::Array(values))
     }
 
+    #[implements("FR-1051-AC-43")]
     fn integer(&mut self, integer: &Integer) -> Result<Value, Error> {
         let mut budget = DecimalBudget {
             owner: self.owner,
@@ -247,6 +253,7 @@ impl Projection<'_> {
             })
     }
 
+    #[implements("FR-1051-AC-43")]
     fn bound_row(
         &mut self,
         domain: &DomainKey,
@@ -263,6 +270,7 @@ impl Projection<'_> {
         Ok(Value::Array(row))
     }
 
+    #[implements("FR-1051-AC-43")]
     fn bound(&mut self, bound: BoundValue<'_>) -> Result<Value, Error> {
         let mut values = self.array(if matches!(bound, BoundValue::IntegerRange(..)) {
             3
@@ -291,6 +299,7 @@ impl Projection<'_> {
         Ok(Value::Array(values))
     }
 
+    #[implements("FR-1051-AC-43")]
     fn domain(&mut self, domain: &DomainKey) -> Result<Value, Error> {
         let mut values = self.array(3)?;
         match domain {
@@ -315,6 +324,7 @@ impl Projection<'_> {
         Ok(Value::Array(values))
     }
 
+    #[implements("FR-1051-AC-43")]
     fn node(&mut self, node: &NodeKey) -> Result<Value, Error> {
         let mut sink = NodeProjection {
             output: self,
@@ -336,6 +346,7 @@ struct DecimalBudget<'a> {
 }
 
 impl Reservation for DecimalBudget<'_> {
+    #[implements("FR-1051-AC-43")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.owner
             .admit_output_materialization(bytes)
@@ -347,6 +358,7 @@ impl Reservation for DecimalBudget<'_> {
 }
 
 impl IntegerDecimalBudget for DecimalBudget<'_> {
+    #[implements("FR-1051-AC-43")]
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         self.owner.admit_work(units).map_err(|failure| {
             self.failure = Some(failure);
@@ -364,6 +376,7 @@ struct NodeProjection<'p, 'o> {
 }
 
 impl NodeProjection<'_, '_> {
+    #[implements("FR-1051-AC-43")]
     fn push(&mut self, value: Value) -> Result<(), Error> {
         if let Some(frame) = self.frames.last_mut() {
             self.output.reserve(frame, 1)?;
@@ -377,28 +390,34 @@ impl NodeProjection<'_, '_> {
 
 impl NodeIdentitySink for NodeProjection<'_, '_> {
     type Error = Error;
+    #[implements("FR-1051-AC-43")]
     fn visit(&mut self) -> Result<(), Error> {
         self.output.owner.admit_work(1).map_err(Error::Policy)
     }
+    #[implements("FR-1051-AC-43")]
     fn begin_object(&mut self) -> Result<(), Error> {
         self.begin_array()
     }
     fn name(&mut self, _name: &'static str) -> Result<(), Error> {
         Ok(())
     }
+    #[implements("FR-1051-AC-43")]
     fn ordinal(&mut self, ordinal: u64) -> Result<(), Error> {
         let value = self.output.unsigned(ordinal)?;
         self.push(value)
     }
+    #[implements("FR-1051-AC-43")]
     fn text(&mut self, text: &str) -> Result<(), Error> {
         let value = self.output.text(text)?;
         self.push(value)
     }
+    #[implements("FR-1051-AC-43")]
     fn begin_array(&mut self) -> Result<(), Error> {
         self.output.reserve(&mut self.frames, 1)?;
         self.frames.push(Vec::new());
         Ok(())
     }
+    #[implements("FR-1051-AC-43")]
     fn end_array(&mut self) -> Result<(), Error> {
         let frame = self
             .frames
@@ -406,9 +425,11 @@ impl NodeIdentitySink for NodeProjection<'_, '_> {
             .expect("the native projector balances arrays");
         self.push(Value::Array(frame))
     }
+    #[implements("FR-1051-AC-43")]
     fn end_object(&mut self) -> Result<(), Error> {
         self.end_array()
     }
+    #[implements("FR-1051-AC-43")]
     fn push_path<'a>(
         &mut self,
         stack: &mut Vec<NodePathIter<'a>>,

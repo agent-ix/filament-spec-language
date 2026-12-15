@@ -54,6 +54,7 @@ pub(super) fn admit_instance(
     Ok(())
 }
 
+#[implements("FR-1051-AC-43")]
 fn fund(owner: &mut OutputAdmission, bytes: usize) -> Result<(), ReplayRefusal> {
     owner
         .admit_work(1)
@@ -63,6 +64,7 @@ fn fund(owner: &mut OutputAdmission, bytes: usize) -> Result<(), ReplayRefusal> 
         .map_err(ReplayRefusal::OutputAdmission)
 }
 
+#[implements("FR-1051-AC-43")]
 fn text(value: &str, owner: &mut OutputAdmission) -> Result<String, ReplayRefusal> {
     owner
         .admit_work(u64::try_from(value.len()).unwrap_or(u64::MAX))
