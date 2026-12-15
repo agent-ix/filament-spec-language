@@ -5313,6 +5313,7 @@ fn prepared_policy_readers_fund_cold_storage_and_keep_actual_atom_work() {
 /// Exact limits admit the actual native result; a one-short charge is never spent.
 #[test]
 #[trace("FR-1011-AC-2", "NFR-009-AC-1")]
+#[trace("FR-1012-AC-19")]
 fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
     use filament_exact::{ChargeAdmission, LimitKind, Meter};
     use fsl_eval::automaton::{PolicyState, SafetyState, StepPolicy};
@@ -5415,9 +5416,14 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
                 .iter()
                 .all(|event| event.admission == ChargeAdmission::Admitted));
         } else {
-            assert!(
-                matches!(result, Err(RuleStop::Accounting {counter, value}) if counter == kind.as_str() && value == bound)
-            );
+            let Err(RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(
+                original,
+            ))) = result
+            else {
+                panic!("the original native policy denial is retained whole: {result:?}");
+            };
+            assert_eq!(original.limit_kind, kind);
+            assert_eq!(original.limit, bound);
             let denied = captured
                 .events()
                 .iter()
@@ -5434,11 +5440,15 @@ fn prepared_policy_readers_preserve_exact_bounds_and_first_unpaid_event() {
                 (totals.1, denied.result_units.to_u64().unwrap())
             };
             assert!(used <= bound && used + requested > bound);
+            assert_eq!(original.consumed, used);
+            assert_eq!(original.next_charge, Integer::from(requested));
+            assert_eq!(original.charge_point, denied.point);
             assert!(
                 matches!(rules.policy_advance(0, &before, &integer(0), &system.try_initial()
                     .expect("the fixture native initial domain constructs")[0]),
-                    Err(RuleStop::Accounting { counter, value })
-                    if counter == kind.as_str() && value == bound),
+                    Err(RuleStop::NativePolicy(
+                        fsl_eval::automaton::PolicyStateError::Accounting(original)
+                    )) if original.limit_kind == kind && original.limit == bound),
                 "retry cannot acquire a fresh allowance or publish a partial monitor"
             );
             let retried = preparation_totals(&system);
