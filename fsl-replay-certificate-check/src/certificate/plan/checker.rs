@@ -509,6 +509,7 @@ mod tests {
         with_system_identity(
             contract,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            "",
             test,
         );
     }
@@ -516,6 +517,7 @@ mod tests {
     fn with_system_identity(
         contract: &str,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
+        profiles: &str,
         test: impl FnOnce(&ModelSystem<'_>, ModelSimState),
     ) {
         let domain = filament_specification::published_file(
@@ -526,7 +528,7 @@ mod tests {
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
-             model M = \"example/plan-counter\";\n\
+             {profiles}model M = \"example/plan-counter\";\n\
              function q using v(x: Integer): Integer pure {{ 6 mod x }}\n{contract}"
         );
         let parsed = fsl_cst::parse(
@@ -769,71 +771,80 @@ mod tests {
     fn checker_compact_policy_keeps_the_original_identity_refusal() {
         use filament_semantic_value::identity_limits::IdentityLimits;
         use fsl_foundation::diagnostic::EncodingRefusal;
-        let declarations = r#"profile t = "filament.temporal.infinite-trace/v1";
-type Lengths = Int[0,1];
+        let profiles = "profile t = \"filament.temporal.infinite-trace/v1\";\n";
+        let declarations = r#"type Lengths = Int[0,1];
 synthesis Reach using t grammar M::Counter domain Lengths satisfies { true };
 temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
     always holds(c.value >= 0)
-};"#;
-        with_system(declarations, |wide, initial| {
-            let exact = u64::try_from(
-                wide.state_key(
-                    &initial,
-                    IdentityLimits {
-                        input_bytes: u64::MAX,
-                    },
+}"#;
+        with_system_identity(
+            declarations,
+            IdentityLimits::default(),
+            profiles,
+            |wide, initial| {
+                let exact = u64::try_from(
+                    wide.state_key(
+                        &initial,
+                        IdentityLimits {
+                            input_bytes: u64::MAX,
+                        },
+                    )
+                    .unwrap()
+                    .0
+                    .len(),
                 )
-                .unwrap()
-                .0
-                .len(),
-            )
-            .unwrap();
-            assert!(exact > 0);
-            for bound in [0, exact - 1, exact, u64::MAX] {
-                with_system_identity(
-                    declarations,
-                    IdentityLimits { input_bytes: bound },
-                    |system, initial| {
-                        let package = system
-                            .source_package()
-                            .expect("the original checker subject");
-                        let mut reader = super::super::reader::CheckedPlanReader::new(
-                            package,
-                            &package.checker_record().syntheses()[0],
-                            system,
-                            vec![&package.checked().temporal_clauses()[0]],
-                            system.meter_limits(),
-                        )
-                        .unwrap();
-                        let actual = reader.policy_start(0, &initial);
-                        if bound >= exact {
-                            assert!(matches!(actual, Ok(MonitorStep::Continue(_))), "{actual:?}");
-                        } else {
-                            let original =
-                                actual.expect_err("an unread atom cannot reject the policy");
-                            let PlanCertificateCheckStop::NativeFailure(failure) =
-                                stop_cause(original)
-                            else {
-                                panic!("the checker must preserve the original native stop");
-                            };
-                            let PlanCertificateCheckFailure::Temporal(
-                                fsl_eval::temporal::TemporalRefusal::Encoding(
-                                    EncodingRefusal::Limit(limit),
-                                ),
-                            ) = *failure
-                            else {
-                                panic!(
+                .unwrap();
+                assert!(exact > 0);
+                for bound in [0, exact - 1, exact, u64::MAX] {
+                    with_system_identity(
+                        declarations,
+                        IdentityLimits { input_bytes: bound },
+                        profiles,
+                        |system, initial| {
+                            let package = system
+                                .source_package()
+                                .expect("the original checker subject");
+                            let mut reader = super::super::reader::CheckedPlanReader::new(
+                                package,
+                                &package.checker_record().syntheses()[0],
+                                system,
+                                vec![&package.checked().temporal_clauses()[0]],
+                                system.meter_limits(),
+                            )
+                            .unwrap();
+                            let actual = reader.policy_start(0, &initial);
+                            if bound >= exact {
+                                assert!(
+                                    matches!(actual, Ok(MonitorStep::Continue(_))),
+                                    "{actual:?}"
+                                );
+                            } else {
+                                let original =
+                                    actual.expect_err("an unread atom cannot reject the policy");
+                                let PlanCertificateCheckStop::NativeFailure(failure) =
+                                    stop_cause(original)
+                                else {
+                                    panic!("the checker must preserve the original native stop");
+                                };
+                                let PlanCertificateCheckFailure::Temporal(
+                                    fsl_eval::temporal::TemporalRefusal::Encoding(
+                                        EncodingRefusal::Limit(limit),
+                                    ),
+                                ) = *failure
+                                else {
+                                    panic!(
                                     "the original native identity refusal is required: {failure:?}"
                                 );
-                            };
-                            assert_eq!(limit.configured_bound(), bound);
-                            assert!(limit.actual() > u128::from(bound));
-                            assert_eq!(limit.setting().name(), "identity.input_bytes");
-                        }
-                    },
-                );
-            }
-        });
+                                };
+                                assert_eq!(limit.configured_bound(), bound);
+                                assert!(limit.actual() > u128::from(bound));
+                                assert_eq!(limit.setting().name(), "identity.input_bytes");
+                            }
+                        },
+                    );
+                }
+            },
+        );
     }
 
     #[test]
