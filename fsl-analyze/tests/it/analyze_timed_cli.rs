@@ -1090,7 +1090,9 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
     assert!(!sends.is_empty(), "the send has genuine successors");
     let whole = |value: i64| Rational::from_integer(Integer::from(value));
     for send in &sends {
-        assert_eq!(send.guards(), ["SendIdle", "SendIdleAgain"]);
+        // Composition keeps the first clause as the display owner. Both
+        // clauses' independent bounds remain in the joined part below.
+        assert_eq!(send.guards(), ["SendIdle"]);
         let [part] = send.parts() else {
             panic!("one conjunctive guard part: {send:?}");
         };

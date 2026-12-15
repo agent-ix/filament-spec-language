@@ -333,11 +333,12 @@ fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
     });
 }
 
-/// FR-740-AC-6: the model-check input retains a source object's population,
-/// operation effect and probabilistic declarations from the carried rows.
+/// FR-740-AC-6: the model-check input retains source-object declarations,
+/// receiver effects and probabilistic descriptors. The admitted identity row
+/// separately preserves the authored population's wire identity.
 #[trace("TC-3012", "FR-740-AC-6")]
 #[test]
-fn the_model_check_input_retains_source_object_population_and_effects() {
+fn the_model_check_input_retains_source_object_declarations_and_effects() {
     let package = checked(
         "object O { n: Int[0, 3]; population os; operation step(k: Int[1, 3]) modifies self.n; }\n\
          random O::step(k) ~ { 1: 1, 3: 3 };\n\
@@ -362,21 +363,37 @@ fn the_model_check_input_retains_source_object_population_and_effects() {
         let expected: BTreeMap<_, _> = source
             .records
             .iter()
+            .filter(|record| {
+                matches!(
+                    record,
+                    fsl_semantics::model::domain_package::DomainPackageRecord::ObjectType(_)
+                        | fsl_semantics::model::domain_package::DomainPackageRecord::FieldMember(_)
+                        | fsl_semantics::model::domain_package::DomainPackageRecord::OperationMember(_)
+                )
+            })
             .map(|record| (record.key().clone(), record.clone()))
             .collect();
+        assert_eq!(expected.len(), 3, "the exact object, field and operation");
         assert_eq!(table.records, expected);
         let objects: Vec<_> = table.object_types().collect();
         let [(object, identity)] = objects.as_slice() else {
             panic!("one retained object type")
         };
         assert_eq!(object.node, "ix://source/source-object-probabilistic/O");
-        let populations: Vec<_> = table.population_domains().collect();
-        let [(ordinal, population, member_type)] = populations.as_slice() else {
-            panic!("the original population remains available to simulation");
+        let [row] = bare
+            .supply()
+            .expect("the admitted supply")
+            .identities
+            .source_objects()
+        else {
+            panic!("one authenticated source-object identity row");
         };
-        assert_eq!(*ordinal, 0);
-        assert_eq!(population.member_types, vec![(*object).clone()]);
-        assert_eq!(member_type, identity);
+        assert_eq!(row.source_identity.as_ref(), "O");
+        let [population] = row.populations.as_slice() else {
+            panic!("the authored population remains in its identity row");
+        };
+        assert_eq!(population.name.as_ref(), "os");
+        assert!(!population.symmetric);
         let consumer = input.input();
         assert_eq!(consumer.model_selections, [table.selection.clone()]);
         let steps = consumer.operations.declared_by(identity.clone());
@@ -400,12 +417,13 @@ fn the_model_check_input_retains_source_object_population_and_effects() {
         assert_eq!(&declared.owner, *object);
         assert_eq!(step.effect(), &declared.effect);
         assert_eq!(
-            step.effect().modifies,
+            step.effect().receiver_modifies,
             vec![filament_checked::key::DeclarationKey {
                 package: object.package.clone(),
                 node: format!("{}/n", object.node),
             }]
         );
+        assert!(step.effect().modifies.is_empty());
         assert!(step.effect().creates.is_empty());
         assert!(step.effect().deletes.is_empty());
         assert_equal_to_s3(
