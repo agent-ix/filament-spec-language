@@ -404,12 +404,11 @@ fn tc235_m10_relationships_reach_object_types_only() {
         type_named_mut(document, "Order")["relationships"] =
             json!([relationship("Order", "scope", "OrderManagement")]);
     });
-    assert_refused(
+    relationship_intake_refusals(
         &document,
-        22,
-        &[malformed(
-            &id("relationship/Order-scope-OrderManagement"),
-            "Relationship.target",
+        &[(
+            "relationship/Order-scope-OrderManagement",
+            "TypeDefinition.relationships[0].targetEnd.type",
         )],
     );
 
@@ -417,12 +416,11 @@ fn tc235_m10_relationships_reach_object_types_only() {
         type_named_mut(document, "OrderLifecycle")["relationships"] =
             json!([relationship("OrderLifecycle", "next", "Order")]);
     });
-    assert_refused(
+    relationship_intake_refusals(
         &document,
-        22,
-        &[malformed(
-            &id("relationship/OrderLifecycle-next-Order"),
-            "TypeDefinition.relationships[0]",
+        &[(
+            "relationship/OrderLifecycle-next-Order",
+            "TypeDefinition.relationships[0].sourceEnd.type",
         )],
     );
 }

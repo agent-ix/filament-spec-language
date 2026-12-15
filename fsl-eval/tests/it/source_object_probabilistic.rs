@@ -3,9 +3,8 @@
 //! package whose random parameters and workloads are declared on source
 //! object types, read from the emitted bytes alone (QSL-2716). The route is
 //! given no source package: it rebuilds them from the package's source-object
-//! rows. The rebuilt packages hold each type's direct fields and each
-//! operation's joined effect frame, and no population, so the model-check
-//! input of such a package stays refused (FR-940-AC-6).
+//! rows. Model input retains each type's direct fields, populations and
+//! joined operation effect frame alongside the random parameters and workloads.
 
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -18,6 +17,7 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_units_with_cancel, ModelPackageInput};
 use ix_trace_rs::trace;
+use std::collections::BTreeMap;
 
 mod input_preparation;
 
@@ -334,33 +334,69 @@ fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
     });
 }
 
-/// FR-940-AC-6: a package whose source objects hold a field, a population and
-/// an operation with an effect frame is refused by the model-check input at
-/// the row's node: the rebuilt source package holds no population to step.
-/// Its probabilistic model still rebuilds.
+/// FR-940-AC-6: the model-check input retains a source object's population,
+/// operation effect and probabilistic declarations from the carried rows.
 #[trace("TC-3012", "FR-940-AC-6")]
 #[test]
-fn the_model_check_input_over_a_stepping_source_object_is_refused() {
+fn the_model_check_input_retains_source_object_population_and_effects() {
     let package = checked(
         "object O { n: Int[0, 3]; population os; operation step(k: Int[1, 3]) modifies self.n; }\n\
          random O::step(k) ~ { 1: 1, 3: 3 };\n\
          workload W on O { weight O::step = 1; }\n",
     );
     through_the_route("source-object-probabilistic", &package, |bare| {
-        let (form, node) =
-            match PackageModelInput::of(bare, &packages(), ModelNormalizationLimits::default()) {
-                Err(PendingPackageForm::Form { form, node }) => (form, node),
-                Err(other) => panic!("source-object intake returned another refusal: {other:?}"),
-                Ok(input) => panic!(
-                    "source-object intake returned Ok: model selections={}, state clauses={}",
-                    input.input().model_selections.len(),
-                    input.input().state_clauses.len()
-                ),
-            };
-        assert_eq!(form, UnreadModelForm::SourceObject);
+        let input = PackageModelInput::of(bare, &packages(), ModelNormalizationLimits::default())
+            .expect("the carried source-object declarations admit");
+        let tables =
+            fsl_semantics::model::state::selected_declaration_tables(input.refinement_model());
+        let [table] = tables.as_slice() else {
+            panic!("one retained source model")
+        };
+        let [source] = package.source_packages() else {
+            panic!("one original source model")
+        };
+        assert_eq!(table.selection, source.model_selection);
+        let expected: BTreeMap<_, _> = source
+            .records
+            .iter()
+            .map(|record| (record.key().clone(), record.clone()))
+            .collect();
+        assert_eq!(table.records, expected);
+        let objects: Vec<_> = table.object_types().collect();
+        let [(object, identity)] = objects.as_slice() else {
+            panic!("one retained object type")
+        };
+        assert_eq!(object.node, "ix://source/source-object-probabilistic/O");
+        let populations: Vec<_> = table.population_domains().collect();
+        let [(ordinal, population, member_type)] = populations.as_slice() else {
+            panic!("the original population remains available to simulation");
+        };
+        assert_eq!(*ordinal, 0);
+        assert_eq!(population.member_types, vec![(*object).clone()]);
+        assert_eq!(member_type, identity);
+        let consumer = input.input();
+        assert_eq!(consumer.model_selections, [table.selection.clone()]);
+        let steps = consumer.operations.declared_by(identity.clone());
         assert_eq!(
-            Some(&node),
-            bare.first_unread_model_form().map(|(_, node)| node)
+            steps.len(),
+            1,
+            "the simulation table retains exactly the declared step"
+        );
+        let step = &steps[0];
+        assert_eq!(step.name(), "step");
+        assert_eq!(step.key().node, format!("{}/step", object.node));
+        assert_eq!(
+            step.effect().modifies,
+            vec![filament_checked::key::DeclarationKey {
+                package: object.package.clone(),
+                node: format!("{}/n", object.node),
+            }]
+        );
+        assert!(step.effect().creates.is_empty());
+        assert!(step.effect().deletes.is_empty());
+        assert_equal_to_s3(
+            consumer.probabilistic,
+            package.checked().probabilistic_model(),
         );
     });
     let model = rebuilt("source-object-probabilistic", &package)

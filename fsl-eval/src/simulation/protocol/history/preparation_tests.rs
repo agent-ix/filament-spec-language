@@ -776,7 +776,7 @@ fn paid_unit_equality_copy_preserves_native_affine_and_compound_tables_at_bounds
     use filament_checked::node::NodeKind;
     use filament_semantic_value::declaration::EqualitySchedule;
 
-    fn cost_facts(bare: &BarePackage<'_>) {
+    fn required_graph_work(bare: &BarePackage<'_>) -> (u64, u64) {
         use filament_contract_model::CheckedNodePathSegment;
         use filament_exact::PathSegmentView;
 
@@ -787,45 +787,50 @@ fn paid_unit_equality_copy_preserves_native_affine_and_compound_tables_at_bounds
             .flat_map(|node| &node.node_id.path)
             .filter(|segment| matches!(segment, CheckedNodePathSegment::Node(_)))
             .count();
-        let held = nodes.len() + 5 * paths;
-        eprintln!(
-            "UNIT_COST_FACTS nodes={} direct_paths={paths} direct_node_copies={copied_nodes} build_held={held} build_delta={} two_held_passes_delta={}",
-            nodes.len(), held + copied_nodes, 2 * held + copied_nodes
-        );
-        let mut large = 0;
-        for (index, node) in nodes.iter().enumerate() {
+        assert_eq!((nodes.len(), paths, copied_nodes), (39, 225, 0));
+        // All held IDs are rebuilt before graph index insertion. Each rebuild
+        // owes one setup plus five bounded steps per direct segment. The new
+        // work for direct Node copies is zero for this original fixture.
+        let added = u64::try_from(nodes.len() + 5 * paths + copied_nodes).unwrap();
+        assert_eq!(added, 1_164);
+
+        // These original native keys establish the map's actual entry count;
+        // neither raw position alone nor equal-looking unit data implies it.
+        let mut preceding = Vec::new();
+        for node in nodes.iter().take(22) {
             let key = bare
                 .node_key(&node.node_id)
                 .expect("original fixture native key");
-            let mut pending = vec![key.view()];
-            let (mut heads, mut segments, mut text) = (0_usize, 0_usize, 0_usize);
-            while let Some(view) = pending.pop() {
-                heads += 1;
-                text += view.package().len();
-                for segment in view.path() {
-                    segments += 1;
-                    match segment {
-                        PathSegmentView::Text(value) => text += value.len(),
-                        PathSegmentView::Node(child) => pending.push(child),
-                    }
-                }
-            }
-            // Each expanded head has one head visit and one terminal-path
-            // visit; each direct segment has one additional visit.
-            let visits = 2 * heads + segments;
-            let structure = 2 * visits;
-            let one = structure * (structure + text);
-            let charge = index * one;
-            if charge > LIMITS.work_units as usize {
-                eprintln!(
-                    "UNIT_COST_KEY index={index} heads={heads} segments={segments} visits={visits} text={text} structure={structure} one={one} entries={index} next={charge}"
-                );
-                large += 1;
-                if large == 3 {
-                    break;
+            assert!(!preceding.contains(&key));
+            preceding.push(key);
+        }
+        let key = bare
+            .node_key(&nodes[22].node_id)
+            .expect("original refused index key");
+        assert!(!preceding.contains(&key));
+        assert_eq!(preceding.len(), 22);
+        let mut pending = vec![key.view()];
+        let (mut heads, mut segments, mut text) = (0_usize, 0_usize, 0_usize);
+        while let Some(view) = pending.pop() {
+            heads += 1;
+            text += view.package().len();
+            for segment in view.path() {
+                segments += 1;
+                match segment {
+                    PathSegmentView::Text(value) => text += value.len(),
+                    PathSegmentView::Node(child) => pending.push(child),
                 }
             }
         }
+        assert_eq!((heads, segments, text), (29, 104, 1093));
+        // One head visit and one terminal visit per expanded node, plus each
+        // path segment, give162 visits. Native comparison bounds use twice
+        // that structure count and the original UTF8 text bytes per entry.
+        let structure = 2 * (2 * heads + segments);
+        let next = u64::try_from(preceding.len() * structure * (structure + text)).unwrap();
+        assert_eq!(next, 10_100_376);
+        assert!(next > LIMITS.work_units);
+        (added, next)
     }
 
     // These native checked functions exercise a selected affine conversion and
@@ -918,12 +923,14 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     assert!(cause.next_charge > filament_exact::Integer::zero());
                     assert_eq!(cause.charge_point, filament_exact::ChargePoint::GraphEdge);
                     if capture == 0 {
-                        eprintln!(
-                            "UNIT_COST_DENIED consumed={} next={} refusal={:?}",
-                            cause.consumed, cause.next_charge, full.refusal
-                        );
-                        cost_facts(bare);
-                        assert_eq!(cause.consumed, 5_372_691);
+                        // Inspect original fixture facts only AFTER the paid
+                        // call: setup/cache warming cannot alter its ledger.
+                        let (added, next) = required_graph_work(bare);
+                        // The original paid receipt predates held-ID funding;
+                        // preserve its exact base and add only the required
+                        // graph rebuild work derived above.
+                        assert_eq!(cause.consumed, 5_372_691 + added);
+                        assert_eq!(cause.next_charge, filament_exact::Integer::from(next));
                         assert_eq!(
                             cause.next_charge,
                             filament_exact::Integer::from(10_100_376_i64)

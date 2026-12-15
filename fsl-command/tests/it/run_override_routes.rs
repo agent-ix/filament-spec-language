@@ -133,7 +133,6 @@ fn a_monitor_run_refuses_an_override_it_cannot_apply() {
 
     let clock = json!({"kind": "event_position", "sequence_authority": "steps"});
     let (_stream_directory, stream_path) = monitor_request(json!({
-        "clocks": {"steps": clock},
         "trace": {"kind": "progressed", "lower_boundary": "authoritative-origin",
             "binding": {"profile": "filament.temporal.infinite-trace/v1", "clock": "steps", "parameters": clock}}
     }));
