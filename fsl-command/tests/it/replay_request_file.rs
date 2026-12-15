@@ -405,8 +405,7 @@ fn controlled_witness_request(fixture: &Fixture) -> (PathBuf, Value) {
 
 #[test]
 #[trace(
-    "FR-862-AC-2",
-    "FR-098-AC-13",
+    "FR-862-AC-9",
     "FSpec-FR-197-AC-7",
     "FSpec-FR-197-AC-13"
 )]
@@ -454,7 +453,7 @@ fn controlled_witness_requests_keep_agreement_and_disagreement_distinct() {
 }
 
 #[test]
-#[trace("FR-862-AC-1", "FR-071-AC-33", "FSpec-FR-197-AC-3")]
+#[trace("FR-070-AC-2", "FR-071-AC-33", "FSpec-FR-197-AC-3")]
 fn controlled_witness_requests_refuse_malformed_and_substituted_sources() {
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let (path, request) = controlled_witness_request(&fixture);
