@@ -433,6 +433,7 @@ fn settled(row: Row) -> StepSimulationSettlement {
 }
 
 /// Fold only after the complete original row and invariant selection passed.
+#[implements("FR-146-AC-7", "FR-146-AC-8")]
 fn proof_row(certifications: impl Iterator<Item = Option<Certification>>) -> Row {
     let certified = certifications
         .into_iter()
