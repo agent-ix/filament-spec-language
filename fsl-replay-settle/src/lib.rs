@@ -137,3 +137,13 @@ mod composition_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_config_version.rs"]
 mod config_version_fixture;
+
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/counter.rs"]
+mod counter;
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/letters.rs"]
+mod letters;
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/world.rs"]
+mod shared_world;

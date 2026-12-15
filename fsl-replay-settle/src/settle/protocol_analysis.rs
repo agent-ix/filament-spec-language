@@ -34,6 +34,9 @@ use map::SettleProtocolAnalysis as _;
 
 mod map;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug)]
 enum Observations {
     Projection(AnalysisOutcome<ProjectionWitness, ProjectionCounterexample>),

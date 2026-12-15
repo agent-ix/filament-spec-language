@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Real native completions retain their original stop and publication owners.
+
+use super::*;
+use crate::counter::{self, CounterStarts};
+use crate::shared_world::ModelDocuments;
+use filament_exact::{CancelCause, ObjectReference};
+use fsl_eval::model_subject::{ProtocolSubject, RoleBinding};
+use fsl_eval::simulation::model::{ModelCheckInput, PackageModelInput};
+use fsl_foundation::budget::OutputAdmissionLimits;
+use fsl_replay_base::proof_result::{Certification, ProofBasis};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_engine::protocol_analysis::{AssessedRootDraft, BoundsDraft, ProjectionBoundsDraft};
+use ix_trace_rs::trace;
+
+const ALLOWANCE: u64 = 10_000_000;
+const PROTOCOL: &str = r#"
+record Ack { ok: Boolean; }
+protocol Flow using pp over (k: M::Counter) on origin {
+    role Left on M::Counter;
+    role Right on M::Counter;
+    channel Wire from Left to Right carries Ack ordering unordered delivery exactly-once-premise capacity 4 overflow reject;
+    run sequence Main {
+        send Sent via Wire as (msg: Ack) { true };
+        receive Received via Wire of Sent as (msg: Ack) { true };
+    }
+    finish Done as (zz: Boolean) { true };
+}
+"#;
+
+fn original_output() -> OutputAdmission {
+    OutputAdmission::new(OutputAdmissionLimits {
+        work_units: ALLOWANCE,
+        output_bytes: ALLOWANCE,
+    })
+}
+
+fn both_routes(
+    mut check: impl FnMut(&str, &CheckedPackageV2, ProtocolSubject<'_>, &ObjectReference),
+) {
+    let document = counter::document(false);
+    let checked = counter::package_with_profiles(
+        &document,
+        "profile pp = \"filament.protocol.finite-global/v1\";\n",
+        PROTOCOL,
+    );
+    let mut documents = ModelDocuments::new(document);
+    let initial = documents.start("protocol-initial", &[("c", 0)]);
+    let root = counter::reference(&checked, &documents, "c");
+    let emission = fsl_package::emit(
+        &checked,
+        &fsl_package::EmitRequest::original(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the actual checked protocol emits once");
+    let read = fsl_package::read_evaluation_emission(
+        &checked,
+        &emission,
+        fsl_semantics::library::LibraryName::new(checked.checked().package_name().to_owned())
+            .unwrap(),
+        &documents.packages,
+        fsl_package::V2ReadLimits::fixture(),
+        fsl_package::EmitLimits::fixture(),
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("the same emission and original checked source admit together");
+    let mut source_input = ModelCheckInput::source(&checked);
+    source_input.source_read = Some(fsl_package::SourceRead::new(
+        &read,
+        &documents.packages,
+        &[],
+    ));
+    let subject = |input| {
+        let mut model = counter::subject(
+            &checked,
+            &documents,
+            vec![initial.clone()],
+            &["c"],
+            counter::UNLIMITED,
+        );
+        model.simulation.input = input;
+        ProtocolSubject {
+            model,
+            protocol: "Flow".to_owned(),
+            over: counter::instance("c"),
+            roles: ["Left", "Right"]
+                .into_iter()
+                .map(|role| RoleBinding {
+                    role: role.to_owned(),
+                    model: counter::PACKAGE.to_owned(),
+                })
+                .collect(),
+            capacities: Vec::new(),
+            memory: Default::default(),
+        }
+    };
+    check("source", read.admitted(), subject(source_input), &root);
+
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget)
+        .expect("original identity rows");
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget)
+        .expect("original equality witness");
+    let bare = fsl_package::BarePackage::new(read.admitted())
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .expect("native package supply joins under its original acquisition budget");
+    let cancel = Cancel::new();
+    let package_input = PackageModelInput::of_with_native_budget(
+        &bare,
+        &documents.packages,
+        Default::default(),
+        &cancel,
+        Some(&mut budget),
+    )
+    .expect("the actual admitted protocol world prepares in ordinary mode");
+    check(
+        "package",
+        read.admitted(),
+        subject(package_input.input()),
+        &root,
+    );
+}
+
+fn selected(package: &CheckedPackageV2, name: &str) -> filament_contract_model::CheckedNodeId {
+    package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| {
+            node.declaration.as_ref().is_some_and(|declaration| {
+                declaration
+                    .qualified_name
+                    .last()
+                    .is_some_and(|held| held.as_ref() == name)
+            })
+        })
+        .expect("the actual checked declaration exists")
+        .node_id
+        .clone()
+}
+
+fn root(object: &ObjectReference) -> AssessedRootDraft {
+    AssessedRootDraft {
+        observation: Some(ObservationIdentity {
+            authority: "fixture".into(),
+            identity: "protocol-initial".into(),
+        }),
+        object: Some(object.clone()),
+    }
+}
+
+fn projection(
+    package: &CheckedPackageV2,
+    object: &ObjectReference,
+    budget: RunBudget,
+) -> ProjectionRequest {
+    let protocol = selected(package, "Flow");
+    ProjectionRequest {
+        definition_key: Some(format!("ix://{}/Flow", protocol.package)),
+        protocol,
+        role: selected(package, "Right"),
+        profile: Some("bounded-static".into()),
+        bounds: Some(ProjectionBoundsDraft {
+            max_depth: Some(32),
+        }),
+        assessed_root: Some(root(object)),
+        budget,
+    }
+}
+
+fn realizability<'a>(
+    package: &CheckedPackageV2,
+    subject: ProtocolSubject<'a>,
+    object: &ObjectReference,
+    budget: RunBudget,
+) -> RealizabilityRequest<'a> {
+    let protocol = selected(package, "Flow");
+    RealizabilityRequest {
+        definition_key: Some(format!("ix://{}/Flow", protocol.package)),
+        protocol,
+        subject,
+        strategy_profile: Some("bounded-static".into()),
+        role_knowledge: Some(Some(Default::default())),
+        environment: Some(Some(Default::default())),
+        bounds: Some(BoundsDraft {
+            max_depth: Some(32),
+            max_history: Some(32),
+        }),
+        assessed_root: Some(root(object)),
+        budget,
+    }
+}
+
+fn exhaust_publication(owner: &mut OutputAdmission, bytes: bool) {
+    if bytes {
+        owner
+            .admit_output_materialization((ALLOWANCE - owner.output_bytes()) as usize)
+            .unwrap();
+    } else {
+        owner.admit_work(ALLOWANCE - owner.work_units()).unwrap();
+    }
+}
+
+fn stop_and_proof_budgets() -> [(RunBudget, Option<ModelCheckLimit>); 3] {
+    [
+        (
+            RunBudget {
+                max_states: 0,
+                max_transitions: 1_000,
+            },
+            Some(ModelCheckLimit::MaxStates),
+        ),
+        (
+            RunBudget {
+                max_states: 1_000,
+                max_transitions: 0,
+            },
+            Some(ModelCheckLimit::MaxTransitions),
+        ),
+        (
+            RunBudget {
+                max_states: 1_000,
+                max_transitions: 1_000,
+            },
+            None,
+        ),
+    ]
+}
+
+fn assert_native_outcome<A, C>(
+    outcome: &AnalysisOutcome<A, C>,
+    expected: Option<ModelCheckLimit>,
+    route: &str,
+) {
+    match (outcome, expected) {
+        (AnalysisOutcome::Failed(actual), Some(expected)) => {
+            assert_eq!(actual.limit, expected, "{route}");
+            assert_eq!(actual.value, 0, "{route}");
+        }
+        (AnalysisOutcome::Proved(_), None) => {}
+        _ => panic!("the genuine {route} run must reach its actual requested stop or proof"),
+    }
+}
+
+fn assert_cancelled(
+    result: (TerminalRecord, Option<ProtocolAnalysisArtifact>),
+    controls: (Option<RunBudget>, Option<RunLimit>),
+    budget: RunBudget,
+    expected: Option<ModelCheckLimit>,
+    before: (u64, u64),
+    owner: &OutputAdmission,
+) {
+    assert!(matches!(
+        result.0.value().incomplete_cause(),
+        Some(IncompleteCause::Cancelled {
+            source: CancelCause::Requested
+        })
+    ));
+    assert_eq!(
+        result.0.verdict_cancellation().unwrap().cause(),
+        Some(CancelCause::Requested)
+    );
+    assert!(
+        result.1.is_none(),
+        "cancelled native completion cannot publish an artifact"
+    );
+    let held = controls
+        .0
+        .expect("the native search captured its original configured budget");
+    assert_eq!(
+        (held.max_states, held.max_transitions),
+        (budget.max_states, budget.max_transitions)
+    );
+    assert_eq!(controls.1.as_ref().map(|limit| limit.limit), expected);
+    if let Some(reached) = controls.1 {
+        assert_eq!(reached.value, 0);
+    }
+    assert_eq!(
+        (owner.work_units(), owner.output_bytes()),
+        before,
+        "cancel wins before any publication charge"
+    );
+}
+
+#[test]
+#[trace(
+    "FR-289-AC-3",
+    "FR-573-AC-7",
+    "FR-621-AC-37",
+    "FR-226-AC-13",
+    "FR-1051-AC-43"
+)]
+fn native_protocol_late_cancel_preserves_real_limits_and_skips_publication_on_both_routes() {
+    both_routes(|route, package, subject, object| {
+        for (budget, expected) in stop_and_proof_budgets() {
+            for bytes in [false, true] {
+                let cancel = Cancel::new();
+                let request = projection(package, object, budget);
+                let mut owner = original_output();
+                let (completed, captured) =
+                    fsl_replay_engine::protocol_analysis::project::project_native(
+                        package, &request, &cancel, &mut owner,
+                    );
+                let completed = completed.expect("the real native projection completed");
+                assert_native_outcome(completed.outcome(), expected, route);
+                exhaust_publication(&mut owner, bytes);
+                let before = (owner.work_units(), owner.output_bytes());
+                cancel.cancel(CancelCause::Requested);
+                assert!(
+                    cancel.poll(),
+                    "trip the original token only after native completion"
+                );
+                let (result, controls) = finish_projection(
+                    RequestIndex::new(7),
+                    BackendId::new("protocol-analysis"),
+                    completed,
+                    captured,
+                    &mut owner,
+                );
+                assert_cancelled(
+                    result.expect("cancellation precedes publication denial"),
+                    controls,
+                    budget,
+                    expected,
+                    before,
+                    &owner,
+                );
+
+                let cancel = Cancel::new();
+                let request = realizability(package, subject.clone(), object, budget);
+                let mut owner = original_output();
+                let (completed, captured) =
+                    fsl_replay_engine::protocol_analysis::realize::realize_native(
+                        package, &request, &cancel, &mut owner,
+                    );
+                let completed = completed.expect("the real native strategy analysis completed");
+                assert_native_outcome(completed.outcome(), expected, route);
+                exhaust_publication(&mut owner, bytes);
+                let before = (owner.work_units(), owner.output_bytes());
+                cancel.cancel(CancelCause::Requested);
+                assert!(cancel.poll());
+                let (result, controls) = finish_realizability(
+                    RequestIndex::new(8),
+                    BackendId::new("protocol-analysis"),
+                    completed,
+                    captured,
+                    &mut owner,
+                );
+                assert_cancelled(
+                    result.expect("cancellation precedes publication denial"),
+                    controls,
+                    budget,
+                    expected,
+                    before,
+                    &owner,
+                );
+            }
+        }
+    });
+}
+
+#[test]
+#[trace("FR-289-AC-3", "FR-573-AC-1", "FR-573-AC-4", "FR-1051-AC-43")]
+fn native_protocol_issuance_keeps_funded_proofs_and_exact_publication_denials_on_both_routes() {
+    both_routes(|route, package, subject, object| {
+        let budget = RunBudget {
+            max_states: 1_000,
+            max_transitions: 1_000,
+        };
+        let request = projection(package, object, budget);
+        let cancel = Cancel::new();
+        let mut owner = original_output();
+        owner.admit_work(3).unwrap();
+        let (result, _) = settle_protocol_projection(
+            RequestIndex::new(9),
+            BackendId::new("protocol-analysis"),
+            package,
+            &request,
+            &cancel,
+            &mut owner,
+        );
+        let (terminal, artifact) = result.expect("funded original projection publishes");
+        assert!(
+            matches!(
+                terminal.value().proof_view(),
+                Some((ProofBasis::Exhaustive, Certification::Uncertified))
+            ),
+            "{route}"
+        );
+        let artifact = artifact.expect("completed uncancelled proof retains observations");
+        assert_eq!(terminal.protocol_analysis_key(), Some(artifact.key()));
+        assert!(
+            artifact.record().is_ok(),
+            "actual native readback remains valid"
+        );
+        assert!(owner.work_units() > 3);
+
+        let request = realizability(package, subject.clone(), object, budget);
+        let mut owner = original_output();
+        owner.admit_work(3).unwrap();
+        let (result, _) = settle_protocol_realizability(
+            RequestIndex::new(10),
+            BackendId::new("protocol-analysis"),
+            package,
+            &request,
+            &cancel,
+            &mut owner,
+        );
+        let (terminal, artifact) = result.expect("funded native strategy search publishes");
+        assert!(
+            matches!(
+                terminal.value().proof_view(),
+                Some((ProofBasis::Exhaustive, Certification::Uncertified))
+            ),
+            "{route}"
+        );
+        assert!(artifact.unwrap().record().is_ok());
+        assert!(owner.work_units() > 3);
+
+        for bytes in [false, true] {
+            let request = projection(package, object, budget);
+            let mut owner = original_output();
+            let (completed, captured) =
+                fsl_replay_engine::protocol_analysis::project::project_native(
+                    package, &request, &cancel, &mut owner,
+                );
+            let completed = completed.unwrap();
+            exhaust_publication(&mut owner, bytes);
+            let (result, _) = finish_projection(
+                RequestIndex::new(11),
+                BackendId::new("protocol-analysis"),
+                completed,
+                captured,
+                &mut owner,
+            );
+            let (original, ProjectionRefusal::Retention(ValueFundingError::Policy(failure))) =
+                result.unwrap_err()
+            else {
+                panic!("exact original projection output denial");
+            };
+            assert!(matches!(original.unwrap().1, AnalysisOutcome::Proved(_)));
+            assert_publication_denial(failure, bytes);
+
+            let request = realizability(package, subject.clone(), object, budget);
+            let mut owner = original_output();
+            let (completed, captured) =
+                fsl_replay_engine::protocol_analysis::realize::realize_native(
+                    package, &request, &cancel, &mut owner,
+                );
+            let completed = completed.unwrap();
+            exhaust_publication(&mut owner, bytes);
+            let (result, _) = finish_realizability(
+                RequestIndex::new(12),
+                BackendId::new("protocol-analysis"),
+                completed,
+                captured,
+                &mut owner,
+            );
+            let (
+                original,
+                RealizabilityRefusal::Comparison(ReplayRefusal::ValueMaterialization(
+                    ValueFundingError::Policy(failure),
+                )),
+            ) = result.unwrap_err()
+            else {
+                panic!("exact original strategy output denial");
+            };
+            assert!(matches!(original.unwrap().1, AnalysisOutcome::Proved(_)));
+            assert_publication_denial(failure, bytes);
+        }
+    });
+}
+
+fn assert_publication_denial(failure: OutputAdmissionFailure, bytes: bool) {
+    if bytes {
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::OutputBytes {
+                limit: ALLOWANCE,
+                consumed: ALLOWANCE,
+                requested: (std::mem::size_of::<ProtocolAnalysisArtifact>()
+                    + std::mem::size_of::<ProtocolAnalysisKey>()
+                    + 2 * std::mem::size_of::<usize>()) as u64
+            }
+        );
+    } else {
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::Work {
+                limit: ALLOWANCE,
+                consumed: ALLOWANCE,
+                requested: 1
+            }
+        );
+    }
+}

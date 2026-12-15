@@ -245,3 +245,64 @@ pub(crate) fn realizability_item_owned<'a>(
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_replay::outcome::accounting::AccountingError;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-37", "FR-621-AC-38")]
+    fn native_protocol_accounting_retains_exact_stops_and_first_error() {
+        let budget = RunBudget {
+            max_states: 17,
+            max_transitions: 23,
+        };
+        for (limit, value) in [
+            (fsl_replay::ModelCheckLimit::MaxStates, 17),
+            (fsl_replay::ModelCheckLimit::MaxTransitions, 23),
+        ] {
+            let held = accounting(
+                RequestIndex::new(3),
+                (Some(budget), Some(RunLimit { limit, value })),
+            )
+            .unwrap();
+            assert_eq!(held.configured_limit("max_states"), Some(17));
+            assert_eq!(held.configured_limit("max_transitions"), Some(23));
+            assert_eq!(held.configured_limit(limit.as_str()), Some(value));
+            assert_eq!(held.reached().unwrap(), [limit.as_str()]);
+        }
+        let meter = RunLimit {
+            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
+            },
+            value: 31,
+        };
+        let held = accounting(RequestIndex::new(3), (Some(budget), Some(meter))).unwrap();
+        assert_eq!(held.configured_limit("max_states"), Some(17));
+        assert_eq!(held.configured_limit("max_transitions"), Some(23));
+        assert!(
+            held.reached().is_none(),
+            "evaluation meter remains in its own accounting domain"
+        );
+
+        let earlier = accounting(
+            RequestIndex::new(3),
+            (
+                Some(RunBudget {
+                    max_states: u64::MAX,
+                    max_transitions: 23,
+                }),
+                Some(RunLimit {
+                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
+                    value: 0,
+                }),
+            ),
+        );
+        assert!(
+            matches!(earlier, Err(AccountingError::UnsafeCount)),
+            "later reached/conflicting-limit work cannot replace the original count refusal"
+        );
+    }
+}
