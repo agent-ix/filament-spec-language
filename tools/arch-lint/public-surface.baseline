@@ -303,7 +303,6 @@ baseline	fsl-analyze	function	provider::routed_item
 baseline	fsl-analyze	function	statistical::provider::serve_items
 baseline	fsl-analyze	function	statistical::provider::serve_request
 baseline	fsl-analyze	function	step_simulation::settle_step_simulations
-baseline	fsl-analyze	function	tl_lowering_result::read_tl_lowering_result
 baseline	fsl-analyze	function	transfer_adapter::admit_transfer_subjects
 baseline	fsl-analyze	method	analyze::AnalyzeItem::at_claim
 baseline	fsl-analyze	method	analyze::AnalyzeItem::disposed
@@ -2078,7 +2077,6 @@ baseline	fsl-eval	method	simulation::model::input::PackageModelInput::hyper_clau
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::hyper_clause_with_source
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::of_protocol_refinements_cancellable
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::of_source_objects
-baseline	fsl-eval	method	simulation::model::input::PackageModelInput::of_with_native_budget
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::source_object_probabilistic_model
 baseline	fsl-eval	method	simulation::model::letters::ModelSystem::clause_letters_with_meter
 baseline	fsl-eval	method	simulation::model::letters::ModelSystem::package_clause_letters_for_use
@@ -2690,38 +2688,10 @@ baseline	fsl-eval-kernel	method	fairness::constraint::Constraint::weak
 baseline	fsl-eval-kernel	reexport	Canonicalizer::object_with
 baseline	fsl-eval-kernel	reexport	Canonicalizer::written
 baseline	fsl-eval-kernel	reexport	Enc::shared
-baseline	fsl-export	enum	evidence::replay::ReplayMismatch
-baseline	fsl-export	function	evidence::settle::settle_reproduction
 baseline	fsl-export	function	evidence::settle::settle_trace
-baseline	fsl-export	function	evidence::tlc::decode_trace
 baseline	fsl-export	method	Unlowered::new
 baseline	fsl-export	method	evidence::derivation::Assembled::export
 baseline	fsl-export	method	evidence::outcome::EvidenceOutcome::document
-baseline	fsl-export	module	evidence::replay
-baseline	fsl-export	module	evidence::tlc
-baseline	fsl-export	struct	evidence::tlc::InvalidTrace
-baseline	fsl-export	struct	evidence::tlc::Trace
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::AbsentModelType
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::ExpansionRefused
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::InitialStateMismatch
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::InternalTarget
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::InvalidQualifiedName
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoCandidateBinding
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoInitialObservation
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoModelState
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoObligationIdentity
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoReplaySubject
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoStateKey
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoSuccessorKey
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NoTemporalClause
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NotAModelReference
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NotATransition
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NotAnIdentifier
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::NotReproduced
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::StateNotAdmitted
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::StateNotBound
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::StateNotDecoded
-baseline	fsl-export	variant	evidence::replay::ReplayMismatch::StateNotEncoded
 baseline	fsl-forms	enum	spans::SpansMismatch
 baseline	fsl-forms	field	dispatch::FormsRefusal::recoveries
 baseline	fsl-forms	field	dispatch::FormsRefusal::span
@@ -4423,7 +4393,6 @@ baseline	fsl-replay-settle	field	model_check::refinement_settle::RefinementRecor
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::basis
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::canonical_refusal
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::checker
-baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::counterexample
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::execution
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::load_buffering_diagnostics
 baseline	fsl-replay-settle	field	model_check::settle::record::ModelCheckRecord::truth
@@ -10447,7 +10416,6 @@ baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope:
 baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope::zone_certificate
 baseline	fsl-replay-base	method	model_check::subject_identity::SubjectIdentity::universe
 baseline	fsl-replay-base	method	outcome::accounting::AccountingCount::get
-baseline	fsl-replay-base	method	outcome::accounting::AccountingCount::new
 baseline	fsl-replay-base	method	outcome::accounting::AccountingDiagnostics::new
 baseline	fsl-replay-base	method	outcome::accounting::AccountingDiagnostics::stream
 baseline	fsl-replay-base	method	outcome::accounting::AccountingRecord::add_fingerprint_key_inputs
@@ -10664,7 +10632,6 @@ baseline	fsl-replay-base	trait-item	outcome::counterexample::ProtocolCounterexam
 baseline	fsl-replay-base	trait-item	outcome::counterexample::ProtocolCounterexampleWireExt::stem
 baseline	fsl-replay-base	trait-item	outcome::counterexample::ProtocolCounterexampleWireExt::steps
 baseline	fsl-replay-base	trait-item	outcome::counterexample::ProtocolCounterexampleWireExt::terminal_stutter
-baseline	fsl-replay-base	trait-item	outcome::counterexample::Spelling::recovery_summary
 baseline	fsl-replay-base	trait-item	outcome::diagnostic::OutcomeDiagnosticExt::from_compile_refusal_diagnostics_for_operation
 baseline	fsl-replay-base	trait-item	outcome::diagnostic::OutcomeDiagnosticExt::from_compile_refusal_for_operation
 baseline	fsl-replay-base	trait-item	outcome::diagnostic::OutcomeDiagnosticExt::project_source_diagnostic
@@ -13152,17 +13119,7 @@ baseline	fsl-replay-base	field	model_check::hyper_smt_outcome::HyperQueryRequest
 baseline	fsl-engine-protocol	struct	protocol_analysis::finite_replay::RefutedClaim
 # QSL-4555; coordinator 170d7281; fsl-replay-certificate-check/src/certificate/clock_selection.rs:80
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::temporal_clause_with_source
-# QSL-4555; coordinator 170d7281; TYPE-ONLY ModelTraceRefusal; fsl-replay-certificate-check/src/trace_refusal.rs:77
-baseline	fsl-replay-certificate-check	reexport	model_check::replay::ModelTraceRefusal::ClockSelection
-# QSL-4555; coordinator 170d7281; TYPE-ONLY ModelTraceRefusal; fsl-replay-certificate-check/src/trace_refusal.rs:415
-baseline	fsl-replay-certificate-check	reexport	model_check::replay::ModelTraceRefusal::Encoding
 # QSL-4555; coordinator 170d7281; EXACT MARKER TEST INTERFACE fsl-analyze/tests/it/state_graph_settle.rs:545
 baseline	fsl-analyze	function	model_check::graph_settlement::settle_state_graph_run
 # QSL-4555; coordinator 170d7281 group 2b -> 1; fsl-analyze/src/analyze/items.rs:1650
 baseline	fsl-replay-settle	field	settle::zone_check::TimedRefinementProofData::max_clocks
-# QSL-4555; coordinator 55fd77a1; EXACT MARKER TEST INTERFACE fsl-analyze/tests/it/state_graph_settle.rs:545; parent uses existing test-support gate
-baseline	fsl-analyze	variant	model_check::graph_settlement::StateGraphPipelineRefusal::AcquisitionShape
-# QSL-4555; coordinator 55fd77a1; EXACT MARKER TEST INTERFACE fsl-analyze/tests/it/state_graph_settle.rs:545; parent uses existing test-support gate
-baseline	fsl-analyze	variant	model_check::graph_settlement::StateGraphPipelineRefusal::Engine
-# QSL-4555; coordinator 55fd77a1; EXACT MARKER TEST INTERFACE fsl-analyze/tests/it/state_graph_settle.rs:545; parent uses existing test-support gate
-baseline	fsl-analyze	variant	model_check::graph_settlement::StateGraphPipelineRefusal::Settlement
