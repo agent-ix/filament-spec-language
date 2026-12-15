@@ -88,6 +88,10 @@ pub fn settle_timed_graph_completion<'a>(
     {
         return Ok((None, completion));
     }
+    let replay = match replay {
+        Some(Err(refusal)) => return Err((completion, refusal)),
+        original => original,
+    };
     let result = (|| {
         let request = completion.request();
         let (claim, over) = match &request.item {
@@ -101,7 +105,6 @@ pub fn settle_timed_graph_completion<'a>(
         if request.model != reading.model
             || request.max_clocks != reading.max_clocks
             || reading.digital
-            || request.identity != method.limits.identity
         {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "timed_subject",
