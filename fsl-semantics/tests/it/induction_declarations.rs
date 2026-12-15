@@ -20,6 +20,81 @@ predicate Extends(a: Integer, b: Integer): Boolean { b = a + 1 }
 function Measure(x: Integer): Integer pure { x }
 ";
 const COMPLETE: &str = "induction I of Holds { base IsBase; step Extends; order Measure; }\n";
+const SECOND: &str = "induction J of Holds { base IsBase; step Extends; order Measure; }\n";
+
+fn assert_duplicate_property(error: &InductionRefusal, text: &str) {
+    assert_eq!(error.code(), Code::ConflictingDeclaration);
+    assert_eq!(error.cause(), "duplicate-declaration");
+    let InductionRefusal::DuplicateProperty {
+        first,
+        second,
+        span,
+    } = error
+    else {
+        panic!("expected two inductions of Holds: {error:?}");
+    };
+    assert_eq!((first.as_str(), second.as_str()), ("I", "J"));
+    assert_eq!(&text[span.start..span.end], "J");
+}
+
+#[trace("FR-1064-AC-11", "TC-3304")]
+#[test]
+fn only_an_admitted_induction_reserves_the_property() {
+    let both = format!("{COMPLETE}{SECOND}");
+    assert_duplicate_property(
+        &refusal(&both),
+        &raw_source(&format!("{DEFINITIONS}{both}")),
+    );
+    let malformed = format!("induction I of Holds {{ base IsBase; order Measure; }}\n{SECOND}");
+    assert!(matches!(
+        refusal(&malformed),
+        InductionRefusal::MissingMember { .. }
+    ));
+}
+
+#[trace("FR-1064-AC-11", "TC-3304")]
+#[test]
+fn a_second_induction_in_another_unit_names_both_declarations() {
+    let document = config_version_document(
+        attempt_update_modifies_version_number(),
+        Vec::new(),
+        Vec::new(),
+        json!([]),
+    );
+    let primary =
+        format!("profile Complete = \"filament.value.complete/v1\";\n{DEFINITIONS}{COMPLETE}");
+    let secondary = format!("profile Complete = \"filament.value.complete/v1\";\n{SECOND}");
+    let declarations = crate::model_operations::assemble_units(
+        &[("primary", &primary), ("secondary", &secondary)],
+        &[&document],
+    );
+    let errors = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::reward_evaluator::ZeroRewardEvaluator,
+        )
+        .expect_err("the property already has an induction in primary");
+    let [error] = errors.as_slice() else {
+        panic!("expected one refusal: {errors:?}")
+    };
+    let CheckCause::Abstraction(cause) = error.cause.as_ref() else {
+        panic!("{error:?}")
+    };
+    let AbstractionRefusal::Induction(reason) = cause.as_ref() else {
+        panic!("{error:?}")
+    };
+    assert_eq!(
+        declarations
+            .region(&error.location)
+            .unwrap()
+            .source()
+            .identity(),
+        "secondary"
+    );
+    let source = format!("language \"ix:native\" edition \"1-draft\";\n{secondary}\n");
+    assert_duplicate_property(reason, &source);
+}
 
 fn raw_source(body: &str) -> String {
     format!(

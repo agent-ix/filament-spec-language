@@ -18,7 +18,7 @@ use fsl_forms::{DeclaredName, InductionDeclarationForm, InductionMemberKind};
 use fsl_foundation::{Code, Span};
 use ix_trace_rs::implements;
 
-use super::{SourceCheckedGraph, Signature};
+use super::{Signature, SourceCheckedGraph};
 
 /// What a refused name or shape was written for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -61,6 +61,15 @@ pub enum InductionRefusal {
         first: Span,
         /// The repeated declaration's name span.
         second: Span,
+    },
+    /// Two valid declarations target the same property node.
+    DuplicateProperty {
+        /// The first induction's name.
+        first: String,
+        /// The later induction's name.
+        second: String,
+        /// The later name's span.
+        span: Span,
     },
     /// A name that resolves to no function of the unit.
     MissingName {
@@ -106,7 +115,9 @@ impl InductionRefusal {
     pub fn code(&self) -> Code {
         match self {
             Self::MissingName { .. } => Code::MissingDeclaration,
-            Self::DuplicateName { .. } => Code::ConflictingDeclaration,
+            Self::DuplicateName { .. } | Self::DuplicateProperty { .. } => {
+                Code::ConflictingDeclaration
+            }
             Self::MissingMember { .. }
             | Self::DuplicateMember { .. }
             | Self::NotPredicate { .. }
@@ -119,7 +130,7 @@ impl InductionRefusal {
     pub fn cause(&self) -> &'static str {
         match self {
             Self::MissingName { .. } => "missing-name",
-            Self::DuplicateName { .. } => "duplicate-declaration",
+            Self::DuplicateName { .. } | Self::DuplicateProperty { .. } => "duplicate-declaration",
             Self::MissingMember { .. }
             | Self::DuplicateMember { .. }
             | Self::NotPredicate { .. }
@@ -132,6 +143,7 @@ impl InductionRefusal {
     pub fn span(&self) -> Span {
         match self {
             Self::MissingMember { span, .. }
+            | Self::DuplicateProperty { span, .. }
             | Self::MissingName { span, .. }
             | Self::NotPredicate { span, .. }
             | Self::OrderNotWellFounded { span, .. }
@@ -231,6 +243,7 @@ impl SourceCheckedGraph {
         let mut checked = Vec::new();
         let mut refusals = Vec::new();
         let mut names = std::collections::BTreeMap::new();
+        let mut properties = std::collections::BTreeMap::new();
         for (index, form) in self.induction_forms.iter().enumerate() {
             if let Some(first) = names.insert(form.name.name.clone(), form.name.span) {
                 refusals.push((
@@ -244,7 +257,20 @@ impl SourceCheckedGraph {
                 continue;
             }
             match self.check_induction(form) {
-                Ok(induction) => checked.push(induction),
+                Ok(induction) => match properties.entry(induction.property.clone()) {
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        slot.insert(&form.name.name);
+                        checked.push(induction);
+                    }
+                    std::collections::btree_map::Entry::Occupied(slot) => refusals.push((
+                        index,
+                        InductionRefusal::DuplicateProperty {
+                            first: (*slot.get()).clone(),
+                            second: form.name.name.clone(),
+                            span: form.name.span,
+                        },
+                    )),
+                },
                 Err(refusal) => refusals.push((index, refusal)),
             }
         }

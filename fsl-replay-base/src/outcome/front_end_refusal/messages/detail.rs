@@ -252,6 +252,9 @@ fn induction_text(refusal: &InductionRefusal) -> String {
         InductionRefusal::DuplicateName { name, .. } => {
             format!("induction `{name}` is declared twice")
         }
+        InductionRefusal::DuplicateProperty { first, second, .. } => {
+            format!("inductions `{first}` and `{second}` target the same property")
+        }
         InductionRefusal::MissingName { what, name, .. } => {
             format!(
                 "the {} `{name}` names no declaration",
