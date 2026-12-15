@@ -21,6 +21,9 @@ use serde_json::json;
 use crate::clause_item::world;
 use crate::model_world::World;
 
+#[path = "plan/fault_ownership.rs"]
+mod fault_ownership;
+
 fn execute_plan(
     package: &fsl_package::CheckedPackage, document: &VerificationPlan,
     inputs: &PlanInputs<'_>, engines: &Engines, negotiate: &dyn Negotiate,
