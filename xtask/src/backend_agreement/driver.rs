@@ -390,6 +390,15 @@ fn retain_resolution(
     };
     for item in resolved {
         let (index, detail, tool_failure) = match item {
+            ResolvedItem::SelectionStopped(stop, bound) => {
+                let refusal =
+                    fsl_analyze::analyze::AnalyzeRefusal::ProtocolSelection { stop, bound };
+                let failure = json!({"diagnostics":refusal.document().diagnostics()});
+                return (
+                    Vec::new(),
+                    vec![failed_vector(vector, Settlement::NotCompared, failure)],
+                );
+            }
             ResolvedItem::Claim(claim) => {
                 claims.push(*claim);
                 continue;

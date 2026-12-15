@@ -1768,6 +1768,9 @@ fn decoded_probabilistic_input<'a>(
 
 /// One item as [`resolve_items`] resolved it.
 pub enum ResolvedItem {
+    /// Request-wide selection failed before negotiation. This is returned
+    /// alone, with the original expansion stop and its bound, never as a claim.
+    SelectionStopped(fsl_eval::simulation::ExpansionStop, Option<u64>),
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
     /// A resolved claim whose unavailable input settles before negotiation,
@@ -2850,7 +2853,8 @@ fn resolve_derived(
             {
                 Some(claim)
             }
-            ResolvedItem::Claim(_)
+            ResolvedItem::SelectionStopped(..)
+            | ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
             | ResolvedItem::SettledClaim { .. }
@@ -3857,6 +3861,9 @@ fn default_items(
             resolved.len(),
         )
     };
+    if matches!(derived.as_slice(), [ResolvedItem::SelectionStopped(..)]) {
+        return derived;
+    }
     resolved.extend(derived);
     let first = resolved.len();
     let written =
@@ -3983,7 +3990,8 @@ fn derived_items_for_selections(
             {
                 Some(claim.item.claim.clone())
             }
-            ResolvedItem::Claim(_)
+            ResolvedItem::SelectionStopped(..)
+            | ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
             | ResolvedItem::SettledClaim { .. }
@@ -4125,8 +4133,6 @@ fn protocol_derived_items(
     let Some(facts) = graph.protocol_facts_of(checked) else {
         return Vec::new();
     };
-    let non_atomic =
-        super::protocol_item::has_non_atomic_access(package, admission, limits, &binding);
     let occurrences: Vec<OccurrenceKey> = authored
         .iter()
         .filter_map(|resolved| match resolved {
@@ -4139,13 +4145,22 @@ fn protocol_derived_items(
             {
                 Some(claim.item.claim.clone())
             }
-            ResolvedItem::Claim(_)
+            ResolvedItem::SelectionStopped(..)
+            | ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
             | ResolvedItem::SettledClaim { .. }
             | ResolvedItem::Simulation(_) => None,
         })
         .collect();
+    if occurrences.is_empty() {
+        return Vec::new();
+    }
+    let non_atomic =
+        match super::protocol_item::has_non_atomic_access(package, admission, limits, &binding) {
+            Ok(candidate) => candidate,
+            Err((stop, bound)) => return vec![ResolvedItem::SelectionStopped(stop, bound)],
+        };
     let requirements = fsl_semantics::family::Requirements::new(
         Capability::TemporalSatisfaction,
         fsl_semantics::family::ClaimExtent::Bounded,
@@ -5229,10 +5244,7 @@ fn with_settlement<'a, R>(
             &claim.item,
             super::claim_item_family(package, &claim.item),
         ),
-        ResolvedItem::Simulation(_)
-        | ResolvedItem::Composition(_)
-        | ResolvedItem::SettledClaim { .. }
-        | ResolvedItem::Settled { .. } => false,
+        _ => false,
     });
     if requires_function_invocation {
         match invocation.as_ref() {
@@ -6143,6 +6155,9 @@ fn negotiate_items(
     for resolved in items {
         let unavailable_input = matches!(&resolved, ResolvedItem::SettledClaim { .. });
         let (claim, owner, before, required, named, native) = match resolved {
+            ResolvedItem::SelectionStopped(stop, bound) => {
+                return Err(super::AnalyzeRefusal::ProtocolSelection { stop, bound }.into());
+            }
             ResolvedItem::Simulation(item) => {
                 simulations.push(*item);
                 continue;
@@ -7067,7 +7082,9 @@ fn refuse_clock_claim_items(
                 Some(claim.claim_name.as_str())
             }
             ResolvedItem::Settled { claim_name, .. } => claim_name.as_deref(),
-            ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => None,
+            ResolvedItem::SelectionStopped(..)
+            | ResolvedItem::Simulation(_)
+            | ResolvedItem::Composition(_) => None,
         }
     }
     let claims = package.checked().probabilistic_model();

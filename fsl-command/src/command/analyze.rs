@@ -2799,6 +2799,16 @@ fn with_settled_items<'u, R>(
         &routed.limits,
         &protocol_ordinals,
     );
+    routed
+        .limits
+        .engines
+        .admit_source_items(
+            package,
+            &binding,
+            routed.items.as_deref().unwrap_or_default(),
+            &resolved,
+        )
+        .map_err(admission_cause)?;
     for item in &mut resolved {
         if let ResolvedItem::Claim(claim) = item {
             if let Some(fsl_analyze::analyze::ItemForm::FiniteHyper(form)) = &mut claim.item.form {
@@ -2812,16 +2822,6 @@ fn with_settled_items<'u, R>(
             }
         }
     }
-    routed
-        .limits
-        .engines
-        .admit_source_items(
-            package,
-            &binding,
-            routed.items.as_deref().unwrap_or_default(),
-            &resolved,
-        )
-        .map_err(admission_cause)?;
     let model = fsl_eval::simulation::model::ModelCheckInput::source(package);
     let requires_function_target = resolved.iter().any(|resolved| match resolved {
         ResolvedItem::Claim(claim) => fsl_analyze::analyze::claim_requires_function_invocation(
@@ -2830,7 +2830,8 @@ fn with_settled_items<'u, R>(
             &claim.item,
             fsl_analyze::analyze::claim_item_family(package, &claim.item),
         ),
-        ResolvedItem::Simulation(_)
+        ResolvedItem::SelectionStopped(..)
+        | ResolvedItem::Simulation(_)
         | ResolvedItem::Composition(_)
         | ResolvedItem::SettledClaim { .. }
         | ResolvedItem::Settled { .. } => false,

@@ -1295,10 +1295,7 @@ fn with_package_settlement<R>(
                     family(item_kind, &claim.item.claim),
                 )
             }
-            ResolvedItem::Simulation(_)
-            | ResolvedItem::Composition(_)
-            | ResolvedItem::SettledClaim { .. }
-            | ResolvedItem::Settled { .. } => false,
+            _ => false,
         })
     });
     if needs_invocation
@@ -5294,7 +5291,10 @@ fn append_protocol_defaults(
             &protocol,
         )
     };
-    if has_race_candidate().unwrap_or(false) {
+    let candidate = has_race_candidate().transpose().map_err(|(stop, bound)| {
+        AnalyzeDocumentError::from(super::super::AnalyzeRefusal::ProtocolSelection { stop, bound })
+    })?;
+    if candidate == Some(true) {
         items.push(derived(
             protocol.to_owned(),
             super::ItemKindSelection::RaceFreedom,
