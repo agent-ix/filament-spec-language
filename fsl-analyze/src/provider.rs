@@ -1742,11 +1742,30 @@ pub enum ProviderVerdict {
     Unknown,
 }
 
-/// The typed owner input a provider supplies when its terminal is a refusal.
+/// A checked index into the original plugin result array.
+///
+/// Construct this from the result slice inspected by the owner reader so an
+/// offset cannot be paired with an unrelated count.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProviderResultArrayOffset(usize);
+
+impl ProviderResultArrayOffset {
+    /// Constructs an offset only when it identifies an entry in `results`.
+    #[implements("FR-290-AC-11")]
+    pub fn new<T>(results: &[T], index: usize) -> Option<Self> {
+        results.get(index).map(|_| Self(index))
+    }
+
+    fn index(self) -> usize {
+        self.0
+    }
+}
+
+/// The typed owner input a provider supplies with an admitted terminal.
 /// FSL selects the terminal and associates it with the routed native item.
 #[derive(Debug)]
 pub enum ProviderPluginInput {
-    /// An owner-validated terminal value and its owner diagnostic, when one is present.
+    /// An owner-validated plugin terminal and its owner diagnostic, when one is present.
     Terminal {
         /// The shared typed terminal value; no wire `Value` is reinterpreted here.
         value: Box<fsl_replay::TerminalValue>,
@@ -1762,8 +1781,10 @@ pub enum ProviderPluginInput {
     ResultRefusal {
         /// The typed reader refusal.
         refusal: fsl_replay::PluginResultRefusal,
-        /// The index in the provider's result array.
-        result_index: usize,
+        /// The index in the provider's result array. The enclosing answer's
+        /// accounting record separately identifies its provider-local request
+        /// position.
+        result_index: ProviderResultArrayOffset,
         /// The spelling or JSON kind received by the reader.
         received: String,
     },
@@ -2060,10 +2081,10 @@ pub(crate) fn plugin_result_refusal(
     refusal: fsl_replay::PluginResultRefusal,
     request_index: RequestIndex,
     backend: BackendId,
-    result_index: usize,
+    result_index: ProviderResultArrayOffset,
     received: &str,
 ) -> ProviderReport {
-    let diagnostic = refusal.diagnostic(result_index, received);
+    let diagnostic = refusal.diagnostic(result_index.index(), received);
     let record = refusal.record(request_index, backend);
     admitted_owner_result(record, Some(diagnostic))
 }
@@ -2696,7 +2717,7 @@ type Group<'g, 'w> = (
 /// route to, after routing and negotiation (FR-635), and return each item's
 /// answer. Nothing is sent once `cancel` has fired: `run` settles every
 /// item of a cancelled handle `incomplete`.
-#[implements("FR-1065-AC-9", "FR-968-AC-5", "FSpec-FR-347-AC-2")]
+#[implements("FR-1065-AC-9", "FR-968-AC-5", "FR-290-AC-11", "FSpec-FR-347-AC-2")]
 pub(crate) fn settle_items(
     engines: &Engines,
     items: &[AnalyzeItem<'_>],
@@ -2874,19 +2895,23 @@ pub(crate) fn settle_items(
                     continue;
                 }
             };
-            let refusal_index = match answer.plugin.as_ref() {
-                Some(ProviderPluginInput::ResultRefusal { result_index, .. }) => {
-                    Some(*result_index)
-                }
+            let refusal_request_position = match answer.plugin.as_ref() {
                 Some(ProviderPluginInput::EntryRefusal { refusal, .. }) => Some(refusal.item_index),
                 Some(
                     ProviderPluginInput::Terminal { .. }
+                    | ProviderPluginInput::ResultRefusal { .. }
                     | ProviderPluginInput::Diagnostic(_)
                     | ProviderPluginInput::ScalarSmtInconclusive(_),
                 )
                 | None => None,
             };
-            if refusal_index.is_some_and(|refusal_index| refusal_index != local_position) {
+            // EntryRefusal.item_index is a provider-local request position.
+            // ResultRefusal.result_index points into the provider's result
+            // array; the answer's accounting identity above already binds it
+            // to this request position, so these coordinates must stay apart.
+            if refusal_request_position
+                .is_some_and(|request_position| request_position != local_position)
+            {
                 settled.insert(
                     index,
                     Err(Refusal::Failed(CatalogCode::new(
@@ -3153,7 +3178,7 @@ fn scalar_smt_inconclusive_record(
 
 /// Settle owner-validated plugin input using FSL's routed item identity and
 /// terminal constructors. No wire value or diagnostic is reconstructed.
-#[implements("FR-281-AC-27")]
+#[implements("FR-281-AC-27", "FR-290-AC-8")]
 fn settle_plugin_terminal(
     value: fsl_replay::TerminalValue,
     diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
@@ -3169,13 +3194,24 @@ fn settle_plugin_terminal(
             InternalFault::new("external-provider", "decline-diagnostic-missing").catalog_code(),
         )));
     }
-    let record =
-        TerminalRecord::from_plugin_refusal_value(index, backend, value).map_err(|_| {
-            Refusal::Failed(
-                InternalFault::new("external-provider", "plugin-terminal-not-a-refusal")
-                    .catalog_code(),
-            )
-        })?;
+    let record = match value {
+        fsl_replay::TerminalValue::Inconclusive(cause) => {
+            TerminalRecord::from_plugin_inconclusive(index, backend, cause).map_err(|_| {
+                Refusal::Failed(
+                    InternalFault::new("external-provider", "plugin-terminal-not-a-refusal")
+                        .catalog_code(),
+                )
+            })?
+        }
+        value => {
+            TerminalRecord::from_plugin_refusal_value(index, backend, value).map_err(|_| {
+                Refusal::Failed(
+                    InternalFault::new("external-provider", "plugin-terminal-not-a-refusal")
+                        .catalog_code(),
+                )
+            })?
+        }
+    };
     Ok(admitted_owner_result(record, diagnostic))
 }
 
