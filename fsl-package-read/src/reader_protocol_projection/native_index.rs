@@ -58,12 +58,13 @@ use super::preparation::native_type::{InputLoan, NativeTypePreparation, NativeTy
 use std::cell::RefCell;
 
 pub(crate) trait NativeLookup: NativeTypeProvision {
+    fn text(&self, value: &str) -> Result<String, TypeError>;
     fn binders<'p>(
         &self,
         package: &'p CheckedPackageV2,
         scope: &CheckedTerm,
         name: Option<&str>,
-    ) -> Result<Vec<&'p CheckedSemanticNodeV2>, TypeError>;
+    ) -> Result<Vec<&'p CheckedSemanticNodeV2>, BuildError>;
     fn references<'p>(&self, term: &'p CheckedTerm) -> Result<Vec<&'p CheckedNodeId>, TypeError>;
     fn rational(
         &self,
@@ -147,44 +148,44 @@ impl InputLoan for LookupPreparation<'_, '_, '_> {
 }
 
 impl NativeLookup for LookupPreparation<'_, '_, '_> {
+    fn text(&self, value: &str) -> Result<String, TypeError> {
+        self.work(value.len())?;
+        self.storage(1, value.len())?;
+        self.permit(value.len())?;
+        let mut result = String::new();
+        self.allocation(result.try_reserve_exact(value.len()))?;
+        result.push_str(value);
+        Ok(result)
+    }
     fn binders<'p>(
         &self,
         package: &'p CheckedPackageV2,
         scope: &CheckedTerm,
         name: Option<&str>,
-    ) -> Result<Vec<&'p CheckedSemanticNodeV2>, TypeError> {
+    ) -> Result<Vec<&'p CheckedSemanticNodeV2>, BuildError> {
         let mut found = Vec::new();
         crate::introduced_binders::reach_term_input(
-            &mut |id| {
-                self.node(package, id)
-                    .map_err(|_| WireGraphPreparationError::Denied)
-            },
+            &mut |id| self.node(package, id).map_err(BuildError::from),
             scope,
             name,
             &mut |node| {
                 if let Some(wanted) = name {
-                    self.work(1)
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
+                    self.work(1).map_err(BuildError::from)?;
                     let Some(actual) = parameter_name(&node.body) else {
                         return Ok(());
                     };
-                    self.work(actual.len())
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
-                    self.work(wanted.len())
-                        .map_err(|_| WireGraphPreparationError::Denied)?;
+                    self.work(actual.len()).map_err(BuildError::from)?;
+                    self.work(wanted.len()).map_err(BuildError::from)?;
                     if actual != wanted {
                         return Ok(());
                     }
                 }
-                MapFunding::Native(self)
-                    .room(&mut found)
-                    .map_err(|_| WireGraphPreparationError::Denied)?;
+                MapFunding::Native(self).room(&mut found)?;
                 found.push(node);
                 Ok(())
             },
             self,
-        )
-        .map_err(|_| TypeError::Preparation)?;
+        )?;
         Ok(found)
     }
     fn references<'p>(&self, term: &'p CheckedTerm) -> Result<Vec<&'p CheckedNodeId>, TypeError> {

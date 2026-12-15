@@ -21,7 +21,7 @@ pub(crate) use preparation::caller::{
     preparation_finish, AdmissionStopped, PreparationCaller, ReaderProvision,
 };
 pub(crate) use preparation::compare_node_ids;
-use preparation::map_funding::MapFunding;
+use preparation::map_funding::{MapFunding, TypeInspectionFunding};
 use preparation::node_map::NodeMap;
 pub(crate) mod native_index;
 pub(crate) use native_index::LookupPreparation;
@@ -257,33 +257,32 @@ impl ReaderProtocolProjection {
         types: &TypeEnvironment,
         caller: &dyn ReaderProvision,
     ) -> Result<bool, AdmissionStopped> {
-        self.has_unrepresented_types_funded(types, MapFunding::Diagnostic(caller))
-            .map_err(|_| AdmissionStopped)
+        self.has_unrepresented_types_funded(types, caller)
     }
 
-    fn has_unrepresented_types_funded(
+    fn has_unrepresented_types_funded<F: TypeInspectionFunding>(
         &self,
         types: &TypeEnvironment,
-        caller: MapFunding<'_>,
-    ) -> Result<bool, BuildError> {
+        caller: F,
+    ) -> Result<bool, F::Error> {
         #[derive(Clone, Copy)]
         enum Pending<'a> {
             Type(&'a ValueType),
             Declaration(&'a NodeKey),
         }
         #[implements("FR-226-AC-13")]
-        fn push<'a>(
+        fn push<'a, F: TypeInspectionFunding>(
             pending: &mut Vec<Pending<'a>>,
             value: Pending<'a>,
-            caller: MapFunding<'_>,
-        ) -> Result<(), BuildError> {
-            caller.work(1)?;
-            caller.room(pending)?;
+            caller: F,
+        ) -> Result<(), F::Error> {
+            caller.inspection_work(1)?;
+            caller.inspection_room(pending)?;
             pending.push(value);
             Ok(())
         }
         for node in &self.nodes {
-            caller.work(1)?;
+            caller.inspection_work(1)?;
             let mut pending = Vec::new();
             push(&mut pending, Pending::Type(&node.value_type), caller)?;
             if let NodeKind::Case { declaration, .. } | NodeKind::UnionValue { declaration, .. } =
@@ -293,7 +292,7 @@ impl ReaderProtocolProjection {
             }
             let mut visited: Vec<&NodeKey> = Vec::new();
             while let Some(value) = pending.pop() {
-                caller.work(1)?;
+                caller.inspection_work(1)?;
                 // The native predicate borrows wrappers and preserves the
                 // original sealed-union resolver. Its original error unwinds
                 // unchanged; no materialized runtime type is constructed.
@@ -301,13 +300,13 @@ impl ReaderProtocolProjection {
                 let value_type = match value {
                     Pending::Type(value_type) => value_type,
                     Pending::Declaration(key) => {
-                        declaration_type = ValueType::Composite(caller.copy_key(key)?);
+                        declaration_type = ValueType::Composite(caller.inspection_copy_key(key)?);
                         &declaration_type
                     }
                 };
-                if !types
-                    .runtime_type_is_representable_with_work(value_type, &mut || caller.work(1))?
-                {
+                if !types.runtime_type_is_representable_with_work(value_type, &mut || {
+                    caller.inspection_work(1)
+                })? {
                     return Ok(true);
                 }
                 match value {
@@ -323,7 +322,7 @@ impl ReaderProtocolProjection {
                     Pending::Type(ValueType::Composite(key)) | Pending::Declaration(key) => {
                         let mut seen = false;
                         for previous in &visited {
-                            if caller.compare_keys(previous, key)?.is_eq() {
+                            if caller.inspection_compare_keys(previous, key)?.is_eq() {
                                 seen = true;
                                 break;
                             }
@@ -331,10 +330,12 @@ impl ReaderProtocolProjection {
                         if seen {
                             continue;
                         }
-                        caller.room(&mut visited)?;
+                        caller.inspection_room(&mut visited)?;
                         visited.push(key);
                         let Some(declaration) = types
-                            .composite_with_work(caller.copy_key(key)?, &mut || caller.work(1))?
+                            .composite_with_work(caller.inspection_copy_key(key)?, &mut || {
+                                caller.inspection_work(1)
+                            })?
                         else {
                             return Ok(true);
                         };
@@ -1441,7 +1442,7 @@ fn first_refusal(
     }
 }
 
-enum BuildError {
+pub(crate) enum BuildError {
     /// Private unwind; the paid entry owns the unchanged first error.
     Preparation,
     Unsupported {
@@ -1461,6 +1462,12 @@ enum BuildError {
 impl From<InternalFault> for BuildError {
     fn from(fault: InternalFault) -> Self {
         Self::Fault(fault)
+    }
+}
+
+impl From<AdmissionStopped> for BuildError {
+    fn from(AdmissionStopped: AdmissionStopped) -> Self {
+        Self::Preparation
     }
 }
 
@@ -1785,10 +1792,10 @@ impl<'wire> WireIndex<'wire> {
             Some(caller) => {
                 let mut selected = None;
                 for (candidate, decision) in self.equality.iter() {
-                    caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    caller.work(1).map_err(BuildError::from)?;
                     if caller
                         .compare(candidate, id)
-                        .map_err(|_| BuildError::Preparation)?
+                        .map_err(BuildError::from)?
                         .is_eq()
                     {
                         selected = Some(decision);
@@ -1911,7 +1918,7 @@ impl<'wire> WireIndex<'wire> {
         if let Some(caller) = caller {
             caller
                 .admit_key_index(key, self.ids.len())
-                .map_err(|_| BuildError::Preparation)?;
+                .map_err(BuildError::from)?;
         }
         Ok(self.id(key))
     }
@@ -1958,21 +1965,17 @@ impl<'wire> WireIndex<'wire> {
                 .id_using(binder, preparation)?
                 .ok_or_else(|| fault("reader-protocol-binder-is-retained"))?;
             let id = match preparation {
-                Some(caller) => caller.copy_id(id).map_err(|_| BuildError::Preparation)?,
+                Some(caller) => caller.copy_id(id).map_err(BuildError::from)?,
                 None => id.clone(),
             };
-            locals
-                .insert(0, id, slot, funding)
-                .map_err(|_| BuildError::Preparation)?;
+            locals.insert(0, id, slot, funding)?;
             let key = match preparation {
                 Some(caller) => {
                     caller
                         .admit_key_index(binder, local_keys.len())
-                        .map_err(|_| BuildError::Preparation)?;
-                    caller.storage(256).map_err(|_| BuildError::Preparation)?;
-                    caller
-                        .copy_key(binder)
-                        .map_err(|_| BuildError::Preparation)?
+                        .map_err(BuildError::from)?;
+                    caller.storage(256).map_err(BuildError::from)?;
+                    caller.copy_key(binder).map_err(BuildError::from)?
                 }
                 None => binder.clone(),
             };
@@ -1998,13 +2001,11 @@ impl<'wire> WireIndex<'wire> {
         } else {
             builder.read_functions(root)?;
             let id = match preparation {
-                Some(caller) => caller.copy_id(root).map_err(|_| BuildError::Preparation)?,
+                Some(caller) => caller.copy_id(root).map_err(BuildError::from)?,
                 None => root.clone(),
             };
             if let Some(caller) = preparation {
-                caller
-                    .storage(256 + 8)
-                    .map_err(|_| BuildError::Preparation)?;
+                caller.storage(256 + 8).map_err(BuildError::from)?;
             }
             builder.project_tree(NodeRequest {
                 owner: 0,
@@ -2076,8 +2077,7 @@ impl<'wire> WireIndex<'wire> {
         builder.read_functions(root)?;
         let selected = *builder
             .function_indexes
-            .get(0, root, funding)
-            .map_err(|_| BuildError::Preparation)?
+            .get(0, root, funding)?
             .ok_or_else(|| fault("reader-selected-function-is-in-function-table"))?;
         let function = builder
             .functions
@@ -3306,7 +3306,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn work(&self, units: usize) -> Result<(), BuildError> {
         if let Some(caller) = self.preparation {
-            caller.work(units).map_err(|_| BuildError::Preparation)?;
+            caller.work(units).map_err(BuildError::from)?;
         } else if let Some(native) = self.index.native {
             native.work(units).map_err(BuildError::from)?;
         }
@@ -3316,7 +3316,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn storage(&self, bytes: usize) -> Result<(), BuildError> {
         if let Some(caller) = self.preparation {
-            caller.storage(bytes).map_err(|_| BuildError::Preparation)?;
+            caller.storage(bytes).map_err(BuildError::from)?;
         } else if let Some(native) = self.index.native {
             native.storage(1, bytes).map_err(BuildError::from)?;
             native.permit(bytes).map_err(BuildError::from)?;
@@ -3330,10 +3330,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         if let Some(caller) = self.preparation {
             caller
                 .storage(std::mem::size_of::<T>())
-                .map_err(|_| BuildError::Preparation)?;
+                .map_err(BuildError::from)?;
             caller
                 .allocation(list.try_reserve_exact(1))
-                .map_err(|_| BuildError::Preparation)?;
+                .map_err(BuildError::from)?;
         } else if let Some(native) = self.index.native {
             let width = std::mem::size_of::<T>();
             native.storage(1, width).map_err(BuildError::from)?;
@@ -3384,9 +3384,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, BuildError> {
         match self.preparation {
-            Some(caller) => caller
-                .copy_id(original)
-                .map_err(|_| BuildError::Preparation),
+            Some(caller) => caller.copy_id(original).map_err(BuildError::from),
             None => match self.index.native {
                 Some(native) => native.copy_id(original).map_err(BuildError::from),
                 None => Ok(original.clone()),
@@ -3400,9 +3398,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         original: &filament_exact::EffectiveId,
     ) -> Result<filament_exact::EffectiveId, BuildError> {
         match self.preparation {
-            Some(caller) => caller
-                .copy_effective(original)
-                .map_err(|_| BuildError::Preparation),
+            Some(caller) => caller.copy_effective(original).map_err(BuildError::from),
             None => match self.index.native {
                 Some(native) => native.copy_effective(original).map_err(BuildError::from),
                 None => Ok(original.clone()),
@@ -3421,7 +3417,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             Some(caller) => caller
                 .compare_keys(left, right)
                 .map(|order| order.is_eq())
-                .map_err(|_| BuildError::Preparation),
+                .map_err(BuildError::from),
             None => match self.index.native {
                 Some(native) => Ok(native
                     .compare_keys(left, right)
@@ -3436,7 +3432,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         if let Some(caller) = self.preparation {
             caller
                 .admit_key_index(key, self.index.ids.len())
-                .map_err(|_| BuildError::Preparation)?;
+                .map_err(BuildError::from)?;
         }
         Ok(self.index.id(key))
     }
@@ -3444,13 +3440,11 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     fn copy_text(&self, original: &str) -> Result<String, BuildError> {
         self.work(original.len())?;
         if let Some(caller) = self.preparation {
-            caller
-                .storage(original.len())
-                .map_err(|_| BuildError::Preparation)?;
+            caller.storage(original.len()).map_err(BuildError::from)?;
             let mut text = String::new();
             caller
                 .allocation(text.try_reserve_exact(original.len()))
-                .map_err(|_| BuildError::Preparation)?;
+                .map_err(BuildError::from)?;
             text.push_str(original);
             Ok(text)
         } else if let Some(native) = self.index.native {
@@ -3472,9 +3466,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn admit_type_copy(&self, original: &ValueType) -> Result<(), BuildError> {
         if let Some(caller) = self.preparation {
-            caller
-                .admit_type_copy(original)
-                .map_err(|_| BuildError::Preparation)?;
+            caller.admit_type_copy(original).map_err(BuildError::from)?;
         } else if let Some(native) = self.index.native {
             native.admit_type_copy(original).map_err(BuildError::from)?;
         }
@@ -3484,9 +3476,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn copy_type(&self, original: &ValueType) -> Result<ValueType, BuildError> {
         match self.preparation {
-            Some(caller) => caller
-                .copy_type(original)
-                .map_err(|_| BuildError::Preparation),
+            Some(caller) => caller.copy_type(original).map_err(BuildError::from),
             None => match self.index.native {
                 Some(native) => native.copy_type(original).map_err(BuildError::from),
                 None => Ok(original.clone()),
@@ -3497,9 +3487,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn key(&self, id: &CheckedNodeId) -> Result<NodeKey, BuildError> {
         match self.preparation {
-            Some(caller) => caller
-                .key(&self.index.graph, id)
-                .map_err(|_| BuildError::Preparation),
+            Some(caller) => caller.key(&self.index.graph, id).map_err(BuildError::from),
             None => match self.index.native {
                 Some(native) => native.key(&self.index.graph, id).map_err(BuildError::from),
                 None => self.index.key(id).map_err(BuildError::Fault),
@@ -3519,7 +3507,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         match self.preparation {
             Some(caller) => caller
                 .node_kind(self.index.admitted, id)
-                .map_err(|_| BuildError::Preparation),
+                .map_err(BuildError::from),
             None => match self.index.native {
                 Some(native) => native
                     .kind(self.index.admitted, id)
@@ -3535,9 +3523,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         term: &'a CheckedTerm,
     ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, BuildError> {
         match self.preparation {
-            Some(caller) => caller
-                .literal_read(term)
-                .map_err(|_| BuildError::Preparation),
+            Some(caller) => caller.literal_read(term).map_err(BuildError::from),
             None => match self.index.native {
                 Some(native) => native.literal_read(term).map_err(BuildError::from),
                 None => Ok(term.literal_read()),
@@ -3561,7 +3547,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         match self.preparation {
             Some(caller) => caller
                 .literal_value(value, type_id, self.index)
-                .map_err(|_| BuildError::Preparation),
+                .map_err(BuildError::from),
             None => Ok(literal_value(value, type_id, self.index)),
         }
     }
@@ -3580,10 +3566,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             },
             Some(caller) => {
                 for node in &self.index.admitted.resolved_graph().nodes {
-                    caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    caller.work(1).map_err(BuildError::from)?;
                     if caller
                         .compare_ids(&node.node_id, id)
-                        .map_err(|_| BuildError::Preparation)?
+                        .map_err(BuildError::from)?
                         .is_eq()
                     {
                         return Ok(Some(node));
@@ -3621,10 +3607,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
         let index = self.index;
         for row in index.identities.model_union_rows() {
-            caller.work(1).map_err(|_| BuildError::Preparation)?;
+            caller.work(1).map_err(BuildError::from)?;
             if caller
                 .compare(&row.structural_node, declared)
-                .map_err(|_| BuildError::Preparation)?
+                .map_err(BuildError::from)?
                 .is_eq()
             {
                 return Ok(Some(UnionMembers::Model(row)));
@@ -3661,9 +3647,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let (position, owner) =
                     selected.ok_or_else(|| fault("reader-selected-library-is-retained"))?;
                 let key = match self.preparation {
-                    Some(caller) => caller
-                        .key(&owner.graph, node)
-                        .map_err(|_| BuildError::Preparation)?,
+                    Some(caller) => caller.key(&owner.graph, node).map_err(BuildError::from)?,
                     None => match owner.native {
                         Some(native) => native.key(&owner.graph, node).map_err(BuildError::from)?,
                         None => crate::wire_id::structural_key(node)
@@ -3710,12 +3694,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .ok_or_else(|| fault("reader-form-name-fits"))?;
             self.work(additional)?;
             if let Some(caller) = self.preparation {
-                caller
-                    .storage(additional)
-                    .map_err(|_| BuildError::Preparation)?;
+                caller.storage(additional).map_err(BuildError::from)?;
                 caller
                     .allocation(operation.try_reserve_exact(additional))
-                    .map_err(|_| BuildError::Preparation)?;
+                    .map_err(BuildError::from)?;
             } else if let Some(native) = self.index.native {
                 native.storage(1, additional).map_err(BuildError::from)?;
                 native
@@ -3751,24 +3733,16 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let mut declarations = Vec::new();
         while let Some((owner, id)) = pending.pop() {
             self.work(1)?;
-            if reachable
-                .get(owner, &id, self.map_funding())
-                .map_err(|_| BuildError::Preparation)?
-                .is_some()
-            {
+            if reachable.get(owner, &id, self.map_funding())?.is_some() {
                 continue;
             }
-            reachable
-                .insert(owner, self.copy_id(&id)?, (), self.map_funding())
-                .map_err(|_| BuildError::Preparation)?;
+            reachable.insert(owner, self.copy_id(&id)?, (), self.map_funding())?;
             self.select_owner(owner)?;
             let node = self
                 .lookup_node(&id)?
                 .ok_or_else(|| fault("reader-reachable-node-is-admitted"))?;
             let references = match self.preparation {
-                Some(caller) => caller
-                    .references(&node.body)
-                    .map_err(|_| BuildError::Preparation)?,
+                Some(caller) => caller.references(&node.body).map_err(BuildError::from)?,
                 None => match self.index.native {
                     Some(native) => native.references(&node.body).map_err(BuildError::from)?,
                     None => node.body.reference_targets(),
@@ -3825,8 +3799,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             let index = self.functions.len();
             let index_id = self.copy_id(id)?;
             self.function_indexes
-                .insert(*owner, index_id, index, self.map_funding())
-                .map_err(|_| BuildError::Preparation)?;
+                .insert(*owner, index_id, index, self.map_funding())?;
             let function_name = match node.declaration.as_ref() {
                 Some(declaration) => self.copy_text(
                     declaration
@@ -3850,10 +3823,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             if let Some(caller) = self.preparation {
                 caller
                     .storage(std::mem::size_of::<ReaderFunction>())
-                    .map_err(|_| BuildError::Preparation)?;
+                    .map_err(BuildError::from)?;
                 caller
                     .allocation(self.functions.try_reserve_exact(1))
-                    .map_err(|_| BuildError::Preparation)?;
+                    .map_err(BuildError::from)?;
             } else if let Some(native) = self.index.native {
                 native
                     .storage(1, std::mem::size_of::<ReaderFunction>())
@@ -3893,9 +3866,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let CheckedTerm::Reference { target } = parameter else {
                     return Err(fault("reader-function-parameter-has-checked-identity").into());
                 };
-                locals
-                    .insert(0, self.copy_id(target)?, slot, self.map_funding())
-                    .map_err(|_| BuildError::Preparation)?;
+                locals.insert(0, self.copy_id(target)?, slot, self.map_funding())?;
             }
             let body = self.copy_id(body)?;
             self.storage(256 + 8)?;
@@ -3959,10 +3930,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         if let Some(caller) = self.preparation {
             caller
                 .storage(std::mem::size_of::<ReaderProjectedNode>())
-                .map_err(|_| BuildError::Preparation)?;
+                .map_err(BuildError::from)?;
             caller
                 .allocation(self.nodes.try_reserve_exact(1))
-                .map_err(|_| BuildError::Preparation)?;
+                .map_err(BuildError::from)?;
         } else if let Some(native) = self.index.native {
             native
                 .storage(1, std::mem::size_of::<ReaderProjectedNode>())
@@ -4037,9 +4008,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             self.set_slots(context, self.slots(context).max(slots));
             return Ok(index);
         }
-        let locals = locals
-            .copy(self.map_funding())
-            .map_err(|_| BuildError::Preparation)?;
+        let locals = locals.copy(self.map_funding())?;
         let id = self.copy_id(id)?;
         self.storage(256 + 8)?;
         let request = NodeRequest {
@@ -4084,9 +4053,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let locals = match &mut shared {
                     Some(retained) => retained,
                     empty => {
-                        let copied = locals
-                            .copy(self.map_funding())
-                            .map_err(|_| BuildError::Preparation)?;
+                        let copied = locals.copy(self.map_funding())?;
                         self.storage(256 + 8)?;
                         empty.insert(std::rc::Rc::new(copied))
                     }
@@ -4236,11 +4203,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         context: Context,
         locals: &NodeMap<usize>,
     ) -> Result<usize, BuildError> {
-        if let Some(slot) = locals
-            .get(0, id, self.map_funding())
-            .map_err(|_| BuildError::Preparation)?
-            .copied()
-        {
+        if let Some(slot) = locals.get(0, id, self.map_funding())?.copied() {
             let value_type = self.value_type(id)?;
             return self.push(ReaderProjectedNode::leaf(NodeKind::Local(slot), value_type));
         }
@@ -4249,7 +4212,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             let selected = match self.preparation {
                 Some(caller) => package
                     .population_types_with(&key, caller)
-                    .map_err(|_| BuildError::Preparation)?,
+                    .map_err(BuildError::from)?,
                 None => package.population_types(&key),
             };
             if let Some((population, members)) = selected {
@@ -4413,11 +4376,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 )
             }
             CheckedTerm::Reference { target } => {
-                if let Some(slot) = locals
-                    .get(0, target, self.map_funding())
-                    .map_err(|_| BuildError::Preparation)?
-                    .copied()
-                {
+                if let Some(slot) = locals.get(0, target, self.map_funding())?.copied() {
                     (NodeKind::Local(slot), Vec::new(), None)
                 } else {
                     return self.project_node(target, context, locals);
@@ -4665,13 +4624,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let slot = self.next_slot(context, locals)?;
                 let binder = self.binder_of(id, name.as_ref(), body, slot, context)?;
                 let value = self.project_argument(id, value, context, locals)?;
-                let mut body_locals = locals
-                    .copy(self.map_funding())
-                    .map_err(|_| BuildError::Preparation)?;
+                let mut body_locals = locals.copy(self.map_funding())?;
                 if let Some(binder) = binder {
-                    body_locals
-                        .insert(0, binder, slot, self.map_funding())
-                        .map_err(|_| BuildError::Preparation)?;
+                    body_locals.insert(0, binder, slot, self.map_funding())?;
                 }
                 let body = self.project_argument(id, body, context, &body_locals)?;
                 self.grow_frame(context, slot.saturating_add(1));
@@ -4692,8 +4647,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let callee = self.callee(callee)?;
                 let function = self
                     .function_indexes
-                    .get(callee.0, &callee.1, self.map_funding())
-                    .map_err(|_| BuildError::Preparation)?
+                    .get(callee.0, &callee.1, self.map_funding())?
                     .copied()
                     .ok_or_else(|| fault("reader-call-callee-is-admitted"))?;
                 let children = self.project_arguments(id, arguments.get(1..), context, locals)?;
@@ -5092,13 +5046,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let slot = self.next_slot(context, locals)?;
                 let binder = self.binder_of(id, name.as_ref(), value, slot, context)?;
                 let source = self.project_argument(id, source_term, context, locals)?;
-                let mut body_locals = locals
-                    .copy(self.map_funding())
-                    .map_err(|_| BuildError::Preparation)?;
+                let mut body_locals = locals.copy(self.map_funding())?;
                 if let Some(binder) = binder {
-                    body_locals
-                        .insert(0, binder, slot, self.map_funding())
-                        .map_err(|_| BuildError::Preparation)?;
+                    body_locals.insert(0, binder, slot, self.map_funding())?;
                 }
                 let body = self.project_argument(id, value, context, &body_locals)?;
                 self.grow_frame(context, slot.saturating_add(1));
@@ -5132,13 +5082,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let binder = self.binder_of(id, name.as_ref(), value, slot, context)?;
                 let low = self.project_argument(id, low_term, context, locals)?;
                 let high = self.project_argument(id, high_term, context, locals)?;
-                let mut body_locals = locals
-                    .copy(self.map_funding())
-                    .map_err(|_| BuildError::Preparation)?;
+                let mut body_locals = locals.copy(self.map_funding())?;
                 if let Some(binder) = binder {
-                    body_locals
-                        .insert(0, binder, slot, self.map_funding())
-                        .map_err(|_| BuildError::Preparation)?;
+                    body_locals.insert(0, binder, slot, self.map_funding())?;
                 }
                 let body = self.project_argument(id, value, context, &body_locals)?;
                 self.grow_frame(context, slot.saturating_add(1));
@@ -5496,29 +5442,27 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let index = self.index;
         let decision = index.equality_decision_ref_using(id, self.preparation)?;
         if let Some(caller) = self.preparation {
-            caller.storage(256).map_err(|_| BuildError::Preparation)?;
+            caller.storage(256).map_err(BuildError::from)?;
             for operand in [decision.left(), decision.right()] {
                 caller
                     .admit_type_copy(operand.source())
-                    .map_err(|_| BuildError::Preparation)?;
+                    .map_err(BuildError::from)?;
                 if let Some(target) = operand.target() {
-                    caller
-                        .admit_type_copy(target)
-                        .map_err(|_| BuildError::Preparation)?;
+                    caller.admit_type_copy(target).map_err(BuildError::from)?;
                 }
             }
             caller
                 .retain_enum_members_input(decision.resolved_enum_members())
-                .map_err(|_| BuildError::Preparation)?;
+                .map_err(BuildError::from)?;
             // Existing actual outgoing enum-index Arc reference, distinct
             // from its original payload/root admission above.
-            caller.storage(8).map_err(|_| BuildError::Preparation)?;
+            caller.storage(8).map_err(BuildError::from)?;
         }
         if let Some(caller) = self.preparation {
             preparation::unit_copy::admit(decision, MapFunding::Diagnostic(caller))?;
             // The original CheckedEquality Clone increments that exact
             // native enum owner once after its owned fields/UnitTable copy.
-            caller.work(1).map_err(|_| BuildError::Preparation)?;
+            caller.work(1).map_err(BuildError::from)?;
         } else if let Some(native) = self.index.native {
             native
                 .storage(1, std::mem::size_of::<CheckedEquality>())
@@ -5599,9 +5543,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .get(function)
                 .map_or(0, |function| function.slots),
         };
-        let next = locals
-            .max_slot(self.map_funding())
-            .map_err(|_| BuildError::Preparation)?;
+        let next = locals.max_slot(self.map_funding())?;
         let next = match next {
             Some(slot) => slot
                 .checked_add(1)
@@ -5629,9 +5571,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             else {
                 return Err(fault("reader-union-case-arm-has-binders-and-body").into());
             };
-            let mut arm_locals = locals
-                .copy(self.map_funding())
-                .map_err(|_| BuildError::Preparation)?;
+            let mut arm_locals = locals.copy(self.map_funding())?;
             let mut arm_slots = Vec::new();
             let mut arm_names = Vec::new();
             for binder in binders {
@@ -5648,9 +5588,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 arm_names.push(name);
                 self.room(&mut arm_slots)?;
                 arm_slots.push(next_slot);
-                arm_locals
-                    .insert(0, self.copy_id(target)?, next_slot, self.map_funding())
-                    .map_err(|_| BuildError::Preparation)?;
+                arm_locals.insert(0, self.copy_id(target)?, next_slot, self.map_funding())?;
                 next_slot = next_slot
                     .checked_add(1)
                     .ok_or_else(|| fault("reader-union-case-slot-index-fits"))?;
@@ -5701,8 +5639,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .map_or(0, |function| function.slots),
         };
         let after_active_locals = locals
-            .max_slot(self.map_funding())
-            .map_err(|_| BuildError::Preparation)?
+            .max_slot(self.map_funding())?
             .map_or(0, |slot| slot.saturating_add(1));
         Ok(first_free.max(after_active_locals))
     }
@@ -5721,11 +5658,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         slot: usize,
         context: Context,
     ) -> Result<Option<CheckedNodeId>, BuildError> {
-        if let Some(binder) = self
-            .binders
-            .get(self.owner, id, self.map_funding())
-            .map_err(|_| BuildError::Preparation)?
-        {
+        if let Some(binder) = self.binders.get(self.owner, id, self.map_funding())? {
             return match binder {
                 Some(binder) => self.copy_id(binder).map(Some),
                 None => Ok(None),
@@ -5738,8 +5671,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             None => None,
         };
         self.binders
-            .insert(self.owner, cache_id, cached, self.map_funding())
-            .map_err(|_| BuildError::Preparation)?;
+            .insert(self.owner, cache_id, cached, self.map_funding())?;
         Ok(binder)
     }
 
@@ -5756,7 +5688,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             let found = match caller {
                 MapFunding::Diagnostic(caller) => caller
                     .binders(self.index.admitted, scope, Some(name))
-                    .map_err(|_| BuildError::Preparation)?,
+                    .map_err(BuildError::from)?,
                 MapFunding::Native(native) => native
                     .binders(self.index.admitted, scope, Some(name))
                     .map_err(BuildError::from)?,
@@ -5773,12 +5705,12 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let slot = u64::try_from(slot.saturating_add(offset))
                     .map_err(|_| fault("reader-let-slot-is-in-range"))?;
                 for node in found {
-                    caller.work(1).map_err(|_| BuildError::Preparation)?;
+                    caller.work(1).map_err(BuildError::from)?;
                     if parameter_level(&node.body) == Some(slot) {
                         return caller
                             .copy_id(&node.node_id)
                             .map(Some)
-                            .map_err(|_| BuildError::Preparation);
+                            .map_err(BuildError::from);
                     }
                 }
                 return Err(fault("reader-ieee-operand-binder-is-at-the-let-slot").into());
@@ -5788,7 +5720,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 [node] => caller
                     .copy_id(&node.node_id)
                     .map(Some)
-                    .map_err(|_| BuildError::Preparation),
+                    .map_err(BuildError::from),
                 _ => Err(fault("reader-expression-binder-is-admitted").into()),
             };
         }
@@ -5890,9 +5822,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             return Err(fault("reader-tuple-projection-has-declared-type").into());
         };
         let position = match self.map_funding() {
-            Some(caller) => caller
-                .integer_u64(position)
-                .map_err(|_| BuildError::Preparation)?,
+            Some(caller) => caller.integer_u64(position).map_err(BuildError::from)?,
             None => position.to_u64(),
         }
         .and_then(|position| usize::try_from(position).ok())
@@ -5958,7 +5888,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let equal = match self.preparation {
                     Some(caller) => caller
                         .effective_equal(declaration.key_ref(), owner)
-                        .map_err(|_| BuildError::Preparation)?,
+                        .map_err(BuildError::from)?,
                     None => declaration.key_ref() == owner,
                 };
                 if equal {
@@ -6015,7 +5945,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let types = self.types();
         let selected = types.selected(field_declaration);
         if let Some(caller) = self.preparation {
-            caller.check().map_err(|_| BuildError::Preparation)?;
+            caller.check().map_err(BuildError::from)?;
         }
         let object_owner = match selected {
             Some(filament_contract_model::SelectedExactIdentity::Object(owner)) => {
@@ -6048,7 +5978,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 Some(caller) => {
                     let fields = caller
                         .object_fields(self.admitted(), field_declaration)
-                        .map_err(|_| BuildError::Preparation)?;
+                        .map_err(BuildError::from)?;
                     let mut selected_field = None;
                     for field in fields.fields() {
                         if self.same_text(field.name(), field_name)? {
@@ -6060,7 +5990,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                         selected_field.ok_or_else(|| fault("reader-field-member-is-admitted"))?;
                     let declaring = caller
                         .structural_key(self.admitted(), field.declaring_node_id())
-                        .map_err(|_| BuildError::Preparation)?
+                        .map_err(BuildError::from)?
                         .ok_or_else(|| fault("reader-field-declaration-is-admitted"))?;
                     let types = self.types();
                     let owner = match types.selected(declaring) {
@@ -6068,15 +5998,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                             self.copy_effective(owner)?
                         }
                         _ => {
-                            caller.check().map_err(|_| BuildError::Preparation)?;
+                            caller.check().map_err(BuildError::from)?;
                             return Err(fault("reader-field-declaration-is-admitted").into());
                         }
                     };
                     let optional = match field.member_type() {
                         Some(reader) => matches!(
-                            caller
-                                .member_type(reader)
-                                .map_err(|_| BuildError::Preparation)?,
+                            caller.member_type(reader).map_err(BuildError::from)?,
                             filament_contract_model::CheckedMemberTypeView::Option(_)
                         ),
                         None => false,
@@ -6148,9 +6076,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             return Err(fault("reader-record-projection-operand-has-composite-type").into());
         };
         let record_key = match self.map_funding() {
-            Some(caller) => caller
-                .copy_key(record_key)
-                .map_err(|_| BuildError::Preparation)?,
+            Some(caller) => caller.copy_key(record_key).map_err(BuildError::from)?,
             None => record_key.clone(),
         };
         let selected_record = match selected {
@@ -6193,7 +6119,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     Some(caller) => {
                         let fields = caller
                             .record_fields(self.admitted(), record_id)
-                            .map_err(|_| BuildError::Preparation)?;
+                            .map_err(BuildError::from)?;
                         let mut optional = None;
                         for field in fields.fields() {
                             if self.same_text(field.name(), field_name)? {
@@ -6245,7 +6171,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     }
                 }
                 if let Some(caller) = self.preparation {
-                    caller.check().map_err(|_| BuildError::Preparation)?;
+                    caller.check().map_err(BuildError::from)?;
                 }
                 // Preserve the original eager evaluation of the declaration
                 // fallback, including its native invariant failure.
@@ -6445,7 +6371,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let types = self.types();
         let Some(projection) = types.projection(literal.type_id) else {
             if let Some(caller) = self.preparation {
-                caller.check().map_err(|_| BuildError::Preparation)?;
+                caller.check().map_err(BuildError::from)?;
             }
             return Err(unsupported());
         };
@@ -6473,7 +6399,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 Some(value) => value,
                 None => {
                     if let Some(caller) = self.preparation {
-                        caller.check().map_err(|_| BuildError::Preparation)?;
+                        caller.check().map_err(BuildError::from)?;
                     }
                     return Err(unsupported());
                 }
@@ -7871,12 +7797,8 @@ impl UnionMembers<'_> {
     ) -> Result<Option<usize>, BuildError> {
         let equal = |name: &str| -> Result<bool, BuildError> {
             if let Some(caller) = caller {
-                caller
-                    .work(name.len())
-                    .map_err(|_| BuildError::Preparation)?;
-                caller
-                    .work(wanted.len())
-                    .map_err(|_| BuildError::Preparation)?;
+                caller.work(name.len()).map_err(BuildError::from)?;
+                caller.work(wanted.len()).map_err(BuildError::from)?;
             }
             Ok(name == wanted)
         };
@@ -7884,7 +7806,7 @@ impl UnionMembers<'_> {
             Self::Source(members) => {
                 for (position, member) in members.iter().enumerate() {
                     if let Some(caller) = caller {
-                        caller.work(1).map_err(|_| BuildError::Preparation)?;
+                        caller.work(1).map_err(BuildError::from)?;
                     }
                     if let CheckedTerm::Binding { name, .. } = member {
                         if let filament_contract_model::CheckedBindingNameKind::Other(name) =
@@ -7900,7 +7822,7 @@ impl UnionMembers<'_> {
             Self::Model(row) => {
                 for (position, case) in row.cases.iter().enumerate() {
                     if let Some(caller) = caller {
-                        caller.work(1).map_err(|_| BuildError::Preparation)?;
+                        caller.work(1).map_err(BuildError::from)?;
                     }
                     if equal(&case.name)? {
                         return Ok(Some(position));

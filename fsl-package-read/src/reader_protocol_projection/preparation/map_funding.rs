@@ -7,6 +7,70 @@ use super::super::native_index::NativeLookup;
 use super::super::BuildError;
 use super::caller::{AdmissionStopped, ReaderProvision};
 
+pub(in crate::reader_protocol_projection) trait TypeInspectionFunding:
+    Copy
+{
+    type Error;
+    fn inspection_work(self, units: usize) -> Result<(), Self::Error>;
+    fn inspection_room<T>(self, values: &mut Vec<T>) -> Result<(), Self::Error>;
+    fn inspection_copy_key(
+        self,
+        key: &filament_exact::NodeKey,
+    ) -> Result<filament_exact::NodeKey, Self::Error>;
+    fn inspection_compare_keys(
+        self,
+        left: &filament_exact::NodeKey,
+        right: &filament_exact::NodeKey,
+    ) -> Result<std::cmp::Ordering, Self::Error>;
+}
+
+impl TypeInspectionFunding for &dyn ReaderProvision {
+    type Error = AdmissionStopped;
+    fn inspection_work(self, units: usize) -> Result<(), Self::Error> {
+        ReaderProvision::work(self, units)
+    }
+    fn inspection_room<T>(self, values: &mut Vec<T>) -> Result<(), Self::Error> {
+        self.storage(std::mem::size_of::<T>())?;
+        self.allocation(values.try_reserve_exact(1))
+    }
+    fn inspection_copy_key(
+        self,
+        key: &filament_exact::NodeKey,
+    ) -> Result<filament_exact::NodeKey, Self::Error> {
+        ReaderProvision::copy_key(self, key)
+    }
+    fn inspection_compare_keys(
+        self,
+        left: &filament_exact::NodeKey,
+        right: &filament_exact::NodeKey,
+    ) -> Result<std::cmp::Ordering, Self::Error> {
+        ReaderProvision::compare_keys(self, left, right)
+    }
+}
+
+impl TypeInspectionFunding for MapFunding<'_> {
+    type Error = BuildError;
+    fn inspection_work(self, units: usize) -> Result<(), Self::Error> {
+        MapFunding::work(self, units)
+    }
+    fn inspection_room<T>(self, values: &mut Vec<T>) -> Result<(), Self::Error> {
+        MapFunding::room(self, values)
+    }
+    fn inspection_copy_key(
+        self,
+        key: &filament_exact::NodeKey,
+    ) -> Result<filament_exact::NodeKey, Self::Error> {
+        MapFunding::copy_key(self, key)
+    }
+    fn inspection_compare_keys(
+        self,
+        left: &filament_exact::NodeKey,
+        right: &filament_exact::NodeKey,
+    ) -> Result<std::cmp::Ordering, Self::Error> {
+        MapFunding::compare_keys(self, left, right)
+    }
+}
+
 fn native_locus() -> filament_contract_model::NativeJoinLocus {
     filament_contract_model::NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::Package,
@@ -45,9 +109,7 @@ impl MapFunding<'_> {
         value: &filament_exact::Integer,
     ) -> Result<Option<u64>, BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .integer_u64(value)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.integer_u64(value).map_err(BuildError::from),
             Self::Native(_) => {
                 self.work(value.copy_footprint().limbs.saturating_add(1))?;
                 Ok(value.to_u64())
@@ -56,7 +118,7 @@ impl MapFunding<'_> {
     }
     pub(in crate::reader_protocol_projection) fn check(self) -> Result<(), BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller.check().map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.check().map_err(BuildError::from),
             Self::Native(native) => native.work(0).map_err(BuildError::from),
         }
     }
@@ -67,9 +129,9 @@ impl MapFunding<'_> {
         id: &CheckedNodeId,
     ) -> Result<Option<&'a CheckedNodeId>, BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .structural_key(package, id)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => {
+                caller.structural_key(package, id).map_err(BuildError::from)
+            }
             Self::Native(_) => package
                 .structural_key_with_budget(
                     id,
@@ -99,9 +161,7 @@ impl MapFunding<'_> {
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelObjectFields<'a>, BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .object_fields(package, id)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.object_fields(package, id).map_err(BuildError::from),
             Self::Native(_) => package
                 .model_object_fields_with_budget(
                     id,
@@ -118,9 +178,7 @@ impl MapFunding<'_> {
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelRecordFields<'a>, BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .record_fields(package, id)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.record_fields(package, id).map_err(BuildError::from),
             Self::Native(_) => package
                 .model_record_fields_with_budget(
                     id,
@@ -136,9 +194,7 @@ impl MapFunding<'_> {
         reader: filament_contract_model::CheckedMemberTypeReader<'a>,
     ) -> Result<filament_contract_model::CheckedMemberTypeView<'a>, BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .member_type(reader)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.member_type(reader).map_err(BuildError::from),
             Self::Native(_) => reader.read(&mut super::body::FundedTraversal(self), native_locus()),
         }
     }
@@ -150,9 +206,7 @@ impl MapFunding<'_> {
         value: &filament_exact::Integer,
     ) -> Result<(), BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .admit_integer_copy(value)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.admit_integer_copy(value).map_err(BuildError::from),
             Self::Native(native) => native.admit_integer_copy(value).map_err(BuildError::from),
         }
     }
@@ -161,9 +215,7 @@ impl MapFunding<'_> {
         value: &filament_exact::UnitId,
     ) -> Result<(), BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .admit_unit_copy(value)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.admit_unit_copy(value).map_err(BuildError::from),
             Self::Native(native) => native.admit_unit_copy(value).map_err(BuildError::from),
         }
     }
@@ -172,9 +224,7 @@ impl MapFunding<'_> {
         value: &filament_exact::NodeKey,
     ) -> Result<(), BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .admit_key_copy(value)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.admit_key_copy(value).map_err(BuildError::from),
             Self::Native(native) => native.admit_key_copy(value).map_err(BuildError::from),
         }
     }
@@ -183,9 +233,7 @@ impl MapFunding<'_> {
         value: &filament_exact::NodeKey,
     ) -> Result<(), BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .retain_key_input(value)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.retain_key_input(value).map_err(BuildError::from),
             Self::Native(native) => native.work(0).map_err(BuildError::from),
         }
     }
@@ -197,7 +245,7 @@ impl MapFunding<'_> {
         match self {
             Self::Diagnostic(caller) => caller
                 .admit_key_index(value, count)
-                .map_err(|_| BuildError::Preparation),
+                .map_err(BuildError::from),
             Self::Native(native) => {
                 for _ in 0..count {
                     native
@@ -213,9 +261,7 @@ impl MapFunding<'_> {
         value: &filament_exact::UnitId,
     ) -> Result<filament_exact::UnitId, BuildError> {
         match self {
-            Self::Diagnostic(caller) => {
-                caller.copy_unit(value).map_err(|_| BuildError::Preparation)
-            }
+            Self::Diagnostic(caller) => caller.copy_unit(value).map_err(BuildError::from),
             Self::Native(native) => native.copy_unit(value).map_err(BuildError::from),
         }
     }
@@ -224,7 +270,7 @@ impl MapFunding<'_> {
         bytes: usize,
     ) -> Result<(), BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller.storage(bytes).map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.storage(bytes).map_err(BuildError::from),
             Self::Native(native) => native.storage(1, bytes).map_err(BuildError::from),
         }
     }
@@ -234,9 +280,7 @@ impl MapFunding<'_> {
         bytes: usize,
     ) -> Result<(), BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .permit_allocation(bytes)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.permit_allocation(bytes).map_err(BuildError::from),
             Self::Native(native) => native.permit(bytes).map_err(BuildError::from),
         }
     }
@@ -246,9 +290,7 @@ impl MapFunding<'_> {
         result: Result<(), std::collections::TryReserveError>,
     ) -> Result<(), BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .allocation(result)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.allocation(result).map_err(BuildError::from),
             Self::Native(native) => native.allocation(result).map_err(BuildError::from),
         }
     }
@@ -258,7 +300,7 @@ impl MapFunding<'_> {
         key: &filament_exact::NodeKey,
     ) -> Result<filament_exact::NodeKey, BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller.copy_key(key).map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.copy_key(key).map_err(BuildError::from),
             Self::Native(native) => native.copy_node(key).map_err(BuildError::from),
         }
     }
@@ -269,9 +311,7 @@ impl MapFunding<'_> {
         right: &filament_exact::NodeKey,
     ) -> Result<std::cmp::Ordering, BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .compare_keys(left, right)
-                .map_err(|_| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.compare_keys(left, right).map_err(BuildError::from),
             Self::Native(native) => native.compare_keys(left, right).map_err(BuildError::from),
         }
     }
@@ -280,16 +320,10 @@ impl MapFunding<'_> {
         self,
         value: &str,
     ) -> Result<String, BuildError> {
-        if let Self::Diagnostic(caller) = self {
-            return caller.text(value).map_err(|_| BuildError::Preparation);
+        match self {
+            Self::Diagnostic(caller) => caller.text(value).map_err(BuildError::from),
+            Self::Native(native) => native.text(value).map_err(BuildError::from),
         }
-        self.work(value.len())?;
-        self.storage(value.len())?;
-        self.permit(value.len())?;
-        let mut result = String::new();
-        self.allocation(result.try_reserve_exact(value.len()))?;
-        result.push_str(value);
-        Ok(result)
     }
 
     pub(in crate::reader_protocol_projection) fn codec_failure(
@@ -309,9 +343,7 @@ impl MapFunding<'_> {
         units: usize,
     ) -> Result<(), BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .work(units)
-                .map_err(|AdmissionStopped| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.work(units).map_err(BuildError::from),
             Self::Native(native) => native.work(units).map_err(BuildError::from),
         }
     }
@@ -322,9 +354,7 @@ impl MapFunding<'_> {
         right: &CheckedNodeId,
     ) -> Result<std::cmp::Ordering, BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .compare_ids(left, right)
-                .map_err(|AdmissionStopped| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.compare_ids(left, right).map_err(BuildError::from),
             Self::Native(native) => native.compare_ids(left, right).map_err(BuildError::from),
         }
     }
@@ -334,9 +364,7 @@ impl MapFunding<'_> {
         original: &CheckedNodeId,
     ) -> Result<CheckedNodeId, BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller
-                .copy_id(original)
-                .map_err(|AdmissionStopped| BuildError::Preparation),
+            Self::Diagnostic(caller) => caller.copy_id(original).map_err(BuildError::from),
             Self::Native(native) => native.copy_id(original).map_err(BuildError::from),
         }
     }
@@ -349,10 +377,10 @@ impl MapFunding<'_> {
             Self::Diagnostic(caller) => {
                 caller
                     .storage(std::mem::size_of::<T>())
-                    .map_err(|AdmissionStopped| BuildError::Preparation)?;
+                    .map_err(BuildError::from)?;
                 caller
                     .allocation(values.try_reserve_exact(1))
-                    .map_err(|AdmissionStopped| BuildError::Preparation)
+                    .map_err(BuildError::from)
             }
             Self::Native(native) => {
                 let width = std::mem::size_of::<T>();
@@ -382,10 +410,10 @@ impl MapFunding<'_> {
     ) -> Result<(), BuildError> {
         match self {
             Self::Diagnostic(caller) => {
-                caller.storage(256).map_err(|_| BuildError::Preparation)?;
+                caller.storage(256).map_err(BuildError::from)?;
                 caller
                     .allocation(values.try_reserve_exact(1))
-                    .map_err(|_| BuildError::Preparation)
+                    .map_err(BuildError::from)
             }
             Self::Native(_) => self.room(values),
         }

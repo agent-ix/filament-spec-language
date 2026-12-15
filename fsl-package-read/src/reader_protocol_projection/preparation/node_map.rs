@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use filament_contract_model::CheckedNodeId;
 
-use super::caller::AdmissionStopped;
+use super::super::BuildError;
 use super::map_funding::MapFunding;
 
 /// Ordinary readers keep their original BTree contract. The caller-funded
@@ -35,17 +35,15 @@ impl<V> NodeMap<V> {
         owner: usize,
         id: &CheckedNodeId,
         caller: MapFunding<'_>,
-    ) -> Result<Result<usize, usize>, AdmissionStopped> {
+    ) -> Result<Result<usize, usize>, BuildError> {
         let mut low = 0;
         let mut high = entries.len();
         while low < high {
-            caller.work(1).map_err(|_| AdmissionStopped)?;
+            caller.work(1)?;
             let middle = low + (high - low) / 2;
             let ((found_owner, found_id), _) = &entries[middle];
             let order = match found_owner.cmp(&owner) {
-                std::cmp::Ordering::Equal => {
-                    caller.compare(found_id, id).map_err(|_| AdmissionStopped)?
-                }
+                std::cmp::Ordering::Equal => caller.compare(found_id, id)?,
                 other => other,
             };
             match order {
@@ -63,7 +61,7 @@ impl<V> NodeMap<V> {
         owner: usize,
         id: &CheckedNodeId,
         caller: Option<MapFunding<'_>>,
-    ) -> Result<Option<&V>, AdmissionStopped> {
+    ) -> Result<Option<&V>, BuildError> {
         match self {
             Self::Ordinary(entries) => Ok(entries.get(&(owner, id.clone()))),
             Self::Caller(entries) => {
@@ -82,7 +80,7 @@ impl<V> NodeMap<V> {
         owner: usize,
         id: &CheckedNodeId,
         caller: Option<MapFunding<'_>>,
-    ) -> Result<Option<&mut V>, AdmissionStopped> {
+    ) -> Result<Option<&mut V>, BuildError> {
         match self {
             Self::Ordinary(entries) => Ok(entries.get_mut(&(owner, id.clone()))),
             Self::Caller(entries) => {
@@ -136,7 +134,7 @@ impl<V> NodeMap<V> {
         id: CheckedNodeId,
         value: V,
         caller: Option<MapFunding<'_>>,
-    ) -> Result<(), AdmissionStopped> {
+    ) -> Result<(), BuildError> {
         match self {
             Self::Ordinary(entries) => {
                 entries.insert((owner, id), value);
@@ -146,10 +144,8 @@ impl<V> NodeMap<V> {
                 match Self::position(entries, owner, &id, caller)? {
                     Ok(position) => entries[position].1 = value,
                     Err(position) => {
-                        caller
-                            .work(entries.len() - position)
-                            .map_err(|_| AdmissionStopped)?;
-                        caller.table_room(entries).map_err(|_| AdmissionStopped)?;
+                        caller.work(entries.len() - position)?;
+                        caller.table_room(entries)?;
                         entries.insert(position, ((owner, id), value));
                     }
                 }
@@ -164,7 +160,7 @@ impl NodeMap<usize> {
     pub(in crate::reader_protocol_projection) fn max_slot(
         &self,
         caller: Option<MapFunding<'_>>,
-    ) -> Result<Option<usize>, AdmissionStopped> {
+    ) -> Result<Option<usize>, BuildError> {
         let mut maximum = None;
         match self {
             Self::Ordinary(entries) => {
@@ -175,7 +171,7 @@ impl NodeMap<usize> {
             Self::Caller(entries) => {
                 let caller = caller.expect("the paid ID table borrows its original caller");
                 for (_, value) in entries {
-                    caller.work(1).map_err(|_| AdmissionStopped)?;
+                    caller.work(1)?;
                     maximum = Some(maximum.map_or(*value, |old: usize| old.max(*value)));
                 }
             }
@@ -187,18 +183,16 @@ impl NodeMap<usize> {
     pub(in crate::reader_protocol_projection) fn copy(
         &self,
         caller: Option<MapFunding<'_>>,
-    ) -> Result<Self, AdmissionStopped> {
+    ) -> Result<Self, BuildError> {
         match self {
             Self::Ordinary(entries) => Ok(Self::Ordinary(entries.clone())),
             Self::Caller(entries) => {
                 let caller = caller.expect("the paid ID table borrows its original caller");
                 let mut copied = Vec::new();
                 for ((owner, id), value) in entries {
-                    caller.work(1).map_err(|_| AdmissionStopped)?;
-                    let id = caller.copy_id(id).map_err(|_| AdmissionStopped)?;
-                    caller
-                        .table_room(&mut copied)
-                        .map_err(|_| AdmissionStopped)?;
+                    caller.work(1)?;
+                    let id = caller.copy_id(id)?;
+                    caller.table_room(&mut copied)?;
                     copied.push(((*owner, id), *value));
                 }
                 Ok(Self::Caller(copied))

@@ -32,7 +32,7 @@ impl BareWalker<'_> {
                 if self.unrepresented_callable_type(&parameter.value_type, world)? {
                     return Ok(Err(BareSelectionFailure::FunctionParameterType {
                         position,
-                        view: self.callable_missing_type(&selected_key, funding)?,
+                        view: self.callable_missing_type(&selected_key, native)?,
                     }));
                 }
             }
@@ -46,7 +46,7 @@ impl BareWalker<'_> {
                 Err(TypeError::Unsupported) => {
                     return Ok(Err(BareSelectionFailure::FunctionResultType {
                         function: self.callable_name(selected, funding)?,
-                        view: self.callable_missing_type(&selected_key, funding)?,
+                        view: self.callable_missing_type(&selected_key, native)?,
                     }))
                 }
                 Err(original) => return Err(original.into()),
@@ -54,13 +54,13 @@ impl BareWalker<'_> {
             if self.unrepresented_callable_type(&result_type, world)? {
                 return Ok(Err(BareSelectionFailure::FunctionResultType {
                     function: self.callable_name(selected, funding)?,
-                    view: self.callable_missing_type(&selected_key, funding)?,
+                    view: self.callable_missing_type(&selected_key, native)?,
                 }));
             }
             let projection = self.index.project_function(&selected.node_id)?;
             if projection.has_unrepresented_types_funded(world.types(), funding)? {
                 return Ok(Err(BareSelectionFailure::Unsupported(
-                    self.callable_missing_type(&selected_key, funding)?,
+                    self.callable_missing_type(&selected_key, native)?,
                 )));
             }
             native.work(0).map_err(BuildError::from)?;
@@ -87,13 +87,7 @@ impl BareWalker<'_> {
                 }
                 Err(CallableReadFailure::Selection(match classified {
                     Ok(selection) => selection,
-                    Err(BuildError::Fault(original)) => {
-                        SlotSelectionFailure::Fault(original).into()
-                    }
-                    Err(_) => SlotSelectionFailure::Fault(fault(
-                        "callable-body-read-retains-original-stop",
-                    ))
-                    .into(),
+                    Err(original) => return Err(self.callable_read_failure(original)),
                 }))
             }
         }
@@ -109,6 +103,37 @@ impl BareWalker<'_> {
         }
         function_parts(&selected.body)
             .ok_or_else(|| fault("reader-pure-function-has-checked-body").into())
+    }
+
+    fn callable_read_failure(&self, original: BuildError) -> CallableReadFailure {
+        let native = self.index.native.expect("native callable reader");
+        if let Some(original) = native.take_failure() {
+            return CallableReadFailure::Preparation(original);
+        }
+        let selection = match original {
+            BuildError::Fault(original) => SlotSelectionFailure::Fault(original).into(),
+            BuildError::Equality(original) => BareSelectionFailure::Equality(original),
+            BuildError::Preparation => {
+                SlotSelectionFailure::Fault(fault("callable-body-read-retains-original-stop"))
+                    .into()
+            }
+            BuildError::Suspended => SlotSelectionFailure::Fault(fault(
+                "reader-function-projection-resolves-its-suspensions",
+            ))
+            .into(),
+            BuildError::Unsupported { reason, node } => {
+                let retained = native
+                    .key(&self.index.graph, &node)
+                    .and_then(|key| self.callable_view(&key, reason, native));
+                match retained {
+                    Ok(view) => BareSelectionFailure::Unsupported(view),
+                    // TypeError's existing conversion forwards a real Fault or
+                    // the preparation unwind; neither re-enters this semantic arm.
+                    Err(original) => return self.callable_read_failure(original.into()),
+                }
+            }
+        };
+        CallableReadFailure::Selection(selection)
     }
 
     fn callable_name(
@@ -131,21 +156,21 @@ impl BareWalker<'_> {
     fn callable_missing_type(
         &self,
         key: &NodeKey,
-        funding: MapFunding<'_>,
-    ) -> Result<Box<UnsupportedView>, BuildError> {
-        self.callable_view(key, UnsupportedReason::MissingTypeRepresentation, funding)
+        native: &dyn native_index::NativeLookup,
+    ) -> Result<Box<UnsupportedView>, TypeError> {
+        self.callable_view(key, UnsupportedReason::MissingTypeRepresentation, native)
     }
 
     fn callable_view(
         &self,
         key: &NodeKey,
         reason: UnsupportedReason,
-        funding: MapFunding<'_>,
-    ) -> Result<Box<UnsupportedView>, BuildError> {
-        let package = funding.text(self.index.admitted.name())?;
-        let key = funding.copy_key(key)?;
-        funding.storage(std::mem::size_of::<UnsupportedView>())?;
-        funding.permit(std::mem::size_of::<UnsupportedView>())?;
+        native: &dyn native_index::NativeLookup,
+    ) -> Result<Box<UnsupportedView>, TypeError> {
+        let package = native.text(self.index.admitted.name())?;
+        let key = native.copy_node(key)?;
+        native.storage(1, std::mem::size_of::<UnsupportedView>())?;
+        native.permit(std::mem::size_of::<UnsupportedView>())?;
         Ok(Box::new(UnsupportedView {
             package,
             locus: ViewLocus::node(key),
@@ -212,7 +237,7 @@ impl BareWalker<'_> {
                 let key = native
                     .key(&self.index.graph, &node)
                     .map_err(BuildError::from)?;
-                let view = self.callable_view(&key, reason, MapFunding::Native(native))?;
+                let view = self.callable_view(&key, reason, native)?;
                 Ok(match position {
                     Some(FunctionTypePosition::Parameter(position)) => {
                         BareSelectionFailure::FunctionParameterType { position, view }

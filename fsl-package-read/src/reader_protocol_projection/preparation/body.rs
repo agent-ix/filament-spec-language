@@ -69,7 +69,7 @@ impl Admission<'_> {
             Some(caller) => caller
                 .compare(left, right)
                 .map(|order| order.is_eq())
-                .map_err(|_| BuildError::Preparation),
+                .map_err(BuildError::from),
             None => Ok(left == right),
         }
     }
@@ -85,15 +85,20 @@ impl Admission<'_> {
     #[implements("FR-226-AC-13")]
     fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, BuildError> {
         match self.caller {
-            Some(caller) => caller
-                .copy_id(original)
-                .map_err(|_| BuildError::Preparation),
+            Some(caller) => caller.copy_id(original).map_err(BuildError::from),
             None => Ok(original.clone()),
         }
     }
     #[implements("FR-226-AC-13")]
     fn location_copy(&self, original: &Location) -> Result<Location, BuildError> {
-        LocationAdmission {
+        self.with_location_admission(|admission| admission.copy(original))
+    }
+
+    fn with_location_admission<T>(
+        &self,
+        visit: impl FnOnce(&mut LocationAdmission<'_>) -> Result<T, WireGraphPreparationError>,
+    ) -> Result<T, BuildError> {
+        let mut admission = LocationAdmission {
             caller: None,
             provision: match self.caller {
                 Some(MapFunding::Diagnostic(caller)) => Some(caller),
@@ -103,9 +108,13 @@ impl Admission<'_> {
                 Some(MapFunding::Native(native)) => Some(native),
                 _ => None,
             },
+            failure: None,
+        };
+        let result = visit(&mut admission);
+        match admission.failure.take() {
+            Some(original) => Err(original),
+            None => result.map_err(|original| self.wire(original)),
         }
-        .copy(original)
-        .map_err(|original| self.wire(original))
     }
     #[implements("FR-226-AC-13")]
     fn location(
@@ -152,25 +161,11 @@ impl Admission<'_> {
                 Some(above) => &built[above].1,
                 None => &root,
             };
-            let mut admission = LocationAdmission {
-                caller: None,
-                provision: match self.caller {
-                    Some(MapFunding::Diagnostic(caller)) => Some(caller),
-                    _ => None,
-                },
-                native: match self.caller {
-                    Some(MapFunding::Native(native)) => Some(native),
-                    _ => None,
-                },
-            };
             if built.get(step).is_some_and(|(held, _)| *held == index) {
-                admission
-                    .charge_child(parent)
-                    .map_err(|original| self.wire(original))?;
+                self.with_location_admission(|admission| admission.charge_child(parent))?;
             } else {
-                let child = admission
-                    .child(parent, index)
-                    .map_err(|original| self.wire(original))?;
+                let child =
+                    self.with_location_admission(|admission| admission.child(parent, index))?;
                 built.truncate(step);
                 self.push(built, (index, child))?;
             }
@@ -394,17 +389,12 @@ pub(in crate::reader_protocol_projection) fn locate(
                 continue;
             };
             for application in node.terms() {
-                let visit = seen
-                    .get(0, application, caller)
-                    .map_err(|_| BuildError::Preparation)?
-                    .copied()
-                    .unwrap_or(0_u64);
+                let visit = seen.get(0, application, caller)?.copied().unwrap_or(0_u64);
                 let id = admission.copy_id(application)?;
                 let next = visit
                     .checked_add(1)
                     .ok_or_else(|| admission.wire(WireGraphPreparationError::SizeOverflow))?;
-                seen.insert(0, id, next, caller)
-                    .map_err(|_| BuildError::Preparation)?;
+                seen.insert(0, id, next, caller)?;
                 let mut rank = 0;
                 let mut selected = None;
                 for row in &captured {
@@ -427,9 +417,7 @@ pub(in crate::reader_protocol_projection) fn locate(
                         .as_ref()
                         .ok_or_else(|| fault("captured-body-application-has-admitted-key"))?;
                     let key = match caller {
-                        Some(caller) => caller
-                            .copy_key(original_key)
-                            .map_err(|_| BuildError::Preparation)?,
+                        Some(caller) => caller.copy_key(original_key).map_err(BuildError::from)?,
                         None => original_key.clone(),
                     };
                     let role = row.occurrence.role.as_wire();
