@@ -222,6 +222,13 @@ pub enum ClaimRefusal {
 }
 
 impl ClaimItem {
+    pub(super) fn temporal_kind(&self) -> ItemKind {
+        match &self.form {
+            Some(ItemForm::Temporal(form)) => form.item_kind,
+            _ => ItemKind::Formula,
+        }
+    }
+
     /// Resolve a claim against its owning checked package before configuring it.
     ///
     /// # Errors
@@ -1412,6 +1419,7 @@ pub(super) fn protocol_analysis_item<'a>(
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-940-AC-67")]
 #[implements("FR-1051-AC-43")]
+#[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 #[implements("FR-941-AC-15")]
 fn work<'a>(
     analysis: &'a super::RunInput<'a>,
@@ -1426,16 +1434,7 @@ fn work<'a>(
     let (package, input) = (analysis.package, &analysis.model);
     use super::AnalyzeItem;
     let item = &negotiated.item;
-    let temporal_kind = match &item.form {
-        Some(ItemForm::Temporal(form)) => form.item_kind,
-        Some(
-            ItemForm::FiniteHyper(_)
-            | ItemForm::Probabilistic(_)
-            | ItemForm::Hybrid(_)
-            | ItemForm::Composition(_),
-        )
-        | None => ItemKind::Formula,
-    };
+    let temporal_kind = item.temporal_kind();
     let family = if item.kind == Capability::GlobalConformance {
         Some(filament_checked::model::capability::DeclarationFamily::Protocol)
     } else {
@@ -1443,6 +1442,12 @@ fn work<'a>(
     };
     let wrong_occurrence = names_other_occurrence(package.checker_record(), &item.claim);
     let family = if wrong_occurrence { None } else { family };
+    let induction = super::document::induction::applies(package, item);
+    if induction {
+        if let Some(refusal) = super::document::induction::refusal(engines, negotiated, family) {
+            return refusal;
+        }
+    }
     let absent = || AnalyzeItem::unadapted(item.request_index, item.kind, family);
     // FR-243: an item naming `options.method` `digital-clocks` negotiated to
     // EN-1's digital-clock route; every other timed item is EN-6's.
@@ -1758,24 +1763,21 @@ fn work<'a>(
             }
         }
         None if item.kind == Capability::ValueValidity => {
-            let selection = package
-                .checker_record()
-                .semantic_graph()
-                .nodes()
-                .filter_map(|node| node.declaration())
-                .filter_map(|name| name.last())
-                .find_map(|name| {
-                    fsl_replay::value_check::ValueTarget::select(
-                        package,
-                        name.as_str(),
-                        &item.claim,
-                    )
-                    .ok()
-                })
-                .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm)
-                .map(|target| {
-                    target.with_limits(fsl_replay::AccountingLimits(limits.subject.meter))
-                });
+            let select = |name: &str| {
+                fsl_replay::value_check::ValueTarget::select(package, name, &item.claim)
+            };
+            let selection = match super::document::induction::clause_owner(package, &item.claim) {
+                Some(owner) => select(owner),
+                None => package
+                    .checker_record()
+                    .semantic_graph()
+                    .nodes()
+                    .filter_map(|node| node.declaration())
+                    .filter_map(|name| name.last())
+                    .find_map(|name| select(name.as_str()).ok())
+                    .ok_or(fsl_replay::value_check::ValueCheckSelection::NoForm),
+            }
+            .map(|target| target.with_limits(fsl_replay::AccountingLimits(limits.subject.meter)));
             if let Some(backend) = negotiated.disposition.target().filter(|backend| {
                 engines
                     .get(backend.id())
@@ -2103,6 +2105,7 @@ fn work<'a>(
         _ => false,
     };
     built.mode = match item.extent {
+        _ if induction => fsl_route::Mode::Unbounded,
         _ if zone => fsl_route::Mode::Bounded,
         _ if item.kind == Capability::Schedulability
             && negotiated.disposition.target().is_some_and(|backend| {

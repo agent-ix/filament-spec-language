@@ -16,6 +16,8 @@ use serde_json::{json, Value};
 
 use super::{analyze, analyze_under, Case, INVALID_UTF8};
 
+mod induction;
+
 const MODEL: &[u8] = include_bytes!("../../fixtures/cli-contract/counter.semantic-ir.json");
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\

@@ -3,8 +3,9 @@
 use ix_trace_rs::implements;
 
 use super::{
-    AnalysisView, Capability, CheckedNodeId, ExtentClassification, ItemSelection, PackageRunError,
-    PendingFamily, PendingPackageFamily, RequestIndex, ResolvedItem, SubjectSelection,
+    AnalysisView, BTreeMap, Capability, CheckedNodeId, ExtentClassification, ItemSelection,
+    OccurrenceKey, PackageRunError, PackageValue, PendingFamily, PendingPackageFamily, Registry,
+    RequestIndex, Resolution, ResolvedItem, Route, SubjectSelection,
 };
 
 /// The selected item whose projection stopped package admission. Capture
@@ -142,6 +143,29 @@ pub(super) fn default_derived_items(
                 claim.claim_name.clear();
             }
         }
+    }
+}
+
+/// Retain the exact value target whose admitted declaration determined eligibility.
+#[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
+pub(super) fn value_item<'a>(
+    resolution: Resolution<Option<PackageValue<'a>>>,
+    registry: &Registry,
+    claims: &mut Vec<OccurrenceKey>,
+    routes: &mut BTreeMap<RequestIndex, Route<'a>>,
+) -> ResolvedItem {
+    let (claim, value) = match resolution {
+        Resolution::Settled(item) => return item,
+        Resolution::Claim(claim, None) => return ResolvedItem::Claim(claim),
+        Resolution::Claim(claim, Some(value)) => (claim, value),
+    };
+    let induction = value.target.induction().is_some();
+    claims.push(claim.item.claim.clone());
+    routes.insert(claim.item.request_index, Route::Value(Box::new(value)));
+    if induction {
+        super::super::induction::negotiate(registry, claim)
+    } else {
+        ResolvedItem::Claim(claim)
     }
 }
 

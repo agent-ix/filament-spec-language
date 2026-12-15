@@ -376,6 +376,7 @@ const CLASSES: Classes = Classes {
         "task_transition.rs",
         "timed.rs",
         "value_check.rs",
+        "value_check/induction.rs",
         "value_check/vocabulary.rs",
         "value_check/domain_walk.rs",
         "witness/derivation.rs",
