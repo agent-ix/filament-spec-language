@@ -70,7 +70,8 @@ fn paid_plan_tail_counts_optional_clocks_on_the_original_session() {
         let bits = option_bits(state);
         assert_eq!(
             timed.live_clocks(state.discrete()),
-            1 + bits.iter().filter(|present| **present).count() as u64,
+            3 + bits.iter().filter(|present| **present).count() as u64,
+            "Call.x and Timer.x/y remain live alongside present optional slots",
         );
         assert!(policy_plan_tail_diverges(&timed, state)
             .expect("same original admission")
