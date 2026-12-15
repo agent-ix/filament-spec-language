@@ -368,7 +368,7 @@ fn refinement_inputs<'a>(
         max_clocks: request.proof.max_clocks,
         item: CertifiedItem::Refinement {
             refinement,
-            abstract_package: request.proof.abstract_package,
+            abstract_package: request.proof.abstract_package.map(Box::new),
             abstract_initial,
         },
     };

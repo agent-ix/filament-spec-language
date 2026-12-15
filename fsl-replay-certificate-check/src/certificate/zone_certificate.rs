@@ -305,7 +305,7 @@ pub enum CertifiedItem<'a> {
         refinement: fsl_semantics::source::SourceRefinement<'a>,
         /// The emitted abstract package and its source identity, or the
         /// producer's typed emission refusal.
-        abstract_package: Result<AbstractPackageProvision, EmitRefusal>,
+        abstract_package: Result<Box<AbstractPackageProvision>, EmitRefusal>,
         /// The abstract model's initial states.
         abstract_initial: &'a [DocumentRef],
     },

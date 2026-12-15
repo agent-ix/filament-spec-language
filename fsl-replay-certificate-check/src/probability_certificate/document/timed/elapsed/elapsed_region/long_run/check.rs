@@ -466,7 +466,7 @@ pub(in crate::probability_certificate) fn check(
     }
     document::poll(cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
                 instances: Some(instances),
                 values: coverage,
@@ -483,7 +483,7 @@ pub(in crate::probability_certificate) fn check(
             document: Some(bytes.into()),
             bound: None,
             policy: Vec::new(),
-        },
+        }),
     ))
 }
 

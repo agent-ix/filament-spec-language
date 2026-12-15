@@ -3334,7 +3334,7 @@ pub(super) fn check_threshold_at(
     }
     poll(cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -3353,7 +3353,7 @@ pub(super) fn check_threshold_at(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        },
+        }),
     ))
 }
 

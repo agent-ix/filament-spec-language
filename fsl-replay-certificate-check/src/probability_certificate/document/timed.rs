@@ -1876,7 +1876,7 @@ fn check_mean_time_values(
         ));
     }
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -1889,7 +1889,7 @@ fn check_mean_time_values(
                 values: document.values.clone(),
             },
             document: None,
-        },
+        }),
     ))
 }
 
