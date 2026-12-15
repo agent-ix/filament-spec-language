@@ -1317,6 +1317,7 @@ mod tests {
             Err(WireGraphPreparationError::Denied) => None,
             Err(error) => panic!("the finite paid fixture has no structural refusal: {error:?}"),
         };
+        assert_eq!(cancel.cause(), cancelled.then_some(CancelCause::Deadline));
         (keys, budget.stopped, owner.usage(), cancel.tripped())
     }
 
@@ -1376,7 +1377,8 @@ mod tests {
                 retained_bytes: 0
             }
         );
-        assert_eq!(cancelled.3, Some(CancelCause::Deadline));
+        // DiagnosticBudget forwards the request cause to its own meter.
+        assert_eq!(cancelled.3, None);
         assert_eq!(run(false, 1_000_000, 10_000_000, true), cancelled);
     }
 
