@@ -466,28 +466,22 @@ fn imported_contract(kind: &str) {
                 .successors
                 .len()
         };
-        let expected = successors(&source);
-        assert_eq!(expected, 0, "the actual imported {kind} is false");
         assert_eq!(
-            successors(&package),
-            expected,
-            "imported {kind} is preserved"
+            (successors(&source), successors(&package)),
+            (0, 0),
+            "false imported {kind} must block both source and package"
         );
     });
 }
 
 #[trace("FR-940-AC-6")]
 #[test]
-// Imported checked bodies await QSL-4578 emission and QSL-4579 consumption.
-#[ignore = "QSL-4579: imported operation requires and ensures consumption remains pending"]
 fn imported_requires_are_not_silently_dropped_by_the_package_route() {
     imported_contract("pre");
 }
 
 #[trace("FR-940-AC-6")]
 #[test]
-// Imported checked bodies await QSL-4578 emission and QSL-4579 consumption.
-#[ignore = "QSL-4579: imported operation requires and ensures consumption remains pending"]
 fn imported_ensures_are_not_silently_dropped_by_the_package_route() {
     imported_contract("post");
 }
