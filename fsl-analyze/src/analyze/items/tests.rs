@@ -210,7 +210,7 @@ protocol Flow using p over (input: Boolean) on origin {
         ),
         (
             "unprepared refusal",
-            Err(ModelCheckRefusal::ProtocolRefinement),
+            Err(ModelCheckRefusal::Workers),
             false,
         ),
         (
