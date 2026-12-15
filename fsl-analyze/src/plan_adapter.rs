@@ -385,18 +385,6 @@ pub fn objective(
         Some(ValueType::CarriedQuantity(quantity)) => {
             quantity_value_form(package, package_name, quantity.unit())?
         }
-        None if checked
-            .plan_facts()
-            .is_some_and(|facts| facts.time_source().is_some()) =>
-        {
-            let source = checked
-                .plan_facts()
-                .and_then(|facts| facts.time_source())
-                .ok_or(PlanObjectiveError::MissingTimeSource)?;
-            ValueForm::Quantity {
-                unit: source.unit.clone(),
-            }
-        }
         _ => ValueForm::Integer,
     };
     Ok(PlanObjective {
