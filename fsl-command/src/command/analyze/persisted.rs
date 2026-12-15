@@ -1684,3 +1684,67 @@ struct ExpectedAggregate {
     status: &'static str,
     gaps: Vec<ExpectedGap>,
 }
+
+#[cfg(test)]
+mod search_accounting_tests {
+    use super::*;
+    use fsl_analyze::analyze::ModelCheckSearchOptions;
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-34", "FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
+    fn search_accounting_checks_original_route_parameters_and_counts() {
+        let fingerprint = FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"ab".repeat(32)).unwrap(),
+        };
+        let search = ModelCheckSearchOptions {
+            fingerprint: Some(fingerprint),
+            spill_memory_ceiling_bytes: Some(37),
+        };
+        let mut accounting = ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            AccountingSettlement::Result,
+        )
+        .unwrap();
+        accounting.set_spill_memory_ceiling(37).unwrap();
+        accounting
+            .set_fingerprint(64, &fingerprint.seed.bytes(), 5)
+            .unwrap();
+        let wire = serde_json::to_value(&accounting).unwrap();
+        let collision = |count| {
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits: 64,
+                fingerprint_seed: fingerprint.seed.bytes(),
+                fingerprint_key_inputs: count,
+            })
+        };
+        let storage = TerminalValue::SpillStorageFailed(fsl_replay::SpillStorageFailure {
+            store: "seen-set",
+            operation: "write",
+            category: "no-space",
+            segment: Some(1),
+        });
+        let check = |options, admitted, value: &TerminalValue| {
+            validate_search_accounting(options, admitted, value, &wire, Some(&accounting))
+        };
+        for cause in [collision(5), storage] {
+            check(search, true, &cause).unwrap();
+            assert!(check(search, false, &cause).is_err());
+            assert!(check(ModelCheckSearchOptions::default(), true, &cause).is_err());
+            let mut stale = search;
+            stale.spill_memory_ceiling_bytes = Some(36);
+            assert!(check(stale, true, &cause).is_err());
+            stale = search;
+            stale.fingerprint.as_mut().unwrap().bits = FingerprintBits::Bits128;
+            assert!(check(stale, true, &cause).is_err());
+            stale = search;
+            stale.fingerprint.as_mut().unwrap().seed =
+                FingerprintSeed::from_hex(&"cd".repeat(32)).unwrap();
+            assert!(check(stale, true, &cause).is_err());
+        }
+        assert!(check(search, true, &collision(6)).is_err());
+    }
+}
