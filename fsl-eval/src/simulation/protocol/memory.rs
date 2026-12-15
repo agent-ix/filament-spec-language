@@ -469,6 +469,7 @@ impl Encode for ScComponent {
 impl MemoryModel for Sc {
     type Component = ScComponent;
 
+    #[implements("FR-120-AC-42", "FR-1051-AC-43")]
     fn write_component_into<S: Sink + ?Sized>(
         &self,
         component: &Self::Component,
