@@ -805,6 +805,7 @@ impl Runs<'_> {
 
     /// `monitor`'s own subject check of `clause` against the trace shape
     /// (FR-283 Behavior), before FR-330 admits the clause.
+    #[implements("FR-283-AC-11")]
     fn subject_check(&self, clause: &MonitorClause, samples: bool) -> Result<(), Failure> {
         let Some(node) = self.node(&clause.name) else {
             return Err(StageFailure::Refused(MonitorRefusal::UnknownClause {

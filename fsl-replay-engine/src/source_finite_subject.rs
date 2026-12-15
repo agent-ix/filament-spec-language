@@ -855,6 +855,7 @@ pub struct SourceSubjectRun<'a> {
 }
 
 /// Whether the selected clause admits the monitor's record-sample subject mode.
+#[implements("FR-283-AC-11", "FR-330-AC-17")]
 pub fn samples_subject_admitted(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     has_over_selector: bool,
@@ -863,6 +864,7 @@ pub fn samples_subject_admitted(
 }
 
 /// Evaluate the original source clause over its admitted finite or carried input.
+#[implements("FR-330-AC-17", "FR-283-AC-11", "FR-895-AC-72", "FR-895-AC-73")]
 pub fn run_source_subject<'a>(
     package: &'a fsl_package::CheckedPackage,
     name: &str,
@@ -956,6 +958,7 @@ pub fn run_source_subject<'a>(
 }
 
 /// Read typed finite samples under the recording's original source and cancellation.
+#[implements("FR-283-AC-11", "FR-895-AC-72", "FR-895-AC-73")]
 pub fn run_source_finite_subject<'a>(
     package: &'a fsl_package::CheckedPackage,
     name: &str,
