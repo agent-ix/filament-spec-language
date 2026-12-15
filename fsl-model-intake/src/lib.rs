@@ -105,6 +105,10 @@ pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, Mode
     fsl_semantics::model::intake::parse_neutral_document(bytes)
 }
 
+#[cfg(test)]
+#[path = "neutral_adapter_tests.rs"]
+mod neutral_adapter_tests;
+
 /// Parses a package while retaining every typed reader refusal in reader order.
 /// The FCD reader sorts diagnostics by their byte-ordered JSON pointers
 /// (FR-056-AC-73). Diagnostics on a member with a duplicate identity remain

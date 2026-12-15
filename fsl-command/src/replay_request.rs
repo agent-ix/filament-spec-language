@@ -24,6 +24,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use fsl_foundation::unique_json::Deep;
+
+#[cfg(test)]
+#[path = "replay_leaf_tests.rs"]
+mod bounded_tests;
 use fsl_replay::{BoundExceeded, Cancel, CancelCause, ReplayLimits};
 
 /// A corpus leaf refusal retaining its caller's exact outer pointer.
@@ -990,10 +994,8 @@ fn witness_with(
             read.poll()?;
             WitnessValue::from_wire_bytes_bounded(&bytes, read.limits).map_err(
                 |error| match error {
-                    fsl_replay::witness::BoundedWitnessReadError::Bound(bound) => {
-                        LeafFailure::Bound(bound)
-                    }
-                    fsl_replay::witness::BoundedWitnessReadError::Value(error) => {
+                    fsl_replay::BoundedWitnessReadError::Bound(bound) => LeafFailure::Bound(bound),
+                    fsl_replay::BoundedWitnessReadError::Value(error) => {
                         LeafFailure::Request(RequestDefect::new(pointer, format!("{error:?}")))
                     }
                 },
@@ -1061,7 +1063,8 @@ fn witness_json(
                 tasks.push(Task::Parsed(value, form, path));
                 continue;
             }
-            Task::Parsed(value, form) => {
+            Task::Parsed(value, form, path) => {
+                let pointer = path.as_str();
                 let mut slots = Vec::new();
                 // Tuple/union identity was read before their components by
                 // the owner adapter. Preserve that refusal order while
@@ -1171,7 +1174,11 @@ fn witness_json(
                         ),
                     ]),
                     WitnessForm::Record => {
-                        let name = node_text(&value["declaration"], &format!("{pointer}/declaration"), graph)?;
+                        let name = node_text(
+                            &value["declaration"],
+                            &format!("{pointer}/declaration"),
+                            graph,
+                        )?;
                         let mut fields = Vec::new();
                         for (field, slot) in array(&value["fields"], pointer)?.iter().zip(slots) {
                             let converted = match slot {

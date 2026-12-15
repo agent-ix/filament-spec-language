@@ -96,10 +96,53 @@ pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, Mode
             Node::Null | Node::Bool(_) | Node::String(_) => {}
         }
     }
+    // Canonical spelling can grow (for example 1e15). This is the original
+    // neutral conversion, not semantic schema admission or a new byte grant.
     let canonical =
-        filament_canonical::to_vec(&document.root(), filament_canonical::Limits::new(bound))
+        filament_canonical::to_vec(&document.root(), filament_canonical::Limits::new(u64::MAX))
             .map_err(|error| malformed(error.to_string()))?;
     let tree = fsl_foundation::unique_json::read(&canonical)
         .map_err(|error| malformed(error.to_string()))?;
     Ok(ModelPackageDocument::from_value(tree.into_inner()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pointer(bytes: &[u8]) -> (Inexact, String) {
+        let error = parse_neutral_document(bytes).unwrap_err();
+        match error.cause {
+            ModelRefusalCause::NoncanonicalNumber {
+                inexact,
+                document_pointer,
+            } => (inexact, document_pointer.as_str().to_owned()),
+            other => panic!("original typed number refusal required: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn neutral_numbers_keep_source_order_escaped_paths_and_out_of_range_precedence() {
+        assert_eq!(
+            pointer(br#"{"b":9007199254740993,"a":[9007199254740993]}"#).1,
+            "/b"
+        );
+        assert_eq!(pointer(br#"{"a/b":[{"c~d":1e20}]}"#).1, "/a~1b/0/c~0d");
+        assert_eq!(
+            pointer(br#"{"b":0.1000000000000000000001}"#),
+            (Inexact::Number, "/b".to_owned())
+        );
+        assert_eq!(pointer(br#"{"b":9007199254740993,"a":[1e400]}"#).1, "/a/0");
+    }
+
+    #[test]
+    fn neutral_exact_controls_retain_canonical_values_without_semantic_admission() {
+        let document = parse_neutral_document(
+            br#"{"a":[9007199254740992,0.1,0.5,1e15],"package":{"identity":"bad identity"}}"#,
+        )
+        .unwrap();
+        assert_eq!(document.tree()["a"][0], 9007199254740992_u64);
+        assert_eq!(document.tree()["a"][3], 1000000000000000_u64);
+        assert!(parse_neutral_document(br#"{"a":1,"a":1}"#).is_err());
+    }
 }

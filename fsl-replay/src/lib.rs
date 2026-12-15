@@ -1719,7 +1719,7 @@ pub use spine::clause::{DerivationRefusal, FrameReplayResult, StateClauseReplayR
 pub use fsl_replay_base::result::{ObservedTemporalEnvelope, ReplaySource};
 pub use fsl_replay_clause::{derive_state_clause_witness, replay_frame, replay_state_clause};
 pub use witness::{
-    CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault, EnvelopeSource, FamilyPayload,
+    BoundedWitnessReadError, CanonicalAssignment, ClaimedChange, DecodeRefusal, EntryFault, EnvelopeSource, FamilyPayload,
     FrameCounterexample, FrameOperation, MalformedTranscript, NoPayload, QuantityMagnitude,
     ValueTextError, Witness, WitnessBinding, WitnessEnvelope, WitnessField, WitnessPacket,
     WitnessRefusal, WitnessSlot, WitnessValue, WitnessValueType,
