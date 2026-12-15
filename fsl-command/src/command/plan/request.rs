@@ -127,7 +127,7 @@ impl PlanRequest {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Consumers<'a> {
     /// The first state tester consuming a population universe.
-    pub universe: Option<&'a str>,
+    pub(super) universe: Option<&'a str>,
     /// The first step consuming `initial`.
     pub initial: Option<&'a str>,
     /// The first step consuming `seed`.
