@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-991: replay evidence carried by a global-conformance result.
 
+#![expect(
+    clippy::result_large_err,
+    reason = "FR-895-AC-57 requires allocation-free latched refusals from fsl_engine_protocol::protocol_analysis::recording: actual RecordingRefusal/PrefixRefusal are 288/304 bytes; lawful candidate minima with retained pointer/position/output are 160/176, native PrefixBudget 96. Different large-error origins require separate justification."
+)]
+
 mod cut_parity;
 mod pending_delivery;
 mod pointer_bound;

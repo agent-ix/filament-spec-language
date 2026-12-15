@@ -3,6 +3,11 @@
 //! assessment"): the monitor command's protocol variant steps one record at a
 //! time and reads the assessment and terminal the stream stands at.
 
+#![expect(
+    clippy::result_large_err,
+    reason = "FR-895-AC-57 requires allocation-free latched refusals from fsl_engine_protocol::protocol_analysis::recording: actual RecordingRefusal/PrefixRefusal are 288/304 bytes; lawful candidate minima with retained pointer/position/output are 160/176, native PrefixBudget 96. Different large-error origins require separate justification."
+)]
+
 use crate::analyze::request::RecordingCompensationLimits;
 use filament_exact::Cancel;
 use fsl_foundation::WorkflowInstanceKey;

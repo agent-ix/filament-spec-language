@@ -3,6 +3,11 @@
 //! protocol. Recording deviations are verdicts; only failures to correspond
 //! to the declared protocol are refusals.
 
+#![expect(
+    clippy::result_large_err,
+    reason = "FR-895-AC-57 requires allocation-free latched refusals from fsl_engine_protocol::protocol_analysis::recording: actual RecordingRefusal/PrefixRefusal are 288/304 bytes; lawful candidate minima with retained pointer/position/output are 160/176, native PrefixBudget 96. Different large-error origins require separate justification."
+)]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
