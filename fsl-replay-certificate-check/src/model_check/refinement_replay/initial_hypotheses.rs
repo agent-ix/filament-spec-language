@@ -190,9 +190,10 @@ mod tests {
             .find(|row| row.name() == "UndefinedH")
             .unwrap();
         let system = world.concrete_system(UNLIMITED);
-        let state = system.initial_states().unwrap().remove(0);
+        let states = system.initial_states().unwrap();
+        let state = states.first().unwrap();
         let reading = system
-            .constraint_value_at(&state, clause.identity())
+            .constraint_value_at(state, clause.identity())
             .unwrap();
         assert!(
             matches!(
@@ -213,7 +214,7 @@ mod tests {
     fn first_hypothesis_native_failures_are_not_replaced_by_cancel_or_a_limit() {
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        let meter = filament_exact::ScalarLimits::default();
+        let meter = crate::refinement_cas::UNLIMITED;
         let physical = stopped(meter, 19, ExpansionStop::allocation(123_457), &cancel);
         assert!(
             matches!(physical, Err(ReplayRefusal::NativeExpansion(native))
@@ -240,7 +241,7 @@ mod tests {
     #[trace("FR-1051-AC-43", "FR-1051-AC-44")]
     #[test]
     fn hypothesis_meter_stop_keeps_the_original_counter_and_nondefault_bound() {
-        let mut meter = filament_exact::ScalarLimits::default();
+        let mut meter = crate::refinement_cas::UNLIMITED;
         meter.work_units = 77;
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
