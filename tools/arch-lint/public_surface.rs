@@ -1600,6 +1600,7 @@ fn collect_api_items(
             pending_value_types,
             dependencies: &package.dependencies,
             generic_types: Vec::new(),
+            type_scopes: vec![TypeScope::from_items(true, &syntax.items)],
             reexports: &mut reexports,
             support_modules: &mut support_modules,
             unsupported_macro_forms: &mut unsupported_macro_forms,
@@ -2718,6 +2719,7 @@ struct ExportCollector<'a> {
     pending_value_types: &'a mut Vec<PendingValueType>,
     dependencies: &'a BTreeMap<String, String>,
     generic_types: Vec<BTreeSet<String>>,
+    type_scopes: Vec<TypeScope>,
     reexports: &'a mut Vec<Reexport>,
     support_modules: &'a mut Vec<Vec<String>>,
     unsupported_macro_forms: &'a mut Vec<String>,
@@ -2895,11 +2897,11 @@ impl ExportCollector<'_> {
                     current = argument;
                 }
                 None => match vec_argument(path) {
-                    Some(argument) => {
+                    Some(argument) if standard_path_unshadowed(path, &self.type_scopes) => {
                         wrappers.push((candidates, ShapeWrapper::Sequence));
                         current = argument;
                     }
-                    None => break candidates,
+                    _ => break candidates,
                 },
             }
         };
@@ -2966,9 +2968,11 @@ impl ExportCollector<'_> {
         let prior_support = self.test_support;
         self.test_support |= has_test_support(&module.attrs);
         self.module_path.push(module.ident.to_string());
+        self.type_scopes.push(TypeScope::from_items(true, items));
         for item in items {
             self.visit_item(item);
         }
+        self.type_scopes.pop();
         self.module_path.pop();
         self.test_support = prior_support;
     }
@@ -4078,6 +4082,7 @@ struct TypeScope {
 }
 
 impl TypeScope {
+    #[implements("FR-060-AC-11")]
     fn from_items<'i>(module: bool, items: impl IntoIterator<Item = &'i syn::Item>) -> Self {
         let mut names = BTreeMap::new();
         for item in items {
@@ -4092,6 +4097,9 @@ impl TypeScope {
                     names.insert(item.ident.to_string(), false);
                 }
                 syn::Item::Type(item) => {
+                    names.insert(item.ident.to_string(), false);
+                }
+                syn::Item::Mod(item) => {
                     names.insert(item.ident.to_string(), false);
                 }
                 syn::Item::Use(item) => Self::bind_use(&item.tree, None, &mut names),
@@ -4130,6 +4138,30 @@ impl TypeScope {
             }
         }
     }
+}
+
+#[implements("FR-060-AC-11")]
+fn standard_path_unshadowed(path: &syn::TypePath, scopes: &[TypeScope]) -> bool {
+    let Some(first) = path
+        .path
+        .segments
+        .first()
+        .map(|segment| segment.ident.to_string())
+    else {
+        return false;
+    };
+    if path.path.segments.len() > 1 && !matches!(first.as_str(), "std" | "core" | "alloc") {
+        return false;
+    }
+    for scope in scopes.iter().rev() {
+        if let Some(standard) = scope.names.get(&first) {
+            return *standard;
+        }
+        if scope.module {
+            break;
+        }
+    }
+    true
 }
 
 struct UseVisitor<'a> {
@@ -4204,22 +4236,7 @@ impl UseVisitor<'_> {
     /// the use site's own module or enclosing blocks (the prelude wrapper).
     #[implements("FR-060-AC-11")]
     fn is_std_path(&self, path: &syn::TypePath) -> bool {
-        let segments = &path.path.segments;
-        match segments.first().map(|segment| segment.ident.to_string()) {
-            Some(first) if segments.len() > 1 => matches!(first.as_str(), "std" | "core" | "alloc"),
-            Some(name) => {
-                for scope in self.type_scopes.iter().rev() {
-                    if let Some(std) = scope.names.get(&name) {
-                        return *std;
-                    }
-                    if scope.module {
-                        break;
-                    }
-                }
-                true
-            }
-            None => false,
-        }
+        standard_path_unshadowed(path, &self.type_scopes)
     }
 
     /// The inferred shape of a declared type: a workspace struct, enum or
@@ -7444,6 +7461,23 @@ mod tests {
                 "manifest target identity for {path}"
             );
         }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn qsl4755_cause2_provider_private_vec_alias_is_not_a_standard_container() {
+        let root = workspace_use_fixture("fn inspect(part: &provider::Part) { for value in part.values.iter() { let _ = value.member; } }", "");
+        fs::write(root.path().join("provider/src/lib.rs"), "pub struct Element { pub member: usize } pub struct Other { pub member: usize } mod fake { pub struct Bag<T>(pub std::marker::PhantomData<T>); impl<T> Bag<T> { pub fn iter(&self) -> std::iter::Empty<super::Other> { std::iter::empty() } } } type Vec<T> = fake::Bag<T>; pub struct Part { pub values: Vec<Element> }").expect("provider private alias");
+        let scan = scan_public_surface(root.path()).expect("private Vec identity");
+        let key = ApiKey {
+            package: "provider".into(),
+            kind: "field".into(),
+            path: "Element::member".into(),
+        };
+        assert!(
+            scan.unused.contains_key(&key),
+            "a private alias named Vec cannot invent the iterator's element type"
+        );
     }
 
     fn workspace_use_fixture(source: &str, integration: &str) -> tempfile::TempDir {
