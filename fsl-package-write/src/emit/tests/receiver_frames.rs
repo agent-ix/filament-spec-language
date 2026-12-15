@@ -542,14 +542,14 @@ fn relationship_effects_reference_the_declared_relationship_node() {
         &[(
             "all",
             json!({
-                "modifies": [fixture::id("relationship/owns")],
+                "modifies": [fixture::id("relationship/Counter-owns-Gauge")],
                 "creates": [],
                 "deletes": [],
             }),
         )],
     );
     document["types"][0]["relationships"] = json!([{
-        "identity": fixture::id("relationship/owns"),
+        "identity": fixture::id("relationship/Counter-owns-Gauge"),
         "category": "structural",
         "composite": false,
         "direction": "source-to-target",

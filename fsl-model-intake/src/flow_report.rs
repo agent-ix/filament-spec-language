@@ -637,6 +637,7 @@ fn path_exists_direct_scoped(
     nested
 }
 
+#[implements("FR-056-AC-5")]
 fn model_document(facts: &[FlatFact], report: &Report) -> Result<String, FlowReportError> {
     let identity = |suffix: &str| format!("ix://{PACKAGE}/{suffix}");
     let origin = |name: &str| json!({"generated":{"generatorIdentity":GENERATOR,"generatorVersion":"1.0.0","inputIdentities":[name]}});
@@ -653,9 +654,9 @@ fn model_document(facts: &[FlatFact], report: &Report) -> Result<String, FlowRep
     let rel_entries = relationship_records(report);
     let fact_relationships = rel_entries
         .iter()
-        .map(|(name, role)| relationship_json(&identity, &origin, name, role, "Fact", "Fact"))
+        .map(|(name, role)| relationship_json(&identity, name, role))
         .chain(std::iter::once(relationship_json(
-            &identity, &origin, "hasValue", "hasValue", "Fact", "Fact",
+            &identity, "hasValue", "hasValue",
         )))
         .collect::<Vec<_>>();
     let object = |name: &str, fs: Vec<Value>, relationships: Vec<Value>| {
@@ -710,19 +711,18 @@ fn model_document(facts: &[FlatFact], report: &Report) -> Result<String, FlowRep
     }).to_string())
 }
 
-fn relationship_json(
-    identity: &impl Fn(&str) -> String,
-    _origin: &impl Fn(&str) -> Value,
-    name: &str,
-    role: &str,
-    source_type: &str,
-    target_type: &str,
-) -> Value {
-    let id = identity(&format!("relationship/{name}"));
+#[implements("FR-056-AC-5")]
+fn relationship_identity(name: &str) -> String {
+    format!("ix://{PACKAGE}/relationship/Fact-{name}-Fact")
+}
+
+#[implements("FR-056-AC-5")]
+fn relationship_json(identity: &impl Fn(&str) -> String, name: &str, role: &str) -> Value {
+    let id = relationship_identity(name);
     // FR-026 admits only exact RFC 8785 integer spellings; this far exceeds
     // the maximum relation count in the bounded native request.
     let end = |ty: &str, role: &str| json!({"type":identity(ty),"role":role,"multiplicity":{"lower":0,"upper":9_007_199_254_740_991_u64,"ordered":false,"unique":true}});
-    json!({"identity":id,"sourceEnd":end(source_type,role),"targetEnd":end(target_type,&format!("inverse_{role}")),"category":"structural","composite":false,"direction":"source-to-target","origin":{"source":{"sourceIdentity":identity("spec"),"path":"generated-flow.fsl","startLine":1,"startColumn":1}}})
+    json!({"identity":id,"sourceEnd":end("Fact",role),"targetEnd":end("Fact",&format!("inverse_{role}")),"category":"structural","composite":false,"direction":"source-to-target","origin":{"source":{"sourceIdentity":identity("spec"),"path":"generated-flow.fsl","startLine":1,"startColumn":1}}})
 }
 
 #[derive(Clone)]
@@ -1054,6 +1054,7 @@ fn flatten_facts(grouped: &BTreeMap<String, Vec<Fact>>) -> Vec<FlatFact> {
     out
 }
 
+#[implements("FR-056-AC-5")]
 fn snapshot_document(
     facts: &[FlatFact],
     rels: &BTreeMap<(String, String), String>,
@@ -1150,7 +1151,7 @@ fn snapshot_document(
     }
     let mut relationship_extents = Vec::new();
     for (name, links) in instances {
-        let relation_identity = format!("ix://{PACKAGE}/relationship/{name}");
+        let relation_identity = relationship_identity(&name);
         relationship_extents
             .push(json!({"relationship":relation_identity,"complete":true,"instances":links}));
     }

@@ -3497,7 +3497,7 @@ fn channel_related_premise(ws: &Workspace, related: bool) {
         Vec::new()
     };
     snapshot["relationships"] = json!([{
-        "relationship": "ix://test/fill/relationship/owns", "complete": true,
+        "relationship": "ix://test/fill/relationship/Cell-owns-Cell", "complete": true,
         "instances": instances
     }]);
     std::fs::write(ws.path("snapshot-0.json"), snapshot.to_string())
