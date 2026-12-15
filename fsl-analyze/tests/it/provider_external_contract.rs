@@ -1328,6 +1328,61 @@ fn sparse_plugin_result_refusal_keeps_array_offset_and_other_item() {
         .is_some_and(|message| message.contains("/cause/type")));
 }
 
+/// A real disposition-only item stays unchanged while the supported neighbor's
+/// sparse provider result is refused at its result-array coordinate.
+#[trace("FR-290-AC-11", "FR-281-AC-27", "FR-968-AC-5")]
+#[test]
+fn sparse_plugin_result_refusal_preserves_disposition_only_item() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let engines = engines_for(
+        Box::new(SequenceProvider {
+            answers: vec![(
+                ProviderVerdict::Unknown,
+                Some(PluginFactory::ResultRefusal {
+                    spelling: "replay-parity".to_owned(),
+                }),
+            )],
+        }),
+        false,
+        ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+    );
+    let extent = ExtentClassification::Unbounded {
+        finite_bound_available: false,
+    };
+    let mut baseline_item = fixture.item_at(&engines, extent, RequestIndex::new(7));
+    baseline_item.disposition = RouteDisposition::Unsupported;
+    let (baseline, _) =
+        both_entries_with_items(&fixture, &engines, extent, false, vec![baseline_item]);
+
+    let mut disposition_only = fixture.item_at(&engines, extent, RequestIndex::new(7));
+    disposition_only.disposition = RouteDisposition::Unsupported;
+    let (mut outcome, served) = both_entries_with_items(
+        &fixture,
+        &engines,
+        extent,
+        false,
+        vec![
+            disposition_only,
+            fixture.item_at(&engines, extent, RequestIndex::new(8)),
+        ],
+    );
+
+    assert_same_terminal_records(&baseline.records, &outcome.records[..1]);
+    assert!(outcome.records[0].settled_by_disposition());
+    assert!(matches!(
+        outcome.records[0].value(),
+        TerminalValue::Unsupported(_)
+    ));
+    assert_same_terminal_records(&outcome.records, &served.records);
+    assert!(matches!(outcome.records[1].value(), TerminalValue::Failed));
+    assert_eq!(outcome.diagnostics.len(), 1);
+    assert_eq!(outcome.diagnostics[0].0, RequestIndex::new(8));
+    let message = outcome.diagnostics[0].1.message();
+    assert!(message.contains("result item 0"), "{message}");
+    assert!(message.contains("/cause/type"), "{message}");
+}
+
 /// FR-281-AC-27: free-form provider detail changes only the diagnostic, never
 /// the typed terminal chosen for the item.
 #[trace("FR-281-AC-27")]
