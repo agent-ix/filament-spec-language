@@ -709,6 +709,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     )]))
                 }),
         ),
+        RunCause::NativeJoinLimit { limit, .. } => (
+            types::Stage::Request,
+            types::Details::Object(super::package_read_limit_details(limit, None)),
+        ),
         RunCause::AnalyzeComposition(refusal) => match refusal.native_limit() {
             Some(limit) => (
                 types::Stage::PackageRead,
@@ -787,6 +791,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::NativeJoinLimit { limit, .. } => Some(limit.kind().catalog_cause()),
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeComposition(refusal) => match refusal.as_ref() {

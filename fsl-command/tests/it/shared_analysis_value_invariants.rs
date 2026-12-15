@@ -672,7 +672,13 @@ fn run_with_native_limit(
 }
 
 /// Earlier intake denials do not demonstrate the funded table-read boundary.
-fn check_table_limit(directory: &Path, on_package: bool, setting: fsl_foundation::Setting) {
+fn check_table_limit(
+    directory: &Path,
+    on_package: bool,
+    setting: fsl_foundation::Setting,
+    expected_bound: u64,
+    expected_actual: u64,
+) {
     let run = |bound| run_with_native_limit(directory, on_package, setting, bound);
     let passes = |bound| {
         run(bound).is_ok_and(|(exit, document)| {
@@ -688,6 +694,8 @@ fn check_table_limit(directory: &Path, on_package: bool, setting: fsl_foundation
         "{} bounds the route",
         setting.name()
     );
+    assert_eq!(need - 1, expected_bound, "package={on_package}");
+    assert_eq!(need, expected_actual, "package={on_package}");
     let (exit, short) = run(need - 1).expect("the item owns an exhausted table read");
     assert_eq!(exit, 22, "{short}");
     assert_eq!(short["format"], "native-run-items/1");
@@ -702,7 +710,22 @@ fn check_table_limit(directory: &Path, on_package: bool, setting: fsl_foundation
     assert_eq!(result["format"], "native-run-result/2");
     assert_eq!(result["stage"], "request");
     assert_eq!(result["code"], "stage_limit_exceeded");
-    assert!(result.get("cause").is_none());
+    let kind = match setting {
+        fsl_foundation::Setting::I2WorkUnits => "work-budget-exceeded",
+        fsl_foundation::Setting::I2NativeJoinStorage => "logical-storage-exceeded",
+        _ => panic!("the table-read control uses a native join limit"),
+    };
+    assert_eq!(result["cause"], kind);
+    assert_eq!(
+        result["details"],
+        json!({
+            "kind": kind,
+            "setting": setting.name(),
+            "bound": expected_bound.to_string(),
+            "actual": expected_actual.to_string(),
+        }),
+        "package={on_package}, {short}"
+    );
     assert!(
         result["message"].as_str().unwrap().starts_with(&format!(
             "stage_limit_exceeded: {setting}: type invariant table read:"
@@ -721,7 +744,19 @@ fn the_callers_i2_limits_bound_the_native_join_budget_on_both_routes() {
     let source = tempfile::tempdir().unwrap();
     write_inputs(source.path(), 7);
 
-    check_table_limit(package.path(), true, Setting::I2WorkUnits);
-    check_table_limit(package.path(), true, Setting::I2NativeJoinStorage);
-    check_table_limit(source.path(), false, Setting::I2NativeJoinStorage);
+    check_table_limit(package.path(), true, Setting::I2WorkUnits, 24_364, 24_365);
+    check_table_limit(
+        package.path(),
+        true,
+        Setting::I2NativeJoinStorage,
+        10_945,
+        10_946,
+    );
+    check_table_limit(
+        source.path(),
+        false,
+        Setting::I2NativeJoinStorage,
+        13_231,
+        13_232,
+    );
 }
