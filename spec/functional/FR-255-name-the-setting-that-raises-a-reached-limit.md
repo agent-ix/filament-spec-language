@@ -719,12 +719,17 @@ is separate from the local `expansion.max_candidates` ceiling; an explicit
 caller accounting bound replaces the default without being raised by the
 native adapter.
 
-An accounting setting is not a stage limit. A reached budget settles the
-call `Incomplete`, never `LimitExceeded` (FSpec FR-461 Behavior 6), so
-Behaviors 1 to 4 do not apply to this table. The settings operation sets
+A reached evaluation budget settles the call `Incomplete`, never
+`LimitExceeded` (FSpec FR-461 Behavior 6), so Behaviors 1 to 4 do not
+apply to the evaluation counters in this table. The settings operation sets
 these names through the same operand grammar as the stage settings
 (Behavior 8), and a replay request's `stage_limits` takes them as entries
 (Behavior 10).
+
+Output preparation copies the effective `accounting.work_units` bound
+into `OutputAdmissionLimits.work_units`. Each request's output owner starts
+its own cumulative work count at zero. A charge to that count leaves the
+evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
 
 ## Behavior
 
@@ -738,6 +743,7 @@ these names through the same operand grammar as the stage settings
 
    | Carrying type | Code | Settings |
    | --- | --- | --- |
+   | `OutputAdmissionLimits.work_units` for output preparation and retention | `stage_limit_exceeded`/`work-budget-exceeded` | `accounting.work_units` |
    | `ModelNormalizationLimitsV1`, `PopulationAdmissionLimitsV1` (caller budgets) | `resource_exhausted`/`insufficient-next-charge` for a denied charge, a walk ceiling (`model.ancestor_steps`, `model.family_steps`, `admission.ancestor_steps`) being a denied one-edge charge (FR-082-AC-3, FR-083, FSpec FR-150-AC-11), wherever the ceiling is read, observation admission's re-run walks included | `model.*`, `admission.*` |
    | the format, intake and library resolution budgets | `resource_exhausted`/`input-bytes-exceeded`, `resource_exhausted`/`intake-limit-exceeded`, `resource_exhausted`/`insufficient-next-charge` | `format.output_bytes`, `intake.input_bytes`, `library.*` |
    | a stage's or reader's own limits type | `stage_limit_exceeded` | `s1.*`, `s3.*`, `environment.*`, `i2.*`, `replay.input_bytes`, `observation.*`, `dependency.*`, `identity.input_bytes`, `inspect.max_view_entries`, `render.output_bytes`, `emit.output_bytes`, `monitor.preparation_work_units`, `monitor.preparation_storage` |
@@ -984,6 +990,7 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-65 | Setting a `model_check.*` value changes none of the four `zone_check` limits the zone search receives. | Test |
 | FR-255-AC-66 | For each native operation above, the system enforces the route's measured work and storage boundaries through its `NativeJoinBudget` alone, with no corresponding charge or size admission in the shared item `Budget`. | Test |
 | FR-255-AC-67 | When a package recording's original result is read back one unit below its measured storage need, the system reports the denial with `i2.native_join_storage`, its configured bound and a positive consumed storage count from that read-back's `NativeJoinBudget`. | Test |
+| FR-255-AC-68 | For both work and output-byte denials, the typed output failure retains the original limit, consumed count and requested amount. The diagnostic's wire `details` contain exactly `kind`, `bound`, `actual` and `setting`, with the bound and the sum of consumed and requested amounts as decimal strings. With `accounting.work_units=0`, the first one-unit charge to retain the run-end result of TC-720's verification plan leaves step `safe` `incomplete`, exit 22. Its `stage_limit_exceeded` diagnostic has cause `work-budget-exceeded` and details `{"kind":"work-budget-exceeded","bound":"0","actual":"1","setting":"accounting.work_units"}`. | Test (TC-720) |
 
 ## Status
 

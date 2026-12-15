@@ -3285,13 +3285,7 @@ fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
         AnalyzeRefusal::EngineConflict { position, setting } => {
             engine_conflict((position, setting))
         }
-        AnalyzeRefusal::CallerBound { setting, .. } => invalid(
-            setting.name(),
-            format!(
-                "`--limit {}` must be from 1 to 9007199254740991",
-                setting.name()
-            ),
-        ),
+        AnalyzeRefusal::CallerBound { setting, .. } => invalid(setting.name(), refusal.to_string()),
         other => RunCause::AnalyzeRefused(Box::new(other)),
     }
 }

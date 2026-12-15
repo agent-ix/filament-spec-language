@@ -1343,7 +1343,7 @@ pub enum RunCause {
     AnalyzeAccounting(fsl_replay::outcome::accounting::AccountingError),
     /// The plan's real output owner refused a projected field, value path or
     /// trace materialization charge.
-    #[error("plan output admission failed: {0:?}")]
+    #[error("plan output admission failed: {0}")]
     PlanOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// The operation-owned contextual composition preserved its typed refusal.
     #[error(transparent)]
@@ -1357,9 +1357,6 @@ pub enum RunCause {
     /// FR-644: a monitor run faulted.
     #[error("the monitor run faulted")]
     MonitorFault,
-    /// FR-644: the caller cancelled a monitor run.
-    #[error("the monitor run was cancelled")]
-    MonitorCancelled,
     /// FR-862: a `native-replay/1` request member is outside FSpec
     /// FR-336's replay request mapping, missing, or does not decode.
     #[error("invalid replay request: {0}")]
@@ -1538,6 +1535,7 @@ impl RunCause {
     /// Stable catalogued code for this cause, independent of its display message.
     #[implements("FR-286-AC-21", "FR-286-AC-43")]
     #[implements("FR-862-AC-3")]
+    #[implements("FR-255-AC-68")]
     pub fn code(&self) -> Code {
         match self {
             Self::NativeConstruction { .. } => Code::ResourceExhausted,
@@ -1654,19 +1652,21 @@ impl RunCause {
                 fsl_replay::outcome::accounting::AccountingError::WarningStorageOverflow => {
                     Code::ResourceExhausted
                 }
-                fsl_replay::outcome::accounting::AccountingError::OutputAdmission(_) => {
-                    Code::ResourceExhausted
+                fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure) => {
+                    fsl_replay::output_admission_catalog(failure).0
                 }
                 _ => Code::RuntimeInvariant,
             },
-            Self::PlanOutputAdmission(_) => Code::ResourceExhausted,
-            Self::AnalyzeFault | Self::MonitorFault | Self::ItemsFault | Self::MonitorCancelled => {
-                Code::RuntimeInvariant
-            }
+            Self::PlanOutputAdmission(failure) => fsl_replay::output_admission_catalog(failure).0,
+            Self::AnalyzeFault | Self::MonitorFault | Self::ItemsFault => Code::RuntimeInvariant,
             Self::ReplayRequest(_) => Code::InvalidRequest,
             Self::ReplayBytes { cause, .. } => cause.code(),
             Self::Replay(failure) => failure.refusal.code(),
-            Self::ReplayOutput { .. } => Code::OutputFailure,
+            Self::ReplayOutput { error, .. } => error
+                .output_admission_failure()
+                .map_or(Code::OutputFailure, |failure| {
+                    fsl_replay::output_admission_catalog(failure).0
+                }),
         }
     }
 
@@ -1684,6 +1684,7 @@ impl RunCause {
     #[implements("FSpec-FR-805-AC-13")]
     #[implements("FR-286-AC-21")]
     #[implements("FR-862-AC-3")]
+    #[implements("FR-255-AC-68")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
             Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
@@ -1709,12 +1710,8 @@ impl RunCause {
             Self::AnalyzeFault => filament_semantic_value::catalog::Category::InternalFailure,
             Self::MonitorFault => filament_semantic_value::catalog::Category::InternalFailure,
             Self::ItemsFault => filament_semantic_value::catalog::Category::InternalFailure,
-            Self::MonitorCancelled => filament_semantic_value::catalog::Category::Incomplete,
             Self::ReplayBytes { cause, .. } => cause.category(),
             Self::Replay(failure) => failure.outcome.category(),
-            Self::ReplayOutput { .. } => {
-                filament_semantic_value::catalog::Category::InternalFailure
-            }
             _ => self.code().category(),
         }
     }
@@ -2095,6 +2092,7 @@ impl RunError {
     #[implements("FR-286-AC-21", "FR-286-AC-43")]
     #[implements("FR-862-AC-3")]
     #[implements("FR-287-AC-15")]
+    #[implements("FR-255-AC-68")]
     fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
@@ -2420,6 +2418,16 @@ impl RunError {
                     )]))),
                 ])
             }
+            RunCause::PlanOutputAdmission(failure)
+            | RunCause::AnalyzeAccounting(
+                fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure),
+            ) => {
+                let (code, cause) = fsl_replay::output_admission_catalog(failure);
+                OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(Some(cause), code.as_str(), None, "output admission")
+                        .with_output_admission_details(failure),
+                ])
+            }
             RunCause::AnalyzeAccounting(original) => {
                 let cause = match original {
                     fsl_replay::outcome::accounting::AccountingError::WarningStorageOverflow => {
@@ -2509,10 +2517,8 @@ impl RunError {
             | RunCause::ProveRequest { .. }
             | RunCause::AnalyzeUniverse(_)
             | RunCause::AnalyzeEmission(_)
-            | RunCause::PlanOutputAdmission(_)
             | RunCause::AnalyzeFault
             | RunCause::MonitorFault
-            | RunCause::MonitorCancelled
             | RunCause::ReplayRequest(_)
             | RunCause::ReplayBytes { .. }
             | RunCause::UnknownRequirementClaim { .. }

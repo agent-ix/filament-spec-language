@@ -2547,7 +2547,6 @@ origin	fsl-command	variant	command::RunCause::MissingMembers
 origin	fsl-command	variant	command::RunCause::ModelBasedTestRequest
 origin	fsl-command	variant	command::RunCause::ModelPackageInput
 origin	fsl-command	variant	command::RunCause::ModelUnit
-origin	fsl-command	variant	command::RunCause::MonitorCancelled
 origin	fsl-command	variant	command::RunCause::MonitorFault
 origin	fsl-command	variant	command::RunCause::MonitorRefused
 origin	fsl-command	variant	command::RunCause::MonitorTargetRequest
