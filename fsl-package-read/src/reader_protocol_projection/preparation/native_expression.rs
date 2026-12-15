@@ -24,6 +24,7 @@ pub(crate) struct NativeExpressionCaller<'ctx, 'input, 'budget> {
     meter: RefCell<&'ctx mut Meter>,
     lookup: &'ctx dyn NativeLookup,
     failure: RefCell<Option<BareProtocolPreparationError>>,
+    native_failure: RefCell<Option<InputPreparationFailure>>,
 }
 
 impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
@@ -38,6 +39,7 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
             meter: RefCell::new(meter),
             lookup,
             failure: RefCell::new(None),
+            native_failure: RefCell::new(None),
         }
     }
 
@@ -61,8 +63,23 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
                 other => other,
             }
         };
-        result.map_err(|original| self.fail(BareProtocolPreparationError::Input(original)))
+        result.map_err(|original| self.fail_native(original))
     }
+    fn fail_native(&self, original: InputPreparationFailure) -> AdmissionStopped {
+        let mut failure = self.native_failure.borrow_mut();
+        if failure.is_none() {
+            *failure = Some(original);
+        }
+        AdmissionStopped
+    }
+
+    pub(crate) fn take_native_failure(&self) -> Option<InputPreparationFailure> {
+        self.native_failure
+            .borrow_mut()
+            .take()
+            .or_else(|| self.lookup.take_failure())
+    }
+
     #[implements("FR-940-AC-67")]
     fn logical<T>(
         &self,
@@ -102,32 +119,38 @@ fn locus() -> NativeJoinLocus {
 impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
     #[implements("FR-940-AC-67")]
     fn take_failure(&self) -> Option<BareProtocolPreparationError> {
-        self.failure.borrow_mut().take().or_else(|| {
-            self.lookup
-                .take_failure()
-                .map(BareProtocolPreparationError::Input)
-        })
+        if let Some(original) = self.lookup.take_failure() {
+            self.fail_native(original);
+        }
+        if self.native_failure.borrow().is_some() {
+            // The existing projection transports this marker while the actual
+            // native owner retains the first cause until its outer boundary.
+            return Some(BareProtocolPreparationError::Identity(
+                WireGraphPreparationError::Denied,
+            ));
+        }
+        self.failure.borrow_mut().take()
     }
     #[implements("FR-940-AC-67")]
     fn fail(&self, original: BareProtocolPreparationError) -> AdmissionStopped {
-        let mut failure = self.failure.borrow_mut();
-        if failure.is_none() {
-            *failure = Some(
-                self.lookup
-                    .take_failure()
-                    .map(BareProtocolPreparationError::Input)
-                    .unwrap_or(original),
-            );
+        if let Some(original) = self.lookup.take_failure() {
+            return self.fail_native(original);
+        }
+        if self.native_failure.borrow().is_none() {
+            let mut failure = self.failure.borrow_mut();
+            if failure.is_none() {
+                *failure = Some(original);
+            }
         }
         AdmissionStopped
     }
     #[implements("FR-940-AC-67")]
     fn check(&self) -> Result<(), AdmissionStopped> {
-        if self.failure.borrow().is_some() {
+        if self.native_failure.borrow().is_some() || self.failure.borrow().is_some() {
             return Err(AdmissionStopped);
         }
         if let Some(original) = self.lookup.take_failure() {
-            return Err(self.fail(BareProtocolPreparationError::Input(original)));
+            return Err(self.fail_native(original));
         }
         Ok(())
     }

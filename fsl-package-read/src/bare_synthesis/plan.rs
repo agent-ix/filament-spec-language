@@ -25,6 +25,25 @@ use crate::reader_protocol_projection::{
 };
 use crate::BareWorld;
 
+/// Original native preparation is retained separately from term selection.
+/// Keeping it inline requires no new allocation after its owner has stopped.
+#[derive(Debug)]
+pub(crate) enum PlanSynthesisReadFailure {
+    Input(crate::input_preparation::InputPreparationFailure),
+    Projection(BareProtocolPreparationError),
+}
+
+impl From<BareProtocolPreparationError> for PlanSynthesisReadFailure {
+    fn from(original: BareProtocolPreparationError) -> Self {
+        Self::Projection(original)
+    }
+}
+impl From<crate::bare_slot::BareSelectionFailure> for PlanSynthesisReadFailure {
+    fn from(original: crate::bare_slot::BareSelectionFailure) -> Self {
+        Self::Projection(original.into())
+    }
+}
+
 impl BarePackage<'_> {
     /// Read a selected state-model plan declaration using the original world,
     /// native preparation budget and scalar meter. This projects original
@@ -34,6 +53,10 @@ impl BarePackage<'_> {
     /// Original selection, world, structural preparation or literal failures.
     #[implements("FR-533-AC-6", "FR-226-AC-9", "FR-940-AC-67")]
     #[ix_trace_rs::string_edge]
+    #[expect(
+        clippy::result_large_err,
+        reason = "Original preparation stops stay inline without allocating after a native denial."
+    )]
     pub(crate) fn project_plan_synthesis_with(
         &self,
         declaration: &CheckedNodeId,
@@ -41,9 +64,9 @@ impl BarePackage<'_> {
         graph: &WireGraph,
         input: &mut InputPreparation<'_>,
         meter: &mut Meter,
-    ) -> Result<BareSynthesis, BareProtocolPreparationError> {
+    ) -> Result<BareSynthesis, PlanSynthesisReadFailure> {
         if !world.belongs_to(self) {
-            return Err(BareProtocolPreparationError::ForeignWorld);
+            return Err(BareProtocolPreparationError::ForeignWorld.into());
         }
         let package = self.package();
         let (_, identities) = self.witness()?;
@@ -58,7 +81,7 @@ impl BarePackage<'_> {
             graph,
             &lookup,
         )
-        .map_err(BareProtocolPreparationError::Input)?;
+        .map_err(PlanSynthesisReadFailure::Input)?;
         let caller = NativeExpressionCaller::new(&input, meter, &lookup);
         let admission = SlotAdmission(Some(&caller));
         let result = (|| {
@@ -214,10 +237,14 @@ impl BarePackage<'_> {
             caller.work(0)?;
             Ok(synthesis)
         });
-        crate::reader_protocol_projection::preparation_finish(
+        let projected = crate::reader_protocol_projection::preparation_finish(
             &caller,
             result.map_err(|original| admission.error(original)),
-        )
+        );
+        match caller.take_native_failure() {
+            Some(original) => Err(PlanSynthesisReadFailure::Input(original)),
+            None => projected.map_err(PlanSynthesisReadFailure::Projection),
+        }
     }
 }
 

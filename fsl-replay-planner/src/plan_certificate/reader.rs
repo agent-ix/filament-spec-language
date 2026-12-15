@@ -129,7 +129,7 @@ pub struct CheckedPlanReader<'a, T: PlanTerms<'a> = CheckedSynthesis> {
     /// Policy instance lists prepared before search. An inner `None` marks a
     /// non-reference `over` binding, not an empty object policy.
     policy_instances: Option<Vec<Option<std::sync::Arc<[ModelInstance]>>>>,
-    trace_ids: Vec<((usize, Vec<Vec<u8>>), usize)>,
+    trace_ids: fsl_eval::automaton::PolicyTraceIndex,
     /// Whether the last objective read produced a NaN, kept separate from an
     /// ordinary undefined objective for FR-802 result accounting.
     last_objective_nan: bool,
