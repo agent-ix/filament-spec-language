@@ -81,12 +81,12 @@ pub(super) fn pending_refinement(
     declaration: &CheckedNodeId,
     fact: &'static str,
 ) -> PackageRunError {
-    PackageRunError::Pending(PendingPackageFamily {
+    PackageRunError::Pending(Box::new(PendingPackageFamily {
         item: Some(PendingPackageItem::temporal(index, selection)),
         family: PendingFamily::RefinementFact(fact),
         node: Some(declaration.clone()),
         note: None,
-    })
+    }))
 }
 
 /// Like source resolution, use the admitted declaration only, without

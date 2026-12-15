@@ -157,8 +157,9 @@ pub use bare_term::BareUseProjectionRefusal;
 #[cfg(feature = "std")]
 pub use bare_term::{
     BareClauseConstraints, BareClauseFormRefusal, BareClauseRefusal, BareClauseTerm,
-    BareFairnessRefusal, BareFrameOperation, BareStateClause, BareStateClauseDeclaration,
-    ClauseBinder, DeclaredComposite, DeclaredShape,
+    BareFairnessRefusal, BareFrameOperation, BareImportedOperationClause, BareStateClause,
+    BareStateClauseDeclaration, ClauseBinder, DeclaredComposite, DeclaredShape,
+    ImportedClauseFailure,
 };
 #[cfg(feature = "std")]
 pub use bare_terminal::{BareTerminal, BareTerminalDeclaration, BareTerminalPredicate};
@@ -273,8 +274,9 @@ pub mod internal {
         };
         pub use crate::package_admission::{
             admit_checked_package_with_catalog, admit_checked_package_with_evidence,
-            checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
-            PackageAdmissionReaderFailure, PackageAdmissionRefusal,
+            budget_exhausted_refusal, budget_incomplete_refusal, checked_package_evidence,
+            incomplete_limit, read_checked_package_with_extensions, PackageAdmissionReaderFailure,
+            PackageAdmissionRefusal,
         };
     }
     pub mod plan_candidate {

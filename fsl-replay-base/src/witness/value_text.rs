@@ -10,12 +10,32 @@
 //! length bounds it.
 
 use filament_exact::NodeKey;
+use ix_trace_rs::implements;
 use std::collections::{HashMap, HashSet};
 
 use filament_canonical::{read, to_vec, Error as CanonicalError, Limits, Node, NodeRef, Writer};
 use filament_exact::Integer;
 
 use super::value::{QuantityMagnitude, WitnessField, WitnessSlot, WitnessValue};
+
+/// Original native witness fault or its caller-selected encoded byte bound.
+#[doc(hidden)]
+#[derive(Debug)]
+pub enum BoundedWitnessReadError {
+    /// The native witness codec refused the value.
+    Value(EntryFault),
+    /// The original native fault at its witness traversal occurrence.
+    LocatedValue {
+        /// The unchanged original native payload.
+        fault: EntryFault,
+        /// The original native witness preorder occurrence.
+        visit: usize,
+        /// A failing record-field name row within that original visit.
+        record_field_name: Option<usize>,
+    },
+    /// Native converted bytes exceeded the replay reader ceiling.
+    Bound(crate::bounds::BoundExceeded),
+}
 
 /// Why a value text did not encode.
 #[derive(Debug, thiserror::Error)]
@@ -689,11 +709,63 @@ impl WitnessValue {
     /// The original witness entry fault for malformed JSON, an unknown value
     /// form or a collection that violates its canonical ordering.
     pub fn from_wire_bytes(written: &[u8]) -> Result<Self, EntryFault> {
-        let document = read(written, u64::MAX).map_err(|_| EntryFault::Json)?;
-        let canonical =
-            to_vec(&document.root(), Limits::new(u64::MAX)).map_err(|_| EntryFault::Json)?;
-        let value = build(document.root())?;
-        check_collections(&canonical)?;
+        Self::from_wire_bytes_bounded(
+            written,
+            crate::bounds::ReplayLimits {
+                input_bytes: u64::MAX,
+            },
+        )
+        .map_err(|error| match error {
+            BoundedWitnessReadError::Value(fault) => fault,
+            BoundedWitnessReadError::LocatedValue { fault, .. } => fault,
+            BoundedWitnessReadError::Bound(_) => EntryFault::Json,
+        })
+    }
+
+    /// Read converted native witness bytes under the actual replay ceiling.
+    #[doc(hidden)]
+    #[implements("FR-862-AC-11", "FR-862-AC-13", "FR-862-AC-14")]
+    pub fn from_wire_bytes_bounded(
+        written: &[u8],
+        limits: crate::bounds::ReplayLimits,
+    ) -> Result<Self, BoundedWitnessReadError> {
+        use BoundedWitnessReadError::{Bound, Value};
+        crate::bounds::BoundExceeded::check(written.len(), limits).map_err(Bound)?;
+        let document = read(written, limits.input_bytes).map_err(|_| Value(EntryFault::Json))?;
+        let canonical = to_vec(&document.root(), Limits::new(limits.input_bytes)).map_err(
+            |error| match error {
+                CanonicalError::Limit(limit) => Bound(crate::bounds::BoundExceeded {
+                    bound: limits.input_bytes,
+                    actual: u128::from(limit.required),
+                }),
+                _ => Value(EntryFault::Json),
+            },
+        )?;
+        let mut visit = 0;
+        let mut record_field_name = None;
+        let mut collections = Vec::new();
+        let value = build_located(
+            document.root(),
+            &mut visit,
+            &mut collections,
+            &mut record_field_name,
+        )
+        .map_err(|fault| BoundedWitnessReadError::LocatedValue {
+            fault,
+            visit,
+            record_field_name,
+        })?;
+        let mut collection = None;
+        check_collections_located(&canonical, &mut collection).map_err(
+            |fault| match collection {
+                Some(index) => BoundedWitnessReadError::LocatedValue {
+                    fault,
+                    visit: collections[index],
+                    record_field_name: None,
+                },
+                None => Value(fault),
+            },
+        )?;
         Ok(value)
     }
 
@@ -878,6 +950,7 @@ enum Step<'d> {
     Collection {
         kind: CollectionKind,
         count: usize,
+        visit: usize,
     },
 }
 
@@ -915,8 +988,14 @@ enum Open {
 /// and nothing is encoded again at any nesting depth. The scan runs on an
 /// explicit stack.
 fn check_collections(bytes: &[u8]) -> Result<(), EntryFault> {
+    check_collections_located(bytes, &mut None)
+}
+
+#[implements("FR-862-AC-13")]
+fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Result<(), EntryFault> {
     let mut stack: Vec<Open> = Vec::new();
     let mut position = 0;
+    let mut next_collection = 0;
     while let Some(&byte) = bytes.get(position) {
         match byte {
             b'{' => {
@@ -942,7 +1021,15 @@ fn check_collections(bytes: &[u8]) -> Result<(), EntryFault> {
                         deliver(&mut stack, (start, position), Some(items))?;
                     }
                     Open::Object { start, members, .. } => {
-                        check_object(bytes, &members)?;
+                        let mut collection = false;
+                        let result = check_object(bytes, &members, &mut collection);
+                        if collection {
+                            if result.is_err() {
+                                *location = Some(next_collection);
+                            }
+                            next_collection += 1;
+                        }
+                        result?;
                         deliver(&mut stack, (start, position), None)?;
                     }
                 }
@@ -998,9 +1085,11 @@ fn deliver(stack: &mut [Open], span: Span, items: Option<Vec<Span>>) -> Result<(
 }
 
 /// If the closed object is a collection, check its elements.
+#[implements("FR-862-AC-13")]
 fn check_object(
     bytes: &[u8],
     members: &[(Span, Span, Option<Vec<Span>>)],
+    collection: &mut bool,
 ) -> Result<(), EntryFault> {
     let named = |name: &[u8]| {
         members
@@ -1016,6 +1105,7 @@ fn check_object(
         Some(b"\"ordered-set\"") => CollectionKind::OrderedSet,
         _ => return Ok(()),
     };
+    *collection = true;
     let Some((_, _, Some(elements))) = named(b"elements") else {
         return Ok(());
     };
@@ -1045,12 +1135,33 @@ fn check_object(
 
 /// The value `root` holds, read on an explicit heap stack.
 fn build(root: NodeRef<'_>) -> Result<WitnessValue, EntryFault> {
+    build_located(root, &mut 0, &mut Vec::new(), &mut None)
+}
+
+#[implements("FR-862-AC-13")]
+fn build_located(
+    root: NodeRef<'_>,
+    location: &mut usize,
+    collections: &mut Vec<usize>,
+    record_field_name: &mut Option<usize>,
+) -> Result<WitnessValue, EntryFault> {
     let mut pending = vec![Step::Visit(root)];
     let mut values: Vec<WitnessValue> = Vec::new();
+    let mut next_visit = 0;
     let underflow = || EntryFault::Shape;
     while let Some(step) = pending.pop() {
         match step {
-            Step::Visit(node) => visit(node, &mut pending, &mut values)?,
+            Step::Visit(node) => {
+                *location = next_visit;
+                next_visit += 1;
+                visit(
+                    node,
+                    &mut pending,
+                    &mut values,
+                    *location,
+                    record_field_name,
+                )?;
+            }
             Step::Option { present } => {
                 let inner = if present {
                     Some(Box::new(values.pop().ok_or_else(underflow)?))
@@ -1107,7 +1218,13 @@ fn build(root: NodeRef<'_>) -> Result<WitnessValue, EntryFault> {
                     components,
                 });
             }
-            Step::Collection { kind, count } => {
+            Step::Collection { kind, count, visit } => {
+                // The original collection scanner closes collections in the
+                // same child-first order as native construction. Sequences
+                // have no canonical collection admission in that scanner.
+                if !matches!(kind, CollectionKind::Sequence) {
+                    collections.push(visit);
+                }
                 let start = values.len().checked_sub(count).ok_or_else(underflow)?;
                 let elements = values.split_off(start);
                 values.push(match kind {
@@ -1168,10 +1285,13 @@ fn visit_native<'d>(
 /// Read the form at `node`: a leaf is pushed as a value, a composite pushes
 /// its parts' visits and then the step that assembles them.
 #[ix_trace_rs::string_edge]
+#[implements("FR-862-AC-13")]
 fn visit<'d>(
     node: NodeRef<'d>,
     pending: &mut Vec<Step<'d>>,
     values: &mut Vec<WitnessValue>,
+    location: usize,
+    record_field_name: &mut Option<usize>,
 ) -> Result<(), EntryFault> {
     let Node::Object(first) = node.node() else {
         return Err(EntryFault::Shape);
@@ -1300,9 +1420,17 @@ fn visit<'d>(
             let declaration = declaration_member(&members, "name")?;
             let mut fields = Vec::new();
             let mut present = Vec::new();
-            for entry in array_of(member(&members, "fields")?)? {
+            for (index, entry) in array_of(member(&members, "fields")?)?
+                .into_iter()
+                .enumerate()
+            {
                 let parts = exact_object(entry, &["name", "value"])?;
-                let name = string_member(&parts, "name")?.to_owned();
+                let name = string_member(&parts, "name")
+                    .map_err(|fault| {
+                        *record_field_name = Some(index);
+                        fault
+                    })?
+                    .to_owned();
                 let slot = member(&parts, "value")?;
                 let kind = match slot.node() {
                     Node::Null => SlotKind::Absent,
@@ -1354,6 +1482,7 @@ fn visit<'d>(
             pending.push(Step::Collection {
                 kind,
                 count: elements.len(),
+                visit: location,
             });
             pending.extend(elements.into_iter().rev().map(Step::Visit));
         }

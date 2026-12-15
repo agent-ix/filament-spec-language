@@ -23,7 +23,7 @@ fn value_invariant_input_keeps_native_denial_and_cancellation_out_of_pending_for
         .work(4)
         .unwrap_err();
         let refusal = ValueInvariantsBatchFailure::from_model_input(
-            fsl_eval::simulation::model::PendingPackageForm::Preparation(stop.into()),
+            fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(stop.into())),
         );
         let ValueInvariantsBatchFailure::Preparation(InputPreparationFailure::Stop(retained)) =
             refusal

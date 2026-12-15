@@ -38,7 +38,7 @@ use filament_contract_model::{
     OperationModeKind, ScalarTypeForm, ValueForm,
 };
 use filament_exact::{
-    admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, ScalarLimits, TextPayload,
+    admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, TextPayload,
     Timestamp, Uuid, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
@@ -87,6 +87,30 @@ impl ReaderProtocolProjection {
         root: &filament_contract_model::CheckedUseLocationRoot,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<(), crate::bare_term::BareUseProjectionRefusal> {
+        Ok(self.pair_visits(
+            package,
+            root,
+            budget,
+            Origin::Expression,
+            &mut crate::wire_id::StructuralKeys::default(),
+        )?)
+    }
+
+    #[implements(
+        "FR-531-AC-65",
+        "FR-531-AC-66",
+        "FR-531-AC-69",
+        "FR-531-AC-71",
+        "FR-940-AC-85"
+    )]
+    pub(crate) fn pair_visits<B: crate::occurrence_source::VisitFunding>(
+        &mut self,
+        package: &CheckedPackageV2,
+        root: &filament_contract_model::CheckedUseLocationRoot,
+        budget: &mut B,
+        owner: Origin,
+        keys: &mut impl crate::occurrence_source::VisitKeys<B>,
+    ) -> Result<(), B::Failure> {
         use crate::occurrence_source::{
             admitted_use_rows, source_from_use_row, OccurrenceSourceRefusal, UsePathState,
             UseSourceRefusal,
@@ -97,7 +121,7 @@ impl ReaderProtocolProjection {
             ))
         };
         let rows = admitted_use_rows(package, root, budget)?;
-        let locus = crate::native_row::start(budget, "consuming_use_projection")?;
+        let locus = budget.begin("consuming_use_projection")?;
         let mut pending = Vec::new();
         crate::native_row::items(budget, locus, self.nodes.len())?;
         pending
@@ -117,8 +141,7 @@ impl ReaderProtocolProjection {
         self.runtime_positions.resize(self.nodes.len(), None);
         let mut runtime_position = 0_usize;
         pending.push(self.root);
-        let mut keys = crate::wire_id::StructuralKeys::default();
-        let mut path = UsePathState::new(Location::root(Origin::Expression));
+        let mut path = UsePathState::new(Location::root(owner));
         let mut visit = 0_usize;
         while let Some(position) = pending.pop() {
             crate::native_row::work(budget, locus, 1)?;
@@ -147,9 +170,9 @@ impl ReaderProtocolProjection {
                     .get(visit)
                     .filter(|row| row.visit == expected_visit && row.application == *application)
                     .ok_or_else(missing)?;
-                let location = path.advance(&row.location, budget)?;
+                let location = path.advance_with(&row.location, budget)?;
                 if part == 2 && !node.captured_body {
-                    let source = source_from_use_row(package, row, &mut keys, budget)?;
+                    let source = source_from_use_row(package, row, keys, budget)?;
                     let target = &mut self.nodes[position];
                     target.location = Some(location);
                     target.occurrence = Some(source.occurrence);
@@ -2466,7 +2489,7 @@ impl<'wire> BareWalker<'wire> {
         let result = result.map_err(|original| self.preparation_failure(original, caller));
         preparation_finish(caller, result)
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(crate) fn project_with(
         &self,
         root: &NodeKey,
@@ -2487,6 +2510,14 @@ impl<'wire> BareWalker<'wire> {
                 Some(caller),
             )?;
             if refusal.is_none() {
+                // A direct binder projects as a Local leaf without a key.
+                // Transfer the already funded selection so the native frame
+                // can authenticate its root before moving any binder values.
+                if let Some(node) = projection.nodes.get_mut(projection.root) {
+                    if node.key.is_none() && matches!(node.kind, NodeKind::Local(_)) {
+                        node.key = Some(request.root);
+                    }
+                }
                 projection.prepare_pre_reads(caller)?;
             }
             Ok::<_, BuildError>((projection, refusal))
@@ -7861,7 +7892,7 @@ fn literal_value_using(
     value: filament_contract_model::CheckedLiteralValue<'_>,
     type_id: &CheckedNodeId,
     index: &WireIndex<'_>,
-    native_meter: Option<&mut Meter>,
+    native_meter: Option<&mut dyn preparation::caller::LiteralOwner>,
     preparation: Option<&dyn ReaderProvision>,
 ) -> Option<Result<Value, fsl_foundation::budget::DiagnosticStop>> {
     use filament_contract_model::CheckedLiteralValue as Literal;
@@ -7887,8 +7918,7 @@ fn literal_value_using(
                 (Some(meter), Some(caller)) => {
                     // A denial has already moved its original cause into the
                     // enclosing caller; None only unwinds to that boundary.
-                    preparation::rational::construct(&numerator, &denominator, meter, caller)
-                        .ok()??
+                    meter.rational(&numerator, &denominator, caller).ok()??
                 }
                 (None, None) => filament_exact::Rational::new(numerator, denominator).ok()?,
                 _ => unreachable!("paid literal preparation borrows both original capabilities"),
@@ -7957,26 +7987,13 @@ fn literal_value_using(
                 (Some(meter), Some(caller)) => {
                     // Native reserved admission MOVES this runtime payload;
                     // its initialization callback pays only actual owned UTF8.
-                    let text =
-                        preparation::text::construct(value, text_type, meter, caller).ok()?;
+                    let text = meter.text(value, text_type, caller).ok()?;
                     return Some(Ok(Value::Text(text)));
                 }
                 (None, None) => {
                     // Preserve the original ordinary constructor/meter route.
                     let payload = TextPayload::from_utf8(value.as_bytes()).ok()?;
-                    let mut meter = Meter::new(ScalarLimits {
-                        integer_bits: u64::MAX,
-                        decimal_digits: u64::MAX,
-                        scale_expansion: u64::MAX,
-                        text_input_bytes: u64::MAX,
-                        text_scalars: u64::MAX,
-                        normalized_scalars: u64::MAX,
-                        unit_edges: u64::MAX,
-                        value_occurrences: u64::MAX,
-                        work_units: u64::MAX,
-                        result_units: u64::MAX,
-                        projection_bytes: 0,
-                    });
+                    let mut meter = preparation::text::literal_meter();
                     literal_text(&payload, text_type, &mut meter)
                 }
                 _ => unreachable!("paid literal preparation borrows both original capabilities"),

@@ -1641,7 +1641,6 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
 /// generated first precheck state and reuse it for repeated classification.
 #[trace("FR-226-AC-13", "FR-940-AC-6", "FR-220-AC-11")]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory model-custody qualification remains deferred"]
 fn native_protocol_construction_retains_its_model_on_both_routes() {
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::simulation::protocol::{ProtocolRefusal, ResolvedMemory};
@@ -1654,7 +1653,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
     let source = case.subject(&selected);
     let emission = fsl_package::emit(
         case.checked(),
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
     )
     .expect("the actual checked package emits");
     let admitted = fsl_package::admit_checked_package(
@@ -1696,6 +1695,10 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
     .expect("the actual selected package memory");
 
     for (subject, package_route) in [(&source, false), (&package, true)] {
+        assert_eq!(
+            subject.memory.model_of("SB::Both"),
+            Some(MemoryModelName::Ra)
+        );
         for cap in [0, 1_000_000] {
             let mut simulation = subject.model.simulation.clone();
             simulation.limits.expansion.max_candidates = cap;
@@ -1711,6 +1714,16 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
             let types = model.input().types;
             let meter = model.meter_limits();
             let inspect = |retained: &ModelSystem<'_>| {
+                if package_route {
+                    assert!(retained.source_package().is_none());
+                } else {
+                    assert!(std::ptr::eq(
+                        retained
+                            .source_package()
+                            .expect("the original source owner"),
+                        case.checked(),
+                    ));
+                }
                 assert!(std::ptr::eq(retained.input().types, types));
                 assert_eq!(retained.meter_limits(), meter);
                 assert_eq!(retained.generated_initial_count(), 2,
@@ -1746,16 +1759,6 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                                     &selected,
                                 )
                                 .expect("the same admitted package protocol");
-                            let filament_exact::ValueType::Reference(object_type) =
-                                &program.over_type
-                            else {
-                                panic!("the native fixture has reference over input");
-                            };
-                            let over = Value::Reference(
-                                retained
-                                    .written_reference(object_type.clone(), &subject.over)
-                                    .expect("the original admitted over reference"),
-                            );
                             let capacities =
                                 fsl_eval::simulation::protocol::Capacities::admit_input(
                                     &package_input,
@@ -1766,8 +1769,8 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                             fsl_eval::simulation::protocol::classify_package_accesses(
                                 retained,
                                 &program,
-                                &over,
-                                false,
+                                &subject.over,
+                                fsl_eval::simulation::protocol::ClassificationMode::Contracted,
                                 &capacities,
                             )
                             .expect("repeat the same native package classification")
@@ -1778,6 +1781,7 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                                 &subject.memory,
                                 &subject.over,
                                 &subject.capacities,
+                                fsl_eval::simulation::protocol::ClassificationMode::Contracted,
                             )
                             .expect("repeat the same native source classification")
                         };

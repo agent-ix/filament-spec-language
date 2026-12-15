@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A policy query's native stop cannot restart the request over source.
 
+use super::input_refusal::admitted_forms_do_not_cover;
 use super::*;
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use fsl_package::input_preparation::{InputPreparation, InputPreparationFailure};
@@ -26,9 +27,9 @@ fn an_original_policy_preparation_stop_never_requests_source_completion() {
         }
         let stop = preparation.work(1).unwrap_err();
         let failure = PackageRunError::Input(
-            fsl_eval::simulation::model::PendingPackageForm::Preparation(
+            fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(
                 InputPreparationFailure::from(stop),
-            ),
+            )),
         );
         assert!(!admitted_forms_do_not_cover(&failure));
         let PackageRunError::Input(fsl_eval::simulation::model::PendingPackageForm::Preparation(

@@ -2,9 +2,7 @@
   "format": "filament.state.invocation/v1",
   "identity": {
     "authority": "example",
-    "identity": "recommendation-invocation",
-    "revision_namespace": "example",
-    "revision": "1"
+    "identity": "recommendation-invocation"
   },
   "model": {"identity": "test/counter"},
   "context": "ix://test/counter/Counter",

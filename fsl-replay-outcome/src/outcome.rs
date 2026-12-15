@@ -5929,8 +5929,8 @@ fn read_outcome_document_owned_in_context(
         .get("items")
         .and_then(serde_json::Value::as_array)
         .expect("the schema requires items");
-    // `OutcomeItem` writes these beside `record`; `fsl-analyze`'s analyze and
-    // prove item writer moves them inside it. The prefix locates the one read.
+    // Current item writers put the diagnostic stream beside `record`. The
+    // prefix also locates legacy streams nested inside `record`.
     fn member<'a>(
         item: &'a serde_json::Value,
         name: &str,
@@ -6919,22 +6919,23 @@ impl OutcomeDocument {
                 .map(|requested| native_allocation_details(requested, None)),
             ReplayRefusal::RefinementSubject(refusal) => match refusal.as_ref() {
                 ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
-                    fsl_eval::simulation::model::PendingPackageForm::World(
-                        fsl_package::BareSelectionFailure::NativeJoin(failure),
-                    )
-                    | fsl_eval::simulation::model::PendingPackageForm::Reward(
-                        fsl_package::BareSelectionFailure::NativeJoin(failure),
-                    ) => failure
-                        .limit()
-                        .and_then(|limit| limit.catalog_fields())
-                        .map(|fields| {
-                            fields
-                                .into_iter()
-                                .map(|(name, value)| {
-                                    (name.to_owned(), serde_json::Value::String(value))
-                                })
-                                .collect()
-                        }),
+                    fsl_eval::simulation::model::PendingPackageForm::World(failure)
+                    | fsl_eval::simulation::model::PendingPackageForm::Reward(failure) => {
+                        match failure.as_ref() {
+                            fsl_package::BareSelectionFailure::NativeJoin(failure) => failure
+                                .limit()
+                                .and_then(|limit| limit.catalog_fields())
+                                .map(|fields| {
+                                    fields
+                                        .into_iter()
+                                        .map(|(name, value)| {
+                                            (name.to_owned(), serde_json::Value::String(value))
+                                        })
+                                        .collect()
+                                }),
+                            _ => None,
+                        }
+                    }
                     _ => None,
                 },
                 _ => None,

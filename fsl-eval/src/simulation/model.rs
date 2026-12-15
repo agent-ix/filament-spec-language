@@ -30,6 +30,8 @@ pub use contract_state::{
     ContractStateError, ObjectShape, PopulationShape, ReadLink, ReadStateRecord, StateRecordShape,
 };
 mod contracts;
+#[cfg(feature = "test-support")]
+pub use contracts::operation_clause_probe;
 mod diagnostic_frames;
 mod finite_replay;
 #[cfg(feature = "test-support")]
@@ -3278,7 +3280,7 @@ impl<'a> ModelSystem<'a> {
             Some(table) => selections.with_clock_declaration_table(table),
             None => selections,
         };
-        let original_package_owner = input.package_owner();
+        let original_package_owner = input.operation_package_owner()?;
         let normalized_models = required_normalized_models(&input)?;
         let model = match original_package_owner {
             Some(owner) => AdmittedModel::Package(

@@ -1053,8 +1053,10 @@ impl EngineBounds {
     ///
     /// # Errors
     ///
-    /// [`AnalyzeRefusal::EngineConflict`] or [`AnalyzeRefusal::CallerBound`].
+    /// [`AnalyzeRefusal::EngineConflict`], [`AnalyzeRefusal::CallerBound`], or
+    /// [`AnalyzeRefusal::ProtocolSelection`] for an incomplete obligation scan.
     #[implements("FR-255-AC-25", "FR-255-AC-49")]
+    #[implements("FR-224-AC-9")]
     pub fn admit_items(
         &self,
         selections: &[document::ItemSelection],
@@ -1062,6 +1064,11 @@ impl EngineBounds {
         timed: impl Fn(&OccurrenceKey) -> bool,
     ) -> Result<(), AnalyzeRefusal> {
         self.admit_bounds()?;
+        for item in resolved {
+            if let document::ResolvedItem::SelectionStopped(stop, bound) = *item {
+                return Err(AnalyzeRefusal::ProtocolSelection { stop, bound });
+            }
+        }
         if let Some((position, setting)) = self
             .conflict(selections)
             .or_else(|| self.resolved_conflict(selections, resolved, timed))
@@ -1598,6 +1605,9 @@ impl EngineBounds {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AnalyzeLimits {
+    /// Exercise selection independently of item execution settings.
+    #[cfg(feature = "test-support")]
+    pub protocol_selection_bound: Option<u64>,
     /// Explicit request-wide diagnostic policy, separate from semantic budgets.
     /// Absence supplies no diagnostic allowance and establishes no completion.
     pub diagnostics: Option<fsl_foundation::budget::DiagnosticGrant>,
@@ -1701,6 +1711,8 @@ impl AnalyzeLimits {
             fsl_replay::spine::I2_NATIVE_JOIN_STORAGE_DEFAULT,
         );
         Self {
+            #[cfg(feature = "test-support")]
+            protocol_selection_bound: None,
             diagnostics: None,
             subject: SubjectRunLimits {
                 meter: fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS),
@@ -2225,6 +2237,14 @@ fn retention_invariant_document(operation: Operation, message: String) -> Outcom
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The default protocol obligation scan stopped before negotiation.
+    #[error("protocol obligation selection stopped: {stop:?}, bound: {bound:?}")]
+    ProtocolSelection {
+        /// The original candidate or evaluation stop.
+        stop: fsl_eval::simulation::ExpansionStop,
+        /// The bound of the exhausted limit, when one was reached.
+        bound: Option<u64>,
+    },
     /// Independent concrete task replay retained its original native refusal.
     #[error(transparent)]
     TaskReplay(Box<fsl_replay::outcome::TaskProductTraceReplayRefusal>),
@@ -2701,8 +2721,30 @@ impl AnalyzeRefusal {
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-237-AC-16")]
     #[implements("FR-255-AC-68")]
+    #[implements("FR-224-AC-9")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
+            Self::ProtocolSelection { stop, bound } => {
+                if let Some(requested) = stop.allocation_requested {
+                    return OutcomeDocument::native_allocation(operation, requested, None);
+                }
+                let category = exit_category_of(&stop.cause).unwrap_or(Category::Refusal);
+                let details = stop.limit.zip(*bound).map(|(limit, value)| {
+                    serde_json::Map::from_iter([
+                        ("limit".to_owned(), serde_json::json!(limit.limit_name())),
+                        ("value".to_owned(), serde_json::json!(value)),
+                    ])
+                });
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), category).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
+                        Some(stop.cause.cause()),
+                        stop.cause.code(),
+                        None,
+                        self.to_string(),
+                    )
+                    .with_details(details)],
+                )
+            }
             Self::TaskReplay(error) => {
                 let code = fsl_replay::outcome::TaskProductTraceReplayRefusal::code(error);
                 let mut detail = serde_json::Map::new();
@@ -6512,6 +6554,7 @@ enum Overlay {
 #[implements("FR-237-AC-16")]
 #[implements("FR-144-AC-12")]
 #[implements("FR-255-AC-1")]
+#[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -6692,6 +6735,7 @@ fn settle(
                     cause,
                     position,
                     path,
+                    related,
                 } => {
                     let declined = TerminalRecord::declined_with(
                         index,
@@ -6700,11 +6744,15 @@ fn settle(
                         DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
                         CatalogCode::new("invalid_runtime_input", cause),
                     );
-                    let detail: serde_json::Map<String, serde_json::Value> = position
+                    let mut detail: serde_json::Map<String, serde_json::Value> = position
                         .map(|position| ("position".to_owned(), serde_json::json!(position)))
                         .into_iter()
                         .chain(path.map(|path| ("path".to_owned(), serde_json::json!(path))))
                         .collect();
+                    if let Some((node, relationship)) = related {
+                        detail.insert("node".into(), node.into());
+                        detail.insert("relationship".into(), relationship.into());
+                    }
                     if detail.is_empty() {
                         declined
                     } else {

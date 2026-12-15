@@ -85,7 +85,7 @@ const SAGAS: &[(&str, Row)] = &[
         Row::Analyzed(&[
             "unsupported:activation-on-each",
             "unsupported:activation-on-each",
-            "failed",
+            "unsupported:not-yet-implemented",
         ]),
     ),
     (

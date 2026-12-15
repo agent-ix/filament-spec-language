@@ -113,9 +113,8 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
     assert!(
         matches!(
             direct,
-            Err(fsl_eval::simulation::model::PendingPackageForm::Task(
-                TaskInputRefusal::Task(fsl_semantics::source::PackageTaskRefusal::Priority)
-            ))
+            Err(fsl_eval::simulation::model::PendingPackageForm::Task(failure))
+                if matches!(failure.as_ref(), TaskInputRefusal::Task(fsl_semantics::source::PackageTaskRefusal::Priority))
         ),
         "the ordinary direct API retains its original typed native conversion refusal"
     );

@@ -1769,6 +1769,9 @@ fn decoded_probabilistic_input<'a>(
 
 /// One item as [`resolve_items`] resolved it.
 pub enum ResolvedItem {
+    /// Request-wide selection failed before negotiation. This is returned
+    /// alone, with the original expansion stop and its bound, never as a claim.
+    SelectionStopped(fsl_eval::simulation::ExpansionStop, Option<u64>),
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
     /// A claim settled before negotiation, retaining its request and required flag.
@@ -2843,7 +2846,8 @@ fn resolve_derived(
             {
                 Some(claim)
             }
-            ResolvedItem::Claim(_)
+            ResolvedItem::SelectionStopped(..)
+            | ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
             | ResolvedItem::SettledClaim { .. }
@@ -3693,6 +3697,7 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
 /// FR-620's default items: one per checked claim and kind, the claims in
 /// source order across every declaration family, followed by the derived
 /// items of the model subject.
+#[implements("FR-224-AC-9")]
 fn default_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -3850,6 +3855,9 @@ fn default_items(
             resolved.len(),
         )
     };
+    if matches!(derived.as_slice(), [ResolvedItem::SelectionStopped(..)]) {
+        return derived;
+    }
     resolved.extend(derived);
     let first = resolved.len();
     let written =
@@ -3976,7 +3984,8 @@ fn derived_items_for_selections(
             {
                 Some(claim.item.claim.clone())
             }
-            ResolvedItem::Claim(_)
+            ResolvedItem::SelectionStopped(..)
+            | ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
             | ResolvedItem::SettledClaim { .. }
@@ -4095,6 +4104,7 @@ fn derived_claim(
 /// model is weak and an access is non-atomic, a `race-freedom` item.
 #[implements("FSpec-FR-336-AC-20", "FSpec-FR-368-AC-14")]
 #[implements("FSpec-FR-521-AC-2")]
+#[implements("FR-224-AC-7", "FR-224-AC-8", "FR-224-AC-9")]
 fn protocol_derived_items(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -4118,8 +4128,6 @@ fn protocol_derived_items(
     let Some(facts) = graph.protocol_facts_of(checked) else {
         return Vec::new();
     };
-    let non_atomic =
-        super::protocol_item::has_non_atomic_access(package, admission, limits, &binding);
     let occurrences: Vec<OccurrenceKey> = authored
         .iter()
         .filter_map(|resolved| match resolved {
@@ -4132,13 +4140,22 @@ fn protocol_derived_items(
             {
                 Some(claim.item.claim.clone())
             }
-            ResolvedItem::Claim(_)
+            ResolvedItem::SelectionStopped(..)
+            | ResolvedItem::Claim(_)
             | ResolvedItem::Composition(_)
             | ResolvedItem::Settled { .. }
             | ResolvedItem::SettledClaim { .. }
             | ResolvedItem::Simulation(_) => None,
         })
         .collect();
+    if occurrences.is_empty() {
+        return Vec::new();
+    }
+    let non_atomic =
+        match super::protocol_item::has_non_atomic_access(package, admission, limits, &binding) {
+            Ok(candidate) => candidate,
+            Err((stop, bound)) => return vec![ResolvedItem::SelectionStopped(stop, bound)],
+        };
     let requirements = fsl_semantics::family::Requirements::new(
         Capability::TemporalSatisfaction,
         fsl_semantics::family::ClaimExtent::Bounded,
@@ -5223,10 +5240,7 @@ fn with_settlement<'a, R>(
             &claim.item,
             super::claim_item_family(package, &claim.item),
         ),
-        ResolvedItem::Simulation(_)
-        | ResolvedItem::Composition(_)
-        | ResolvedItem::SettledClaim { .. }
-        | ResolvedItem::Settled { .. } => false,
+        _ => false,
     });
     if requires_function_invocation {
         match invocation.as_ref() {
@@ -5716,7 +5730,6 @@ fn with_settlement<'a, R>(
                         item_diagnostics: outcome.item_diagnostics,
                         protocol_conformance: outcome.protocol_conformance,
                         precomputed_outcomes: outcome.precomputed_outcomes,
-                        diagnostic_item_level: true,
                         graphs: outcome.graphs,
                     },
                     settled,
@@ -6106,6 +6119,7 @@ struct Negotiation {
 /// Negotiate `items` with `negotiate`, reading the package through `reads`:
 /// the one negotiation both routes share.
 #[implements("FR-633-AC-1", "FR-633-AC-2", "FR-633-AC-3")]
+#[implements("FR-224-AC-9")]
 fn negotiate_items(
     items: Vec<ResolvedItem>,
     negotiate: &dyn Negotiate,
@@ -6123,6 +6137,9 @@ fn negotiate_items(
     for resolved in items {
         let unavailable_input = matches!(&resolved, ResolvedItem::SettledClaim { .. });
         let (claim, owner, before, required, named, native) = match resolved {
+            ResolvedItem::SelectionStopped(stop, bound) => {
+                return Err(super::AnalyzeRefusal::ProtocolSelection { stop, bound }.into());
+            }
             ResolvedItem::Simulation(item) => {
                 simulations.push(*item);
                 continue;
@@ -6380,9 +6397,6 @@ struct SettledParts {
     protocol_conformance: BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
     precomputed_outcomes:
         BTreeMap<RequestIndex, Result<fsl_replay::OutcomeItem, super::OutcomeItemError>>,
-    /// Source-native diagnostics are item members; package-native consuming-use
-    /// diagnostics retain the package record's nested member shape.
-    diagnostic_item_level: bool,
     graphs: super::DocumentGraphs,
 }
 
@@ -6706,7 +6720,6 @@ fn write_run(
                     .map(|backend| backend.as_str().to_owned()),
                 disposed,
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
-                diagnostic_item_level: outcome.diagnostic_item_level,
             },
             Some(&mut output_admission),
         )?;
@@ -6987,7 +7000,6 @@ fn unavailable_graph_item(
             producer: None,
             disposed: true,
             smt_cross_check_disagreement: None,
-            diagnostic_item_level: true,
         },
         None,
     )
@@ -7047,7 +7059,9 @@ fn refuse_clock_claim_items(
                 Some(claim.claim_name.as_str())
             }
             ResolvedItem::Settled { claim_name, .. } => claim_name.as_deref(),
-            ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => None,
+            ResolvedItem::SelectionStopped(..)
+            | ResolvedItem::Simulation(_)
+            | ResolvedItem::Composition(_) => None,
         }
     }
     let claims = package.checked().probabilistic_model();
@@ -7167,7 +7181,6 @@ struct ItemMembers {
     /// The solver parity evidence not representable on an FR-331
     /// `certificate-rejected` record.
     smt_cross_check_disagreement: Option<Value>,
-    diagnostic_item_level: bool,
 }
 
 /// FR-621's note for the cvc5 proof claim and a disagreeing Z3 result when the
@@ -7453,7 +7466,6 @@ fn item_document(
         producer,
         disposed,
         smt_cross_check_disagreement,
-        diagnostic_item_level,
     } = members;
     let Value::Object(mut record) = written else {
         return Err(AnalyzeDocumentError::Fault);
@@ -7487,9 +7499,7 @@ fn item_document(
     notes.extend(smt_cross_check_disagreement);
     notes.sort_by(|a, b| a["code"].as_str().cmp(&b["code"].as_str()));
     let mut item = Map::new();
-    let item_level_diagnostics = diagnostic_item_level
-        .then(|| record.remove("load_buffering_diagnostics"))
-        .flatten();
+    let item_level_diagnostics = record.remove("load_buffering_diagnostics");
     item.insert(
         "accounting".to_owned(),
         serde_json::to_value(accounting).map_err(|_| AnalyzeDocumentError::Fault)?,
@@ -7798,7 +7808,6 @@ pub fn test_support_prove_item(
                 .map(|backend| backend.as_str().to_owned()),
             disposed,
             smt_cross_check_disagreement: None,
-            diagnostic_item_level: true,
         },
         None,
     )?;

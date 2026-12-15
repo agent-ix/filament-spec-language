@@ -87,11 +87,9 @@ pub(in super::super) fn select<'a>(
             .saturating_add(declarations.mode_switches().len()),
     )?;
     let operations = timed.system().operations();
-    let selected_model = timed
-        .system()
-        .input()
-        .model_identity(timed.model().model())
-        .ok_or(TaskProductPlanRefusal::UnknownTimedOperation)?;
+    // Operation keys and timed nodes carry the checked package identity.
+    // A spelling alone can denote different models in different units.
+    let selected_model = timed.model().model_node().package();
     let mut releases = Vec::new();
     for release in declarations.releases() {
         funding::spend(
@@ -107,13 +105,9 @@ pub(in super::super) fn select<'a>(
         if release.task_set() != task_set.name() {
             continue;
         }
-        if timed
-            .system()
-            .input()
-            .model_identity(release.operation().model())
-            != Some(selected_model)
-            || release.operation().key().package != timed.model().model_node().package()
-        {
+        let owner = &release.operation().key().package;
+        funding::spend(funding, owner.len().saturating_add(selected_model.len()))?;
+        if owner != selected_model {
             return Err(TaskProductPlanRefusal::UnknownTimedOperation.into());
         }
         funding::spend(funding, task_set.tasks().len())?;
@@ -174,13 +168,9 @@ pub(in super::super) fn select<'a>(
         if declaration.task_set() != task_set.name() {
             continue;
         }
-        if timed
-            .system()
-            .input()
-            .model_identity(declaration.operation().model())
-            != Some(selected_model)
-            || declaration.operation().key().package != timed.model().model_node().package()
-        {
+        let owner = &declaration.operation().key().package;
+        funding::spend(funding, owner.len().saturating_add(selected_model.len()))?;
+        if owner != selected_model {
             continue;
         }
         funding::spend(funding, operations.len())?;

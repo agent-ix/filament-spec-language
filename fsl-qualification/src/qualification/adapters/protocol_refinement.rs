@@ -40,10 +40,12 @@ enum ReplayProjection {
 }
 
 #[implements("FR-350-AC-72")]
+#[implements("FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     operands: &[String],
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(
         inputs,
@@ -66,7 +68,8 @@ pub(super) fn execute(
             "requires a refinement with its native abstract protocol selection",
         ));
     }
-    let execution = super::native_analyze::execute(inputs, file, bytes, operands, analysis)?;
+    let execution =
+        super::native_analyze::execute(inputs, file, bytes, operands, analysis, cancel)?;
     let actual = project(&execution.actual)?;
     Ok(Execution {
         actual: Deep::new(actual),

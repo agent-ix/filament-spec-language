@@ -168,6 +168,7 @@ impl Fixture {
             &[],
             &schemas,
             None,
+            &fsl_replay::Cancel::new(),
         );
         let capability = qualification::settle(&[(self.vector.id.clone(), report.outcome)]);
         (report.outcome, capability)
@@ -415,7 +416,12 @@ fn malformed_ambiguous_and_unsafe_export_inputs_fail_closed() {
     ] {
         std::fs::write(fixture.directory.path().join("items.json"), selectors).unwrap();
         let inputs = Inputs::read(&fixture.vector, fixture.directory.path()).unwrap();
-        let failure = execute(&inputs, &CallerLimits::default()).unwrap_err();
+        let failure = execute(
+            &inputs,
+            &CallerLimits::default(),
+            &fsl_replay::Cancel::new(),
+        )
+        .unwrap_err();
         assert_eq!(failure.cause, Some("corpus-decode"));
         assert_eq!(
             fixture.run(),
@@ -462,7 +468,12 @@ fn malformed_ambiguous_and_unsafe_export_inputs_fail_closed() {
         files: vec![(&file, Vec::new())],
         unreadable_bytes: Vec::new(),
     };
-    let failure = execute(&inputs, &CallerLimits::default()).unwrap_err();
+    let failure = execute(
+        &inputs,
+        &CallerLimits::default(),
+        &fsl_replay::Cancel::new(),
+    )
+    .unwrap_err();
     assert_eq!(failure.cause, Some("corpus-decode"));
     let mut fixture = fixture;
     fixture.vector.input.files[0].path = "unlisted.native".into();
@@ -479,14 +490,16 @@ fn effective_source_and_emission_limits_keep_the_original_stage_refusals() {
     let inputs = Inputs::read(&fixture.vector, fixture.directory.path()).unwrap();
     let mut limits = CallerLimits::default();
     limits.spine.source.source_bytes = 1;
-    let result = execute(&inputs, &limits).expect("original source-stage refusal");
+    let result = execute(&inputs, &limits, &fsl_replay::Cancel::new())
+        .expect("original source-stage refusal");
     assert_eq!(result.actual["code"], "stage_limit_exceeded");
     assert_eq!(result.actual["cause"], "input-bytes-exceeded");
     assert!(result.actual.get("items").is_none());
 
     let mut limits = CallerLimits::default();
     limits.spine.package.output_bytes = 1;
-    let result = execute(&inputs, &limits).expect("original emission-stage refusal");
+    let result = execute(&inputs, &limits, &fsl_replay::Cancel::new())
+        .expect("original emission-stage refusal");
     assert_eq!(result.actual["code"], "stage_limit_exceeded");
     assert!(result.actual.to_string().contains("emit.output_bytes"));
     assert!(result.actual.get("items").is_none());

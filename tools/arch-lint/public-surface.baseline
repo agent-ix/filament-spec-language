@@ -704,9 +704,7 @@ baseline	fsl-command	field	command::RequestOverrides::clocks
 baseline	fsl-command	field	command::RequestOverrides::output
 baseline	fsl-command	field	command::RunError::cause
 baseline	fsl-command	field	command::RunError::sources
-baseline	fsl-command	field	command::RunRequest::cancel
 baseline	fsl-command	field	command::RunRequest::execution
-baseline	fsl-command	field	command::RunRequest::execution_cancel
 baseline	fsl-command	field	command::RunRequest::options
 baseline	fsl-command	field	command::RunRequest::path
 baseline	fsl-command	field	command::RunRequest::providers
@@ -2015,7 +2013,6 @@ baseline	fsl-eval	function	simulation::model::task_automaton::delay_valuation
 baseline	fsl-eval	function	simulation::model::timed::admission::en5_admission
 baseline	fsl-eval	function	simulation::model::timed::race::sample_timed
 baseline	fsl-eval	function	simulation::model::timed::race::sample_timed_race
-baseline	fsl-eval	function	simulation::protocol::classify_package_accesses
 baseline	fsl-eval	function	simulation::protocol::explore_protocol
 baseline	fsl-eval	function	simulation::protocol::protocol_domains
 baseline	fsl-eval	function	simulation::sample::sample_request
@@ -3298,7 +3295,8 @@ baseline	fsl-qualification	field	parity::ParityReport::unbuildable
 baseline	fsl-qualification	field	parity::ParityReport::units
 baseline	fsl-qualification	field	qualification::Execution::outcome
 baseline	fsl-qualification	field	qualification::Execution::outputs
-baseline	fsl-qualification	field	qualify::QualifyInputs::_marker
+# QSL-4331 cec14c6c and edf1363f. Driver src/qualification.rs and tests/common/native_qualification.rs must adopt the handle and cancellation error at pin intake.
+baseline	fsl-qualification	field	qualify::QualifyInputs::cancel	replaces	fsl-qualification	field	qualify::QualifyInputs::_marker
 baseline	fsl-qualification	field	qualify::QualifyInputs::fspec
 baseline	fsl-qualification	field	qualify::QualifyInputs::operands
 baseline	fsl-qualification	field	refinement::layering::Report::exit
@@ -4200,7 +4198,6 @@ baseline	fsl-replay-engine	method	application::NominalDeclaration::members
 baseline	fsl-replay-engine	method	application::NominalDeclaration::node
 baseline	fsl-replay-engine	method	application::NominalDeclaration::package_name
 baseline	fsl-replay-engine	method	application::NominalDeclaration::qualified_name
-baseline	fsl-replay-engine	method	execute::ReplayJob::with_cancel
 baseline	fsl-replay-engine	method	execute::value_parity::ValueParityReport::claim
 baseline	fsl-replay-engine	method	execute::value_parity::ValueParityReport::result
 baseline	fsl-replay-engine	method	execute::value_parity::ValueParityReport::terminal_value
@@ -4915,7 +4912,6 @@ baseline	fsl-semantics-model	method	model::domain_package::DomainPackage::new
 baseline	fsl-semantics-model	method	model::domain_package::DomainPackage::original
 baseline	fsl-semantics-model	method	model::index::ModelIndex::build
 baseline	fsl-semantics-model	method	model::intake::ModelPackageDocument::to_json_bytes
-baseline	fsl-semantics-model	method	model::intake::ModelPackageDocument::tree
 baseline	fsl-semantics-model	method	model::intake::unit::NormalizedModel::consumed
 baseline	fsl-semantics-model	method	model::intake::unit::SelectedExactRows::declarations
 baseline	fsl-semantics-model	method	model::intake::unit::SelectedExactRows::fields
@@ -6557,6 +6553,24 @@ baseline	fsl-engine-kernel	function	model_check::reduce::closure_of_initial
 baseline	fsl-engine-kernel	function	model_check::reduce::unoffered_for
 baseline	fsl-engine-kernel	function	model_check::refinement_kernel::path::materialize_protocol_path_for_test
 baseline	fsl-engine-kernel	function	model_check::refinement_kernel::protocol_transition_class
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:267 step_system (post-release)
+baseline	fsl-analyze	function	protocol_analysis::realize::protocol_refinement_view
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:224 TransitionSystem::from_steps (post-release)
+baseline	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::assumptions
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:191 TransitionSystem::from_steps (post-release)
+baseline	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::edges
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:249 TransitionSystem::from_steps (post-release)
+baseline	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::final_states
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:208 TransitionSystem::from_steps (post-release)
+baseline	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::initial
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:680 lasso (post-release)
+baseline	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::lift
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:800 Counterexample::replay (post-release)
+baseline	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::replay
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:211 TransitionSystem::from_steps (post-release)
+baseline	fsl-engine-kernel	method	model_check::refinement_kernel::step_view::projected::ProtocolRefinementGraph::states
+# QSL-4632 coordinator 3e760b1b/7f2101c9, agent-ix/filament-protocol src/refinement.rs:994 decide (post-release)
+baseline	fsl-replay-base	variant	refinement::vocabulary::RefinementPathError::Exploration
 baseline	fsl-engine-kernel	function	model_check::refinement_kernel::read::abstract_internal_names
 baseline	fsl-engine-kernel	function	model_check::refinement_kernel::read::abstract_operation_fairness
 baseline	fsl-engine-kernel	function	model_check::refinement_kernel::read::abstract_side
@@ -9954,6 +9968,7 @@ baseline	fsl-qualification	reexport	DifferentialFinding::right
 baseline	fsl-qualification	reexport	DifferentialFinding::right_route
 baseline	fsl-qualification	reexport	DifferentialReport::excluded
 baseline	fsl-qualification	reexport	Error
+baseline	fsl-qualification	reexport	Error::Cancelled
 baseline	fsl-qualification	reexport	Error::Io
 baseline	fsl-qualification	reexport	Error::QualificationHostRefusal
 baseline	fsl-qualification	reexport	Error::QualificationRefusal
@@ -10077,6 +10092,7 @@ baseline	fsl-qualification	variant	differential::RouteComparison::NotComparable
 baseline	fsl-qualification	variant	error::Code::Io
 baseline	fsl-qualification	variant	error::Code::Qualification
 baseline	fsl-qualification	variant	error::Code::Usage
+baseline	fsl-qualification	variant	error::Error::Cancelled
 baseline	fsl-qualification	variant	error::Error::Io
 baseline	fsl-qualification	variant	error::Error::QualificationHostRefusal
 baseline	fsl-qualification	variant	error::Error::QualificationRefusal
@@ -13111,3 +13127,28 @@ baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::FiniteRep
 baseline	fsl-replay-certificate-check	method	model_check::replay::observations::ModelTraceReplayResult::settlement
 # QSL-4555; coordinator c632b2c7/31b5c602; fsl-replay-certificate-check/src/model_check/replay/global_conformance.rs:265
 baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::has_pending_exactly_once_delivery
+# QSL-4802 coordinator d0c665c2 (QSL-4755). The guard misses the nested impl of ProtocolSystem::rejected_relationship called across crates by fsl-engine-protocol/src/protocol_analysis/finite_replay/related.rs:39.
+baseline	fsl-eval	method	simulation::protocol::steps::related_replay::ProtocolSystem::rejected_relationship
+# QSL-4792; exact named items under QSL-4334 2db6bce3/2787daa0 and db962362/6e7c178a.
+# PROPOSED Codegen preparation/getters: crates/replay/src/replay/retained_frame.rs::replay_retained_frame.
+# Published metadata e1a7699b has no new calls; normal FSL facade reexports cover the entry/types/errors.
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::into_model_inputs
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::model_inputs
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_anchor
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_frame
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::proved_package
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::request
+baseline	fsl-replay-engine	method	compile_entry::frame_selection::PreparedFrameReplaySelection::site
+# PROPOSED Driver leaves: fsl-cli/src/frame_replay.rs::FrameTransport::packet.
+# Published metadata 2847975f has no new calls; these are not Codegen leaf consumers.
+baseline	fsl-command	enum	replay_request::ReplayLeafReadError
+baseline	fsl-command	function	replay_request::read_corpus_declared_domain
+baseline	fsl-command	function	replay_request::read_corpus_witness_value
+baseline	fsl-command	method	replay_request::ReplayLeafReadError::pointer
+baseline	fsl-command	variant	replay_request::ReplayLeafReadError::Bound
+baseline	fsl-command	variant	replay_request::ReplayLeafReadError::Cancelled
+baseline	fsl-command	variant	replay_request::ReplayLeafReadError::Request
+# Exact native FSL overcounts; see corresponding origin rows for actual callers.
+baseline	fsl-replay-base	method	request::package::ReplayPackage::admit_bounded
+baseline	fsl-replay-base	trait-item	result::ReplaySourceExt::measured_bytes_with
+baseline	fsl-replay-base	method	witness::value_text::WitnessValue::from_wire_bytes
