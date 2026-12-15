@@ -2,19 +2,9 @@
 //! Structural identity fixtures for the spine tests: distinct, well-formed
 //! ids for tests that need an id value and no particular declaration.
 
-use filament_exact::{EffectiveId, NodeKey, OriginalDeclarationKey, PathSegment};
-use filament_exact::UniverseId;
+use filament_exact::{EffectiveId, OriginalDeclarationKey};
 
-/// A distinct fixture node under the package `fixture`.
-pub(crate) fn node(seed: u8) -> NodeKey {
-    NodeKey::new("fixture", vec![PathSegment::Text(format!("n{seed}"))], 0)
-        .expect("a fixture node key is well formed")
-}
-
-/// A distinct fixture universe.
-pub(crate) fn universe(seed: u8) -> UniverseId {
-    UniverseId::new(node(seed))
-}
+include!("fixture_node_ids.rs");
 
 /// A distinct fixture effective type.
 pub(crate) fn effective(seed: u8) -> EffectiveId {

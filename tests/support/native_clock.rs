@@ -6,7 +6,7 @@
 )]
 
 #[path = "ring_queue.rs"]
-mod ring_queue;
+pub(super) mod ring_queue;
 
 #[allow(
     unused_imports,

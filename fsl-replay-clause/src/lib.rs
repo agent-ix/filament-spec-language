@@ -41,7 +41,7 @@ mod frame_fixture;
 #[path = "../../tests/support/replay_clause_compile.rs"]
 mod clause_compile_fixture;
 #[cfg(test)]
-#[path = "../../tests/support/replay_history_fixture.rs"]
+#[path = "../../tests/support/replay_history_clause_fixture.rs"]
 mod history_fixture;
 #[cfg(any(test, feature = "test-support"))]
 mod temporal_fixture;

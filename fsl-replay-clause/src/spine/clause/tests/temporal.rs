@@ -24,8 +24,7 @@ use crate::spine::clause::ClauseRunReport;
 use crate::temporal_fixture::{over, temporal_clock_selections};
 use crate::temporal_input_fixture::assert_undecided;
 use crate::temporal_input_fixture::{
-    exit_code, finite_window_binding, ghost, outcome, progressed_binding, request, timestamped,
-    timestamped_named, timestamped_with,
+    finite_window_binding, ghost, outcome, request, timestamped, timestamped_named, timestamped_with,
 };
 pub(in crate::spine::clause::tests) use crate::temporal_input_fixture::{finite, lasso, Unit};
 use filament_exact::Identifier;
@@ -35,6 +34,42 @@ use std::collections::BTreeMap;
 
 const OPERATIONS: &[&str] = &["noop"];
 use crate::temporal_input_fixture::assert_temporal_metadata;
+
+fn exit_code(report: &ClauseRunReport) -> u8 {
+    report.disposition.exit_code()
+}
+
+/// The binding a trace of a progressed clause asserts (FR-522): the profile
+/// and clock name the unit's clause is checked under.
+fn progressed_binding(unit: Unit) -> fsl_eval::temporal::evidence::TraceBinding {
+    let (profile, clock_name, parameters) = match unit {
+        Unit::FixedEventually | Unit::FixedAlways | Unit::FixedHugeReach | Unit::FixedEach => (
+            "filament.temporal.fixed-sample.false-extension/v1",
+            "model-steps",
+            fsl_package::ClockConfiguration::FixedSample {
+                epoch: fsl_package::ClockExactNumber::Integer {
+                    decimal: "0".into(),
+                },
+                period: fsl_package::ClockExactNumber::Integer {
+                    decimal: "1".into(),
+                },
+                unit: "sample".into(),
+            },
+        ),
+        _ => (
+            "filament.temporal.event-position.false-extension/v1",
+            "model-steps",
+            fsl_package::ClockConfiguration::EventPosition {
+                sequence_authority: "counter-event-sequence".into(),
+            },
+        ),
+    };
+    fsl_eval::temporal::evidence::TraceBinding {
+        profile: profile.into(),
+        clock_name: clock_name.into(),
+        parameters,
+    }
+}
 
 // These paired fixtures contain metadata verdicts; native causes require their
 // own funded source assertions rather than an equality implementation.

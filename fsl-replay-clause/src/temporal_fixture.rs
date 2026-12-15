@@ -168,7 +168,7 @@ pub(crate) fn fixed_unit() -> String {
     )
 }
 
-fn try_request(
+pub(super) fn try_request(
     profile: &str,
     clauses: &str,
     differential: bool,
@@ -311,19 +311,3 @@ pub(crate) const UNDEFINED_PROFILE: &str =
 pub(crate) const UNDEFINED_CLAUSE: &str =
     "temporal Undefined using t over (c: Counters::Counter) clock \"model-steps\" \
      on origin { always[0,2] holds(temporal_mod_undefined(c.value)) }\n";
-
-/// The one canonical request shared by the four existing upper oracles.
-pub(crate) fn undefined_finite_request() -> Result<ClauseRunRequest, String> {
-    try_request(
-        UNDEFINED_PROFILE,
-        UNDEFINED_CLAUSE,
-        false,
-        |labels| ClauseRunSelection::Temporal {
-            name: "Undefined".to_owned(),
-            trace: TraceInput::Finite(labels.to_vec()),
-            over: over("c1"),
-            ledger: None,
-        },
-        &[0, 1, 2],
-    )
-}

@@ -881,10 +881,7 @@ pub mod spine {
     #[path = "../../../fsl-replay-spine/src/spine/call/lookup_driver_fixtures.rs"]
     pub(crate) mod call_fixtures;
     #[cfg(test)]
-    #[path = "../../../fsl-replay-spine/src/spine/call_location_fixture.rs"]
-    pub(crate) mod call_location_fixture;
-    #[cfg(test)]
-    #[path = "../../../fsl-replay-spine/src/spine/fixture_ids.rs"]
+    #[path = "../../../fsl-replay-spine/src/spine/fixture_node_ids.rs"]
     pub(crate) mod fixture_ids;
     #[cfg(test)]
     #[path = "../../../fsl-replay-spine/src/spine/spine_model.rs"]
@@ -893,9 +890,6 @@ pub mod spine {
     use fsl_package::ReferenceCatalog;
     #[cfg(test)]
     use fsl_replay_base::outcome::front_end_refusal::LocatedAssemblyRefusal;
-    #[cfg(test)]
-    #[path = "../../../fsl-replay-spine/src/spine/carrier_fixture.rs"]
-    pub(crate) mod reference_codec_tests;
     #[cfg(test)]
     pub(crate) use crate::composition_fixture::{
         compose, compose_in_mode, ComposeModes, ComposedUnit,
@@ -922,13 +916,13 @@ mod composition_fixture;
 #[path = "../../tests/support/outcome_diagnostic.rs"]
 mod outcome_diagnostic_fixture;
 #[cfg(test)]
-#[path = "../../tests/support/replay_composite.rs"]
+#[path = "../../tests/support/replay_composite_input.rs"]
 mod replay_composite;
 #[cfg(test)]
-#[path = "../../tests/support/replay_execution.rs"]
+#[path = "../../tests/support/replay_execution_small.rs"]
 mod replay_execution;
 #[cfg(test)]
-#[path = "../../tests/support/replay_jobs.rs"]
+#[path = "../../tests/support/replay_job.rs"]
 mod replay_jobs;
 #[cfg(test)]
 #[path = "../../tests/support/replay_packages.rs"]
@@ -1826,7 +1820,7 @@ mod temporal_fixture;
 #[path = "../../tests/support/replay_temporal_outcome_inputs.rs"]
 mod temporal_input_fixture;
 #[cfg(test)]
-#[path = "../../tests/support/replay_witness_fixture.rs"]
+#[path = "../../tests/support/replay_witness_high_fixture.rs"]
 mod witness_fixture;
 
 #[cfg(test)]

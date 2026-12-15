@@ -23,7 +23,4 @@ use filament_semantic_value::fairness::PropertyForm;
 #[cfg(test)]
 use crate::{ModelCheckLimit, SolverMethod, SolverHorizon};
 
-#[cfg(test)]
-#[path = "../../fsl-replay-base/src/proof_result/retention/retention_fixtures.rs"]
-pub(crate) mod retention_fixtures;
 pub use fsl_replay_settle::{BackendProviderSource, CrossCheckRefused, ProofResultEnvelope, TerminalRecord, TerminalRecordParts};

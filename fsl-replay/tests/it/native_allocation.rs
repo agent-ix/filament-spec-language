@@ -12,8 +12,7 @@ use ix_trace_rs::trace;
 
 #[path = "../../../tests/support/native_clock.rs"]
 mod native_clock;
-#[path = "../../../tests/support/ring_queue.rs"]
-mod ring_queue;
+use native_clock::ring_queue;
 
 #[global_allocator]
 static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
