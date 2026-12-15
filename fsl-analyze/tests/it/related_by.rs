@@ -86,7 +86,7 @@ fn related_documents(model: &[u8]) -> (ModelDocuments, DocumentRef) {
             {"population": id("cells"), "complete": true, "objects": [cell("c"), cell("d")]},
             {"population": id("idles"), "complete": true, "objects": []}
         ],
-        "relationships": [{"relationship": id("relationship/owns"), "complete": true,
+        "relationships": [{"relationship": id("relationship/Cell-owns-Cell"), "complete": true,
             "instances": [{"source": {"population": id("cells"), "key": "c"},
                 "target": {"population": id("cells"), "key": "d"}}]}]
     });
