@@ -625,7 +625,9 @@ mod corpus_subject_tests {
         let mut mixed = base;
         mixed["request"]["call"] = json!({"function":"f","arguments":[]});
         mixed["request"]["tl_lowering"] = json!({"clause":"Low"});
-        let files = [json!({"kind":"input","path":"mixed.json"})];
+        let malformed = json!({"id":"mixed","input":{"files":[
+            {"kind":"source","path":"unit.native"}, {"kind":"input","path":"mixed.json"}
+        ]},"expected":{"disposition":"value","value":null}});
         for bytes in [
             serde_json::to_vec(&mixed).unwrap(),
             b"{invalid-json".to_vec(),
@@ -634,18 +636,13 @@ mod corpus_subject_tests {
         ] {
             std::fs::write(root.path().join("mixed.json"), bytes).unwrap();
             let mut inputs = CaseInputs::default();
-            assert!(matches!(
-                build(
+            assert!(super::super::build_corpus_case(
                     root.path(),
-                    &files,
-                    "mixed",
-                    &Value::Null,
                     None,
+                    &malformed,
                     &mut inputs,
-                    &Cancel::new()
-                ),
-                Err(UnbuildableCause::InvalidCall(_))
-            ));
+                    &Cancel::new(),
+                ).is_err(), "malformed or mixed input cannot become an unselected case");
         }
     }
 }

@@ -105,7 +105,8 @@ temporal Low using t over (s: Sample) clock "steps" on origin {
 }
 "#;
     let request = json!({"format":"native-run/1","request":{
-        "models":[],"program":{"source":{"file":"unit.native","authority":"test","identity":"lowering"}},
+        "models":[],"program":{"source":{"file":"unit.native","authority":"test","identity":"lowering","document":"Lowering","formal_revision":1}},
+        "clocks":{"steps":{"kind":"event_position","sequence_authority":"steps"}},
         "tl_lowering":member
     }});
     (
@@ -484,7 +485,7 @@ type Lengths = Int[0,1];
 synthesis Reach using p grammar Tank domain Lengths satisfies { Reach.final.mode = Tank::Mode::Drain };
 "#;
     let request = json!({"format":"native-run/1","request":{"models":[],
-        "program":{"source":{"file":"hybrid.native","authority":"test","identity":"hybrid-subject"}},
+        "program":{"source":{"file":"hybrid.native","authority":"test","identity":"hybrid-subject","document":"Hybrid","formal_revision":1}},
         "synthesis":{"declaration":"Reach","dwell_grid":{"type":"rational","numerator":"1","denominator":"1"}}}});
     let files = [
         InputFile {
