@@ -1793,6 +1793,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         &mut self,
         policy: usize,
         monitor: &[u8],
+        plan: &PlanView<'_>,
         last: &ModelSimState,
     ) -> Result<bool, RuleStop> {
         if self.canonical_policies {
@@ -1802,6 +1803,10 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             ));
         }
         let states = self.prefix(monitor)?;
+        if plan.steps.len().checked_add(1) != Some(states.len()) {
+            self.fault.get_or_insert_with(|| "a policy history does not match the completed plan length".to_owned());
+            return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
+        }
         let Some(&node) = self.policies.get(policy) else {
             return Ok(false);
         };

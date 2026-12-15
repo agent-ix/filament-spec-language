@@ -557,12 +557,18 @@ fn check_rules<R, O: PlanOperations<R>>(
     let (Some(first), Some(last)) = (plan.states.first(), plan.states.last()) else {
         return Err(rejected());
     };
+    let view = PlanPrefix {
+        states: &plan.states,
+        steps: &plan.steps,
+        scenarios: &plan.scenarios,
+        probability: None,
+    };
     if ops.probabilistic(rules) && !plan.scenarios.is_empty() {
         for scenario in &plan.scenarios {
             for outcome in &scenario.outcomes {
                 for policy in 0..ops.policy_count(rules) {
                     if !ops
-                        .policy_accepts(rules, policy, &outcome.monitors[policy], &outcome.state)
+                        .policy_accepts(rules, policy, &outcome.monitors[policy], view, &outcome.state)
                         .map_err(PlanSearchError::rule_stopped)?
                     {
                         return Err(rejected());
@@ -589,19 +595,13 @@ fn check_rules<R, O: PlanOperations<R>>(
                 };
             }
             if !ops
-                .policy_accepts(rules, policy, &monitor, last)
+                .policy_accepts(rules, policy, &monitor, view, last)
                 .map_err(PlanSearchError::rule_stopped)?
             {
                 return Err(rejected());
             }
         }
     }
-    let view = PlanPrefix {
-        states: &plan.states,
-        steps: &plan.steps,
-        scenarios: &plan.scenarios,
-        probability: None,
-    };
     if !ops
         .goal(rules, view)
         .map_err(PlanSearchError::rule_stopped)?

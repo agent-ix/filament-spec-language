@@ -980,7 +980,7 @@ fn goal_holds<R: PlanRules>(
             for outcome in &scenario.outcomes {
                 for (policy, monitor) in outcome.monitors.iter().enumerate() {
                     if !rules
-                        .policy_accepts(policy, monitor, &outcome.state)
+                        .policy_accepts(policy, monitor, &view, &outcome.state)
                         .map_err(stop_cause)?
                     {
                         return Ok(false);
@@ -991,7 +991,7 @@ fn goal_holds<R: PlanRules>(
     } else {
         for (policy, monitor) in monitors.iter().enumerate() {
             if !rules
-                .policy_accepts(policy, monitor, last)
+                .policy_accepts(policy, monitor, &view, last)
                 .map_err(stop_cause)?
             {
                 return Ok(false);

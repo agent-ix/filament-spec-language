@@ -123,6 +123,7 @@ pub trait PlanOperations<R> {
         rules: &mut R,
         policy: usize,
         monitor: &[u8],
+        prefix: PlanPrefix<'_, Self::Step>,
         last: &ModelSimState,
     ) -> Result<bool, Self::Stop>;
     /// Evaluate the goal over the original prefix.

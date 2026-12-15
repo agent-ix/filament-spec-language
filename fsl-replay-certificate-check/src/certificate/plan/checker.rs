@@ -460,6 +460,7 @@ mod tests {
             &mut self,
             _: usize,
             _: &[u8],
+            _: &PlanView<'_>,
             _: &ModelSimState,
         ) -> Result<bool, RuleStop> {
             unreachable!("the test has no policies")

@@ -458,8 +458,8 @@ pub trait PlanRules {
     ) -> Result<MonitorStep, RuleStop>;
 
     /// Whether policy `policy` holds on a completed plan whose monitor is
-    /// `monitor` after its last state `last`, read with the terminal
-    /// stutter of `last` (FSpec FR-803).
+    /// `monitor`, using the original plan steps and the actual outcome's last
+    /// state `last`, read with its terminal stutter (FSpec FR-803).
     ///
     /// # Errors
     /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
@@ -467,6 +467,7 @@ pub trait PlanRules {
         &mut self,
         policy: usize,
         monitor: &[u8],
+        plan: &PlanView<'_>,
         last: &ModelSimState,
     ) -> Result<bool, RuleStop>;
 
