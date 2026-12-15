@@ -137,7 +137,8 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
     let world = config_over(false, WHOLE, FORMULA, (0, 0));
     let outcome = decide(&world);
     let counterexample = violated(&outcome).clone();
-    let (replayed, record) = settled(&world, &counterexample, outcome.expect("checked"));
+    let (replayed, record): (ModelTraceReplayResult, ModelCheckRecord) =
+        settled(&world, &counterexample, outcome.expect("checked"));
     assert_eq!(receiver(&counterexample.prefix[0]), 'b');
     assert_eq!(replayed.hints().len(), 1, "{:?}", replayed.hints());
     let hint = &replayed.hints()[0];

@@ -2010,7 +2010,6 @@ baseline	fsl-eval	function	simulation::model::model_based_test::run_model_based_
 baseline	fsl-eval	function	simulation::model::model_based_test::run_model_based_state_invariant_with_value_bits
 baseline	fsl-eval	function	simulation::model::model_based_test::run_model_based_test_with_system
 baseline	fsl-eval	function	simulation::model::model_based_test::run_model_based_test_with_value_bits
-baseline	fsl-eval	function	simulation::model::native_protocol_session_policy
 baseline	fsl-eval	function	simulation::model::operation_coverage::model_operation_coverage
 baseline	fsl-eval	function	simulation::model::sample_model
 baseline	fsl-eval	function	simulation::model::sample_model_walk_keyed
@@ -2076,7 +2075,6 @@ baseline	fsl-eval	method	simulation::model::ModelSystem::findings_equal
 baseline	fsl-eval	method	simulation::model::ModelSystem::has_native_result_domain
 baseline	fsl-eval	method	simulation::model::ModelSystem::instances_with_meter
 baseline	fsl-eval	method	simulation::model::ModelSystem::invocation_receivers
-baseline	fsl-eval	method	simulation::model::ModelSystem::native_protocol_session_policy
 baseline	fsl-eval	method	simulation::model::ModelSystem::operation_text_of
 baseline	fsl-eval	method	simulation::model::ModelSystem::reference_normalized_models
 baseline	fsl-eval	method	simulation::model::ModelSystem::rooted_domains
@@ -2160,12 +2158,6 @@ baseline	fsl-eval	method	simulation::protocol::fairness::ProtocolTarget::branch
 baseline	fsl-eval	method	simulation::protocol::footprint::ProtocolSystem::claim_reads
 baseline	fsl-eval	method	simulation::protocol::footprint::ProtocolSystem::footprint
 baseline	fsl-eval	method	simulation::protocol::footprint::ProtocolSystem::footprints
-baseline	fsl-eval	method	simulation::protocol::history::diagnostics::LoadBufferingDiagnostics::diagnostic_budget
-baseline	fsl-eval	method	simulation::protocol::history::diagnostics::LoadBufferingDiagnostics::new
-baseline	fsl-eval	method	simulation::protocol::history::diagnostics::owned_stream::LoadBufferingDiagnostics::produce_preparation_with_output
-baseline	fsl-eval	method	simulation::protocol::history::diagnostics::owned_stream::LoadBufferingDiagnostics::produce_unavailable_context
-baseline	fsl-eval	method	simulation::protocol::history::diagnostics::owned_stream::LoadBufferingDiagnostics::produce_unprepared_model_context
-baseline	fsl-eval	method	simulation::protocol::history::diagnostics::owned_stream::LoadBufferingDiagnostics::produce_with_output
 baseline	fsl-eval	method	simulation::protocol::identity::ProtocolTransition::compensation_outcome
 baseline	fsl-eval	method	simulation::protocol::identity::ProtocolTransition::counts
 baseline	fsl-eval	method	simulation::protocol::identity::ProtocolTransition::join
@@ -2176,7 +2168,6 @@ baseline	fsl-eval	method	simulation::protocol::identity::ThreadPath::root
 baseline	fsl-eval	method	simulation::protocol::memory::Chosen::only
 baseline	fsl-eval	method	simulation::protocol::package_program::PackageProtocolProgram::is_effect
 baseline	fsl-eval	method	simulation::protocol::package_program::PackageProtocolProgram::protocol_node_of
-baseline	fsl-eval	method	simulation::protocol::preparation::ProtocolPreparation::model
 baseline	fsl-eval	method	simulation::protocol::steps::ProtocolSystem::binder_record_json
 baseline	fsl-eval	method	simulation::protocol::tso::Tso::new
 baseline	fsl-eval	method	smt::monitor::MonitorTable::atoms
@@ -2316,8 +2307,6 @@ baseline	fsl-eval	struct	simulation::model::timed::window_start::AtOrigin
 baseline	fsl-eval	struct	simulation::protocol::ThreadView
 baseline	fsl-eval	struct	simulation::protocol::access::AttemptInstance
 baseline	fsl-eval	struct	simulation::protocol::access::WeakAttempt
-baseline	fsl-eval	struct	simulation::protocol::history::diagnostics::LoadBufferingDiagnostics
-baseline	fsl-eval	struct	simulation::protocol::history::diagnostics::owned_stream::OwnedDiagnosticStream
 baseline	fsl-eval	struct	simulation::protocol::identity::DeliveryIdentity
 baseline	fsl-eval	struct	simulation::protocol::memory::ScComponent
 baseline	fsl-eval	struct	simulation::protocol::reach::Reachable
@@ -2852,7 +2841,6 @@ baseline	fsl-foundation	reexport	PopulationRef::model
 baseline	fsl-foundation	reexport	PopulationRef::population
 baseline	fsl-foundation	reexport	QualifiedName::parse
 baseline	fsl-foundation	reexport	WorkflowInstanceKey::try_new
-baseline	fsl-foundation	variant	budget::diagnostic::wire::DiagnosticProjectionError::SizeOverflow
 baseline	fsl-inspect	field	query::BoundQuery::options
 baseline	fsl-inspect	field	query::BoundQuery::subject
 baseline	fsl-inspect	function	render::render_outcome
@@ -3873,7 +3861,6 @@ baseline	fsl-replay-base	method	outcome::diagnostic::ItemDiagnostic::code
 baseline	fsl-replay-base	method	outcome::diagnostic::ItemDiagnostic::detail
 baseline	fsl-replay-base	method	outcome::diagnostic::OutcomeDiagnostic::from_call_site_refusal
 baseline	fsl-replay-base	method	outcome::diagnostic::OutcomeDiagnostic::from_snapshot_admission
-baseline	fsl-replay-base	method	outcome::diagnostic::OutcomeDiagnostic::locus
 baseline	fsl-replay-base	method	outcome::front_end_refusal::causes::CompileRefusal::causes
 baseline	fsl-replay-base	method	outcome::front_end_refusal::types::LocatedAssemblyRefusal::new
 baseline	fsl-replay-base	method	plan_certificate::types::vocabulary::PlanLengths::new
@@ -3944,12 +3931,8 @@ baseline	fsl-replay-base	method	result::wire::witness_record::ProtocolWitnessWir
 baseline	fsl-replay-base	method	result::wire::witness_record::RecordWire::read_state
 baseline	fsl-replay-base	method	result::wire::witness_record::RecordWire::validate_state
 baseline	fsl-replay-base	method	shared_wire::diagnostic::DiagnosticStreamReservation::finish
-baseline	fsl-replay-base	method	shared_wire::diagnostic::DiagnosticStreamReservation::new
-baseline	fsl-replay-base	method	shared_wire::diagnostic::DiagnosticStreamReservation::new_for_recording_observation
 baseline	fsl-replay-base	method	shared_wire::diagnostic::DiagnosticStreamReservation::retained_bytes
-baseline	fsl-replay-base	method	shared_wire::diagnostic::DiagnosticWhere::from_native_parts
 baseline	fsl-replay-base	method	shared_wire::diagnostic::DiagnosticWhere::from_occurrence
-baseline	fsl-replay-base	method	shared_wire::diagnostic::RecordedDiagnosticStream::from_inline
 baseline	fsl-replay-base	method	shared_wire::diagnostic::RecordedDiagnosticStream::native
 baseline	fsl-replay-base	method	shared_wire::state::StateLocus::key
 baseline	fsl-replay-base	method	shared_wire::transition::TransitionIdentity::borrowed
@@ -4333,7 +4316,6 @@ baseline	fsl-replay-outcome	method	outcome::OutcomeItem::has_instance
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::has_verdict
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::instance
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::instance_wire
-baseline	fsl-replay-outcome	method	outcome::OutcomeItem::load_buffering_diagnostics
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::measured
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::native_basis
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::note_count
@@ -13149,3 +13131,15 @@ baseline	fsl-eval	method	simulation::model::input::PackageModelInput::temporal_c
 baseline	fsl-analyze	function	model_check::graph_settlement::settle_state_graph_run
 # QSL-4555; coordinator 170d7281 group 2b -> 1; fsl-analyze/src/analyze/items.rs:1650
 baseline	fsl-replay-settle	field	settle::zone_check::TimedRefinementProofData::max_clocks
+# QSL-4555; coordinator c632b2c7/31b5c602; fsl-analyze/src/protocol_analysis/finite_replay.rs:387
+baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::FiniteReplayReport::Claim
+# QSL-4555; coordinator c632b2c7/31b5c602; fsl-analyze/src/protocol_analysis/finite_replay.rs:315
+baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::FiniteReplayReport::Declined
+# QSL-4555; coordinator c632b2c7/31b5c602; fsl-analyze/src/protocol_analysis/finite_replay.rs:335
+baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::FiniteReplayReport::Replayed
+# QSL-4555; coordinator c632b2c7/31b5c602; fsl-analyze/src/protocol_analysis/finite_replay.rs:359
+baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::FiniteReplayReport::UndefinedStep
+# QSL-4555; coordinator c632b2c7/31b5c602; fsl-export/src/evidence/replay.rs:291
+baseline	fsl-replay-certificate-check	method	model_check::replay::observations::ModelTraceReplayResult::settlement
+# QSL-4555; coordinator c632b2c7/31b5c602; fsl-replay-certificate-check/src/model_check/replay/global_conformance.rs:265
+baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::has_pending_exactly_once_delivery
