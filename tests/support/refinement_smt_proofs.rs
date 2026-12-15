@@ -112,9 +112,10 @@ const RANGE: &str = "(and (<= 0 s0.c.value) (<= s0.c.value 2))";
 /// `s0.c.value` at 0, which `(not (= s0.c.value 0))` denies.
 pub(crate) fn initial_proof(query: &str) -> String {
     let asserted = assertions(query);
-    let [.., initial, negation] = asserted.as_slice() else {
-        panic!("an initial query has two assertions after its ranges");
-    };
+    let initial = asserted.iter().find(|assertion| {
+        assertion.starts_with("(and ") && operands(assertion).contains(&"(= s0.c.value 0)")
+    }).expect("the native Base query retains its actual concrete initial predicate");
+    let negation = asserted.last().expect("the native Base query retains its negation");
     let t0 = and_step("t0", "(= s0.c.value 0)", "a0", initial);
     format!(
         "(assume a0 {initial})\n\
