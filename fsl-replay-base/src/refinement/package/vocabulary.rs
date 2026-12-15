@@ -69,25 +69,25 @@ pub struct Expression<'a> {
 /// An admitted history field with its native initializer and operation updates.
 pub struct PackageHistory<'a> {
     /// The selected concrete object type.
-    pub object_type: DeclarationKey,
+    pub(crate) object_type: DeclarationKey,
     /// The original declared history field name.
-    pub field: &'a str,
+    pub(crate) field: &'a str,
     /// The full bounded value type, including its declared bounds.
-    pub declared: ValueType,
+    pub(crate) declared: ValueType,
     /// The admitted initial literal.
-    pub initial: Value,
+    pub(crate) initial: Value,
     /// Updates for the exact concrete operations named by the row.
-    pub updates: Vec<PackageHistoryUpdate<'a>>,
+    pub(crate) updates: Vec<PackageHistoryUpdate<'a>>,
 }
 
 /// An update projected over the original concrete operation's invocation frame.
-pub struct PackageHistoryUpdate<'a> {
+pub(crate) struct PackageHistoryUpdate<'a> {
     /// The selected concrete operation declaration.
-    pub operation: DeclarationKey,
+    pub(crate) operation: DeclarationKey,
     /// The package expression and runtime world.
-    pub expression: Expression<'a>,
+    pub(crate) expression: Expression<'a>,
     /// Positions in the receiver-first invocation frame, in projected-slot order.
-    pub input_slots: Vec<usize>,
+    pub(crate) input_slots: Vec<usize>,
 }
 
 /// A key-preserving association of two declared populations.
