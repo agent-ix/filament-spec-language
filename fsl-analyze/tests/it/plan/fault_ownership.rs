@@ -14,7 +14,7 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
     let world = World::with_kernel_functions(
         crate::model_world::counter(),
         "",
-        "function Subject using v(): Boolean pure { true }\n",
+        "function Subject using v(): Boolean pure { 1 = 1 }\n",
         crate::model_world::INFINITE,
         &[],
         &[("c", json!({"value": {"integer": "0"}}))],
