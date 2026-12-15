@@ -624,7 +624,7 @@ AST or additional body field is added.
   whole original reachable graph, including states beyond a decided state.
   An eligible DTMC producer SHALL retain the DTMC profile. Fairness, clocks,
   rewards, nested temporal, bounded and event-predicate forms, multiple
-  initials or bindings, an unresolved workload and non-exact kinds SHALL
+  bindings, an unresolved workload and non-exact kinds SHALL
   remain explicitly unsupported by these profiles rather than be encoded as
   them.
 - Decided states. The checker SHALL read A, B or P at position 0 and at

@@ -553,6 +553,72 @@ fn qsl4498_a_state_event_document_of_one_initial_state_does_not_cover_two() {
     }
 }
 
+/// Both initials reach the same stopped graph: p0 = p2/2 and
+/// p2 = 9/10 + p0/10, so p0 = 9/19 and p2 = 18/19.
+#[trace("FR-202-AC-51", "FR-203-AC-23")]
+#[test]
+fn a_cyclic_until_witness_naming_a_satisfying_initial_state_misses_the_threshold() {
+    use fsl_eval::simulation::{model::ModelSystem, TransitionSystem as _};
+    for order in [[0, 2], [2, 0]] {
+        let world = two_loops_with(
+            "Even",
+            "2: 1, 3: 1",
+            "0: 1, 1: 9",
+            "",
+            &[(
+                "V",
+                "probability >= rational(3,5) [ holds(x.phase <= 2) until holds(x.phase = 1) ]",
+            )],
+            &order,
+        );
+        let record = run(&world, "V", |_| {});
+        assert!(
+            matches!(
+                record.terminal().map(|terminal| terminal.value()),
+                Some(TerminalValue::Refuted)
+            ),
+            "{record:#?}"
+        );
+        let mut witness = record
+            .probabilistic_counterexample
+            .unwrap()
+            .evidence()
+            .clone();
+        let checker = world.checker();
+        let limits = fsl_replay::ExactProbLimits::default();
+        assert!(matches!(
+            checker.replay_witness(&witness.item, &witness, &limits, &Cancel::new()),
+            Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+        ));
+        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let good = system
+            .try_initial()
+            .unwrap()
+            .remove(order.iter().position(|phase| *phase == 2).unwrap());
+        let raw = system
+            .state_key(
+                &good,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap()
+            .0;
+        let key = fsl_replay::model_state_product_key(witness.binding.as_ref(), &raw).unwrap();
+        assert_ne!(key, witness.initial_key);
+        assert!(
+            witness.scheduler.is_empty(),
+            "resolved workload has no scheduler"
+        );
+        witness.initial = good;
+        witness.initial_key = key.clone();
+        let replay = checker.replay_witness(&witness.item, &witness, &limits, &Cancel::new());
+        assert!(
+            matches!(replay,Err(fsl_replay::ProbabilityWitnessError::CertificateRejected(ref rejection))
+            if rejection.rule == ProbabilityCertificateRule::ThresholdMissed && rejection.at == ProbabilityCertificateLocus::ProductState(key)),
+            "{replay:?}"
+        );
+    }
+}
+
 /// A long-run witness renamed to the initial state that meets the bound is
 /// rejected at that root. Both transient states reach one another: x = y/2,
 /// y = x/10 + 9/10, giving fractions 9/19 and 18/19. The same scheduler rows
