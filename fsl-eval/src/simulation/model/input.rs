@@ -14,6 +14,9 @@
 //! typed beside their dependent declarations; independent items retain the
 //! available prepared owners.
 
+mod dense_data;
+#[cfg(test)]
+mod dense_limits_tests;
 mod imported;
 mod package_preparation;
 mod prepared_facts;
@@ -30,8 +33,7 @@ use std::collections::BTreeSet;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::observation::Observation;
-use filament_checked::model::operation::OperationDeclaration;
-use filament_checked::model::operation::OperationTable;
+use filament_checked::model::operation::{OperationDeclaration, OperationTable};
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
@@ -1639,7 +1641,7 @@ impl<'p> PackageModelInput<'p> {
     ) -> Result<Self, PendingPackageForm> {
         let TraceInputRequest {
             #[cfg(test)]
-            mut dense_observer,
+            dense_observer,
             package,
             packages,
             normalization,
@@ -1779,48 +1781,16 @@ impl<'p> PackageModelInput<'p> {
                     )
                 })?
         };
-        #[cfg(test)]
-        if let Some(observer) = dense_observer.as_deref_mut() {
-            observer(
-                dense_limits_tests::Stage::Before,
-                &model,
-                &time_sources,
-                native_budget.as_deref(),
-                cancel,
-            );
-        }
-        let dense_result = world.read_dense_model_data(
+        dense_data::restore(
+            &mut world,
             &mut model,
             &time_sources,
             &unit_names,
             cancel,
             native_budget.as_deref_mut(),
-        );
-        #[cfg(test)]
-        if let Some(observer) = dense_observer.as_deref_mut() {
-            observer(
-                if dense_result.is_ok() {
-                    dense_limits_tests::Stage::Admitted
-                } else {
-                    dense_limits_tests::Stage::Refused
-                },
-                &model,
-                &time_sources,
-                native_budget.as_deref(),
-                cancel,
-            );
-        }
-        dense_result.map_err(|failure| match failure {
-            fsl_package_read::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
-                Box::new(fsl_package_read::BareSelectionFailure::NativeJoin(failure)),
-            ),
-            fsl_package_read::BareStateObjectFailure::Admission(failure) => {
-                PendingPackageForm::Model(failure)
-            }
-            fsl_package_read::BareStateObjectFailure::Assembly(refusal) => {
-                PendingPackageForm::Operations(refusal)
-            }
-        })?;
+            #[cfg(test)]
+            dense_observer,
+        )?;
         let time_sources = time_sources
             .iter()
             .map(|source| source.checked_ref())
@@ -5764,7 +5734,3 @@ fn source_predicate<'p>(
 }
 
 include!("input_tests.rs");
-
-#[cfg(test)]
-#[path = "input/dense_limits_tests.rs"]
-mod dense_limits_tests;

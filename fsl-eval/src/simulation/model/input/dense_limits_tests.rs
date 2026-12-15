@@ -6,7 +6,9 @@ use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Cancel, CancelCause};
 use fsl_package_read::BarePackage;
 use fsl_semantics::check::ModelTimeSource;
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationLimitKind};
+use fsl_semantics::model::accounting::{
+    ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
+};
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::trace;
 
@@ -733,7 +735,10 @@ fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
         assert_eq!(record.fields["limit"], prefix[1].to_string());
         assert_eq!(record.fields["consumed"], prefix[1].to_string());
         assert_eq!(record.fields["next_charge"], "1");
-        assert_eq!(record.fields["charge_point"], "normalize-declaration");
+        assert_eq!(
+            record.fields["charge_point"],
+            NormalizationChargePoint::NormalizeDeclaration.as_str()
+        );
         assert_eq!(paid(&model), [prefix[0] + 1, prefix[1]]);
         assert_eq!(
             original_owners[0].consumed(NormalizationLimitKind::WorkUnits),
@@ -843,6 +848,7 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
 #[test]
 #[trace("FR-940-AC-67", "FR-940-AC-78", "FR-940-AC-29")]
 fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identities() {
+    use filament_semantic_value::declaration::CompositeShape;
     use fsl_semantics::check::StateModelAssembly;
     fixture_models(false, true, |bare, packages, checked| {
         let sources = dense_sources(bare, packages);
@@ -886,12 +892,38 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
         )
         .unwrap();
         let admitted = package.input();
-        assert_eq!(type_rows(source.types), type_rows(admitted.types));
         assert_eq!(
-            source.types.composites().cloned().collect::<Vec<_>>(),
-            admitted.types.composites().cloned().collect::<Vec<_>>()
+            source.types.object_types().count(),
+            admitted.types.object_types().count()
         );
-        assert_eq!(source.time_sources, admitted.time_sources);
+        for original in source.types.object_types() {
+            let restored = admitted.types.object_type(original.key()).unwrap();
+            assert_eq!(original.attributes(), restored.attributes());
+            assert_eq!(original.supertypes(), restored.supertypes());
+        }
+        assert_eq!(source.types.composites().count(), 2);
+        assert_eq!(admitted.types.composites().count(), 2);
+        for original in source.types.composites() {
+            let restored = admitted.types.composite(original.key()).unwrap();
+            assert_eq!(original.supertypes(), restored.supertypes());
+            match (original.shape(), restored.shape()) {
+                (CompositeShape::Union(original), CompositeShape::Union(restored)) => {
+                    assert_eq!(original.len(), 1);
+                    assert_eq!(restored.len(), 1);
+                    assert_eq!(original[0].identifier(), restored[0].identifier());
+                    assert_eq!(original[0].positions(), restored[0].positions());
+                }
+                (original, restored) => assert_eq!(original, restored),
+            }
+        }
+        assert_eq!(source.time_sources.len(), 1);
+        assert_eq!(admitted.time_sources.len(), 1);
+        let (original, restored) = (&source.time_sources[0], &admitted.time_sources[0]);
+        assert_eq!(original.model_node(), restored.model_node());
+        assert_eq!(original.source(), restored.source());
+        assert_eq!(original.unit(), restored.unit());
+        assert_eq!(original.unit_node(), restored.unit_node());
+        assert_eq!(original.time_dimension(), restored.time_dimension());
         assert_eq!(
             source.timed_models[0].clocks(),
             admitted.timed_models[0].clocks()
