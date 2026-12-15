@@ -624,8 +624,9 @@ fn non_plan_declaration_form(
 /// consumed bound at its member, an `initial` no consuming model admits at
 /// `/initial`, and a plan document of another package at `/document`.
 pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
-    let StageFailure::Refused(refusal) = failure else {
-        return RunCause::AnalyzeFault;
+    let refusal = match failure {
+        StageFailure::Fault(original) => return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
+        StageFailure::Refused(refusal) => refusal,
     };
     match refusal {
         PlanRefusal::UnavailableDomainDeclaration { pointer, package, name } => refuse(

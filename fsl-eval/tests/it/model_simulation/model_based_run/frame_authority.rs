@@ -135,6 +135,7 @@ fn generated_frame_selections_authenticate_owned_source_flags_before_caseless_us
             &admission,
             &Cancel::new(),
         )
+        .map_err(expect_model_request_refusal)
         .expect_err("altered owned facts refuse before the frame shortcut or invariant generation");
         assert_eq!(
             (refusal.member, refusal.code, refusal.cause),

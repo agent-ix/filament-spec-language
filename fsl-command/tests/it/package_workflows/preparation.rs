@@ -68,6 +68,9 @@ fn direct_package_library_calls_require_the_exact_complete_preparation() {
             &fsl_eval::simulation::model::NativeAdmission, &filament_exact::Cancel::new(),
         );
         let missing = run(&request).unwrap_err();
+        let fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(missing) = missing else {
+            panic!("bypassing preparation is the typed package request refusal");
+        };
         assert_eq!((missing.member, missing.code, missing.cause), ("package", "invalid_model_binding", "malformed-declaration"));
         owner.prepare_model_based_target(&request).unwrap();
         let tested = run(&request).unwrap();
@@ -79,6 +82,9 @@ fn direct_package_library_calls_require_the_exact_complete_preparation() {
         let mut other = request.clone();
         other.clause = library.node_key(&function.node);
         let mismatched = run(&other).unwrap_err();
+        let fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(mismatched) = mismatched else {
+            panic!("preparing another target is the typed package request refusal");
+        };
         assert_eq!((mismatched.member, mismatched.code, mismatched.cause), ("package", "invalid_model_binding", "malformed-declaration"));
     });
 }

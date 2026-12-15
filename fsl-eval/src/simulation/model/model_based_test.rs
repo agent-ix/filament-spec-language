@@ -626,6 +626,10 @@ fn refuse(member: &'static str, cause: &'static str) -> ModelBasedTestRefusal {
     }
 }
 
+fn request_error(original: ModelBasedTestRefusal) -> ModelBasedTestError {
+    ModelBasedTestError::RequestRefused(Box::new(original))
+}
+
 /// The empty-domain and unadmitted-subject refusals name `invalid_model_binding`.
 fn refuse_binding(member: &'static str) -> ModelBasedTestRefusal {
     ModelBasedTestRefusal {
@@ -636,20 +640,10 @@ fn refuse_binding(member: &'static str) -> ModelBasedTestRefusal {
     }
 }
 
-/// A run stop that is a fault of the tool, not of the request.
-fn refuse_fault() -> ModelBasedTestRefusal {
-    ModelBasedTestRefusal {
-        member: "clause",
-        code: "runtime_invariant",
-        cause: "runtime-invariant",
-        details: None,
-    }
-}
-
 #[implements("FR-752-AC-12")]
-fn refusal_of(error: ModelBasedTestError) -> ModelBasedTestRefusal {
-    match error {
-        ModelBasedTestError::RequestRefused(original) => *original,
+fn entry_error(error: ModelBasedTestError) -> ModelBasedTestError {
+    let refusal = match error {
+        original @ ModelBasedTestError::RequestRefused(_) => return original,
         ModelBasedTestError::NotSimulated(crate::simulation::NotSimulated::RequiresBound(
             bounds,
         ))
@@ -666,8 +660,15 @@ fn refusal_of(error: ModelBasedTestError) -> ModelBasedTestRefusal {
         ModelBasedTestError::MissingValueBits => refuse("max_value_bits", "missing-member"),
         ModelBasedTestError::UnknownValueBits => refuse("max_value_bits", "unknown-member"),
         ModelBasedTestError::ValueDomain { .. } => refuse_binding("clause"),
-        _ => refuse_fault(),
-    }
+        ModelBasedTestError::NotSimulated(crate::simulation::NotSimulated::Extent(
+            fsl_semantics::family::ClassifyFailure::Fault(original),
+        ))
+        | ModelBasedTestError::Sample(ModelSampleError::NotSimulated(
+            crate::simulation::NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Fault(original)),
+        )) => return ModelBasedTestError::Fault(original),
+        original => return original,
+    };
+    request_error(refusal)
 }
 
 /// FR-752's result record.
@@ -707,10 +708,10 @@ pub fn run_model_based_test(
     request: &ModelBasedTestRequest<'_>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
-) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
+) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let mut record = match &package {
         ModelBasedTestInput::Source(input) => {
-            let source = source_owner(input)?;
+            let source = source_owner(input).map_err(request_error)?;
             run_selected_clause(source, input.clone(), request, admission, cancel)?
         }
         ModelBasedTestInput::Package(input) => {
@@ -733,7 +734,7 @@ pub fn run_model_based_test(
             .map(|clause| clause.claim.clone());
         contract.operation_anchor = input
             .contract_operation(declaring, name)
-            .map_err(|_| refuse_fault())?
+            .map_err(ModelBasedTestError::Fault)?
             .map(|(anchor, _)| anchor);
     }
     Ok(record)
@@ -766,23 +767,23 @@ fn run_selected_package_clause(
     request: &ModelBasedTestRequest<'_>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
-) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
+) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let selected = preparation::select(package, request)?;
     let prepared = package.prepared_model_based_target(request, &selected)?;
-    let identity = request_identity(request)?;
+    let identity = request_identity(request).map_err(request_error)?;
     if let preparation::PreparedTarget::Value(target) = prepared {
         if request.subject.is_some() {
-            return Err(refuse("subject", "unknown-member"));
+            return Err(request_error(refuse("subject", "unknown-member")));
         }
         if cancel.cause().is_some() {
-            return Err(cancelled());
+            return Err(request_error(cancelled()));
         }
         return run_model_based_value_function_entry(
             &target, identity, &request.profile, request.seed, request.max_cases,
             request.max_trace_length.map(|length| length.min(request.max_steps)),
             request.max_value_bits, request.accounting, request.expansion,
             request.exploration, request.position_limit, admission,
-        ).map_err(refusal_of);
+        ).map_err(entry_error);
     }
     let frame = match selected { preparation::Selection::State { frame, .. } => frame, _ => None };
     run_model_subject(
@@ -798,8 +799,8 @@ fn run_selected_clause(
     request: &ModelBasedTestRequest<'_>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
-) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
-    let identity = request_identity(request)?;
+) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
+    let identity = request_identity(request).map_err(request_error)?;
     let declaring_packages =
         std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref));
     // FSpec FR-190 selects the FR-322 state/frame identity. An operation
@@ -835,19 +836,19 @@ fn run_selected_clause(
         });
     let is_value = value_package.is_some();
     if !is_state && !is_value {
-        return Err(refuse("clause", "unknown-member"));
+        return Err(request_error(refuse("clause", "unknown-member")));
     }
     if is_state && request.max_trace_length.is_none() {
-        return Err(refuse("max_trace_length", "missing-member"));
+        return Err(request_error(refuse("max_trace_length", "missing-member")));
     }
     if is_state && request.subject.is_none() {
-        return Err(refuse("subject", "missing-member"));
+        return Err(request_error(refuse("subject", "missing-member")));
     }
     if !is_state && request.subject.is_some() {
-        return Err(refuse("subject", "unknown-member"));
+        return Err(request_error(refuse("subject", "unknown-member")));
     }
     if request.max_trace_length == Some(0) {
-        return Err(refuse("max_trace_length", "invalid-value"));
+        return Err(request_error(refuse("max_trace_length", "invalid-value")));
     }
 
     let max_trace_length = request
@@ -855,9 +856,9 @@ fn run_selected_clause(
         .map(|length| length.min(request.max_steps));
     if let Some(declaring) = value_package {
         if cancel.cause().is_some() {
-            return Err(cancelled());
+            return Err(request_error(cancelled()));
         }
-        let target = ValueTarget::source(declaring, identity).ok_or_else(|| refuse("clause", "unknown-member"))?;
+        let target = ValueTarget::source(declaring, identity).ok_or_else(|| request_error(refuse("clause", "unknown-member")))?;
         return run_model_based_value_function_entry(
             &target,
             identity,
@@ -872,7 +873,7 @@ fn run_selected_clause(
             request.position_limit,
             admission,
         )
-        .map_err(refusal_of);
+        .map_err(entry_error);
     }
 
     run_model_subject(
@@ -897,7 +898,7 @@ fn run_model_subject(
     frame: Option<(EffectiveId, String)>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
-) -> Result<ModelBasedTestRecord, ModelBasedTestRefusal> {
+) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let max_trace_length = request
         .max_trace_length
         .map(|length| length.min(request.max_steps));
@@ -907,7 +908,7 @@ fn run_model_subject(
         .then_some(request.max_steps);
     let subject = request.subject.as_ref();
     let Some(subject) = subject else {
-        return Err(refuse("subject", "missing-member"));
+        return Err(request_error(refuse("subject", "missing-member")));
     };
     let simulation = ModelSimulationRequest {
         input,
@@ -928,18 +929,18 @@ fn run_model_subject(
     } else {
         ModelSystem::new(simulation)
     }
-    .map_err(subject_refusal)?;
+    .map_err(subject_error)?;
     let _initial_bits = if subject.initial.is_empty() {
-        Some(install_value_bits(&system, request.max_value_bits, &[], true).map_err(refusal_of)?)
+        Some(install_value_bits(&system, request.max_value_bits, &[], true).map_err(entry_error)?)
     } else {
         None
     };
     if subject.initial.is_empty() {
         super::check_model_bounds(&system, request.position_limit)
-            .map_err(|error| refusal_of(ModelBasedTestError::NotSimulated(error)))?;
+            .map_err(|error| entry_error(ModelBasedTestError::NotSimulated(error)))?;
     }
     if cancel.cause().is_some() {
-        return Err(cancelled());
+        return Err(request_error(cancelled()));
     }
     // A `frame` clause with no implementation binding has no contract-level
     // reading; a bound one is not selectable. A bound `postcondition` has no
@@ -949,16 +950,16 @@ fn run_model_subject(
             if system
                 .input()
                 .contract_operation(&declaring, &name)
-                .map_err(|_| refuse_fault())?
+                .map_err(ModelBasedTestError::Fault)?
                 .is_some_and(|(_, bound)| bound)
             {
-                return Err(refuse("clause", "unknown-member"));
+                return Err(request_error(refuse("clause", "unknown-member")));
             }
             Some((name, ModelBasedTestCause::NoContractLevelReading))
         }
-        None if bound_postcondition(&system, identity).map_err(|_| refuse_fault())? => {
+        None if bound_postcondition(&system, identity).map_err(ModelBasedTestError::Fault)? => {
             let Some(name) = clause_name(&system, identity) else {
-                return Err(refuse("clause", "unknown-member"));
+                return Err(request_error(refuse("clause", "unknown-member")));
             };
             Some((name, ModelBasedTestCause::NoImplementationEngine))
         }
@@ -966,7 +967,7 @@ fn run_model_subject(
     };
     if let Some((name, cause)) = caseless {
         let max_trace_length = usize::try_from(max_trace_length.unwrap_or(1))
-            .map_err(|_| refuse("max_trace_length", "invalid-value"))?;
+            .map_err(|_| request_error(refuse("max_trace_length", "invalid-value")))?;
         return Ok(caseless_record(
             ModelBasedRunLimits::for_run(&system, request.position_limit, request.exploration),
             name,
@@ -986,14 +987,14 @@ fn run_model_subject(
         request.seed,
         request.max_cases,
         usize::try_from(max_trace_length.unwrap_or(1))
-            .map_err(|_| refuse("max_trace_length", "invalid-value"))?,
+            .map_err(|_| request_error(refuse("max_trace_length", "invalid-value")))?,
         request.max_value_bits,
         request.position_limit,
         request.exploration,
         admission,
         step_cut,
     )
-    .map_err(refusal_of)?;
+    .map_err(entry_error)?;
     Ok(result)
 }
 
@@ -1034,17 +1035,17 @@ fn cancelled() -> ModelBasedTestRefusal {
 }
 
 /// FR-120's admission refusal for a subject the model system does not admit.
-fn subject_refusal(failure: AdmissionFailure) -> ModelBasedTestRefusal {
+fn subject_error(failure: AdmissionFailure) -> ModelBasedTestError {
     match failure {
         AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
-            ModelBasedTestRefusal {
+            request_error(ModelBasedTestRefusal {
                 member: "subject",
                 code: record.catalog.code(),
                 cause: record.catalog.cause(),
                 details: None,
-            }
+            })
         }
-        AdmissionFailure::Fault(_) => refuse_fault(),
+        AdmissionFailure::Fault(original) => ModelBasedTestError::Fault(original),
     }
 }
 
@@ -1059,6 +1060,9 @@ impl ModelBasedTestResult {
 /// A model-based run could not complete.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelBasedTestError {
+    /// The original authority, cache or evidence-construction invariant failed.
+    #[error(transparent)]
+    Fault(filament_semantic_value::catalog::InternalFault),
     /// Request validation at the admitted native preparation boundary.
     #[error(transparent)]
     RequestRefused(Box<ModelBasedTestRefusal>),
@@ -1560,7 +1564,7 @@ fn dispatch_model_based_test(
         );
     }
     let temporal = if let Some(package) = system.input().package_owner() {
-        package.prepared_temporal_target(identity, position_limit)
+        package.prepared_temporal_target(identity, position_limit)?
     } else {
         system.source_package().and_then(|package| package.checked().temporal_clauses().iter()
             .find(|clause| *clause.identity() == *identity)).map(TemporalTarget::Source)

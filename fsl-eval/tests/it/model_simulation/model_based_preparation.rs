@@ -2,6 +2,8 @@
 //! Prepared model-based targets retain their original invocation authority.
 
 use super::*;
+#[path = "model_based_preparation/fault_ownership.rs"]
+mod fault_ownership;
 #[path = "model_based_preparation/declaring_context.rs"]
 mod declaring_context;
 use filament_contract_model::{
@@ -170,6 +172,7 @@ fn assert_unprepared(input: &PackageModelInput<'_>, request: &ModelBasedTestRequ
         &admission,
         &Cancel::new(),
     )
+    .map_err(expect_model_request_refusal)
     .expect_err("a failed or stale preparation cannot authorize a test case");
     assert_binding_refusal(refusal);
     assert_eq!(admission.0.get(), 0, "no root is admitted and no case runs");

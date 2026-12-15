@@ -11,44 +11,86 @@ impl PackageModelInput<'_> {
         declaration: &CheckedNodeId,
     ) -> Result<NodeKey, PendingPackageForm> {
         use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
-        let unavailable = || PendingPackageForm::Preparation(InputPreparationFailure::Codec(
-            fsl_package_base::wire_id::WireGraphPreparationError::Denied));
+        let unavailable = || {
+            PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+                fsl_package_base::wire_id::WireGraphPreparationError::Denied,
+            ))
+        };
         let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
-        let mut budget = original.lock().map_err(|_| unavailable())?;
-        let mut preparation = InputPreparation::new(Some(&mut budget), &self.preparation_cancel,
+        let mut budget = original.lock().map_err(|original| {
+            PendingPackageForm::World(
+                fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
+                    "reference-budget",
+                    original,
+                ))
+                .into(),
+            )
+        })?;
+        let mut preparation = InputPreparation::new(
+            Some(&mut budget),
+            &self.preparation_cancel,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "plan-declaration-key",
-            });
+            },
+        );
         let mut owner = None;
         for (index, candidate) in self.package.dependency_views().iter().enumerate() {
             preparation.work(1).map_err(InputPreparationFailure::from)?;
-            if std::ptr::eq(candidate, declaring) { owner = Some(index); break; }
+            if std::ptr::eq(candidate, declaring) {
+                owner = Some(index);
+                break;
+            }
         }
         let owner = owner.ok_or(PendingPackageForm::InvalidBinding)?;
-        let mut keys = self.dependency_keys.lock().map_err(|_| unavailable())?;
+        let mut keys = self.dependency_keys.lock().map_err(|original| {
+            PendingPackageForm::World(
+                fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
+                    "dependency-keys",
+                    original,
+                ))
+                .into(),
+            )
+        })?;
         let mut selected = None;
         for (index, (candidate, _)) in keys.iter().enumerate() {
             preparation.work(1).map_err(InputPreparationFailure::from)?;
-            if *candidate == owner { selected = Some(index); break; }
+            if *candidate == owner {
+                selected = Some(index);
+                break;
+            }
         }
         let selected = match selected {
             Some(index) => index,
             None => {
-                preparation.storage(1, std::mem::size_of::<(usize, fsl_package_base::wire_id::WireGraph)>() as u128)
+                preparation
+                    .storage(
+                        1,
+                        std::mem::size_of::<(usize, fsl_package_base::wire_id::WireGraph)>()
+                            as u128,
+                    )
                     .map_err(InputPreparationFailure::from)?;
                 let graph = declaring.package().resolved_graph();
                 let graph = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-                    graph.nodes.iter().map(|node| &node.node_id), &graph.operand_rows, &mut preparation)
-                    .map_err(InputPreparationFailure::from)?;
-                keys.try_reserve_exact(1).map_err(|failure| InputPreparationFailure::Graph(
-                    fsl_package_base::wire_id::NativeWireGraphError::Allocation(failure)))?;
+                    graph.nodes.iter().map(|node| &node.node_id),
+                    &graph.operand_rows,
+                    &mut preparation,
+                )
+                .map_err(InputPreparationFailure::from)?;
+                keys.try_reserve_exact(1).map_err(|failure| {
+                    InputPreparationFailure::Graph(
+                        fsl_package_base::wire_id::NativeWireGraphError::Allocation(failure),
+                    )
+                })?;
                 keys.push((owner, graph));
                 keys.len() - 1
             }
         };
-        keys[selected].1.try_key_native(declaration, &mut preparation)
-            .map_err(InputPreparationFailure::from).map_err(Into::into)
+        keys[selected]
+            .1
+            .try_key_native(declaration, &mut preparation)
+            .map_err(InputPreparationFailure::from)
+            .map_err(Into::into)
     }
 }
 

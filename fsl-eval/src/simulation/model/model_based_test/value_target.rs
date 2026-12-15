@@ -75,20 +75,36 @@ impl<'a> ValueTarget<'a> {
             else {
                 return Ok(None);
             };
-            let declaration = OccurrenceKey::new(identity.clone(), filament_exact::Origin::new(
-                filament_exact::Role::new(function.declaration.role.as_wire()), function.declaration.ordinal));
-            let parameters = input.value_parameters_for(bare, &function, &declaration)
-                .map_err(|failure| ModelBasedTestError::PackageValueInput { node: identity.clone(), failure: Box::new(failure) })?
+            let declaration = OccurrenceKey::new(
+                identity.clone(),
+                filament_exact::Origin::new(
+                    filament_exact::Role::new(function.declaration.role.as_wire()),
+                    function.declaration.ordinal,
+                ),
+            );
+            let parameters = input
+                .value_parameters_for(bare, &function, &declaration)
+                .map_err(|failure| ModelBasedTestError::PackageValueInput {
+                    node: identity.clone(),
+                    failure: Box::new(failure),
+                })?
                 .ok_or(ModelBasedTestError::Unspelled)?;
-            super::validate_value_bound(parameters.iter().map(|parameter| &parameter.value_type), max_value_bits)
-                .map_err(|error| ModelBasedTestError::RequestRefused(Box::new(super::refusal_of(error))))?;
-            let world = input.value_world_for(bare).map_err(|failure| ModelBasedTestError::PackageValueInput {
-                node: identity.clone(), failure: Box::new(failure),
+            super::validate_value_bound(
+                parameters.iter().map(|parameter| &parameter.value_type),
+                max_value_bits,
+            )
+            .map_err(super::entry_error)?;
+            let world = input.value_world_for(bare).map_err(|failure| {
+                ModelBasedTestError::PackageValueInput {
+                    node: identity.clone(),
+                    failure: Box::new(failure),
+                }
             })?;
             let projection = bare
                 .project_value_function_in_world(&function, &world)
                 .map_err(|failure| ModelBasedTestError::PackageValueInput {
-                    node: identity.clone(), failure: Box::new(super::super::PendingPackageForm::World(failure)),
+                    node: identity.clone(),
+                    failure: Box::new(super::super::PendingPackageForm::World(failure)),
                 })?
                 .ok_or(ModelBasedTestError::Unspelled)?;
             let selected = projection
@@ -106,7 +122,10 @@ impl<'a> ValueTarget<'a> {
                     .iter()
                     .map(|parameter| parameter.node.clone())
                     .collect(),
-                owner: Owner::Package { world, projection: std::sync::Arc::new(projection) },
+                owner: Owner::Package {
+                    world,
+                    projection: std::sync::Arc::new(projection),
+                },
             }));
         }
         Ok(None)

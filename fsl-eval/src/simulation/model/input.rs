@@ -39,6 +39,17 @@ use filament_contract_model::CheckedNodeId;
 use filament_eval::{CallFailure, Evaluation};
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+
+/// Preserve a real poisoned owner as an invariant; never recover its contents.
+pub(in crate::simulation::model) fn poisoned_input_lock<T>(
+    lock: &'static str,
+    original: std::sync::PoisonError<T>,
+) -> InternalFault {
+    InternalFault::new("model-input", "original-input-lock-is-available").with_named(vec![
+        ("lock", lock.to_owned()),
+        ("source", original.to_string()),
+    ])
+}
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::CheckedPackage;
@@ -1239,11 +1250,8 @@ impl<'p> PackageModelInput<'p> {
         };
         match &self.reference_budget {
             Some((original, _)) => {
-                let mut budget = original.lock().map_err(|_| {
-                    fsl_package_read::input_preparation::InputPreparationFailure::Codec(
-                        fsl_package_base::wire_id::WireGraphPreparationError::Denied,
-                    )
-                })?;
+                let mut budget = original.lock().map_err(|original| PendingPackageForm::World(
+                    fsl_package_read::SlotSelectionFailure::Fault(poisoned_input_lock("reference-budget", original)).into()))?;
                 run(Some(&mut *budget)).map_err(PendingPackageForm::Preparation)
             }
             None => run(None).map_err(PendingPackageForm::Preparation),

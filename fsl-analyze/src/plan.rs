@@ -697,17 +697,12 @@ fn model_based_test(
         position_limit: limits.position_limit,
     };
     let prepared = match &plan.owner {
-        PlanPackage::Package(package) => match package.model.prepare_model_based_target(&request) {
-            Ok(()) => Ok(()),
-            Err(fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(refusal)) => Err(*refusal),
-            Err(failure) => return Ok(package_disposition(node, request_index,
-                crate::analyze::document::PackageRunError::ModelTestPreparation(Box::new(failure)))),
-        },
+        PlanPackage::Package(package) => package.model.prepare_model_based_target(&request),
         PlanPackage::Source(_) => Ok(()),
     };
     let record = match prepared.and_then(|()| run_model_based_test(plan.tester(), &request, &NativeAdmission, cancel)) {
         Ok(record) => record,
-        Err(refusal) => {
+        Err(fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(refusal)) => {
             // The entry refused the request before any case ran: a refusal
             // as it is outside a plan, never an internal failure.
             let mut settled = not_run(refusal.code, refusal.cause, refusal.member);
@@ -722,6 +717,8 @@ fn model_based_test(
             };
             return Ok(settled);
         }
+        Err(failure) => return Ok(package_disposition(node, request_index,
+            crate::analyze::document::PackageRunError::ModelTestPreparation(Box::new(failure)))),
     };
     let (status, evidence) = match record.result {
         ModelBasedTestEvidence::Tested => (PlanStatus::Tested, Some("tested")),

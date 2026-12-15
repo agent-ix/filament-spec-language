@@ -8,6 +8,7 @@ use fsl_package_read::{BareClauseRefusal, BareSelectionFailure, BareUseProjectio
 
 pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<CatalogCode> {
     Some(match error {
+        ModelBasedTestError::Fault(original) => original.catalog_code(),
         ModelBasedTestError::PackageClause { failure, .. } => match failure.as_ref() {
             super::super::PendingClauseForm::Use(original) => original.catalog_code(),
             super::super::PendingClauseForm::BudgetUnavailable => {
@@ -73,7 +74,9 @@ impl CatalogCoded for ModelBasedTestError {
 }
 
 impl CatalogCoded for super::super::PendingPackageForm {
-    fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> { None }
+    fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
+        None
+    }
 
     fn catalog_code(&self) -> CatalogCode {
         match self {

@@ -66,7 +66,7 @@ fn source_model_input_refuses_foreign_authority_before_root_admission() {
         }
         let refusal = fsl_eval::simulation::model::run_model_based_test(
             ModelBasedTestInput::Source(input), &request, &admission, &filament_exact::Cancel::new(),
-        ).expect_err("foreign authority refuses before generation");
+        ).map_err(expect_model_request_refusal).expect_err("foreign authority refuses before generation");
         assert_eq!((refusal.code, refusal.cause, refusal.member),
             ("invalid_model_binding", "malformed-declaration", "package"));
         assert_eq!(admission.0.get(), 0);
@@ -1755,7 +1755,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             &NativeAdmission,
             &cancel,
         )
-        .expect_err("zero cases refuse")
+        .map_err(expect_model_request_refusal).expect_err("zero cases refuse")
         .member,
         "max_cases"
     );
@@ -1768,7 +1768,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             &NativeAdmission,
             &cancel,
         )
-        .expect_err("zero trace length refuses")
+        .map_err(expect_model_request_refusal).expect_err("zero trace length refuses")
         .member,
         "max_trace_length"
     );
@@ -1780,7 +1780,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             &NativeAdmission,
             &cancel,
         )
-        .expect_err("state clause needs a trace length")
+        .map_err(expect_model_request_refusal).expect_err("state clause needs a trace length")
         .member,
         "max_trace_length"
     );
@@ -1793,7 +1793,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             &NativeAdmission,
             &cancel,
         )
-        .expect_err("state clause needs a subject")
+        .map_err(expect_model_request_refusal).expect_err("state clause needs a subject")
         .member,
         "subject"
     );
@@ -1818,7 +1818,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             &NativeAdmission,
             &cancel,
         )
-        .expect_err("unknown clause refuses")
+        .map_err(expect_model_request_refusal).expect_err("unknown clause refuses")
         .cause,
         "unknown-member"
     );
@@ -1879,7 +1879,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
             &NativeAdmission,
             &cancel,
         )
-        .expect_err("finite roots do not consume max_value_bits")
+        .map_err(expect_model_request_refusal).expect_err("finite roots do not consume max_value_bits")
         .member,
         "max_value_bits"
     );
@@ -2017,7 +2017,7 @@ fn model_based_entry_refuses_missing_and_invalid_request_members() {
         &NativeAdmission,
         &cancel,
     )
-    .expect_err("an empty checked domain refuses before generation");
+    .map_err(expect_model_request_refusal).expect_err("an empty checked domain refuses before generation");
     assert_eq!(refusal.member, "clause");
     assert_eq!(refusal.code, "invalid_model_binding");
     assert_eq!(refusal.cause, "malformed-declaration");
@@ -2855,7 +2855,7 @@ fn source_model_input_rejects_a_changed_claim_and_keeps_intact_contract_evidence
     };
     let refusal = fsl_eval::simulation::model::run_model_based_test(
         ModelBasedTestInput::Source(input), &request, &NativeAdmission, &filament_exact::Cancel::new(),
-    ).expect_err("the mixed claim refuses before the missing clause and subject");
+    ).map_err(expect_model_request_refusal).expect_err("the mixed claim refuses before the missing clause and subject");
     assert_eq!((refusal.code, refusal.cause, refusal.member),
         ("invalid_model_binding", "malformed-declaration", "package"));
     request.clause = Some(intact.identity);
@@ -3521,7 +3521,7 @@ fn no_initial_subject_requires_a_population_bound_before_generation() {
         &NativeAdmission,
         &Cancel::new(),
     )
-    .expect_err("an unbounded population cannot generate any case");
+    .map_err(expect_model_request_refusal).expect_err("an unbounded population cannot generate any case");
     assert_eq!(
         (refusal.member, refusal.code, refusal.cause),
         ("subject", "requires_bound", "requires-bound")

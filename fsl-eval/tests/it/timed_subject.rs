@@ -8689,6 +8689,9 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
         &filament_exact::Cancel::new(),
     )
     .expect_err("a Clock-reference parameter has no domain to generate from");
+    let fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(refused) = refused else {
+        panic!("an ineligible Clock-reference request keeps its request-refusal payload");
+    };
     assert_eq!((refused.member, refused.code, refused.cause),
         ("clause", "invalid_model_binding", "malformed-declaration"));
     assert!(refused.details.is_none());

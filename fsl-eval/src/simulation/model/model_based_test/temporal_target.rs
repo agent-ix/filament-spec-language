@@ -51,9 +51,12 @@ impl<'a> TemporalTarget<'a> {
             let (original, _) = model.reference_budget().ok_or_else(|| {
                 clause_failure(super::super::PendingClauseForm::BudgetUnavailable)
             })?;
-            let mut budget = original
-                .lock()
-                .map_err(|_| clause_failure(super::super::PendingClauseForm::BudgetUnavailable))?;
+            let mut budget = original.lock().map_err(|original| {
+                ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
+                    "reference-budget",
+                    original,
+                ))
+            })?;
             for (position, node) in clause.formula().nodes().iter().enumerate() {
                 let reads = match node {
                     FormulaNode::Holds => bare
@@ -64,8 +67,18 @@ impl<'a> TemporalTarget<'a> {
                         .any(|(_, binder)| matches!(binder, ClauseBinder::Capture(_))),
                     FormulaNode::Aggregate => {
                         use filament_contract_model::CheckedUseLocationSlot as Slot;
-                        let ordinal =
-                            u64::try_from(position).map_err(|_| ModelBasedTestError::Unspelled)?;
+                        let ordinal = u64::try_from(position).map_err(|original| {
+                            ModelBasedTestError::Fault(
+                                filament_semantic_value::catalog::InternalFault::new(
+                                    "model-based-test",
+                                    "temporal-position-fits-counter",
+                                )
+                                .with_named(vec![
+                                    ("position", position.to_string()),
+                                    ("source", original.to_string()),
+                                ]),
+                            )
+                        })?;
                         let mut reads = false;
                         for slot in [
                             Slot::AggregateThreshold {

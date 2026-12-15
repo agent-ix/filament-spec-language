@@ -33,6 +33,16 @@ use fsl_semantics::model::state::{ModelState, StateModel};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
+#[track_caller]
+fn expect_model_request_refusal(
+    original: fsl_eval::simulation::model::ModelBasedTestError,
+) -> fsl_eval::simulation::model::ModelBasedTestRefusal {
+    match original {
+        fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(refusal) => *refusal,
+        original => panic!("expected the request-refusal branch, got {original:?}"),
+    }
+}
+
 #[path = "model_simulation/deep_state_key.rs"]
 mod deep_state_key;
 mod evaluator_closure_cases;

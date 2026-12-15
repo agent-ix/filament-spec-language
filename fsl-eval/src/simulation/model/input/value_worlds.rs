@@ -13,27 +13,57 @@ impl PackageModelInput<'_> {
         declaring: &BarePackage<'_>,
         function: &fsl_package_read::analysis_view::ValueFunction,
         declaration: &OccurrenceKey,
-    ) -> Result<Option<std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>>, PendingPackageForm> {
+    ) -> Result<
+        Option<
+            std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>,
+        >,
+        PendingPackageForm,
+    > {
         use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
-        if !self.original_binding_valid() { return Err(PendingPackageForm::InvalidBinding) }
+        if !self.original_binding_valid() {
+            return Err(PendingPackageForm::InvalidBinding);
+        }
         let world = self.value_world_for(declaring)?;
         let key = self.prepare_node_key(declaring, &function.node)?;
         if declaration.node() != &key
             || declaration.origin().role().as_str() != function.declaration.role.as_wire()
-            || declaration.origin().ordinal() != function.declaration.ordinal {
+            || declaration.origin().ordinal() != function.declaration.ordinal
+        {
             return Err(PendingPackageForm::InvalidBinding);
         }
-        let unavailable = || PendingPackageForm::Preparation(InputPreparationFailure::Codec(
-            fsl_package_base::wire_id::WireGraphPreparationError::Denied));
+        let unavailable = || {
+            PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+                fsl_package_base::wire_id::WireGraphPreparationError::Denied,
+            ))
+        };
         let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
-        let mut budget = original.lock().map_err(|_| unavailable())?;
-        let mut preparation = InputPreparation::new(Some(&mut budget), &self.preparation_cancel,
+        let mut budget = original.lock().map_err(|original| {
+            PendingPackageForm::World(
+                fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
+                    "reference-budget",
+                    original,
+                ))
+                .into(),
+            )
+        })?;
+        let mut preparation = InputPreparation::new(
+            Some(&mut budget),
+            &self.preparation_cancel,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "callable-signature-input",
-            });
+            },
+        );
         let owner = declaring as *const BarePackage<'_> as usize;
-        let mut facts = self.value_parameters.lock().map_err(|_| unavailable())?;
+        let mut facts = self.value_parameters.lock().map_err(|original| {
+            PendingPackageForm::World(
+                fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
+                    "value-parameters",
+                    original,
+                ))
+                .into(),
+            )
+        })?;
         preparation.work(1).map_err(InputPreparationFailure::from)?;
         for (candidate, occurrence, parameters) in facts.iter() {
             preparation.work(1).map_err(InputPreparationFailure::from)?;
@@ -41,34 +71,83 @@ impl PackageModelInput<'_> {
                 return Ok(Some(parameters.clone()));
             }
         }
-        let parameters = declaring.value_function_parameters_in_world(
-            function, declaration, &world, &mut preparation).map_err(|original| match original {
-                fsl_package_read::CallableSignatureReadFailure::InvalidBinding => PendingPackageForm::InvalidBinding,
-                fsl_package_read::CallableSignatureReadFailure::Preparation(original) => PendingPackageForm::Preparation(original),
-                fsl_package_read::CallableSignatureReadFailure::Selection(original) => PendingPackageForm::World(original),
+        let parameters = declaring
+            .value_function_parameters_in_world(function, declaration, &world, &mut preparation)
+            .map_err(|original| match original {
+                fsl_package_read::CallableSignatureReadFailure::InvalidBinding => {
+                    PendingPackageForm::InvalidBinding
+                }
+                fsl_package_read::CallableSignatureReadFailure::Preparation(original) => {
+                    PendingPackageForm::Preparation(original)
+                }
+                fsl_package_read::CallableSignatureReadFailure::Selection(original) => {
+                    PendingPackageForm::World(original)
+                }
             })?;
-        let Some(parameters) = parameters else { return Ok(None) };
-        preparation.storage(1, std::mem::size_of::<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>)>() as u128)
+        let Some(parameters) = parameters else {
+            return Ok(None);
+        };
+        preparation
+            .storage(
+                1,
+                std::mem::size_of::<(
+                    usize,
+                    OccurrenceKey,
+                    std::sync::Arc<
+                        [fsl_package_read::reader_protocol_projection::ReaderProtocolParameter],
+                    >,
+                )>() as u128,
+            )
             .map_err(InputPreparationFailure::from)?;
-        let entry_bytes = facts.len().checked_add(1).and_then(|length| length.checked_mul(
-            std::mem::size_of::<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>)>()))
-            .ok_or_else(|| InputPreparationFailure::Codec(fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow))?;
-        let arc_bytes = parameters.len().checked_mul(std::mem::size_of::<fsl_package_read::reader_protocol_projection::ReaderProtocolParameter>())
+        let entry_bytes = facts
+            .len()
+            .checked_add(1)
+            .and_then(|length| {
+                length.checked_mul(std::mem::size_of::<(
+                    usize,
+                    OccurrenceKey,
+                    std::sync::Arc<
+                        [fsl_package_read::reader_protocol_projection::ReaderProtocolParameter],
+                    >,
+                )>())
+            })
+            .ok_or_else(|| {
+                InputPreparationFailure::Codec(
+                    fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow,
+                )
+            })?;
+        let arc_bytes = parameters
+            .len()
+            .checked_mul(std::mem::size_of::<
+                fsl_package_read::reader_protocol_projection::ReaderProtocolParameter,
+            >())
             .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<usize>()))
-            .ok_or_else(|| InputPreparationFailure::Codec(fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow))?;
+            .ok_or_else(|| {
+                InputPreparationFailure::Codec(
+                    fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow,
+                )
+            })?;
         for bytes in [entry_bytes, arc_bytes] {
-            filament_contract_model::CheckedTraversalBudget::charge(&mut preparation,
+            filament_contract_model::CheckedTraversalBudget::charge(
+                &mut preparation,
                 filament_contract_model::CheckedTraversalCharge::AllocationReservation {
                     bytes,
                     locus: filament_contract_model::NativeJoinLocus {
                         source: filament_contract_model::NativeJoinLocusSource::Package,
                         form: "callable-signature-input",
                     },
-                }).map_err(InputPreparationFailure::from)?;
+                },
+            )
+            .map_err(InputPreparationFailure::from)?;
         }
-        facts.try_reserve_exact(1).map_err(|original| InputPreparationFailure::Graph(
-            fsl_package_base::wire_id::NativeWireGraphError::Allocation(original)))?;
-        let parameters: std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]> = parameters.into();
+        facts.try_reserve_exact(1).map_err(|original| {
+            InputPreparationFailure::Graph(
+                fsl_package_base::wire_id::NativeWireGraphError::Allocation(original),
+            )
+        })?;
+        let parameters: std::sync::Arc<
+            [fsl_package_read::reader_protocol_projection::ReaderProtocolParameter],
+        > = parameters.into();
         facts.push((owner, declaration.clone(), parameters.clone()));
         Ok(Some(parameters))
     }
@@ -91,8 +170,24 @@ impl PackageModelInput<'_> {
             ))
         };
         let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
-        let mut budget = original.lock().map_err(|_| unavailable())?;
-        let mut worlds = self.value_worlds.lock().map_err(|_| unavailable())?;
+        let mut budget = original.lock().map_err(|original| {
+            PendingPackageForm::World(
+                fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
+                    "reference-budget",
+                    original,
+                ))
+                .into(),
+            )
+        })?;
+        let mut worlds = self.value_worlds.lock().map_err(|original| {
+            PendingPackageForm::World(
+                fsl_package_read::SlotSelectionFailure::Fault(super::poisoned_input_lock(
+                    "value-worlds",
+                    original,
+                ))
+                .into(),
+            )
+        })?;
         {
             let mut preparation = InputPreparation::new(
                 Some(&mut budget),

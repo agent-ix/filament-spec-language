@@ -238,7 +238,13 @@ pub(super) fn model_input_error(original: fsl_eval::simulation::model::ModelBase
     use fsl_replay::ReferenceOutputError;
     let reference = |error| super::analyze::analyze_document_cause(AnalyzeDocumentError::ReferenceOutput(Box::new(error)));
     match original {
+        E::Fault(original) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
         E::RequestRefused(original) => model_test_error(*original),
+        E::PackageValueInput { failure, .. } if matches!(failure.as_ref(), PendingPackageForm::World(
+            fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(_)))) => {
+                let PendingPackageForm::World(fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(original))) = *failure else { unreachable!("matched original fault") };
+                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original)))
+            }
         E::PackageValueInput { node, failure } => super::analyze::package_input_refusal(*failure, node.package()),
         E::PackageProjection { node, failure } => match *failure {
             fsl_package::BareUseProjectionRefusal::Use(original) => reference(ReferenceOutputError::UseSource(Box::new(original))),
@@ -950,7 +956,7 @@ pub(super) fn prepare(
         &fsl_eval::simulation::model::NativeAdmission,
         &cancel,
     )
-    .map_err(model_test_error)?;
+    .map_err(model_input_error)?;
     let exit_code = record.exit_code();
     let record = result_record(&record, &package_name(source.source().identity()))?;
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
