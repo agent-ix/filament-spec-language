@@ -1308,6 +1308,7 @@ pub struct MonitorPreparation<'a> {
 /// # Errors
 /// Returns the monitor request's ordinary intake refusal for a malformed
 /// envelope, missing batch members or invalid typed request fields.
+#[implements("FR-563-AC-22")]
 pub fn validate_batch_request(bytes: &[u8]) -> std::result::Result<(), Box<RunError>> {
     super::request_shape::admit(super::request_shape::Family::Run, bytes)
         .and_then(|_| super::request::<wire::MonitorRequest>(bytes).map(drop))

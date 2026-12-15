@@ -11,6 +11,7 @@ use serde_json::Value;
 /// comparison and report. This runs no other qualification part and issues no
 /// whole-corpus qualification verdict.
 #[implements("FR-1062-AC-3", "FR-1063-AC-3")]
+#[implements("FR-563-AC-21")]
 pub fn execute_corpus_vectors(
     fspec: &Path,
     operands: &[OsString],

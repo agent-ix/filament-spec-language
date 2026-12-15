@@ -88,6 +88,7 @@ pub(super) struct NativeOutcome {
     "FR-1063-AC-4"
 )]
 #[ix_trace_rs::string_edge]
+#[implements("FR-563-AC-22")]
 pub(super) fn build(
     root: &Path,
     files: &[Value],

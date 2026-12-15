@@ -776,6 +776,7 @@ pub(crate) struct ResolvedSelection {
 }
 
 impl ResolvedSelection {
+    #[implements("FR-563-AC-21")]
     fn resolve(prepared: &PreparedCorpus) -> Self {
         Self {
             vector_ids: prepared
@@ -834,6 +835,7 @@ pub(crate) fn execute_with_parts_and_parity(
     "FR-352-AC-5",
     "FR-352-AC-6"
 )]
+#[implements("FR-563-AC-21")]
 pub(crate) fn execute_with_host(
     fspec: &Path,
     operands: &[OsString],
@@ -865,6 +867,7 @@ pub(crate) fn execute_with_host(
 }
 
 #[implements("FR-1061-AC-5", "FR-1061-AC-6")]
+#[implements("FR-563-AC-21")]
 pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     fspec: &Path,
     operands: &[OsString],
@@ -900,6 +903,7 @@ pub(crate) fn execute_with_i11_host<C: runtime_i11::NativeI11Caller>(
     "FR-350-AC-67",
     "FR-350-AC-73"
 )]
+#[implements("FR-563-AC-21")]
 fn require_analysis_host(
     prepared: &PreparedCorpus,
     selection: &ResolvedSelection,
@@ -944,6 +948,7 @@ fn require_analysis_host(
     "FR-352-AC-5",
     "FR-352-AC-6"
 )]
+#[implements("FR-563-AC-21")]
 fn execute_prepared(
     prepared: PreparedCorpus,
     selection: &ResolvedSelection,

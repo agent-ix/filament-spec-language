@@ -237,6 +237,7 @@ pub(super) fn execute(
     })
 }
 
+#[implements("FR-563-AC-22")]
 pub(super) fn is_valid_batch(inputs: &Inputs<'_>) -> bool {
     let Ok(Some((file, bytes))) = request(inputs) else {
         return false;
@@ -250,6 +251,8 @@ pub(super) fn is_valid_batch(inputs: &Inputs<'_>) -> bool {
     validate_references(inputs, file, &listed_references(&document)).is_ok()
 }
 
+#[implements("FR-350-AC-34", "FR-563-AC-22")]
+#[ix_trace_rs::string_edge]
 fn listed_references(document: &Value) -> Vec<(String, String)> {
     let request = document.get("request").and_then(Value::as_object);
     let mut references = Vec::new();
@@ -282,6 +285,7 @@ fn listed_references(document: &Value) -> Vec<(String, String)> {
 }
 
 #[implements("FR-350-AC-34")]
+#[implements("FR-563-AC-22")]
 fn validate_references(
     inputs: &Inputs<'_>,
     request_file: &InputFile,

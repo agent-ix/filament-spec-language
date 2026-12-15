@@ -267,6 +267,7 @@ pub(crate) fn parity_part(corpus: &Path, selection: &ResolvedSelection) -> Resul
 }
 
 /// Run the parity part with exactly the backends supplied by the host.
+#[implements("FR-563-AC-21")]
 pub(crate) fn parity_part_with_backends(
     backends: &[BackendEntry<'_>],
     inputs: &ParityInputs,
@@ -291,6 +292,7 @@ pub(crate) fn parity_part_with_backends(
 }
 
 #[cfg(feature = "test-support")]
+#[implements("FR-563-AC-21")]
 pub(crate) fn parity_part_with_reference(
     reference: &dyn fsl_eval::execution::SuppliedBackend,
     backends: &[BackendEntry<'_>],
@@ -457,6 +459,7 @@ pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
     "FR-567-AC-11",
     "FR-1061-AC-5"
 )]
+#[implements("FR-563-AC-21")]
 fn execute_configured(
     inputs: &QualifyInputs<'_>,
     backends: &[BackendEntry<'_>],

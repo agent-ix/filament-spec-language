@@ -435,6 +435,7 @@ pub fn run_parity_with_reference(
     run_with_reference(reference, backends, inputs, limits, cancel, None)
 }
 
+#[implements("FR-563-AC-21")]
 pub(crate) fn run_selected(
     backends: &[BackendEntry<'_>],
     inputs: &ParityInputs,
@@ -453,6 +454,7 @@ pub(crate) fn run_selected(
 }
 
 #[cfg(feature = "test-support")]
+#[implements("FR-563-AC-21")]
 pub(crate) fn run_selected_with_reference(
     reference: &dyn SuppliedBackend,
     backends: &[BackendEntry<'_>],
@@ -517,6 +519,7 @@ struct CompiledSources {
     wire_graph: fsl_replay::WireGraph,
 }
 
+#[implements("FR-563-AC-21")]
 fn run_with_reference(
     reference: &dyn SuppliedBackend,
     backends: &[BackendEntry<'_>],
@@ -1538,6 +1541,7 @@ enum CorpusCase {
 /// refuses the run, its vector ids included: a selected vector that cannot be
 /// built is listed.
 #[implements("FR-563-AC-12", "FR-563-AC-18")]
+#[implements("FR-563-AC-21")]
 fn corpus_units(
     path: &Path,
     cancel: &Cancel,
