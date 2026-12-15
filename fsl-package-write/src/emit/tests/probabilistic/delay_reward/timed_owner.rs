@@ -13,6 +13,46 @@ fn number(value: u64) -> Rational {
     Rational::from_integer(Integer::from(value))
 }
 
+fn assert_policy(error: ProbabilityReadFailure, claim: &OccurrenceKey, keys: &WireGraph) {
+    let ProbabilityReadFailure::Policy(policy) = error else {
+        panic!("the represented clock claim has an explicit policy: {error:?}")
+    };
+    assert_eq!(
+        policy.construct,
+        fsl_semantics::check::TimedConstruct::ClockReadingPredicate
+    );
+    assert_eq!(policy.fact, "probabilistic-clock-predicate");
+    assert_eq!(keys.key(&policy.node).unwrap(), *claim.node());
+}
+
+fn export_decoder_fixture(
+    directory: &std::path::Path,
+    admitted: &CheckedPackageV2,
+    emission: &Emission,
+    documents: &[Vec<u8>],
+    original: &mut filament_contract_model::NativeJoinBudget,
+) {
+    std::fs::create_dir_all(directory).unwrap();
+    std::fs::write(directory.join("package.json"), emission.package().bytes()).unwrap();
+    let identities =
+        crate::emit::identity_rows::identity_rows(emission, admitted, original).unwrap();
+    std::fs::write(
+        directory.join("identities.json"),
+        identities.to_bytes(admitted).unwrap(),
+    )
+    .unwrap();
+    let equality =
+        crate::emit::equality_reader::equality_witness(emission, admitted, original).unwrap();
+    std::fs::write(
+        directory.join("equality.json"),
+        equality.to_bytes(admitted).unwrap(),
+    )
+    .unwrap();
+    for (index, document) in documents.iter().enumerate() {
+        std::fs::write(directory.join(format!("domain-{index}.json")), document).unwrap();
+    }
+}
+
 fn emitted(claims: &[&str], clocks: bool) -> (Arc<CheckedPackageV2>, Emission) {
     let (document, unit) = timed_claims_source_in("time Config dense unit ms;", claims);
     emitted_models(&unit, &[clock_document(&document, clocks)])
@@ -478,64 +518,44 @@ fn timed_probability_horizons_select_the_admitted_model_owner() {
     });
 }
 
-#[trace("FR-940-AC-39", "FR-940-AC-67", "FR-230-AC-32")]
+#[trace("FR-254-AC-16", "FR-254-AC-17")]
 #[test]
 fn a_package_root_clock_predicate_reads_the_selected_timed_place() {
-    let (admitted, emission) = emitted(&[
+    let claims = [
         "probabilistic Zebra using tm on Config over (c: Config::ConfigVersion) under Steady on origin { expected elapsed until holds(c.zebra >= 3 ms) <= 5 ms }",
         "probabilistic Alpha using tm on Config over (c: Config::ConfigVersion) under Steady on origin { expected elapsed until holds(c.alpha >= 3 ms) <= 5 ms }",
-    ], true);
+    ];
+    let (admitted, emission) = emitted(&claims, true);
+    if let Some(directory) = std::env::var_os("QSL4817_DECODER_FIXTURE_DIRECTORY") {
+        let directory = std::path::PathBuf::from(directory);
+        let (document, _) = timed_claims_source_in("time Config dense unit ms;", &claims);
+        let mut original = V2ReadLimits::fixture().native_join_budget();
+        export_decoder_fixture(
+            &directory.join("places"),
+            &admitted,
+            &emission,
+            &[clock_document(&document, true)],
+            &mut original,
+        );
+        let (foreign, foreign_emission, documents) = two_models();
+        export_decoder_fixture(
+            &directory.join("foreign"),
+            &foreign,
+            &foreign_emission,
+            &documents,
+            &mut original,
+        );
+    }
     prepared(&admitted, &emission, |bare, timed, keys, preparation| {
-        let [root] = timed else {
-            panic!("one timed owner")
-        };
-        assert_eq!(root.clock_places.len(), 2);
-        let mut actual_clocks = Vec::new();
-        for (name, field) in [("Zebra", "zebra"), ("Alpha", "alpha")] {
+        for name in ["Zebra", "Alpha"] {
             let occurrence = occurrence(bare, name);
-            let form = bare
-                .probability_claim_form(&occurrence, timed, keys, preparation)
-                .unwrap();
-            assert!(form.over_node.is_some());
-            assert_eq!(
-                form.time_unit,
-                Some(bare.node_key(&root.source.unit).unwrap())
+            assert_policy(
+                bare.probability_claim_form(&occurrence, timed, keys, preparation)
+                    .unwrap_err(),
+                &occurrence,
+                keys,
             );
-            let (claim, _) = fsl_semantics::check::package_claim(form);
-            let ProbForm::MeanTime { bound, until } = claim.form() else {
-                panic!("a timed mean")
-            };
-            assert_eq!(bound, &Bound::AtMost(number(5)));
-            let [part] = until.clock_parts().expect("a package clock predicate") else {
-                panic!("one convex part")
-            };
-            let data = part.data().expect("the actual data predicate");
-            assert!(data.body().is_none());
-            assert_eq!(data.package_claim(), Some(&occurrence));
-            assert!(data.package_node().is_some());
-            let [constraint] = part.clocks() else {
-                panic!("one actual clock constraint")
-            };
-            let index = root.clock_places.iter().position(|place| {
-                matches!(place.path.as_slice(), [fsl_package_read::ClockPathStep::Field(name)] if name == field)
-            }).expect("the original declared field");
-            assert_eq!(
-                constraint.clock(),
-                filament_checked::model::timed::ClockId::from_index(index)
-            );
-            assert_eq!(
-                constraint.op(),
-                filament_checked::model::task::ClockOp::GreaterOrEqual
-            );
-            assert_eq!(constraint.bound(), &number(3));
-            assert!(constraint.via().is_empty());
-            assert!(constraint.slots().is_empty());
-            assert_eq!(constraint.parameter(), None);
-            assert!(constraint.binding().is_none());
-            actual_clocks.push(constraint.clock());
         }
-        assert_ne!(actual_clocks[0], actual_clocks[1]);
-        assert!(actual_clocks.contains(&filament_checked::model::timed::ClockId::from_index(1)));
     });
 }
 
