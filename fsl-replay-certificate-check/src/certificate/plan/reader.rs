@@ -1158,6 +1158,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     }
 
     #[implements("FR-1012-AC-1", "FR-1012-AC-10", "FR-1012-AC-11", "FSpec-FR-803-AC-8")]
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn canonical_policy(
         &mut self,
         index: usize,
@@ -1345,6 +1346,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         result.map_err(|error| self.policy_stop(error))
     }
 
+    #[implements("FR-1012-AC-19")]
     fn policy_temporal_stop(&self, stop: RuleStop) -> RuleStop {
         let RuleStop::Temporal(refusal) = stop else {
             return stop;
@@ -1802,6 +1804,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     }
 
     #[implements("FR-1012-AC-11")]
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn has_empty_policy_instance(&mut self) -> Result<bool, RuleStop> {
         if let Some(instances) = &self.policy_instances {
             return Ok(instances

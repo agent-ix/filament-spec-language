@@ -362,11 +362,13 @@ pub(crate) enum RuleStop {
 }
 
 impl From<fsl_eval::temporal::TemporalRefusal> for RuleStop {
+    #[implements("FR-1012-AC-19")]
     fn from(original: fsl_eval::temporal::TemporalRefusal) -> Self {
         Self::Temporal(original)
     }
 }
 impl From<fsl_eval::value::TemporalUseFailure> for RuleStop {
+    #[implements("FR-1012-AC-19")]
     fn from(original: fsl_eval::value::TemporalUseFailure) -> Self {
         Self::NativeUse(original)
     }
