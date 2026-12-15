@@ -21,19 +21,11 @@ pub(super) type Observer<'a> =
     dyn FnMut(Stage, &StateModel, &[ModelTimeSource], Option<&NativeJoinBudget>, &Cancel) + 'a;
 
 fn fixture(run: impl FnOnce(&BarePackage<'_>, &fsl_semantics::model::intake::ModelPackageInput)) {
-    fixture_sources(false, |bare, packages, _checked| run(bare, packages));
+    fixture_models(false, false, |bare, packages, _checked| run(bare, packages));
 }
 
-fn fixture_sources(
-    second: bool,
-    run: impl FnOnce(
-        &BarePackage<'_>,
-        &fsl_semantics::model::intake::ModelPackageInput,
-        &fsl_package::CheckedPackage,
-    ),
-) {
-    fixture_models(second, false, run);
-}
+const FIRST_MODEL: &str = "example/config-version";
+const SECOND_MODEL: &str = "example/other-version";
 
 fn fixture_models(
     second: bool,
@@ -79,8 +71,12 @@ fn fixture_models(
             variant_type["kind"] = json!({"module":"example/config-version", "name":"mode"});
             variant_type.as_object_mut().unwrap().remove("fields");
             variant_type.as_object_mut().unwrap().remove("operations");
-            let mut case = json!({"identity": format!("ix://example/config-version/variant/{name}-Active"),
-                "name": "Active", "origin": prototype["origin"].clone()});
+            let mut case = json!({
+                "identity": format!("ix://example/config-version/variant/{name}-Active"),
+                "name": "Active",
+                "origin": {"source": {"sourceIdentity": "ix://example/config-version/spec",
+                    "path": "config-version.fspec", "startLine": 1, "startColumn": 1}},
+            });
             if payload {
                 case["payloadType"] = json!("ix://filament/native/Clock");
             }
@@ -117,7 +113,7 @@ fn fixture_models(
     let document = serde_json::to_vec(&document).unwrap();
     let other = String::from_utf8(document.clone())
         .unwrap()
-        .replace("example/config-version", "example/other-version")
+        .replace(FIRST_MODEL, SECOND_MODEL)
         .into_bytes();
     let documents = if second {
         vec![document.as_slice(), other.as_slice()]
@@ -125,18 +121,20 @@ fn fixture_models(
         vec![document.as_slice()]
     };
     let packages = fsl_model_intake::package_input(documents).unwrap();
-    let extra = if second {
-        "dimension Time; unit ms : Time = rational(1,1); time M dense unit ms; time N dense unit ms;"
-    } else {
-        "dimension Time; unit ms : Time = rational(1,1); time M dense unit ms;"
-    };
-    let (checked, packages) = super::tests::owner_fixture_with_packages(
-        if second {
-            "profile t = \"filament.temporal.complete/v1\";\nmodel N = \"example/other-version\";"
-        } else {
-            "profile t = \"filament.temporal.complete/v1\";"
-        },
-        extra,
+    with_dense_package(FIRST_MODEL, &packages, |bare, checked| {
+        run(bare, &packages, checked);
+    });
+}
+
+fn with_dense_package(
+    model: &str,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    run: impl FnOnce(&BarePackage<'_>, &fsl_package::CheckedPackage),
+) {
+    let checked = super::tests::owner_fixture_for_model(
+        "profile t = \"filament.temporal.complete/v1\";",
+        "dimension Time; unit ms : Time = rational(1,1); time M dense unit ms;",
+        model,
         packages,
     );
     let emission = fsl_package::emit(
@@ -147,7 +145,7 @@ fn fixture_models(
     .unwrap();
     let limits = fsl_package::V2ReadLimits::fixture();
     let admitted =
-        fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits).unwrap();
+        fsl_package::admit_checked_package(emission.package().bytes(), packages, limits).unwrap();
     let mut witness_budget = limits.native_join_budget();
     let identities = fsl_package::identity_rows(&emission, &admitted, &mut witness_budget).unwrap();
     let equality =
@@ -161,7 +159,7 @@ fn fixture_models(
             &mut witness_budget,
         )
         .unwrap();
-    run(&bare, &packages, &checked);
+    run(&bare, &checked);
 }
 
 fn prepare<'p>(
@@ -687,10 +685,17 @@ fn dense_package_preparation_uses_exact_original_normalization_remainder() {
 #[test]
 #[trace("FR-940-AC-67", "FR-940-AC-78")]
 fn dense_two_original_owners_keep_distinct_limits_and_atomic_publication() {
-    fixture_sources(true, |bare, packages, _checked| {
-        let sources = dense_sources(bare, packages);
+    fixture_models(true, false, |bare, packages, _checked| {
+        // Each source is joined through its own checked, emitted and strictly
+        // admitted package before both take part in one restoration call.
+        let mut sources = dense_sources(bare, packages);
+        with_dense_package(SECOND_MODEL, packages, |second, _checked| {
+            sources.extend(dense_sources(second, packages));
+        });
         assert_eq!(sources.len(), 2);
-        assert_ne!(sources[0].model, sources[1].model);
+        assert_eq!(sources[0].model, FIRST_MODEL);
+        assert_eq!(sources[1].model, SECOND_MODEL);
+        assert_ne!(sources[0].model_node, sources[1].model_node);
         let defaults = ModelNormalizationLimits::default();
         let model = retained(bare, packages, &sources, &[defaults, defaults]);
         let prefix = paid(&model);
