@@ -301,7 +301,7 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                 &Cancel::new(),
             )
             .expect("the checker derives its own selected model and accepts the witness");
-            assert_eq!(settled.record.label, ResultLabel::Proved);
+            assert_eq!(settled.record.label(), ResultLabel::Proved);
         }
         assert_eq!(witnessed[0], witnessed[1]);
     });

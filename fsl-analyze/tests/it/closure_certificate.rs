@@ -1073,9 +1073,9 @@ fn a_request_whose_clause_root_does_not_resolve_settles_failed() {
         &mut fixture_output_admission(),
     )
     .expect("the fixture native construction succeeds");
-    assert!(matches!(record.value.native_value(), TerminalValue::Failed));
-    assert_eq!(record.label, ResultLabel::Failed);
-    assert_eq!(record.execution, Execution::Failed);
+    assert!(matches!(record.value().native_value(), TerminalValue::Failed));
+    assert_eq!(record.label(), ResultLabel::Failed);
+    assert_eq!(record.execution(), Execution::Failed);
 }
 
 /// A TP-3 past clause is keyed by its monitor's viable configurations: over
@@ -1117,7 +1117,7 @@ fn a_past_clause_proof_carries_monitor_keys_the_core_accepts() {
         &Cancel::new(),
     );
     assert!(matches!(
-        settled_full.record().value.native_value(),
+        settled_full.record().value().native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified
@@ -1212,7 +1212,7 @@ fn an_interval_clause_proof_carries_monitor_keys_the_core_accepts() {
         &Cancel::new(),
     );
     assert!(matches!(
-        settled_full.record().value.native_value(),
+        settled_full.record().value().native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified
@@ -1245,7 +1245,7 @@ fn an_interval_clause_proof_carries_monitor_keys_the_core_accepts() {
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule,
         at: actual_at,
-    }) = record.record().value.native_value()
+    }) = record.record().value().native_value()
     else {
         panic!("the emptied certificate must retain the original rejection");
     };
@@ -1472,7 +1472,7 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
         &Cancel::new(),
     );
     assert!(matches!(
-        proved.record().value.native_value(),
+        proved.record().value().native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified
@@ -1480,9 +1480,9 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
     ));
     assert_eq!(
         (
-            proved.record().label,
-            proved.record().basis,
-            proved.record().execution
+            proved.record().label(),
+            proved.record().basis(),
+            proved.record().execution()
         ),
         (
             ResultLabel::Proved,
@@ -1518,14 +1518,14 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule,
         at: actual_at,
-    }) = record.record().value.native_value()
+    }) = record.record().value().native_value()
     else {
         panic!("the missing successor must retain the original rejection");
     };
     assert_eq!(*rule, CertificateRule::SuccessorMissing);
     assert_certificate_locus(actual_at.as_locus(), &CertificateLocus::ProductState(at));
     assert_eq!(
-        (record.record().label, record.record().basis),
+        (record.record().label(), record.record().basis()),
         (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
     );
 
@@ -1539,12 +1539,12 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
         &cancel,
     );
     assert!(matches!(
-        stopped.record().value.incomplete_cause(),
+        stopped.record().value().incomplete_cause(),
         Some(IncompleteCause::Cancelled {
             source: CancelCause::Deadline
         })
     ));
-    assert_eq!(stopped.record().execution, Execution::ResourceIncomplete);
+    assert_eq!(stopped.record().execution(), Execution::ResourceIncomplete);
 }
 
 /// FR-127-AC-7 end to end through the settlement map, on FR-338's two-counter
@@ -1575,14 +1575,14 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         &Cancel::new(),
     );
     assert!(matches!(
-        accepted.record().value.native_value(),
+        accepted.record().value().native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified
         }
     ));
     assert_eq!(
-        (accepted.record().label, accepted.record().basis),
+        (accepted.record().label(), accepted.record().basis()),
         (ResultLabel::Proved, SettlementBasis::ClosedScope)
     );
 
@@ -1616,14 +1616,14 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule,
         at: actual_at,
-    }) = rejected.record().value.native_value()
+    }) = rejected.record().value().native_value()
     else {
         panic!("the missing successor must retain the original rejection");
     };
     assert_eq!(*rule, CertificateRule::SuccessorMissing);
     assert_certificate_locus(actual_at.as_locus(), &CertificateLocus::ProductState(at));
     assert_eq!(
-        (rejected.record().label, rejected.record().basis),
+        (rejected.record().label(), rejected.record().basis()),
         (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
     );
 
@@ -1633,7 +1633,7 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
     let max_states =
         settle_without_replay(source, &small, &request, &mut output_owner, &Cancel::new());
     assert!(matches!(
-        max_states.record().value.incomplete_cause(),
+        max_states.record().value().incomplete_cause(),
         Some(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 2,
@@ -1641,15 +1641,15 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         })
     ));
     assert_eq!(
-        max_states.record().limit_reached,
+        max_states.record().limit_reached(),
         Some(ReachedLimit {
             limit: ModelCheckLimit::MaxStates,
             value: 2
         })
     );
-    assert_eq!(max_states.record().execution, Execution::ResourceIncomplete);
+    assert_eq!(max_states.record().execution(), Execution::ResourceIncomplete);
     assert!(!matches!(
-        max_states.record().value.native_value(),
+        max_states.record().value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
     ));
     source = max_states
@@ -1667,20 +1667,20 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         &Cancel::new(),
     );
     assert!(matches!(
-        work_units.record().value.incomplete_cause(),
+        work_units.record().value().incomplete_cause(),
         Some(IncompleteCause::LimitReached { limit, value: 0, required: None }) if *limit == meter
     ));
     assert_eq!(
-        work_units.record().limit_reached,
+        work_units.record().limit_reached(),
         Some(ReachedLimit {
             limit: meter,
             value: 0
         })
     );
     assert_eq!(meter.setting(), "accounting.value_occurrences");
-    assert_eq!(work_units.record().execution, Execution::ResourceIncomplete);
+    assert_eq!(work_units.record().execution(), Execution::ResourceIncomplete);
     assert!(!matches!(
-        work_units.record().value.native_value(),
+        work_units.record().value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
     ));
     source = work_units
@@ -1693,13 +1693,13 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         let stopped =
             settle_without_replay(source, &defaults, &request, &mut output_owner, &cancel);
         assert!(matches!(
-            stopped.record().value.incomplete_cause(),
+            stopped.record().value().incomplete_cause(),
             Some(IncompleteCause::Cancelled { source }) if *source == source_cause
         ));
-        assert_eq!(stopped.record().limit_reached, None);
-        assert_eq!(stopped.record().execution, Execution::ResourceIncomplete);
+        assert_eq!(stopped.record().limit_reached(), None);
+        assert_eq!(stopped.record().execution(), Execution::ResourceIncomplete);
         assert!(!matches!(
-            stopped.record().value.native_value(),
+            stopped.record().value().native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
         ));
         source = stopped
@@ -1783,9 +1783,9 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         );
         assert_eq!(cancel.cause(), Some(source));
         assert!(
-            matches!(settled.record().value.incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual_source }) if *actual_source == source)
+            matches!(settled.record().value().incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual_source }) if *actual_source == source)
         );
-        assert_eq!(settled.record().limit_reached, None);
+        assert_eq!(settled.record().limit_reached(), None);
         holding_source = settled.into_source();
     }
 }
@@ -1872,7 +1872,7 @@ fn a_stopped_check_names_what_stopped_it() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        record.value.incomplete_cause(),
+        record.value().incomplete_cause(),
         Some(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 2,
@@ -1880,13 +1880,13 @@ fn a_stopped_check_names_what_stopped_it() {
         })
     ));
     assert_eq!(
-        record.limit_reached,
+        record.limit_reached(),
         Some(ReachedLimit {
             limit: ModelCheckLimit::MaxStates,
             value: 2
         })
     );
-    assert_eq!(record.execution, Execution::ResourceIncomplete);
+    assert_eq!(record.execution(), Execution::ResourceIncomplete);
 }
 
 /// FR-125: a clause whose subject's universe is empty has no instance and
@@ -1953,14 +1953,14 @@ fn a_clause_with_no_instance_settles_inconclusive_never_proved_or_refuted() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInstance)
     ));
     assert_eq!(InconclusiveCause::NoInstance.as_str(), "no-instance");
-    assert_eq!(record.label, ResultLabel::Inconclusive);
-    assert_eq!(record.basis, SettlementBasis::Unsettled);
-    assert_eq!(record.execution, Execution::Completed);
-    assert!(record.counterexample.is_none());
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
+    assert_eq!(record.basis(), SettlementBasis::Unsettled);
+    assert_eq!(record.execution(), Execution::Completed);
+    assert!(record.counterexample().is_none());
 }
 
 /// ADR-016 EX-10: a subject with no initial state examines no behaviour, so
@@ -2004,10 +2004,10 @@ fn a_subject_with_no_initial_state_is_never_certified() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
 }
 
 /// Key admission is bounded and cancellable before any state is explored:
@@ -2161,7 +2161,7 @@ fn a_refused_key_rejects_the_certificate_at_the_least_refused_state() {
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule,
             at: actual_at,
-        }) = record.value.native_value()
+        }) = record.value().native_value()
         else {
             panic!("the refused key must retain the original shape rejection");
         };
@@ -2633,14 +2633,14 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     .expect("settled core check");
     let record = settled_forged.record();
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: CertificateRule::InitialMissing,
             ..
         })
     ));
-    assert_eq!(record.label, ResultLabel::Inconclusive);
-    assert!(record.certificates.is_empty());
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
+    assert!(record.certificates().is_empty());
     let mut outcome = settled_forged
         .into_source()
         .expect("the rejected original holding source is retained");
@@ -2675,16 +2675,16 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     .expect("settled core check");
     let record = settled_tight.record();
     assert!(matches!(
-        record.value.incomplete_cause(),
+        record.value().incomplete_cause(),
         Some(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
             required: None
         })
     ));
-    assert_eq!(record.label, ResultLabel::Failed);
-    assert_eq!(record.execution, Execution::ResourceIncomplete);
-    assert!(record.certificates.is_empty());
+    assert_eq!(record.label(), ResultLabel::Failed);
+    assert_eq!(record.execution(), Execution::ResourceIncomplete);
+    assert!(record.certificates().is_empty());
 }
 
 /// Closure failure precedes a rejecting monitor member, even when that

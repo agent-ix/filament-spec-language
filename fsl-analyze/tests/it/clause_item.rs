@@ -266,7 +266,8 @@ fn a_clause_a_transition_breaks_settles_refuted_with_a_replayed_counterexample()
     let counterexample = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.clone())
+        .and_then(|model| model.counterexample().cloned())
+        .map(Box::new)
         .expect("the record carries the counterexample");
     assert_eq!(counterexample.kind, CounterexampleKind::Formula);
     let found = {
@@ -340,7 +341,8 @@ fn a_claim_that_takes_a_modulus_by_zero_settles_refuted_with_a_replayed_undefine
     let counterexample = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.clone())
+        .and_then(|model| model.counterexample().cloned())
+        .map(Box::new)
         .expect("the record carries the counterexample");
     let CounterexampleKind::UndefinedEvaluation(evaluation) = &counterexample.kind else {
         panic!("an undefined evaluation: {:?}", counterexample.kind);
@@ -678,7 +680,7 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     let counterexample = records[0]
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.as_ref())
+        .and_then(|model| model.counterexample())
         .expect("a real counterexample");
     let replayed = subject
         .replay_with_fixture_output(counterexample, &filament_exact::Cancel::new())
@@ -706,7 +708,8 @@ fn a_tampered_counterexample_or_another_unit_is_refused_by_the_replay() {
     let counterexample = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.clone())
+        .and_then(|model| model.counterexample().cloned())
+        .map(Box::new)
         .expect("the record carries the counterexample");
 
     let mut outside = counterexample.clone();
@@ -1560,7 +1563,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
     let found = source
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.as_ref())
+        .and_then(|model| model.counterexample())
         .expect("the record carries the counterexample");
     assert!(found.closure_loop().is_some(), "{found:?}");
 
@@ -1587,7 +1590,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
     >(&wire, &operations)
     .expect("the auditor's reader reads the written lasso");
     assert_eq!(
-        &read, &*unbound,
+        &read, &unbound,
         "the reader returns the lasso the engine wrote"
     );
     read.over_binding = found.over_binding.clone();
@@ -1630,7 +1633,7 @@ fn closure_round_trip(formula: &str, stem: usize) {
                 TerminalValue::Refuted
             ),
             "engine {:?}, over {:?}",
-            record.model_check.as_ref().map(|model| &model.value),
+            record.model_check.as_ref().map(|model| model.value()),
             record.over_reference
         );
         assert_eq!(format!("{record:?}"), format!("{source:?}"));
@@ -1694,7 +1697,8 @@ fn the_callers_i2_work_units_bounds_the_replay_re_read_and_a_refusal_names_it() 
     let cx = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.clone())
+        .and_then(|model| model.counterexample().cloned())
+        .map(Box::new)
         .expect("the run refutes the clause");
 
     let refusal = replay_under_work(&world, &cx, 1000).expect_err("1000 units cannot re-read");
@@ -1843,7 +1847,7 @@ fn source_and_package_model_replay_preserve_the_original_cancellation() {
     let payload = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.as_ref())
+        .and_then(|model| model.counterexample())
         .expect("the actual violated clause carries its native witness");
     let node = &world.package.checked().temporal_clauses()[0];
     let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());
@@ -1910,7 +1914,7 @@ fn pre_cancelled_model_factories_refuse_before_zero_byte_denials() {
     let payload = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.as_ref())
+        .and_then(|model| model.counterexample())
         .expect("a genuine model counterexample");
     let node = &world.package.checked().temporal_clauses()[0];
     let key = OccurrenceKey::new(node.identity().clone(), node.claim().clone());

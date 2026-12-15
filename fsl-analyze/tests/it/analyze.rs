@@ -204,7 +204,7 @@ fn a_broken_item_settles_refuted_and_its_counterexample_replays() {
     let counterexample = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.as_deref())
+        .and_then(|model| model.counterexample())
         .expect("the record carries the counterexample");
     assert_eq!(counterexample.kind, CounterexampleKind::Deadlock);
     let replayed = replay(&case, counterexample, &filament_exact::Cancel::new())
@@ -675,7 +675,7 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         &mut output_admission,
     )
     .expect("the fixture native construction succeeds");
-    assert!(matches!(settled.value, TerminalValue::Refuted));
+    assert!(matches!(settled.value(), TerminalValue::Refuted));
     // The undefined counterexample rides the record `analyze` settles for an
     // EN-1 item whose run violated it and whose replay reproduced it.
     let mut record = only({
@@ -758,7 +758,7 @@ fn an_undefined_step_evaluation_settles_refuted_with_its_successor_and_transitio
     let counterexample = record
         .model_check
         .as_ref()
-        .and_then(|model| model.counterexample.as_ref())
+        .and_then(|model| model.counterexample())
         .expect("the record carries the counterexample");
     assert_eq!(counterexample.kind, expected.kind);
     let (node, origin, _) = case
