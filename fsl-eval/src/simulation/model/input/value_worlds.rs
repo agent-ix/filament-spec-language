@@ -50,6 +50,22 @@ impl PackageModelInput<'_> {
         let Some(parameters) = parameters else { return Ok(None) };
         preparation.storage(1, std::mem::size_of::<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>)>() as u128)
             .map_err(InputPreparationFailure::from)?;
+        let entry_bytes = facts.len().checked_add(1).and_then(|length| length.checked_mul(
+            std::mem::size_of::<(usize, OccurrenceKey, std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]>)>()))
+            .ok_or_else(|| InputPreparationFailure::Codec(fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow))?;
+        let arc_bytes = parameters.len().checked_mul(std::mem::size_of::<fsl_package_read::reader_protocol_projection::ReaderProtocolParameter>())
+            .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<usize>()))
+            .ok_or_else(|| InputPreparationFailure::Codec(fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow))?;
+        for bytes in [entry_bytes, arc_bytes] {
+            filament_contract_model::CheckedTraversalBudget::charge(&mut preparation,
+                filament_contract_model::CheckedTraversalCharge::AllocationReservation {
+                    bytes,
+                    locus: filament_contract_model::NativeJoinLocus {
+                        source: filament_contract_model::NativeJoinLocusSource::Package,
+                        form: "callable-signature-input",
+                    },
+                }).map_err(InputPreparationFailure::from)?;
+        }
         facts.try_reserve_exact(1).map_err(|original| InputPreparationFailure::Graph(
             fsl_package_base::wire_id::NativeWireGraphError::Allocation(original)))?;
         let parameters: std::sync::Arc<[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter]> = parameters.into();
