@@ -126,6 +126,7 @@ pub use window::{
 };
 
 use filament_checked::model::temporal::CheckedTemporalClause;
+use ix_trace_rs::implements;
 use filament_exact::Meter;
 
 /// Evaluate `clause` on `trace` under the clause's profile (FR-327 for a
@@ -155,6 +156,7 @@ pub fn evaluate<L: TemporalLetters>(
 ///
 /// # Errors
 /// [`TemporalRefusal`] for an empty plan behaviour or an unsupported profile.
+#[implements("FR-1012-AC-15")]
 pub fn evaluate_plan_stutter<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     len: u64,

@@ -304,6 +304,7 @@ fn a_package_synthesis_outcome_equals_the_source_outcome() {
 /// Both host routes bind the original policy profile and read the same
 /// counted final-state stutter at terminal and nonterminal plan cuts.
 #[test]
+#[trace("FR-1012-AC-15")]
 fn step_profile_plan_tails_agree_between_source_and_strict_package_runs() {
     for profile in [
         "filament.temporal.infinite-trace/v1",
