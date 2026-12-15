@@ -877,6 +877,21 @@ what each such position means.
   changes only by the resets by selection and the collection-valued writes
   below, so its key places keep their clocks across every step that does not
   write them.
+- **Nested sequences.** For a sequence of pure clock sequences, the discrete
+  shape SHALL retain the ordered vector of row lengths, including empty rows.
+  Each level obeys its own declared bounds. Initial shapes are visited in
+  finite layers of increasing total size, one unit per row and per clock,
+  jointly with other pure clock counts (one unit per clock). Break ties
+  lexicographically by each holder's row count followed by its lengths, or
+  its flat count, in population, object and field key order. A model with
+  only flat counts keeps the previous order and encoding. Only live clocks
+  count against `max_clocks`. An empty row consumes no clock and does not
+  shorten the selector path. Stop at the first actual excess, or earlier
+  cancellation or resource exhaustion, without deciding from a prefix.
+  Nested collections with data use their actual elements from the state.
+  A live place retains its full tuple of slot indices in references, guards,
+  resets, carried valuations and evidence, even when its physical index
+  changes. Restoration validates the declared shape and canonical identity.
 - **Element identity.** A `Set`, `Bag` or `OrderedSet` of a clock-bearing element type SHALL
   decide uniqueness and multiplicity by equality of the data parts (FSpec FR-144), so the
   checker SHALL record `Set<Clock>` as holding at most one element. A `Map` of a clock-bearing
@@ -1356,6 +1371,7 @@ declaration and `clock-type` for a `Clock` in a type position. An unqualified
 | FR-230-AC-75 | With `time M::Pair dense unit ms;` and one Pair population plus a Node population, `time invariant Wait when { self.phase = 0 } { self.x <= 3 ms }` binds `self` to Pair and retains the Node population and its operations; its population data reads may still name M's Node population under FR-391. No Pair population refuses `missing_declaration`/`missing-name` at the invariant, and two Pair populations refuse `ambiguous_declaration`/`ambiguous-name` there. A clock on another object type remains a clock of the same timed world rather than being dropped by the owner selector. | Test (TC-1334) |
 | FR-230-AC-76 | Dense/tick explicit forms retain FSpec FR-415-AC-31's operation-context, clock-without-dense-time and duplicate-source outcomes. AC-65's one-segment source-object spelling is unchanged; `time SourceObject::T dense unit ms;` where SourceObject is not a model alias refuses `missing_declaration`/`missing-name` at SourceObject rather than treating it as a selected model. | Test (TC-1334) |
 | FR-230-AC-77 | Over an unbounded `ts: Sequence<Timer>` with `Timer.x: Clock` and a read-only operation whose precondition is `forall(e in self.ts: e.x < 5 ms or e.x > 7 ms)`, a state with two live slots at clocks 3 and 9 enables the operation: each slot satisfies its own alternative although neither alternative holds for every slot. Source execution and execution over the emitted, strictly admitted package retain that per-slot disjunction, the same original place identities and clock valuations, and the same one enabled step. Writing `each(P) or each(Q)` or conjoining both clock alternatives is not the meaning of this guard. | Test |
+| FR-230-AC-78 | With one available clock, a pure `Sequence<Sequence<Clock>>` visits row lengths `[]`, `[0]`, `[1]`, `[0,0]` before `[2]` stops incomplete at the configured `model_check.max_clocks`. Two available clocks distinguish `[0,1]` from `[1,0]` in state keys and restoration. With one live clock a snapshot containing two empty rows before a nonempty row selects (2,0). Guard, reset, carry and replay use the original tuple. Zone evidence omits inactive indices and rejects missing, stale or extra rows and insufficient bounds. Cancellation and a smaller work allowance stop generation before excess. Flat keys are unchanged. | Test |
 
 ## Dependencies
 

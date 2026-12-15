@@ -76,6 +76,7 @@ impl<O> Checker<'_, '_, O> {
         "FSpec-FR-712-AC-3",
         "FSpec-FR-712-AC-10"
     )]
+    #[implements("FR-230-AC-78")]
     pub(super) fn state_graph(&self) -> Step<Option<CertificateRejection>, O> {
         let Some(state_graph) = &self.state_graph else {
             return malformed(CertificateMember::Nodes);
@@ -115,19 +116,27 @@ impl<O> Checker<'_, '_, O> {
         let mut space = Space::default();
         let mut points = Vec::new();
         let mut seeds = Vec::new();
-        for start in self.timed.initial()? {
-            self.poll()?;
-            let location = self.locate(&mut space, start.discrete())?;
-            let mut point = Zone::zero(self.dim());
-            self.constrain(&mut point, &space.locations[location].invariants)?;
-            if point.is_empty() {
-                continue;
-            }
-            let mut zone = point.clone();
-            self.settle(&space.locations[location].state, &mut zone)?;
-            points.push((location, point));
-            seeds.push((location, zone));
-        }
+        self.timed
+            .visit_initials(
+                &mut self.shape_meter(),
+                self.cancel,
+                |start| -> Step<(), O> {
+                    self.poll()?;
+                    let location = self.locate(&mut space, start.discrete())?;
+                    let mut point = Zone::zero(self.dim());
+                    self.constrain(&mut point, &space.locations[location].invariants)?;
+                    if point.is_empty() {
+                        return Ok(());
+                    }
+                    self.free_inactive_banks(start.discrete(), &mut point)?;
+                    let mut zone = point.clone();
+                    self.settle(&space.locations[location].state, &mut zone)?;
+                    points.push((location, point));
+                    seeds.push((location, zone));
+                    Ok(())
+                },
+            )
+            .map_err(|stop| super::timed_halt(stop, self.cancel, self.timed))??;
         let reached = self.explore(&mut space, seeds)?;
 
         // The certificate node that names each location. A step whose clock
@@ -241,6 +250,7 @@ impl<O> Checker<'_, '_, O> {
     }
 
     /// The arcs leaving `location`, computing them and their targets once.
+    #[implements("FR-230-AC-78")]
     fn departures(&self, space: &mut Space, location: usize) -> Step<Vec<usize>, O> {
         if let Some(arcs) = &space.leaving[location] {
             return Ok(arcs.clone());
@@ -248,7 +258,7 @@ impl<O> Checker<'_, '_, O> {
         let steps = self
             .timed
             .guarded_steps(&space.locations[location].state)
-            .map_err(|_| Halt::Refusal(ZoneCertificateRefusal::Undecided))?;
+            .map_err(|stop| super::timed_halt(stop, self.cancel, self.timed))?;
         let mut arcs = Vec::new();
         for step in steps {
             let to = self.locate(space, step.post())?;

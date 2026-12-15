@@ -45,6 +45,7 @@ pub use guard::{guard_stop, GuardSite, GuardStop};
 mod frames;
 mod initial_domain;
 mod input;
+mod nested_shape;
 pub mod plan_ledger;
 mod relation_input;
 pub use input::{
@@ -1675,6 +1676,7 @@ pub struct ModelSystem<'a> {
     /// and the collection's `min` and `max` (`None` with no declared
     /// maximum).
     pub(crate) clock_counts: Vec<ClockCount>,
+    nested_counts: Vec<nested_shape::Rows>,
     /// The presence-bit members of the `Option<Clock>` fields (FR-230
     /// "Presence bit"): each object type holding one and the member.
     pub(crate) clock_bits: Vec<(DeclarationKey, StateField)>,
@@ -3170,6 +3172,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
     #[implements("FR-226-AC-13")]
     #[implements("FSpec-FR-331-AC-87")]
+    #[implements("FR-230-AC-78")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -3480,11 +3483,7 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
-        for (type_key, field, _, _) in &counts {
-            if let Some(declared) = fields.get_mut(type_key) {
-                std::sync::Arc::make_mut(declared).push(field.clone());
-            }
-        }
+        let nested_counts = nested_shape::register(&input, &model, &mut fields, &mut counts);
         // FR-230 "Presence bit": an `Option<Clock>` field holds no data, so
         // its presence is an eval-side Boolean member of each object's
         // state, rooted and enumerated like a field; an initial state
@@ -3525,7 +3524,7 @@ impl<'a> ModelSystem<'a> {
                 std::sync::Arc::make_mut(declared).push(field.clone());
             }
         }
-        let mut initial_stages = clock_count_stages(&counts, types);
+        let mut initial_stages = clock_count_stages(&counts, types, !nested_counts.is_empty());
         for (type_key, field) in &bits {
             initial_stages.push(InitialStage {
                 type_key: type_key.clone(),
@@ -3625,6 +3624,7 @@ impl<'a> ModelSystem<'a> {
             record_orders,
             tuple_positions,
             clock_counts: counts,
+            nested_counts,
             clock_bits: bits,
             clock_candidates: Default::default(),
             bounded: std::sync::OnceLock::new(),
@@ -7911,12 +7911,17 @@ impl BoundedDomain {
 /// count's type: every count from `min` to `max`, none when `min` exceeds
 /// `max`, or `min` alone with no maximum (the timed subject ranges it
 /// further).
+#[implements("FR-230-AC-78")]
 fn clock_count_stages(
     counts: &[ClockCount],
     types: &filament_semantic_value::declaration::TypeEnvironment,
+    joint: bool,
 ) -> Vec<InitialStage> {
     counts
         .iter()
+        // A nested subject emits all count choices jointly. Optional clock
+        // bits remain independent data in the original initial-state domain.
+        .filter(|(_, field, _, _)| !joint || matches!(&field.value_type, ValueType::Collection(ty) if ty.element() == &ValueType::Boolean))
         .map(|(type_key, field, min, max)| {
             // A `Sequence<Option<Clock>>`'s bits: every sequence of `min` to
             // `max` bits, each element's initial presence ranging over both.

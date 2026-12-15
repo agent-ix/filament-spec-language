@@ -20,10 +20,10 @@
 //!
 //! Reference-bearing certificates supply the original package-bound codec.
 
-use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
 use fsl_eval::simulation::model::{PlaceConstraint, TimedSystem};
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
@@ -36,6 +36,9 @@ use crate::certificate::task_product::{
 use crate::certificate::zone::LuBounds;
 use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 use crate::shared_wire::DbmBound;
+
+mod banks;
+use banks::Names;
 
 fn native_edge_wire(edge: &CertEdge, source: bool) -> Result<Value, ZoneCertificateWireError> {
     match (&edge.transition, &edge.task_transition) {
@@ -69,10 +72,14 @@ fn native_edge_read(
     }
 }
 
-fn source_names<E: From<ZoneCertificateWireError>>(
-    source: &TimedSystem<'_, '_>,
+#[implements("FR-230-AC-78")]
+fn source_names<'a, 's, 'm, E: From<ZoneCertificateWireError>>(
+    source: &'a TimedSystem<'s, 'm>,
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
-) -> Result<Vec<String>, E> {
+) -> Result<Names<'a, 's, 'm>, E> {
+    if source.has_nested_banks() {
+        return Ok(Names::Nested(source));
+    }
     let mut names = resources.vec(source.places().len(), "/bounds")?;
     for place in 0..source.places().len() {
         let at = resources.child("/bounds", place)?;
@@ -82,7 +89,7 @@ fn source_names<E: From<ZoneCertificateWireError>>(
                 .ok_or(ZoneCertificateWireError::Unspelled)?,
         );
     }
-    Ok(names)
+    Ok(Names::Flat(names))
 }
 
 /// An LU bound is a non-strict DbmBound.
@@ -258,7 +265,7 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
         read_wire(
             value,
             obligation,
-            names.as_deref(),
+            names.as_ref(),
             task_product,
             &mut resources,
             |resources, value, pointer| {
@@ -384,7 +391,7 @@ pub(super) fn write_references<O>(
     write_wire(
         certificate,
         identity,
-        names.as_deref(),
+        names.as_ref(),
         task_product,
         &mut resources,
         |resources, edge, pointer| match (&edge.transition, &edge.task_transition) {
@@ -404,10 +411,11 @@ pub(super) fn write_references<O>(
     )
 }
 
+#[implements("FR-230-AC-78")]
 fn write_wire<O, E: From<ZoneCertificateWireError>>(
     certificate: &ZoneCertificate<O>,
     identity: Value,
-    source: Option<&[String]>,
+    source: Option<&Names<'_, '_, '_>>,
     task_product: Option<Value>,
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
     mut transition_wire: impl FnMut(
@@ -419,19 +427,25 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
     use ZoneCertificateWireError::Unsupported;
     let bound_capacity = resources.size_mul(
         certificate.nodes.len(),
-        source.map_or(0, <[String]>::len),
+        source.map_or(0, Names::fixed_len),
         "/bounds",
     )?;
     let mut bounds = resources.vec(bound_capacity, "/bounds")?;
-    if !certificate.lu_bounds.lower.is_empty() || !certificate.lu_bounds.upper.is_empty() {
+    let nested = banks::source_model(source, certificate.task_product.as_ref());
+    if nested.is_some()
+        || !certificate.lu_bounds.lower.is_empty()
+        || !certificate.lu_bounds.upper.is_empty()
+    {
         let names = source.ok_or(Unsupported("bounds"))?;
         if names.len() != certificate.lu_bounds.lower.len()
             || names.len() != certificate.lu_bounds.upper.len()
+            || nested.is_some_and(|timed| !super::uniform_banks(timed, &certificate.lu_bounds))
         {
             return Err(Unsupported("bounds").into());
         }
         let mut seen: Vec<&[u8]> = resources.vec(certificate.nodes.len(), "/bounds")?;
-        for node in &certificate.nodes {
+        let mut meter = nested.map(|timed| timed.system().evaluation_meter());
+        for (node_index, node) in certificate.nodes.iter().enumerate() {
             let mut duplicate = false;
             for key in &seen {
                 resources.work("/bounds", key.len().max(node.state_key.as_bytes().len()))?;
@@ -444,7 +458,12 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
                 continue;
             }
             seen.push(node.state_key.as_bytes());
-            for (index, name) in names.iter().enumerate() {
+            let layout = names.resolve(node_index, node, meter.as_deref_mut(), resources)?;
+            layout.reserve_rows(&mut bounds, resources)?;
+            for index in 0..names.len() {
+                let Some(name) = layout.name(index) else {
+                    continue;
+                };
                 let at = resources.child("/bounds", bounds.len())?;
                 let mut map = Map::new();
                 let at_state = resources.child(&at, "state")?;
@@ -582,11 +601,12 @@ fn write_wire<O, E: From<ZoneCertificateWireError>>(
     Ok(Value::Object(map))
 }
 
+#[implements("FR-230-AC-78")]
 fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal>>(
     value: &Value,
     obligation: O,
-    source: Option<&[String]>,
-    task_product: Option<TaskProductCertificate>,
+    source: Option<&Names<'_, '_, '_>>,
+    mut task_product: Option<TaskProductCertificate>,
     resources: &mut WireResources<'_, '_, '_, '_, '_, E>,
     mut transition_read: impl FnMut(
         &mut WireResources<'_, '_, '_, '_, '_, E>,
@@ -640,13 +660,22 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
         lower: Vec::new(),
         upper: Vec::new(),
     };
-    if !bounds.is_empty() {
+    if matches!(source, Some(Names::Nested(_))) && task_product.is_none() {
+        task_product = map
+            .get("task_product")
+            .map(crate::certificate::task_product::task_product_from_wire)
+            .transpose()?;
+    }
+    let nested = banks::source_model(source, task_product.as_ref());
+    if nested.is_some() || !bounds.is_empty() {
         let names = source.ok_or(ZoneCertificateWireError::Unsupported("bounds"))?;
         lu_bounds.lower = resources.vec(names.len(), "/bounds")?;
         lu_bounds.upper = resources.vec(names.len(), "/bounds")?;
         let mut seen: Vec<&[u8]> = resources.vec(nodes.len(), "/bounds")?;
         let mut cursor = 0;
-        for node in &nodes {
+        let mut meter = nested.map(|timed| timed.system().evaluation_meter());
+        let mut assigned = banks::prepare(nested, &mut lu_bounds, resources)?;
+        for (node_index, node) in nodes.iter().enumerate() {
             let mut duplicate = false;
             for key in &seen {
                 resources.work("/bounds", key.len().max(node.state_key.as_bytes().len()))?;
@@ -659,7 +688,14 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
                 continue;
             }
             seen.push(node.state_key.as_bytes());
-            for (clock, name) in names.iter().enumerate() {
+            let layout = names.resolve(node_index, node, meter.as_deref_mut(), resources)?;
+            for index in 0..names.len() {
+                let Some(name) = layout.name(index) else {
+                    continue;
+                };
+                let clock = nested
+                    .and_then(|timed| timed.bank_start(index))
+                    .unwrap_or(index);
                 let at = resources.child("/bounds", cursor)?;
                 let Some(value) = bounds.get(cursor) else {
                     return refuse(&at, TaskProductShapeReason::NotCanonical).map_err(Into::into);
@@ -692,6 +728,10 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
                 if lu_bounds.lower.len() < names.len() {
                     lu_bounds.lower.push(lower);
                     lu_bounds.upper.push(upper);
+                } else if nested.is_some() && !assigned[clock] {
+                    assigned[clock] = true;
+                    lu_bounds.lower[clock] = lower;
+                    lu_bounds.upper[clock] = upper;
                 } else if !resources.integer_equal(
                     lu_bounds.lower[clock].as_ref(),
                     lower.as_ref(),
@@ -708,6 +748,9 @@ fn read_wire<O, E: From<ZoneCertificateWireError> + From<TaskProductShapeRefusal
         }
         if cursor != bounds.len() {
             return refuse("/bounds", TaskProductShapeReason::NotCanonical).map_err(Into::into);
+        }
+        if let Some(timed) = nested {
+            banks::expand(timed, &scale, &assigned, &mut lu_bounds, resources)?;
         }
     }
     let edge_rows = resources.array(member(map, "edges"), "/edges")?;

@@ -9,6 +9,9 @@ use filament_exact::Value;
 use ix_trace_rs::implements;
 use std::convert::Infallible;
 
+mod timed;
+pub(in crate::simulation::model) use timed::{visit_staged, write_clock_field};
+
 trait Access {
     type Error;
     fn visit(&self) -> Result<(), Self::Error>;
@@ -104,7 +107,7 @@ struct Range<'a, A: Access> {
     access: &'a A,
 }
 impl<'a, A: Access> Range<'a, A> {
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-230-AC-78")]
     fn new(state: ModelSimState, stage: &'a InitialStage, access: &'a A) -> Result<Self, A::Error> {
         let mut holders = Vec::new();
         access.visit()?;
@@ -151,7 +154,7 @@ impl<'a, A: Access> Range<'a, A> {
             access,
         })
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-230-AC-78")]
     fn next_state(&mut self) -> Result<Option<ModelSimState>, A::Error> {
         if self.holders.is_empty() {
             return Ok(self.state.take());
