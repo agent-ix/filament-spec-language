@@ -64,6 +64,7 @@ use crate::declaration::{Declared, ItemPremise};
 use crate::reductions::Reductions;
 use crate::{CandidateOutcome, CandidateSet, EvidenceKind, ItemEvidence, Registry};
 use fsl_foundation::BackendId;
+use ix_trace_rs::implements;
 
 /// An item's FSpec FR-331 extent classification (FSpec FR-290 `bounded`/
 /// `unbounded`, plus ADR-014 §4's available finite bound).
@@ -1249,6 +1250,16 @@ impl RequirementItem {
     /// backend it was built with.
     pub fn candidates(&self) -> &CandidateOutcome {
         &self.candidates
+    }
+
+    /// Keep the provider request's candidates aligned with the induction
+    /// requirement already applied to the resolved item.
+    #[implements("FSpec-FR-347-AC-2")]
+    pub fn restrict_to_induction<'a>(
+        &mut self,
+        descriptor: impl Fn(&BackendId) -> Option<&'a crate::BackendDescriptor>,
+    ) {
+        self.candidates.restrict_to_induction(descriptor);
     }
 
     /// The cause the writer disposed the item `Unsupported` for (FR-234

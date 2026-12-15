@@ -1153,16 +1153,12 @@ fn with_package_settlement<R>(
                 name,
                 selection,
                 claim,
-            } => match reads.value(index, name, selection, claim.as_ref())? {
-                Resolution::Settled(settled) => resolved.push(settled),
-                Resolution::Claim(claim, target) => {
-                    if let Some(target) = target {
-                        value_claims.push(claim.item.claim.clone());
-                        routes.insert(index, Route::Value(Box::new(target)));
-                    }
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
+            } => resolved.push(resolution_helpers::value_item(
+                reads.value(index, name, selection, claim.as_ref())?,
+                &registry,
+                &mut value_claims,
+                &mut routes,
+            )),
             Named::Schedule {
                 index,
                 name,
@@ -2936,11 +2932,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
             |record| record.extent(),
         );
-        let candidates = tie(
-            self.registry.candidates(kind, named.as_ref()),
-            kind,
-            named.as_ref(),
-        );
+        let candidates = self.registry.candidates(kind, named.as_ref());
         let own_subject = self.own_subject(index, selection)?;
         let temporal = selection.temporal.clone().unwrap_or_default();
         let item = ClaimItem {
@@ -4283,17 +4275,13 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     fn item(&self, route: Option<Route<'a>>, negotiated: &'w NegotiatedItem) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
-        let temporal_kind = match &item.form {
-            Some(ItemForm::Temporal(form)) => form.item_kind,
-            Some(
-                ItemForm::FiniteHyper(_)
-                | ItemForm::Probabilistic(_)
-                | ItemForm::Hybrid(_)
-                | ItemForm::Composition(_),
-            )
-            | None => ItemKind::Formula,
-        };
+        let temporal_kind = item.temporal_kind();
         let family = (self.family)(temporal_kind, &item.claim);
+        if matches!(&route, Some(Route::Value(value)) if value.target.induction().is_some()) {
+            if let Some(refusal) = super::induction::refusal(self.engines, negotiated, family) {
+                return refusal;
+            }
+        }
         let mut built = match (&item.form, route) {
             (Some(ItemForm::Composition(form)), _) if item.kind == Capability::Composition => {
                 let provider = negotiated.disposition.target().filter(|backend| {

@@ -56,6 +56,7 @@ use super::{
 pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 
 mod admitted;
+pub(crate) mod induction;
 mod resolve_item;
 use self::resolve_item::{
     resolve_one_at_occurrence, resolve_one_at_occurrence_with_protocol_ordinals,
@@ -1770,8 +1771,7 @@ fn decoded_probabilistic_input<'a>(
 pub enum ResolvedItem {
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
-    /// A resolved claim whose unavailable input settles before negotiation,
-    /// retaining its ordinary request echo and required/optional aggregation.
+    /// A claim settled before negotiation, retaining its request and required flag.
     SettledClaim {
         /// The independently resolved request item.
         claim: Box<ResolvedClaim>,

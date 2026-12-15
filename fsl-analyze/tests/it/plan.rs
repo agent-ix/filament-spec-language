@@ -246,10 +246,16 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
 }
 
 fn value_world(parameter: &str) -> World {
+    value_world_with(&format!(
+        "function Subject using v(x: {parameter}): Boolean pure {{ x = x }}\n"
+    ))
+}
+
+fn value_world_with(declarations: &str) -> World {
     World::with_kernel_functions(
         crate::model_world::counter(),
         crate::counter::CONTRACT,
-        &format!("function Subject using v(x: {parameter}): Boolean pure {{ x = x }}\n"),
+        declarations,
         crate::model_world::INFINITE,
         &[crate::model_world::Clause {
             activation: "on each (q: M::Counter)",
@@ -417,6 +423,48 @@ fn value_check_negotiates_value_validity_without_generation_inputs() {
         record.diagnostic_detail().expect("unsupported kind")["kind"],
         "value-validity"
     );
+}
+
+#[test]
+#[trace("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
+fn a_bounded_plan_cannot_enumerate_an_induction_through_a_named_value_checker() {
+    let world = value_world_with(
+        "predicate Subject using v(x: Integer): Boolean { true }
+         predicate Base using v(x: Integer): Boolean { true }
+         predicate Step using v(x: Integer, y: Integer): Boolean { false }
+         function Rank using v(x: Integer): Integer pure { 0 }
+         induction I of Subject { base Base; step Step; order Rank; }\n",
+    );
+    let mut plan = plan(&world, &[("value", "value_check")], &[]);
+    select_value_claim(&world, &mut plan.nodes[0]);
+    let mut inputs = inputs(&world, &plan);
+    inputs.backend = Some(fsl_foundation::BackendId::new("value-checker"));
+    let negotiate = Recording::default();
+    let outcome = execute_plan(
+        &world.package,
+        &plan,
+        &inputs,
+        &Engines::fsl().unwrap(),
+        &negotiate,
+        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &Cancel::new(),
+    )
+    .unwrap()
+    .into_value();
+    let negotiated = negotiate.items.borrow();
+    assert!(negotiated[0].candidates.is_empty());
+    assert!(matches!(
+        negotiated[0].extent,
+        fsl_route::request::ExtentClassification::Unbounded { .. }
+    ));
+    let step = &outcome.dispositions[0].1;
+    assert_eq!(step.status, PlanStatus::Unsupported);
+    let Some(PlanResult::Analysis(record)) = &step.result else {
+        panic!("expected an unsupported record")
+    };
+    let detail = record.diagnostic_detail().unwrap();
+    assert_eq!(detail["kind"], "induction");
+    assert_eq!(detail["extent"], "unbounded");
 }
 
 /// FR-1052 (TC-3240): a verification plan step proved by a process provider,

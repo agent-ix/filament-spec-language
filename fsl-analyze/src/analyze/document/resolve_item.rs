@@ -280,7 +280,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         Ok(result) => result,
         Err(refused) => return refused.with_settlement_kind(kind),
     };
-    FinishState {
+    let resolved = FinishState {
         package,
         subject,
         index,
@@ -301,8 +301,8 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         backend_options,
         projection_role,
     }
-    .finish(extent, candidates)
-    .with_settlement_kind(kind)
+    .finish(extent, candidates);
+    induction::source(package, registry, resolved).with_settlement_kind(kind)
 }
 
 #[implements("FR-940-AC-54")]

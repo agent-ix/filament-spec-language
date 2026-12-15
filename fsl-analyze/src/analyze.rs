@@ -3465,6 +3465,8 @@ pub enum Payload {
     None,
     /// The item's claim kind.
     Kind(Capability),
+    /// The required induction capability of a value-validity item.
+    Induction,
     /// A backend: the unknown candidate.
     Backend(BackendId),
     /// A `Supported` candidate whose manifest does not advertise the item's
@@ -3541,6 +3543,7 @@ impl Payload {
         let entries: Vec<(&str, Value)> = match self {
             Self::None => Vec::new(),
             Self::Kind(kind) => vec![("kind", json!(capability_wire(*kind)))],
+            Self::Induction => vec![("kind", json!("induction"))],
             Self::Backend(backend) => vec![("backend", json!(backend.as_str()))],
             Self::Inconsistent { candidate, .. } => {
                 vec![("candidates", json!([candidate.as_str()]))]
@@ -4237,9 +4240,7 @@ impl<'a> AnalyzeItem<'a> {
         }
     }
 
-    /// An item of claim kind `kind` that no item adapter builds: no engine
-    /// is given work for it, so it settles `unsupported` with
-    /// `unsupported-requested-capability`, naming the kind.
+    /// An item with no evaluator settles unsupported, naming its kind.
     pub fn unadapted(
         index: RequestIndex,
         kind: Capability,
@@ -4261,9 +4262,8 @@ impl<'a> AnalyzeItem<'a> {
         }
     }
 
-    /// A probe item of kind `kind` for [`Engine::probe`]`(backend)`, in no
-    /// family until [`Self::at_claim`] reads one. Its work sets `ran` and
-    /// settles `failed`, so a test sees whether `analyze` ran it.
+    /// A probe for [`Engine::probe`]. Its work sets `ran` and settles failed.
+    /// [`Self::at_claim`] supplies the family.
     #[cfg(feature = "test-support")]
     pub fn probe(
         index: RequestIndex,

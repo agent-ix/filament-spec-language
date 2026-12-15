@@ -222,6 +222,13 @@ pub enum ClaimRefusal {
 }
 
 impl ClaimItem {
+    pub(super) fn temporal_kind(&self) -> ItemKind {
+        match &self.form {
+            Some(ItemForm::Temporal(form)) => form.item_kind,
+            _ => ItemKind::Formula,
+        }
+    }
+
     /// Resolve a claim against its owning checked package before configuring it.
     ///
     /// # Errors
@@ -1425,16 +1432,7 @@ fn work<'a>(
     let (package, input) = (analysis.package, &analysis.model);
     use super::AnalyzeItem;
     let item = &negotiated.item;
-    let temporal_kind = match &item.form {
-        Some(ItemForm::Temporal(form)) => form.item_kind,
-        Some(
-            ItemForm::FiniteHyper(_)
-            | ItemForm::Probabilistic(_)
-            | ItemForm::Hybrid(_)
-            | ItemForm::Composition(_),
-        )
-        | None => ItemKind::Formula,
-    };
+    let temporal_kind = item.temporal_kind();
     let family = if item.kind == Capability::GlobalConformance {
         Some(filament_checked::model::capability::DeclarationFamily::Protocol)
     } else {
@@ -1442,6 +1440,12 @@ fn work<'a>(
     };
     let wrong_occurrence = names_other_occurrence(package.checker_record(), &item.claim);
     let family = if wrong_occurrence { None } else { family };
+    let induction = super::document::induction::applies(package, item);
+    if induction {
+        if let Some(refusal) = super::document::induction::refusal(engines, negotiated, family) {
+            return refusal;
+        }
+    }
     let absent = || AnalyzeItem::unadapted(item.request_index, item.kind, family);
     // FR-243: an item naming `options.method` `digital-clocks` negotiated to
     // EN-1's digital-clock route; every other timed item is EN-6's.
@@ -2105,6 +2109,7 @@ fn work<'a>(
         _ => false,
     };
     built.mode = match item.extent {
+        _ if induction => fsl_route::Mode::Unbounded,
         _ if zone => fsl_route::Mode::Bounded,
         _ if item.kind == Capability::Schedulability
             && negotiated.disposition.target().is_some_and(|backend| {
