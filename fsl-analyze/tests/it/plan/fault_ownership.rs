@@ -14,7 +14,7 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
     let world = World::with_kernel_functions(
         crate::model_world::counter(),
         "",
-        "function Subject using v(x: Int[0,2]): Boolean pure { x = x }\n",
+        "function Subject using v(): Boolean pure { true }\n",
         crate::model_world::INFINITE,
         &[],
         &[("c", json!({"value": {"integer": "0"}}))],
@@ -233,7 +233,19 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
         })
     );
     assert_eq!(outcome.dispositions[3].0, "independent");
-    assert_eq!(outcome.dispositions[3].1.status, PlanStatus::Proved);
+    let Some(PlanResult::Analysis(sibling)) = &outcome.dispositions[3].1.result else {
+        panic!("the independent sibling must retain an actual engine result");
+    };
+    assert_eq!(
+        outcome.dispositions[3].1.status,
+        PlanStatus::Proved,
+        "independent engine diagnostic {:?}, incomplete cause {:?}",
+        sibling.diagnostic(),
+        sibling
+            .value()
+            .incomplete_cause()
+            .map(|cause| cause.as_str()),
+    );
     assert!(matches!(
         outcome.dispositions[3].1.result,
         Some(PlanResult::Analysis(_))
