@@ -3733,6 +3733,160 @@ pre SettleJoined using v on M::Counter::settle { self.number = 3 }
 post SettleNext using v on M::Counter::settle { self.number = 4 }
 "#;
 
+/// Tick elapsed preparation uses its original full operation identity and
+/// funded exact period; other native operations retain zero elapsed.
+#[test]
+#[trace("FR-1011-AC-2", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
+fn native_tick_plan_preparation_keeps_original_period_accounting_and_cancellation() {
+    use fsl_eval::simulation::model::{
+        NativeCandidateControl as Control, NativeCandidateEvent as Event,
+    };
+    use fsl_replay::plan_certificate::CheckedPlanReader;
+    for period in [
+        "5",
+        "100000000000000000000000000000000000000000000000000000000000000000000",
+    ] {
+        let world = native_plan_world(
+            POLICY_DIAMOND_MODEL,
+            &format!("dimension Time; unit ms : Time = rational(1,1); time M tick M::Counter::right period {period} ms unit ms; type Lengths = Int[1,1]; synthesis Reach using v grammar M::Counter domain Lengths satisfies {{ true }};"),
+            &[("c", json!({"number":{"integer":"0"}}))],
+        );
+        let system = world_system(&world);
+        let initial = system
+            .try_initial()
+            .expect("native initial state")
+            .remove(0);
+        let synthesis = &world.package.checker_record().syntheses()[0];
+        let selector =
+            CheckedPlanReader::new(&world.package, synthesis, &system, vec![], UNLIMITED).unwrap();
+        let operations = selector
+            .native_operations()
+            .expect("actual declared operations");
+        let mut candidates = Vec::new();
+        system
+            .visit_plan_candidates(&initial, &operations, None, &mut |event| {
+                match event {
+                    Event::Completed {
+                        transition,
+                        receiver,
+                        arguments,
+                        state,
+                        outcome,
+                    } => {
+                        let name = selector
+                            .operation_name(transition)
+                            .expect("declared native operation")
+                            .to_owned();
+                        let step = PlanStep::from_native(
+                            transition.clone(),
+                            outcome,
+                            receiver,
+                            arguments,
+                            &system,
+                        )
+                        .expect("original native step");
+                        candidates.push((name, step, state.clone()));
+                    }
+                    Event::Undetermined { outcome, .. } => {
+                        panic!("native setup must decide: {outcome:?}")
+                    }
+                    Event::Begin(_) | Event::Disabled(_) => {}
+                }
+                Control::Continue
+            })
+            .expect("actual native successor relation");
+        assert_eq!(candidates.len(), 2, "right and left are both enabled");
+        for (name, step, post) in candidates {
+            let prefix = PlanView {
+                states: std::slice::from_ref(&initial),
+                steps: &[],
+                scenarios: &[],
+                probability: None,
+            };
+            let mut reader =
+                CheckedPlanReader::new(&world.package, synthesis, &system, vec![], UNLIMITED)
+                    .unwrap();
+            let prepared = reader
+                .prepare_step(&prefix, &step, &post)
+                .unwrap()
+                .expect("native timed step");
+            let expected = if name == "right" {
+                Rational::from_integer(period.parse().unwrap())
+            } else {
+                Rational::from_integer(Integer::zero())
+            };
+            assert_eq!(
+                prepared
+                    .objective_bound()
+                    .map(|(value, attained)| (value, attained)),
+                Some((&expected, true))
+            );
+            assert!(prepared.delay().is_zero(), "tick time is not a dense delay");
+            let paid = preparation_totals(&system);
+            assert!(
+                paid.0 > 0,
+                "actual full tick identity comparison is metered"
+            );
+            let mut reader = CheckedPlanReader::new(
+                &world.package,
+                synthesis,
+                &system,
+                vec![],
+                ScalarLimits {
+                    work_units: 0,
+                    ..UNLIMITED
+                },
+            )
+            .unwrap();
+            assert!(matches!(
+                reader.prepare_step(&prefix, &step, &post),
+                Err(RuleStop::Accounting {
+                    counter: "work_units",
+                    value: 0
+                })
+            ));
+            assert_eq!(preparation_totals(&system), (0, 0));
+            if name == "right" && period.len() > 2 {
+                assert!(
+                    paid.1 > 0,
+                    "the large original period owns native integer storage"
+                );
+                let mut reader = CheckedPlanReader::new(
+                    &world.package,
+                    synthesis,
+                    &system,
+                    vec![],
+                    ScalarLimits {
+                        result_units: 0,
+                        ..UNLIMITED
+                    },
+                )
+                .unwrap();
+                assert!(matches!(
+                    reader.prepare_step(&prefix, &step, &post),
+                    Err(RuleStop::Accounting {
+                        counter: "result_units",
+                        value: 0
+                    })
+                ));
+                assert_eq!(preparation_totals(&system).1, 0);
+            }
+            for cause in [CancelCause::Requested, CancelCause::Deadline] {
+                let cancel = Cancel::new();
+                let mut reader =
+                    CheckedPlanReader::new(&world.package, synthesis, &system, vec![], UNLIMITED)
+                        .unwrap();
+                system.cancel_plan_with(&cancel);
+                cancel.cancel(cause);
+                assert!(
+                    matches!(reader.prepare_step(&prefix, &step, &post), Err(RuleStop::Cancelled(actual)) if actual == cause)
+                );
+                assert_eq!(preparation_totals(&system), (0, 0));
+            }
+        }
+    }
+}
+
 fn positive_policy_world(formula: &str) -> World {
     policy_diamond_world(formula, true)
 }
