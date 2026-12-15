@@ -18,7 +18,7 @@ use super::ag1::RunBinding;
 use super::declaration::{ItemRole, PlannerDeclaration, SlotBacking};
 use super::item::PremiseItem;
 use super::key::SlotKey;
-use super::request::{ItemRef, PremiseResult, RequestSlot, SettlementRequest, SlotFill};
+use super::request::{ItemRef, PremiseRecord, PremiseResult, RequestSlot, SettlementRequest, SlotFill};
 use super::settle::{settle_declared_under, Budget, PlannerResult, SettleRefusal};
 
 /// The backend that answers an `assume-guarantee` composition item natively.
@@ -159,9 +159,14 @@ pub fn settle_native(
         .into_iter()
         .enumerate()
         .filter_map(|(index, slot)| match slot.fill {
-            SlotFill::Result(premise) => Some((index, premise.record)),
+            SlotFill::Result(premise) => Some(match premise.record {
+                PremiseRecord::Native(record) => Ok((index, record)),
+                // This path constructs every slot from NativePremise; a
+                // supplied observation cannot be returned as native storage.
+                PremiseRecord::Supplied(_) => Err(SettleRefusal::Mismatch),
+            }),
             _ => None,
         })
-        .collect();
+        .collect::<Result<_, _>>()?;
     Ok((result, records))
 }
