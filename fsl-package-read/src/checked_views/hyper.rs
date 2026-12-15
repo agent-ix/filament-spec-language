@@ -172,7 +172,7 @@ fn slot(name: &str) -> Option<(String, String)> {
 }
 
 impl BarePackage<'_> {
-    #[implements("FR-173-AC-3", "FR-940-AC-16")]
+    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
     fn hyper_subjects(
         &self,
         claim: &OccurrenceKey,
@@ -320,7 +320,7 @@ impl BarePackage<'_> {
     /// # Errors
     /// A missing occurrence or inconsistent slot is `MalformedNode`; a
     /// source-checked feature this form does not read is `Pending`.
-    #[implements("FR-173-AC-3", "FR-940-AC-16")]
+    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
     pub fn hyper_clause_form(
         &self,
         claim: &OccurrenceKey,
@@ -333,6 +333,7 @@ impl BarePackage<'_> {
     ///
     /// # Errors
     /// Propagates the form reader's refusals and the check's first refusal.
+    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
     #[ix_trace_rs::string_edge]
     pub fn hyper_clause_form_with_owner_check(
         &self,
@@ -462,6 +463,7 @@ impl BarePackage<'_> {
         self.hyper_body(claim, body, &mut budget)
     }
 
+    #[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-82")]
     #[ix_trace_rs::string_edge]
     fn hyper_body(
         &self,

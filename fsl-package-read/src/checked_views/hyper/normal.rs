@@ -92,6 +92,7 @@ impl Budget<'_> {
 
 /// The canonical size bounds a structural comparison without cloning an
 /// effective owner or recursively walking a package path.
+#[implements("FR-940-AC-82")]
 fn comparison_size(
     value: &impl filament_canonical::Encode,
     budget: &mut Budget<'_>,
@@ -115,11 +116,13 @@ fn comparison_size(
 }
 
 impl filament_canonical::Reservation for Budget<'_> {
+    #[implements("FR-940-AC-82")]
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         self.charge(0, bytes)
             .map_err(|_| filament_canonical::ReservationDenied)
     }
 
+    #[implements("FR-940-AC-82")]
     fn request(
         &mut self,
         request: filament_canonical::ReservationRequest,
@@ -138,28 +141,34 @@ impl filament_canonical::Reservation for Budget<'_> {
 impl FairnessWork for Budget<'_> {
     type Error = BareClauseRefusal;
 
+    #[implements("FR-940-AC-82")]
     fn visit(&mut self) -> Result<(), Self::Error> {
         self.charge(1, 0)
     }
 
+    #[implements("FR-940-AC-82")]
     fn items(&mut self, count: usize) -> Result<(), Self::Error> {
         self.charge(count, count.saturating_mul(size_of::<FairnessConstraint>()))
     }
 
+    #[implements("FR-940-AC-82")]
     fn text(&mut self, text: &str) -> Result<(), Self::Error> {
         self.charge(text.len(), text.len())
     }
 
+    #[implements("FR-940-AC-82")]
     fn inspect(&mut self, node: &CheckedNodeId) -> Result<(), Self::Error> {
         let size = comparison_size(node, self)?;
         self.charge(size, 0)
     }
 
+    #[implements("FR-940-AC-82")]
     fn node(&mut self, node: &CheckedNodeId) -> Result<(), Self::Error> {
         self.inspect(node)?;
         self.charge(1, size_of_val(node.path.as_slice()))
     }
 
+    #[implements("FR-940-AC-82")]
     fn effective(&mut self, owner: &filament_exact::EffectiveId) -> Result<(), Self::Error> {
         let chain = owner.owner_chain();
         self.charge(chain.len(), size_of_val(chain))?;
@@ -173,6 +182,7 @@ impl FairnessWork for Budget<'_> {
 
 /// Compact in place in written order. Admit the separate identity copy,
 /// its sort and its supplied-class comparison before rebuilding the clause.
+#[implements("FR-940-AC-82")]
 pub(super) fn fairness_set(
     mut constraints: Vec<FairnessConstraint>,
     budget: &mut Budget<'_>,
@@ -198,6 +208,7 @@ pub(super) fn fairness_set(
 
 /// Both inputs retain distinct first occurrences. Equal length and inclusion
 /// therefore compare the full sets, independent of their written order.
+#[implements("FR-940-AC-82")]
 fn same_fairness(
     left: &[FairnessConstraint],
     right: &[FairnessConstraint],
@@ -923,7 +934,7 @@ fn mu_universal(
     Ok((encode(b"conjunction", &operands, budget)?, opaque))
 }
 
-#[implements("FR-174-AC-5")]
+#[implements("FR-174-AC-5", "FR-940-AC-82")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn copy_group_with_budget(
     inputs: Inputs<'_, '_>,
@@ -1035,6 +1046,7 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    #[trace("FR-940-AC-82")]
     #[test]
     #[allow(
         clippy::disallowed_methods,

@@ -514,7 +514,7 @@ impl CheckedFiniteHyperClause {
 /// Facts the package keeps none of are empty: the `match` expression, the
 /// conjunct spans, the fairness spans and each parameter's populations (which
 /// [`PackageHyperForm::bind_populations`] hands over in `form`).
-#[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-17")]
+#[implements("FR-173-AC-3", "FR-940-AC-16", "FR-940-AC-17", "FR-940-AC-82")]
 pub fn package_hyper_clause(
     form: PackageHyperForm,
     types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -3758,6 +3758,7 @@ fn same_set(first: &[FairnessConstraint], second: &[FairnessConstraint]) -> bool
 
 /// The checked prefix preserves written order. Only identity orders the
 /// constraints within each quantifier, independently of its neighbours.
+#[implements("FR-172-AC-4", "FR-940-AC-82")]
 fn identity_prefix(
     quantifiers: &[CheckedQuantifier],
 ) -> Vec<(provider::QuantifierKind, String, Vec<FairnessConstraint>)> {
@@ -3775,6 +3776,7 @@ fn identity_prefix(
         .collect()
 }
 
+#[implements("FR-172-AC-4", "FR-940-AC-82")]
 fn identity(
     aliases: &[String],
     parameters: &[ObjectParameter],

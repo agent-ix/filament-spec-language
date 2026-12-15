@@ -123,6 +123,7 @@ fn an_align_skip_list_settles_over_the_package_as_over_the_source() {
 
 /// Reset is continuously enabled. Fairness on b still lets a take step(1)
 /// forever. On a, it forces a return to zero.
+#[trace("FR-940-AC-82")]
 #[test]
 fn package_hyper_fairness_constrains_only_its_own_universal_trace() {
     let reset = "fair weak V::Vault::reset;";
@@ -169,6 +170,7 @@ fn assert_reset_loop(entry: &Value, trace: &Value) {
 /// Step exposes the secret independently of the argument, so matching the
 /// operation alone forces different outputs on the two different secrets.
 /// The exhausted universal lasso must still take reset on its loop.
+#[trace("FR-940-AC-82")]
 #[test]
 fn package_hyper_fairness_preserves_the_universal_lasso_of_forall_exists() {
     let (_, _, item) = vault_parity(
@@ -193,6 +195,7 @@ fn package_hyper_fairness_preserves_the_universal_lasso_of_forall_exists() {
 }
 
 /// HP-5 without an object parameter admits the fair reset loop.
+#[trace("FR-940-AC-82")]
 #[test]
 fn package_hyper_fairness_preserves_an_object_free_existential_witness() {
     let (_, _, item) = vault_parity(
@@ -218,6 +221,7 @@ fn package_hyper_fairness_preserves_an_object_free_existential_witness() {
 
 /// Send the actual unconstrained counterexample to replay with a strict-read
 /// checked owner. Only the claim's own fairness changes.
+#[trace("FR-940-AC-82")]
 #[test]
 fn package_hyper_fairness_refuses_an_unfair_replayed_loop() {
     use crate::hyper_world::World;

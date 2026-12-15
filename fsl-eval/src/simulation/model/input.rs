@@ -2076,7 +2076,7 @@ impl<'p> PackageModelInput<'p> {
     ///
     /// [`PendingClauseForm`] for a clause the package does not select or
     /// whose facts do not rebuild it.
-    #[implements("FR-172-AC-10")]
+    #[implements("FR-172-AC-10", "FR-940-AC-82")]
     pub fn hyper_clause(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -2088,6 +2088,7 @@ impl<'p> PackageModelInput<'p> {
 
     /// Rebuild a package hyper clause as a paired provider evaluator value
     /// and FSL-owned source metadata record.
+    #[implements("FR-940-AC-82")]
     pub fn hyper_clause_with_source(
         &self,
         claim: &OccurrenceKey,
@@ -2104,6 +2105,7 @@ impl<'p> PackageModelInput<'p> {
         Ok((clause, source))
     }
 
+    #[implements("FR-940-AC-82")]
     fn rebuild_hyper_clause(
         &self,
         claim: &OccurrenceKey,

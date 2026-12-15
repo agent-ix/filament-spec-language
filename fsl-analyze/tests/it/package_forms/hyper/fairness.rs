@@ -27,6 +27,7 @@ fn counter_with_child() -> Vec<u8> {
     serde_json::to_vec(&model).expect("model bytes")
 }
 
+#[trace("FR-940-AC-82")]
 #[test]
 fn both_model_inputs_require_the_declaring_fairness_owner() {
     let model = counter_with_child();
@@ -103,6 +104,7 @@ fn both_model_inputs_require_the_declaring_fairness_owner() {
     }
 }
 
+#[trace("FR-940-AC-82")]
 #[test]
 fn fair_forms_still_refuse_bounded_aligned_and_existential_tail_cases() {
     let (_ws, handoff, mut budget) = handoff_of(

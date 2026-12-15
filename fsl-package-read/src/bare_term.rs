@@ -533,6 +533,7 @@ impl<'p> BarePackage<'p> {
 
     /// Resolve both clause members and quantifier tails through the admitted
     /// structural declaration and its joined exact object identity.
+    #[implements("FR-212-AC-3", "FR-940-AC-74", "FR-940-AC-82")]
     pub(crate) fn read_fairness_members<'a, W: FairnessWork, T>(
         &'a self,
         declaration: &CheckedNodeId,

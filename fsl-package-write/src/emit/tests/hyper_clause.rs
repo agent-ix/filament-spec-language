@@ -2599,6 +2599,7 @@ fn wrapper_slots_take_levels_in_byte_name_order_with_over_first() {
 /// The two aliases both declare ConfigVersion::step. A valid reference to
 /// the wrong model must fail at the quantifier that uses it, before the
 /// caller can reconstruct a clause.
+#[trace("FR-940-AC-82")]
 #[test]
 fn package_hyper_fairness_refuses_a_foreign_owner_non_operation_or_missing_name() {
     use filament_contract_model::{
@@ -2671,6 +2672,7 @@ fn package_hyper_fairness_refuses_a_foreign_owner_non_operation_or_missing_name(
 
 /// Checked order is observable independently of the sorted identity prefix
 /// and the two copy groups. X and Y name distinct effective operations.
+#[trace("FR-940-AC-82")]
 #[test]
 fn package_hyper_fairness_keeps_order_and_only_swaps_equal_sets_before_reduction() {
     let x = "fair weak V::ConfigVersion::step;";
