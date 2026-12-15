@@ -100,7 +100,6 @@ impl<'de> Deserialize<'de> for StateLocus {
 #[cfg(test)]
 mod tests {
     use fsl_eval::simulation::StateKey;
-    use ix_trace_rs::implements;
     use ix_trace_rs::trace;
     use serde_json::json;
 

@@ -276,7 +276,9 @@ mod tests {
         );
         let original = &***record.transfer_context().unwrap() as *const _;
         let (parts, value) = record.into_parts();
-        let record = parts.with_value(value);
+        let record: TerminalStorage<Authority, String> = parts
+            .with_value(value)
+            .map_load_buffering_diagnostics(|_| None);
         let record = record
             .try_map_load_buffering_diagnostics(|_| Ok::<_, (Option<_>, ())>(None::<()>))
             .unwrap_or_else(|_| panic!("diagnostic conversion succeeds"));
