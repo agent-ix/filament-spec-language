@@ -55,6 +55,7 @@ fn prepare_closed_form<'a>(
     Ok(SourceRequest {
         packages,
         selections: &[],
+        cancel,
         subject: ClosedFormInput {
             compilation: (request, limits),
             claim,

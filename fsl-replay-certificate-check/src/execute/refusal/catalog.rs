@@ -16,6 +16,137 @@ use ix_trace_rs::implements;
 use super::{PackageReadRefusal, ReplayRefusal};
 use crate::outcome::hint::MissingSelection;
 use crate::request::ReplayRequestRefusal;
+
+/// Preserve the native key operation's established denial categories.
+#[implements("FR-1051-AC-43", "FR-991-AC-5")]
+fn native_protocol_key_catalog(
+    original: &fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+) -> (Code, Option<&str>) {
+    use fsl_eval::simulation::model::ModelKeyError as K;
+    use fsl_foundation::diagnostic::EncodingRefusal as E;
+    use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
+    match original {
+        P::Cancelled(_) | P::Key(K::Cancelled(_)) => (Code::Cancelled, Some("caller-cancelled")),
+        P::Budget { denied, .. } => (
+            Code::StageLimitExceeded,
+            Some(match denied.kind {
+                filament_contract_model::NativeJoinChargeKind::Work => {
+                    fsl_foundation::Setting::I2WorkUnits.kind().catalog_cause()
+                }
+                filament_contract_model::NativeJoinChargeKind::Storage => {
+                    fsl_foundation::Setting::I2NativeJoinStorage
+                        .kind()
+                        .catalog_cause()
+                }
+            }),
+        ),
+        P::ReadStorage { .. } => (
+            Code::StageLimitExceeded,
+            Some(
+                fsl_foundation::Setting::I2ReadStorageBytes
+                    .kind()
+                    .catalog_cause(),
+            ),
+        ),
+        P::Key(K::Encoding(E::Limit(limit))) => (
+            Code::from_code(limit.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
+            Some(limit.catalog_code().cause()),
+        ),
+        P::Key(K::Encoding(E::Allocation { .. })) => (
+            Code::ResourceExhausted,
+            Some(fsl_foundation::diagnostic::ALLOCATION_FAILED.cause()),
+        ),
+        P::Key(K::Denied | K::SizeOverflow) => {
+            (Code::ResourceExhausted, Some("insufficient-next-charge"))
+        }
+        P::Key(
+            K::Unsupported(_)
+            | K::Encoding(E::NoEncoding(_))
+            | K::Origins(_)
+            | K::Transition(_)
+            | K::TransitionIdentity(_),
+        ) => (Code::UnsupportedConstruct, Some("not-yet-implemented")),
+        P::Key(K::Fault(fault)) => (
+            Code::from_code(fault.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
+            Some(fault.catalog_code().cause()),
+        ),
+        _ => (Code::RuntimeInvariant, Some("established-invariant-broken")),
+    }
+}
+
+/// Project the package reader's existing input, storage and malformed categories.
+/// Plain package reads admit no reservation callback; an admission denial or a
+/// different canonical stage limit here has no request owner to reinterpret.
+#[implements("FR-1051-AC-43")]
+fn package_wire_read_catalog(
+    error: &filament_canonical::ReadError,
+) -> (Code, Option<&'static str>) {
+    use filament_canonical::{LimitKind, ReadError};
+    match error {
+        ReadError::Limit(limit) if limit.kind == LimitKind::InputBytes => {
+            (Code::StageLimitExceeded, Some("input-bytes-exceeded"))
+        }
+        ReadError::Allocation { .. } | ReadError::ReservationDenied { .. } => {
+            (Code::ResourceExhausted, None)
+        }
+        ReadError::Malformed { .. }
+        | ReadError::NumberOutOfRange { .. }
+        | ReadError::DuplicateName { .. } => (Code::InvalidPackage, None),
+        ReadError::Limit(_) | ReadError::AdmissionDenied { .. } => {
+            (Code::RuntimeInvariant, Some("established-invariant-broken"))
+        }
+        // The native error is non-exhaustive; retain future payloads without
+        // interpreting an unknown denial as malformed input or exhaustion.
+        _ => (Code::RuntimeInvariant, Some("established-invariant-broken")),
+    }
+}
+
+fn native_clause_catalog(
+    original: &fsl_eval::simulation::model::PendingClauseForm,
+) -> filament_semantic_value::catalog::CatalogCode {
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_eval::simulation::model::PendingClauseForm as Pending;
+    use fsl_package_read::BareClauseFormRefusal as Form;
+    use fsl_semantics::check::PackageClauseRefusal as Build;
+    match original {
+        Pending::Use(Form::Use(error)) => error.catalog_code(),
+        Pending::Use(Form::Native(error)) => {
+            fsl_package_read::occurrence_source::UseSourceRefusal::Native(*error).catalog_code()
+        }
+        Pending::Use(Form::Allocation(_) | Form::NativeAllocation { .. }) => {
+            fsl_foundation::diagnostic::ALLOCATION_FAILED
+        }
+        Pending::BudgetUnavailable => {
+            CatalogCode::new("runtime_invariant", "invocation-ledger-unavailable")
+        }
+        Pending::Build(
+            Build::Horizon(limit)
+            | Build::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)),
+        ) => limit.catalog_code(),
+        Pending::Build(Build::Domains(fsl_semantics::family::ClassifyFailure::Fault(error))) => {
+            error.catalog_code()
+        }
+        Pending::Read(fsl_package_read::BareClauseRefusal::Pending { .. })
+        | Pending::Build(Build::Profile(_)) => {
+            CatalogCode::new("unsupported_construct", "not-yet-implemented")
+        }
+        _ => CatalogCode::new("invalid_package", "invalid-value"),
+    }
+}
+/// Preserve the native allocation catalogue; a caller-built nonallocation
+/// mapping refusal is invalid request data and never a replay decision.
+fn initial_mapping_catalog(
+    original: &fsl_replay_base::proof_result::refinement_values::MappingUndetermined,
+) -> filament_semantic_value::catalog::CatalogCode {
+    use fsl_replay_base::proof_result::refinement_values::EvalFailure;
+    if let EvalFailure::Evaluation(outcome) = &original.cause {
+        if let Some(stop) = outcome.allocation_stop() {
+            return stop.cause;
+        }
+    }
+    filament_semantic_value::catalog::CatalogCode::new("invalid_runtime_input", "invalid-value")
+}
+
 use crate::shared_wire::diagnostic::output_admission_catalog;
 use crate::spine;
 
@@ -162,12 +293,23 @@ impl super::ReplayAllocation for ReplayRefusal {
     #[implements("FR-255-AC-1")]
     fn native_allocation_requested(&self) -> Option<usize> {
         match self {
+            Self::NativeProtocolKey(original) => match original.as_ref() {
+                fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Key(
+                    fsl_eval::simulation::model::ModelKeyError::Encoding(
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                    ),
+                ) => Some(*requested),
+                _ => None,
+            },
             Self::RuntimeValuePathComparison(
                 fsl_foundation::runtime_value_path::RuntimeValuePathCompareFailure::ValueFunding(
                     filament_exact::ValueFundingError::Allocation { requested },
                 ),
             )
             | Self::ReplayMaterializationHostAllocationFailed { requested } => Some(*requested),
+            Self::PackageWireRead(filament_canonical::ReadError::Allocation { requested }) => {
+                Some(*requested)
+            }
             Self::WitnessCodec(error) => error.native_allocation_requested(),
             Self::ValueMaterialization(filament_exact::ValueFundingError::Allocation {
                 requested,
@@ -177,12 +319,24 @@ impl super::ReplayAllocation for ReplayRefusal {
                 .allocation_stop()
                 .and_then(|stop| stop.allocation_requested),
             Self::ModelTrace(refusal) => match refusal.as_ref() {
+                crate::trace_refusal::ModelTraceRefusal::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                ) => Some(*requested),
                 crate::trace_refusal::ModelTraceRefusal::NotSimulated(refusal) => {
                     refusal.allocation_requested()
                 }
                 crate::trace_refusal::ModelTraceRefusal::Identity(
                     fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
                 ) => Some(*requested),
+                _ => None,
+            },
+            Self::NativeExpansion(stop) => stop.allocation_requested,
+            Self::InitialMapping(original) => match &original.cause {
+                fsl_replay_base::proof_result::refinement_values::EvalFailure::Evaluation(
+                    outcome,
+                ) => outcome
+                    .allocation_stop()
+                    .and_then(|stop| stop.allocation_requested),
                 _ => None,
             },
             _ => None,
@@ -198,6 +352,17 @@ impl ReplayRefusal {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
+            Self::NativeProtocolKey(original) => native_protocol_key_catalog(original).0,
+            Self::NativeClause(original) => Code::from_code(native_clause_catalog(original).code())
+                .unwrap_or(Code::RuntimeInvariant),
+            Self::InitialMapping(original) => {
+                Code::from_code(initial_mapping_catalog(original).code())
+                    .unwrap_or(Code::RuntimeInvariant)
+            }
+            Self::NativeExpansion(stop) => {
+                Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
+            }
+            Self::Provision(refusal) => refusal.code(),
             Self::FamilyIncomplete(cause) => {
                 Code::from_code(&cause.code).unwrap_or(Code::RuntimeInvariant)
             }
@@ -229,6 +394,7 @@ impl ReplayRefusal {
             Self::PackageSources(_) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Malformed) => Code::InvalidPackage,
             Self::PackageRead(PackageReadRefusal::Allocation) => Code::ResourceExhausted,
+            Self::PackageWireRead(error) => package_wire_read_catalog(error).0,
             Self::CatalogPackage(refusal) => refusal.code,
             Self::CatalogUnavailable(_) => Code::RuntimeInvariant,
             Self::HostAllocationFailed(_) => Code::RuntimeInvariant,
@@ -370,6 +536,11 @@ impl ReplayRefusal {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn cause(&self) -> Option<&str> {
         match self {
+            Self::NativeProtocolKey(original) => native_protocol_key_catalog(original).1,
+            Self::NativeClause(original) => Some(native_clause_catalog(original).cause()),
+            Self::InitialMapping(original) => Some(initial_mapping_catalog(original).cause()),
+            Self::NativeExpansion(stop) => Some(stop.cause.cause()),
+            Self::Provision(_) => None,
             Self::FamilyIncomplete(cause) => Some(&cause.cause),
             Self::ConsumingUse { failure, .. } => Some(failure.catalog_cause()),
             Self::Request(refusal) => refusal.cause(),
@@ -388,6 +559,7 @@ impl ReplayRefusal {
             Self::DependencySelections(_) => Some("invalid-value"),
             Self::PackageSources(_) => Some("invalid-value"),
             Self::PackageRead(_) | Self::HostAllocationFailed(_) => None,
+            Self::PackageWireRead(error) => package_wire_read_catalog(error).1,
             Self::CatalogUnavailable(_) => Some("operation-catalog-unavailable"),
             Self::CatalogPackage(refusal) => refusal.reader_cause(),
             Self::DependencySources { .. } => Some("invalid-value"),
@@ -526,6 +698,15 @@ impl ReplayRefusal {
     #[implements("FR-531-AC-69")]
     pub fn pointer(&self) -> Option<Cow<'static, str>> {
         match self {
+            Self::NativeProtocolKey(_) => None,
+            Self::NativeClause(_) => None,
+            Self::PackageWireRead(
+                filament_canonical::ReadError::NumberOutOfRange { pointer, .. }
+                | filament_canonical::ReadError::DuplicateName { pointer, .. },
+            ) => Some(Cow::Owned(pointer.clone())),
+            Self::InitialMapping(_) => None,
+            Self::NativeExpansion(_) => None,
+            Self::Provision(_) => None,
             Self::ConsumingUse { .. } => Some(Cow::Borrowed("/checked_term_data/use_locations")),
             Self::Recompile {
                 pointer: Some(pointer),

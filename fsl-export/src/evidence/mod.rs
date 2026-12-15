@@ -7,9 +7,9 @@ mod derivation;
 mod host;
 mod lean;
 pub mod outcome;
-pub mod replay;
+mod replay;
 pub mod settle;
-pub mod tlc;
+mod tlc;
 
 pub use binding::validate_binding;
 pub use derivation::{Assembled, InitialSnapshot, ReplayDerivation};

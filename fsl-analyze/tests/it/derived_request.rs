@@ -23,6 +23,7 @@ use fsl_analyze::zone_check::manifest as en6;
 use fsl_analyze::zone_check::{ZoneCheckItem, ZoneCheckLimits, ZoneCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{PopulationUniverse, TimedSystem, DEFAULT_MAX_CLOCKS};
+use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
@@ -30,7 +31,7 @@ use fsl_replay::node_occurrence;
 use fsl_replay::SubjectIdentity;
 use fsl_replay::{
     CertificateCheckLimits, CertifiedItem, IncompleteCause, InconclusiveCause, ModelCheckLimit,
-    ModelTraceSettlement, TerminalValue, ZoneCertificateRequest,
+    ModelTraceObservation, TerminalValue, ZoneCertificateRequest,
 };
 use fsl_route::deadlock::{ModelTemporalItem, NoAnchor, ProtocolTemporalItem};
 use fsl_route::model_request::{ModelRequest, WrittenRequest};
@@ -133,20 +134,29 @@ fn zone_run<'w>(
     at: usize,
     item: ZoneCheckItem<'w>,
     certified: CertifiedItem<'w>,
+    output_owner: &mut OutputAdmission,
 ) -> Result<AnalyzeItem<'w>, DerivedItemMismatch> {
     let derived = &written.items()[at];
+    let native = written.obligation(derived.index()).expect("its obligation");
+    let obligation = fsl_route::deadlock::ItemObligation {
+        subject: native
+            .subject
+            .to_settlement_scope(output_owner)
+            .expect("the original request owner funds its scope metadata"),
+        kind: native.kind.clone(),
+        reductions: native.reductions.clone(),
+    };
     let timed_item = TimedItem {
+        exploration: fsl_eval::simulation::ExplorationLimits::default(),
         request: ZoneCheckRequest {
             subject: timed,
             item,
-            obligation: written
-                .obligation(derived.index())
-                .expect("its obligation")
-                .clone(),
+            obligation,
             limits: ZoneCheckLimits::default(),
             reductions,
         },
         certificate: ZoneCertificateRequest {
+            identity: timed.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -158,28 +168,36 @@ fn zone_run<'w>(
             item: certified,
         },
         certificate_limits: CertificateCheckLimits::default(),
-        replay: Box::new(|_, _, _| panic!("a proof has no counterexample to replay")),
+        replay: Err(fsl_replay::ReplayRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "test",
+                "proof-replay-not-demanded",
+            ),
+        )),
     };
     derived_zone_item(derived, timed_item)
 }
 
 /// The records `analyze` settles for `items`.
-fn analyzed(items: Vec<AnalyzeItem<'_>>) -> Vec<AnalyzeRecord> {
-    {
-        let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_admission =
-            crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        analyze_items(
-            &Engines::fsl().expect("the layer-A manifests register"),
-            items,
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared analysis output allowance admits this request")
-    }
+fn output_owner() -> OutputAdmission {
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    crate::analyze_cli_support::output_admission_for_limits(&output_limits)
+}
+
+fn analyzed(
+    items: Vec<AnalyzeItem<'_>>,
+    output_admission: &mut OutputAdmission,
+) -> Vec<AnalyzeRecord> {
+    analyze_items(
+        &Engines::fsl().expect("the layer-A manifests register"),
+        items,
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        output_admission,
+    )
+    .expect("the declared analysis output allowance admits this request")
 }
 
 /// FR-243-AC-1 and FR-232 end to end: the dense `Rpc`'s derived
@@ -191,6 +209,7 @@ fn analyzed(items: Vec<AnalyzeItem<'_>>) -> Vec<AnalyzeRecord> {
 #[trace("TC-687", "FR-232-AC-1")]
 #[test]
 fn a_dense_subjects_derived_items_settle_on_en6() {
+    let mut output_owner = output_owner();
     let world = rpc(4);
     let subject = ModelSubject {
         simulation: world.request(),
@@ -200,7 +219,7 @@ fn a_dense_subjects_derived_items_settle_on_en6() {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let reductions = Reductions::default();
-    let run = |at, item, certified| {
+    let run = |at, item, certified, owner: &mut OutputAdmission| {
         zone_run(
             &world,
             &written,
@@ -210,12 +229,14 @@ fn a_dense_subjects_derived_items_settle_on_en6() {
             at,
             item,
             certified,
+            owner,
         )
     };
     let mismatch = run(
         1,
         ZoneCheckItem::TimeLockFreedom,
         CertifiedItem::TimeLockFreedom,
+        &mut output_owner,
     )
     .err()
     .expect("a time-lock run is not the deadlock-freedom item's");
@@ -226,20 +247,25 @@ fn a_dense_subjects_derived_items_settle_on_en6() {
             kind: ItemKind::DeadlockFreedom
         }
     );
-    let records = analyzed(vec![
-        run(
-            1,
-            ZoneCheckItem::DeadlockFreedom,
-            CertifiedItem::DeadlockFreedom,
-        )
-        .expect("the deadlock-freedom run"),
-        run(
-            2,
-            ZoneCheckItem::TimeLockFreedom,
-            CertifiedItem::TimeLockFreedom,
-        )
-        .expect("the time-lock-freedom run"),
-    ]);
+    let records = analyzed(
+        vec![
+            run(
+                1,
+                ZoneCheckItem::DeadlockFreedom,
+                CertifiedItem::DeadlockFreedom,
+                &mut output_owner,
+            )
+            .expect("the deadlock-freedom run"),
+            run(
+                2,
+                ZoneCheckItem::TimeLockFreedom,
+                CertifiedItem::TimeLockFreedom,
+                &mut output_owner,
+            )
+            .expect("the time-lock-freedom run"),
+        ],
+        &mut output_owner,
+    );
     assert_eq!(
         records
             .iter()
@@ -321,17 +347,22 @@ fn a_tick_subjects_derived_items_route_to_en6_alone() {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let reductions = Reductions::default();
-    let records = analyzed(vec![zone_run(
-        &world,
-        &written,
-        &timed,
-        &reductions,
-        DEFAULT_MAX_CLOCKS,
-        1,
-        ZoneCheckItem::DeadlockFreedom,
-        CertifiedItem::DeadlockFreedom,
-    )
-    .expect("the deadlock-freedom run")]);
+    let mut output_owner = output_owner();
+    let records = analyzed(
+        vec![zone_run(
+            &world,
+            &written,
+            &timed,
+            &reductions,
+            DEFAULT_MAX_CLOCKS,
+            1,
+            ZoneCheckItem::DeadlockFreedom,
+            CertifiedItem::DeadlockFreedom,
+            &mut output_owner,
+        )
+        .expect("the deadlock-freedom run")],
+        &mut output_owner,
+    );
     let (backend, value) = settled(&records[0]);
     assert_eq!(backend, en6::BACKEND_ID);
     assert!(matches!(value, TerminalValue::Proved { .. }), "{value:?}");
@@ -353,6 +384,7 @@ fn a_derived_items_caller_limits_reach_en6() {
     let system = world.system();
     let reductions = Reductions::default();
     let deadlock = |written: &WrittenRequest<SubjectIdentity>, max_clocks: NonZeroU64| {
+        let mut output_owner = output_owner();
         let timed =
             TimedSystem::with_max_clocks(&system, "M", max_clocks).expect("a timed subject");
         let run = zone_run(
@@ -364,8 +396,9 @@ fn a_derived_items_caller_limits_reach_en6() {
             1,
             ZoneCheckItem::DeadlockFreedom,
             CertifiedItem::DeadlockFreedom,
+            &mut output_owner,
         );
-        run.map(|item| settled_owned(analyzed(vec![item]).remove(0)).1)
+        run.map(|item| settled_owned(analyzed(vec![item], &mut output_owner).remove(0)).1)
     };
 
     let one_state = written(
@@ -665,9 +698,7 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
     assert!(matches!(value, TerminalValue::Refuted), "{value:?}");
 
     let mut stale = none.model_item();
-    stale.replay = Box::new(|payload, cancel, _| {
-        crate::model_settle_support::replay(&at_two, payload, cancel)
-    });
+    stale.replay = Ok(at_two.replay_data());
     let reproduced = crate::model_settle_support::replay(
         &at_two,
         crate::model_settle_support::counterexample(&none),
@@ -676,11 +707,11 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
     .expect("replays");
     assert!(
         matches!(
-            reproduced.settlement,
-            ModelTraceSettlement::Reproduced { .. }
+            reproduced.settlement(),
+            ModelTraceObservation::Reproduced { .. }
         ),
         "the refutation reproduces under the other declaration: {:?}",
-        reproduced.settlement
+        reproduced.settlement()
     );
     assert!(matches!(
         (run(derived_model_item(none_item, none_obligation, stale).expect("the run")))
@@ -698,6 +729,7 @@ fn a_deadlock_verdict_is_joined_on_the_terminal_declaration() {
 #[trace("TC-1142", "FR-411-AC-6")]
 #[test]
 fn a_derived_run_settles_only_through_its_joined_adapter() {
+    let mut output_owner = output_owner();
     let counter = case(&counter_body(""), &[0]);
     let index = RequestIndex::new(1);
     assert_eq!(
@@ -714,18 +746,27 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let reductions = Reductions::default();
     let derived = &written_timers.items()[1];
+    let native = written_timers
+        .obligation(derived.index())
+        .expect("its obligation");
     let zone = TimedItem {
+        exploration: fsl_eval::simulation::ExplorationLimits::default(),
         request: ZoneCheckRequest {
             subject: &timed,
             item: ZoneCheckItem::DeadlockFreedom,
-            obligation: written_timers
-                .obligation(derived.index())
-                .expect("its obligation")
-                .clone(),
+            obligation: fsl_route::deadlock::ItemObligation {
+                subject: native
+                    .subject
+                    .to_settlement_scope(&mut output_owner)
+                    .expect("the original owner funds its scope"),
+                kind: native.kind.clone(),
+                reductions: native.reductions.clone(),
+            },
             limits: ZoneCheckLimits::default(),
             reductions: &reductions,
         },
         certificate: ZoneCertificateRequest {
+            identity: system.identity_limits(),
             subject: fsl_replay::checked_subject(&(timers.request()), Vec::new())
                 .expect("the zone subject names its package"),
             package_provision: Ok(Some(crate::timed_world::package_provision(
@@ -737,7 +778,9 @@ fn a_derived_run_settles_only_through_its_joined_adapter() {
             item: CertifiedItem::DeadlockFreedom,
         },
         certificate_limits: CertificateCheckLimits::default(),
-        replay: Box::new(|_, _, _| panic!("refused before it runs")),
+        replay: Err(fsl_replay::ReplayRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new("test", "refused-before-run"),
+        )),
     };
     assert_eq!(
         fsl_analyze::analyze::zone_item(index, zone).err(),
@@ -807,7 +850,8 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
             recompiled: when_key,
         },
     });
-    let deadlock = |written, check, timed, reductions| {
+    let mut output_owner = output_owner();
+    let deadlock = |written, check, timed, reductions, owner: &mut OutputAdmission| {
         zone_run(
             check,
             written,
@@ -817,15 +861,16 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
             1,
             ZoneCheckItem::DeadlockFreedom,
             CertifiedItem::DeadlockFreedom,
+            owner,
         )
     };
     assert_eq!(
-        deadlock(&written_none, &none, &when_timed, &swap).err(),
+        deadlock(&written_none, &none, &when_timed, &swap, &mut output_owner).err(),
         refused,
         "the reduced run's package alone differs"
     );
     assert_eq!(
-        deadlock(&written_none, &when, &none_timed, &plain).err(),
+        deadlock(&written_none, &when, &none_timed, &plain, &mut output_owner).err(),
         refused,
         "the certificate's package alone differs"
     );
@@ -847,16 +892,27 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
     let elsewhere_system = elsewhere.system();
     let elsewhere_timed = TimedSystem::new(&elsewhere_system, "M").expect("a timed subject");
     assert_eq!(
-        deadlock(&written_none, &elsewhere, &elsewhere_timed, &plain).err(),
+        deadlock(
+            &written_none,
+            &elsewhere,
+            &elsewhere_timed,
+            &plain,
+            &mut output_owner
+        )
+        .err(),
         Some(DerivedItemMismatch::OtherAnchor {
             index: written_none.items()[1].index(),
             occurrence: written_none.items()[1].occurrence().clone(),
         }),
         "a package of another model holds no `model_root` at the timers item's anchor"
     );
-    let records = analyzed(vec![
-        deadlock(&written_when, &when, &when_timed, &swap).expect("the reduced run")
-    ]);
+    let records = analyzed(
+        vec![
+            deadlock(&written_when, &when, &when_timed, &swap, &mut output_owner)
+                .expect("the reduced run"),
+        ],
+        &mut output_owner,
+    );
     let (backend, value) = settled(&records[0]);
     assert_eq!(backend, en6::BACKEND_ID);
     assert!(

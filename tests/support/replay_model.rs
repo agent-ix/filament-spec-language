@@ -66,23 +66,3 @@ pub(crate) fn replay_model_trace_with_temporal_selections(
         &filament_exact::Cancel::new(),
     )
 }
-
-pub(crate) fn replay_model_graph(
-    wire: fsl_replay::ReplayRequestWire,
-    provision: &fsl_package_base::PackageProvision,
-    subject: &fsl_replay::ModelTraceSubject,
-    limits: fsl_replay::ReplayLimits,
-) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
-    let packages = replay_model_packages(&wire);
-    fsl_replay::replay_model_graph(wire, &packages, subject, provision, limits)
-}
-
-pub(crate) fn replay_model_graph_from_package(
-    wire: fsl_replay::ReplayRequestWire,
-    supply: fsl_replay::HandoffSupply<'_>,
-    subject: &fsl_replay::ModelTraceSubject,
-    limits: fsl_replay::ReplayLimits,
-) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
-    let packages = replay_model_packages(&wire);
-    fsl_replay::replay_model_graph_from_package(wire, &packages, supply, subject, limits)
-}

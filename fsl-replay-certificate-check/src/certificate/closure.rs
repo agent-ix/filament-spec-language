@@ -151,6 +151,9 @@ pub enum ClosureRefusal {
     /// The item has no canonical translation.
     #[error(transparent)]
     Item(#[from] ItemRefusal),
+    /// Original admitted-package clause reconstruction denial.
+    #[error(transparent)]
+    NativeClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
     /// An owned key operation stopped before certificate acceptance.
     #[error(transparent)]
     KeyConstruction(ModelKeyError),
@@ -651,7 +654,7 @@ fn check_protocol(
 /// derives for every item today; an item that reads an effect must give the
 /// checker that set too, or its closure keys differ from the search's.
 /// The protocol system of `subject` over its source or package definition.
-fn new_protocol_system<'a, M: MemoryModel>(
+pub(crate) fn new_protocol_system<'a, M: MemoryModel>(
     model: ModelSystem<'a>,
     subject: &'a ProtocolSubject<'a>,
     memory: M,

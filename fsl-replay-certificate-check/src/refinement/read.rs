@@ -202,6 +202,7 @@ mod tests {
                 retained: None,
             },
             &payload,
+            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         );
         assert!(matches!(
             replay,

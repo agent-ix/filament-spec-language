@@ -297,17 +297,10 @@ fn analyze_case_items(
             _ => unreachable!(),
         };
         let occurrence = derived.occurrence().clone();
-        let case_ref = case;
-        let variant = protocol
-            .slots()
-            .repeats()
-            .iter()
-            .find(|candidate| candidate.node() == repeat)
-            .expect("repeat")
-            .loop_proof()
-            .expect("loop proof")
-            .variant();
+        let mut replay = case.replay_data("P");
+        replay.packet.occurrence_key = Some(occurrence);
         let item = ProtocolItem {
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request: ProtocolCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
@@ -334,22 +327,7 @@ fn analyze_case_items(
             )
             .expect("the protocol item names its package"),
             engines: Default::default(),
-            replay: Box::new(move |payload, _| {
-                let CounterexampleKind::LoopProof(proof) = &payload.kind else {
-                    panic!(
-                        "a loop-proof counterexample, not a guard failure: {:?}",
-                        payload.kind
-                    );
-                };
-                if let Some((expected_kind, failure)) = expected_failure {
-                    if kind == expected_kind {
-                        assert_eq!(proof.failure, failure);
-                    }
-                }
-                case_ref.replay_at_occurrence("P", payload.clone(), &[], occurrence).inspect_err(|refusal| {
-                    eprintln!("{kind:?} replay refused for variant {variant:?}: {refusal}; debug: {refusal:?}");
-                })
-            }),
+            replay: Ok(replay),
         };
         indexes.push((kind, derived.index()));
         items.push(
@@ -371,6 +349,24 @@ fn analyze_case_items(
         )
         .expect("the declared analysis output allowance admits this request")
     };
+    for record in &records {
+        if let Some(payload) = record.protocol_counterexample() {
+            let CounterexampleKind::LoopProof(proof) = &payload.kind else {
+                panic!(
+                    "a loop-proof counterexample, not a guard failure: {:?}",
+                    payload.kind
+                );
+            };
+            if let Some((expected_kind, failure)) = expected_failure {
+                if indexes
+                    .iter()
+                    .any(|(kind, index)| *kind == expected_kind && *index == record.request_index)
+                {
+                    assert_eq!(proof.failure, failure);
+                }
+            }
+        }
+    }
     let (terminals, counterexamples) = split_records(records, &case.checked);
     assert_eq!(
         terminals.len(),

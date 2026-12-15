@@ -99,9 +99,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_engine_kernel::model_check::protocol_certificate::{
-    check_item, clause_claim, package_provision_for_subject,
-};
+use fsl_engine_kernel::model_check::protocol_certificate::{check_item, clause_claim};
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
     translate_counted, translate_per_activation, Atom, AutomatonError, AutomatonKind, BoundedState,
@@ -280,7 +278,7 @@ impl<'a> ModelCheckRequest<'a> {
     {
         Some(CertificateRequest {
             subject: subject_builder(subject)?,
-            package_provision: package_provision_for_subject(subject, temporal_clock_selections),
+            package_provision: Ok(None),
             temporal_clock_selections,
             item: Self::check_item(item, claim)?,
             smt_encoding,

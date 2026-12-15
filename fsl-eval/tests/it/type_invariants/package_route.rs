@@ -480,3 +480,98 @@ fn the_state_object_types_pay_the_invocations_native_ledger() {
         }
     });
 }
+
+#[trace("FR-1044-AC-16", "FR-1051-AC-43")]
+#[test]
+fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    use fsl_eval::simulation::model::PendingPackageForm;
+
+    let documents = with_snapshot(&package_fixture(|_| {}), &[]);
+    with_bare(&documents, |bare| {
+        let live = Cancel::new();
+        let mut ledger = NativeJoinBudget::new(1 << 40, u64::MAX);
+        let build = |ledger: &mut NativeJoinBudget, cancel: &Cancel| {
+            PackageModelInput::of_with_native_budget(
+                bare,
+                &documents.packages,
+                ModelNormalizationLimits::default(),
+                cancel,
+                Some(ledger),
+            )
+            .map(|input| input.state_clauses().len())
+        };
+        let ordinary = PackageModelInput::of(
+            bare,
+            &documents.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("ordinary reconstruction admits");
+        assert_eq!(
+            build(&mut ledger, &live).unwrap(),
+            ordinary.state_clauses().len()
+        );
+        let first = ledger.consumed();
+        assert!(
+            first.work > 0,
+            "actual type-environment construction charges work"
+        );
+        build(&mut ledger, &live).unwrap();
+        assert!(
+            ledger.consumed().work > first.work,
+            "a repeated read charges the same ledger"
+        );
+
+        let mut exhausted = NativeJoinBudget::new(7, u64::MAX);
+        exhausted
+            .accounted_charge(
+                NativeJoinChargeKind::Work,
+                7,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::PreparationOutput(0),
+                    form: "preceding-invocation-work",
+                },
+            )
+            .unwrap();
+        let first_denial = match build(&mut exhausted, &live) {
+            Err(PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(
+                error,
+            ))) => error,
+            other => panic!("the first unpaid environment charge remains native: {other:?}"),
+        };
+        match first_denial.native() {
+            fsl_package::NativeJoinFailure::Rows(error) => {
+                assert_eq!(error.denied(), exhausted.first_unpaid());
+                assert_eq!(error.configured_bound(), Some(7));
+                assert_eq!(error.locus().unwrap().form, "bare-world-type-environment");
+            }
+            other => panic!("the owning world read retains its first unpaid charge: {other:?}"),
+        }
+        assert_eq!(exhausted.consumed().work, 7);
+
+        let cancelled = Cancel::new();
+        cancelled.cancel(CancelCause::Deadline);
+        match build(&mut exhausted, &cancelled) {
+            Err(PendingPackageForm::World(fsl_package::BareSelectionFailure::NativeJoin(
+                error,
+            ))) => {
+                assert_eq!(error, first_denial);
+            }
+            other => panic!("the unpaid ledger charge precedes cancellation: {other:?}"),
+        }
+        assert_eq!(
+            cancelled.tripped(),
+            None,
+            "the first denial returns before the next native cancellation poll"
+        );
+        let mut original = NativeJoinBudget::new(1 << 40, u64::MAX);
+        match build(&mut original, &cancelled) {
+            Err(PendingPackageForm::Operations(error)) => assert_eq!(
+                error.errors()[0].cause.catalog_code().code(),
+                fsl_foundation::diagnostic::Code::StageLimitExceeded.as_str(),
+            ),
+            other => panic!("the original cancellation stops the type declaration: {other:?}"),
+        }
+        assert_eq!(cancelled.tripped(), Some(CancelCause::Deadline));
+    });
+}

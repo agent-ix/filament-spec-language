@@ -42,7 +42,7 @@ const OTHER: &str = "test/vault-other";
 const OTHER_ALIAS: &str = "N";
 
 /// Explicit output allowance for one native SMT settlement in this fixture.
-fn settlement_output_owner() -> fsl_foundation::budget::OutputAdmission {
+pub(crate) fn settlement_output_owner() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 1_000_000_000,
         output_bytes: 1_000_000,

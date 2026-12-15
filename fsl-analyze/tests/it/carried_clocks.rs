@@ -10,7 +10,7 @@ use std::num::NonZeroU64;
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
 use fsl_replay::{
-    CertificateMember, CertificateRule, CounterexampleKind, ModelTraceSettlement, ModelTraceValue,
+    CertificateMember, CertificateRule, CounterexampleKind, ModelTraceObservation, ModelTraceValue,
     ZoneCertificateVerdict,
 };
 use ix_trace_rs::trace;
@@ -121,7 +121,7 @@ fn a_clock_carried_into_a_compared_field_keeps_its_bound() {
         let run = payload(&world, steps, CounterexampleKind::Formula, None);
         assert!(matches!(
             replay(&world, &run).expect("replays"),
-            ModelTraceSettlement::Reproduced {
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 trace_position: Some(3),
             }

@@ -329,23 +329,9 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
-    settle_refinement_safety(
-        outcome.safety,
-        &ModelCheckLimits::default(),
-        &SimulationCertificateRequest {
-            concrete_protocol_binding: None,
-            abstract_protocol_binding: None,
-            concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
-                .expect("the concrete input names its package"),
-            refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
-            abstract_initial: vec![initial.clone()].into(),
-        },
-        &mut output_admission,
-        &Cancel::new(),
-        |payload| replay_refinement_trace(&replay_request, payload),
-    )
-    .expect("the fixture native construction succeeds")
-    .value
+    settle_refinement_safety(outcome.safety, &replay_request, &mut output_admission)
+        .expect("the fixture native construction succeeds")
+        .value
 }
 
 /// A stand-in for CG's SMT backend (ADR-018 EN-2, EN-3), registered from a

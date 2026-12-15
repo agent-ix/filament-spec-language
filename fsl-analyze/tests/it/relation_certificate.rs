@@ -148,21 +148,28 @@ impl Fixture {
         limits: ModelCheckLimits,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> fsl_replay::HyperRecord {
-        let request = ProductClosureRequest {
-            subject: self.checked_subject(),
-            meter: UNLIMITED,
+        let cancel = Cancel::new();
+        let request = fsl_replay::HyperSettlementRequest {
+            replay: fsl_replay::HyperReplayRequest {
+                subject: self.checked_subject(),
+                instance: Vec::new(),
+                meter: UNLIMITED,
+                identity: limits.identity,
+                max_witness_set: limits.max_witness_set,
+                max_states: u64::try_from(limits.limits.max_states)
+                    .expect("fixture state bound fits u64"),
+                cancel: &cancel,
+            },
+            limits,
+            requested: &[ModelCheckLimit::MaxRelationTuples],
         };
         settle_hyper_check(
             HyperOutcome::Holds {
                 certificates: vec![proof],
                 stats: RunStats::default(),
             },
-            &limits,
-            &[ModelCheckLimit::MaxRelationTuples],
-            Some(&request),
+            &request,
             output_owner,
-            &Cancel::new(),
-            |_, _| panic!("a holding certificate never replays a counterexample"),
         )
         .expect("certificate settles")
     }
@@ -877,8 +884,8 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
     )
     .expect("nonleast result edge replays");
     assert!(matches!(
-        replay,
-        fsl_replay::ModelTraceSettlement::Reproduced {
+        replay.observation(),
+        fsl_replay::ModelTraceObservation::Reproduced {
             value: fsl_replay::ModelTraceValue::Truth(false),
             ..
         }
@@ -1201,7 +1208,10 @@ fn hp1_check_below_the_identity_bound_refuses_with_the_typed_limit() {
             Err(fsl_replay::ProductClosureRefusal::Identity(
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
             )) => {
-                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(
+                    exceeded.setting(),
+                    fsl_foundation::Setting::IdentityInputBytes
+                );
                 assert_eq!(exceeded.configured_bound(), bound);
                 assert!(exceeded.actual() > u128::from(bound), "bound {bound}");
             }

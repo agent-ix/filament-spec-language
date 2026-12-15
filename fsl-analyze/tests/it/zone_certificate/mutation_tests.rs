@@ -256,6 +256,7 @@ fn check_fixture(claim_name: &str, route: &str, run: Run) {
                                      package_provision| {
         check_zone_certificate(
             ZoneCertificateRequest {
+                identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                     .expect("the zone subject names its package"),
                 package_provision,

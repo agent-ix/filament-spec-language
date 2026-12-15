@@ -101,11 +101,13 @@ fn settle(
     let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
     settle_refinement_safety(
         outcome,
-        &ModelCheckLimits::default(),
-        &certified,
+        &fsl_replay::RefinementReplayRequest {
+            subject: certified,
+            limits: ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            retained: None,
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |payload| replay(world, payload),
     )
     .expect("the fixture native construction succeeds")
 }

@@ -36,9 +36,9 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay::{
-    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject, ReplayLimits,
-    ReplayRefusal, ResultLabel, TemporalCounterexample,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation, ModelTraceRefusal,
+    ModelTraceReplayResult, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject,
+    ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
 
 use filament_checked::model::protocol::CheckedProtocolTarget;
@@ -283,24 +283,36 @@ impl Chatter {
         );
         let mut output_owner =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let certificate = fsl_analyze::model_check::protocol_certificate_request(
+            self.subject(),
+            &[],
+            self.item(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package");
+        let node = &self.checked.checked().temporal_clauses()[self.clause_index];
+        let clause_node = node.identity().clone();
+        let occurrence = OccurrenceKey::new(clause_node.clone(), node.claim().clone());
+        let replay = crate::model_settle_support::source_trace_data(
+            &self.checked,
+            unit_text(&self.body).as_bytes(),
+            clause_node,
+            occurrence,
+            &[],
+        );
         fsl_replay::settle_protocol_check_with_source(
             outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::protocol_certificate_request(
-                self.subject(),
-                &[],
-                self.item(),
-                None,
-                None,
-                None,
-                None,
-            )
-            .expect("the protocol item names its package"),
-            &mut output_owner,
-            &Cancel::new(),
-            |payload, _replay_owner: &mut fsl_foundation::budget::OutputAdmission| {
-                self.replay(payload)
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate: &certificate,
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                replay: Ok(replay),
+                cancel: &Cancel::new(),
             },
+            &mut output_owner,
         )
         .expect("the fixture native construction succeeds")
     }
@@ -568,7 +580,10 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
         .replay(counterexample.as_ref())
         .expect("the lasso replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 

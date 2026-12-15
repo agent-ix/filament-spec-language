@@ -47,6 +47,8 @@ const CLASSES: Classes = Classes {
         "refinement/**",
         "model_check/refinement_replay.rs",
         "model_check/refinement_replay/subject.rs",
+        "model_check/refinement_replay/initial_hypotheses.rs",
+        "model_check/refinement_replay/initial_verdict_tests.rs",
         "contract_check.rs",
         "contract_check/**",
     ],
@@ -131,6 +133,8 @@ const CLASSES: Classes = Classes {
         "spine/compile.rs",
         "compile_entry.rs",
         "source_replay.rs",
+        "settlement_replay.rs",
+        "graph_settlement_replay.rs",
         "composite.rs",
         "exact_probabilistic.rs",
         "probability_certificate_data.rs",
@@ -188,6 +192,7 @@ const CLASSES: Classes = Classes {
         "model_check/smt_query.rs",
         "model_check/state_graph.rs",
         "model_check/subject_identity.rs",
+        "model_check/subject_identity/settlement_scope.rs",
         "model_check/trace_engine/**",
         "monitor_plan.rs",
         "not_digitisable.rs",
@@ -201,6 +206,7 @@ const CLASSES: Classes = Classes {
         "outcome/front_end_refusal.rs",
         "outcome/front_end_refusal/causes.rs",
         "outcome/front_end_refusal/messages.rs",
+        "outcome/front_end_refusal/messages/detail.rs",
         "outcome/front_end_refusal/owned.rs",
         "outcome/front_end_refusal/types.rs",
         "outcome/diagnostic.rs",
@@ -466,6 +472,14 @@ const fn module(
     }
 }
 
+// Native task lowering stays producer code after the semantic row is retired.
+const MODEL_PRODUCER_EXCLUSIONS: &[&str] = &[
+    "S-5",
+    "fsl-eval/src/simulation/model/task_automaton.rs",
+    "fsl-eval/src/simulation/model/task_key.rs",
+    "fsl-eval/src/simulation/model/task_product.rs",
+];
+
 const BASE: &[BaseRow] = &[
     whole(
         "B-1",
@@ -513,8 +527,12 @@ const BASE: &[BaseRow] = &[
         "B-4",
         &["filament_exact", "num_bigint", "num_integer", "num_traits"],
     ),
-    module("B-5", &["fsl_eval::simulation"], &["S-5"]),
-    module("B-6", &["fsl_eval::simulation::model"], &["S-5", "S-8"]),
+    module("B-5", &["fsl_eval::simulation"], MODEL_PRODUCER_EXCLUSIONS),
+    module(
+        "B-6",
+        &["fsl_eval::simulation::model"],
+        MODEL_PRODUCER_EXCLUSIONS,
+    ),
     module("B-7", &["fsl_eval::simulation::protocol"], &["S-9"]),
     module("B-8", &["fsl_eval::model_subject"], &[]),
     BaseRow {
@@ -665,6 +683,20 @@ const fn row(
 
 const EXCEPTIONS: &[ExceptionRow] = &[
     row(
+        "O-10",
+        Rule::ProducerObject,
+        &[
+            (
+                "step_safety.rs",
+                &["fsl-replay-settle/src/model_check/step_safety.rs"],
+            ),
+            (
+                "planner/transfer.rs",
+                &["fsl-replay-planner/src/planner/transfer.rs"],
+            ),
+        ],
+    ),
+    row(
         "S-1",
         Rule::SharedSemantics,
         &[
@@ -695,25 +727,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         &[
             ("fsl_eval::temporal", &["fsl_eval::temporal"]),
             ("fsl_eval::value", &["fsl_eval::value"]),
-        ],
-    ),
-    row(
-        "S-8",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::simulation::model", &[]),
-            (
-                "task_automaton.rs",
-                &["fsl-eval/src/simulation/model/task_automaton.rs"],
-            ),
-            (
-                "task_key.rs",
-                &["fsl-eval/src/simulation/model/task_key.rs"],
-            ),
-            (
-                "task_product.rs",
-                &["fsl-eval/src/simulation/model/task_product.rs"],
-            ),
         ],
     ),
     row(
@@ -797,7 +810,44 @@ pub(crate) const FSL: Policy = Policy {
         "FiniteQuantifier",
     ],
     check_entries: lists::CHECK_ENTRIES,
-    settlement_entries: &["fsl_replay_planner::planner::transfer::settle_transfer"],
+    settlement_entries: &[
+        "fsl_replay_settle::model_check::settle::settle_model_check",
+        "fsl_replay_settle::model_check::settle::settle_model_check_with_source",
+        "fsl_replay_settle::model_check::settle::settle_model_check_over_stutter_closure",
+        "fsl_replay_settle::model_check::settle::settle_protocol_check",
+        "fsl_replay_settle::model_check::settle::settle_protocol_check_with_source",
+        "fsl_replay_settle::model_check::settle::settle_protocol_verdict_before_diagnostics",
+        "fsl_replay_settle::model_check::settle::settle_global_conformance",
+        "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check",
+        "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with_source",
+        "fsl_replay_settle::model_check::hyper_settle::settle_model_relation_check",
+        "fsl_replay_settle::model_check::hyper_settle::settle_package_hyper_check",
+        "fsl_replay_settle::model_check::graph_settle::settle_state_graph",
+        "fsl_replay_settle::model_check::refinement_settle::settle_refinement",
+        "fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety",
+        "fsl_replay_settle::model_check::refinement_settle::settle_refinement_with_assumption_replay",
+        "fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety_with_assumption_replay",
+        "fsl_replay_settle::settle::zone_check::settle_zone_check",
+        "fsl_replay_settle::settle::zone_check::settle_timed_refinement",
+        "fsl_replay_settle::model_check::step_safety::settle_step_records",
+        "fsl_replay_settle::model_check::settle::settle_smt_proof",
+        "fsl_replay_settle::model_check::settle::settle_smt_proof_with_evidence",
+        "fsl_replay_settle::model_check::hyper_settle::settle_hyper_smt",
+        "fsl_replay_settle::model_check::existential_settle::settle_existential",
+        "fsl_replay_settle::model_check::existential_settle::settle_package_existential",
+        "fsl_replay_planner::planner::transfer::settle_transfer",
+    ],
+    replay_decision_types: &[
+        "ModelTraceReplayResult",
+        "ModelTraceSettlement",
+        "ModelTraceObservation",
+        "GraphReplayResult",
+        "GraphReplaySettlement",
+        "ProtocolReplayResult",
+        "ProtocolReplaySettlement",
+        "RefinementTraceSettlement",
+        "RetainedRefinementTraceSettlement",
+    ],
     route_rules: rules::RULES,
     settlement_decisions: &[
         "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with",

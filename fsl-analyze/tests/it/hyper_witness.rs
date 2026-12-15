@@ -26,9 +26,9 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
     HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperStep, IncompleteCause,
-    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelTraceRefusal, ModelTraceSettlement,
-    ModelTraceValue, ReachedLimit, ReplayRefusal, TerminalValue, UndecidedCause,
-    DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WITNESS_SET,
+    InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelTraceObservation, ModelTraceRefusal,
+    ModelTraceSettlement, ModelTraceValue, ReachedLimit, ReplayRefusal, TerminalValue,
+    UndecidedCause, DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WITNESS_SET,
 };
 use ix_trace_rs::trace;
 
@@ -1258,8 +1258,8 @@ fn an_undefined_existential_match_counterexample_replays_and_needs_its_existenti
         panic!("expected an undefined-evaluation counterexample");
     };
     assert!(
-        matches!(world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceSettlement::Reproduced { value: ModelTraceValue::HyperUndefined(value), trace_position: Some(1) } if value == claimed)
+        matches!(world.replay(&counterexample).expect("the replay settles").into_observation(),
+        ModelTraceObservation::Reproduced { value: ModelTraceValue::HyperUndefined(value), trace_position: Some(1) } if value == claimed)
     );
 
     let mut universal_only = counterexample;
@@ -1676,6 +1676,7 @@ fn a_later_instance_violated_earlier_does_not_displace_the_first() {
     };
     *position = 0;
     counterexample.trace_position = 0;
+    let selected_instance = counterexample.instance.clone();
     let limits = ModelCheckLimits::default();
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
@@ -1683,14 +1684,17 @@ fn a_later_instance_violated_earlier_does_not_displace_the_first() {
             output_bytes: 16_777_216,
         },
     );
+    let cancel = Cancel::new();
+    let mut replay = world.replay_request(&cancel);
+    replay.instance = selected_instance;
     let record = fsl_replay::settle_hyper_check(
         outcome,
-        &limits,
-        &[],
-        None,
+        &fsl_replay::HyperSettlementRequest {
+            replay,
+            limits,
+            requested: &[],
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _owner| world.replay(counterexample),
     )
     .expect("the outcome settles");
     assert!(

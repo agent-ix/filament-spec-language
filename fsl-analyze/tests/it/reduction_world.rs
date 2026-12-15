@@ -13,7 +13,6 @@
 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
-use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
@@ -33,7 +32,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     settle_model_check, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceSettlement, ModelTraceSubject, QualifiedName, ReplayLimits, ReplayRequestWire,
+    ModelTraceObservation, ModelTraceSubject, QualifiedName, ReplayLimits, ReplayRequestWire,
     ReplaySource, StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope,
     WitnessPacket,
 };
@@ -538,23 +537,13 @@ impl World {
             fsl_replay::SmtEncodingLimits::default(),
         )
         .expect("the certificate request names the subject's package and clause");
-        let unit = self.replay_unit();
-        let trace_subject = self.trace_subject();
-        let identity = clause_identity(&self.package, clause_index);
         let model_item = fsl_analyze::analyze::ModelItem {
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             request,
             stutter_closure: false,
             certificate,
             engines: Default::default(),
-            replay: Box::new(|counterexample, cancel, _owner| {
-                replay_unit_result(
-                    &unit,
-                    &trace_subject,
-                    counterexample.clone(),
-                    Some(identity),
-                    cancel,
-                )
-            }),
+            replay: Ok(self.replay_data(clause_index)),
         };
         let analyze_item =
             fsl_analyze::analyze::model_item(fsl_foundation::RequestIndex::new(0), model_item)
@@ -661,10 +650,11 @@ pub(crate) fn replay_unit(
     subject: &ModelTraceSubject,
     payload: TemporalCounterexample,
     clause: Option<(NodeKey, OccurrenceKey)>,
-) -> ModelTraceSettlement {
+) -> ModelTraceObservation {
     replay_unit_result(unit, subject, payload, clause, &Cancel::new())
         .expect("the counterexample replays")
-        .settlement
+        .into_observations()
+        .0
 }
 
 /// [`replay_unit`]'s whole result, as the replay `settle_model_check` takes.
@@ -774,6 +764,24 @@ pub(crate) fn replay_unit_result(
 }
 
 impl World {
+    /// Retain this fixture's original observation identity and source acquisition.
+    fn replay_data(&self, clause: usize) -> fsl_replay::TraceReplayData<'static> {
+        let unit = self.replay_unit();
+        let (node, occurrence) = clause_identity(&self.package, clause);
+        let mut data = crate::model_settle_support::source_trace_data(
+            &self.package,
+            unit.text,
+            node,
+            occurrence,
+            &unit.temporal_clock_selections,
+        );
+        data.observation
+            .as_mut()
+            .expect("the fixture's observation is selected")
+            .identity = "ix://test/observation/reduction-world".to_owned();
+        data
+    }
+
     fn replay_unit(&self) -> ReplayUnit<'_> {
         ReplayUnit {
             checked: &self.package,
@@ -805,63 +813,11 @@ impl World {
     }
 
     /// FR-128: replay `payload`, a deadlock-freedom counterexample.
-    pub(crate) fn replay(&self, payload: TemporalCounterexample) -> ModelTraceSettlement {
+    pub(crate) fn replay(&self, payload: TemporalCounterexample) -> ModelTraceObservation {
         replay_unit(&self.replay_unit(), &self.trace_subject(), payload, None)
     }
 
-    /// FR-127: settle a clause outcome and expose how many times its replay
-    /// callback ran for tests that assert replay is part of settlement.
-    pub(crate) fn settle_clause_with_replay_count(
-        &self,
-        clause: usize,
-        atoms: Vec<Atom>,
-        outcome: ModelCheckOutcome,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> (fsl_replay::ModelCheckRecord, usize) {
-        let letters = Letters::new(self, clause, atoms);
-        let unit = self.replay_unit();
-        let replay_count = Cell::new(0usize);
-        let record = settle_model_check(
-            outcome,
-            &ModelCheckLimits::default(),
-            &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                fsl_analyze::analyze::checked_model_subject,
-                &self.subject(),
-                &[],
-                &ModelCheckItem::Clause {
-                    clause: &self.extra.clauses[clause],
-                    letters: &letters,
-                },
-                Some(
-                    &fsl_analyze::model_check::ModelCheckRequest::clause_claim(
-                        &self.subject(),
-                        &self.extra.clauses[clause],
-                    )
-                    .expect("the package lists the clause"),
-                ),
-                fsl_replay::SmtEncodingLimits::default(),
-            )
-            .expect("the certificate request names the subject's package and clause"),
-            output_owner,
-            &Cancel::new(),
-            |counterexample, _owner| {
-                replay_count.set(replay_count.get().saturating_add(1));
-                replay_unit_result(
-                    &unit,
-                    &self.trace_subject(),
-                    counterexample.clone(),
-                    Some(clause_identity(&self.package, clause)),
-                    &Cancel::new(),
-                )
-            },
-        )
-        .expect("the fixture native construction succeeds");
-        (record, replay_count.get())
-    }
-
-    /// FR-127: `outcome` of clause `clause` (its atoms read by `atoms`)
-    /// settled through `settle_model_check`, a refutation by replaying its
-    /// counterexample through FR-128.
+    /// FR-127: settle the original clause through independent native replay.
     pub(crate) fn settle_clause(
         &self,
         clause: usize,
@@ -869,8 +825,39 @@ impl World {
         outcome: ModelCheckOutcome,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> fsl_replay::ModelCheckRecord {
-        self.settle_clause_with_replay_count(clause, atoms, outcome, output_owner)
-            .0
+        let letters = Letters::new(self, clause, atoms);
+        let record = settle_model_check(
+            outcome,
+            fsl_replay::ModelSettlementRequest {
+                limits: &ModelCheckLimits::default(),
+                certificate:
+                    &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                        fsl_analyze::analyze::checked_model_subject,
+                        &self.subject(),
+                        &[],
+                        &ModelCheckItem::Clause {
+                            clause: &self.extra.clauses[clause],
+                            letters: &letters,
+                        },
+                        Some(
+                            &fsl_analyze::model_check::ModelCheckRequest::clause_claim(
+                                &self.subject(),
+                                &self.extra.clauses[clause],
+                            )
+                            .expect("the package lists the clause"),
+                        ),
+                        fsl_replay::SmtEncodingLimits::default(),
+                    )
+                    .expect("the certificate request names the subject's package and clause"),
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                reading: None,
+                replay: Ok(self.replay_data(clause)),
+                cancel: &Cancel::new(),
+            },
+            output_owner,
+        )
+        .expect("the fixture native construction succeeds");
+        record
     }
 
     /// FR-128: replay `payload` under the checked clause's own atoms.
@@ -878,7 +865,7 @@ impl World {
         &self,
         clause: usize,
         payload: TemporalCounterexample,
-    ) -> ModelTraceSettlement {
+    ) -> ModelTraceObservation {
         replay_unit(
             &self.replay_unit(),
             &self.trace_subject(),

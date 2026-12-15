@@ -144,11 +144,13 @@ fn settle(subject: &Subject<'_>, outcome: SafetyOutcome) -> ModelCheckRecord<Con
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
     settle_refinement_safety(
         outcome,
-        &limits,
-        &certified(subject),
+        &fsl_replay::RefinementReplayRequest {
+            subject: certified(subject),
+            limits,
+            cancel: &Cancel::new(),
+            retained: None,
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |payload| replay(subject, payload),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -493,11 +495,13 @@ fn settle_item(subject: &Subject<'_>, outcome: RefinementOutcome) -> RefinementR
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
     settle_refinement(
         outcome,
-        &limits,
-        &certified(subject),
+        &fsl_replay::RefinementReplayRequest {
+            subject: certified(subject),
+            limits,
+            cancel: &Cancel::new(),
+            retained: None,
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |payload| replay(subject, payload),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -530,11 +534,8 @@ fn protocol_refinement_replay_disagreement_retains_target_assumptions_and_failur
             safety,
             liveness: None,
         },
-        &request.limits,
-        &request.subject,
+        &request,
         &mut owner,
-        request.cancel,
-        |payload| replay_refinement_trace(&request, payload),
     )
     .expect("the original settlement is retained");
     assert_eq!(record.record.label, ResultLabel::Inconclusive);

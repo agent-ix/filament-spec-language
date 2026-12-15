@@ -95,6 +95,7 @@ fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
         let native = fsl_replay::read_stored_certificate(certificate).expect("native zones");
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
+                identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap(),
                 package_provision: Ok(None),
                 model: "M",
@@ -216,6 +217,7 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
             }
             fsl_replay::check_state_graph_certificate(
                 ZoneCertificateRequest {
+                    identity: world.system().identity_limits(),
                     subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
                     package_provision: Ok(None),
                     model: "M",
@@ -323,6 +325,7 @@ fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
         }
         let result = fsl_replay::check_state_graph_certificate(
             ZoneCertificateRequest {
+                identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
                 package_provision: Ok(None),
                 model: "M",
@@ -417,6 +420,7 @@ fn state_graph_scope_admission_precedes_the_written_reference_check() {
             }
             let result = fsl_replay::check_state_graph_certificate(
                 ZoneCertificateRequest {
+                    identity: world.system().identity_limits(),
                     subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
                     package_provision: Ok(None),
                     model: "M",

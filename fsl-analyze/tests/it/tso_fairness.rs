@@ -638,13 +638,20 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let method = ModelCheckLimits::default();
+    let subject = unit.tso();
+    let certificate = unit.certificate_request(&subject, unit.item());
+    let cancel = Cancel::new();
     let record = settle_protocol_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &unit.certificate_request(&unit.tso(), unit.item()),
+        fsl_replay::ProtocolSettlementRequest {
+            certificate: &certificate, limits: &method, cancel: &cancel,
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "fixture", "diagnostic-lasso-requires-no-standard-replay",
+            ))),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a diagnostic lasso must not enter standard replay"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1031,12 +1038,12 @@ fn a_false_liveness_claim_with_a_cut_store_is_refuted_by_a_replayable_lasso() {
     let replay = unit
         .replay_with_store_buffer(&unit.tso(), *counterexample, Some(1))
         .expect("the genuine lasso replays at the same store-buffer bound");
-    let fsl_replay::ModelTraceSettlement::Reproduced {
+    let fsl_replay::ModelTraceObservation::Reproduced {
         value,
         trace_position: actual_position,
-    } = &replay.settlement
+    } = replay.settlement()
     else {
-        panic!("the genuine lasso reproduces: {:?}", replay.settlement);
+        panic!("the genuine lasso reproduces: {:?}", replay.settlement());
     };
     assert!(matches!(value, fsl_replay::ModelTraceValue::Truth(false)));
     assert_eq!(*actual_position, trace_position);
@@ -1107,7 +1114,7 @@ static UNDEFINED_AT_ONE: UndefinedAtOne = UndefinedAtOne;
 #[trace("TC-539")]
 #[test]
 fn a_protocol_clauses_undefined_evaluation_replays() {
-    use fsl_replay::{DisagreementCause, ModelTraceSettlement, ModelTraceValue, UndefinedLocus};
+    use fsl_replay::{DisagreementCause, ModelTraceObservation, ModelTraceValue, UndefinedLocus};
     let claim = SETTLES.replace("k.r1 = 1", "undefined_at_one(k.r1)");
     let body = contracts()
         + "function undefined_at_one using v(n: Integer): Boolean pure { 1 mod (1 - n) = 1 }\n"
@@ -1129,10 +1136,13 @@ fn a_protocol_clauses_undefined_evaluation_replays() {
     };
     assert!(matches!(claimed.site.locus, UndefinedLocus::Atom(_)));
     let settle = |payload: TemporalCounterexample<ProtocolTransition>| {
-        unit.replay(&[], payload).expect("replays").settlement
+        unit.replay(&[], payload)
+            .expect("replays")
+            .into_observations()
+            .0
     };
     let settlement = settle(payload.clone());
-    let ModelTraceSettlement::Reproduced {
+    let ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Undefined(actual),
         trace_position,
     } = settlement
@@ -1161,7 +1171,7 @@ fn a_protocol_clauses_undefined_evaluation_replays() {
         assert!(
             matches!(
                 settle(payload),
-                ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+                ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
             ),
             "an altered undefined evaluation is a disagreement"
         );
@@ -1500,6 +1510,7 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
     let unit = Unit::new(&sb_run("", "", ""), AT_MOST_ONE, &AT_MOST);
     let tso = unit.tso();
     let mut item = ProtocolItem {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -1517,7 +1528,12 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
         },
         certificate: unit.certificate_request(&tso, unit.item()),
         engines: Default::default(),
-        replay: Box::new(|_, _owner| panic!("a stopped run has no counterexample")),
+        replay: Err(fsl_replay::ReplayRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "test",
+                "stopped-run-replay-not-demanded",
+            ),
+        )),
     };
     assert!(item.engines.set(Setting::AnalysisRetainedBytes, 1));
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(

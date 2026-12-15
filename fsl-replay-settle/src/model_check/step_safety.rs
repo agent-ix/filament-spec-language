@@ -17,31 +17,31 @@
 
 use filament_exact::{Cancel, NodeKey};
 
-use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
-use fsl_replay_certificate_check::certificate::smt::{
-    check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
-};
-use fsl_replay_base::limits::CertificateCheckLimits;
-use fsl_replay_base::proof_result::certificate_locus::{CertificateLocus, QueryPart};
-use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
-use fsl_replay_engine::execute::ReplayRefusal;
 use crate::model_check::settle::{
     row_inconclusive, row_proof, row_refused, row_refuted, row_stopped_run,
 };
-use fsl_replay_base::model_check::settle::vocabulary::Row;
 use crate::model_check::step_settle::{
     settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_replay_base::limits::CertificateCheckLimits;
+use fsl_replay_base::model_check::settle::vocabulary::Row;
 use fsl_replay_base::outcome::ItemLabel;
+use fsl_replay_base::proof_result::certificate_locus::{CertificateLocus, QueryPart};
+use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+use fsl_replay_base::proof_result::verdict_label::Truth;
 use fsl_replay_base::proof_result::{
-    Certification, InconclusiveCause, ProofBasis, SettlementBasis,
-    SharedCertificateLocus, TerminalValue,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis, SharedCertificateLocus,
+    TerminalValue,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::proof_result::verdict_label::Truth;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
+use fsl_replay_certificate_check::certificate::smt::{
+    check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
+};
+use fsl_replay_engine::execute::ReplayRefusal;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -147,8 +147,7 @@ impl StepRecordVerdict {
 }
 
 /// What FR-314 made of a refinement's SMT certificate, for its records.
-#[derive(Debug)]
-pub struct StepCertification {
+pub struct StepCertification<'r, 'p> {
     /// The standing of every record the check did not reject.
     standing: BackendCertificate,
     /// The rejection, and the index of the record of its part (0 the
@@ -156,6 +155,42 @@ pub struct StepCertification {
     rejected: Option<(CertificateRule, SharedCertificateLocus, Option<usize>)>,
     /// The one owner retained through terminal projection of every row.
     output_owner: OutputAdmission,
+    /// The exact SMT request checked by the certification entry.
+    selection: Option<&'r RefinementSmtRequest<'p>>,
+    cancel: Option<&'r Cancel>,
+}
+
+impl std::fmt::Debug for StepCertification<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StepCertification")
+            .field("standing", &self.standing)
+            .field("rejected", &self.rejected)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Candidate data for the original Base query, never a replay decision.
+pub struct InitialRefinementReplay<'a> {
+    /// The original Initial record, which is record zero.
+    #[cfg(feature = "test-support")]
+    pub record: usize,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) record: usize,
+    /// The original backend query part; only Base is Initial evidence.
+    #[cfg(feature = "test-support")]
+    pub query: QueryPart,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) query: QueryPart,
+    /// Initial index retained from the original query's candidate.
+    #[cfg(feature = "test-support")]
+    pub initial: usize,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) initial: usize,
+    /// The candidate's initial-only evidence.
+    #[cfg(feature = "test-support")]
+    pub payload: &'a fsl_replay_base::model_check::counterexample::TemporalCounterexample,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) payload: &'a fsl_replay_base::model_check::counterexample::TemporalCounterexample,
 }
 
 /// Why certificate checking or owner-funded retention stopped.
@@ -178,7 +213,7 @@ pub enum StepCertificationError {
     },
 }
 
-impl StepCertification {
+impl StepCertification<'_, '_> {
     /// The certification of `check`, the result of checking a refinement's
     /// certificate against `rows` step rows; `None` when no certificate came.
     #[implements("FR-146-AC-7", "FR-146-AC-8")]
@@ -229,6 +264,8 @@ impl StepCertification {
             standing,
             rejected,
             output_owner,
+            selection: None,
+            cancel: None,
         })
     }
 
@@ -290,20 +327,23 @@ fn record_of(part: &QueryPart, rows: usize) -> Option<usize> {
 /// Returns the original physical native construction failure or typed replay
 /// output-materialization refusal before publishing a terminal record; a
 /// configured limit keeps its existing settlement rule.
-pub fn certify_step_records(
-    request: &RefinementSmtRequest<'_>,
+pub fn certify_step_records<'r, 'p>(
+    request: &'r RefinementSmtRequest<'p>,
     certificate: Option<&RefinementSmtCertificate>,
     rows: usize,
     limits: &CertificateCheckLimits,
-    cancel: &Cancel,
+    cancel: &'r Cancel,
     output_owner: OutputAdmission,
-) -> Result<StepCertification, StepCertificationError> {
-    StepCertification::of_check(
+) -> Result<StepCertification<'r, 'p>, StepCertificationError> {
+    let mut certification = StepCertification::of_check(
         certificate
             .map(|certificate| check_refinement_smt_proof(request, certificate, limits, cancel)),
         rows,
         output_owner,
-    )
+    )?;
+    certification.selection = Some(request);
+    certification.cancel = Some(cancel);
+    Ok(certification)
 }
 
 #[cfg(test)]
@@ -431,17 +471,31 @@ impl StepRecordsSettlement {
 /// and its item's result, in the records' `hypotheses` order). A
 /// counterexample to the `Initial` record settles `refuted` only when
 /// `replay_initial` (FR-145) reproduces it.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::model_check::step_safety::{settle_step_records, StepCertification, StepRecordVerdict};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-1051-AC-42", "FR-1051-AC-44")]
+/// fn callback(verdicts: Vec<StepRecordVerdict>, certification: StepCertification<'_, '_>) {
+///     let _ = settle_step_records(verdicts, certification, &[], || unreachable!());
+/// }
+/// ```
 /// # Errors
 ///
 /// Returns the original physical native construction failure before publishing
 /// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FR-146-AC-8")]
+#[implements("FR-1051-AC-42", "FR-1051-AC-44")]
+#[implements("FR-1051-AC-43")]
 pub fn settle_step_records(
     verdicts: Vec<StepRecordVerdict>,
-    certification: StepCertification,
+    mut certification: StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
-    replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepRecordsSettlement, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+    replay_initial: Option<InitialRefinementReplay<'_>>,
+) -> Result<
+    StepRecordsSettlement,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     let counterexamples: Vec<bool> = verdicts
         .iter()
         .map(|verdict| matches!(verdict, StepRecordVerdict::Counterexample))
@@ -467,7 +521,7 @@ pub fn settle_step_records(
     let safety = safety_of(
         &records,
         &counterexamples,
-        &certification,
+        &mut certification,
         hypotheses,
         replay_initial,
     )?;
@@ -528,13 +582,17 @@ fn settled(row: Row) -> StepSimulationSettlement {
 /// the first query triggering it wins: the initial query, the hypothesis
 /// items, then the step rows in declaration order.
 #[implements("FR-146-AC-8")]
+#[implements("FR-1051-AC-43")]
 fn safety_of(
     records: &[StepSimulationSettlement],
     counterexamples: &[bool],
-    certification: &StepCertification,
+    certification: &mut StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
-    replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<StepSafety, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+    replay_initial: Option<InitialRefinementReplay<'_>>,
+) -> Result<
+    StepSafety,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     if let Some(row) = decisive_row(
         records,
         counterexamples,
@@ -559,23 +617,44 @@ fn safety_of(
 }
 
 /// The first of FR-468's rules before "Other backend results" that applies.
+#[implements("FR-1051-AC-44")]
+#[implements("FR-1051-AC-43")]
 fn decisive_row(
     records: &[StepSimulationSettlement],
     counterexamples: &[bool],
-    certification: &StepCertification,
+    certification: &mut StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
-    replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Result<Option<Row>, fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError> {
+    replay_initial: Option<InitialRefinementReplay<'_>>,
+) -> Result<
+    Option<Row>,
+    fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
+> {
     if counterexamples.first().copied().unwrap_or(false) {
-        return Ok(Some(match replay_initial() {
-            Ok(RefinementTraceSettlement::Reproduced { .. }) => {
+        let replayed = match (certification.selection, certification.cancel, replay_initial) {
+            (Some(request), Some(cancel), Some(candidate))
+                if candidate.record == 0 && matches!(candidate.query, QueryPart::Base)
+                    && records.first().is_some() => {
+                fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(request, candidate.initial, candidate.payload, cancel, &mut certification.output_owner)
+            }
+            _ => Ok(RefinementTraceSettlement::Inconclusive(
+                initial_no_value_cause(),
+            )),
+        };
+        return Ok(Some(match replayed {
+            Ok(RefinementTraceSettlement::Reproduced { failure: fsl_replay_base::model_check::counterexample::RefinementFailure::InitialNotAbstract { .. }, .. }) => {
                 row_refuted(SettlementBasis::DecisiveCounterexample)
             }
+            Ok(RefinementTraceSettlement::Reproduced { .. }) => row_inconclusive(InconclusiveCause::ReplayParity(
+                initial_no_value_cause(),
+            )),
             Ok(RefinementTraceSettlement::Inconclusive(cause)) => {
                 row_inconclusive(InconclusiveCause::ReplayParity(cause))
             }
             Ok(RefinementTraceSettlement::Stopped(reached)) => {
                 row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+            }
+            Err(ReplayRefusal::Cancelled(source)) => {
+                row_stopped_run(IncompleteCause::Cancelled { source }, None)
             }
             Err(refusal) => row_refused(refusal)?,
         }));
@@ -612,6 +691,15 @@ fn decisive_row(
         )));
     }
     Ok(None)
+}
+
+fn initial_no_value_cause() -> fsl_replay_base::result::DisagreementCause {
+    use filament_semantic_value::catalog::Category;
+    use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
+    DisagreementCause::NoValue {
+        proved: ReplayResultVerdict::from_category(Category::Violation),
+        replayed: ReplayResultVerdict::from_category(Category::Incomplete),
+    }
 }
 
 /// The proof: `Certified` only when every record and hypothesis item is.
