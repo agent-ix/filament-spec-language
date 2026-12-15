@@ -293,6 +293,19 @@ request.
   `/replay/occurrence_key`, as FSpec FR-323's decode rule 1 states
   (FR-323-AC-22), before any byte-provision rule.
 
+### Native preparation document byte admission
+
+The native encoded-size measurement used by request-only frame preparation
+(FR-121) SHALL include the original raw bytes in the separate
+`ReplayRequestWire.documents` channel as well as the existing variable-length
+request and byte-provision members. Distinct stored channel entries SHALL each
+contribute their actual byte length, without parsing documents or trusting a
+caller-declared size. This extends the original native measurement; it defines
+no public measurement API. The native admission SHALL check the result against
+`caller.replay.input_bytes` before neutral document parsing and retain the
+original `BoundExceeded` payload. Admission SHALL poll the supplied `Cancel`
+before measurement and through measured rows, retaining its original cause.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -330,6 +343,8 @@ request.
 | FR-071-AC-30 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-31 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-32 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
+
+| FR-071-AC-35 | A request whose separate document-channel bytes make its native measured size exceed `caller.replay.input_bytes` refuses before parsing an oversized malformed document. Its exact measured ceiling passes byte admission and one byte below refuses with the original `replay.input_bytes` bound payload; byte-provision bytes still contribute independently. A supplied cancellation before or during measured rows returns its original cause. | Test |
 
 ## Dependencies
 
