@@ -118,7 +118,7 @@ pub(super) fn execute(
             .or_else(|| bare.clause_names().iter().find(|row| row.name.as_ref() == name)
                 .and_then(|row| bare.node_key(&row.declaration)))
             .or_else(|| bare.value_function(name).and_then(|function| bare.node_key(&function.node)))
-            .ok_or_else(|| super::super::model_based_test::refuse("clause", "invalid-value"))?,
+            .ok_or_else(|| super::super::model_based_test::refuse("clause", "unknown-member"))?,
     };
     let initial = work
         .initial

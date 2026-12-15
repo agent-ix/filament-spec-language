@@ -1590,7 +1590,7 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
 
 /// FR-1039-AC-20: both routes settle the same selected model test.
 #[test]
-#[trace("TC-3019", "FR-1039-AC-20")]
+#[trace("FR-1039-AC-20")]
 fn a_model_based_test_over_a_package_matches_source() {
     let directory = tempfile::tempdir().unwrap();
     let models = compile_graph(directory.path());
@@ -1639,7 +1639,7 @@ fn a_value_invariants_item_over_a_compiled_package_writes_an_empty_items_documen
 
 /// A missing selected plan document is located before runtime input reads.
 #[test]
-#[trace("TC-3019", "FR-1039-AC-20")]
+#[trace("FR-1039-AC-20")]
 fn a_verification_plan_over_a_package_locates_a_missing_document() {
     let directory = tempfile::tempdir().unwrap();
     let models = compile_graph(directory.path());
