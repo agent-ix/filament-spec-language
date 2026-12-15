@@ -1,0 +1,9 @@
+language "ix:native" edition "1-draft";
+domain "example/shop";
+object Order identity (id) {
+  id: Int[0, 999];
+  operation pay(): Boolean modifies self.id {
+    pre CanPay { self.id > 0 };
+    post Paid { pre(self.id) > 0 implies self.id = pre(self.id) - 1 };
+  }
+}

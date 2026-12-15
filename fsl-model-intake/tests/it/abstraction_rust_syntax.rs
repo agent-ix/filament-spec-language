@@ -15,16 +15,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
 
-const SHOP: &str = r#"language "ix:native" edition "1-draft";
-domain "example/shop";
-object Order identity (id) {
-  id: Int[0, 999];
-  operation pay(): Boolean modifies self.id {
-    pre CanPay { self.id > 0 };
-    post Paid { self.id = pre(self.id) - 1 };
-  }
-}
-"#;
+const SHOP: &str = include_str!("../fixtures/abstraction-rust-shop.native");
 
 fn declarations(unit_text: &str) -> PackageDeclarations {
     let model = fsl_cst::diagnostic::read_source(
