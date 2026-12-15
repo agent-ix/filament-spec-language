@@ -1455,6 +1455,20 @@ impl From<InternalFault> for BuildError {
     }
 }
 
+impl From<TypeError> for BuildError {
+    fn from(original: TypeError) -> Self {
+        match original {
+            // Native operations retain their original stop in the same
+            // LookupPreparation side slot consumed by the paid entry.
+            TypeError::Preparation => Self::Preparation,
+            TypeError::Fault(original) => Self::Fault(original),
+            // A native charge/lookup cannot classify a semantic type as
+            // unsupported. That is a broken native-provider invariant.
+            TypeError::Unsupported => Self::Fault(fault("native-preparation-unwind-is-owned")),
+        }
+    }
+}
+
 /// The admitted package's nodes indexed by id and key, built once per view.
 type ExactProjections = BTreeMap<
     CheckedNodeId,
@@ -3220,7 +3234,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         if let Some(caller) = self.preparation {
             caller.work(units).map_err(|_| BuildError::Preparation)?;
         } else if let Some(native) = self.index.native {
-            native.work(units).map_err(|_| BuildError::Preparation)?;
+            native.work(units).map_err(BuildError::from)?;
         }
         Ok(())
     }
@@ -3230,7 +3244,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         if let Some(caller) = self.preparation {
             caller.storage(bytes).map_err(|_| BuildError::Preparation)?;
         } else if let Some(native) = self.index.native {
-            native.storage(1, bytes).map_err(|_| BuildError::Preparation)?;
+            native.storage(1, bytes).map_err(BuildError::from)?;
         }
         Ok(())
     }
@@ -3247,12 +3261,12 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .map_err(|_| BuildError::Preparation)?;
         } else if let Some(native) = self.index.native {
             let width = std::mem::size_of::<T>();
-            native.storage(1, width).map_err(|_| BuildError::Preparation)?;
+            native.storage(1, width).map_err(BuildError::from)?;
             if list.len() == list.capacity() {
                 let bytes = list.len().checked_add(1).and_then(|count| count.checked_mul(width))
                     .ok_or_else(|| { native.overflow(); BuildError::Preparation })?;
-                native.permit(bytes).map_err(|_| BuildError::Preparation)?;
-                native.allocation(list.try_reserve_exact(1)).map_err(|_| BuildError::Preparation)?;
+                native.permit(bytes).map_err(BuildError::from)?;
+                native.allocation(list.try_reserve_exact(1)).map_err(BuildError::from)?;
             }
         }
         Ok(())
@@ -3345,10 +3359,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             text.push_str(original);
             Ok(text)
         } else if let Some(native) = self.index.native {
-            native.storage(1, original.len()).map_err(|_| BuildError::Preparation)?;
-            native.permit(original.len()).map_err(|_| BuildError::Preparation)?;
+            native.storage(1, original.len()).map_err(BuildError::from)?;
+            native.permit(original.len()).map_err(BuildError::from)?;
             let mut text = String::new();
-            native.allocation(text.try_reserve_exact(original.len())).map_err(|_| BuildError::Preparation)?;
+            native.allocation(text.try_reserve_exact(original.len())).map_err(BuildError::from)?;
             text.push_str(original);
             Ok(text)
         } else {
@@ -3383,7 +3397,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .key(&self.index.graph, id)
                 .map_err(|_| BuildError::Preparation),
             None => match self.index.native {
-                Some(native) => native.key(&self.index.graph, id).map_err(|_| BuildError::Preparation),
+                Some(native) => native.key(&self.index.graph, id).map_err(BuildError::from),
                 None => self.index.key(id).map_err(BuildError::Fault),
             },
         }
@@ -3403,7 +3417,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .node_kind(self.index.admitted, id)
                 .map_err(|_| BuildError::Preparation),
             None => match self.index.native {
-                Some(native) => native.kind(self.index.admitted, id).map_err(|_| BuildError::Preparation),
+                Some(native) => native.kind(self.index.admitted, id).map_err(BuildError::from),
                 None => Ok(self.index.admitted.node_kind(id)),
             },
         }
@@ -3450,7 +3464,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     ) -> Result<Option<&'wire CheckedSemanticNodeV2>, BuildError> {
         match self.preparation {
             None => match self.index.native {
-                Some(native) => native.node(self.index.admitted, id).map_err(|_| BuildError::Preparation),
+                Some(native) => native.node(self.index.admitted, id).map_err(BuildError::from),
                 None => Ok(self.index.node(id)),
             },
             Some(caller) => {

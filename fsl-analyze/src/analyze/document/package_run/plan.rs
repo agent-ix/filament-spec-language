@@ -17,6 +17,7 @@ pub(crate) struct PlanStep<'a> {
     pub backend_options: BTreeMap<String, String>,
     pub certification: fsl_replay::CertificationPolicy,
     pub seed: Option<u64>,
+    pub bound: Option<u64>,
 }
 
 #[ix_trace_rs::string_edge]
@@ -43,13 +44,8 @@ pub(crate) fn settle_plan_step(
         backend_options,
         certification,
         seed,
+        bound,
     } = step;
-    let bound = node
-        .bound
-        .as_deref()
-        .map(str::parse::<u64>)
-        .transpose()
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
     let subject = SubjectSelection {
         initial_states: binding
             .initial
