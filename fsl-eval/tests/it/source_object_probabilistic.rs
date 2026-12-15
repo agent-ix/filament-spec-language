@@ -3,8 +3,9 @@
 //! package whose random parameters and workloads are declared on source
 //! object types, read from the emitted bytes alone (QSL-2716). The route is
 //! given no source package: it rebuilds them from the package's source-object
-//! rows. Model input retains each type's direct fields, populations and
-//! joined operation effect frame alongside the random parameters and workloads.
+//! rows. Model input retains projected declarations and receiver effects
+//! alongside random parameters and workloads. Population names remain in
+//! their admitted source-object identity rows.
 
 use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
