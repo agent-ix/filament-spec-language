@@ -916,9 +916,9 @@ fn replay_documents(
     Ok(output)
 }
 
-/// Model bounds recorded as exact FR-331 accounting counts. Byte allowances
-/// belong outside this group even when enforced by the same engine.
-const MODEL_CHECK_COUNTS: [Setting; 10] = [
+/// Model bounds recorded as exact FR-331 accounting counts. This includes
+/// the spill ceiling because EN-1 reports the supplied byte count.
+const MODEL_CHECK_COUNTS: [Setting; 11] = [
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
@@ -929,6 +929,7 @@ const MODEL_CHECK_COUNTS: [Setting; 10] = [
     Setting::ModelCheckMaxLiveInstances,
     Setting::ModelCheckMaxStoreBuffer,
     Setting::ModelCheckMaxMessages,
+    Setting::ModelCheckSpillMemoryCeilingBytes,
 ];
 
 /// The analysis-item engine settings a caller can pass to `analyze`, and to
@@ -938,8 +939,8 @@ const MODEL_CHECK_COUNTS: [Setting; 10] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 48] = {
-    let mut settings = [Setting::IdentityInputBytes; 48];
+pub const ENGINE_SETTINGS: [Setting; 49] = {
+    let mut settings = [Setting::IdentityInputBytes; 49];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
@@ -1061,13 +1062,97 @@ impl EngineBounds {
         timed: impl Fn(&OccurrenceKey) -> bool,
     ) -> Result<(), AnalyzeRefusal> {
         self.admit_bounds()?;
-        match self
+        if let Some((position, setting)) = self
             .conflict(selections)
             .or_else(|| self.resolved_conflict(selections, resolved, timed))
         {
-            Some((position, setting)) => Err(AnalyzeRefusal::EngineConflict { position, setting }),
-            None => Ok(()),
+            return Err(AnalyzeRefusal::EngineConflict { position, setting });
         }
+        Ok(())
+    }
+
+    #[implements("FR-255-AC-71")]
+    fn admit_resolved_spill(
+        &self,
+        resolved: &[document::ResolvedItem],
+        invariant: impl Fn(&OccurrenceKey) -> bool,
+    ) -> Result<(), AnalyzeRefusal> {
+        self.admit_spill(
+            resolved.iter().filter_map(|resolved| match resolved {
+                document::ResolvedItem::Claim(claim) if !claim.unrouted => Some((
+                    &claim.item,
+                    claim.item.candidates.as_slice(),
+                    !claim.subject.initial_states.is_empty(),
+                )),
+                _ => None,
+            }),
+            invariant,
+        )
+    }
+
+    /// A caller ceiling needs at least one search. The resolved candidates
+    /// already reflect the timing and invariant tie rules. A recording checks
+    /// a supplied history, even when it has the same protocol binding.
+    #[implements("FR-255-AC-71")]
+    fn admit_spill<'a>(
+        &self,
+        mut items: impl Iterator<Item = (&'a ClaimItem, &'a [Candidate], bool)>,
+        invariant: impl Fn(&OccurrenceKey) -> bool,
+    ) -> Result<(), AnalyzeRefusal> {
+        if self
+            .get(Setting::ModelCheckSpillMemoryCeilingBytes)
+            .is_none()
+        {
+            return Ok(());
+        }
+        if items.any(|(item, candidates, model)| {
+            candidates.iter().any(|candidate| {
+                Self::state_search(item, candidate, |claim| model && invariant(claim))
+            })
+        }) {
+            Ok(())
+        } else {
+            Err(AnalyzeRefusal::UnsupportedSpill)
+        }
+    }
+
+    #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
+    fn state_search(
+        item: &ClaimItem,
+        candidate: &Candidate,
+        invariant: impl Fn(&OccurrenceKey) -> bool,
+    ) -> bool {
+        use fsl_route::request::ItemKind;
+        let backend = match (item.kind, &item.form) {
+            (Capability::GlobalConformance, Some(ItemForm::Temporal(form)))
+                if item.options.recording.is_none()
+                    && matches!(
+                        form.item_kind,
+                        ItemKind::Formula | ItemKind::DeadlockFreedom
+                    ) =>
+            {
+                crate::protocol_analysis::manifest::BACKEND_ID
+            }
+            (Capability::TemporalSatisfaction, Some(ItemForm::Temporal(form)))
+                if form.item_kind != ItemKind::TimeLockFreedom =>
+            {
+                crate::model_check::manifest::BACKEND_ID
+            }
+            (Capability::OperationContract, _) if invariant(&item.claim) => {
+                crate::model_check::manifest::BACKEND_ID
+            }
+            _ => return false,
+        };
+        candidate.id().as_str() == backend
+    }
+
+    #[implements("FSpec-FR-331-AC-75")]
+    fn source_invariant(package: &CheckedPackage, claim: &OccurrenceKey) -> bool {
+        package.checked().state_clauses().iter().any(|clause| {
+            clause.is_invariant()
+                && clause.identity() == claim.node()
+                && clause.claim() == claim.origin()
+        })
     }
 
     /// [`EngineBounds::admit_items`] over a source package, whose models say
@@ -1075,7 +1160,9 @@ impl EngineBounds {
     ///
     /// # Errors
     ///
-    /// As [`EngineBounds::admit_items`].
+    /// As [`EngineBounds::admit_items`], plus [`AnalyzeRefusal::UnsupportedSpill`]
+    /// when a caller ceiling has no search.
+    #[implements("FR-255-AC-71")]
     pub fn admit_source_items(
         &self,
         package: &CheckedPackage,
@@ -1085,7 +1172,8 @@ impl EngineBounds {
     ) -> Result<(), AnalyzeRefusal> {
         self.admit_items(selections, resolved, |claim| {
             document::claim_timed(package, claim, binding)
-        })
+        })?;
+        self.admit_resolved_spill(resolved, |claim| Self::source_invariant(package, claim))
     }
 
     /// Refuse caller bounds outside the model accounting count domain or
@@ -1553,6 +1641,20 @@ pub struct ModelCheckSearchOptions {
 }
 
 impl AnalyzeLimits {
+    /// Search options shared by request identity and EN-1 execution.
+    /// An explicit caller ceiling overrides the typed search option.
+    #[must_use]
+    #[implements("FR-255-AC-49")]
+    pub fn effective_model_check_search(&self) -> ModelCheckSearchOptions {
+        ModelCheckSearchOptions {
+            spill_memory_ceiling_bytes: self
+                .engines
+                .get(Setting::ModelCheckSpillMemoryCeilingBytes)
+                .or(self.model_check_search.spill_memory_ceiling_bytes),
+            ..self.model_check_search
+        }
+    }
+
     /// The `stage_limits` a replay request carries so the replay re-read of
     /// the package runs under the caller's `i2.*` limits and not the published
     /// defaults (FR-255 "Lifecycle caller-limit coverage"). Only the `i2.*`
@@ -2383,6 +2485,9 @@ pub enum AnalyzeRefusal {
         /// The setting both the item and the caller state.
         setting: Setting,
     },
+    /// No item runs a state search under the caller's spill ceiling.
+    #[error("`--limit {}` requires a state search", Setting::ModelCheckSpillMemoryCeilingBytes.name())]
+    UnsupportedSpill,
     /// FR-255-AC-49: the caller's bound is one no item budget can carry; the
     /// run ends before any item runs.
     #[error("`--limit {}` must be from {} to 9007199254740991", .setting.name(), u8::from(.setting.is_positive_count()))]
@@ -2845,6 +2950,7 @@ impl AnalyzeRefusal {
             }
             Self::DiagnosticGrantRequired { .. }
             | Self::EngineConflict { .. }
+            | Self::UnsupportedSpill
             | Self::CallerBound { .. }
             | Self::InvocationInvalid
             | Self::InvocationRequired
@@ -7594,6 +7700,26 @@ mod proof_value_tests {
 mod caller_count_tests {
     use super::{AnalyzeRefusal, EngineBounds, Setting};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-49")]
+    fn explicit_spill_ceiling_overrides_the_typed_search_option() {
+        let mut limits = super::AnalyzeLimits::published(super::DeadlineSupply::Unbounded);
+        limits.model_check_search.spill_memory_ceiling_bytes = Some(512);
+        assert_eq!(
+            limits.effective_model_check_search(),
+            limits.model_check_search
+        );
+        assert!(limits
+            .engines
+            .set(Setting::ModelCheckSpillMemoryCeilingBytes, 37));
+        assert_eq!(
+            limits
+                .effective_model_check_search()
+                .spill_memory_ceiling_bytes,
+            Some(37)
+        );
+    }
 
     #[test]
     #[trace("FR-255-AC-49")]

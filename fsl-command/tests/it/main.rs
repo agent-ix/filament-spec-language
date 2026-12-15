@@ -63,6 +63,7 @@ mod run_text_witness;
 mod runtime_monitor_generation;
 mod selection_text;
 mod short_circuit_integer_division;
+mod spill_ceiling;
 #[path = "../support/mod.rs"]
 pub(crate) mod support;
 mod temporal_clause_run;

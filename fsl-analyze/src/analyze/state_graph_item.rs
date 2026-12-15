@@ -64,6 +64,8 @@ use crate::zone_check::{
 };
 use fsl_replay::settle::zone_check::undecided_cause;
 
+mod digital_search;
+
 /// The property form of a checked claim.
 fn property_form(form: &StateGraphForm) -> StateGraphPropertyForm {
     match StateGraphFormKind::of(form) {
@@ -230,6 +232,7 @@ fn run(
 
 #[implements("FR-621-AC-37")]
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-255-AC-49")]
 fn run_with_accounting(
     read: &Run<'_, '_>,
     owner: &mut OutputAdmission,
@@ -254,9 +257,10 @@ fn run_with_accounting(
         .limits
         .engines
         .item_budget(read.limits.subject.meter, cancel);
+    let search = read.limits.effective_model_check_search();
     let request = StateGraphRequest {
-        fingerprint: read.limits.model_check_search.fingerprint,
-        spill_memory_ceiling_bytes: read.limits.model_check_search.spill_memory_ceiling_bytes,
+        fingerprint: search.fingerprint,
+        spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         subject: ModelSubject {
             simulation: read.simulation(),
             proof_bounds: form.proof_bounds.clone(),
@@ -542,14 +546,10 @@ fn run_digital(
             read.form.max_candidates,
         )
     });
-    let graph = match fsl_replay::explore_digital_state_graph(
-        &timed,
-        max_states,
-        max_transitions,
-        cancel,
-    ) {
+    let limits = (max_states, max_transitions);
+    let graph = match digital_search::explore(read, &timed, limits, cancel, accounting) {
         Ok(graph) => graph,
-        Err(limit) => return graph_limit_refusal(limit, cancel),
+        Err(report) => return *report,
     };
     if read.claim.occurrence().is_none() {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
@@ -831,7 +831,9 @@ fn run_digital(
             break;
         }
     }
-    super::reference_output::graph(&system, combined_report(read, fold), cancel)
+    let mut report = combined_report(read, fold);
+    digital_search::settle_clean(&mut report, read, accounting);
+    super::reference_output::graph(&system, report, cancel)
 }
 
 #[implements("FR-243-AC-6")]

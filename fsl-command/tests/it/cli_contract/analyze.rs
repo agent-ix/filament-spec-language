@@ -189,6 +189,134 @@ fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_
 }
 
 #[test]
+#[trace("FR-621-AC-34", "FR-255-AC-71", "FSpec-FR-331-AC-75")]
+fn spill_ceiling_selection_distinguishes_invariants_from_named_operations() {
+    use fsl_command::command::{self, CommandLimits};
+    use fsl_foundation::RequestIndex;
+    let source = format!("{SOURCE}\ninvariant Capacity using values on Queue::Counter at current {{ self.value <= 2 }}\n");
+    let mut input = request(json!([
+        {"claim":"Capacity","kind":"operation-contract"},
+        {"claim":"SpaceAvailable","kind":"operation-contract","backend":"en-1"},
+        {"claim":"WithinCapacity"}
+    ]));
+    input["request"]["subject"] = json!({
+        "initial_states":[{"authority":"contracts","identity":"queue-start"}],
+        "universes":[{"authority":"contracts","identity":"queue-start"}]
+    });
+    let (_case, path) = counter(source.as_bytes(), &input);
+    let mut caller = CommandLimits::analyze();
+    let (setting, value) =
+        fsl_foundation::setting::parse_operands(["model_check.spill_memory_ceiling_bytes=37"])
+            .unwrap()[0];
+    caller.set(setting, value).unwrap();
+    command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &caller,
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |execution| {
+            let (reader, _) = execution.into_parts();
+            let selection = reader.selection();
+            assert!(selection.is_state_search(RequestIndex::new(0)));
+            assert!(!selection.is_state_search(RequestIndex::new(1)));
+            assert!(selection.is_state_search(RequestIndex::new(2)));
+        },
+    )
+    .unwrap();
+}
+
+/// Preserve the genuine EN-1 stop and change only the meaning it claims.
+/// A 37-byte ceiling stops at the minimum resident size before spill I/O.
+#[test]
+#[trace("FR-620-AC-19", "FR-621-AC-36", "FR-255-AC-49")]
+fn spill_ceiling_preserves_fresh_evidence_when_persistence_is_unsupported() {
+    use fsl_command::command::{self, AnalyzeReadError, AnalyzeReadLimits, CommandLimits};
+    use fsl_foundation::setting::parse_operands;
+
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let limits = AnalyzeReadLimits {
+        bytes: 8_388_608,
+        items: 10,
+        replay_cases: 100,
+    };
+    for ceiling in [Some(37), Some(1024), None] {
+        let mut caller = CommandLimits::analyze();
+        if let Some(bytes) = ceiling {
+            let operand = format!("model_check.spill_memory_ceiling_bytes={bytes}");
+            let (setting, bound) = parse_operands([operand.as_str()]).unwrap()[0];
+            caller.set(setting, bound).unwrap();
+        }
+        command::with_analyze_execution(
+            &path,
+            RunLimits::default(),
+            &caller,
+            &crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let meaning = execution.canonical_request(limits.bytes).unwrap();
+                let key: Value = serde_json::from_slice(&meaning).unwrap();
+                assert_eq!(
+                    key.get("spill"),
+                    Some(&json!(ceiling.map(|n| n.to_string())))
+                );
+                assert!(key["settings"]
+                    .get("model_check.spill_memory_ceiling_bytes")
+                    .is_none());
+                if ceiling == Some(37) {
+                    let (reader, compute) = execution.into_parts();
+                    let (result, facts) = compute.execute_with_facts().unwrap();
+                    assert_eq!(result.exit_code, 22, "{}", result.value.as_value());
+                    // The reader cannot reconstruct temporal axes or exploration.
+                    // Both must survive on the original native result.
+                    assert!(matches!(
+                        reader.encode(&result, limits),
+                        Err(AnalyzeReadError::Unsupported("/items/evidence"))
+                    ));
+                    assert!(matches!(
+                        reader.validate_fresh(&result, limits),
+                        Err(AnalyzeReadError::Unsupported("/items/evidence"))
+                    ));
+                    assert_eq!(facts.origins, [Some(fsl_route::ProviderOrigin::Linked)]);
+                    assert!(!facts.contains_wall_time);
+                    assert_eq!(facts.category, facts.records[0].value().category());
+                    assert!(matches!(
+                        facts.records[0].value(),
+                        fsl_replay::TerminalValue::Incomplete(
+                            fsl_replay::IncompleteCause::LimitReached {
+                                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+                                value: 37,
+                                required: None,
+                            }
+                        )
+                    ));
+                    let item = &result.value.as_value()["items"][0];
+                    assert!(item["axes"].is_object());
+                    assert!(item["exploration"].is_object());
+                    assert_eq!(item["record"]["backend"], "en-1");
+                    assert_eq!(
+                        item["record"]["cause"],
+                        json!({
+                            "kind": "limit-reached", "limit": "spill_memory_bytes",
+                            "setting": "model_check.spill_memory_ceiling_bytes", "value": 37,
+                        })
+                    );
+                    assert_eq!(item["accounting"]["spill_memory_ceiling_bytes"], 37);
+                }
+            },
+        )
+        .unwrap();
+    }
+}
+
+#[test]
 #[trace("FR-620-AC-20")]
 fn admitted_analyze_keeps_caller_faults_outside_results_and_refuses_duplicate_identity_first() {
     use fsl_command::command::{self, CommandLimits};

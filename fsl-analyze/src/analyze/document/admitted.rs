@@ -10,6 +10,42 @@ use serde_json::Value;
 
 use super::SettledRun;
 
+/// Preserve the negotiated route alongside its original request echo.
+pub(super) struct SelectionFacts {
+    pub(super) selected: Vec<(RequestIndex, BackendId, bool)>,
+    pub(super) requests: Vec<Value>,
+    pub(super) claim_names: Vec<String>,
+    pub(super) required: BTreeMap<RequestIndex, bool>,
+}
+
+#[implements("FR-621-AC-34", "FSpec-FR-331-AC-75")]
+pub(super) fn selection_facts(
+    negotiated: &[super::NegotiatedItem],
+    echoes: &BTreeMap<RequestIndex, super::Echo>,
+    invariant: impl Fn(&filament_semantic_value::provenance::OccurrenceKey) -> bool,
+) -> SelectionFacts {
+    let selected = negotiated
+        .iter()
+        .filter_map(|item| {
+            let target = item.disposition.target()?;
+            let search = super::super::EngineBounds::state_search(&item.item, target, &invariant);
+            Some((item.item.request_index, target.id().clone(), search))
+        })
+        .collect();
+    SelectionFacts {
+        selected,
+        requests: echoes.values().map(|echo| echo.request.clone()).collect(),
+        claim_names: echoes
+            .values()
+            .map(|echo| echo.claim_name.clone())
+            .collect(),
+        required: echoes
+            .iter()
+            .map(|(index, echo)| (*index, echo.required))
+            .collect(),
+    }
+}
+
 /// A contextual composition's original admission or settlement refusal.
 #[derive(Debug, thiserror::Error)]
 pub enum CompositionSettlementRefusal {
@@ -303,7 +339,7 @@ mod retained_authority_tests {
 pub struct AnalyzeSelection<'a> {
     pub(super) registry: &'a Registry,
     pub(super) emission: Option<&'a fsl_package_base::Emission>,
-    pub(super) selected: Vec<(RequestIndex, BackendId)>,
+    pub(super) selected: Vec<(RequestIndex, BackendId, bool)>,
     pub(super) requests: Vec<Value>,
     pub(super) claim_names: Vec<String>,
     pub(super) routes: BTreeMap<RequestIndex, super::super::ItemRoute>,
@@ -426,8 +462,8 @@ impl<'a> AnalyzeSelection<'a> {
             |index| {
                 self.selected
                     .iter()
-                    .find(|(selected, _)| *selected == index)
-                    .map(|(_, backend)| backend.as_str())
+                    .find(|(selected, _, _)| *selected == index)
+                    .map(|(_, backend, _)| backend.as_str())
             },
         )
     }
@@ -482,8 +518,8 @@ impl<'a> AnalyzeSelection<'a> {
         let backend = self
             .selected
             .iter()
-            .find(|(selected, _)| *selected == index)
-            .map(|(_, backend)| backend.as_str());
+            .find(|(selected, _, _)| *selected == index)
+            .map(|(_, backend, _)| backend.as_str());
         fsl_replay::outcome::RecordingObservationStorage::prepare(original, cancel, backend, locus)
     }
 
@@ -509,7 +545,7 @@ impl<'a> AnalyzeSelection<'a> {
     /// The selected descriptors, in negotiated item order, preserving origins.
     #[implements("FR-620-AC-19")]
     pub fn providers(&self) -> impl Iterator<Item = &BackendDescriptor> {
-        self.selected.iter().filter_map(|(_, id)| {
+        self.selected.iter().filter_map(|(_, id, _)| {
             self.registry
                 .descriptors()
                 .find(|descriptor| descriptor.id() == id)
@@ -519,12 +555,22 @@ impl<'a> AnalyzeSelection<'a> {
     /// Selected providers paired with their original request indices, in item order.
     #[implements("FR-620-AC-19")]
     pub fn indexed_providers(&self) -> impl Iterator<Item = (RequestIndex, &BackendDescriptor)> {
-        self.selected.iter().filter_map(|(index, id)| {
+        self.selected.iter().filter_map(|(index, id, _)| {
             self.registry
                 .descriptors()
                 .find(|descriptor| descriptor.id() == id)
                 .map(|descriptor| (*index, descriptor))
         })
+    }
+
+    /// Whether the original declaration and negotiated route select an FR-126
+    /// state search. Persisted outcome fields cannot confer this authority.
+    #[must_use]
+    #[implements("FR-621-AC-34", "FSpec-FR-331-AC-75")]
+    pub fn is_state_search(&self, index: RequestIndex) -> bool {
+        self.selected
+            .iter()
+            .any(|(selected, _, search)| *selected == index && *search)
     }
 
     /// The owner's effective FR-331 request items in request-index order.

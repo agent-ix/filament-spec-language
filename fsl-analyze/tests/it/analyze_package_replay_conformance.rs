@@ -4,6 +4,9 @@
 //! `global-conformance` item over a supplied recording settle from the
 //! package bytes exactly as they settle from the authored source.
 
+#[path = "analyze_package_replay_conformance/search.rs"]
+mod search;
+
 use fsl_eval::simulation::protocol::{ProtocolTransition, StepKind};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

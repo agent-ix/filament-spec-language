@@ -217,6 +217,7 @@ pub(super) fn has_non_atomic_access(
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
 #[implements("FR-621-AC-31")]
+#[implements("FR-255-AC-49")]
 pub(super) fn protocol_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -434,6 +435,7 @@ pub(super) fn protocol_clause_item<'a>(
                 ) else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
+                let search = limits.effective_model_check_search();
                 super::items::settle_protocol_item_with_diagnostics(
                     index,
                     Capability::TemporalSatisfaction,
@@ -442,10 +444,8 @@ pub(super) fn protocol_clause_item<'a>(
                     ProtocolItem {
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request: ProtocolCheckRequest {
-                            fingerprint: limits.model_check_search.fingerprint,
-                            spill_memory_ceiling_bytes: limits
-                                .model_check_search
-                                .spill_memory_ceiling_bytes,
+                            fingerprint: search.fingerprint,
+                            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &[],
                             subject: run_subject,

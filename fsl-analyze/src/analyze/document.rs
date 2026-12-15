@@ -5152,6 +5152,7 @@ pub fn with_admitted_analyze<'a, R>(
 #[implements("FR-620-AC-22")]
 #[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-290-AC-16")]
+#[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
@@ -5159,7 +5160,7 @@ fn with_settlement<'a, R>(
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(
-        Vec<(RequestIndex, BackendId)>,
+        Vec<(RequestIndex, BackendId, bool)>,
         Vec<Value>,
         Vec<String>,
         BTreeMap<RequestIndex, super::ItemRoute>,
@@ -5343,23 +5344,9 @@ fn with_settlement<'a, R>(
             }
         }
     }
-    let selected = negotiated
-        .iter()
-        .filter_map(|item| {
-            item.disposition
-                .target()
-                .map(|target| (item.item.request_index, target.id().clone()))
-        })
-        .collect();
-    let requests = echoes.values().map(|echo| echo.request.clone()).collect();
-    let required = echoes
-        .iter()
-        .map(|(index, echo)| (*index, echo.required))
-        .collect();
-    let claim_names = echoes
-        .values()
-        .map(|echo| echo.claim_name.clone())
-        .collect();
+    let facts = admitted::selection_facts(&negotiated, &echoes, |claim| {
+        !binding.initial.is_empty() && super::EngineBounds::source_invariant(package, claim)
+    });
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
     // FR-1044: each component item runs over the checked package of its
     // component, a dependency of the request's package.
@@ -5755,11 +5742,11 @@ fn with_settlement<'a, R>(
                 )
             });
             visit(
-                selected,
-                requests,
-                claim_names,
+                facts.selected,
+                facts.requests,
+                facts.claim_names,
                 admitted_routes,
-                required,
+                facts.required,
                 emission,
                 reference_budget,
                 execute,

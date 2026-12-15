@@ -77,6 +77,7 @@ use fsl_replay_base::model_check::outcome::{ProductStateKey, RunStats};
 use fsl_replay_base::model_check::state_graph::{
     LassoWitness, ModelLasso, ModelPath, OpenCause, WitnessSource,
 };
+use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay_base::proof_result::state_graph_record::RunEnd;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
@@ -150,7 +151,7 @@ pub fn check_single_existential(
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-    check_single_existential_capturing(request, output_owner, cancel, &mut |_, _, _| {})
+    check_single_existential_capturing(request, output_owner, cancel, None)
 }
 
 #[implements("FR-621-AC-37", "FR-173-AC-6")]
@@ -159,7 +160,7 @@ pub fn check_single_existential_capturing(
     request: SingleExistentialRequest<'_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
-    on_phase0: &mut dyn FnMut(u64, u64, u64),
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     super::super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
@@ -226,7 +227,7 @@ pub fn check_single_existential_capturing(
         output_owner: RefCell::new(output_owner),
         walks: WalkMemo::new(),
         phase0_started: false,
-        on_phase0,
+        accounting: accounting.map(RefCell::new),
     };
     run.decide(&bindings)
 }
@@ -326,7 +327,7 @@ struct Run<'r, 'a, 'capture> {
     /// The expansions phase 0's walks share: each state is expanded once.
     walks: WalkMemo,
     phase0_started: bool,
-    on_phase0: &'capture mut dyn FnMut(u64, u64, u64),
+    accounting: Option<RefCell<&'capture mut Result<ItemAccounting, AccountingError>>>,
 }
 
 impl<'a> Run<'_, 'a, '_> {
@@ -556,7 +557,12 @@ impl<'a> Run<'_, 'a, '_> {
         let mut stop: Option<Result<Halt, ModelCheckRefusal>> = None;
         if !self.phase0_started {
             self.phase0_started = true;
-            (self.on_phase0)(self.seed, limits.witness_samples, limits.max_walk_steps);
+            if let Some(accounting) = &mut self.accounting {
+                fsl_engine_kernel::analyze::accounting::update(accounting.get_mut(), |core| {
+                    core.set_sampling(self.seed, Some(limits.witness_samples))?;
+                    core.set_limit("max_walk_steps", limits.max_walk_steps)
+                });
+            }
         }
         let walked = fsl_eval::simulation::model::sample_model_walk(
             &self.system,
@@ -840,13 +846,29 @@ impl<'a> Run<'_, 'a, '_> {
             return Ok(Explored::Halted(self.halt_end(&product)?));
         }
         let spent = limits.limits;
+        let mut accounting = self.accounting.as_ref().map(RefCell::borrow_mut);
+        let spill = match super::super::graph::admit_spill(
+            self.request.spill_memory_ceiling_bytes,
+            self.request.fingerprint,
+            accounting.as_mut().map(|capture| &mut ***capture),
+        ) {
+            Ok(spill) => spill,
+            Err(bytes) => {
+                return Ok(Explored::Halted(
+                    stopped(ModelCheckLimit::SpillMemoryBytes, bytes)
+                        .into_end(&mut self.output_owner.borrow_mut())?,
+                ))
+            }
+        };
         let exploration = retain_with_fingerprint(
             &product,
-            shared.remaining(spent),
-            IdentityLimits::default(),
-            self.request.max_depth,
-            self.request.fingerprint,
-            self.request.spill_memory_ceiling_bytes,
+            super::RetainConfig {
+                limits: shared.remaining(spent),
+                identity: IdentityLimits::default(),
+                max_depth: self.request.max_depth,
+                fingerprint: self.request.fingerprint,
+                spill_memory_ceiling_bytes: spill,
+            },
             || {
                 #[cfg(feature = "test-support")]
                 {
@@ -855,6 +877,7 @@ impl<'a> Run<'_, 'a, '_> {
                 }
                 self.cancel.poll() && self.cancel.cause().is_some()
             },
+            accounting.as_mut().map(|capture| &mut ***capture),
         )
         .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
         let transitions = match &exploration.outcome {

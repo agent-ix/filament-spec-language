@@ -4360,6 +4360,37 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         self.initial_for_check_using_identity(max_states, identity)
     }
 
+    #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-259-AC-6", "FR-259-AC-7")]
+    fn bounded_initials<'a, P: 'a>(
+        &'a self,
+        max_states: usize,
+        _group: &'a crate::simulation::SymmetryGroup,
+        identity: IdentityLimits,
+        observed_distinct: &'a std::cell::Cell<usize>,
+        state_of: impl Fn(&P) -> &Self::State + 'a,
+    ) -> impl FnMut(&[(usize, P)]) -> Option<Result<Self::State, InitialStateRefusal>> + 'a {
+        let mut roots = self.initial_candidates();
+        move |admitted: &[(usize, P)]| {
+            roots.next().map(|root| {
+                let (model, over) = root?;
+                let key = self.initial_projection(&model, &over, identity)?;
+                // Compare the same pre-settlement projection as the uncapped
+                // iterator. No second index or copy of the settled roots.
+                for (_, payload) in admitted {
+                    let previous = state_of(payload);
+                    if self.initial_projection(&previous.model, &previous.over, identity)? == key {
+                        return Ok(previous.clone());
+                    }
+                }
+                if observed_distinct.get() >= max_states {
+                    return Err(InitialStateRefusal::OverBudget(max_states));
+                }
+                self.initial_state(&model, &over)
+                    .map_err(InitialStateRefusal::Construction)
+            })
+        }
+    }
+
     fn loop_proof_violation<'s>(
         &self,
         state: &'s ProtocolState<M>,
@@ -4584,46 +4615,54 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         identity: IdentityLimits,
     ) -> impl Iterator<Item = Result<ProtocolState<M>, InitialStateRefusal>> + '_ {
         let mut admitted = BTreeMap::new();
-        self.model
-            .generated_initial()
-            .flat_map(|model| {
-                let roots: Box<dyn Iterator<Item = Result<_, InitialStateRefusal>> + '_> =
-                    match model {
-                        Ok(model) => {
-                            let model = Rc::new(model);
-                            Box::new(
-                                self.over_values
-                                    .iter()
-                                    .map(move |over| Ok((Rc::clone(&model), over))),
-                            )
-                        }
-                        Err(stop) => {
-                            Box::new(std::iter::once(Err(InitialStateRefusal::Expansion(stop))))
-                        }
-                    };
-                roots
+        self.initial_candidates().map(move |root| {
+            let (model, over) = root?;
+            let key = self.initial_projection(&model, &over, identity)?;
+            admit_initial_root(&mut admitted, key, max_states, || {
+                self.initial_state(&model, &over)
             })
-            .map(move |root| {
-                let (model, over) = root?;
-                // The model's semantic member and the over input are both
-                // in the resulting root key. A fresh pair cannot coalesce
-                // with any settled root, so refuse it before running start.
-                let mut members = vec![self.model.semantic_enc(&model)];
-                if self.over_values.len() > 1 {
-                    members.push(value_enc(&over, self.model.typing()));
-                }
-                let key = self
-                    .model
-                    .canonical()
-                    .to_vec(
-                        &Enc::Array(members),
-                        filament_canonical::Limits::new(identity.input_bytes),
+        })
+    }
+
+    #[implements("FR-126-AC-26")]
+    fn initial_candidates(
+        &self,
+    ) -> impl Iterator<Item = Result<(Rc<ModelSimState>, Value), InitialStateRefusal>> + '_ {
+        self.model.generated_initial().flat_map(|model| {
+            let roots: Box<dyn Iterator<Item = Result<_, InitialStateRefusal>> + '_> = match model {
+                Ok(model) => {
+                    let model = Rc::new(model);
+                    Box::new(
+                        self.over_values
+                            .iter()
+                            .map(move |over| Ok((Rc::clone(&model), over))),
                     )
-                    .map_err(|error| EncodingRefusal::of(&error, identity))?;
-                admit_initial_root(&mut admitted, key, max_states, || {
-                    self.initial_state(&model, &over)
-                })
-            })
+                }
+                Err(stop) => Box::new(std::iter::once(Err(InitialStateRefusal::Expansion(stop)))),
+            };
+            roots
+        })
+    }
+
+    /// Both the semantic model and over input are part of the final root.
+    #[implements("FR-126-AC-26", "FR-259-AC-6", "FR-259-AC-7")]
+    fn initial_projection(
+        &self,
+        model: &ModelSimState,
+        over: &Value,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, EncodingRefusal> {
+        let mut members = vec![self.model.semantic_enc(model)];
+        if self.over_values.len() > 1 {
+            members.push(value_enc(over, self.model.typing()));
+        }
+        self.model
+            .canonical()
+            .to_vec(
+                &Enc::Array(members),
+                filament_canonical::Limits::new(identity.input_bytes),
+            )
+            .map_err(|error| EncodingRefusal::of(&error, identity))
     }
 
     /// The RFC 8785 bytes of `state`'s key ([`TransitionSystem::key`]),

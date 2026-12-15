@@ -33,26 +33,19 @@ fn hp2_and_hp3_product_spill_preserves_results() {
         &non_interference("match { a.step.Vault::step.i = b.step.Vault::step.i }"),
     );
     assert_eq!(hp2.extra.clause.form(), Some(HyperForm::Universal));
-    let exact = hp2
-        .run_with_search_options(None, None)
-        .expect("HP-2 in memory");
-    let spilled = hp2
-        .run_with_search_options(None, Some(SPILL_CEILING))
-        .expect("HP-2 spills its resident stores");
-    assert_hyper_outcomes(&spilled, &exact);
-
     let hp3 = World::new(Vault::Secure, false, &STARTS, &opaque(""));
-    assert_eq!(
-        hp3.extra.clause.form(),
-        Some(HyperForm::ForallExistsSafety)
-    );
-    let exact = hp3
-        .run_with_search_options(None, None)
-        .expect("HP-3 in memory");
-    let spilled = hp3
-        .run_with_search_options(None, Some(SPILL_CEILING))
-        .expect("HP-3 spills its resident stores");
-    assert_hyper_outcomes(&spilled, &exact);
+    assert_eq!(hp3.extra.clause.form(), Some(HyperForm::ForallExistsSafety));
+    for world in [&hp2, &hp3] {
+        for selected in [None, Some(fingerprint())] {
+            let memory = world
+                .run_with_search_options(selected, None)
+                .expect("in memory");
+            let disk = world
+                .run_with_search_options(selected, Some(SPILL_CEILING))
+                .expect("spilled");
+            assert_hyper_outcomes(&disk, &memory);
+        }
+    }
 }
 
 /// HP-6's projected product keeps exact and same-seed fingerprint settlements
@@ -111,6 +104,63 @@ fn hp5_product_closure_spill_preserves_no_witness_result() {
     }
 }
 
+/// A witnessed HP-5 run exercises the positive product certificate, which
+/// the no-witness run cannot supply.
+#[trace("TC-3245", "FR-126-AC-34")]
+#[test]
+fn hp5_spill_preserves_witness_order_and_closure_bytes() {
+    use fsl_replay::ExistentialOutcome;
+    let world = World::new(Vault::Secure, false, &STARTS,
+        "hyper Possible using inf over behaviours (v: V::Vault) exists trace b of V { eventually always holds(v.l @ b = 1) }");
+    let limits = ModelCheckLimits {
+        witness_samples: 0,
+        ..ModelCheckLimits::default()
+    };
+    for selected in [None, Some(fingerprint())] {
+        let run = |ceiling| {
+            world
+                .run_single_with_search_options(limits, selected, ceiling, None)
+                .unwrap()
+        };
+        let memory = run(None);
+        let disk = run(Some(SPILL_CEILING));
+        assert_eq!(memory.instances.len(), 1);
+        assert_eq!(disk.instances.len(), 1);
+        let (actual, expected) = (&disk.instances[0], &memory.instances[0]);
+        assert_eq!(actual.stats, expected.stats);
+        assert_eq!(actual.instance, expected.instance);
+        let (
+            ExistentialOutcome::Witnessed { lassos },
+            ExistentialOutcome::Witnessed { lassos: original },
+        ) = (&actual.outcome, &expected.outcome)
+        else {
+            panic!("both starts must be witnessed")
+        };
+        assert_eq!(lassos.len(), 2);
+        assert_eq!(lassos, original);
+        assert_eq!(actual.certificate, expected.certificate);
+        assert!(actual.certificate.is_some());
+        assert_closure_bytes(
+            actual.certificate.as_slice(),
+            expected.certificate.as_slice(),
+        );
+    }
+}
+
+fn assert_closure_bytes(
+    actual: &[fsl_replay::ProductClosureCertificate],
+    expected: &[fsl_replay::ProductClosureCertificate],
+) {
+    assert!(!actual.is_empty());
+    assert_eq!(actual.len(), expected.len());
+    for (disk, memory) in actual.iter().zip(expected) {
+        assert_eq!(
+            serde_json::to_vec(&disk.closure).expect("product closure wire"),
+            serde_json::to_vec(&memory.closure).expect("product closure wire")
+        );
+    }
+}
+
 /// Failures in either shared spill store remain typed refusals and cannot
 /// settle a hyper verdict.
 #[trace("TC-3245", "FR-126-AC-35")]
@@ -149,6 +199,7 @@ fn assert_hyper_outcomes(actual: &fsl_replay::HyperOutcome, expected: &fsl_repla
             },
         ) => {
             assert_eq!(certificates, expected);
+            assert_closure_bytes(certificates, expected);
             assert_eq!(stats, expected_stats);
         }
         (
@@ -166,6 +217,7 @@ fn assert_hyper_outcomes(actual: &fsl_replay::HyperOutcome, expected: &fsl_repla
             },
         ) => {
             assert_eq!(certificates, expected_certificates);
+            assert_closure_bytes(certificates, expected_certificates);
             assert_eq!(scope, expected_scope);
             assert_eq!(reductions, expected_reductions);
             assert_eq!(stats, expected_stats);

@@ -3354,6 +3354,7 @@ pub(super) fn refuse_engine_conflict(
 /// A run refusal as the command writes it: a caller limit one item also
 /// states, or one no item can carry, is `invalid-request`.
 #[implements("FR-255-AC-49")]
+#[implements("FR-255-AC-71")]
 fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
     use fsl_analyze::analyze::AnalyzeRefusal;
     match refusal {
@@ -3361,6 +3362,10 @@ fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
             engine_conflict((position, setting))
         }
         AnalyzeRefusal::CallerBound { setting, .. } => invalid(setting.name(), refusal.to_string()),
+        AnalyzeRefusal::UnsupportedSpill => invalid(
+            fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+            refusal.to_string(),
+        ),
         other => RunCause::AnalyzeRefused(Box::new(other)),
     }
 }

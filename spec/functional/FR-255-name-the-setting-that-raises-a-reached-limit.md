@@ -920,6 +920,12 @@ evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
     stage limits and SHALL refuse a `clocks` override and an `output`
     override.
 
+    A caller's `model_check.spill_memory_ceiling_bytes` SHALL apply to every
+    FR-126 exact state-key search in the request. Other items SHALL run
+    unchanged and receive no spill option. If no item requests such a search,
+    the command SHALL refuse the whole request before dispatch with
+    `invalid-request`, exit 20, naming the setting.
+
 17. **Finite replay setup.** Source and admitted-package finite replay
     (FR-941) SHALL use the caller's one item meter for model admission and
     claim binding, including admission for each instance. Each stage SHALL
@@ -1003,6 +1009,7 @@ evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
 | FR-255-AC-68 | For both work and output-byte denials, the typed output failure retains the original limit, consumed count and requested amount. The diagnostic's wire `details` contain exactly `kind`, `bound`, `actual` and `setting`, with the bound and the sum of consumed and requested amounts as decimal strings. With `accounting.work_units=0`, the first one-unit charge to retain the run-end result of TC-720's verification plan leaves step `safe` `incomplete`, exit 22. Its `stage_limit_exceeded` diagnostic has cause `work-budget-exceeded` and details `{"kind":"work-budget-exceeded","bound":"0","actual":"1","setting":"accounting.work_units"}`. | Test (TC-720) |
 | FR-255-AC-69 | Given an admitted model with a population whose first member type must be checked for overlap, finite replay claim binding under `accounting.work_units=1` charges the population visit and refuses the first member inspection, naming `accounting.work_units`, bound 1 and attempted count 2. | Test |
 | FR-255-AC-70 | With one universe of at least three keys and `accounting.work_units=3`, finite replay model admission charges the universe and the first two keys. It refuses the third key before copying it, naming `accounting.work_units`, bound 3 and attempted count 4. | Test |
+| FR-255-AC-71 | An `analyze` request with a caller's `model_check.spill_memory_ceiling_bytes` applies it to every FR-126 exact state-key search. With a one-byte ceiling, the protocol `global-conformance` deadlock-freedom search in TC-721 step 15 and the temporal search in TC-3245 each stop as `incomplete` naming `spill_memory_bytes`, the setting and value 1. A value-validity item alongside a search runs unchanged without the option. With no search item, the request refuses before dispatch at stage `request`, exit 20, with `invalid-request` naming the setting. | Test (TC-721, TC-3245) |
 
 ## Status
 
