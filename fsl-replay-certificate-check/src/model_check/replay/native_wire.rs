@@ -990,6 +990,7 @@ impl<'p, M: MemoryModel> NativeProtocolPrefixView<'p, M> {
 }
 
 /// Preserve a previously latched native denial before later cancellation.
+#[implements("FR-1051-AC-43", "FR-255-AC-57", "FR-991-AC-5")]
 pub(super) fn global_original_stop(
     original: Option<&ReferenceBudget>,
 ) -> Result<(), ReplayRefusal> {
