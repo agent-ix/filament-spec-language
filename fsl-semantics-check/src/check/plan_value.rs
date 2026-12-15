@@ -168,6 +168,8 @@ pub(crate) fn declare(
         package_name,
         location,
     } = context;
+    let pending_time_source = time_source.map(|(index, _)| index);
+    let time_source = time_source.map(|(_, source)| source);
     let types = scope.types();
     let synthesis = form.name.name.as_str();
     let alias = form
@@ -580,7 +582,8 @@ pub(crate) fn declare(
             probability,
             hybrid: false,
             operation_enum,
-            time_source: time_source.map(|source| source.checked_ref()),
+            time_source: None,
+            pending_time_source,
             random_parameters: randoms,
             scope,
         },
@@ -593,7 +596,7 @@ pub(crate) struct PlanValueContext<'a> {
     pub(crate) form: &'a fsl_forms::SynthesisForm,
     pub(crate) grammar: &'a EffectiveId,
     pub(crate) random_parameters: &'a BTreeMap<(EffectiveId, String), Vec<usize>>,
-    pub(crate) time_source: Option<&'a super::temporal_clause::ModelTimeSource>,
+    pub(crate) time_source: Option<(usize, &'a super::temporal_clause::ModelTimeSource)>,
     pub(crate) source: &'a fsl_foundation::source::provenance::RawSourceRef,
     pub(crate) package_name: &'a str,
     pub(crate) location: &'a Location,
@@ -720,6 +723,7 @@ pub(crate) fn declare_hybrid(
             hybrid: true,
             operation_enum: mode_enum,
             time_source: None,
+            pending_time_source: None,
             random_parameters: Vec::new(),
             scope,
         },

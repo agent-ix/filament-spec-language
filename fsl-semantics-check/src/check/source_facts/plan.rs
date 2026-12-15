@@ -23,6 +23,8 @@ pub struct PlanFacts {
     pub(crate) hybrid: bool,
     pub(crate) operation_enum: EnumBinding,
     pub(crate) time_source: Option<CheckedTimeSourceRef>,
+    /// Original source-table ordinal, consumed after operation-anchor lowering.
+    pub(crate) pending_time_source: Option<usize>,
     pub(crate) random_parameters: Vec<Vec<usize>>,
     pub(crate) scope: Scope,
 }
