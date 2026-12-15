@@ -259,6 +259,8 @@ impl PlanView<'_> {
 /// Why an evaluation the search or the checker asked for stopped it.
 #[derive(Debug)]
 pub enum RuleStop {
+    /// The original evaluator contract fault, distinct from cancellation.
+    Fault(filament_semantic_value::catalog::InternalFault),
     /// The original native model constructor stopped before a state existed.
     NativeConstruction(Box<ExpansionStop>),
     /// The evaluation meter denied a charge (`accounting.<counter>`).

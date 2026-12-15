@@ -52,6 +52,7 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
 
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
+        RuleStop::Fault(fault) => native_failure(PlanSearchError::Fault(fault)),
         RuleStop::NativeConstruction(stop) => native_failure(PlanSearchError::Expansion(stop)),
         RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {
             limit: counter,
