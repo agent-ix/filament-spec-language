@@ -66,6 +66,7 @@ fn run_with(mut command: Command, root: &Path) -> (Option<i32>, String) {
     let output = command
         .args(["default-feature-lib", "--fsl"])
         .arg(root)
+        .args(["-j", "4"])
         .output()
         .unwrap();
     let text = format!(
@@ -83,6 +84,7 @@ fn a_library_that_needs_a_feature_only_a_sibling_enables_fails_naming_it() {
     let workspace_build = Command::new("cargo")
         .args(["check", "--workspace", "--offline", "--manifest-path"])
         .arg(dir.path().join("Cargo.toml"))
+        .args(["-j", "4"])
         .output()
         .unwrap();
     assert!(

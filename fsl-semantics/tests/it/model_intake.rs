@@ -1039,6 +1039,8 @@ fn missing_relationship_target_retains_its_referring_origin_and_pointer() {
     let (mut missing, _, relationship_origin) = original_document();
     missing["types"][0]["relationships"][0]["targetEnd"]["type"] =
         "ix://test/origins/Missing".into();
+    missing["types"][0]["relationships"][0]["identity"] =
+        "ix://test/origins/relationship/A-related-Missing".into();
     let parsed = parse_document(&serde_json::to_vec(&missing).unwrap());
     let refusals = read_records("test/origins", &parsed)
         .expect_err("an absent relationship target admits no declarations");
@@ -1048,7 +1050,7 @@ fn missing_relationship_target_retains_its_referring_origin_and_pointer() {
     assert_eq!(
         refusals[0].cause,
         fsl_semantics::model::normalize::ModelRefusalCause::IntakeMissingDeclaration {
-            node: "ix://test/origins/relationship/A-related-B".into(),
+            node: "ix://test/origins/relationship/A-related-Missing".into(),
             reference: "ix://test/origins/Missing".into(),
             origin: relationship_origin,
             path: "/types/0/relationships/0/targetEnd/type".parse().unwrap(),

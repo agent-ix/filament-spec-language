@@ -17,6 +17,7 @@ mod effect_decision;
 mod emit_checked_v2;
 #[cfg(feature = "test-support")]
 mod emit_memory;
+mod evidence_settings;
 mod export_selection;
 mod extension_input_locus;
 mod extraction_request_refusals;
@@ -53,6 +54,7 @@ mod request_diagnostics;
 mod request_overrides;
 mod review_process_extraction;
 mod revision_validation;
+mod run_error_operation;
 mod run_override_routes;
 mod run_requirement_items;
 mod run_text_record_name;

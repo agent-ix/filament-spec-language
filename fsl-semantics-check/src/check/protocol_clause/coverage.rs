@@ -5,6 +5,9 @@
 
 use std::collections::BTreeMap;
 
+use filament_semantic_value::location::{
+    ExpressionLocation as Location, ExpressionOwner as Origin,
+};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_forms::{ProtocolConstructKind, ProtocolDeclarationForm};
 use fsl_foundation::Span;
@@ -16,6 +19,7 @@ use crate::check::Scope;
 use crate::value::layer::HeaderLayer;
 use filament_checked::model::temporal::TemporalProfile;
 use fsl_foundation::selection::AuthoredProfileSelection;
+use ix_trace_rs::implements;
 
 /// Whether this checker covers a static node of `kind`: every node kind of
 /// the `run` tree is checked (`graph`, `protocol_controls`, `protocol_slots`,
@@ -89,12 +93,20 @@ fn covered_construct(kind: ProtocolConstructKind) -> bool {
 /// event's and commit's `by`, and each `choice`'s and `repeat`'s owner,
 /// names a declared role; and each binder's declared type resolves against
 /// the package `scope`. Refusals are in source position order.
+#[implements("FR-218-AC-24")]
 pub(crate) fn content(
     protocol: &ProtocolDeclarationForm,
     alias_names: &BTreeMap<String, AliasKind>,
     scope: &Scope,
     models: &[crate::check::lowering::AdmittedModel],
 ) -> Vec<SemanticCheckRefusal> {
+    let refusal = |cause| {
+        let mut found = super::refusal(cause);
+        found.location = Location::root(Origin::TypeDeclaration {
+            name: protocol.name.name.clone(),
+        });
+        found
+    };
     let uncovered = protocol
         .declarations
         .iter()
@@ -138,7 +150,9 @@ pub(crate) fn content(
                 .and_then(|(alias, member)| {
                     scope
                         .declared_model(models, &protocol.name.name, alias)?
-                        .export(member)
+                        .export_candidates(member)
+                        .into_iter()
+                        .next()
                 })
                 .is_some();
             refusals.push((

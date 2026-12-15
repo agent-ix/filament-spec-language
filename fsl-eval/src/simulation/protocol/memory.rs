@@ -578,13 +578,20 @@ impl MemoryModel for Sc {
 impl IdentityProjection for MemoryStepId {
     const TAG: Option<&'static str> = Some("memory-step");
 
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
-        emit("model", IdentityValue::Text(self.model.label()))?;
-        emit("step", IdentityValue::Text(self.step))?;
-        emit("thread", IdentityValue::Thread(&self.thread))
+        super::identity::shape::emit_fields(
+            &super::identity::shape::MEMORY,
+            [
+                Some(IdentityValue::Text(self.model.label())),
+                Some(IdentityValue::Text(self.step)),
+                Some(IdentityValue::Thread(&self.thread)),
+            ],
+            emit,
+        )
     }
 }
 
@@ -597,17 +604,19 @@ impl Encode for MemoryStepId {
 impl IdentityProjection for MemoryChoice {
     const TAG: Option<&'static str> = None;
 
+    #[implements("FR-941-AC-10")]
     fn fields<'a, E>(
         &'a self,
-        mut emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
+        emit: impl FnMut(&'static str, IdentityValue<'a>) -> Result<(), E>,
     ) -> Result<(), E> {
-        if let Some(depth) = self.read_depth {
-            emit("read_depth", IdentityValue::Ordinal(depth))?;
-        }
-        if let Some(depth) = self.slot_depth {
-            emit("slot_depth", IdentityValue::Ordinal(depth))?;
-        }
-        Ok(())
+        super::identity::shape::emit_fields(
+            &super::identity::shape::CHOICE,
+            [
+                self.read_depth.map(IdentityValue::Ordinal),
+                self.slot_depth.map(IdentityValue::Ordinal),
+            ],
+            emit,
+        )
     }
 }
 

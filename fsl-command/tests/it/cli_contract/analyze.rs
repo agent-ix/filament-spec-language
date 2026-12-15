@@ -411,7 +411,7 @@ fn analyze_with_limit(
         &Cancel::new(),
     ) {
         Ok(result) => super::Outcome::from_value(result.value.as_value(), result.exit_code),
-        Err(error) => super::Outcome::refusal(&error, fsl_replay::Operation::Analyze),
+        Err(error) => super::Outcome::refusal(&error),
     }
 }
 

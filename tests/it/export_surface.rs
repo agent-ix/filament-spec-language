@@ -136,7 +136,7 @@ fn output_admission_refusals_precede_the_observer_refusal() {
         std::fs::read(directory.path().join("m.tla")).unwrap(),
         b"old"
     );
-    let document = outcome_json(&error.outcome_document(fsl_replay::Operation::Export));
+    let document = outcome_json(&error.outcome_document());
     assert_eq!(document["last_stage"], Value::Null, "{document}");
 
     let fresh = tempfile::tempdir().unwrap();
@@ -176,7 +176,7 @@ fn a_file_that_cannot_be_written_is_an_output_failure_after_s4() {
     assert_eq!(value["code"], "output-failure", "{value}");
     assert_eq!(value["cause"], "output-failure", "{value}");
     assert_eq!(value["stage"], "emit", "{value}");
-    let document = outcome_json(&error.outcome_document(fsl_replay::Operation::Export));
+    let document = outcome_json(&error.outcome_document());
     assert_eq!(document["last_stage"], "S4", "{document}");
     assert_eq!(document["operation"], "export", "{document}");
     assert_eq!(document["category"], "internal-failure", "{document}");

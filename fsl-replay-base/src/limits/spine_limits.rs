@@ -41,7 +41,8 @@ pub struct SpineLimits {
     /// The export limits a caller supplied (`export.*`, FR-1015): each is
     /// `None` until given, so a request that also names one is refused.
     pub export: ExportLimits,
-    /// The `export_evidence.*` limits of a target-tool run (FR-1022).
+    /// Storage for the caller's target-tool bounds (FR-1022). Only the global
+    /// caller settings and evidence route expose them, outside compile stages.
     pub evidence: EvidenceLimits,
 }
 
@@ -76,6 +77,7 @@ impl Default for SpineLimits {
 
 /// FR-255: every compile stage's settings, each owned by one part.
 impl fsl_foundation::SettingLimits for SpineLimits {
+    #[implements("FR-255-AC-59")]
     fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
         let mut bounds = self.source.bounds();
         bounds.extend(self.model.bounds());
@@ -86,10 +88,10 @@ impl fsl_foundation::SettingLimits for SpineLimits {
         bounds.extend(self.progress.bounds());
         bounds.extend(self.package.bounds());
         bounds.extend(self.export.bounds());
-        bounds.extend(self.evidence.bounds());
         bounds
     }
 
+    #[implements("FR-255-AC-59")]
     fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
         self.source.set_bound(setting, bound)
             || self.model.set_bound(setting, bound)
@@ -100,7 +102,6 @@ impl fsl_foundation::SettingLimits for SpineLimits {
             || self.progress.set_bound(setting, bound)
             || self.package.set_bound(setting, bound)
             || self.export.set_bound(setting, bound)
-            || self.evidence.set_bound(setting, bound)
     }
 }
 
@@ -374,7 +375,9 @@ pub struct LimitAboveReader {
 pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
     !matches!(
         setting,
-        Setting::ReplayInputBytes
+        Setting::ExtractionSourceBytes
+            | Setting::ExtractionLines
+            | Setting::ReplayInputBytes
             | Setting::FormatOutputBytes
             | Setting::RenderOutputBytes
             | Setting::ExportOutputBytes
@@ -474,6 +477,7 @@ impl StageLimits {
     /// defaults at a few hundred kilobytes, far below 1 MiB, so raise those
     /// two by name as well. A source whose package is longer than the
     /// `emit.output_bytes` default (16 MiB) raises that limit by name too.
+    #[implements("FR-255-AC-24", "FR-255-AC-59")]
     pub fn with_named(mut self, name: &str, bound: u64) -> Result<Self, StageLimitNameRefusal> {
         match SettingName::from_name(name) {
             Some(SettingName::Stage(setting)) if is_replay_wire_stage_setting(setting) => {

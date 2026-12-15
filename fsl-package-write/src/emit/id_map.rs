@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
+use ix_trace_rs::implements;
 
 /// Values by value-equal node id. A repeated id keeps the last value given
 /// for it, as a map collected from the same entries would.
@@ -51,6 +52,29 @@ impl<'a, V> IdMap<'a, V> {
             .map(|&at| &self.entries[at])
             .find(|(key, _)| *key == id)
             .map(|(_, value)| value)
+    }
+}
+
+impl<V: Copy + Ord> IdMap<'_, V> {
+    /// Accumulate the minimum separately for each value-equal identity.
+    /// The last matching entry then holds the minimum used by `get`.
+    #[implements("FSpec-FR-322-AC-260")]
+    pub(in crate::emit) fn with_minimum_values(mut self) -> Self {
+        for positions in self.by_digest.values() {
+            for (offset, &at) in positions.iter().enumerate() {
+                let Some(&(key, _)) = self.entries.get(at) else {
+                    continue;
+                };
+                let previous = positions.iter().take(offset).rev().find_map(|&previous| {
+                    let &(candidate, value) = self.entries.get(previous)?;
+                    (candidate == key).then_some(value)
+                });
+                if let (Some(previous), Some((_, value))) = (previous, self.entries.get_mut(at)) {
+                    *value = (*value).min(previous);
+                }
+            }
+        }
+        self
     }
 }
 
@@ -124,6 +148,33 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-322-AC-260")]
+    #[test]
+    fn minimum_accumulation_separates_interleaved_equal_ids_in_one_bucket() {
+        let ids = chain(4);
+        let apart = chain(4);
+        let again = chain(4);
+        let mut map: IdMap<'_, (&str, u64, u64)> = [
+            (&ids[4], ("a", 10, 11)),
+            (&ids[3], ("a", 0, 1)),
+            (&apart[4], ("a", 20, 21)),
+            (&again[4], ("a", 30, 31)),
+        ]
+        .into_iter()
+        .collect();
+        let a_digest = digest(&ids[4], &mut HashMap::new(), None);
+        // Force B into A's bucket without changing its real lookup bucket.
+        // The real reducer must distinguish A, B, A', A'' by exact equality.
+        map.by_digest.insert(a_digest, vec![0, 1, 2, 3]);
+        let map = map.with_minimum_values();
+        assert_eq!(map.get(&apart[4]), Some(&("a", 10, 11)));
+        assert_eq!(map.get(&ids[3]), Some(&("a", 0, 1)));
+        assert_eq!(map.entries[2].1, ("a", 10, 11));
+        assert_eq!(map.entries[3].1, ("a", 10, 11));
+        assert_eq!(map.entries[1].1, ("a", 0, 1));
+    }
 
     fn leaf(name: &str, ordinal: u64) -> CheckedNodeId {
         CheckedNodeId {

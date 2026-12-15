@@ -33,7 +33,7 @@ use super::{
     ProtocolSystem, QueueKey,
 };
 use crate::simulation::expansion::ExpansionStop;
-use crate::simulation::model::encode::{value_enc, Enc};
+use crate::simulation::model::encode::value_enc;
 use crate::simulation::model::{
     ModelFinding, ModelKeyError, ModelKeyExpansionError, ModelSimState,
 };
@@ -269,6 +269,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// constraint, unless its queue is at capacity under `block`.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-206-AC-7", "FR-206-AC-12")]
+    #[implements("FSpec-FR-425-AC-15")]
     pub(super) fn send(
         &self,
         state: &ProtocolState<M>,
@@ -428,13 +429,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
                 continue;
             }
-            let enc = Enc::tagged(
-                "queue-entry",
-                vec![
-                    ("message", message_occurrence.enc()),
-                    ("delivery", Enc::text("0")),
-                    ("payload", value_enc(&payload, self.model.typing())),
-                ],
+            let enc = super::identity::shape::queue_entry(
+                &message_occurrence,
+                0,
+                value_enc(&payload, self.model.typing()),
             );
             let entry = Entry {
                 send: node,
@@ -540,6 +538,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// the sending thread until a receive frees capacity.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-206-AC-7", "FR-206-AC-12")]
+    #[implements("FSpec-FR-425-AC-15")]
     fn send_interval_count(
         &self,
         state: &ProtocolState<M>,
@@ -573,13 +572,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for index in 0..count {
             gathered.budget.charge()?;
             let delivery = next_delivery.checked_add(index).ok_or_else(broken)?;
-            let enc = Enc::tagged(
-                "queue-entry",
-                vec![
-                    ("message", message.enc()),
-                    ("delivery", Enc::text(delivery.to_string())),
-                    ("payload", value_enc(&payload, self.model.typing())),
-                ],
+            let enc = super::identity::shape::queue_entry(
+                &message,
+                delivery,
+                value_enc(&payload, self.model.typing()),
             );
             let entry = Entry {
                 send: node,
@@ -982,6 +978,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-5: every `duplicate` and `lose` its channels' delivery premises
     /// admit, over every queue of every live instance.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FSpec-FR-425-AC-15")]
     pub(super) fn channel_steps(
         &self,
         state: &ProtocolState<M>,
@@ -1007,13 +1004,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                                 ProtocolRefusal::fault("a-delivery-index-does-not-overflow")
                             })?);
                         let delivery = DeliveryIdentity::new(entry.message.clone(), next_delivery);
-                        let encoded = Enc::tagged(
-                            "queue-entry",
-                            vec![
-                                ("message", entry.message.enc()),
-                                ("delivery", Enc::text(next_delivery.to_string())),
-                                ("payload", value_enc(&entry.payload, self.model.typing())),
-                            ],
+                        let encoded = super::identity::shape::queue_entry(
+                            &entry.message,
+                            next_delivery,
+                            value_enc(&entry.payload, self.model.typing()),
                         );
                         let duplicate = Entry {
                             delivery: next_delivery,

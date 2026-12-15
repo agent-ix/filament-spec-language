@@ -3417,6 +3417,8 @@ fn native_clause_rejects_ambiguous_requests_and_preserves_caller_limits() {
 fn native_request_excluded_families_refuse_before_loading_or_negotiation() {
     // `verification_plan`, `synthesis` and `model_based_test` select the
     // specialized-run route (FR-350-AC-37, FR-350-AC-42), not an excluded family.
+    // `tl_lowering` has distinct intake (FR-350-AC-77/78); qualification-owned
+    // controls check its mixed selectors and host-preflight precedence.
     for (member, value) in [
         ("items", json!([])),
         (
@@ -3424,7 +3426,6 @@ fn native_request_excluded_families_refuse_before_loading_or_negotiation() {
             json!({"observer":"symbolic-transition-system/v1"}),
         ),
         ("requirements", json!({"backend":"not-a-backend"})),
-        ("tl_lowering", json!({})),
         ("refinement_transfer", json!({})),
         ("export_evidence", json!({})),
         ("future_route", json!({})),

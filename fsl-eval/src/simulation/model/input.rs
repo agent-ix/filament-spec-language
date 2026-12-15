@@ -710,8 +710,10 @@ impl<'a> ModelCheckInput<'a> {
 /// Retain the original timed construct and guard at the model-input boundary.
 #[implements("FR-940-AC-80")]
 #[implements("FR-940-AC-67")]
+#[implements("FR-940-AC-77")]
 fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> PendingPackageForm {
     match failure {
+        fsl_package_read::BareTimedModelFailure::SourceInput(original) => (*original).into(),
         fsl_package_read::BareTimedModelFailure::Stopped(original) => {
             PendingPackageForm::Preparation(original.into())
         }
@@ -847,26 +849,32 @@ impl PendingClauseForm {
 /// What the package route reads to rebuild a package's probabilistic model: the
 /// declarations, the selected domain packages' model and operations, and the
 /// model itself.
-struct ProbabilisticParts {
+struct ProbabilisticParts<'p> {
     world: fsl_package_read::BareWorld,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
     operations: OperationTable,
     probabilistic: SourceProbabilisticModel,
     nodes: fsl_semantics::source::PackageProbabilistic,
-    unavailable_sources: UnavailableSourceModels,
+    unavailable_sources: UnavailableSourceModels<'p>,
     unit_names: std::collections::BTreeMap<String, filament_exact::UnitId>,
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
 }
 
-impl ProbabilisticParts {
+impl<'p> ProbabilisticParts<'p> {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
     /// the domain packages (FSL FR-740 "Source objects").
-    #[implements("FR-940-AC-61", "FR-1044-AC-16", "FR-106-AC-72", "FR-940-AC-67")]
+    #[implements(
+        "FR-940-AC-61",
+        "FR-1044-AC-16",
+        "FR-106-AC-72",
+        "FR-940-AC-67",
+        "FR-940-AC-77"
+    )]
     fn read(
-        package: &BarePackage<'_>,
+        package: &'p BarePackage<'p>,
         packages: &fsl_semantics::model::intake::ModelPackageInput,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
@@ -1153,14 +1161,13 @@ pub struct PackageModelInput<'p> {
     terminals: Vec<fsl_package_read::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
-    timed_nodes: Vec<fsl_package_read::TimedModelNodes>,
     timed_keys: fsl_package_base::wire_id::WireGraph,
     preparation_cancel: filament_exact::Cancel,
     native_preparation_required: bool,
     task_sets: Vec<filament_checked::model::task::CheckedTaskSets>,
     task_input_identities: Vec<(&'p CheckedNodeId, u64)>,
     task_input_refusals: Vec<((&'p CheckedNodeId, u64), fsl_package_read::TaskInputRefusal)>,
-    unavailable_sources: UnavailableSourceModels,
+    unavailable_sources: UnavailableSourceModels<'p>,
     time_sources: Vec<CheckedTimeSourceRef>,
     /// The package's original clock declaration table, when it reads one.
     clock_declarations:
@@ -1171,8 +1178,9 @@ pub struct PackageModelInput<'p> {
 impl<'p> PackageModelInput<'p> {
     /// The one admitted timed projection retained by the original input owner.
     #[cfg(feature = "test-support")]
+    #[implements("FR-940-AC-77")]
     pub fn timed_model_nodes(&self) -> &[fsl_package_read::TimedModelNodes] {
-        &self.timed_nodes
+        self.unavailable_sources.timed_model_nodes()
     }
 
     /// The original canonical key owner shared by repeated timed reads.
@@ -1257,7 +1265,7 @@ impl<'p> PackageModelInput<'p> {
             );
             self.package.probability_claim_form(
                 claim,
-                &self.timed_nodes,
+                self.unavailable_sources.timed_model_nodes(),
                 &self.timed_keys,
                 &mut preparation,
             )
@@ -1298,6 +1306,7 @@ impl<'p> PackageModelInput<'p> {
         self.unavailable_sources
             .task_refusal(declaration, ordinal, preparation)
             .map(|fault| fault.is_some())
+            .map_err(PendingPackageForm::from)
     }
 
     /// Carry the already consumed invocation ledger into package runtimes.
@@ -1594,6 +1603,7 @@ impl<'p> PackageModelInput<'p> {
     }
 
     #[implements("FR-630-AC-13", "FR-940-AC-39", "FR-940-AC-76", "FR-940-AC-67")]
+    #[implements("FR-940-AC-77")]
     #[implements("FR-940-AC-80")]
     fn of_trace_input_for_refinements(
         request: TraceInputRequest<'p, '_>,
@@ -1648,7 +1658,7 @@ impl<'p> PackageModelInput<'p> {
             operations,
             probabilistic: _,
             nodes: probabilistic_nodes,
-            unavailable_sources,
+            mut unavailable_sources,
             unit_names,
             clock_declarations,
         } = ProbabilisticParts::read(
@@ -1680,7 +1690,7 @@ impl<'p> PackageModelInput<'p> {
                 });
             }
         }
-        let (timed_nodes, preparation_cancel) = {
+        let preparation_cancel = {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
                 native_budget.as_deref_mut(),
                 cancel,
@@ -1689,29 +1699,27 @@ impl<'p> PackageModelInput<'p> {
                     form: "timed-model-input",
                 },
             );
-            let nodes = fsl_package_read::TimedModelNodes::from_admitted_funded(
-                package.package(),
-                &mut preparation,
-            )
-            .map_err(|error| match error {
-                fsl_package_read::TimedModelReadFailure::Shape(original) => {
-                    PendingPackageForm::TimedProjection(original)
-                }
-                fsl_package_read::TimedModelReadFailure::Stopped(original) => {
-                    PendingPackageForm::Preparation(original.into())
-                }
-                fsl_package_read::TimedModelReadFailure::Preparation(original) => {
-                    PendingPackageForm::Preparation(original)
-                }
-            })?;
+            unavailable_sources
+                .prepare_timed_models(&mut preparation)
+                .map_err(|error| match error {
+                    fsl_package_read::TimedModelReadFailure::Shape(original) => {
+                        PendingPackageForm::TimedProjection(original)
+                    }
+                    fsl_package_read::TimedModelReadFailure::Stopped(original) => {
+                        PendingPackageForm::Preparation(original.into())
+                    }
+                    fsl_package_read::TimedModelReadFailure::Preparation(original) => {
+                        PendingPackageForm::Preparation(original)
+                    }
+                })?;
             preparation
                 .storage(1, 0)
                 .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
-            (nodes, cancel.clone())
+            cancel.clone()
         };
         let claim_forms = package_preparation::probability_claim_forms(
             package,
-            &timed_nodes,
+            unavailable_sources.timed_model_nodes(),
             &timed_keys,
             native_budget.as_deref_mut(),
             cancel,
@@ -1730,14 +1738,8 @@ impl<'p> PackageModelInput<'p> {
                     form: "timed-model-input",
                 },
             );
-            package
-                .direct_dense_tables(
-                    &model,
-                    &operations,
-                    &timed_nodes,
-                    &timed_keys,
-                    &mut preparation,
-                )
+            unavailable_sources
+                .direct_dense_tables(&model, &operations, &timed_keys, &mut preparation)
                 .map_err(pending_timed_model)
                 .map(|(tables, sources)| {
                     (
@@ -1854,7 +1856,6 @@ impl<'p> PackageModelInput<'p> {
             state_clauses,
             terminals,
             timed_models,
-            timed_nodes,
             timed_keys,
             preparation_cancel,
             native_preparation_required,

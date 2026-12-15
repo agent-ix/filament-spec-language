@@ -1,0 +1,16 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile t = "filament.temporal.complete/v1";
+profile w = "filament.temporal.timed/v1";
+model Workflow = "test/workflow-relationships";
+dimension Time;
+unit ms : Time = rational(1,1);
+time Workflow::Order dense unit ms;
+temporal RefundDue using w over (o: Workflow::Order)
+  clock "model-time" on origin {
+    capture paid: Reference<Workflow::PaymentAttempt> = o.paymentAttempts;
+    capture amount0: Int[0,1000] = deref(paid).amount;
+    eventually[0 ms,120 ms] holds(deref(o.refunds).done = 1 and
+      deref(o.refunds).amount = amount0 and
+      o.refunds.compensates = paid)
+  }

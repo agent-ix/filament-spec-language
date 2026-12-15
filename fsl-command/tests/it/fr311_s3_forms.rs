@@ -7,7 +7,7 @@ use std::path::Path;
 use fsl_command::command;
 use fsl_forms::{build_unit, DeclarationForm};
 use fsl_foundation::SourceIdentity;
-use fsl_replay::{spine::CompileRefusal, Operation};
+use fsl_replay::spine::CompileRefusal;
 use fsl_semantics::check::{CheckCause, ProbabilisticCause, WeightOwner};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -165,10 +165,8 @@ fn assert_s3_refuses(path: &Path, random: bool) {
         (_, other) => panic!("the refusal names the exact defect: {other:?}"),
     }
     let document: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(Operation::Package),
-        )
-        .expect("S3 refusal serializes"),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+            .expect("S3 refusal serializes"),
     )
     .expect("the outcome is JSON");
     assert_eq!(

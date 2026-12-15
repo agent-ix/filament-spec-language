@@ -294,24 +294,33 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
             panic!("{}: {outcome:?}", case["id"])
         };
         let failure = dense_failure(&admitted, &state, None);
-        assert_eq!(
-            failure,
-            crate::BareTimedModelFailure::GuardFamilies(
-                admitted.resolved_graph().nodes[94].node_id.clone()
-            ),
-            "{}",
-            case["id"]
-        );
+        let crate::BareTimedModelFailure::GuardFamilies(ref guard) = failure else {
+            panic!(
+                "{}: expected guard-family refusal, got {failure:?}",
+                case["id"]
+            );
+        };
+        assert_eq!(guard, &admitted.resolved_graph().nodes[94].node_id);
         assert!(failure.to_string().contains("timed guard families"));
         if checked == 0 {
             use filament_contract_model::{
                 CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind,
             };
             let mut full = NativeJoinBudget::new(u64::MAX, u64::MAX);
-            assert_eq!(dense_failure(&admitted, &state, Some(&mut full)), failure);
+            let crate::BareTimedModelFailure::GuardFamilies(full_guard) =
+                dense_failure(&admitted, &state, Some(&mut full))
+            else {
+                panic!("funded dense projection must preserve the guard-family refusal");
+            };
+            assert_eq!(&full_guard, guard);
             let required = full.consumed();
             let mut exact = NativeJoinBudget::new(required.work, required.storage);
-            assert_eq!(dense_failure(&admitted, &state, Some(&mut exact)), failure);
+            let crate::BareTimedModelFailure::GuardFamilies(exact_guard) =
+                dense_failure(&admitted, &state, Some(&mut exact))
+            else {
+                panic!("exactly funded dense projection must preserve the guard-family refusal");
+            };
+            assert_eq!(&exact_guard, guard);
             assert_eq!(exact.consumed(), required);
             for (work, storage, kind) in [
                 (
@@ -383,11 +392,11 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         Err(missing.clone()),
         "the legacy bare package intentionally supplies no identity witness"
     );
-    assert_eq!(
-        dense_failure(&admitted, &state, None),
-        crate::BareTimedModelFailure::Selection(Box::new(missing)),
-        "without families, incoming core preserves the unchanged state-clause witness refusal"
-    );
+    let crate::BareTimedModelFailure::Selection(selection) = dense_failure(&admitted, &state, None)
+    else {
+        panic!("without families, dense projection must preserve the state-clause witness refusal");
+    };
+    assert_eq!(*selection, missing);
 }
 
 #[test]

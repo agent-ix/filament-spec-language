@@ -55,6 +55,7 @@ fn position(world: &World, concrete: &ModelState) -> RefinementPosition {
     )
     .expect("the state maps");
     RefinementPosition {
+        concrete_protocol: None,
         concrete: concrete.clone(),
         history: HistoryValues::default(),
         abstract_states: vec![mapped.visible],
@@ -79,7 +80,7 @@ fn verdict(
         &position(world, pre),
         &ConcreteStep {
             position: at,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
     )
@@ -298,7 +299,7 @@ fn a_swapped_system_is_a_fault_not_a_verdict() {
         &position(&world, &pre),
         &ConcreteStep {
             position: 1,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
     )
@@ -326,7 +327,7 @@ fn a_failed_step_names_its_position_and_counts_the_transitions_it_judged() {
         &position(&world, &pre),
         &ConcreteStep {
             position: 3,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
     );

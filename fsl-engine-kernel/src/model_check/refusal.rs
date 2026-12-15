@@ -142,10 +142,9 @@ pub enum ModelCheckRefusal {
     /// FR-730's loop-proof item over a model subject.
     #[error("a loop-proof item is decided over a protocol subject only")]
     LoopProofOverModel,
-    /// The refinement's concrete subject is a protocol, whose refinement
-    /// check is not built yet (FR-142, FR-145).
-    #[error("a refinement over a concrete protocol is not checked yet")]
-    ProtocolRefinement,
+    /// The request selected a different protocol from the checked subject.
+    #[error("concrete protocol binding differs from the refinement declaration")]
+    ConcreteProtocolMismatch,
     /// The clause's property form is not one this engine decides yet: a
     /// liveness clause (TP-4), a refinement-form clause (ADR-020 decides a
     /// refinement as its own item), or a clause with no property form.

@@ -1,0 +1,1 @@
+{"format":"native-tl-lowering-result/1","tl_lowering":{"atoms":{"p0":"holds(c.level <= 2)"},"classification":{"correspondence":"mltl.closed-trace/v1","fragment":"bounded-future"},"clause":"C","correspondence":"mltl.closed-trace/v1","disposition":"supported","formula":"G[0,3] p0"}}

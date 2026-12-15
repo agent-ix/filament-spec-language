@@ -69,7 +69,7 @@ pub struct CertifiedPosition {
 }
 
 pub struct CertifiedEdge {
-    pub transition: Option<ModelTransition>, // None: the terminal stutter edge (ADR-018 SM-4)
+    pub transition: Option<ConcreteTransition>, // None: the terminal stutter edge (ADR-018 SM-4)
     pub post: u64,                          // index into `positions`
     pub taken: Taken,                       // FR-141
 }
@@ -232,6 +232,14 @@ not equal the locus `position`. A `cause` is `{"kind": "Precondition",
   `Stopped(ResourceExhausted)`.
 - **Cancellation.** The checker SHALL end a cancelled check with
   `Stopped(Cancelled{source})`.
+- **Concrete protocols.** For a concrete protocol and a model abstraction
+  the checker SHALL open the selected protocol from the concrete checked
+  owner with its requested object, roles, capacities and memory. It SHALL
+  recompute the full configuration key, including queues and control, and
+  the deciding row independently of the engine. `ConcreteTransition` holds
+  the complete model or protocol transition. The checker SHALL compare
+  successors in canonical order by transition key then post-state key,
+  preserving multiplicity, before comparing the post position and `Taken`.
 - **Purity.** The checker SHALL read no path, environment variable, clock
   or search location, and its result SHALL be a function of the
   certificate, the byte provision and the limits.
@@ -259,6 +267,8 @@ not equal the locus `position`. A `cause` is `{"kind": "Precondition",
 | FR-149-AC-10 | A check cancelled between positions returns `Stopped(Cancelled{source})`, and an FR-120 expansion stop that names no limit, produced by a concrete model whose state constraint has a family that evaluation refuses, returns `Stopped(ResourceExhausted)`; FR-144 settles each V-7. | Test (TC-556) |
 | FR-149-AC-11 | Over `RegisterHistory` with a history field that makes two stored product states differ only in history, the engine's certificate carries the history key in each position and the checker returns `Accepted`; the same certificate with the second state's position given the first state's history key returns `Rejected` with rule `PostDiffers` (or `InitialMismatch` when the position is an initial one), and never `Malformed`. | Test (TC-556) |
 | FR-149-AC-12 | A certificate that names another refinement than the claim's (the request's refinement name) is refused `stale_dependency`/`content-mismatch` naming the certificate's refinement and the claim's one, and is never accepted, on the source route and the package route: with two refinements declared in one package, the valid certificate of one is refused for the claim of the other. A certificate of a refinement whose same-named declaration in the checked package has another body is not accepted. | Test (TC-556) |
+| FR-149-AC-13 | For a concrete protocol whose send changes only the queue and control, the checker accepts its safety certificate, refuses a different protocol binding and rejects substitution of another queue key as `InitialMismatch` at an initial position or `PostDiffers` on the incoming edge elsewhere. | Test (TC-556) |
+| FR-149-AC-14 | The certificate retains both enabled sends with distinct records. Reordering, repeating or dropping a successor gives `SuccessorsDiffer`, and changing the abstract steps of a stuttering edge gives `PostDiffers`. | Test (TC-556) |
 
 ## Dependencies
 

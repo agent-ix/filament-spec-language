@@ -2,7 +2,6 @@
 //! Remaining projection, execution-relation and protocol-refinement source cases.
 
 use fsl_command::command;
-use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -78,7 +77,7 @@ fn an_empty_align_skip_reaches_s3_and_refuses_at_the_list() {
         Ok(_) => panic!("S3 refuses the empty align-skip list"),
         Err(error) => error,
     };
-    let document = error.outcome_document(Operation::Package);
+    let document = error.outcome_document();
     assert_eq!(document.category().exit_code(), 21, "{document:?}");
     let outcome: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),

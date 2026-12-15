@@ -59,7 +59,8 @@ pub(in crate::emit::tests) fn document() -> Vec<u8> {
                 "shipments",
                 "order",
             );
-            relationship["identity"] = json!("ix://acme/orders/relationship/OrderShipment");
+            relationship["identity"] =
+                json!("ix://acme/orders/relationship/OrderView-OrderShipment-Shipment");
             relationship["sourceEnd"]["type"] = json!("ix://acme/orders/OrderView");
             relationship["targetEnd"]["type"] = json!("ix://acme/orders/Shipment");
             ty["relationships"] = json!([relationship]);
@@ -332,7 +333,7 @@ fn tc134_read_retains_static_refund_provenance() {
     assert_eq!(relationships.len(), 1);
     assert_eq!(
         relationships[0]["owner"]["node"],
-        "ix://acme/orders/relationship/OrderShipment"
+        "ix://acme/orders/relationship/OrderView-OrderShipment-Shipment"
     );
     let clause = node_of(&lowered.wire, "protocol", "protocol_clause");
     assert_eq!(
@@ -974,7 +975,7 @@ fn origin_w_rebinds_the_capture_without_a_trigger() {
 fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
     let mut domain: Value = serde_json::from_slice(&document()).unwrap();
     let mut second = domain["types"][0]["relationships"][0].clone();
-    second["identity"] = json!("ix://acme/orders/relationship/ReturnedShipment");
+    second["identity"] = json!("ix://acme/orders/relationship/OrderView-ReturnedShipment-Shipment");
     domain["types"][0]["relationships"]
         .as_array_mut()
         .unwrap()
@@ -1082,7 +1083,7 @@ fn w_missing_required_temporal_refuses_before_a_package_exists() {
 
 /// The model profile isolates S3 relationship binding from protocol emission;
 /// the complete W test separately selects the finite-global protocol profile.
-#[trace("FR-056-AC-5", "FR-218-AC-14", "TC-1056")]
+#[trace("FR-056-AC-5", "FR-056-AC-76", "FR-218-AC-14", "TC-1056")]
 #[test]
 fn a_canonical_relationship_binds_through_real_model_intake() {
     let document = document();
@@ -1111,7 +1112,7 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
     assert_eq!(protocol.relationships().len(), 1);
     assert_eq!(
         protocol.relationships()[0].key().node,
-        "ix://acme/orders/relationship/OrderShipment"
+        "ix://acme/orders/relationship/OrderView-OrderShipment-Shipment"
     );
     let ends: Vec<_> = protocol.relationships()[0]
         .ends()
@@ -1133,6 +1134,11 @@ fn a_canonical_relationship_binds_through_real_model_intake() {
         ["ix://acme/orders/OrderView", "ix://acme/orders/Shipment"]
     );
     for (target, code, cause) in [
+        (
+            "order",
+            fsl_foundation::Code::MissingDeclaration,
+            "missing-name",
+        ),
         (
             "Missing",
             fsl_foundation::Code::MissingDeclaration,
@@ -1312,8 +1318,7 @@ fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() 
         compensation_count, 2,
         "the fixture writes two refund windows"
     );
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
@@ -1471,8 +1476,7 @@ fn tc134_compensation_rows_are_one_per_declaration_occurrence() {
 fn tc134_strict_reader_admits_compensation_rows() {
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
@@ -1534,8 +1538,7 @@ fn tc134_explicit_temporal_declaration_refuses_each_unfit_clock_selection() {
     use crate::emit::EmitRefusal as R;
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emit = |s: &[crate::emit::TemporalClockSelection]| {
         super::super::temporal_clause::emit_selected(&package, s, crate::EmitLimits::fixture())
     };
@@ -1714,8 +1717,7 @@ fn tc134_template_without_a_written_node_writes_no_row() {
 fn tc134_v1_contract_version_is_refused_with_clock_selections_present() {
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = super::super::temporal_clause::emit_selected(
         &package,
         &selections,
@@ -1910,8 +1912,7 @@ fn w_wire_bytes_do_not_follow_unrelated_protocols() {
 fn a_missing_template_clock_names_the_compensate_template() {
     let (graph, owner) = tc134_timed_graph();
     let selections = tc134_selections(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let first = package
         .checked()
         .protocols()
