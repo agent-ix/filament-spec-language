@@ -5,7 +5,6 @@ use filament_exact::{
     Cancel, Charge, ChargePoint, Integer, IntegerDecimalBudget, LimitKind, Meter, Rational,
     Reservation, ReservationDenied,
 };
-use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval_kernel::policy_budget::Budget;
 
 use ix_trace_rs::implements;
@@ -41,7 +40,7 @@ pub fn copy_policy_delay(
     let cancel = cancellation(system, meter);
     let budget = Budget::new(meter);
     native(&budget, |admission| {
-        system.clone_rational_with_budget(delay, IdentityLimits::default(), admission, &cancel)
+        system.clone_rational_with_budget(delay, system.identity_limits(), admission, &cancel)
     })
 }
 
@@ -59,7 +58,12 @@ pub fn policy_tick_duration(
     let cancel = cancellation(timed.system(), meter);
     let budget = Budget::new(meter);
     native(&budget, |admission| {
-        timed.tick_of_with_budget(operation, IdentityLimits::default(), admission, &cancel)
+        timed.tick_of_with_budget(
+            operation,
+            timed.system().identity_limits(),
+            admission,
+            &cancel,
+        )
     })
 }
 
@@ -79,7 +83,7 @@ pub fn copy_policy_trace(
     budget.growth(&mut copied, states.len())?;
     for state in states {
         copied.push(native(&budget, |admission| {
-            system.clone_state_with_budget(state, IdentityLimits::default(), admission, &cancel)
+            system.clone_state_with_budget(state, system.identity_limits(), admission, &cancel)
         })?);
     }
     Ok(copied)
@@ -100,7 +104,7 @@ pub fn append_policy_state(
     let budget = Budget::new(meter);
     budget.growth(states, 1)?;
     let state = native(&budget, |admission| {
-        system.clone_state_with_budget(state, IdentityLimits::default(), admission, &cancel)
+        system.clone_state_with_budget(state, system.identity_limits(), admission, &cancel)
     })?;
     states.push(state);
     Ok(())
@@ -134,7 +138,7 @@ pub fn retain_policy_trace(
     budget.growth(&mut keys, prefix.len())?;
     for state in &prefix {
         keys.push(native(&budget, |admission| {
-            system.state_key_bytes_with_budget(state, IdentityLimits::default(), admission, &cancel)
+            system.state_key_bytes_with_budget(state, system.identity_limits(), admission, &cancel)
         })?);
     }
     let mut lower = 0;
@@ -366,7 +370,7 @@ pub fn copy_policy_stamps(
             copied.push(native(&budget, |admission| {
                 system.clone_rational_with_budget(
                     stamp,
-                    IdentityLimits::default(),
+                    system.identity_limits(),
                     admission,
                     &cancel,
                 )
@@ -391,10 +395,10 @@ pub fn policy_states_equal(
     let cancel = cancellation(system, meter);
     let budget = Budget::new(meter);
     let left = native(&budget, |admission| {
-        system.state_key_bytes_with_budget(left, IdentityLimits::default(), admission, &cancel)
+        system.state_key_bytes_with_budget(left, system.identity_limits(), admission, &cancel)
     })?;
     let right = native(&budget, |admission| {
-        system.state_key_bytes_with_budget(right, IdentityLimits::default(), admission, &cancel)
+        system.state_key_bytes_with_budget(right, system.identity_limits(), admission, &cancel)
     })?;
     budget
         .compare_bytes(&left, &right)
@@ -418,7 +422,8 @@ pub fn policy_timed_initial(
         let meter = timed.system().evaluation_meter();
         cancellation(timed.system(), &meter)
     };
-    let result = timed.initial_with_budget(IdentityLimits::default(), &mut admission, &cancel);
+    let result =
+        timed.initial_with_budget(timed.system().identity_limits(), &mut admission, &cancel);
     if let Some(original) = stopped.borrow_mut().take() {
         return Err(original);
     }
@@ -452,7 +457,7 @@ pub fn policy_plan_tail_diverges(
     };
     let result = timed.plan_tail_diverges_with_budget(
         state,
-        IdentityLimits::default(),
+        timed.system().identity_limits(),
         &mut admission,
         &cancel,
         &mut |original| {
@@ -497,7 +502,7 @@ pub fn policy_timed_trace(
 /// A short loan of the existing model session, not a meter or allowance.
 /// Native predicates independently borrow that same session between primitive
 /// key admissions. Reuse Admission's mapping; typed-input preparation keeps
-/// wire's separate original-context adapter and firststop custody.
+/// its separate original admission context and first-stop custody.
 struct SystemAdmission<'s, 'a> {
     system: &'s ModelSystem<'a>,
     stopped: &'s std::cell::RefCell<Option<PolicyStateError>>,
