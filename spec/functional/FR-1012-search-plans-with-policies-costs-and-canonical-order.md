@@ -55,6 +55,27 @@ Other profile/clock combinations retain an explicit unsupported result until
 their policy consumer is implemented; this boundary does not discharge timed
 policy obligations.
 
+For an admitted timed policy, the search SHALL distinguish the policy's
+interval regions and original instance/capture environments as well as the
+model's clock regions. The same actual delay applies to every alternative
+of a policy automaton; alternatives are a union, not simultaneous guard
+requirements. The independent checker SHALL reconstruct every admitted
+delay-region successor before accepting a completeness certificate. Native
+replay SHALL read the original policies at their actual times, including
+each transient activation on the final state's time-divergent tail; a final
+state that forbids that tail is not an admissible timed plan.
+
+The timed adapter's supported boundary is the existing translator's admitted
+interval fragment and native captures over admitted finite discrete state
+domains. A repeated punctual interval, past-over-future formula or unsupported
+continuous-clock capture retains an explicit unsupported result. Exact
+delay-independent objectives retain their existing classification; an elapsed
+minimum requires an independently checked extremum of the full reachable
+region and an exact attaining witness or unattained bound. Other continuous
+delay objectives retain an explicit unsupported result until such a consumer
+exists. These boundaries do not discharge the language's remaining policy
+or objective obligations.
+
 - A contract conjunction of a reachable state's expansion that has no value, an undefined precondition guard or postcondition included, SHALL stop the search `incomplete` with the cause `contract-undefined` naming the conjunction's clause, and never `optimal`, `feasible` or `infeasible` (ADR-018 UE-6): it is not a disabled invocation. No plan is reported, whether or not it passes through the state, and none is certified: an undefined conjunction on the way means no plan is a claim (UE-6). When a search both prunes a state for an undetermined invariant and meets such a conjunction, `contract-undefined` SHALL be the cause, since the conjunction's refutation (UE-6) outranks an undecided invariant. The certificate check SHALL reject a certificate whose entry's expansion has such a conjunction with the same cause, on the expansion and native routes alike.
 
 ## Acceptance Criteria
@@ -76,6 +97,10 @@ policy obligations.
 | FR-1012-AC-13 | An omitted population required by a policy refuses `incomplete_population` / `missing-required-artifact` at `/request/synthesis/initial` after all policy names and `over` bindings resolve, exit `22`. | Test (TC-2860) |
 | FR-1012-AC-14 | With two populations overlapping a requested policy's `over` type whose initial records hold the key `c` under two different types, plan synthesis refuses `invalid_runtime_input`/`conflicting-identity` naming `c` and both types, and reports no plan: the command at `/request/synthesis/initial`, exit `20`, and the library from `SourcePlan::new` and `ModelSystem::instances_with_meter`. Where only one of the two records stands in a population that overlaps `over`, both library calls admit the subject. | Test (TC-2860, TC-520) |
 | FR-1012-AC-15 | For both infinite-trace and event-position false-extension policies on `model-steps`, a one-step plan with `P` true in its initial and final states keeps `always[0,4] holds(P)`, and with `Q` false in both states does not keep `eventually[0,4] holds(Q)`. Both results hold at a model terminal state and a nonterminal plan cut. Source and strictly read package routes agree; every reported plan replays under the same policy and an `optimal` or `infeasible` result requires its independently accepted certificate. | Test |
+| FR-1012-AC-16 | Over a dense-time model with `done` false initially and a `go` operation enabled after any nonnegative delay that sets `done` true, an exact-one-step plan with goal `done` under `always[0 s,1 s] holds(not done) and eventually[2 s,2 s] holds(done)` finds delay `2 s` and reports a replayed, independently certified plan, not `infeasible` from considering delay zero alone. An impossible deadline yields `infeasible` only with an accepted complete region certificate; a final state whose time invariant forbids time divergence is not admitted as a timed-policy completion. | Test |
+| FR-1012-AC-17 | With `done` false initially, true at the final position at time `1 s`, and `on each when done { once[2 s,3 s] holds(done) }`, the first activation violates even though settled tail activations hold; no reported plan skips that activation. The same control with a finite native capture reads the value fixed at each actual activation, and two instances with different captured values preserve their separate environments and pre-activation past history. | Test |
+| FR-1012-AC-18 | Two nondeterministic automaton alternatives with disjoint delay guards retain both nonempty delay cells in the joint successor set; their guards are not intersected into an empty plan space. Removing one required region successor through the existing certificate seam rejects `closure`, demoting a replay-valid best plan to `feasible` or an unproved no-plan result to `incomplete`. A substituted plan whose actual delay breaks a policy fails native replay. Source and strictly read package requests give the same statuses, exact delays and accepted or rejected certificates. | Test |
+| FR-1012-AC-19 | The default timed objective minimizes length; an explicit elapsed minimum whose closed reachable region attains `2 s` is `optimal` only with an independently accepted certificate and a delay-`2 s` witness. With the corresponding strict lower bound, it is `feasible` with the exact unattained infimum and a replay-valid representative, never `optimal` at that representative. A nonlinear continuous-delay objective or unsupported repeated punctual/capture class is explicitly unsupported before a completeness claim; no translator or evaluation denial becomes policy false or `infeasible`. | Test |
 
 ## Dependencies
 
