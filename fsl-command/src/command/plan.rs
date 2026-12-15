@@ -628,6 +628,10 @@ pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
         return RunCause::AnalyzeFault;
     };
     match refusal {
+        PlanRefusal::UnavailableDomainDeclaration { pointer, package, name } => refuse(
+            Code::UnknownRequiredFeature, &format!("/document{pointer}"), "unsupported-feature",
+            format!("domain {package}::{name} has no retained declaration: domain-declaration-not-retained"),
+        ),
         PlanRefusal::PackageInput { package, failure } => {
             super::analyze::package_input_refusal(*failure, &package)
         }

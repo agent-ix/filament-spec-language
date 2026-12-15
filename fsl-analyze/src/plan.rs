@@ -60,6 +60,16 @@ pub struct PlanInputs<'a> {
 /// A whole-plan preflight refusal; no step has executed.
 #[derive(Debug, thiserror::Error)]
 pub enum PlanRefusal {
+    /// A local domain name has no declaration in its admitted declaring document.
+    #[error("domain {package}::{name} at {pointer}: domain-declaration-not-retained")]
+    UnavailableDomainDeclaration {
+        /// Original domain node pointer relative to the selected plan document.
+        pointer: String,
+        /// Actual admitted declaring package.
+        package: String,
+        /// Requested local declaration spelling, without asserted alias authority.
+        name: String,
+    },
     /// The original package input stopped whole-plan preflight before dispatch.
     #[error("package {package} plan input preparation stopped: {failure}")]
     PackageInput {
@@ -99,6 +109,9 @@ impl CatalogCoded for PlanRefusal {
     #[implements("FR-255-AC-68")]
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
+            Self::UnavailableDomainDeclaration { pointer, package, name } => Some(BTreeMap::from([
+                ("pointer", pointer.clone()), ("package", package.clone()), ("name", name.clone()),
+            ])),
             Self::PackageInput { failure, .. } => failure.catalog_fields(),
             Self::InvalidMember { pointer, reason } => Some(BTreeMap::from([
                 ("pointer", pointer.clone()), ("reason", reason.clone()),
@@ -132,6 +145,7 @@ impl CatalogCoded for PlanRefusal {
     #[implements("FR-255-AC-68")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
+            Self::UnavailableDomainDeclaration { .. } => CatalogCode::new("unknown_required_feature", "unsupported-feature"),
             Self::PackageInput { failure, .. } => failure.catalog_code(),
             Self::InvalidMember { .. } => CatalogCode::new("invalid_runtime_input", "invalid-value"),
             Self::MissingMember { .. } => {

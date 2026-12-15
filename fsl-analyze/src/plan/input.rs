@@ -86,6 +86,7 @@ impl<'a> ResolvedPlan<'a> {
             PlanPackage::Package(package) => package.model.input(),
         }.with_reference_budget(budget.0.clone(), budget.1);
         let mut nodes = Vec::with_capacity(document.nodes.len());
+        let mut unavailable_domain = None;
         for (index, node) in document.nodes.iter().enumerate() {
             if cancel.cause().is_some() && matches!(&owner, PlanPackage::Source(_)) {
                 return Err(plan_fault("plan-admission-cancelled"));
@@ -211,12 +212,29 @@ impl<'a> ResolvedPlan<'a> {
                         && candidate.declaration.as_ref().is_some_and(|declaration| declaration.qualified_name.iter().map(AsRef::as_ref).collect::<Vec<&str>>().join("::") == node.domain.node)),
             };
             if !model_domain && !value_domain {
-                return Err(malformed(
-                    &format!("{pointer}/domain/node"),
-                    "the selected domain declaration is absent",
-                ));
+                let local_absence = match &owner {
+                    PlanPackage::Source(_) => false,
+                    PlanPackage::Package(package) =>
+                        fsl_foundation::QualifiedName::parse(&node.domain.node).is_ok()
+                        && std::iter::once(package.model.package()).chain(package.model.package().dependency_views())
+                            .any(|declaring| declaring.package().name() == node.domain.package),
+                };
+                if !local_absence {
+                    return Err(malformed(
+                        &format!("{pointer}/domain/node"),
+                        "the selected domain declaration is absent",
+                    ));
+                }
+                unavailable_domain.get_or_insert_with(|| PlanRefusal::UnavailableDomainDeclaration {
+                    pointer: format!("{pointer}/domain/node"),
+                    package: node.domain.package.clone(),
+                    name: node.domain.node.clone(),
+                });
             }
             nodes.push(resolved);
+        }
+        if let Some(refusal) = unavailable_domain {
+            return Err(StageFailure::Refused(refusal));
         }
         Ok(Self {
             owner,

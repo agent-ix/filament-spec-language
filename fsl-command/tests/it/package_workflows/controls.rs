@@ -66,9 +66,9 @@ fn imported_callable_with_an_admitted_model_domain_keeps_the_same_claim_and_evid
     assert_run_equal(&run(root, true, package_plan(plan), &BTreeMap::new()), &source_plan);
 }
 
-#[trace("FR-752-AC-23", "FR-1039-AC-20", "FSpec-FR-190-AC-48", "FSpec-FR-192-AC-13")]
+#[trace("FR-752-AC-23", "FR-1039-AC-22", "FSpec-FR-190-AC-48", "FSpec-FR-192-AC-13")]
 #[test]
-fn imported_callable_uses_library_identity_and_keeps_outer_package_on_both_routes() {
+fn a_source_alias_domain_runs_but_its_erased_package_declaration_refuses() {
     let directory = library_fixture();
     let root = directory.path();
     let bytes = std::fs::read(root.join("handoff/verification-plans/0.json")).unwrap();
@@ -91,8 +91,85 @@ fn imported_callable_uses_library_identity_and_keeps_outer_package_on_both_route
     std::fs::remove_file(root.join("program.native")).unwrap();
     std::fs::remove_file(root.join("library.native")).unwrap();
     assert_eq!(run(root, true, direct, &BTreeMap::new()), expected_direct);
-    assert_eq!(run(root, true, package_plan(plan_request), &BTreeMap::new()), expected_plan);
+    let excluded = run(root, true, package_plan(plan_request.clone()), &BTreeMap::new());
+    assert_domain_absence(&excluded, 0, "Counts");
     assert_eq!(run(root, true, bare_name, &BTreeMap::new()), refused);
+    let mut extra = model_test("Nonneg");
+    extra["model_based_test"]["domain"] = json!("Counts");
+    let closed = run(root, true, extra, &BTreeMap::new());
+    assert_eq!(closed.0, 20);
+    assert_eq!(closed.1["cause"], "unknown-member");
+    let path = root.join("handoff/checked-package.json");
+    let mut malformed: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    malformed["contract_version"] = json!("filament.checked-package/v1");
+    std::fs::write(path, serde_json::to_vec(&malformed).unwrap()).unwrap();
+    let strict = run(root, true, package_plan(plan_request), &BTreeMap::new());
+    assert_eq!(strict.0, 20);
+    assert_eq!(strict.1["code"], "unknown_wire");
+    assert!(strict.1.to_string().contains("/request/package/contract_version"));
+}
+
+fn assert_domain_absence(result: &(u8, Value), index: usize, name: &str) {
+    assert_eq!(result.0, 21, "{result:?}");
+    assert_eq!(result.1["stage"], "request");
+    assert_eq!(result.1["code"], "unknown_required_feature");
+    assert_eq!(result.1["cause"], "unsupported-feature");
+    assert!(result.1["message"].as_str().unwrap().ends_with("domain-declaration-not-retained"));
+    assert!(result.1.to_string().contains(&format!("/request/verification_plan/document/nodes/{index}/domain/node")));
+    assert!(result.1["message"].as_str().unwrap().contains("test:workflows:program.native"));
+    assert!(result.1["message"].as_str().unwrap().contains(name));
+    assert!(result.1.get("verification_plan").is_none());
+    assert!(result.1.get("model_based_test").is_none());
+}
+
+#[trace("FR-1039-AC-22", "FR-753-AC-8")]
+#[test]
+fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
+    use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
+    use fsl_analyze::analyze::document::Negotiate;
+    use fsl_route::{CandidateOutcome, routing::RouteDisposition};
+    struct Count(std::cell::Cell<u64>);
+    impl Negotiate for Count {
+        fn negotiate(&self, _: &ClaimItem, _: &CandidateOutcome) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+            self.0.set(self.0.get() + 1);
+            (RouteDisposition::Unsupported, None)
+        }
+    }
+    let directory = fixture();
+    let root = directory.path();
+    let original = emitted_plan(root);
+    std::fs::remove_file(root.join("program.native")).unwrap();
+    for name in ["Counts", "NeverDeclared"] {
+        let mut document = original.clone();
+        document["nodes"][2]["domain"] = json!({"package":"test:workflows:program.native", "node":name});
+        std::fs::write(root.join("plan.json"), serde_json::to_vec(&document).unwrap()).unwrap();
+        let count = Count(std::cell::Cell::new(0));
+        let excluded = run_with_negotiation(root, true, package_plan(plan_request()), &BTreeMap::new(), &count);
+        assert_domain_absence(&excluded, 2, name);
+        assert_eq!(count.0.get(), 0);
+        for changed in ["package", "claim"] {
+            let mut invalid = document.clone();
+            if changed == "package" {
+                invalid["nodes"][2]["domain"]["package"] = json!("absent-package");
+            } else {
+                invalid["nodes"][2]["claim"]["occurrence"]["ordinal"] = json!(9_007_199_254_740_991_u64);
+            }
+            std::fs::write(root.join("plan.json"), serde_json::to_vec(&invalid).unwrap()).unwrap();
+            let refused = run_with_negotiation(root, true, package_plan(plan_request()), &BTreeMap::new(), &count);
+            assert_eq!(refused.0, 20);
+            assert_eq!(refused.1["code"], "invalid_runtime_input");
+            assert_eq!(refused.1["cause"], "invalid-value");
+            assert_eq!(count.0.get(), 0);
+        }
+        let mut malformed_later = document;
+        malformed_later["nodes"][1]["domain"] = malformed_later["nodes"][2]["domain"].clone();
+        malformed_later["nodes"][2]["claim"]["occurrence"]["ordinal"] = json!(9_007_199_254_740_991_u64);
+        std::fs::write(root.join("plan.json"), serde_json::to_vec(&malformed_later).unwrap()).unwrap();
+        let refused = run_with_negotiation(root, true, package_plan(plan_request()), &BTreeMap::new(), &count);
+        assert_eq!(refused.0, 20, "later malformed claim is checked before settling an earlier local absence");
+        assert_eq!(refused.1["code"], "invalid_runtime_input");
+        assert_eq!(count.0.get(), 0);
+    }
 }
 
 #[trace("FR-752-AC-23", "FR-1039-AC-20", "FSpec-FR-192-AC-14", "FSpec-FR-190-AC-37")]

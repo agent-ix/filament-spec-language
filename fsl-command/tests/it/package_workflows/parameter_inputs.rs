@@ -72,7 +72,7 @@ population nodes: Node;
     let program = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 model M = "test/workflows";
-function Connected using v(x: Integer, a: M::Node): Boolean pure {
+function Connected using v(x: Integer, a: Reference<M::Node>): Boolean pure {
  let resolved_node = deref(a) in x >= 0 and resolved_node.rank >= 0
 }
 verify Release using v {
@@ -115,7 +115,7 @@ population nodes: Node;
 profile v = "filament.model.complete/v1";
 model M = "test/workflows";
 predicate Good using v(q: Int[0,2]): Boolean { q >= 0 }
-function Connected using v(x: Integer, a: M::Node): Boolean pure {
+function Connected using v(x: Integer, a: Reference<M::Node>): Boolean pure {
  let resolved_node = deref(a) in x >= 0 and resolved_node.rank >= 0
 }
 verify Release using v {
