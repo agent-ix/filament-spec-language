@@ -311,7 +311,11 @@ pub fn read_package_refinement<'a>(
                     target_type,
                     receiver: Expression {
                         world,
-                        projection: package.project_refinement_row(receiver, step_region, world)?,
+                        projection: if histories.is_empty() {
+                            package.project_refinement_row(receiver, step_region, world)?
+                        } else {
+                            package.project_refinement_step_receiver(view, ordinal, world)?
+                        },
                     },
                     arguments,
                     binds_result: concrete.is_some_and(|op| op.result.is_some())
