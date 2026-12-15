@@ -166,15 +166,18 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
 
 mod lanes;
+mod product;
 use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
 use super::fingerprint::{fingerprint, FingerprintOptions};
-use super::graph::{admit_candidate, drive_fifo, CandidateAdmission, RetainedTransitionSystem};
+use super::graph::{
+    admit_candidate_from_lookup, drive_fifo, CandidateAdmission, RetainedTransitionSystem,
+};
 use super::initial::{admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
-use super::spill::{Frontier, Scratch, SeenSet, StateKeyStore};
+use super::spill::{Frontier, Resident, Scratch, SeenSet, StateKeyStore};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
 use fsl_route::reductions::Reductions;
@@ -585,45 +588,6 @@ impl NodeIdentity {
 /// each instance and, where it decides which later positions the claim
 /// reads, the counted distance (see [`Run::product`]).
 type ProductKey = (Vec<u8>, Vec<StateId>, usize, Vec<BoundedState>);
-
-/// Encode a product key without a lossy hash so the spilled and resident
-/// seen sets have identical equality and collision behavior.
-#[implements("FR-126-AC-34")]
-fn product_identity(product: &ProductKey) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    product_identity_into(product, &mut bytes);
-    bytes
-}
-
-#[implements("FR-126-AC-34")]
-fn product_identity_into(product: &ProductKey, bytes: &mut Vec<u8>) {
-    fn put_len(bytes: &mut Vec<u8>, value: usize) {
-        bytes.extend_from_slice(&u64::try_from(value).unwrap_or(u64::MAX).to_le_bytes());
-    }
-
-    let (state, monitor, distance, canonical) = product;
-    bytes.clear();
-    bytes.extend_from_slice(b"FSL-product-key-v1");
-    put_len(bytes, state.len());
-    bytes.extend_from_slice(state);
-    put_len(bytes, monitor.len());
-    for state in monitor {
-        put_len(bytes, state.index());
-    }
-    put_len(bytes, *distance);
-    put_len(bytes, canonical.len());
-    for state in canonical {
-        match state {
-            BoundedState::Open { remaining } => {
-                bytes.push(0);
-                bytes.extend_from_slice(&remaining.to_le_bytes());
-            }
-            BoundedState::Idle => bytes.push(1),
-            BoundedState::Accept => bytes.push(2),
-            BoundedState::Reject => bytes.push(3),
-        }
-    }
-}
 
 /// FR-255 "Retained bytes": the fixed overhead of one stored EN-1 state.
 pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
@@ -1395,7 +1359,7 @@ fn check_safety<'a>(
             spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
             scratch: None,
             state_keys: None,
-            product_identity_scratch: Vec::new(),
+            product_identity: product::Identity::default(),
             fingerprint_key_inputs: 0,
             meter,
             max_candidates,
@@ -1410,7 +1374,7 @@ fn check_safety<'a>(
             known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
-            queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
+            queue: Frontier::new(request.spill_memory_ceiling_bytes),
             edges: 0,
             stutter_edges: 0,
             horizon_cut: false,
@@ -2575,7 +2539,7 @@ impl ProtocolRun<'_> {
             spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
             scratch: None,
             state_keys: None,
-            product_identity_scratch: Vec::new(),
+            product_identity: product::Identity::default(),
             fingerprint_key_inputs: 0,
             meter: self.meter,
             max_candidates: self.max_candidates,
@@ -2590,7 +2554,7 @@ impl ProtocolRun<'_> {
             known: SeenSet::new(),
             uncounted_edges: Vec::new(),
             enabled: BTreeMap::new(),
-            queue: Frontier::new(self.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
+            queue: Frontier::new(self.spill_memory_ceiling_bytes),
             edges: 0,
             stutter_edges: 0,
             horizon_cut: false,
@@ -2894,7 +2858,7 @@ fn check_reduced<'a>(
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
                 scratch: None,
                 state_keys: None,
-                product_identity_scratch: Vec::new(),
+                product_identity: product::Identity::default(),
                 fingerprint_key_inputs: 0,
                 meter,
                 max_candidates,
@@ -2909,7 +2873,7 @@ fn check_reduced<'a>(
                 known: SeenSet::new(),
                 uncounted_edges: Vec::new(),
                 enabled: BTreeMap::new(),
-                queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
+                queue: Frontier::new(request.spill_memory_ceiling_bytes),
                 edges: 0,
                 stutter_edges: 0,
                 horizon_cut: false,
@@ -2937,8 +2901,10 @@ fn check_reduced<'a>(
             total = sum(total, run.stats());
             fingerprint_key_inputs =
                 fingerprint_key_inputs.saturating_add(run.fingerprint_key_inputs);
-            match explored {
+            let halt = match explored {
+                Err(halt) => halt,
                 Ok(()) => {
+                    run.cleanup_spill_storage()?;
                     boundary = boundary.saturating_add(run.boundary);
                     horizon |= run.horizon_cut;
                     if symmetric {
@@ -2948,12 +2914,15 @@ fn check_reduced<'a>(
                             stabiliser: plan.group.classes,
                         });
                     }
+                    continue;
                 }
-                Err(Halt::Refusal(refusal)) => return Err(refusal),
+            };
+            let outcome = (|| match halt {
+                Halt::Refusal(refusal) => Err(refusal),
                 // A refutation this plan found within its budget wins over an
                 // undecided successor, a bound or a limit that ended the search
                 // after it; only a cancellation overrides it (ADR-023 HV-8).
-                Err(Halt::Finish(ref finish))
+                Halt::Finish(ref finish)
                     if finish.yields_to_refutation()
                         && run.first_bad.is_some()
                         && !run.has_unresolved_local_access() =>
@@ -2962,7 +2931,7 @@ fn check_reduced<'a>(
                         return Err(fault("a-found-refutation-is-held"));
                     };
                     let Violation { kind, at, binding } = *violation;
-                    return match run.model_counterexample(kind, at, binding) {
+                    match run.model_counterexample(kind, at, binding) {
                         Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
                             counterexample: Box::new(counterexample),
                             stats: total,
@@ -2988,32 +2957,26 @@ fn check_reduced<'a>(
                             Err(fault("a-concretised-path-ends-once"))
                         }
                         Err(Halt::Refusal(refusal)) => Err(refusal),
-                    };
+                    }
                 }
-                Err(Halt::Finish(Finish::Undecided(cause))) => {
-                    return Ok(ModelCheckOutcome::Undecided {
-                        cause,
-                        stats: total,
-                    });
-                }
-                Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
-                    return Ok(ModelCheckOutcome::Stopped {
-                        cause: *cause,
-                        limit,
-                        stats: total,
-                    });
-                }
-                Err(Halt::Finish(Finish::Memory(cause))) => {
-                    return Ok(ModelCheckOutcome::Memory {
-                        cause,
-                        stats: total,
-                    });
-                }
-                Err(Halt::Finish(Finish::Violated(violation))) => {
+                Halt::Finish(Finish::Undecided(cause)) => Ok(ModelCheckOutcome::Undecided {
+                    cause,
+                    stats: total,
+                }),
+                Halt::Finish(Finish::Stopped(cause, limit)) => Ok(ModelCheckOutcome::Stopped {
+                    cause: *cause,
+                    limit,
+                    stats: total,
+                }),
+                Halt::Finish(Finish::Memory(cause)) => Ok(ModelCheckOutcome::Memory {
+                    cause,
+                    stats: total,
+                }),
+                Halt::Finish(Finish::Violated(violation)) => {
                     let Violation { kind, at, binding } = *violation;
                     // FR-161 "Length and limits": a stop while concretising
                     // settles V-7.
-                    return match run.model_counterexample(kind, at, binding) {
+                    match run.model_counterexample(kind, at, binding) {
                         Ok(counterexample) => Ok(ModelCheckOutcome::Violated {
                             counterexample: Box::new(counterexample),
                             stats: total,
@@ -3039,9 +3002,10 @@ fn check_reduced<'a>(
                             Err(fault("a-concretised-path-ends-once"))
                         }
                         Err(Halt::Refusal(refusal)) => Err(refusal),
-                    };
+                    }
                 }
-            }
+            })();
+            return run.finish_search(outcome);
         }
         if reductions.partial_order {
             applied.push(AppliedReduction::PartialOrder {
@@ -3979,8 +3943,7 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     spill_memory_ceiling_bytes: Option<u64>,
     scratch: Option<Scratch>,
     state_keys: Option<StateKeyStore>,
-    /// Reused exact product-key buffer for spill lookups over large keys.
-    product_identity_scratch: Vec<u8>,
+    product_identity: product::Identity,
     fingerprint_key_inputs: u64,
     meter: filament_exact::ScalarLimits,
     max_candidates: u64,
@@ -4047,17 +4010,17 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     /// The distinct model states, by state key, whose expansion cut a step at
     /// the memory bound (ADR-025 MB-3); a model state read under several
     /// monitor states counts once.
-    bound_limited: BTreeSet<Vec<u8>>,
+    bound_limited: BTreeSet<StateKey>,
     /// The protocol-channel bound and states where a send reached it.
     message_bound: Option<MemoryBound>,
-    message_bound_limited: BTreeSet<Vec<u8>>,
+    message_bound_limited: BTreeSet<StateKey>,
     /// The instance bound the subject's `activation on each` runs under
     /// (ADR-027 AE-4); `None` for a subject with none.
     instance_bound: Option<InstanceBound>,
     /// The distinct model states, by state key, left with an `activate` step
     /// unexpanded at the instance bound (ADR-027 AE-4); a model state read
     /// under several monitor states counts once.
-    instance_limited: BTreeSet<Vec<u8>>,
+    instance_limited: BTreeSet<StateKey>,
 }
 
 /// Exact spill restores sparse frontier checkpoints and replays fewer than
@@ -4077,10 +4040,11 @@ where
 {
     #[cfg(test)]
     fn snapshot_worker_frontier(&mut self, active: usize) {
-        let pending = self
-            .queue
-            .peek_front(usize::MAX)
-            .expect("test frontier reads successfully");
+        let pending = (0..).map_while(|ordinal| {
+            self.queue
+                .peek_at(ordinal)
+                .expect("test frontier reads successfully")
+        });
         let frontier = std::iter::once(active)
             .chain(pending)
             .filter_map(|index| {
@@ -4224,7 +4188,7 @@ where
                 }
                 ParentStep::Reconstruct { .. } => None,
             };
-            let target_identity = self.node_identity(child)?;
+            self.poll()?;
             let expansion = self
                 .system
                 .successors_bounded_with_identity(&state, self.limits.identity)
@@ -4250,12 +4214,14 @@ where
                 successors.push((order, key, candidate, canonical));
             }
             successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-            state = successors
-                .into_iter()
-                .find_map(|(_, key, _, canonical)| {
-                    (self.state_identity(&key) == target_identity).then_some(canonical)
-                })
-                .ok_or_else(|| fault("a-parent-transition-replays-to-its-identity"))?;
+            let mut restored = None;
+            for (_, key, _, canonical) in successors {
+                if self.matches_identity(child, &key)? {
+                    restored = Some(canonical);
+                    break;
+                }
+            }
+            state = restored.ok_or_else(|| fault("a-parent-transition-replays-to-its-identity"))?;
         }
         Ok(state)
     }
@@ -4579,9 +4545,7 @@ where
                             return Err(fault("a-proved-run-reaches-no-rejecting-state"));
                         }
                         states.push(ProductStateRef {
-                            model_state: StateKey::from_canonical_bytes(
-                                self.identity_bytes(&node.identity)?,
-                            ),
+                            model_state: self.identity_key(&node.identity)?,
                             automaton_state: translation.key(&configurations)?,
                         });
                     }
@@ -4606,9 +4570,7 @@ where
                             return Err(fault("a-proved-run-reaches-no-rejecting-state"));
                         }
                         states.push(ProductStateRef {
-                            model_state: StateKey::from_canonical_bytes(
-                                self.identity_bytes(&node.identity)?,
-                            ),
+                            model_state: self.identity_key(&node.identity)?,
                             automaton_state: translation.key(*state)?,
                         });
                     }
@@ -4740,40 +4702,36 @@ where
         instances: &[Instance],
     ) -> Result<ModelCheckOutcome<S::TransitionId>, ModelCheckRefusal> {
         self.capture_search_entry();
-        if let Some(ceiling) = self
-            .spill_memory_ceiling_bytes
-            .filter(|ceiling| *ceiling < 64)
-        {
-            return Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::SpillMemoryBytes,
-                    value: ceiling,
-                }),
-                stats: self.stats(),
-            });
-        }
         let outcome = self.decide_inner(instances);
-        match outcome {
-            Err(refusal) => Err(refusal),
-            Ok(outcome) => {
-                self.cleanup_spill_storage()?;
-                Ok(outcome)
-            }
-        }
+        self.finish_search(outcome)
     }
 
-    fn cleanup_spill_storage(&mut self) -> Result<(), ModelCheckRefusal> {
-        self.queue
-            .close()
-            .map_err(ModelCheckRefusal::SpillStorage)?;
-        self.known
-            .close()
-            .map_err(ModelCheckRefusal::SpillStorage)?;
-        if let Some(scratch) = &mut self.scratch {
-            scratch.remove().map_err(ModelCheckRefusal::SpillStorage)?;
+    #[implements("FR-126-AC-35")]
+    fn finish_search<T>(
+        &mut self,
+        outcome: Result<T, ModelCheckRefusal>,
+    ) -> Result<T, ModelCheckRefusal> {
+        let closed = self.cleanup_spill_storage();
+        if !matches!(&outcome, Err(ModelCheckRefusal::SpillStorage(_))) {
+            closed?;
         }
-        Ok(())
+        outcome
+    }
+
+    #[implements("FR-126-AC-35")]
+    fn cleanup_spill_storage(&mut self) -> Result<(), ModelCheckRefusal> {
+        let mut first = self
+            .queue
+            .close()
+            .and(self.known.close())
+            .and(self.product_identity.close());
+        if let Some(keys) = &self.state_keys {
+            first = first.and(keys.close());
+        }
+        if let Some(scratch) = &mut self.scratch {
+            first = first.and(scratch.remove());
+        }
+        first.map_err(ModelCheckRefusal::SpillStorage)
     }
 
     #[implements("FR-162-AC-6", "FR-162-AC-7")]
@@ -4985,10 +4943,17 @@ where
     /// The breadth-first first phase.
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
     fn explore(&mut self) -> Step<()> {
+        if let Some(ceiling) = self.spill_memory_ceiling_bytes {
+            if !Resident::new(Some(ceiling)).fits(product::WORKSPACE) {
+                return Err(Self::stopped(ModelCheckLimit::SpillMemoryBytes, ceiling).into());
+            }
+        }
         self.poll()?;
         let start = self.exploration_start_state()?;
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are constructed.
+        let mut capture = self.accounting.take();
+        let mut attempts = self.fingerprint_key_inputs;
         let initial = admit_initial(
             self.system.initial_for_check_with_identity(
                 self.limits.limits.max_states,
@@ -5003,10 +4968,19 @@ where
                     .visited_state_key(&state, self.limits.identity)?
                     .as_bytes()
                     .to_vec();
+                if let Some(options) = self.fingerprint {
+                    Self::count_attempt(options, &mut attempts, capture.as_deref_mut())?;
+                    #[cfg(feature = "engine-probe")]
+                    if let Some(probe) = self.probe {
+                        probe.fingerprint_key_input();
+                    }
+                }
                 Ok::<_, Halt>((key, (state, permutation)))
             },
-        )
-        .map_err(|refused| match refused {
+        );
+        self.accounting = capture;
+        self.fingerprint_key_inputs = attempts;
+        let initial = initial.map_err(|refused| match refused {
             Refused::OverBudget | Refused::Construction(InitialStateRefusal::OverBudget(_)) => {
                 Self::stopped(
                     ModelCheckLimit::MaxStates,
@@ -5047,12 +5021,23 @@ where
             if self.queue.is_empty() {
                 return Ok(false);
             }
-            let batch_positions = self
-                .queue
-                .peek_front(self.workers.max(1))
-                .map_err(ModelCheckRefusal::SpillStorage)?;
-            let mut expanded_batch = self.expand_batch(&batch_positions)?.into_iter();
-            for expected in batch_positions {
+            let (one, many);
+            let batch_positions: &[usize] = if self.spill_memory_ceiling_bytes.is_some() {
+                one = [self
+                    .queue
+                    .peek_at(0)
+                    .map_err(ModelCheckRefusal::SpillStorage)?
+                    .ok_or_else(|| fault("a-nonempty-frontier-has-a-head"))?];
+                &one
+            } else {
+                many = self
+                    .queue
+                    .peek_front(self.workers.max(1))
+                    .map_err(ModelCheckRefusal::SpillStorage)?;
+                &many
+            };
+            let mut expanded_batch = self.expand_batch(batch_positions)?.into_iter();
+            for &expected in batch_positions {
                 #[cfg(test)]
                 cancel_at_test_merge(self.cancel, merged_states);
                 let (at, state, expanded) = expanded_batch
@@ -5069,10 +5054,9 @@ where
                     self.nodes[at].state = None;
                 }
                 if self.spill_memory_ceiling_bytes.is_some()
-                    && (self.fingerprint.is_some()
-                        || !self.nodes[at]
-                            .depth
-                            .is_multiple_of(EXACT_SPILL_RECONSTRUCTION_DEPTH))
+                    && !self.nodes[at]
+                        .depth
+                        .is_multiple_of(EXACT_SPILL_RECONSTRUCTION_DEPTH)
                 {
                     // Keep sparse exact-spill checkpoints after expansion so
                     // descendants can restore from the nearest ancestor;
@@ -5250,10 +5234,7 @@ where
                             };
                             let (after, canonical, bad) = self.advance(&node, &before)?;
                             let product = self.product(key, after, node.distance, &canonical);
-                            let known = self
-                                .known
-                                .get(&product_identity(&product))
-                                .map_err(ModelCheckRefusal::SpillStorage)?;
+                            let known = self.lookup_product(&product)?;
                             bad.is_some() || known.is_none()
                         }
                         Some(_) => true,
@@ -5356,10 +5337,7 @@ where
             };
             let (after, canonical, bad) = self.advance(&node, before)?;
             let product = self.product(key.clone(), after.clone(), node.distance, &canonical);
-            let known = self
-                .known
-                .get(&product_identity(&product))
-                .map_err(ModelCheckRefusal::SpillStorage)?;
+            let known = self.lookup_product(&product)?;
             fresh.push(bad.is_some() || known.is_none());
             readings.push((after, canonical, bad));
         }
@@ -5659,24 +5637,58 @@ where
             .map_or_else(|| key.to_vec(), |options| fingerprint(options, key))
     }
 
-    fn identity_bytes(&self, identity: &NodeIdentity) -> Result<Vec<u8>, ModelCheckRefusal> {
-        match identity {
-            NodeIdentity::Memory(bytes) => Ok(bytes.clone()),
+    #[implements("FR-126-AC-34")]
+    fn matches_identity(&self, index: usize, key: &[u8]) -> Result<bool, ModelCheckRefusal> {
+        match &self
+            .nodes
+            .get(index)
+            .ok_or_else(|| fault("a-parent-path-names-a-node"))?
+            .identity
+        {
+            NodeIdentity::Memory(bytes) => Ok(self.fingerprint.map_or_else(
+                || key == bytes.as_slice(),
+                |fp| fingerprint(fp, key).as_slice() == bytes.as_slice(),
+            )),
             NodeIdentity::Spilled { offset, len } => self
                 .state_keys
                 .as_ref()
                 .ok_or_else(|| fault("a-spilled-node-has-a-key-store"))?
-                .read(*offset, *len)
+                .matches(*offset, *len, key)
                 .map_err(ModelCheckRefusal::SpillStorage),
         }
     }
 
-    fn node_identity(&self, index: usize) -> Result<Vec<u8>, ModelCheckRefusal> {
+    fn identity_key(&self, identity: &NodeIdentity) -> Result<StateKey, ModelCheckRefusal> {
+        match identity {
+            NodeIdentity::Memory(bytes) => Ok(StateKey::from_canonical_bytes(bytes.clone())),
+            NodeIdentity::Spilled { offset, len } => self
+                .state_keys
+                .as_ref()
+                .ok_or_else(|| fault("a-spilled-node-has-a-key-store"))?
+                .reference(*offset, *len)
+                .map_err(ModelCheckRefusal::SpillStorage),
+        }
+    }
+
+    fn node_identity(&self, index: usize) -> Result<StateKey, ModelCheckRefusal> {
         let node = self
             .nodes
             .get(index)
             .ok_or_else(|| fault("a-parent-path-names-a-node"))?;
-        self.identity_bytes(&node.identity)
+        self.identity_key(&node.identity)
+    }
+
+    #[implements("FR-126-AC-34")]
+    fn lookup_product(&mut self, product: &ProductKey) -> Result<Option<usize>, ModelCheckRefusal> {
+        self.product_identity
+            .lookup(
+                product,
+                self.fingerprint,
+                self.spill_memory_ceiling_bytes,
+                &mut self.scratch,
+                &mut self.known,
+            )
+            .map_err(ModelCheckRefusal::SpillStorage)
     }
 
     fn product(
@@ -5686,7 +5698,6 @@ where
         distance: usize,
         canonical: &[BoundedState],
     ) -> ProductKey {
-        let key = self.state_identity(&key);
         let reach = match self.item {
             Item::Clause {
                 counting: Counting::ByKind,
@@ -5714,6 +5725,23 @@ where
         (key, monitor, distance.min(reach), canonical.to_vec())
     }
 
+    #[implements("FR-126-AC-33", "FR-621-AC-37")]
+    fn count_attempt(
+        options: FingerprintOptions,
+        attempts: &mut u64,
+        accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ) -> Step<()> {
+        if let Some(accounting) = accounting {
+            fsl_engine_kernel::analyze::accounting::update(accounting, |record| {
+                record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
+            });
+        }
+        *attempts = attempts
+            .checked_add(1)
+            .ok_or_else(|| fault("fingerprint-input-count-fits-u64"))?;
+        Ok(())
+    }
+
     /// Create the product state of `node`'s model state reached with the
     /// monitor states `before`: read its letter for each instance and step
     /// the monitor, then coalesce it with an existing state of the same key
@@ -5728,22 +5756,19 @@ where
         before: &[StateId],
         read: Option<Reading>,
     ) -> Step<()> {
-        let spill_exact_key =
-            self.spill_memory_ceiling_bytes.is_some() && self.fingerprint.is_none();
+        let spill_exact_key = self.spill_memory_ceiling_bytes.is_some();
         node.identity = NodeIdentity::Memory(if spill_exact_key {
             Vec::new()
         } else {
             self.state_identity(&key)
         });
-        if self.fingerprint.is_some() {
-            self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
-            if let (Some(options), Some(accounting)) =
-                (self.fingerprint, self.accounting.as_deref_mut())
-            {
-                fsl_engine_kernel::analyze::accounting::update(accounting, |record| {
-                    record.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
-                });
-            }
+        // Roots were counted before canonical initial-set coalescing.
+        if let (Some(options), Some(_)) = (self.fingerprint, &node.parent) {
+            Self::count_attempt(
+                options,
+                &mut self.fingerprint_key_inputs,
+                self.accounting.as_deref_mut(),
+            )?;
             #[cfg(feature = "engine-probe")]
             if let Some(probe) = self.probe {
                 probe.fingerprint_key_input();
@@ -5755,24 +5780,30 @@ where
         };
         node.monitor = after.into_iter().collect();
         let product = self.product(key, node.monitor.to_vec(), node.distance, &canonical);
-        let mut product_identity = std::mem::take(&mut self.product_identity_scratch);
-        product_identity_into(&product, &mut product_identity);
-        if spill_exact_key {
-            if let Some((parent, ParentStep::Stored(transition))) = node.parent.take() {
-                let counted = self.system.counts_step(&transition);
-                node.parent = Some((parent, ParentStep::Reconstruct { counted }));
+        let existing = self.lookup_product(&product)?;
+        if spill_exact_key
+            && self.fingerprint.is_none()
+            && !matches!(
+                self.item,
+                Item::Clause {
+                    uncounted: Some(_),
+                    ..
+                }
+            )
+        {
+            if let Some((parent, ParentStep::Stored(transition))) = &node.parent {
+                let counted = self.system.counts_step(transition);
+                node.parent = Some((*parent, ParentStep::Reconstruct { counted }));
             }
         }
         let uncounted_edge = self.uncounted_edge(&node);
-        let admission = admit_candidate(
-            &mut self.known,
-            &product_identity,
+        let admission = admit_candidate_from_lookup(
+            existing,
             self.nodes.len(),
             self.limits.limits.max_states,
             bad.is_some(),
             || node,
-        )
-        .map_err(ModelCheckRefusal::SpillStorage)?;
+        );
         let target = match &admission {
             CandidateAdmission::Existing(target)
             | CandidateAdmission::ExistingAndNew(target, _) => Some(*target),
@@ -5787,7 +5818,6 @@ where
         }
         let (mut node, add_known) = match admission {
             CandidateAdmission::Existing(_target) if bad.is_none() => {
-                self.product_identity_scratch = product_identity;
                 return Ok(());
             }
             CandidateAdmission::ExistingAndNew(_, node) => (node, false),
@@ -5873,7 +5903,6 @@ where
         // substantial portion of the frontier in RAM and defeats the spill
         // ceiling on wide BFS layers.
         let reconstruction = if self.spill_memory_ceiling_bytes.is_some()
-            && self.fingerprint.is_none()
             && node.parent.is_some()
             && node.depth % EXACT_SPILL_RECONSTRUCTION_DEPTH == 0
         {
@@ -5892,13 +5921,10 @@ where
         } else {
             None
         };
-        if self.spill_memory_ceiling_bytes.is_some()
-            && self.fingerprint.is_none()
-            && node.parent.is_some()
-        {
+        if self.spill_memory_ceiling_bytes.is_some() && node.parent.is_some() {
             node.state = None;
         }
-        self.retain(&product, &product_identity, &node, &canonical)?;
+        self.retain(&product, self.product_identity.len(), &node, &canonical)?;
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.product_state();
@@ -5925,18 +5951,12 @@ where
                 }
             }
             None if add_known => {
-                self.known
-                    .insert(
-                        &product_identity,
-                        at,
-                        self.spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
-                        &mut self.scratch,
-                    )
+                self.product_identity
+                    .insert(at, &mut self.known, &mut self.scratch)
                     .map_err(ModelCheckRefusal::SpillStorage)?;
             }
             None => {}
         }
-        self.product_identity_scratch = product_identity;
         Ok(())
     }
 
@@ -5948,7 +5968,7 @@ where
     fn retain(
         &self,
         (_, monitor, _, canonical_key): &ProductKey,
-        product_identity: &[u8],
+        product_identity_len: u64,
         node: &Node<S::State, S::TransitionId>,
         canonical: &[BoundedState],
     ) -> Step<()> {
@@ -5956,7 +5976,7 @@ where
         let bytes = [
             // The node's state identity and its composite coalescing key.
             sequence(node.identity.resident_len(), 1),
-            sequence(product_identity.len(), 1),
+            product_identity_len,
             sequence(node.monitor.len() + monitor.len(), size_of::<StateId>()),
             sequence(
                 canonical.len() + canonical_key.len(),
@@ -5969,8 +5989,7 @@ where
         if let Some(probe) = self.probe {
             probe.stored_state_bytes(bytes);
             probe.stored_identity_bytes(
-                sequence(node.identity.resident_len(), 1)
-                    .saturating_add(sequence(product_identity.len(), 1)),
+                sequence(node.identity.resident_len(), 1).saturating_add(product_identity_len),
             );
         }
         self.charge_retained(bytes)
@@ -6587,7 +6606,6 @@ where
 
     fn replay_transition(&self, parent: usize, child: usize) -> Step<S::TransitionId> {
         let state = self.state_at(parent)?;
-        let target = self.node_identity(child)?;
         let expansion = self
             .system
             .successors_bounded_with_identity(&state, self.limits.identity)
@@ -6607,12 +6625,12 @@ where
             successors.push((order, key, transition));
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-        successors
-            .into_iter()
-            .find_map(|(_, key, transition)| {
-                (self.state_identity(&key) == target).then_some(transition)
-            })
-            .ok_or_else(|| fault("a-parent-transition-replays-to-its-identity").into())
+        for (_, key, transition) in successors {
+            if self.matches_identity(child, &key)? {
+                return Ok(transition);
+            }
+        }
+        Err(fault("a-parent-transition-replays-to-its-identity").into())
     }
 
     /// The canonical path to node `at` of an unreduced run, its steps the
