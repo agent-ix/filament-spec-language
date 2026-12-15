@@ -176,7 +176,7 @@ impl CandidateCount {
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-941-AC-16")]
     fn accounting_stop(&mut self, incomplete: filament_exact::Incomplete) -> ExpansionStop {
         use filament_exact::Cancel;
         use fsl_foundation::budget::BudgetStop;
@@ -251,7 +251,7 @@ impl CandidateCount {
         budget
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-941-AC-16")]
     fn poll_cancel(&mut self) -> Result<(), ExpansionStop> {
         use filament_exact::{Cancel, LimitKind};
         use fsl_foundation::budget::BudgetStop;

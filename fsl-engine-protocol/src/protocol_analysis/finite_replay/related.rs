@@ -25,7 +25,7 @@ impl SuppliedStep {
     }
 }
 
-#[implements("FR-731-AC-3", "FSpec-FR-051-AC-9", "FR-941-AC-3")]
+#[implements("FR-731-AC-3", "FSpec-FR-051-AC-9", "FR-941-AC-3", "FR-941-AC-16")]
 pub(super) fn stale_step<S, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,

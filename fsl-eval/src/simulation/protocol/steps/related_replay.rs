@@ -16,7 +16,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// # Errors
     /// Propagates the evaluator's expansion stop and any original candidate
     /// cancellation recorded during that expansion, or the observer's error.
-    #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
+    #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9", "FR-941-AC-16")]
     pub fn rejected_relationship<E>(
         &self,
         state: &ProtocolState<M>,
