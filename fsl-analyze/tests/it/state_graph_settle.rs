@@ -2123,11 +2123,10 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
 
 /// Assert `record` settles `refuted` on `basis`, category violation.
 fn assert_refuted(record: &StateGraphRecord, basis: SettlementBasis) {
-    assert!(
-        matches!((record.value).native_value(), TerminalValue::Refuted),
-        "{:?}",
-        record.value
-    );
+    assert!(matches!(
+        (record.value).native_value(),
+        TerminalValue::Refuted
+    ), "{:?}", record.value);
     assert_eq!(
         (record.label, record.basis, record.execution, record.truth),
         (
@@ -2546,8 +2545,7 @@ fn a_candidate_with_the_wrong_witness_target_never_settles_decisively() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let reaches_zero =
-        "possible ReachesZero using v over (c: Config::ConfigVersion) { c.versionNumber = 0 }\n";
+    let reaches_zero = "possible ReachesZero using v over (c: Config::ConfigVersion) { c.versionNumber = 0 }\n";
     let world = config_world(&format!("{REACHES_TWO}{reaches_zero}"), &[(0, 0)]);
     let mut result = run(
         world.request(AB, vec![world.item("ReachesTwo")], no_samples()),
@@ -2557,7 +2555,10 @@ fn a_candidate_with_the_wrong_witness_target_never_settles_decisively() {
         world.request(AB, vec![world.item("ReachesZero")], no_samples()),
         &mut graph_output_owner,
     );
-    let StateGraphOutcome::Witnessed { paths: to_zero, .. } = &other.items[0][0].outcome else {
+    let StateGraphOutcome::Witnessed {
+        paths: to_zero, ..
+    } = &other.items[0][0].outcome
+    else {
         panic!("the native path to zero is a witness for its own claim");
     };
     let StateGraphOutcome::Witnessed { paths, .. } = &mut result.items[0][0].outcome else {
@@ -3028,8 +3029,7 @@ fn a_sampled_witness_never_hides_an_undefined_refutation() {
     let mut graph_output_owner =
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
-    let world =
-        config_replayable_kernel_world("", &format!("{REACHES_TWO}{DIVIDES}"), AB, &[vec![0, 0]]);
+    let world = config_replayable_kernel_world("", &format!("{REACHES_TWO}{DIVIDES}"), AB, &[vec![0, 0]]);
     let limits = ModelCheckLimits::default();
     let mut result = run(
         world.request(AB, vec![world.item("Divides")], limits),
@@ -3313,10 +3313,7 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
     };
     for (altered, other) in [(alter_a as AlterEvidence, "62"), (alter_b, "61")] {
         let (value, decided) = item((3, 3), altered);
-        assert!(
-            matches!(value.native_value(), TerminalValue::Refuted),
-            "{value:?}"
-        );
+        assert!(matches!(value.native_value(), TerminalValue::Refuted), "{value:?}");
         assert_eq!(decided, Some(other.to_owned()));
     }
     for (starts, altered) in [((3, 0), alter_a as AlterEvidence), ((0, 3), alter_b)] {
@@ -3324,9 +3321,7 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
         assert!(
             matches!(
                 value.native_value(),
-                TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
-                    Code::StaleDependency
-                ))
+                TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
             ),
             "{starts:?}: {value:?}"
         );
