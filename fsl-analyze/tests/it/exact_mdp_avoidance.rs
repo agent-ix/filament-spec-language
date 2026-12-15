@@ -384,13 +384,7 @@ fn cycle_result_matches(
     let [component] = result.components.as_slice() else {
         return false;
     };
-    let mut members = component
-        .states
-        .iter()
-        .map(|id| id.index())
-        .collect::<Vec<_>>();
-    members.sort_unstable();
-    if members != [0, 1, 2]
+    if component.states.iter().map(|id| id.index()).ne(0..3)
         || component.rho != *expected
         || result.values != vec![ExtRational::Finite(expected.clone()); 3]
         || !result.zero_weight.is_empty()
@@ -419,8 +413,7 @@ fn cycle_result_matches(
     if pair.gain != *expected || pair.bias.len() != 3 {
         return false;
     }
-    let mut bias = pair.bias.iter().collect::<Vec<_>>();
-    bias.sort_unstable_by_key(|(id, _)| id.index());
+    let bias = &pair.bias;
     if bias.iter().map(|(id, _)| id.index()).ne(0..3) {
         return false;
     }
@@ -512,11 +505,15 @@ fn long_run_results_do_not_depend_on_the_component_member_order() {
                         assert_eq!(result.values[state], forward_values[case][original]);
                     }
                 }
-                let mut changed = result.clone();
-                changed.values[0] = ExtRational::Finite(expected.add(&ratio(1, 1)));
-                assert!(!cycle_result_matches(
-                    &product, &predicate, objective, expected, &changed
-                ));
+                let mut changed = [result.clone(), result.clone(), result.clone()];
+                changed[0].values[0] = ExtRational::Finite(expected.add(&ratio(1, 1)));
+                changed[1].components[0].states.swap(0, 1);
+                changed[2].gain_bias[0].bias.swap(0, 1);
+                for changed in &changed {
+                    assert!(!cycle_result_matches(
+                        &product, &predicate, objective, expected, changed
+                    ));
+                }
                 case += 1;
             }
         }
