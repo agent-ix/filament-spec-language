@@ -1221,6 +1221,23 @@ step.
 | FR-940-AC-77 | A unit selects an imported model `M` and declares an unrelated source object `O` with an operation, random parameter and workload. Its valid imported-model probability claim and independent required and optional scalar siblings retain their ordinary results when the emitted package omits only the optional `operation_effects` member and source files are removed. The package remains strictly admitted. An item that requires the unavailable source-model operation instead retains the original `source-operation-effect-missing` cause, operation and consuming occurrence without preventing those independent sibling settlements. The source-model reader's direct missing-effect control retains the same typed fault; a malformed required package fact still refuses the whole request at strict admission. Model preparation uses the original cumulative allowance and cancellation, never an empty replacement effect, source reconstruction, repeated normalization or a fresh grant. | Test |
 | FR-940-AC-78 | A dense model has `ts: Sequence<Timer>[0, 2]`, where `Timer` has `n: Integer[0, 3]` and clock `x`, and an operation whose frame names `ts`. Its precondition is `1 < size(self.ts)` and its postcondition is `size(self.ts) = 2 and self.ts[1].x = 0 ms`. Starting with two held records whose integer fields are 0 and 1 and advancing both clocks to 1, the source and strict-read package inputs retain the same two original clock-place identities and produce the same 16 canonical successor states, with clock amounts 1 and 0. Both clause evaluators borrow the selected model system's admitted dense data type environment; the source precondition does not lose the collection's record representation. The original checked body, locations, type identities, accounting and cancellation remain authoritative; neither route reconstructs source or supplies unchecked replacement types. | Test |
 | FR-940-AC-79 | Over `ts: Sequence<Timer>[0, 3]`, three held records have integer data 0, 1 and 2 and their clocks have amounts 0, 0 and 2 ms. A read-only operation guarded by `exists(e in self.ts: e.x >= 1 ms)` has one enabled step; adding `e.n = 2` to the quantified body retains that step. The source and strict-read package inputs preserve the same original place identities, valuations and successor. The third held slot remains slot 2 even when its generated lexical binder has level 0, and an element data read selects that same held record. No reader infers a slot index from a binder name, lexical level, part order or an unrelated size comparison. | Test |
+| FR-940-AC-80 | The admitted grouped guard for `forall(e in self.us: e.x < 5 ms or e.x > 7 ms)`, with valuation `[3 ms, 9 ms]`, reads both child alternatives. Direct dense package-table reconstruction returns `BareTimedModelFailure::GuardFamilies` carrying that guard's original node identity; its model-input caller returns `PendingPackageForm::Form { form: TimedGuardFamilies, node: <the same guard identity> }`, with form name `timed-guard-families`, no partial input and no truth verdict. A family-only outer part, a predicate-only child and a nested family retain this refusal and guard identity. A package without scoped families retains its prior direct dense reconstruction result. | Test |
+| FR-940-AC-81 | A refinement of a model by the Handover protocol reads back from the checked package and reaches analysis. The concrete class catalog records the effective fields of the unit-declared Request and Grant records carried by its channels. | Test |
+
+### Scoped guard families in direct dense reconstruction
+
+The direct dense package-table reconstruction returns the package's complete
+timed-model table, rather than a table for one selected subject. When an
+admitted guard part carries FSpec FR-322's scoped `families`, this reconstruction
+SHALL return the typed `BareTimedModelFailure::GuardFamilies` with that
+`clock_guard`'s original node identity before constructing any dense tables.
+Its model-input caller SHALL retain that identity in
+`PendingPackageForm::Form` with `UnreadModelForm::TimedGuardFamilies`, whose
+name is `timed-guard-families`. It SHALL return no partially reconstructed
+input or truth verdict. A family-only outer part and a predicate-only child
+receive this same construct-specific refusal. The prior source-decided
+capabilities required by AC-39 remain required; this rule does not supply
+source production or evaluation of scoped families.
 
 ## Dependencies
 

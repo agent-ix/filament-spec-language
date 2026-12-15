@@ -205,10 +205,8 @@ fn a_later_named_clock_refusal_preserves_the_kept_state_clause() {
         );
         assert_eq!(refusals[1].cause.cause(), Some(clock_cause), "{refusals:?}");
         let compiled: Value = serde_json::from_slice(
-            &fsl_command::outcome_format::outcome_document_bytes(
-                &error.outcome_document(fsl_replay::Operation::Package),
-            )
-            .unwrap(),
+            &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .unwrap(),
         )
         .unwrap();
         let diagnostics = compiled["diagnostics"]

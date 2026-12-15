@@ -7,7 +7,6 @@ use fsl_command::command::{self, CheckInputs};
 use fsl_forms::cst::{self, CompleteCause, CompleteCode};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::compile_model_unit;
-use fsl_replay::Operation;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -171,10 +170,7 @@ fn original_effective_identity_reaches_native_requests() {
         .err()
         .expect("sibling redefiners expose no executable view");
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(Operation::Package),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
     assert_eq!(error.category().exit_code(), 20, "{outcome}");
@@ -786,14 +782,9 @@ fn format_cases(directory: &Path) -> [(String, String, &'static str); 2] {
     ]
 }
 
-fn assert_selected_model_format_refusal(
-    error: &command::RunError,
-    operation: Operation,
-    file: &str,
-    reason: &str,
-) {
+fn assert_selected_model_format_refusal(error: &command::RunError, file: &str, reason: &str) {
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(operation))
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
             .expect("model format refusal outcome serializes"),
     )
     .expect("model format refusal outcome is JSON");
@@ -916,10 +907,8 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         .expect("Ghost refuses");
     let ghost = refusal(&ghost_error);
     let ghost_outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &ghost_error.outcome_document(Operation::Package),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&ghost_error.outcome_document())
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(ghost["code"], "missing_declaration", "{ghost}");
@@ -944,10 +933,8 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         "{not_a_unit}"
     );
     let not_a_unit_outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &not_a_unit_error.outcome_document(Operation::Package),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&not_a_unit_error.outcome_document())
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -973,16 +960,602 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
     let malformed = refusal(&malformed_error);
     assert_eq!(malformed["code"], "invalid_model_binding", "{malformed}");
     let malformed_outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &malformed_error.outcome_document(Operation::Package),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&malformed_error.outcome_document())
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(
         malformed_outcome["diagnostics"][0]["cause"],
         "malformed-declaration"
     );
+}
+
+/// A relationship's source name is its declared name, while the checked
+/// binding retains the canonical relationship-slot identity.
+#[test]
+#[trace("FR-056-AC-5", "FR-056-AC-76", "FR-218-AC-14", "FR-710-AC-7")]
+fn canonical_relationship_export_resolves_by_declared_name_on_both_model_routes() {
+    let model = r#"language "ix:native" edition "1-draft";
+domain "test/relationship-export";
+object Cell { relationship owns: Cell [0, 2] inverse ownedBy [0, 2]; }
+"#;
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("model.fsl"), model).unwrap();
+    let model_source = fsl_cst::diagnostic::read_source(
+        SourceIdentity::new("agent-ix", "test:model.fsl"),
+        "model.fsl",
+        model.as_bytes(),
+        fsl_cst::SyntaxLimits::default().source_bytes,
+    )
+    .unwrap();
+    let packages =
+        fsl_model_intake::package_input_from_sources([("test/relationship-export", &model_source)])
+            .expect("the native model unit produces an admitted domain document");
+    let canonical = "ix://test/relationship-export/relationship/Cell-owns-Cell";
+    let (_, admitted) = fsl_semantics::model::intake::admit(
+        "test/relationship-export",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the relationship admits before any source selects it");
+    let records =
+        fsl_semantics::model::intake::read_records("test/relationship-export", &admitted).unwrap();
+    assert!(records.iter().any(|record| matches!(record,
+        fsl_semantics::model::domain_package::DomainPackageRecord::Relationship(relationship)
+            if relationship.key.node == canonical
+                && relationship.source.role.as_deref() == Some("owns")
+    )));
+    std::fs::write(
+        directory.path().join("model.json"),
+        package_document_bytes(&packages, "test/relationship-export"),
+    )
+    .unwrap();
+
+    let mut failures = Vec::new();
+    let mut successful_packages = Vec::new();
+    for (format, file) in [
+        ("semantic-ir/2.0.0", "model.json"),
+        ("native-model-unit/1", "model.fsl"),
+    ] {
+        for (members, expected, located) in [
+            ("relationship Owned = M::owns;", None, "M::owns"),
+            (
+                "relationship Owned = M::nothing;",
+                Some(("missing_declaration", "missing-name")),
+                "M::nothing",
+            ),
+            (
+                "relationship Owned = M::Cell;",
+                Some(("invalid_model_binding", "wrong-export")),
+                "M::Cell",
+            ),
+            (
+                "relationship Owned = M::owns; relationship Owned = M::owns;",
+                Some(("ambiguous_declaration", "ambiguous-name")),
+                "Owned",
+            ),
+        ] {
+            let program = format!(
+                "language \"ix:native\" edition \"1-draft\";\n\
+                 profile p = \"filament.protocol.finite-global/v1\";\n\
+                 model M = \"test/relationship-export\";\n\
+                 protocol Flow using p over (view: M::Cell) on origin {{\n\
+                 role Owner on M::Cell;\n{members}\n\
+                 run sequence Main {{}}\n\
+                 finish Closed as (closed: Boolean) {{ true }};\n}}\n"
+            );
+            let path = compile_request(
+                directory.path(),
+                &[("program.fsl", &program)],
+                "program.fsl",
+                json!([{"format": format, "source": source(file)}]),
+                &[],
+            );
+            match command::compile(&command::CompileRequest::new(&path)) {
+                Ok(compiled) if expected.is_none() => {
+                    let package: Value = serde_json::from_slice(compiled.package_bytes()).unwrap();
+                    let nodes = package["semantic_graph"]["nodes"].as_array().unwrap();
+                    let relationship = nodes.iter().find(|node| {
+                        node["semantic_form"] == "relationship"
+                            && node["owner"]["node"] == canonical
+                    });
+                    assert!(relationship.is_some(), "{format}: {package}");
+                    successful_packages.push(compiled.package_bytes().to_vec());
+                }
+                Ok(_) => failures.push(format!("{format}: {members} unexpectedly compiled")),
+                Err(error) => {
+                    let outcome: Value = serde_json::from_slice(
+                        &fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    let diagnostics = outcome["diagnostics"].as_array().unwrap();
+                    let expected_count = if located == "Owned" { 2 } else { 1 };
+                    let matches = expected.is_some_and(|(code, cause)| {
+                        outcome["last_stage"] == "S3"
+                            && diagnostics.len() == expected_count
+                            && diagnostics.iter().all(|diagnostic| {
+                                diagnostic["code"] == code
+                                    && diagnostic["cause"] == cause
+                                    && diagnostic["locus"]["source"]["identity"]
+                                        == "test:program.fsl"
+                            })
+                    });
+                    if !matches {
+                        failures.push(format!("{format}: {members}: {outcome}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(successful_packages.len(), 2);
+    assert_eq!(successful_packages[0], successful_packages[1]);
+}
+
+const RELATIONSHIP_PROTOCOL: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "test/relationship-export";
+protocol Flow using p over (view: M::Cell) on origin {
+  role Owner on M::Cell;
+  relationship Owned = M::owns;
+  run sequence Main {}
+  finish Closed as (closed: Boolean) { true };
+}
+"#;
+
+fn relationship_export_request(directory: &Path, declarations: &str, format: &str) -> PathBuf {
+    let primary = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "test/other-relationship-export";
+function primary using v(): Boolean pure { true }
+"#;
+    let mut models = Vec::new();
+    for (file, identity, declarations) in [
+        ("model", "test/relationship-export", declarations),
+        (
+            "other",
+            "test/other-relationship-export",
+            "object Cell { relationship owns: Cell [0, 2]; }",
+        ),
+    ] {
+        let model = format!(
+            "language \"ix:native\" edition \"1-draft\";\ndomain \"{identity}\";\n{declarations}\n"
+        );
+        let native = format!("{file}.fsl");
+        let document = format!("{file}.json");
+        std::fs::write(directory.join(&native), &model).unwrap();
+        let model_source = fsl_cst::diagnostic::read_source(
+            SourceIdentity::new("agent-ix", format!("test:{native}")),
+            &native,
+            model.as_bytes(),
+            fsl_cst::SyntaxLimits::default().source_bytes,
+        )
+        .unwrap();
+        let packages = fsl_model_intake::package_input_from_sources([(identity, &model_source)])
+            .expect("each model document admits independently");
+        std::fs::write(
+            directory.join(&document),
+            package_document_bytes(&packages, identity),
+        )
+        .unwrap();
+        models.push(json!({"format": format, "source": source(
+            if format == "native-model-unit/1" { &native } else { &document }
+        )}));
+    }
+    compile_request(
+        directory,
+        &[
+            ("primary.fsl", primary),
+            ("protocol.fsl", RELATIONSHIP_PROTOCOL),
+        ],
+        "primary.fsl",
+        json!(models),
+        &[(
+            "program",
+            json!([source("primary.fsl"), source("protocol.fsl")]),
+        )],
+    )
+}
+
+#[test]
+#[trace("FR-056-AC-5", "FR-056-AC-76")]
+fn canonical_relationship_candidates_refuse_without_order_or_kind_precedence() {
+    let cell = "object Cell { relationship owns: Item [0, 2] inverse ownedBy [0, 2]; }";
+    let other = "object Other { relationship owns: Item [0, 2] inverse heldBy [0, 2]; }";
+    let canonical = "ix://test/relationship-export/relationship/Cell-owns-Item";
+    for (extra, mut expected) in [
+        (
+            other,
+            vec![
+                canonical,
+                "ix://test/relationship-export/relationship/Other-owns-Item",
+            ],
+        ),
+        (
+            "object owns {}",
+            vec!["ix://test/relationship-export/owns", canonical],
+        ),
+    ] {
+        expected.sort_unstable();
+        for reverse in [false, true] {
+            let declarations = if reverse {
+                format!("{extra}\nobject Item {{}}\n{cell}")
+            } else {
+                format!("{cell}\nobject Item {{}}\n{extra}")
+            };
+            for format in ["semantic-ir/2.0.0", "native-model-unit/1"] {
+                let directory = tempfile::tempdir().unwrap();
+                let path = relationship_export_request(directory.path(), &declarations, format);
+                let error = command::compile(&command::CompileRequest::new(&path))
+                    .err()
+                    .expect("multiple canonical keys cannot choose a relationship");
+                let command::RunCause::Spine(failure) = &error.cause else {
+                    panic!("a typed compiler refusal: {error:?}");
+                };
+                let fsl_replay::spine::CompileRefusal::Check { refusals } = &failure.refusal else {
+                    panic!("an S3 refusal: {failure:?}");
+                };
+                let [located] = refusals.as_slice() else {
+                    panic!("one ambiguity, before kind checking: {refusals:?}");
+                };
+                let fsl_semantics::check::CheckCause::ProtocolAnchor(cause) =
+                    located.cause.as_ref()
+                else {
+                    panic!("a protocol target ambiguity: {located:?}");
+                };
+                let fsl_semantics::check::ProtocolAnchorCause::AmbiguousRelationshipExport {
+                    relationship,
+                    name,
+                    candidates,
+                    span,
+                } = cause.as_ref()
+                else {
+                    panic!("the model export ambiguity retains candidates: {cause:?}");
+                };
+                assert_eq!(relationship, "Owned");
+                assert_eq!(name, "M::owns");
+                assert_eq!(
+                    candidates
+                        .iter()
+                        .map(|key| key.node.as_str())
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+                assert!(candidates
+                    .iter()
+                    .all(|key| key.package == "test/relationship-export"));
+                assert_eq!(&RELATIONSHIP_PROTOCOL[span.start..span.end], "M::owns");
+                let outcome: Value = serde_json::from_slice(
+                    &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                        .unwrap(),
+                )
+                .unwrap();
+                let [diagnostic] = outcome["diagnostics"].as_array().unwrap().as_slice() else {
+                    panic!("one public ambiguity: {outcome}");
+                };
+                assert_eq!(outcome["last_stage"], "S3", "{outcome}");
+                assert_eq!(diagnostic["code"], "ambiguous_declaration", "{outcome}");
+                assert_eq!(diagnostic["cause"], "ambiguous-name", "{outcome}");
+                assert_eq!(
+                    diagnostic["locus"]["source"]["identity"], "test:protocol.fsl",
+                    "{outcome}"
+                );
+                let start = RELATIONSHIP_PROTOCOL.find("M::owns").unwrap();
+                assert_eq!(diagnostic["locus"]["start"], start, "{outcome}");
+                assert_eq!(
+                    diagnostic["locus"]["end"],
+                    start + "M::owns".len(),
+                    "{outcome}"
+                );
+                assert_eq!(diagnostic["message"], format!(
+                    "ambiguous_declaration (ambiguous-name): `M::owns` names multiple model exports: {}",
+                    expected.join(", "),
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-056-AC-5", "FR-218-AC-14", "FR-218-AC-24", "FR-056-AC-76")]
+fn canonical_relationship_selection_uses_its_protocol_unit_and_declared_name() {
+    let declarations =
+        "object Cell { relationship owns: Item [0, 2] inverse ownedBy [0, 2]; }\nobject Item {}";
+    for format in ["semantic-ir/2.0.0", "native-model-unit/1"] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = relationship_export_request(directory.path(), declarations, format);
+        let compiled = command::compile(&command::CompileRequest::new(&path))
+            .expect("the secondary protocol uses its own M selection");
+        let package: Value = serde_json::from_slice(compiled.package_bytes()).unwrap();
+        let clause = package["semantic_graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["semantic_form"] == "protocol_clause")
+            .unwrap();
+        let relationships = clause["body"]["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|argument| argument["name"] == "relationships")
+            .unwrap();
+        let [relationship] = relationships["value"]["members"]
+            .as_array()
+            .unwrap()
+            .as_slice()
+        else {
+            panic!("exactly the selected relationship: {relationships}");
+        };
+        assert_eq!(
+            relationship["target"]["package"],
+            "test/relationship-export"
+        );
+        assert_eq!(
+            relationship["target"]["path"],
+            json!([
+                "relation",
+                "relationship",
+                "ix://test/relationship-export/relationship/Cell-owns-Item",
+            ])
+        );
+
+        let wrong_end = RELATIONSHIP_PROTOCOL.replace("M::owns", "M::ownedBy");
+        std::fs::write(directory.path().join("protocol.fsl"), &wrong_end).unwrap();
+        let error = command::compile(&command::CompileRequest::new(&path))
+            .err()
+            .expect("the target role is no source spelling");
+        let outcome: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .unwrap(),
+        )
+        .unwrap();
+        let diagnostic = &outcome["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "missing_declaration", "{outcome}");
+        assert_eq!(diagnostic["cause"], "missing-name", "{outcome}");
+        assert_eq!(
+            diagnostic["locus"]["source"]["identity"], "test:protocol.fsl",
+            "{outcome}"
+        );
+        let start = wrong_end.find("M::ownedBy").unwrap();
+        assert_eq!(diagnostic["locus"]["start"], start, "{outcome}");
+        assert_eq!(
+            diagnostic["locus"]["end"],
+            start + "M::ownedBy".len(),
+            "{outcome}"
+        );
+
+        let wrong_role =
+            RELATIONSHIP_PROTOCOL.replace("role Owner on M::Cell;", "role Owner on M::owns;");
+        std::fs::write(directory.path().join("protocol.fsl"), &wrong_role).unwrap();
+        let error = command::compile(&command::CompileRequest::new(&path))
+            .err()
+            .expect("the declared relationship exists but cannot be a role context");
+        let outcome: Value = serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .unwrap(),
+        )
+        .unwrap();
+        let [diagnostic] = outcome["diagnostics"].as_array().unwrap().as_slice() else {
+            panic!("one role-context refusal: {outcome}");
+        };
+        assert_eq!(outcome["last_stage"], "S3", "{outcome}");
+        assert_eq!(diagnostic["code"], "invalid_model_binding", "{outcome}");
+        assert_eq!(diagnostic["cause"], "malformed-declaration", "{outcome}");
+        assert_eq!(
+            diagnostic["locus"]["source"]["identity"], "test:protocol.fsl",
+            "{outcome}"
+        );
+        let start = wrong_role.find("M::owns").unwrap();
+        assert_eq!(diagnostic["locus"]["start"], start, "{outcome}");
+        assert_eq!(
+            diagnostic["locus"]["end"],
+            start + "M::owns".len(),
+            "{outcome}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-056-AC-76", "FR-218-AC-14")]
+fn canonical_relationship_name_is_independent_of_roles_and_hyphenated_boundaries() {
+    let declarations = "object Cell { relationship owns: Item [0, 2] inverse ownedBy [0, 2]; }\n\
+        object Item {}\nobject View {}";
+    for (owner, target, name, selectable) in [
+        ("Cell", "Item", "owns", true),
+        ("Cell-A", "Item-B", "owns", true),
+        ("Cell-A", "Item-B", "owns-extra", false),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = relationship_export_request(directory.path(), declarations, "semantic-ir/2.0.0");
+        let document_path = directory.path().join("model.json");
+        let mut document: Value =
+            serde_json::from_slice(&std::fs::read(&document_path).unwrap()).unwrap();
+        let owner_key = format!("ix://test/relationship-export/{owner}");
+        let target_key = format!("ix://test/relationship-export/{target}");
+        let canonical =
+            format!("ix://test/relationship-export/relationship/{owner}-{name}-{target}");
+        for declaration in document["types"].as_array_mut().unwrap() {
+            if declaration["identity"] == "ix://test/relationship-export/Cell" {
+                declaration["identity"] = json!(owner_key);
+                let relationship = &mut declaration["relationships"][0];
+                relationship["identity"] = json!(canonical);
+                relationship["sourceEnd"]["type"] = json!(owner_key);
+                relationship["sourceEnd"]["role"] = json!("owner");
+                relationship["targetEnd"]["type"] = json!(target_key);
+                relationship["targetEnd"]["role"] = json!("owned");
+            } else if declaration["identity"] == "ix://test/relationship-export/Item" {
+                declaration["identity"] = json!(target_key);
+            }
+        }
+        let bytes = serde_json::to_vec(&document).unwrap();
+        std::fs::write(document_path, &bytes).unwrap();
+        let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+        let (_, admitted) = fsl_semantics::model::intake::admit(
+            "test/relationship-export",
+            &packages,
+            fsl_foundation::IntakeLimits::default(),
+        )
+        .expect("independent navigation roles and the complete canonical boundaries admit");
+        let records =
+            fsl_semantics::model::intake::read_records("test/relationship-export", &admitted)
+                .unwrap();
+        let relationship =
+            records
+                .iter()
+                .find_map(|record| match record {
+                    fsl_semantics::model::domain_package::DomainPackageRecord::Relationship(
+                        record,
+                    ) if record.key.node == canonical => Some(record),
+                    _ => None,
+                })
+                .unwrap();
+        assert_eq!(relationship.source.type_identity.node, owner_key);
+        assert_eq!(relationship.target.type_identity.node, target_key);
+        assert_eq!(relationship.source.role.as_deref(), Some("owner"));
+        assert_eq!(relationship.target.role.as_deref(), Some("owned"));
+
+        for (written, succeeds) in [
+            ("owns", selectable),
+            ("owner", false),
+            ("owned", false),
+            ("owns_extra", false),
+            ("nothing", false),
+        ] {
+            let program = RELATIONSHIP_PROTOCOL
+                .replace("M::Cell", "M::View")
+                .replace("M::owns", &format!("M::{written}"));
+            std::fs::write(directory.path().join("protocol.fsl"), &program).unwrap();
+            match command::compile(&command::CompileRequest::new(&path)) {
+                Ok(compiled) => {
+                    assert!(succeeds, "{canonical} must not export {written}");
+                    let package: Value = serde_json::from_slice(compiled.package_bytes()).unwrap();
+                    assert!(package["semantic_graph"]["nodes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|node| node["semantic_form"] == "relationship"
+                            && node["owner"]["node"] == canonical));
+                }
+                Err(error) => {
+                    let outcome: Value = serde_json::from_slice(
+                        &fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap();
+                    assert!(!succeeds, "{canonical} must export {written}: {outcome}");
+                    let [diagnostic] = outcome["diagnostics"].as_array().unwrap().as_slice() else {
+                        panic!("one unknown source name: {outcome}");
+                    };
+                    assert_eq!(outcome["last_stage"], "S3", "{outcome}");
+                    assert_eq!(diagnostic["code"], "missing_declaration", "{outcome}");
+                    assert_eq!(diagnostic["cause"], "missing-name", "{outcome}");
+                    assert_eq!(
+                        diagnostic["locus"]["source"]["identity"], "test:protocol.fsl",
+                        "{outcome}"
+                    );
+                    let start = program.find(&format!("M::{written}")).unwrap();
+                    assert_eq!(diagnostic["locus"]["start"], start, "{outcome}");
+                    assert_eq!(
+                        diagnostic["locus"]["end"],
+                        start + "M::".len() + written.len(),
+                        "{outcome}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The public command follows the channel-send `related by` recipe in
+/// `fsl-analyze`'s `package_channel_send_related_premises_enforce_source_package_parity`.
+#[test]
+#[trace("FR-056-AC-5", "FR-218-AC-14", "FR-056-AC-76")]
+fn canonical_relationship_selection_reaches_analyze_channel_correlation() {
+    let declarations =
+        "object Cell { v: Int[0, 3]; relationship owns: Cell [0, 2] inverse ownedBy [0, 2]; }\n\
+        record Attempt { n: Int[0, 3]; }\npopulation cells: Cell;";
+    let program = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "test/relationship-export";
+protocol Flow using p over (k: M::Cell) on origin {
+  role Planning on M::Cell;
+  role Machining on M::Cell;
+  relationship Owns = M::owns;
+  channel Release from Planning to Machining carries M::Attempt
+    ordering unordered delivery exactly-once-premise capacity 1 overflow block;
+  run sequence Main {
+    send Correlated via Release as (sent: M::Attempt) related by Owns (k, k) { sent.n = 0 };
+  }
+  finish Over as (closing: Boolean) { closing };
+}
+"#;
+    for format in ["semantic-ir/2.0.0", "native-model-unit/1"] {
+        let directory = tempfile::tempdir().unwrap();
+        let compile = relationship_export_request(directory.path(), declarations, format);
+        let compile: Value = serde_json::from_slice(&std::fs::read(compile).unwrap()).unwrap();
+        std::fs::write(directory.path().join("protocol.fsl"), program).unwrap();
+        let endpoint = json!({"population": "ix://test/relationship-export/cells", "key": "c"});
+        let request = json!({"format": "native-analyze/1", "request": {
+            "program": {"source": source("protocol.fsl")},
+            "models": [compile["request"]["models"][0]],
+            "documents": [{"file": "start.json"}],
+            "subject": {
+                "initial_states": [{"authority": "test", "identity": "start"}],
+                "universes": [{"authority": "test", "identity": "start"}],
+                "protocol": {"protocol": "Flow", "over": {"reference": endpoint}, "roles": {
+                    "Planning": {"type": "model-binding", "selection": "test/relationship-export"},
+                    "Machining": {"type": "model-binding", "selection": "test/relationship-export"}
+                }}
+            },
+            "items": [{"claim": "Flow", "kind": "temporal-satisfaction", "temporal": {"item_kind": "deadlock-freedom"}}]
+        }});
+        let path = directory.path().join("analyze.json");
+        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+        for (related, expected, exit) in [(true, "proved", 0), (false, "refuted", 10)] {
+            let snapshot = json!({
+                "format": "filament.state.snapshot/v1",
+                "identity": {"authority": "test", "identity": "start"},
+                "observation": "current", "anchor": {"kind": "initialization", "name": "start"},
+                "model": {"identity": "test/relationship-export"},
+                "populations": [{"population": "ix://test/relationship-export/cells", "complete": true,
+                    "objects": [{"key": "c", "type": "ix://test/relationship-export/Cell", "fields": {"v": {"integer": "0"}}}]}],
+                "relationships": [{"relationship": "ix://test/relationship-export/relationship/Cell-owns-Cell",
+                    "complete": true, "instances": if related { vec![json!({"source": endpoint, "target": endpoint})] } else { Vec::new() }}]
+            });
+            std::fs::write(
+                directory.path().join("start.json"),
+                serde_json::to_vec(&snapshot).unwrap(),
+            )
+            .unwrap();
+            let result = command::analyze(
+                &path,
+                &crate::negotiation::Fr290,
+                &filament_exact::Cancel::new(),
+            )
+            .unwrap_or_else(|error| panic!("{format}/{related}: {error:?}"));
+            let outcome = result.value.as_value();
+            assert_eq!(result.exit_code, exit, "{format}/{related}: {outcome}");
+            assert_eq!(
+                outcome["items"][0]["record"]["result"], expected,
+                "{format}/{related}: {outcome}"
+            );
+            if !related {
+                assert_eq!(
+                    outcome["items"][0]["counterexample"]["blocked"][0]["rest"]["node"],
+                    "Main/Correlated",
+                    "{outcome}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1080,7 +1653,7 @@ fn clause_request_honors_model_format_without_content_sniffing() {
         let error = command::read_clause_run_request(&path)
             .err()
             .expect("the selected format must be enforced");
-        assert_selected_model_format_refusal(&error, Operation::Execute, &file, reason);
+        assert_selected_model_format_refusal(&error, &file, reason);
     }
 }
 
@@ -1108,7 +1681,7 @@ fn analyze_package_request_honors_model_format_without_content_sniffing() {
         let error = command::prepare_analyze(&path, command::RunLimits::default())
             .err()
             .expect("the selected format must be enforced");
-        assert_selected_model_format_refusal(&error, Operation::Analyze, &file, reason);
+        assert_selected_model_format_refusal(&error, &file, reason);
     }
 }
 
@@ -1138,7 +1711,7 @@ fn package_run_request_honors_model_format_without_content_sniffing() {
         })
         .err()
         .expect("the selected format must be enforced");
-        assert_selected_model_format_refusal(&error, Operation::Execute, &file, reason);
+        assert_selected_model_format_refusal(&error, &file, reason);
     }
 }
 
@@ -1173,10 +1746,8 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
         .err()
         .expect("duplicate selected package identities refuse");
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(Operation::Analyze),
-        )
-        .expect("typed package conflict outcome serializes"),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+            .expect("typed package conflict outcome serializes"),
     )
     .expect("typed package conflict outcome is JSON");
     assert_eq!(outcome["last_stage"], "I1", "{outcome}");
@@ -1433,10 +2004,8 @@ fn run_instances(snapshot: &Value) -> (u8, Value) {
         Err(error) => (
             error.category().exit_code(),
             serde_json::from_slice(
-                &fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(Operation::Execute),
-                )
-                .unwrap(),
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .unwrap(),
             )
             .unwrap(),
         ),
@@ -1482,6 +2051,124 @@ fn run_refuses_snapshot_instance_of_abstract_object() {
 
     let (exit, value) = run_instances(&instances_snapshot("ix://example/instances/Circle"));
     assert_eq!(exit, 0, "a concrete subtype instance admits: {value}");
+}
+
+#[test]
+#[trace("FR-710-AC-16", "FR-366-AC-9", "FR-109-AC-2", "FR-652-AC-3")]
+fn model_unit_object_invariant_selectable_by_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let model = "language \"ix:native\" edition \"1-draft\";\n\
+        domain \"example/shop\";\n\
+        object Order { total: Integer; invariant Bounded { self.total >= 0 }; }\n\
+        population orders: Order;\n";
+    std::fs::write(dir.join("shop.fsl"), model).unwrap();
+    std::fs::write(dir.join("program.fsl"), program("example/shop")).unwrap();
+    let mut snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:invariant:current"},
+        "observation": "current", "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "example/shop"},
+        "populations": [{"population": "ix://example/shop/orders", "complete": true,
+            "objects": [{"key": "o1", "type": "ix://example/shop/Order",
+                "fields": {"total": {"integer": "1"}}}]}],
+    });
+    let mut request = json!({
+        "models": [{"format": "native-model-unit/1", "source": source("shop.fsl")}],
+        "program": {"source": source("program.fsl")},
+        "clause": {"observations": {"current": "current.json"}, "selection": {"clause": {
+            "name": "I", "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "self": {"population": "ix://example/shop/orders", "key": "o1"}}}},
+    });
+    let execute = |request: &Value| {
+        let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
+        command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+            .unwrap_or_else(|error| panic!("valid invariant request failed intake: {error}"))
+    };
+    std::fs::write(
+        dir.join("current.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    let unit_clause = execute(&request);
+    assert_eq!(unit_clause.exit_code, 0, "{:?}", unit_clause.value);
+    assert_eq!(unit_clause.value.as_value()["disposition"]["truth"], true);
+
+    let mut items_request = request.clone();
+    items_request.as_object_mut().unwrap().remove("clause");
+    items_request["items"] = json!({"observations": {"current": "current.json"},
+        "selections": [{"value_invariants": {"snapshot": "current"}}]});
+    for (total, exit, category) in [("1", 0, "success"), ("-1", 10, "violation")] {
+        snapshot["populations"][0]["objects"][0]["fields"]["total"]["integer"] = json!(total);
+        std::fs::write(
+            dir.join("current.json"),
+            serde_json::to_vec(&snapshot).unwrap(),
+        )
+        .unwrap();
+        let result = execute(&items_request);
+        let document = result.value.as_value();
+        assert_eq!(result.exit_code, exit, "{document}");
+        assert_eq!(document["category"], category, "{document}");
+        let items = document["items"]
+            .as_array()
+            .expect("the supported route reports invariant items");
+        assert_eq!(items.len(), 1, "{document}");
+        let item = &items[0];
+        assert_eq!(item["invariant"]["package"], "example/shop", "{item}");
+        assert_eq!(
+            item["invariant"]["node"], "ix://example/shop/Order/Bounded",
+            "{item}"
+        );
+        assert_eq!(
+            item["result"]["disposition"]["category"], category,
+            "{item}"
+        );
+        assert_eq!(item["path"]["root"]["subject"]["tag"], "object", "{item}");
+        assert_eq!(
+            item["path"]["root"]["subject"]["object_identity"],
+            snapshot["populations"][0]["objects"][0]["key"],
+            "{item}"
+        );
+        assert_eq!(
+            item["path"]["root"]["observation"], snapshot["identity"],
+            "{item}"
+        );
+        assert_eq!(item["path"]["steps"], json!([]), "{item}");
+    }
+    snapshot["populations"][0]["objects"][0]["fields"]["total"]["integer"] = json!("1");
+    std::fs::write(
+        dir.join("current.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    for name in ["Bounded", "Absent"] {
+        request["clause"]["selection"]["clause"]["name"] = json!(name);
+        let named = execute(&request);
+        let document = named.value.as_value();
+        assert_eq!(named.exit_code, 20, "{document}");
+        let disposition = &document["disposition"];
+        assert_eq!(disposition["stage"], "select", "{document}");
+        assert_eq!(
+            disposition["refusal"]["code"], "missing_declaration",
+            "{document}"
+        );
+        assert_eq!(
+            disposition["refusal"]["cause"], "missing-name",
+            "{document}"
+        );
+        assert_eq!(disposition["refusal"]["fields"]["name"], name, "{document}");
+        let message = disposition["refusal"]["message"]
+            .as_str()
+            .expect("the refusal explains the selection rule");
+        assert!(message.contains("only unit state clauses"), "{message}");
+        assert!(message.contains("FR-366"), "{message}");
+        assert!(message.contains("items.selections"), "{message}");
+        assert!(
+            message.contains(r#"{"value_invariants":{"snapshot":"current"}}"#),
+            "{message}"
+        );
+    }
 }
 
 #[test]
@@ -1560,10 +2247,8 @@ fn model_unit_file_with_parent_segment_inside_root() {
         panic!(
             "FR-026-AC-5 admits the parent-relative model file: {}",
             String::from_utf8(
-                fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(Operation::Execute),
-                )
-                .unwrap(),
+                fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(),)
+                    .unwrap(),
             )
             .unwrap()
         )
@@ -1676,4 +2361,200 @@ fn model_unit_locator_aliases_keep_equal_bytes_and_authored_paths() {
         outcomes[0], outcomes[2],
         "a leading parent remains a permitted request operand"
     );
+}
+
+#[test]
+#[trace("FR-710-AC-15")]
+fn model_unit_operation_bounded_int_parameter() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let model = "language \"ix:native\" edition \"1-draft\";\n\
+        domain \"example/shop\";\n\
+        object Order {\n\
+          total: Integer;\n\
+          operation set(n: Int[0,9]) modifies self.total;\n\
+          operation get(): Int[0,9];\n\
+        }\n\
+        population orders: Order;\n";
+    let program = format!(
+        "{}pre Before using P on M::Order::set {{ n >= 0 }}\n",
+        program("example/shop")
+    );
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "agent-ix", "identity": "test:bounded:pre"},
+        "observation": "pre", "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "example/shop"},
+        "populations": [{"population": "ix://example/shop/orders", "complete": true,
+            "objects": [{"key": "o1", "type": "ix://example/shop/Order",
+                "fields": {"total": {"integer": "0"}}}]}],
+    });
+    std::fs::write(dir.join("pre.json"), serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    std::fs::write(dir.join("program.fsl"), program).unwrap();
+    let mut request = json!({
+        "models": [{"format": "native-model-unit/1", "source": source("shop.fsl")}],
+        "program": {"source": source("program.fsl")},
+        "clause": {"observations": {"pre": "pre.json"}, "selection": {"clause": {
+            "name": "Before", "observation": "pre", "parameters": {"n": {"integer": "4"}},
+            "self": {"population": "ix://example/shop/orders", "key": "o1"}}}},
+    });
+    let execute = |request: &Value| {
+        let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
+        command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290)).unwrap_or_else(
+            |error| {
+                panic!(
+                    "bounded-operation run refused: {}",
+                    String::from_utf8(
+                        fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(),
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap()
+                )
+            },
+        )
+    };
+    std::fs::write(dir.join("shop.fsl"), model.replace("Int[0,9]", "Integer")).unwrap();
+    let unbounded = execute(&request);
+    assert_eq!(unbounded.exit_code, 0, "{:?}", unbounded.value);
+    assert_eq!(unbounded.value.as_value()["disposition"]["truth"], true);
+
+    std::fs::write(dir.join("shop.fsl"), model).unwrap();
+    let bounded = execute(&request);
+    assert_eq!(bounded.exit_code, 0, "{:?}", bounded.value);
+    assert_eq!(bounded.value.as_value()["disposition"]["truth"], true);
+    let parser = fsl_cst::ParserContext::new();
+    let parsed = fsl_forms::cst::parse(
+        &parser,
+        SourceIdentity::new("agent-ix", "test:shop.fsl"),
+        "shop.fsl",
+        model.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .unwrap();
+    let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+    assert_eq!(
+        compiled.bytes(),
+        compile_model_unit(&parsed, ModelNormalizationLimits::default())
+            .unwrap()
+            .bytes()
+    );
+    let document: Value = serde_json::from_slice(compiled.bytes()).unwrap();
+    let types = document["types"].as_array().unwrap();
+    let order = types
+        .iter()
+        .find(|node| node["identity"] == "ix://example/shop/Order")
+        .unwrap();
+    assert_eq!(
+        order["operations"][0]["params"][0]["typeRef"],
+        "ix://example/shop/OrderSetParameterN"
+    );
+    assert_eq!(
+        order["operations"][1]["returns"]["typeRef"],
+        "ix://example/shop/OrderGetResult"
+    );
+    for (identity, start) in [
+        (
+            "ix://example/shop/OrderSetParameterN",
+            model.find("Int[0,9]").unwrap(),
+        ),
+        (
+            "ix://example/shop/OrderGetResult",
+            model.rfind("Int[0,9]").unwrap(),
+        ),
+    ] {
+        let scalar = types
+            .iter()
+            .find(|node| node["identity"] == identity)
+            .unwrap();
+        assert_eq!(scalar["scalar"], "integer", "{scalar}");
+        let constraints = scalar["constraints"].as_array().unwrap();
+        assert_eq!(constraints.len(), 2, "{scalar}");
+        for (constraint, keyword, value) in
+            [(&constraints[0], "min", "0"), (&constraints[1], "max", "9")]
+        {
+            assert_eq!(constraint["keyword"], keyword, "{constraint}");
+            assert_eq!(constraint["operands"]["value"], value, "{constraint}");
+            assert_eq!(constraint["origin"], scalar["origin"]);
+        }
+        let at = parsed
+            .source()
+            .locate(fsl_foundation::Span {
+                start,
+                end: start + "Int[0,9]".len(),
+            })
+            .unwrap();
+        assert_eq!(
+            scalar["origin"]["source"]["sourceIdentity"],
+            "ix://agent-ix/test:shop.fsl"
+        );
+        assert_eq!(scalar["origin"]["source"]["startLine"], at.start.line);
+        assert_eq!(scalar["origin"]["source"]["startColumn"], at.start.column);
+        assert_eq!(scalar["origin"]["source"]["endLine"], at.end.line);
+        assert_eq!(scalar["origin"]["source"]["endColumn"], at.end.column);
+    }
+    std::fs::write(dir.join("shop.semantic-ir.json"), compiled.bytes()).unwrap();
+    request["models"] =
+        json!([{"format": "semantic-ir/2.0.0", "source": source("shop.semantic-ir.json")}]);
+    let from_document = execute(&request);
+    assert_eq!(from_document.value.as_value(), bounded.value.as_value());
+    for format in ["native-model-unit/1", "semantic-ir/2.0.0"] {
+        request["models"] = json!([{"format": format, "source": source(if format == "native-model-unit/1" { "shop.fsl" } else { "shop.semantic-ir.json" })}]);
+        request["clause"]["selection"]["clause"]["parameters"]["n"]["integer"] = json!("10");
+        let refused = execute(&request);
+        assert_eq!(refused.exit_code, 20, "{:?}", refused.value);
+        let disposition = &refused.value.as_value()["disposition"];
+        assert_eq!(disposition["stage"], "admit", "{disposition}");
+        assert_eq!(
+            disposition["refusal"]["code"], "invalid_runtime_input",
+            "{disposition}"
+        );
+        assert_eq!(
+            disposition["refusal"]["cause"], "invalid-value",
+            "{disposition}"
+        );
+    }
+    for (name, parameter) in [("OrderSetParameterN", true), ("OrderGetResult", false)] {
+        for declaration in [
+            format!("object {name} {{}}"),
+            format!("population {name}: Order;"),
+        ] {
+            for before in [true, false] {
+                let collision = if before {
+                    model.replacen("object Order", &format!("{declaration}\nobject Order"), 1)
+                } else {
+                    format!("{model}\n{declaration}\n")
+                };
+                let inline = if parameter {
+                    collision.find("Int[0,9]").unwrap()
+                } else {
+                    collision.rfind("Int[0,9]").unwrap()
+                };
+                let parsed = fsl_forms::cst::parse(
+                    &parser,
+                    SourceIdentity::new("agent-ix", "test:shop.fsl"),
+                    "shop.fsl",
+                    collision.as_bytes(),
+                    fsl_cst::SyntaxLimits::default(),
+                )
+                .unwrap();
+                let errors = fsl_model_intake::compile_model_unit_with_causes(
+                    &parsed,
+                    ModelNormalizationLimits::default(),
+                )
+                .expect_err("generated types cannot collide with authored declarations");
+                assert_eq!(errors.len(), 1, "{errors:?}");
+                assert_eq!(errors[0].code, CompleteCode::AmbiguousDeclaration);
+                assert_eq!(errors[0].cause(), CompleteCause::AmbiguousName);
+                assert_eq!(
+                    errors[0].byte_span(),
+                    Some(fsl_foundation::Span {
+                        start: inline,
+                        end: inline + "Int[0,9]".len()
+                    })
+                );
+            }
+        }
+    }
 }

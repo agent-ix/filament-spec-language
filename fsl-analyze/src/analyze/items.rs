@@ -2278,6 +2278,7 @@ pub(crate) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FSpec-FR-785-AC-2")]
+#[implements("FR-214-AC-6")]
 fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
     use filament_semantic_value::model_transition::TransitionCause;
     use filament_semantic_value::semantic_node::IdentityRefusal;
@@ -2417,11 +2418,19 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         // An unobservable state settles by the stop's own cause, which is
         // the broken invariant for an internal failure.
         ModelCheckRefusal::StateUnobservable(ref stop) => Refusal::Failed(stop.cause),
-        // The forms and subjects EN-1 does not decide yet: a liveness or
-        // refinement form, a protocol refinement or abstract side, a liveness
-        // clause over an `ra` `parallel`.
-        ModelCheckRefusal::ProtocolRefinement
-        | ModelCheckRefusal::FormNotDecided { form: Some(_) }
+        ModelCheckRefusal::Protocol(ProtocolRefusal::Unsupported(construct)) => {
+            Refusal::unsupported_with_detail(
+                NOT_YET,
+                [(
+                    "construct".to_owned(),
+                    serde_json::json!(construct.construct()),
+                )]
+                .into_iter()
+                .collect(),
+            )
+        }
+        ModelCheckRefusal::ConcreteProtocolMismatch => Refusal::Failed(INVALID_VALUE),
+        ModelCheckRefusal::FormNotDecided { form: Some(_) }
         | ModelCheckRefusal::ProtocolAbstractSide
         | ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
             form: Some(filament_checked::model::hyper::HyperForm::Other { .. }),

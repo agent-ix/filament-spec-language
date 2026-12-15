@@ -12,7 +12,6 @@ use filament_observation::{
     StaticProducerBundle, SubjectIdentity, SubjectKind, PRODUCER_INTERFACE_VERSION,
 };
 use fsl_command::command::{self, RunLimits};
-use fsl_replay::Operation;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -29,10 +28,8 @@ fn refused_bytes(bytes: Vec<u8>) -> (Value, Value) {
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .expect_err("malformed relationship selection refuses");
-    let document = fsl_command::outcome_format::outcome_document_bytes(
-        &error.outcome_document(Operation::Execute),
-    )
-    .expect("outcome document encodes");
+    let document = fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+        .expect("outcome document encodes");
     let envelope = error.value().expect("command error envelope encodes");
     (
         serde_json::from_slice(&document).expect("outcome JSON"),

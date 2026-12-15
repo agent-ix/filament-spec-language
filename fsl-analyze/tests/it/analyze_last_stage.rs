@@ -94,10 +94,8 @@ fn refusals_name_their_stage() {
             serde_json::from_str(&result.value.to_string()).expect("the document is JSON")
         }
         Err(error) => serde_json::from_slice(
-            &fsl_command::outcome_format::outcome_document_bytes(
-                &error.outcome_document(fsl_replay::Operation::Analyze),
-            )
-            .expect("the edge writer serializes the outcome"),
+            &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .expect("the edge writer serializes the outcome"),
         )
         .expect("the document is JSON"),
     };

@@ -84,7 +84,7 @@ macro_rules! settings {
             /// The published default FR-255's tables give the setting, or
             /// `None` for a row whose value the caller must supply.
             #[must_use]
-            #[implements("FR-255-AC-6", "FR-255-AC-27")]
+            #[implements("FR-255-AC-6", "FR-255-AC-15", "FR-255-AC-27")]
             pub const fn default_bound(self) -> Option<u64> {
                 match self {
                     $(Self::$variant => $default,)+
@@ -157,7 +157,7 @@ settings! {
     I2Edges => "i2.edges", "I2 v2 reader", EdgeCount, Some(100_000);
     I2Occurrences => "i2.occurrences", "I2 v2 reader", OccurrenceCount, Some(100_000);
     I2Diagnostics => "i2.diagnostics", "I2 v2 reader", DiagnosticCount, Some(10_000);
-    I2WorkUnits => "i2.work_units", "I2 v2 reader", WorkBudget, Some(1_000_000);
+    I2WorkUnits => "i2.work_units", "I2 v2 reader", WorkBudget, Some(16_777_216);
     I2NativeJoinStorage => "i2.native_join_storage", "I2 v2 reader native identity join", LogicalStorage, Some(16_777_216);
     I2ReadStorageBytes => "i2.read_storage_bytes", "I2 v2 strict read", InputBytes, Some(DEFAULT_I2_READ_STORAGE_BYTES);
     EmitOutputBytes => "emit.output_bytes", "E4 emit", InputBytes, Some(16_777_216);
@@ -628,6 +628,7 @@ pub fn parse_operands<'a>(
 mod tests {
     use super::{parse_operands, AccountingSetting, Setting, SettingName, UsageCause};
     use alloc::vec;
+    use ix_trace_rs::trace;
 
     #[test]
     fn names_are_distinct_and_round_trip() {
@@ -664,7 +665,7 @@ mod tests {
             .all(|setting| !setting.name().starts_with("accounting.")));
     }
 
-    #[ix_trace_rs::trace("FR-255-AC-6")]
+    #[trace("FR-255-AC-6", "FR-255-AC-15")]
     #[test]
     fn every_row_defaults_to_the_value_fr_255_tabulates() {
         const TABLE: &[(&str, Option<u64>)] = &[
@@ -732,7 +733,7 @@ mod tests {
             ("i2.edges", Some(100000)),
             ("i2.occurrences", Some(100000)),
             ("i2.diagnostics", Some(10000)),
-            ("i2.work_units", Some(1000000)),
+            ("i2.work_units", Some(16777216)),
             ("i2.native_join_storage", Some(16777216)),
             ("i2.read_storage_bytes", Some(16777216)),
             ("emit.output_bytes", Some(16777216)),

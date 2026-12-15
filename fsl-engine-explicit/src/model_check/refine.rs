@@ -41,9 +41,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use super::refinement_kernel::{
     abstract_classes, candidate_lasso_has_fair_run, check_initial,
     check_protocol_initial_with_transition_limit, check_protocol_state_relations,
-    check_protocol_step_with_transition_limit, check_step_for_model,
-    open_systems_with_initial_limit, with_protocol_systems_with_initial_limit, AbstractClass,
-    AbstractProtocolSystem, RefinementSystems,
+    check_protocol_step_with_transition_limit, check_step_for_model, with_bound_systems,
+    AbstractClass, AbstractProtocolSystem, RefinementSystems,
 };
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
@@ -63,8 +62,9 @@ use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{
     ExpansionLimit, ExpansionStop, InitialStateRefusal, SubjectSystem, TransitionSystem,
 };
+use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 use fsl_replay_base::certificate::simulation::vocabulary::{
-    CertifiedEdge, CertifiedPosition, SimulationCertificate,
+    CertifiedEdge, CertifiedPosition, ConcreteFairness, ConcreteTransition, SimulationCertificate,
 };
 use fsl_replay_base::certificate::simulation::vocabulary::{ProtocolPathRef, ProtocolTrace, Taken};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -92,7 +92,6 @@ use fsl_replay_base::refinement::vocabulary::{
     AbstractInitial, CandidateFairState, CandidateFairStep, CandidateLivenessError,
     ProtocolSystemsRefusal, SubjectRefusal,
 };
-use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 
@@ -117,7 +116,7 @@ use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 pub struct RefinementCheckRequest<'a> {
     /// The checked refinement (FR-135).
     pub refinement: &'a dyn RefinementRead,
-    /// The concrete subject (FR-125), a model subject.
+    /// The concrete model, including the model underneath a protocol.
     pub concrete: ModelSubject<'a>,
     /// The package that holds the abstract model: the declaring package, or
     /// a dependency (ADR-020 RM-1).
@@ -125,11 +124,13 @@ pub struct RefinementCheckRequest<'a> {
     /// The abstract subject's initial states: its FR-106 snapshots, or the
     /// mapping's image of the concrete initial states.
     pub abstract_initial: AbstractInitial,
-    /// Bindings for an abstract protocol subject. The clause and static
-    /// roles remain owned by `abstract_package`; the request supplies the
-    /// model instance bound to its `over` parameter and the capacity binding
+    /// Bindings for the concrete protocol, if selected.
+    pub concrete_protocol_binding: Option<ProtocolBindingData>,
+    /// Bindings for an abstract protocol subject. The checked clause and static
+    /// role declarations remain owned by `abstract_package`. The request selects the
+    /// model instance bound to `over`, role models, memory and any bindings
     /// of its symbolic capacities.
-    pub abstract_protocol_binding: Option<AbstractProtocolBinding>,
+    pub abstract_protocol_binding: Option<ProtocolBindingData>,
     /// The search horizon `k`; `None` sets none.
     pub max_depth: Option<usize>,
     /// The run's caller-raisable budgets.
@@ -143,7 +144,7 @@ pub struct RefinementCheckRequest<'a> {
     pub retained: Option<&'a Budget>,
 }
 
-pub use fsl_replay_base::refinement::vocabulary::AbstractProtocolBinding;
+pub use fsl_replay_base::refinement::vocabulary::ProtocolBindingData;
 
 /// The protocol operation whose checked contract could not be evaluated,
 /// and the contract clause that was undefined.
@@ -158,9 +159,10 @@ struct UndeterminedContract<'a> {
 /// breadth-first depth.
 struct Node {
     state: ModelSimState,
+    key: Vec<u8>,
     position: RefinementPosition,
     depth: usize,
-    parent: Option<(usize, ModelStep)>,
+    parent: Option<(usize, ModelStep<ConcreteTransition>)>,
     initial_index: usize,
     /// The edges out of the state, in canonical order, once it is expanded.
     edges: Vec<CertifiedEdge>,
@@ -172,7 +174,7 @@ struct Node {
 #[derive(Clone, Eq, PartialEq)]
 struct CandidateEdge {
     target: usize,
-    concrete: Option<ModelTransition>,
+    concrete: Option<ConcreteTransition>,
     protocol: Option<fsl_eval::simulation::protocol::ProtocolTransition>,
 }
 
@@ -230,7 +232,7 @@ type RetainedPathEdge = (usize, usize);
 /// takes, and what failed.
 struct Failure {
     from: Option<usize>,
-    edge: Option<ModelStep>,
+    edge: Option<ModelStep<ConcreteTransition>>,
     initial_index: usize,
     failure: RefinementFailure,
     kind: CounterexampleKind,
@@ -319,35 +321,18 @@ fn check_with_world(
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
     let max_states = request.limits.limits.max_states;
-    let opened = match (
-        super::refinement_kernel::abstract_side(refinement),
-        request.abstract_protocol_binding.as_ref(),
-    ) {
-        (fsl_semantics::check::AbstractSide::Model, _) => open_systems_with_initial_limit(
-            refinement,
-            &request.concrete.simulation,
-            abstract_world,
-            request.abstract_initial.clone(),
-            max_states,
-        )
-        .map(|systems| check_opened(request, systems, cancel, classes_of, accounting))
-        .map_err(ProtocolSystemsRefusal::Subject),
-        (fsl_semantics::check::AbstractSide::Protocol { .. }, Some(binding)) => {
-            with_protocol_systems_with_initial_limit(
-                refinement,
-                &request.concrete.simulation,
-                abstract_world,
-                request.abstract_initial.clone(),
-                binding.over.clone(),
-                &binding.capacities,
-                Some(max_states),
-                |systems| check_opened(request, systems, cancel, classes_of, accounting),
-            )
-        }
-        (fsl_semantics::check::AbstractSide::Protocol { .. }, None) => {
-            return Err(ModelCheckRefusal::ProtocolAbstractSide);
-        }
-    };
+    let opened = with_bound_systems(
+        refinement,
+        &request.concrete.simulation,
+        abstract_world,
+        request.abstract_initial.clone(),
+        (
+            request.concrete_protocol_binding.as_ref(),
+            request.abstract_protocol_binding.as_ref(),
+        ),
+        max_states,
+        |systems| check_opened(request, systems, cancel, classes_of, accounting),
+    );
     match opened {
         Ok(outcome) => outcome,
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => {
@@ -420,6 +405,7 @@ fn check_with_world(
 }
 
 #[implements("FR-630-AC-12", "FR-630-AC-13")]
+#[implements("FR-137-AC-3", "FR-136-AC-15")]
 fn check_opened(
     request: &RefinementCheckRequest<'_>,
     systems: RefinementSystems<'_>,
@@ -448,10 +434,27 @@ fn check_opened(
             Ok(())
         });
     }
+    let constraints: Vec<_> = super::refinement_kernel::concrete_operation_fairness(refinement)
+        .cloned()
+        .collect();
+    let fairness = match &systems.concrete_protocol {
+        Some(protocol) => protocol
+            .fairness_set(&constraints)
+            .map_err(|_| fault("concrete-protocol-fairness-resolves"))?
+            .into_iter()
+            .map(ConcreteFairness::Protocol)
+            .collect(),
+        None => constraints
+            .into_iter()
+            .map(ConcreteFairness::Model)
+            .collect(),
+    };
     let mut run = Run {
+        fairness,
         accounting,
         refinement,
         concrete: &concrete,
+        concrete_protocol: systems.concrete_protocol.as_ref(),
         abstract_system: &abstract_system,
         abstract_protocol: protocol_system,
         limits: request.limits,
@@ -476,9 +479,20 @@ fn check_opened(
         horizon_cut: false,
         classes_of,
     };
-    let mut initial = concrete
-        .initial_for_check(request.limits.limits.max_states)
-        .peekable();
+    let states: Box<dyn Iterator<Item = Result<ConcreteState, InitialStateRefusal>> + '_> =
+        match run.concrete_protocol {
+            Some(system) => Box::new(system.initial().map(|candidate| {
+                candidate
+                    .map(ConcreteState::Protocol)
+                    .map_err(InitialStateRefusal::Construction)
+            })),
+            None => Box::new(
+                concrete
+                    .initial_for_check(request.limits.limits.max_states)
+                    .map(|state| state.map(ConcreteState::Model)),
+            ),
+        };
+    let mut initial = states.peekable();
     let safety = if initial.peek().is_none() {
         SafetyOutcome::Undecided {
             cause: SafetyUndecided::NoInitialState,
@@ -619,7 +633,7 @@ fn open_refusal(refusal: ProtocolSystemsRefusal) -> ModelCheckRefusal {
             ModelCheckRefusal::Admission(failure)
         }
         ProtocolSystemsRefusal::Subject(SubjectRefusal::ProtocolSubject) => {
-            ModelCheckRefusal::ProtocolRefinement
+            ModelCheckRefusal::ConcreteProtocolMismatch
         }
         ProtocolSystemsRefusal::Subject(SubjectRefusal::NoModels | SubjectRefusal::NoUniverse) => {
             fault("the-subjects-of-a-refinement-open")
@@ -651,11 +665,39 @@ fn open_refusal(refusal: ProtocolSystemsRefusal) -> ModelCheckRefusal {
     }
 }
 
+type ConcreteExpansion = (
+    fsl_eval::simulation::Expansion<ConcreteTransition, ConcreteState, ModelFinding>,
+    Option<fsl_eval::simulation::model::TerminalClass>,
+);
+
+enum ConcreteState {
+    Model(ModelSimState),
+    Protocol(ProtocolCandidate),
+}
+
+impl ConcreteState {
+    fn split(self) -> (ModelSimState, Option<ProtocolCandidate>) {
+        match self {
+            Self::Model(state) => (state, None),
+            Self::Protocol(candidate) => {
+                let model = match &candidate {
+                    ProtocolCandidate::Sc(state) => state.model(),
+                    ProtocolCandidate::Tso(state) => state.model(),
+                    ProtocolCandidate::Ra(state) => state.model(),
+                };
+                (model.clone(), Some(candidate))
+            }
+        }
+    }
+}
+
 struct Run<'r, 'a> {
+    fairness: Vec<ConcreteFairness>,
     accounting: Option<&'r mut Result<ItemAccounting, AccountingError>>,
     refinement: &'r dyn RefinementRead,
     concrete: &'r ModelSystem<'a>,
     abstract_system: &'r ModelSystem<'a>,
+    concrete_protocol: Option<&'r AbstractProtocolSystem<'a>>,
     abstract_protocol: Option<&'r AbstractProtocolSystem<'a>>,
     limits: ModelCheckLimits,
     max_depth: Option<usize>,
@@ -686,6 +728,93 @@ struct Run<'r, 'a> {
 }
 
 impl Run<'_, '_> {
+    #[implements("FR-141-AC-18")]
+    fn concrete_key(&self, state: &ConcreteState) -> Result<Vec<u8>, End> {
+        let (key, _) = Self::encoding(match state {
+            ConcreteState::Model(state) => {
+                self.concrete.state_key(state, IdentityLimits::default())
+            }
+            ConcreteState::Protocol(state) => self
+                .concrete_protocol
+                .ok_or_else(|| fault("protocol-position-has-a-system"))?
+                .state_key(state),
+        })?;
+        Ok(key)
+    }
+
+    #[implements("FR-141-AC-18")]
+    fn concrete_transition_key(
+        &self,
+        transition: &ConcreteTransition,
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
+        match transition {
+            ConcreteTransition::Model(transition) => self.concrete.transition_key(transition),
+            ConcreteTransition::Protocol(transition) => self
+                .concrete_protocol
+                .ok_or_else(|| {
+                    fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
+                        "protocol transition requires a bound system".to_owned(),
+                    )
+                })?
+                .transition_key(transition),
+        }
+    }
+
+    #[implements("FR-141-AC-18")]
+    fn concrete_expansion(&self, at: usize) -> Result<ConcreteExpansion, End> {
+        use fsl_eval::simulation::Expansion;
+        let node = &self.nodes[at];
+        if let Some(system) = self.concrete_protocol {
+            let candidate = node
+                .position
+                .concrete_protocol
+                .as_ref()
+                .ok_or_else(|| fault("protocol-node-retains-configuration"))?;
+            let ((expansion, terminal), cut) = system
+                .successors_cut_and_terminal(candidate)
+                .map_err(|stop| self.expansion_stop(stop))?
+                .ok_or_else(|| fault("protocol-configuration-matches-memory"))?;
+            if cut.instances || cut.messages || cut.memory {
+                return Err(End::Undecided(SafetyUndecided::Undetermined(
+                    Undetermined::UndecidedSuccessor,
+                )));
+            }
+            return Ok((
+                Expansion {
+                    findings: expansion.findings,
+                    successors: expansion
+                        .successors
+                        .into_iter()
+                        .map(|(step, post)| {
+                            (
+                                ConcreteTransition::Protocol(step),
+                                ConcreteState::Protocol(post),
+                            )
+                        })
+                        .collect(),
+                },
+                Some(terminal),
+            ));
+        }
+        let expansion = self
+            .concrete
+            .successors(&node.state)
+            .map_err(|stop| self.expansion_stop(stop))?;
+        Ok((
+            Expansion {
+                findings: expansion.findings,
+                successors: expansion
+                    .successors
+                    .into_iter()
+                    .map(|(step, post)| {
+                        (ConcreteTransition::Model(step), ConcreteState::Model(post))
+                    })
+                    .collect(),
+            },
+            None,
+        ))
+    }
+
     fn close_spill(&mut self) -> Result<(), SpillStorageError> {
         self.known.close()?;
         self.queue.close()?;
@@ -1120,7 +1249,9 @@ impl Run<'_, '_> {
 
     /// FR-148's fairness-independent observable-divergence check over the
     /// retained safety product.
-    fn protocol_divergence(&mut self) -> Result<Option<TemporalCounterexample>, End> {
+    fn protocol_divergence(
+        &mut self,
+    ) -> Result<Option<TemporalCounterexample<ConcreteTransition>>, End> {
         let Some(protocol) = self.abstract_protocol else {
             return Ok(None);
         };
@@ -1333,7 +1464,7 @@ impl Run<'_, '_> {
 
         let mut enabled_by_node = Vec::with_capacity(candidates.len());
         let mut pair_keys = BTreeSet::<PairedIdentityKey>::new();
-        let mut concrete_by_key = BTreeMap::<Vec<u8>, ModelTransition>::new();
+        let mut concrete_by_key = BTreeMap::<Vec<u8>, ConcreteTransition>::new();
         let mut protocol_by_key =
             BTreeMap::<Vec<u8>, fsl_eval::simulation::protocol::ProtocolTransition>::new();
         for node in &candidates {
@@ -1342,8 +1473,7 @@ impl Run<'_, '_> {
                 .iter()
                 .filter_map(|edge| edge.transition.as_ref())
                 .map(|transition| {
-                    self.concrete
-                        .transition_key(transition)
+                    self.concrete_transition_key(transition)
                         .map(|key| (key, transition.clone()))
                         .map_err(|_| fault("a-concrete-assumption-transition-has-a-key"))
                 })
@@ -1410,8 +1540,7 @@ impl Run<'_, '_> {
                     .concrete
                     .as_ref()
                     .map(|transition| {
-                        self.concrete
-                            .transition_key(transition)
+                        self.concrete_transition_key(transition)
                             .map_err(|_| fault("a-concrete-assumption-edge-has-a-key"))
                     })
                     .transpose()?;
@@ -1463,8 +1592,7 @@ impl Run<'_, '_> {
                     .concrete
                     .as_ref()
                     .map(|transition| {
-                        self.concrete
-                            .transition_key(transition)
+                        self.concrete_transition_key(transition)
                             .map_err(|_| fault("a-concrete-assumption-edge-has-a-key"))
                     })
                     .transpose()?;
@@ -1491,8 +1619,7 @@ impl Run<'_, '_> {
                     .concrete
                     .as_ref()
                     .map(|transition| {
-                        self.concrete
-                            .transition_key(transition)
+                        self.concrete_transition_key(transition)
                             .map_err(|_| fault("a-concrete-assumption-edge-has-a-key"))
                     })
                     .transpose()?;
@@ -1653,8 +1780,12 @@ impl Run<'_, '_> {
                 .ok_or_else(|| fault("a-checked-assume-names-a-concrete-operation"))?;
             let selected: Vec<_> = concrete_by_key
                 .iter()
-                .filter(|(_, transition)| transition.operation() == text)
-                .map(|(key, transition)| (key.clone(), transition.clone()))
+                .filter_map(|(key, transition)| {
+                    transition
+                        .applied_application()
+                        .filter(|operation| operation.operation() == text)
+                        .map(|operation| (key.clone(), operation.clone()))
+                })
                 .collect();
             let groups: Vec<Vec<(Vec<u8>, ModelTransition)>> = match assumption.granularity() {
                 FairnessGranularity::Whole => {
@@ -1794,7 +1925,7 @@ impl Run<'_, '_> {
                                 return false;
                             }
                             let concrete_key = edge.concrete.as_ref().and_then(|transition| {
-                                self.concrete.transition_key(transition).ok()
+                                self.concrete_transition_key(transition).ok()
                             });
                             let protocol_key = edge
                                 .protocol
@@ -1847,13 +1978,9 @@ impl Run<'_, '_> {
         let Some(root_node) = candidates.get(root) else {
             return Err(fault("assumption-witness-root-is-a-candidate").into());
         };
-        let (_, concrete_initial) = self
-            .concrete
-            .state_key(
-                &self.nodes[root_node.product].state,
-                IdentityLimits::default(),
-            )
-            .map_err(|_| fault("assumption-witness-concrete-initial-has-a-key"))?;
+        let concrete_initial = fsl_eval::simulation::StateKey::from_canonical_bytes(
+            self.nodes[root_node.product].key.clone(),
+        );
         let (protocol_initial, _) = protocol
             .state_key(&root_node.candidate)
             .map_err(|_| fault("assumption-witness-protocol-initial-has-a-key"))?;
@@ -1862,10 +1989,9 @@ impl Run<'_, '_> {
             let Some(post) = candidates.get(edge.target) else {
                 return Err(fault("assumption-witness-edge-target-is-a-candidate").into());
             };
-            let (_, concrete_post) = self
-                .concrete
-                .state_key(&self.nodes[post.product].state, IdentityLimits::default())
-                .map_err(|_| fault("assumption-witness-concrete-post-has-a-key"))?;
+            let concrete_post = fsl_eval::simulation::StateKey::from_canonical_bytes(
+                self.nodes[post.product].key.clone(),
+            );
             let (protocol_post, _) = protocol
                 .state_key(&post.candidate)
                 .map_err(|_| fault("assumption-witness-protocol-post-has-a-key"))?;
@@ -1962,7 +2088,7 @@ impl Run<'_, '_> {
         protocol: &AbstractProtocolSystem<'_>,
         contract: UndeterminedContract<'_>,
         trace: Option<&ProtocolTrace>,
-        concrete_edge: Option<(Option<&ModelTransition>, Vec<u8>)>,
+        concrete_edge: Option<(Option<&ConcreteTransition>, Vec<u8>)>,
     ) -> Result<Option<ProtocolAssumptionWitness>, End> {
         let UndeterminedContract { transition, clause } = contract;
         let sources = protocol
@@ -2108,7 +2234,7 @@ impl Run<'_, '_> {
         &self,
         start: usize,
         class: String,
-    ) -> Result<Option<TemporalCounterexample>, End> {
+    ) -> Result<Option<TemporalCounterexample<ConcreteTransition>>, End> {
         let Some(edge) = self.nodes[start]
             .edges
             .iter()
@@ -2124,7 +2250,7 @@ impl Run<'_, '_> {
         start: usize,
         class: String,
         cycle: Vec<(usize, usize)>,
-    ) -> Result<Option<TemporalCounterexample>, End> {
+    ) -> Result<Option<TemporalCounterexample<ConcreteTransition>>, End> {
         let mut prefix = Vec::new();
         let mut cursor = start;
         while let Some((parent, step)) = &self.nodes[cursor].parent {
@@ -2152,10 +2278,7 @@ impl Run<'_, '_> {
                     "protocol-cycle-target",
                 ))
             })?;
-            let (post_state, _) = Self::encoding(
-                self.concrete
-                    .state_key(&self.nodes[target].state, IdentityLimits::default()),
-            )?;
+            let post_state = self.nodes[target].key.clone();
             prefix.push(ModelStep {
                 transition,
                 post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(post_state),
@@ -2166,9 +2289,7 @@ impl Run<'_, '_> {
             initial_state,
             prefix,
             over_binding: None,
-            fairness: super::refinement_kernel::concrete_operation_fairness(self.refinement)
-                .cloned()
-                .collect(),
+            fairness: self.fairness.clone(),
             kind: CounterexampleKind::Formula,
             lasso: Some(Lasso {
                 entry,
@@ -2254,9 +2375,10 @@ impl Run<'_, '_> {
 
     /// The breadth-first safety phase.
     #[implements("FR-148-AC-8", "FR-126-AC-26")]
+    #[implements("FR-141-AC-18", "FR-144-AC-11")]
     fn explore(
         &mut self,
-        states: impl Iterator<Item = Result<ModelSimState, InitialStateRefusal>>,
+        states: impl Iterator<Item = Result<ConcreteState, InitialStateRefusal>>,
     ) -> Result<(), End> {
         self.poll()?;
         let mut keys: Vec<Vec<u8>> = Vec::new();
@@ -2264,8 +2386,7 @@ impl Run<'_, '_> {
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are keyed.
         let initial = admit_initial(states, self.limits.limits.max_states, |_, state| {
-            let (key, _) =
-                Self::encoding(self.concrete.state_key(&state, IdentityLimits::default()))?;
+            let key = self.concrete_key(&state)?;
             keys.push(key.clone());
             Ok::<_, End>((key, state))
         })
@@ -2288,6 +2409,7 @@ impl Run<'_, '_> {
             Refused::Keying(end) => end,
         })?;
         for (key, index, state) in initial {
+            let (state, candidate) = state.split();
             let verdict = match self.abstract_protocol {
                 Some(protocol) => {
                     let checked = check_protocol_initial_with_transition_limit(
@@ -2321,7 +2443,8 @@ impl Run<'_, '_> {
                     state.state(),
                 ),
             };
-            let (position, _) = self.judge(verdict, None, None, index)?;
+            let (mut position, _) = self.judge(verdict, None, None, index, &key)?;
+            position.concrete_protocol = candidate;
             let at = self.create(key.clone(), state.clone(), position, 0, None, index)?;
             at_key.insert(key, at);
         }
@@ -2351,30 +2474,23 @@ impl Run<'_, '_> {
 
     /// Check every edge out of node `at`, in canonical order.
     #[implements("FR-142-AC-9")]
+    #[implements("FR-141-AC-18", "FR-144-AC-11")]
     fn expand(&mut self, at: usize) -> Result<(), End> {
-        let expansion = self
-            .concrete
-            .successors(&self.nodes[at].state)
-            .map_err(|stop| self.expansion_stop(stop))?;
+        let (expansion, terminal) = self.concrete_expansion(at)?;
         // A contract conjunction with no value at a reachable concrete state
         // refutes the refinement (ADR-018 UE-6, ADR-020 RE-5), whatever the
         // fairness set reads; only a refused one is undecided below.
         let undefined = match guard_stop(&expansion.findings) {
             Some(GuardStop::Undefined(GuardSite::Contract(contract))) => Some(contract),
             Some(GuardStop::Undefined(GuardSite::Protocol { .. })) => {
-                // A model expansion records no protocol finding.
-                return Err(End::Fault(InternalFault::new(
-                    "refinement-check",
-                    "a-model-expansion-has-no-protocol-finding",
+                return Err(End::Undecided(SafetyUndecided::Undetermined(
+                    Undetermined::UndecidedSuccessor,
                 )));
             }
             Some(GuardStop::Refused) | None => None,
         };
         if let Some(contract) = undefined {
-            let (bytes, _) = Self::encoding(
-                self.concrete
-                    .state_key(&self.nodes[at].state, IdentityLimits::default()),
-            )?;
+            let bytes = self.nodes[at].key.clone();
             let position = u64::try_from(self.nodes[at].depth).unwrap_or(u64::MAX);
             let clause = contract.clause.clone();
             let evaluation = UndefinedEvaluation::of_contract(
@@ -2501,11 +2617,13 @@ impl Run<'_, '_> {
                 ));
             }
         }
-        if expansion
-            .findings
-            .iter()
-            .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
-        {
+        if expansion.findings.iter().any(|finding| {
+            matches!(
+                finding,
+                ModelFinding::ContractUndetermined { .. }
+                    | ModelFinding::ProtocolExpressionUndetermined { .. }
+            )
+        }) {
             return Err(End::Undecided(SafetyUndecided::Undetermined(
                 Undetermined::UndecidedSuccessor,
             )));
@@ -2522,22 +2640,27 @@ impl Run<'_, '_> {
         }
         let mut edges = Vec::with_capacity(expansion.successors.len());
         for (transition, state) in expansion.successors {
-            let order = Self::encoding(self.concrete.transition_key(&transition))?;
-            let (key, state_key) =
-                Self::encoding(self.concrete.state_key(&state, IdentityLimits::default()))?;
-            edges.push((order, key, state_key, Some(transition), state));
+            let order = Self::encoding(self.concrete_transition_key(&transition))?;
+            let key = self.concrete_key(&state)?;
+            edges.push((order, key, Some(transition), state));
         }
         edges.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         if edges.is_empty() {
             // ADR-018 SM-4: a terminal state repeats forever, one stutter
             // step that is no model step.
-            let state = self.nodes[at].state.clone();
-            let (key, state_key) =
-                Self::encoding(self.concrete.state_key(&state, IdentityLimits::default()))?;
-            edges.push((Vec::new(), key, state_key, None, state));
+            let state = self.nodes[at]
+                .position
+                .concrete_protocol
+                .clone()
+                .map_or_else(
+                    || ConcreteState::Model(self.nodes[at].state.clone()),
+                    ConcreteState::Protocol,
+                );
+            edges.push((Vec::new(), self.nodes[at].key.clone(), None, state));
         }
         let mut listed = Vec::with_capacity(edges.len());
-        for (_, key, _state_key, transition, state) in edges {
+        for (_, key, transition, state) in edges {
+            let (state, candidate) = state.split();
             if self.transitions >= self.limits.limits.max_transitions {
                 return Err(Self::stopped(
                     ModelCheckLimit::MaxTransitions,
@@ -2611,7 +2734,9 @@ impl Run<'_, '_> {
                 delay: None,
             });
             let initial_index = self.nodes[at].initial_index;
-            let (position, taken) = self.judge(verdict, Some(at), step.clone(), initial_index)?;
+            let (mut position, taken) =
+                self.judge(verdict, Some(at), step.clone(), initial_index, &key)?;
+            position.concrete_protocol = candidate;
             let post = self.create(
                 key,
                 state,
@@ -2633,7 +2758,7 @@ impl Run<'_, '_> {
                 self.concrete,
                 protocol,
                 &self.nodes[at].position,
-                &self.nodes[at].state,
+                (&self.nodes[at].state, terminal),
                 &self.nodes[at].edges,
                 widen(self.nodes[at].depth),
             );
@@ -2688,8 +2813,9 @@ impl Run<'_, '_> {
         &self,
         verdict: StepVerdict,
         from: Option<usize>,
-        edge: Option<ModelStep>,
+        edge: Option<ModelStep<ConcreteTransition>>,
         initial_index: usize,
+        concrete_key: &[u8],
     ) -> Result<(RefinementPosition, Taken), End> {
         let failed = |failure, kind| {
             End::Violated(Box::new(Failure {
@@ -2703,7 +2829,15 @@ impl Run<'_, '_> {
         match verdict {
             StepVerdict::Passes { post, taken } => Ok((*post, *taken)),
             StepVerdict::Fails(failure) => Err(failed(*failure, CounterexampleKind::Formula)),
-            StepVerdict::Undefined(evaluation) => {
+            StepVerdict::Undefined(mut evaluation) => {
+                if self.concrete_protocol.is_some()
+                    && matches!(evaluation.site.locus, UndefinedLocus::Mapping(_))
+                {
+                    evaluation.site.state_key =
+                        fsl_eval::simulation::StateKey::from_canonical_bytes(
+                            concrete_key.to_owned(),
+                        );
+                }
                 let failure = match &evaluation.site.locus {
                     UndefinedLocus::Mapping(site) => RefinementFailure::Undefined {
                         position: evaluation.site.position,
@@ -2747,13 +2881,14 @@ impl Run<'_, '_> {
     /// exists, else the new one.
     #[implements("FR-101-AC-2", "FR-126-AC-26", "FR-126-AC-33")]
     #[implements("FR-621-AC-37")]
+    #[implements("FR-141-AC-18", "FR-144-AC-11")]
     fn create(
         &mut self,
         key: Vec<u8>,
         state: ModelSimState,
         position: RefinementPosition,
         depth: usize,
-        parent: Option<(usize, ModelStep)>,
+        parent: Option<(usize, ModelStep<ConcreteTransition>)>,
         initial_index: usize,
     ) -> Result<usize, End> {
         let history = Self::encoding(position.history.key(self.concrete))?;
@@ -2773,7 +2908,7 @@ impl Run<'_, '_> {
                 .collect::<Result<Vec<_>, _>>()?
         };
         candidates.sort();
-        let product = (key, history, candidates);
+        let product = (&key, history, candidates);
         let encoded = filament_canonical::to_vec(
             &product,
             filament_canonical::Limits::new(IdentityLimits::default().input_bytes),
@@ -2802,6 +2937,7 @@ impl Run<'_, '_> {
             self.limits.limits.max_states,
             false,
             || Node {
+                key,
                 state,
                 position,
                 depth,
@@ -2847,15 +2983,12 @@ impl Run<'_, '_> {
     /// as the state keys of its states, each initial state's position and each
     /// state's edges.
     #[implements("FR-149-AC-1")]
+    #[implements("FR-141-AC-18")]
     fn certificate(&self) -> Result<SimulationCertificate, InternalFault> {
         let encodes = |_| InternalFault::new("refinement-check", "state-encodes");
         let mut positions = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
-            let concrete_bytes = self
-                .concrete
-                .state_key_of(&node.position.concrete)
-                .map_err(encodes)?
-                .0;
+            let concrete_bytes = node.key.clone();
             let concrete = fsl_eval::simulation::StateKey::from_canonical_bytes(concrete_bytes);
             let abstract_states = node
                 .position
@@ -2887,7 +3020,7 @@ impl Run<'_, '_> {
 
     /// The canonical counterexample: the breadth-first tree path to the
     /// node the failing edge leaves, then the edge.
-    fn counterexample(&self, failure: Failure) -> TemporalCounterexample {
+    fn counterexample(&self, failure: Failure) -> TemporalCounterexample<ConcreteTransition> {
         let mut prefix = Vec::new();
         let mut cursor = failure.from;
         while let Some(index) = cursor {
@@ -2905,7 +3038,7 @@ impl Run<'_, '_> {
             initial_state: failure.initial_index,
             prefix,
             over_binding: None,
-            fairness: Vec::new(),
+            fairness: self.fairness.clone(),
             kind: failure.kind,
             lasso: None,
             refinement: Some(failure.failure),
@@ -2920,7 +3053,7 @@ impl Run<'_, '_> {
 impl Run<'_, '_> {
     /// Decide the liveness half over the retained graph of a safety half
     /// that holds.
-    fn liveness(&mut self) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    fn liveness(&mut self) -> Result<ModelCheckOutcome<ConcreteTransition>, ModelCheckRefusal> {
         match self.second_phase() {
             Ok(outcome) => Ok(outcome),
             // The phase asks only the abstract model's successors, so the one
@@ -3073,7 +3206,8 @@ impl Run<'_, '_> {
 
     /// The second phase: the first violated class of `F_A`, as its lasso, or
     /// `Holds` when none is violated.
-    fn second_phase(&mut self) -> Result<ModelCheckOutcome, End> {
+    #[implements("FR-143-AC-5")]
+    fn second_phase(&mut self) -> Result<ModelCheckOutcome<ConcreteTransition>, End> {
         self.poll()?;
         let (enabled, candidate_enabled) = self.abstract_enabled()?;
         let mut identities = BTreeMap::new();
@@ -3090,7 +3224,7 @@ impl Run<'_, '_> {
                 .collect();
         let classes = (self.classes_of)(self.abstract_system, &abstract_fairness, &identities)
             .map_err(End::Fault)?;
-        let transitions: Vec<ModelTransition> = self
+        let transitions: Vec<ConcreteTransition> = self
             .nodes
             .iter()
             .flat_map(|node| &node.edges)
@@ -3098,12 +3232,12 @@ impl Run<'_, '_> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let numbered: BTreeMap<&ModelTransition, Identity> = transitions
+        let numbered: BTreeMap<&ConcreteTransition, Identity> = transitions
             .iter()
             .enumerate()
             .map(|(index, transition)| (transition, Identity::new(widen(index))))
             .collect();
-        let identity = |transition: &ModelTransition| {
+        let identity = |transition: &ConcreteTransition| {
             numbered
                 .get(transition)
                 .copied()
@@ -3113,8 +3247,36 @@ impl Run<'_, '_> {
             super::refinement_kernel::concrete_operation_fairness(self.refinement)
                 .cloned()
                 .collect();
-        let constraints =
-            fairness_constraints(self.concrete, &concrete_fairness, &transitions, identity)?;
+        let constraints = if let Some(protocol) = self.concrete_protocol {
+            let members = protocol
+                .fairness_set(&concrete_fairness)
+                .map_err(|_| fault("concrete-protocol-fairness-resolves"))?;
+            let steps = transitions
+                .iter()
+                .filter_map(|step| match step {
+                    ConcreteTransition::Protocol(transition) => Some(transition.clone()),
+                    ConcreteTransition::Model(_) => None,
+                })
+                .collect::<Vec<_>>();
+            fsl_eval::simulation::protocol::protocol_constraints(&members, &steps, |transition| {
+                identity(&ConcreteTransition::Protocol(transition.clone())).map_err(|_| {
+                    InternalFault::new("refinement-check", "protocol-edge-is-numbered")
+                })
+            })
+            .map_err(|_| fault("concrete-protocol-classes-resolve"))?
+            .into_iter()
+            .map(|(_, constraint)| constraint)
+            .collect()
+        } else {
+            let steps = transitions
+                .iter()
+                .filter_map(ConcreteTransition::application)
+                .cloned()
+                .collect::<Vec<_>>();
+            fairness_constraints(self.concrete, &concrete_fairness, &steps, |step| {
+                identity(&ConcreteTransition::Model(step.clone()))
+            })?
+        };
         if self.abstract_protocol.is_some()
             || super::refinement_kernel::object_mappings(self.refinement)
                 .any(|object| !object.hidden().is_empty())
@@ -3172,9 +3334,9 @@ impl Run<'_, '_> {
         enabled: &[Vec<CandidateEnabled>],
         classes: &[AbstractClass],
         abstract_fairness: &[FairnessConstraint],
-        concrete_numbers: &BTreeMap<&ModelTransition, Identity>,
+        concrete_numbers: &BTreeMap<&ConcreteTransition, Identity>,
         concrete_constraints: &[Constraint],
-    ) -> Result<ModelCheckOutcome, End> {
+    ) -> Result<ModelCheckOutcome<ConcreteTransition>, End> {
         if classes.is_empty() || self.nodes.is_empty() {
             return Ok(ModelCheckOutcome::HoldsReduced {
                 reductions: Vec::new(),
@@ -3334,7 +3496,7 @@ impl Run<'_, '_> {
         &self,
         source: usize,
         edge: &CertifiedEdge,
-        identities: &BTreeMap<&ModelTransition, Identity>,
+        identities: &BTreeMap<&ConcreteTransition, Identity>,
         constraints: &[Constraint],
     ) -> Result<FairLabel, End> {
         let enabled = self
@@ -3770,7 +3932,7 @@ impl Run<'_, '_> {
         start: usize,
         loop_path: &[RetainedPathEdge],
         constraint: FairnessConstraint,
-    ) -> Result<ModelCheckOutcome, End> {
+    ) -> Result<ModelCheckOutcome<ConcreteTransition>, End> {
         let mut prefix = Vec::new();
         let mut cursor = start;
         while let Some((parent, step)) = &self.nodes[cursor].parent {
@@ -3791,10 +3953,7 @@ impl Run<'_, '_> {
                 Some(transition) => {
                     let target = usize::try_from(edge.post)
                         .map_err(|_| fault("hidden-counterexample-target-is-retained"))?;
-                    let (post, _) = Self::encoding(
-                        self.concrete
-                            .state_key(&self.nodes[target].state, IdentityLimits::default()),
-                    )?;
+                    let post = self.nodes[target].key.clone();
                     prefix.push(ModelStep {
                         transition: transition.clone(),
                         post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(post),
@@ -3812,9 +3971,7 @@ impl Run<'_, '_> {
                 initial_state,
                 prefix,
                 over_binding: None,
-                fairness: super::refinement_kernel::concrete_operation_fairness(self.refinement)
-                    .cloned()
-                    .collect(),
+                fairness: self.fairness.clone(),
                 kind: CounterexampleKind::Formula,
                 lasso: Some(Lasso {
                     entry,
@@ -3838,7 +3995,7 @@ impl Run<'_, '_> {
     fn fair_graph(
         &self,
         class: &AbstractClass,
-        identity: &impl Fn(&ModelTransition) -> Result<Identity, ModelCheckRefusal>,
+        identity: &impl Fn(&ConcreteTransition) -> Result<Identity, ModelCheckRefusal>,
         enabled: &[Vec<ModelTransition>],
         strong: bool,
     ) -> Result<(Graph, Vec<Vertex>), ModelCheckRefusal> {
@@ -3898,8 +4055,8 @@ impl Run<'_, '_> {
         class: &AbstractClass,
         model: &FairModel,
         passing: &Analysis,
-        transitions: &[ModelTransition],
-    ) -> Result<ModelCheckOutcome, End> {
+        transitions: &[ConcreteTransition],
+    ) -> Result<ModelCheckOutcome<ConcreteTransition>, End> {
         let component: BTreeSet<Vertex> = passing.vertices().iter().copied().collect();
         let entry = *passing
             .vertices()
@@ -3947,10 +4104,7 @@ impl Run<'_, '_> {
             };
             match transition {
                 Some(transition) => {
-                    let (post_state, _) = Self::encoding(
-                        self.concrete
-                            .state_key(&self.nodes[target].state, IdentityLimits::default()),
-                    )?;
+                    let post_state = self.nodes[target].key.clone();
                     prefix.push(ModelStep {
                         transition,
                         post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
@@ -3988,9 +4142,7 @@ impl Run<'_, '_> {
                 initial_state,
                 prefix,
                 over_binding: None,
-                fairness: super::refinement_kernel::concrete_operation_fairness(self.refinement)
-                    .cloned()
-                    .collect(),
+                fairness: self.fairness.clone(),
                 kind: CounterexampleKind::Formula,
                 lasso: Some(Lasso {
                     entry: entry_position,
@@ -4062,6 +4214,7 @@ mod tests {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
+            concrete_protocol_binding: None,
             abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),

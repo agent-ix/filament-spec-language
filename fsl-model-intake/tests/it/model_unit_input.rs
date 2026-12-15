@@ -1447,6 +1447,8 @@ fn inline_integer_fields_refuse_constrained_alias_identity_collisions() {
         "type OrderTotal = Int[0,9]; object Order { total: Int[0,3]; }",
         "object Order { total: Int[0,3]; } type OrderTotal = Int[0,9];",
         "object Order { total: Int[0,3]; } object OrderTotal {}",
+        "population OrderTotal: Order; object Order { total: Int[0,3]; }",
+        "object Order { total: Int[0,3]; } population OrderTotal: Order;",
         "object Holder { Maybe: Option<Integer>; } object Option_Holder_ { maybe: Int[0,3]; }",
         "object A { bC: Int[0,3]; } object AB { c: Int[0,3]; }",
     ] {

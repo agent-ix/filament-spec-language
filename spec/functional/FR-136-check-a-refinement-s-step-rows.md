@@ -52,7 +52,7 @@ pub enum StepClass {
     Operation(DeclarationKey),
     AttemptNode(NodeKey),            // takes precedence over its operation's row
     CompensationTemplate(NodeKey),   // `cattempt`, `cend`, `cfail`, `ctimeout`, `cexpire`
-    ProtocolNode { kind: ProtocolStepKind, node: NodeKey }, // recommend, event, send, receive, fork, join, timeout, finish
+    ProtocolNode { kind: ProtocolStepKind, node: NodeKey }, // recommend, event, send, receive, fork, join, fence, timeout, finish
     Channel { kind: ChannelStepKind, channel: NodeKey },    // duplicate, lose
     Role { kind: RoleStepKind, role: NodeKey },             // spawn, retire
     Trigger(NodeKey),                                       // activate
@@ -226,7 +226,7 @@ subject until the checked clause is available meets the same rule.
   - each `recommend` node SHALL have its own node row: a row of the
     recommended operation does not cover it, because a `recommend` step
     applies no operation and changes no state (FSpec FR-432, FR-822);
-  - each `event`, `send`, `receive`, `fork`, `join`, `timeout` and `finish`
+  - each `event`, `send`, `receive`, `fork`, `join`, `fence`, `timeout` and `finish`
     node SHALL have a node row;
   - each channel whose delivery policy admits `duplicate` or `lose` SHALL
     have a channel row for each step kind it admits;
@@ -302,6 +302,7 @@ subject until the checked clause is available meets the same rule.
 | FR-136-AC-12 | `CasRefinesCounter` over object-type-only models with no `state_machine` record emits and reads back as a refinement whose `abstract` and `semantic_type` keys identify the canonical whole-model roots selected by `Spec` and `Impl`, and whose `objects` row maps `Spec::Counter` from `Impl::Counter`; it has no synthetic state-machine key and chooses no object type as the model identity. A refinement with two state-machine declarations on each side emits one object row per mapped field set, ordered by the canonical object-row rule, with no missing-subject or ambiguous-subject refusal. | Test (TC-541) |
 | FR-136-AC-13 | With two concrete step rows declared in the order `commitB`, then `commitA`, S4 emits exactly two `steps` entries in that order, each retaining its checked class and target. Reversing the declarations reverses the emitted entries consistently; the `steps` array is not digest-ordered. | Test (TC-541) |
 | FR-136-AC-14 | Over a protocol with the compensation template `Refund`, `on origin` or `on each`, complete step rows check exactly one `cend`, one `cfail`, one `ctimeout` and one `cexpire` template class of `Refund`. Removing only the `cfail`, only the `ctimeout` or only the `cexpire` row refuses `missing_declaration`/`missing-name` once, naming that keyword and the template. | Test (TC-541) |
+| FR-136-AC-15 | With Handover as the concrete protocol and each of its step classes mapped to `stutter`, analysis decides the refinement over the lock model. It returns a proof or a refutation with a counterexample. | Test |
 
 ## Dependencies
 

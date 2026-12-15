@@ -142,7 +142,25 @@ pub(crate) fn partial_recovery_unit() -> String {
     contracts("self.v = 0") + REFUND + &protocol("Pay", &template, &pay_run(""), "d")
 }
 
+#[trace("FR-217-AC-12")]
+#[test]
+fn finish_recovery_summary_is_not_transition_identity() {
+    explore(&pay("true"), |system, explored| {
+        let finish = explored
+            .reached
+            .iter()
+            .flat_map(|state| &state.steps)
+            .map(|(step, _)| step)
+            .find(|step| step.kind() == StepKind::Finish)
+            .expect("an untriggered finish");
+        assert_eq!(finish.finished_recovery_summary(), Some("untriggered"));
+        let identity = json_of(&system.transition_key(finish).unwrap());
+        assert!(identity.get("recovery_summary").is_none(), "{identity}");
+    });
+}
+
 #[trace("TC-2527", "FR-893-AC-3")]
+#[trace("FR-217-AC-12")]
 #[test]
 fn a_partially_recovered_saga_is_reported() {
     let body = partial_recovery_unit();
@@ -151,8 +169,10 @@ fn a_partially_recovered_saga_is_reported() {
         assert!(explored.reached.iter().any(|state| {
             state.steps.iter().any(|(step, _)| {
                 step.kind() == StepKind::Finish
-                    && json_of(&system.transition_key(step).unwrap()).get("recovery_summary")
-                        == Some(&Json::String("partially-recovered".to_owned()))
+                    && step.finished_recovery_summary() == Some("partially-recovered")
+                    && json_of(&system.transition_key(step).unwrap())
+                        .get("recovery_summary")
+                        .is_none()
             })
         }));
     });

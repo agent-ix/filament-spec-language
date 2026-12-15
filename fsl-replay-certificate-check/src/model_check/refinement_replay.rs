@@ -14,8 +14,9 @@
 //!
 //! A lasso (`Divergence`, `AbstractUnfair`, or `HiddenUnfair`, FR-143/FR-899) is replayed over the
 //! prefix and one pass of its loop. Its loop must close in the product, with
-//! the history values and candidates it entered with, and be fair under
-//! `F_C` as FR-128 reads fairness from the concrete system. The recorded
+//! the history values and candidates it entered with. FR-148 observable
+//! divergence precedes fairness. The remaining lassos must be fair under
+//! `F_C` as FR-128 reads fairness from the concrete system. A violated
 //! `F_A` constraint must then satisfy its weak or strong enabledness rule and
 //! be taken by no loop step, and the loop is `Divergence` when every step is
 //! a `stutter`, `AbstractUnfair` otherwise.
@@ -28,9 +29,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::refinement::protocol_system::{
-    protocol_charge_replay,
-    protocol_initial, protocol_model, protocol_model_state, protocol_state_key,
-    protocol_successors, protocol_transition_key,
+    protocol_charge_replay, protocol_initial, protocol_model, protocol_model_state,
+    protocol_state_key, protocol_successors, protocol_transition_key,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -42,37 +42,46 @@ use fsl_replay_base::certificate::simulation::vocabulary::ProtocolPathRef;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
+use crate::certificate::candidate_liveness::candidate_lasso_has_fair_run;
 use crate::certificate::protocol_fairness::class_of;
+use crate::certificate::refinement_fairness::{
+    protocol_assumption_fairness, protocol_environment_fairness,
+};
 use crate::certificate::simulation::CertifiedEdge;
 use crate::certificate::timed_explore::{explore, widen, Closure};
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use crate::model_check::replay::{
     close_loop, disagreement, fault, loop_states_of, native_construction, no_value_cause,
     reexecute, refused, timed_prefix, unfair_constraint, ModelTraceRefusal, Position,
 };
-use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
 use crate::refinement::read::vocabulary::RefinementRead;
 use crate::refinement::ReplayStop;
 use crate::refinement::{
     abstract_class_is_enabled_in, abstract_class_is_taken_by, abstract_classes,
-    candidate_edge_target_ordinal, check_initial,
-    check_protocol_initial, check_protocol_state_relations, check_protocol_step, check_step,
-    check_step_for_model, initial_history, loop_segments, map_state, row_clock_step, step_history,
-    stop_verdict, AssumptionSide, AssumptionTarget, CandidateFairHop, CandidateFairState,
-    CandidateFairStep, ConcreteStep, InvariantReading, ProtocolAssumptionReason,
-    ProtocolAssumptionWitness, ProtocolRelationError, ProtocolStateRelation, RefinementFailure,
-    RefinementPosition, RefinementSystems, RowClockStep, StepVerdict, Taken,
+    candidate_edge_target_ordinal, check_initial, check_protocol_initial,
+    check_protocol_state_relations, check_protocol_step, check_step, check_step_for_model,
+    initial_history, loop_segments, map_state, row_clock_step, step_history, stop_verdict,
+    AssumptionSide, AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
+    ConcreteStep, InvariantReading, ProtocolAssumptionReason, ProtocolAssumptionWitness,
+    ProtocolRelationError, ProtocolStateRelation, RefinementFailure, RefinementPosition,
+    RefinementSystems, RowClockStep, StepVerdict, Taken,
 };
-use crate::certificate::refinement_fairness::{protocol_environment_fairness, protocol_assumption_fairness};
-use crate::certificate::candidate_liveness::candidate_lasso_has_fair_run;
+use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+mod concrete;
+use concrete::model_trace;
+use fsl_replay_base::certificate::simulation::vocabulary::{ConcreteTransition, ProtocolCandidate};
+mod failure;
+use failure::settle_failure;
 mod subject;
-pub use subject::RefinementReplayRequest;
-use subject::{with_systems as with_replay_systems, with_systems_accounted as with_replay_systems_accounted};
 use crate::result::DisagreementCause;
+pub use subject::RefinementReplayRequest;
+use subject::{
+    with_systems as with_replay_systems, with_systems_accounted as with_replay_systems_accounted,
+};
 
 type TimedPosition = (usize, Vec<u8>, Vec<ModelTransition>);
 
@@ -115,21 +124,38 @@ fn protocol_assumption_witness_on(
             disagreement(Category::Success),
         ));
     }
-    let Some(mut concrete) = systems
-        .concrete
-        .try_initial()
-        .map_err(super::replay::native_construction)?
-        .into_iter()
-        .find(|state| {
-            systems
-                .concrete
-                .state_key(
-                    state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
+    let mut concrete_candidate = None;
+    let initial = if let Some(owner) = &systems.concrete_protocol {
+        for state in protocol_initial(owner) {
+            let state = state.map_err(|error| refused(ModelTraceRefusal::Protocol(error)))?;
+            if protocol_state_key(owner, &state)
                 .is_ok_and(|(_, key)| key == witness.path.concrete_initial)
-        })
-    else {
+            {
+                concrete_candidate = Some(state);
+                break;
+            }
+        }
+        concrete_candidate
+            .as_ref()
+            .and_then(|state| protocol_model_state(owner, state))
+            .cloned()
+    } else {
+        systems
+            .concrete
+            .try_initial()
+            .map_err(super::replay::native_construction)?
+            .into_iter()
+            .find(|state| {
+                systems
+                    .concrete
+                    .state_key(
+                        state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .is_ok_and(|(_, key)| key == witness.path.concrete_initial)
+            })
+    };
+    let Some(mut concrete) = initial else {
         return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
             disagreement(Category::Success),
         ));
@@ -159,36 +185,22 @@ fn protocol_assumption_witness_on(
     };
 
     let mut paired_keys = vec![(
-        systems
-            .concrete
-            .state_key(
-                &concrete,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| fault("assumption-replay-concrete-state-has-a-key"))?
-            .1,
+        witness.path.concrete_initial.clone(),
         protocol_state_key(protocol, &candidate)
             .map_err(|_| fault("assumption-replay-protocol-state-has-a-key"))?
             .0,
     )];
-    let mut concrete_states = vec![concrete.clone()];
+    let mut concrete_states = vec![(concrete.clone(), concrete_candidate.clone())];
     let mut protocol_states = vec![candidate.clone()];
     let mut paired_transitions =
         Vec::with_capacity(witness.path.steps.len() + initial_closure.len());
     for (transition, next) in initial_closure {
         paired_transitions.push((None, Some(transition)));
-        concrete_states.push(concrete.clone());
+        concrete_states.push((concrete.clone(), concrete_candidate.clone()));
         candidate = next;
         protocol_states.push(candidate.clone());
         paired_keys.push((
-            systems
-                .concrete
-                .state_key(
-                    &concrete,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .map_err(|_| fault("assumption-replay-concrete-state-has-a-key"))?
-                .1,
+            witness.path.concrete_initial.clone(),
             protocol_state_key(protocol, &candidate)
                 .map_err(|_| fault("assumption-replay-protocol-state-has-a-key"))?
                 .0,
@@ -196,8 +208,36 @@ fn protocol_assumption_witness_on(
     }
     let initial_closure_len = paired_transitions.len();
     for step in &witness.path.steps {
-        let concrete_transition = step.concrete.clone();
-        if let Some(transition) = &step.concrete {
+        let concrete_transition = step
+            .concrete
+            .as_ref()
+            .and_then(ConcreteTransition::applied_application)
+            .cloned();
+        if let (Some(owner), Some(state)) = (&systems.concrete_protocol, &concrete_candidate) {
+            if let Some(ConcreteTransition::Protocol(transition)) = &step.concrete {
+                let expansion = protocol_successors(owner, state)
+                    .map_err(|_| fault("assumption-replay-concrete-protocol-expands"))?;
+                let Some((_, next)) = expansion.successors.into_iter().find(|(edge, next)| {
+                    crate::certificate::simulation::protocol_step_matches(edge, transition)
+                        && protocol_state_key(owner, next)
+                            .is_ok_and(|(_, key)| key == step.concrete_post)
+                }) else {
+                    return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
+                        disagreement(Category::Success),
+                    ));
+                };
+                concrete = protocol_model_state(owner, &next)
+                    .ok_or_else(|| fault("protocol-memory-matches"))?
+                    .clone();
+                concrete_candidate = Some(next);
+            } else if step.concrete.is_some()
+                || !protocol_state_key(owner, state).is_ok_and(|(_, key)| key == step.concrete_post)
+            {
+                return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
+                    disagreement(Category::Success),
+                ));
+            }
+        } else if let Some(ConcreteTransition::Model(transition)) = &step.concrete {
             let expansion = systems
                 .concrete
                 .successors(&concrete)
@@ -217,74 +257,51 @@ fn protocol_assumption_witness_on(
                 ));
             };
             concrete = next;
-        } else if systems
-            .concrete
-            .state_key(
-                &concrete,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_or(true, |(_, key)| key != step.concrete_post)
+        } else if step.concrete.is_some()
+            || systems
+                .concrete
+                .state_key(
+                    &concrete,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .map_or(true, |(_, key)| key != step.concrete_post)
         {
             return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
                 disagreement(Category::Success),
             ));
         }
 
-        if let Some(identity) = &step.protocol {
+        let protocol_transition = if let Some(identity) = &step.protocol {
             let expansion = protocol_successors(protocol, &candidate)
                 .map_err(|_| fault("assumption-replay-protocol-expansion-succeeds"))?;
-            let Some((_, next)) = expansion.successors.into_iter().find(|(transition, next)| {
-                protocol_transition_key(protocol, transition).is_ok_and(|key| key == *identity)
-                    && protocol_state_key(protocol, next)
-                        .is_ok_and(|(key, _)| key == step.protocol_post)
-            }) else {
+            let Some((transition, next)) =
+                expansion.successors.into_iter().find(|(transition, next)| {
+                    protocol_transition_key(protocol, transition).is_ok_and(|key| key == *identity)
+                        && protocol_state_key(protocol, next)
+                            .is_ok_and(|(key, _)| key == step.protocol_post)
+                })
+            else {
                 return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
                     disagreement(Category::Success),
                 ));
             };
             candidate = next;
-        } else if protocol_state_key(protocol, &candidate)
-            .map_or(true, |(key, _)| key != step.protocol_post)
-        {
-            return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
-                disagreement(Category::Success),
-            ));
-        }
-        let protocol_transition = step.protocol.as_ref().and_then(|identity| {
-            // The transition has already been selected by identity above.
-            protocol_states
-                .last()
-                .and_then(|before| protocol_successors(protocol, before).ok())
-                .and_then(|expansion| {
-                    expansion
-                        .successors
-                        .into_iter()
-                        .find_map(|(transition, next)| {
-                            (protocol_transition_key(protocol, &transition).ok().as_ref()
-                                == Some(identity)
-                                && protocol_state_key(protocol, &next)
-                                    .is_ok_and(|(key, _)| key == step.protocol_post))
-                            .then_some(transition)
-                        })
-                })
-        });
-        if step.protocol.is_some() && protocol_transition.is_none() {
-            return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
-                disagreement(Category::Success),
-            ));
-        }
+            Some(transition)
+        } else {
+            if !protocol_state_key(protocol, &candidate)
+                .is_ok_and(|(key, _)| key == step.protocol_post)
+            {
+                return Ok(ProtocolAssumptionReplaySettlement::Inconclusive(
+                    disagreement(Category::Success),
+                ));
+            }
+            None
+        };
         paired_transitions.push((concrete_transition, protocol_transition));
-        concrete_states.push(concrete.clone());
+        concrete_states.push((concrete.clone(), concrete_candidate.clone()));
         protocol_states.push(candidate.clone());
         paired_keys.push((
-            systems
-                .concrete
-                .state_key(
-                    &concrete,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .map_err(|_| fault("assumption-replay-concrete-state-has-a-key"))?
-                .1,
+            step.concrete_post.clone(),
             protocol_state_key(protocol, &candidate)
                 .map_err(|_| fault("assumption-replay-protocol-state-has-a-key"))?
                 .0,
@@ -355,11 +372,18 @@ fn protocol_assumption_witness_on(
                         if expected == format!("{clause}:{}", transition.operation()))
                 })
             } else {
-                let expansion = systems
-                    .concrete
-                    .successors(&concrete)
-                    .map_err(|_| fault("assumption-replay-undetermined-expansion-succeeds"))?;
-                expansion.findings.iter().any(|finding| {
+                let findings = if let (Some(owner), Some(state)) =
+                    (&systems.concrete_protocol, &concrete_candidate)
+                {
+                    protocol_successors(owner, state).map(|expanded| expanded.findings)
+                } else {
+                    systems
+                        .concrete
+                        .successors(&concrete)
+                        .map(|expanded| expanded.findings)
+                }
+                .map_err(|_| fault("assumption-replay-undetermined-expansion-succeeds"))?;
+                findings.iter().any(|finding| {
                     matches!(finding, ModelFinding::ContractUndetermined { clause, .. }
                         if locus == format!("ContractUndetermined:{clause}"))
                 })
@@ -633,7 +657,10 @@ type PairedTransition = (
 #[derive(Clone, Copy)]
 struct AssumptionLasso<'a> {
     identities: &'a [crate::refinement::AssumptionIdentity],
-    concrete_states: &'a [fsl_eval::simulation::model::ModelSimState],
+    concrete_states: &'a [(
+        fsl_eval::simulation::model::ModelSimState,
+        Option<crate::refinement::ProtocolCandidate>,
+    )],
     protocol_states: &'a [crate::refinement::ProtocolCandidate],
     transitions: &'a [PairedTransition],
     loop_entry: usize,
@@ -677,31 +704,42 @@ fn assumption_lasso_matches(
                 let mut enabled = Vec::new();
                 let mut taken = false;
                 for index in loop_entry..loop_end {
-                    let Some(state) = concrete_states.get(index) else {
+                    let Some((state, candidate)) = concrete_states.get(index) else {
                         return Ok(false);
                     };
-                    let expansion = systems
-                        .concrete
-                        .successors(state)
-                        .map_err(|_| fault("assumption-replay-concrete-lasso-expands"))?;
-                    enabled.push(expansion.successors.iter().any(|(transition, _)| {
+                    let matches = |transition: &ModelTransition| {
                         transition.operation() == text
                             && (identity.granularity
                                 == filament_semantic_value::fairness::FairnessGranularity::Whole
                                 || matches!(identity.selected,
                                     Some(crate::refinement::AssumptionSelectedMember::Model(ref selected))
                                         if selected == transition))
-                    }));
-                    taken |= transitions.get(index).is_some_and(|(edge, _)| {
-                        edge.as_ref().is_some_and(|transition| {
-                            transition.operation() == text
-                                && (identity.granularity
-                                    == filament_semantic_value::fairness::FairnessGranularity::Whole
-                                    || matches!(identity.selected,
-                                        Some(crate::refinement::AssumptionSelectedMember::Model(ref selected))
-                                            if selected == transition))
-                        })
-                    });
+                    };
+                    enabled.push(
+                        if let (Some(owner), Some(state)) = (&systems.concrete_protocol, candidate)
+                        {
+                            protocol_successors(owner, state)
+                                .map_err(|_| fault("assumption-replay-concrete-protocol-expands"))?
+                                .successors
+                                .into_iter()
+                                .any(|(edge, _)| {
+                                    ConcreteTransition::Protocol(edge)
+                                        .applied_application()
+                                        .is_some_and(matches)
+                                })
+                        } else {
+                            systems
+                                .concrete
+                                .successors(state)
+                                .map_err(|_| fault("assumption-replay-concrete-lasso-expands"))?
+                                .successors
+                                .iter()
+                                .any(|(edge, _)| matches(edge))
+                        },
+                    );
+                    taken |= transitions
+                        .get(index)
+                        .is_some_and(|(edge, _)| edge.as_ref().is_some_and(matches));
                 }
                 (enabled, taken)
             }
@@ -814,12 +852,12 @@ enum Found {
 /// an `initial_state` out of range, a step not enabled, a post-state no
 /// successor has, a loop that does not close), the payload names no
 /// refinement failure, a lasso's history values or candidates differ at the
-/// end of its loop from its entry, a lasso is unfair under `F_C`, or an
+/// end of its loop from its entry, a liveness lasso is unfair under `F_C`, or an
 /// internal fault occurs.
 #[implements("FR-1051-AC-4", "FR-145-AC-1", "FR-255-AC-28", "FR-255-AC-30")]
 pub fn replay_refinement_trace(
     request: &RefinementReplayRequest<'_, '_>,
-    payload: &TemporalCounterexample,
+    payload: &TemporalCounterexample<ConcreteTransition>,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     replay_refinement_trace_accounted(request, payload).map(|(settled, _)| settled)
 }
@@ -833,7 +871,7 @@ pub fn replay_refinement_trace(
 #[implements("FR-145-AC-6", "FR-255-AC-30", "FR-255-AC-47")]
 pub fn replay_refinement_trace_accounted(
     request: &RefinementReplayRequest<'_, '_>,
-    payload: &TemporalCounterexample,
+    payload: &TemporalCounterexample<ConcreteTransition>,
 ) -> Result<(RefinementTraceSettlement, Option<(u64, u64)>), ReplayRefusal> {
     with_replay_systems_accounted(
         request,
@@ -926,7 +964,7 @@ pub fn replay_free_delay_refinement_trace(
 fn refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
-    payload: &TemporalCounterexample,
+    payload: &TemporalCounterexample<ConcreteTransition>,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let Some(recorded) = payload.refinement.as_ref() else {
@@ -934,14 +972,36 @@ fn refinement_trace_on(
     };
     // A refinement item never selects `stutter_closure`.
     super::replay::refuse_closure_alphabet(payload)?;
-    let Some(positions) = reexecute(&systems.concrete, payload)? else {
+    if let Some(owner) = &systems.concrete_protocol {
+        let Some(prefix) = concrete::replay_protocol(refinement, owner, payload)? else {
+            return Ok(RefinementTraceSettlement::Inconclusive(no_value_cause()));
+        };
+        return settle_positions(
+            refinement,
+            systems,
+            payload,
+            recorded,
+            &prefix.positions,
+            &prefix.candidates,
+            true,
+            cancel,
+        );
+    }
+    let Some(positions) = reexecute(&systems.concrete, &model_trace(payload)?)? else {
         return Ok(RefinementTraceSettlement::Inconclusive(no_value_cause()));
     };
     if let Some(lasso) = payload.lasso.as_ref() {
         close_loop(&systems.concrete, &positions, lasso.clone())?;
     }
     settle_positions(
-        refinement, systems, payload, recorded, &positions, true, cancel,
+        refinement,
+        systems,
+        payload,
+        recorded,
+        &positions,
+        &[],
+        true,
+        cancel,
     )
 }
 
@@ -1022,6 +1082,7 @@ fn free_delay_refinement_trace_on(
 }
 
 #[implements("FR-145-AC-9", "FR-237-AC-17")]
+#[implements("FR-145-AC-10")]
 fn replay_refinement_trace_with_time_source(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1031,6 +1092,12 @@ fn replay_refinement_trace_with_time_source(
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     super::replay::poll_cancel(cancel)?;
+    if systems.concrete_protocol.is_some() {
+        return Err(refused(ModelTraceRefusal::TraceAlphabet {
+            required: "model",
+            supplied: "protocol",
+        }));
+    }
     let Some(recorded) = payload.refinement.as_ref() else {
         return Err(refused(ModelTraceRefusal::NoRefinementFailure));
     };
@@ -1038,13 +1105,17 @@ fn replay_refinement_trace_with_time_source(
     let Some((positions, states)) = timed_prefix(timed, payload)? else {
         return Ok(RefinementTraceSettlement::Inconclusive(no_value_cause()));
     };
+    let payload = &concrete::timed_trace(payload)?;
     if let Some((failure, mapped)) =
         replay_abstract_timed_failure(refinement, systems, payload, &positions, timed)?
     {
         if &failure != recorded {
-            return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-                Category::Success,
-            )));
+            return Ok(settle_failure(
+                recorded,
+                &payload.kind,
+                Found::Failed(failure),
+                mapped,
+            ));
         }
         let Some(index) = failure
             .position()
@@ -1057,16 +1128,23 @@ fn replay_refinement_trace_with_time_source(
         let Some(post) = states.get(index) else {
             return Err(fault("a-failing-step-has-a-post-state"));
         };
-        return Ok(match explore(timed, post, exploration, cancel) {
-            Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
-                return Err(ReplayRefusal::Cancelled(cause))
-            }
-            Ok(Closure::Divergent) => RefinementTraceSettlement::Reproduced { failure, mapped },
-            _ => RefinementTraceSettlement::Inconclusive(disagreement(Category::Success)),
-        });
+        return settle_timed_continuation(
+            timed,
+            post,
+            exploration,
+            cancel,
+            settle_failure(recorded, &payload.kind, Found::Failed(failure), mapped),
+        );
     }
     let settlement = settle_positions(
-        refinement, systems, payload, recorded, &positions, false, cancel,
+        refinement,
+        systems,
+        payload,
+        recorded,
+        &positions,
+        &[],
+        false,
+        cancel,
     )?;
     let RefinementTraceSettlement::Reproduced { failure, .. } = &settlement else {
         return Ok(settlement);
@@ -1082,6 +1160,17 @@ fn replay_refinement_trace_with_time_source(
     let Some(point) = states.get(post) else {
         return Err(fault("a-failing-step-has-a-post-state"));
     };
+    settle_timed_continuation(timed, point, exploration, cancel, settlement)
+}
+
+#[implements("FR-145-AC-9", "FR-145-AC-10")]
+fn settle_timed_continuation(
+    timed: &TimedSystem<'_, '_>,
+    point: &fsl_eval::simulation::model::TimedState,
+    exploration: &ExplorationLimits,
+    cancel: &filament_exact::Cancel,
+    settlement: RefinementTraceSettlement,
+) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     Ok(match explore(timed, point, exploration, cancel) {
         Err(crate::certificate::timed_explore::ExploreStop::Cancelled(cause)) => {
             return Err(ReplayRefusal::Cancelled(cause))
@@ -1136,7 +1225,7 @@ fn invariant_reading(
 fn replay_abstract_timed_failure(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
-    payload: &TemporalCounterexample,
+    payload: &TemporalCounterexample<ConcreteTransition>,
     positions: &[Position],
     concrete_timed: &TimedSystem<'_, '_>,
 ) -> Result<Option<(RefinementFailure, Vec<ModelState>)>, ReplayRefusal> {
@@ -1349,12 +1438,18 @@ fn replay_abstract_timed_failure(
     "FR-145-AC-8"
 )]
 #[implements("FR-145-AC-9")]
+#[implements("FR-145-AC-10", "FR-141-AC-18")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "protocol candidates retain the full states of projected positions"
+)]
 fn settle_positions(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
-    payload: &TemporalCounterexample,
+    payload: &TemporalCounterexample<ConcreteTransition>,
     recorded: &RefinementFailure,
     positions: &[Position],
+    candidates: &[ProtocolCandidate],
     merge_candidate_states: bool,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
@@ -1427,7 +1522,8 @@ fn settle_positions(
             },
         };
         match verdict {
-            StepVerdict::Passes { post, taken } => {
+            StepVerdict::Passes { mut post, taken } => {
+                post.concrete_protocol = candidates.get(index).cloned();
                 mapped.extend(post.abstract_states.first().cloned());
                 trail.push(post.as_ref().clone());
                 if index > 0 {
@@ -1456,6 +1552,8 @@ fn settle_positions(
                         &position.state,
                         &state_edges,
                         u64::try_from(index).unwrap_or(u64::MAX),
+                        recorded,
+                        systems.concrete_protocol.as_ref(),
                     ) {
                         Ok(ProtocolStateRelation::Decided {
                             failure: Some(failure),
@@ -1490,15 +1588,20 @@ fn settle_positions(
                 found = Found::Failed(*failure);
                 // The failing position's history is the one its step gives.
                 let history = match (&previous, payload.prefix.get(index.saturating_sub(1))) {
-                    (Some(pre), Some(taken)) if index > 0 => step_history(
-                        refinement,
-                        &systems.concrete,
-                        &pre.history,
-                        &pre.concrete,
-                        &taken.transition,
-                        &position.state,
-                    )
-                    .ok(),
+                    (Some(pre), Some(taken)) if index > 0 => {
+                        match taken.transition.applied_application() {
+                            Some(operation) => step_history(
+                                refinement,
+                                &systems.concrete,
+                                &pre.history,
+                                &pre.concrete,
+                                operation,
+                                &position.state,
+                            )
+                            .ok(),
+                            None => Some(pre.history.clone()),
+                        }
+                    }
                     _ => Some(initial_history(
                         refinement,
                         &systems.concrete,
@@ -1518,7 +1621,12 @@ fn settle_positions(
                 }));
                 break;
             }
-            StepVerdict::Undefined(evaluation) => {
+            StepVerdict::Undefined(mut evaluation) => {
+                if systems.concrete_protocol.is_some()
+                    && matches!(evaluation.site.locus, UndefinedLocus::Mapping(_))
+                {
+                    evaluation.site.state_key.clone_from(&position.state_key);
+                }
                 found = Found::Undefined(evaluation);
                 break;
             }
@@ -1537,30 +1645,23 @@ fn settle_positions(
     // A contract conjunction of the concrete model with no value at the
     // trace's last state (ADR-018 UE-6): every step passed, and the state's
     // own expansion is the one that refutes.
-    if matches!(found, Found::Nothing)
-        && matches!(
-            &payload.kind,
-            CounterexampleKind::UndefinedEvaluation(claimed)
-                if matches!(claimed.site.locus, UndefinedLocus::Contract(_))
-        )
-    {
+    if matches!(found, Found::Nothing) && payload.lasso.is_none() {
         if let Some(last) = positions.last() {
-            match systems.concrete.successors(&last.state) {
-                Ok(expansion) => {
-                    if let Some(contract) = expansion
-                        .findings
-                        .iter()
-                        .find_map(ModelFinding::undefined_contract)
+            let findings = match (&systems.concrete_protocol, candidates.last()) {
+                (Some(protocol), Some(candidate)) => {
+                    protocol_successors(protocol, candidate).map(|e| e.findings)
+                }
+                (None, None) => systems.concrete.successors(&last.state).map(|e| e.findings),
+                _ => return Err(fault("concrete-prefix-has-the-selected-alphabet")),
+            };
+            match findings {
+                Ok(findings) => {
+                    if let Some(contract) =
+                        findings.iter().find_map(ModelFinding::undefined_contract)
                     {
-                        let Ok((bytes, _)) = systems.concrete.state_key(
-                            &last.state,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        ) else {
-                            return Err(fault("concrete-state-encodes"));
-                        };
                         found = Found::Undefined(Box::new(UndefinedEvaluation::of_contract(
                             u64::try_from(positions.len().saturating_sub(1)).unwrap_or(u64::MAX),
-                            fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
+                            last.state_key.clone(),
                             contract,
                         )));
                     }
@@ -1574,22 +1675,10 @@ fn settle_positions(
             }
         }
     }
+    if !matches!(found, Found::Nothing) {
+        return Ok(settle_failure(recorded, &payload.kind, found, mapped));
+    }
     if let Some(lasso) = payload.lasso.as_ref() {
-        if let Some(RefinementFailure::Divergence {
-            protocol_class: Some(class),
-            ..
-        }) = payload.refinement.as_ref()
-        {
-            return replay_protocol_divergence(
-                refinement,
-                systems,
-                payload,
-                lasso.clone(),
-                positions,
-                mapped,
-                class,
-            );
-        }
         let walk = Walk {
             lasso: lasso.clone(),
             positions,
@@ -1602,60 +1691,17 @@ fn settle_positions(
             systems,
             payload,
             walk,
-            found,
             merge_candidate_states,
             cancel,
         );
     }
-    Ok(match found {
-        Found::Failed(failure)
-            if payload.kind == CounterexampleKind::Formula && *recorded == failure =>
-        {
-            RefinementTraceSettlement::Reproduced { failure, mapped }
-        }
-        Found::Failed(_) => {
-            RefinementTraceSettlement::Inconclusive(disagreement(Category::Violation))
-        }
-        Found::Undefined(evaluation) => match (&payload.kind, &evaluation.site.locus) {
-            (CounterexampleKind::UndefinedEvaluation(claimed), UndefinedLocus::Mapping(site))
-                if claimed == evaluation.as_ref()
-                    && *recorded
-                        == (RefinementFailure::Undefined {
-                            position: evaluation.site.position,
-                            row: site.row.clone(),
-                        }) =>
-            {
-                RefinementTraceSettlement::Reproduced {
-                    failure: recorded.clone(),
-                    mapped,
-                }
-            }
-            (
-                CounterexampleKind::UndefinedEvaluation(claimed),
-                UndefinedLocus::Contract(clause),
-            ) if claimed == evaluation.as_ref()
-                && *recorded
-                    == (RefinementFailure::UndefinedContract {
-                        position: evaluation.site.position,
-                        clause: clause.clone(),
-                    }) =>
-            {
-                RefinementTraceSettlement::Reproduced {
-                    failure: recorded.clone(),
-                    mapped,
-                }
-            }
-            _ => RefinementTraceSettlement::Inconclusive(disagreement(Category::Violation)),
-        },
-        Found::Undetermined => RefinementTraceSettlement::Inconclusive(no_value_cause()),
-        Found::Stopped(reached) => RefinementTraceSettlement::Stopped(reached),
-        Found::Nothing => RefinementTraceSettlement::Inconclusive(disagreement(Category::Success)),
-    })
+    Ok(settle_failure(recorded, &payload.kind, found, mapped))
 }
 
 /// Recompute the outgoing edges needed by FR-148's state-level relation at
 /// one replay position. The product checker only runs these relations after
 /// every outgoing step rule has passed, so replay applies the same ordering.
+#[implements("FR-148-AC-11", "FR-145-AC-10")]
 fn protocol_relation_edges(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1666,7 +1712,7 @@ fn protocol_relation_edges(
     let Some(protocol) = systems.abstract_protocol.as_ref() else {
         return Ok(Ok(Vec::new()));
     };
-    let expansion = match systems.concrete.successors(concrete_state) {
+    let expansion = match concrete::relation_successors(systems, position, concrete_state) {
         Ok(expansion) => expansion,
         Err(stop) => {
             return Ok(match stop_verdict(&systems.concrete, stop) {
@@ -1685,7 +1731,7 @@ fn protocol_relation_edges(
         return Ok(Err(Found::Undetermined));
     }
     let mut edges = Vec::with_capacity(expansion.successors.len().max(1));
-    for (transition, post) in expansion.successors {
+    for (transition, (post, candidate)) in expansion.successors {
         let verdict = check_protocol_step(
             refinement,
             &systems.concrete,
@@ -1706,7 +1752,16 @@ fn protocol_relation_edges(
                 taken: *taken,
             }),
             StepVerdict::Fails(failure) => return Ok(Err(Found::Failed(*failure))),
-            StepVerdict::Undefined(evaluation) => {
+            StepVerdict::Undefined(mut evaluation) => {
+                if let (Some(owner), Some(state), UndefinedLocus::Mapping(_)) = (
+                    &systems.concrete_protocol,
+                    candidate.as_ref(),
+                    &evaluation.site.locus,
+                ) {
+                    evaluation.site.state_key = protocol_state_key(owner, state)
+                        .map_err(|_| fault("concrete-protocol-state-has-a-key"))?
+                        .1;
+                }
                 return Ok(Err(Found::Undefined(evaluation)));
             }
             StepVerdict::Undetermined(_) | StepVerdict::ProtocolContractUndetermined { .. } => {
@@ -1744,10 +1799,12 @@ struct Walk<'p> {
 /// Rechecks the extra concrete step required by a terminal-stutter lasso.
 #[implements("FR-145-AC-2")]
 #[implements("FR-145-AC-9")]
+#[implements("FR-145-AC-10")]
 fn replay_terminal_stutter(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     walk: &mut Walk<'_>,
+    payload: &TemporalCounterexample<ConcreteTransition>,
     steps: usize,
     merge_candidate_states: bool,
 ) -> Result<Option<RefinementTraceSettlement>, ReplayRefusal> {
@@ -1759,20 +1816,44 @@ fn replay_terminal_stutter(
     } else {
         check_step
     };
-    let verdict = check(
-        refinement,
-        &systems.concrete,
-        &systems.abstract_system,
-        last,
-        &ConcreteStep {
-            position: u64::try_from(steps + 1).unwrap_or(u64::MAX),
-            transition: None,
-            post: &position.state,
-        },
-    )
-    .verdict;
-    match verdict {
-        StepVerdict::Passes { post, taken } => {
+    let step = ConcreteStep {
+        position: u64::try_from(steps + 1).unwrap_or(u64::MAX),
+        transition: None,
+        post: &position.state,
+    };
+    let checked = if let Some(protocol) = &systems.abstract_protocol {
+        check_protocol_step(
+            refinement,
+            &systems.concrete,
+            &systems.abstract_system,
+            protocol,
+            last,
+            &step,
+        )
+    } else {
+        check(
+            refinement,
+            &systems.concrete,
+            &systems.abstract_system,
+            last,
+            &step,
+        )
+    };
+    let failure = |found| {
+        let recorded = payload
+            .refinement
+            .as_ref()
+            .ok_or_else(|| refused(ModelTraceRefusal::NoRefinementFailure))?;
+        Ok(Some(settle_failure(
+            recorded,
+            &payload.kind,
+            found,
+            walk.mapped.clone(),
+        )))
+    };
+    match checked.verdict {
+        StepVerdict::Passes { mut post, taken } => {
+            post.concrete_protocol.clone_from(&last.concrete_protocol);
             walk.trail.push(*post);
             walk.taken_by.push(*taken);
             Ok(None)
@@ -1780,12 +1861,11 @@ fn replay_terminal_stutter(
         StepVerdict::NativeConstruction(stop) => Err(native_construction(stop)),
         StepVerdict::Stopped(reached) => Ok(Some(RefinementTraceSettlement::Stopped(reached))),
         StepVerdict::Fault(_) => Err(fault("refinement-step")),
-        StepVerdict::Fails(_)
-        | StepVerdict::Undefined(_)
-        | StepVerdict::Undetermined(_)
-        | StepVerdict::ProtocolContractUndetermined { .. } => Ok(Some(
-            RefinementTraceSettlement::Inconclusive(disagreement(Category::Violation)),
-        )),
+        StepVerdict::Fails(actual) => failure(Found::Failed(*actual)),
+        StepVerdict::Undefined(evaluation) => failure(Found::Undefined(evaluation)),
+        StepVerdict::Undetermined(_) | StepVerdict::ProtocolContractUndetermined { .. } => {
+            failure(Found::Undetermined)
+        }
     }
 }
 
@@ -1793,37 +1873,17 @@ fn replay_terminal_stutter(
 /// `found` is what the checks found, `walk` what they recomputed.
 #[implements("FR-145-AC-2")]
 #[implements("FR-145-AC-9")]
+#[implements("FR-145-AC-10")]
+#[implements("FR-145-AC-11")]
 fn replay_lasso(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
-    payload: &TemporalCounterexample,
+    payload: &TemporalCounterexample<ConcreteTransition>,
     mut walk: Walk<'_>,
-    found: Found,
     merge_candidate_states: bool,
     cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let lasso = walk.lasso.clone();
-    match found {
-        Found::Nothing => {}
-        Found::Failed(_) | Found::Undefined(_) => {
-            return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-                Category::Violation,
-            )));
-        }
-        Found::Undetermined => {
-            return Ok(RefinementTraceSettlement::Inconclusive(no_value_cause()));
-        }
-        Found::Stopped(reached) => return Ok(RefinementTraceSettlement::Stopped(reached)),
-    }
-    let (Some(RefinementFailure::Divergence {
-        constraint: Some(constraint),
-        protocol_class: None,
-    })
-    | Some(RefinementFailure::AbstractUnfair { constraint })
-    | Some(RefinementFailure::HiddenUnfair { constraint })) = payload.refinement.as_ref()
-    else {
-        return Err(refused(ModelTraceRefusal::NoRefinementFailure));
-    };
     let steps = walk.positions.len() - 1;
     // The terminal stutter step is one more step of the product.
     if lasso.terminal_stutter {
@@ -1831,6 +1891,7 @@ fn replay_lasso(
             refinement,
             systems,
             &mut walk,
+            payload,
             steps,
             merge_candidate_states,
         )? {
@@ -1845,38 +1906,58 @@ fn replay_lasso(
             entry: lasso.entry,
         }));
     }
-    let Some(loop_states) =
-        loop_states_of(&systems.concrete, payload, walk.positions, lasso.clone())?
-    else {
-        return Ok(RefinementTraceSettlement::Inconclusive(no_value_cause()));
+    let recorded = payload
+        .refinement
+        .as_ref()
+        .ok_or_else(|| refused(ModelTraceRefusal::NoRefinementFailure))?;
+    let preferred = match recorded {
+        RefinementFailure::Divergence { constraint, .. } => constraint.as_ref(),
+        RefinementFailure::AbstractUnfair { constraint }
+        | RefinementFailure::HiddenUnfair { constraint } => Some(constraint),
+        _ => return Err(refused(ModelTraceRefusal::NoRefinementFailure)),
     };
-    if let Some(constraint) = unfair_constraint(
-        &systems.concrete,
-        &loop_states,
-        lasso.clone(),
-        &refinement
-            .concrete_operation_fairness()
-            .cloned()
-            .collect::<Vec<_>>(),
-    )? {
-        return Err(ReplayRefusal::UnfairLasso { constraint });
-    }
-    let Some(index) = refinement
-        .abstract_operation_fairness()
-        .position(|abstract_constraint| abstract_constraint == constraint)
-    else {
-        return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-            Category::Success,
-        )));
-    };
-    // The loop's states are the positions from its entry; a terminal stutter
-    // loop is the one state it stands at.
     let from = lasso.entry;
-    let (Some(loop_trail), Some(loop_taken)) = (walk.trail.get(from..), walk.taken_by.get(from..))
-    else {
+    let (Some(loop_trail), Some(loop_taken)) = (
+        walk.trail.get(from..walk.taken_by.len()),
+        walk.taken_by.get(from..),
+    ) else {
         return Err(fault("a-lasso-loop-is-in-the-trail"));
     };
-    let loop_trail = &loop_trail[..loop_taken.len()];
+    if let Some(protocol) = &systems.abstract_protocol {
+        if loop_taken.iter().all(|step| *step == Taken::Stutter) {
+            let found = replay_protocol_divergence(refinement, protocol, loop_trail)?;
+            if !matches!(found, Found::Nothing) {
+                return Ok(settle_failure(recorded, &payload.kind, found, walk.mapped));
+            }
+        }
+    }
+    if let Some(protocol) = &systems.concrete_protocol {
+        let found = concrete::check_fairness(protocol, payload, loop_trail, &lasso)?;
+        if !matches!(found, Found::Nothing) {
+            return Ok(settle_failure(recorded, &payload.kind, found, walk.mapped));
+        }
+    } else {
+        let Some(loop_states) = loop_states_of(
+            &systems.concrete,
+            &model_trace(payload)?,
+            walk.positions,
+            lasso.clone(),
+        )?
+        else {
+            return Ok(RefinementTraceSettlement::Inconclusive(no_value_cause()));
+        };
+        if let Some(constraint) = unfair_constraint(
+            &systems.concrete,
+            &loop_states,
+            lasso.clone(),
+            &refinement
+                .concrete_operation_fairness()
+                .cloned()
+                .collect::<Vec<_>>(),
+        )? {
+            return Err(ReplayRefusal::UnfairLasso { constraint });
+        }
+    }
     let abstract_fairness: Vec<_> = refinement.abstract_operation_fairness().cloned().collect();
     // A timed abstract subject enables its classes over the instants of the
     // loop, not at its positions alone (FR-899 "Timed subjects").
@@ -1888,10 +1969,10 @@ fn replay_lasso(
                 return Ok(RefinementTraceSettlement::Inconclusive(no_value_cause()));
             }
         };
-    let violated = if matches!(
-        payload.refinement.as_ref(),
-        Some(RefinementFailure::HiddenUnfair { .. })
-    ) {
+    let hidden = refinement
+        .objects()
+        .any(|object| !object.hidden().is_empty());
+    let violation = if hidden || systems.abstract_protocol.is_some() {
         type CandidateRow = (
             usize,
             Vec<u8>,
@@ -2215,12 +2296,7 @@ fn replay_lasso(
                 }
             }
         };
-        if named < index {
-            return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-                Category::Success,
-            )));
-        }
-        named == index
+        Some(named)
     } else {
         let mut enabled = Vec::with_capacity(loop_trail.len());
         for position in loop_trail {
@@ -2264,15 +2340,14 @@ fn replay_lasso(
         }
         let classes = abstract_classes(&systems.abstract_system, &abstract_fairness, &identities)
             .map_err(ReplayRefusal::Fault)?;
-        classes.iter().any(|class| {
-            if class.constraint != index
-                || loop_taken
-                    .iter()
-                    .any(|taken| abstract_class_is_taken_by(class, taken))
+        let violates = |class: &crate::refinement::AbstractClass| {
+            if loop_taken
+                .iter()
+                .any(|taken| abstract_class_is_taken_by(class, taken))
             {
                 return false;
             }
-            let Some(constraint) = abstract_fairness.get(index) else {
+            let Some(constraint) = abstract_fairness.get(class.constraint) else {
                 return false;
             };
             match constraint.kind() {
@@ -2283,7 +2358,12 @@ fn replay_lasso(
                     .iter()
                     .any(|here| abstract_class_is_enabled_in(class, here)),
             }
-        })
+        };
+        classes
+            .iter()
+            .filter(|class| violates(class))
+            .map(|class| class.constraint)
+            .min_by_key(|&at| (abstract_fairness.get(at) != preferred, at))
     };
     let divergent = loop_taken.iter().all(|taken| match taken {
         Taken::Stutter => true,
@@ -2294,41 +2374,21 @@ fn replay_lasso(
         | Taken::ProtocolPathRefs(_)
         | Taken::Failing => false,
     });
-    Ok(match (payload.refinement.as_ref(), violated, divergent) {
-        (Some(RefinementFailure::Divergence { .. }), true, true)
-            if constraint.kind() == FairnessKind::Weak =>
-        {
-            RefinementTraceSettlement::Reproduced {
-                failure: payload
-                    .refinement
-                    .clone()
-                    .ok_or_else(|| fault("a-lasso-names-a-failure"))?,
-                mapped: walk.mapped,
-            }
+    let found = match violation
+        .and_then(|index| abstract_fairness.get(index))
+        .cloned()
+    {
+        Some(constraint) if hidden => Found::Failed(RefinementFailure::HiddenUnfair { constraint }),
+        Some(constraint) if divergent && systems.abstract_protocol.is_none() => {
+            Found::Failed(RefinementFailure::Divergence {
+                constraint: Some(constraint),
+                protocol_class: None,
+            })
         }
-        (Some(RefinementFailure::HiddenUnfair { .. }), true, _) => {
-            RefinementTraceSettlement::Reproduced {
-                failure: payload
-                    .refinement
-                    .clone()
-                    .ok_or_else(|| fault("a-lasso-names-a-failure"))?,
-                mapped: walk.mapped,
-            }
-        }
-        (Some(RefinementFailure::AbstractUnfair { .. }), true, unfair_loop)
-            if !unfair_loop || constraint.kind() == FairnessKind::Strong =>
-        {
-            RefinementTraceSettlement::Reproduced {
-                failure: payload
-                    .refinement
-                    .clone()
-                    .ok_or_else(|| fault("a-lasso-names-a-failure"))?,
-                mapped: walk.mapped,
-            }
-        }
-        (_, true, _) => RefinementTraceSettlement::Inconclusive(disagreement(Category::Violation)),
-        (_, false, _) => RefinementTraceSettlement::Inconclusive(disagreement(Category::Success)),
-    })
+        Some(constraint) => Found::Failed(RefinementFailure::AbstractUnfair { constraint }),
+        None => Found::Nothing,
+    };
+    Ok(settle_failure(recorded, &payload.kind, found, walk.mapped))
 }
 
 /// How a timed abstract subject reads over a lasso's loop.
@@ -2348,7 +2408,7 @@ enum TimedLoop {
 fn timed_loop_segments(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
-    payload: &TemporalCounterexample,
+    payload: &TemporalCounterexample<ConcreteTransition>,
     lasso: &Lasso,
     loop_trail: &[RefinementPosition],
     loop_taken: &[Taken],
@@ -2397,179 +2457,71 @@ fn timed_loop_segments(
 /// Replay FR-148's fairness-independent observable divergence check over the
 /// same protocol candidate sets and the concrete lasso.
 #[implements("FR-148-AC-5")]
+#[implements("FR-145-AC-10", "FR-145-AC-11")]
 fn replay_protocol_divergence(
-    _refinement: &dyn RefinementRead,
-    systems: &RefinementSystems<'_>,
-    payload: &TemporalCounterexample,
-    lasso: Lasso,
-    positions: &[Position],
-    mapped: Vec<ModelState>,
-    class: &str,
-) -> Result<RefinementTraceSettlement, ReplayRefusal> {
-    close_loop(&systems.concrete, positions, lasso.clone())?;
-    let (
-        Some(protocol),
-        Some(RefinementFailure::Divergence {
-            protocol_class: Some(_),
-            ..
-        }),
-    ) = (
-        systems.abstract_protocol.as_ref(),
-        payload.refinement.as_ref(),
-    )
-    else {
-        return Err(fault("a-protocol-divergence-has-an-admitted-protocol"));
-    };
-    let start = lasso.entry;
-    let end = positions.len();
-    if start >= end {
-        return Err(fault("a-protocol-divergence-loop-has-a-step"));
-    }
-    let loop_taken = payload
-        .prefix
-        .get(start..)
-        .ok_or_else(|| fault("a-lasso-loop-is-in-the-prefix"))?;
-    let terminal = usize::from(lasso.terminal_stutter);
-    if loop_taken.len().saturating_add(terminal)
-        != end.saturating_sub(start + 1).saturating_add(terminal)
-    {
-        return Err(fault("a-protocol-divergence-loop-aligns-with-positions"));
-    }
-    // Replay has already recomputed every protocol candidate in `trail`.
-    // Reconstruct them once more from the concrete prefix for explicit class
-    // enabledness and require the loop to contain only internal stutters.
-    let mut trail = Vec::new();
-    let mut previous: Option<RefinementPosition> = None;
-    let mut taken_by = Vec::new();
-    for (index, position) in positions.iter().enumerate() {
-        let checked = if let Some(pre) = &previous {
-            let Some(step) = payload.prefix.get(index - 1) else {
-                return Err(fault("a-protocol-divergence-position-has-a-step"));
-            };
-            check_protocol_step(
-                _refinement,
-                &systems.concrete,
-                &systems.abstract_system,
-                protocol,
-                pre,
-                &ConcreteStep {
-                    position: u64::try_from(index).unwrap_or(u64::MAX),
-                    transition: Some(&step.transition),
-                    post: &position.state,
-                },
-            )
-        } else {
-            check_protocol_initial(
-                _refinement,
-                &systems.concrete,
-                &systems.abstract_system,
-                protocol,
-                payload.initial_state,
-                position.state.state(),
-            )
-            .map_err(|error| refused(ModelTraceRefusal::Protocol(error)))?
-        };
-        match checked.verdict {
-            StepVerdict::Passes { post, taken } => {
-                previous = Some(post.as_ref().clone());
-                trail.push(*post);
-                if index > 0 {
-                    taken_by.push(*taken);
-                }
-            }
-            StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
-            StepVerdict::Stopped(reached) => {
-                return Ok(RefinementTraceSettlement::Stopped(reached));
-            }
-            StepVerdict::Fails(_)
-            | StepVerdict::Undefined(_)
-            | StepVerdict::Undetermined(_)
-            | StepVerdict::ProtocolContractUndetermined { .. } => {
-                return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-                    Category::Violation,
-                )));
-            }
-            StepVerdict::Fault(_) => return Err(fault("protocol-divergence-replay-step")),
-        }
-    }
-    if lasso.terminal_stutter {
-        let (Some(pre), Some(position)) = (trail.last(), positions.last()) else {
-            return Err(fault("a-terminal-stutter-has-a-position"));
-        };
-        let checked = check_protocol_step(
-            _refinement,
-            &systems.concrete,
-            &systems.abstract_system,
-            protocol,
-            pre,
-            &ConcreteStep {
-                position: u64::try_from(positions.len()).unwrap_or(u64::MAX),
-                transition: None,
-                post: &position.state,
-            },
-        );
-        match checked.verdict {
-            StepVerdict::Passes { post, taken } => {
-                trail.push(*post);
-                taken_by.push(*taken);
-            }
-            StepVerdict::NativeConstruction(stop) => return Err(native_construction(stop)),
-            StepVerdict::Stopped(reached) => {
-                return Ok(RefinementTraceSettlement::Stopped(reached));
-            }
-            StepVerdict::Fault(_) => return Err(fault("protocol-terminal-stutter-replay")),
-            StepVerdict::Fails(_)
-            | StepVerdict::Undefined(_)
-            | StepVerdict::Undetermined(_)
-            | StepVerdict::ProtocolContractUndetermined { .. } => {
-                return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-                    Category::Violation,
-                )));
-            }
-        }
-    }
-    let loop_end = start
-        .saturating_add(loop_taken.len())
-        .saturating_add(terminal);
-    let loop_positions = trail
-        .get(start..loop_end)
-        .ok_or_else(|| fault("a-protocol-divergence-loop-is-in-the-trail"))?;
-    if taken_by
-        .get(start..)
-        .is_none_or(|steps| steps.iter().any(|taken| taken != &Taken::Stutter))
-    {
-        return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-            Category::Violation,
-        )));
-    }
-    for position in loop_positions {
+    refinement: &dyn RefinementRead,
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
+    loop_trail: &[RefinementPosition],
+) -> Result<Found, ReplayRefusal> {
+    let internal: BTreeSet<_> = refinement.abstract_internal_names().collect();
+    let mut entry_class = None;
+    for position in loop_trail {
+        // Every candidate at a position must enable a common visible class.
+        // The counterexample names the least such class at the loop entry.
+        let mut common = None::<BTreeSet<String>>;
         for candidate in &position.abstract_protocol_states {
-            let expansion = protocol_successors(protocol, candidate)
-                .map_err(|_| fault("protocol-divergence-expansion"))?;
-            if !expansion.successors.iter().any(|(transition, _)| {
-                crate::refinement::protocol_transition_class(protocol, transition).as_deref()
-                    == Some(class)
-                    && !_refinement
-                        .abstract_internal_names()
-                        .any(|internal| internal == class)
-            }) {
-                return Ok(RefinementTraceSettlement::Inconclusive(disagreement(
-                    Category::Success,
-                )));
+            let expansion = match protocol_successors(protocol, candidate) {
+                Ok(expansion) => expansion,
+                Err(stop) => return expansion_stop(protocol, stop),
+            };
+            if expansion
+                .findings
+                .iter()
+                .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+            {
+                return Ok(Found::Undetermined);
+            }
+            let classes: BTreeSet<_> = expansion
+                .successors
+                .iter()
+                .filter_map(|(transition, _)| {
+                    crate::refinement::protocol_transition_class(protocol, transition)
+                })
+                .filter(|class| !internal.contains(class.as_str()))
+                .collect();
+            if let Some(visible) = &mut common {
+                visible.retain(|class| classes.contains(class));
+            } else {
+                common = Some(classes);
             }
         }
+        let Some(class) = common.and_then(|mut classes| classes.pop_first()) else {
+            return Ok(Found::Nothing);
+        };
+        entry_class.get_or_insert(class);
     }
-    Ok(RefinementTraceSettlement::Reproduced {
-        failure: payload
-            .refinement
-            .clone()
-            .ok_or_else(|| fault("a-protocol-divergence-has-a-failure"))?,
-        mapped,
-    })
+    let class = entry_class.ok_or_else(|| fault("a-protocol-divergence-loop-has-a-step"))?;
+    Ok(Found::Failed(RefinementFailure::Divergence {
+        constraint: None,
+        protocol_class: Some(class),
+    }))
+}
+
+#[implements("FR-145-AC-10")]
+fn expansion_stop(
+    protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
+    stop: fsl_eval::simulation::ExpansionStop,
+) -> Result<Found, ReplayRefusal> {
+    match stop_verdict(protocol_model(protocol), stop) {
+        StepVerdict::NativeConstruction(stop) => Err(native_construction(stop)),
+        StepVerdict::Stopped(reached) => Ok(Found::Stopped(reached)),
+        _ => Err(fault("protocol-replay-expansion")),
+    }
 }
 
 /// Whether two refinement positions of one concrete state are one product
 /// state: equal history values and equal candidate sets.
+#[implements("FR-141-AC-18", "FR-145-AC-4")]
 fn same_product_state(
     systems: &RefinementSystems<'_>,
     left: &RefinementPosition,
@@ -2601,6 +2553,16 @@ fn same_product_state(
             .map(|state| protocol_state_key(protocol, state).map(|(key, _)| key))
             .collect::<Result<Vec<_>, _>>()
     };
+    if let Some(protocol) = &systems.concrete_protocol {
+        let (Some(left), Some(right)) = (&left.concrete_protocol, &right.concrete_protocol) else {
+            return Err(fault("a-concrete-protocol-position-has-a-configuration"));
+        };
+        if protocol_state_key(protocol, left).map_err(encodes)?.0
+            != protocol_state_key(protocol, right).map_err(encodes)?.0
+        {
+            return Ok(false);
+        }
+    }
     Ok(left.history.key(&systems.concrete).map_err(encodes)?
         == right.history.key(&systems.concrete).map_err(encodes)?
         && candidates(left).map_err(encodes)? == candidates(right).map_err(encodes)?
@@ -3033,7 +2995,7 @@ mod tests {
             &initial,
             &ConcreteStep {
                 position: 1,
-                transition: Some(&transition),
+                transition: Some(&ConcreteTransition::Model(transition.clone())),
                 post: &post,
             },
         )
@@ -3161,7 +3123,7 @@ mod tests {
             &initial,
             &ConcreteStep {
                 position: 1,
-                transition: Some(&concrete_transition),
+                transition: Some(&ConcreteTransition::Model(concrete_transition)),
                 post: &concrete_post,
             },
         )

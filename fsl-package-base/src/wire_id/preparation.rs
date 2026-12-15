@@ -8,6 +8,7 @@ use filament_exact::{IntegerDecimalBudget, NodePathIter};
 use fsl_foundation::budget::DiagnosticPreparationBudget;
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use filament_contract_model::{
     with_checked_node_order, CheckedNodeComparisonError, CheckedTraversalBudget,
@@ -338,6 +339,15 @@ fn build<'a, P: GraphProvision>(
     ids: impl IntoIterator<Item = &'a CheckedNodeId>,
     provision: &mut P,
 ) -> Result<WireGraph, P::Error> {
+    build_with_indices(ids, provision, indices)
+}
+
+#[implements("FR-226-AC-13")]
+fn build_with_indices<'a, P: GraphProvision>(
+    ids: impl IntoIterator<Item = &'a CheckedNodeId>,
+    provision: &mut P,
+    mut enumerate: impl FnMut(&'a CheckedNodeId, &mut P) -> Result<Vec<u64>, P::Error>,
+) -> Result<WireGraph, P::Error> {
     provision.root()?;
     let mut borrowed = Vec::new();
     for id in ids {
@@ -378,7 +388,7 @@ fn build<'a, P: GraphProvision>(
             continue;
         }
         open[root] = true;
-        let operands = indices(ids[root], provision)?;
+        let operands = enumerate(ids[root], provision)?;
         let mut stack = Vec::new();
         provision.room(&mut stack)?;
         stack.push((root, operands, 0_usize));
@@ -395,7 +405,7 @@ fn build<'a, P: GraphProvision>(
                     return Err(WireIdError::Cycle { node: at }.into());
                 }
                 open[at] = true;
-                let operands = indices(ids[at], provision)?;
+                let operands = enumerate(ids[at], provision)?;
                 provision.room(&mut stack)?;
                 stack.push((at, operands, 0));
                 continue;
@@ -429,11 +439,51 @@ fn build<'a, P: GraphProvision>(
     })
 }
 
-#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-13", "FR-356-AC-5")]
 pub(super) fn new_unmetered<'a>(
     ids: impl IntoIterator<Item = &'a CheckedNodeId>,
 ) -> Result<WireGraph, WireIdError> {
-    build(ids, &mut UnmeteredKey)
+    let mut index_free = HashSet::new();
+    build_with_indices(ids, &mut UnmeteredKey, |id, _| {
+        Ok(indices_with_empty_memo(id, &mut index_free))
+    })
+}
+
+/// A completed subtree that emitted no indices can be skipped on later visits.
+/// Borrowed roots and their immutable Arc operands keep these addresses live
+/// throughout one constructor call. This proves absence, not ID validity.
+#[implements("FR-356-AC-5")]
+fn indices_with_empty_memo(
+    id: &CheckedNodeId,
+    index_free: &mut HashSet<*const CheckedNodeId>,
+) -> Vec<u64> {
+    let mut found = Vec::new();
+    if index_free.contains(&std::ptr::from_ref(id)) {
+        return found;
+    }
+    let mut pending = vec![(id, id.path.iter(), 0)];
+    while let Some((current, segments, entered)) = pending.last_mut() {
+        match segments.next() {
+            Some(CheckedNodePathSegment::Index(index)) => found.push(*index),
+            Some(CheckedNodePathSegment::Node(nested)) => {
+                if !index_free.contains(&std::ptr::from_ref(nested.as_ref())) {
+                    pending.push((nested.as_ref(), nested.path.iter(), found.len()));
+                }
+            }
+            Some(
+                CheckedNodePathSegment::Name(_)
+                | CheckedNodePathSegment::Operand(_)
+                | CheckedNodePathSegment::Dependency { .. },
+            ) => {}
+            None => {
+                if *entered == found.len() {
+                    index_free.insert(std::ptr::from_ref(*current));
+                }
+                pending.pop();
+            }
+        }
+    }
+    found
 }
 
 #[implements("FR-226-AC-13")]
@@ -1096,6 +1146,133 @@ mod tests {
         }
     }
 
+    fn assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots() {
+        use CheckedNodePathSegment::{Dependency, Index, Node, Operand};
+        let empty = Arc::new(id("empty", Vec::new()));
+        let positive = Arc::new(id(
+            "positive",
+            vec![Index(3), Node(empty.clone()), Index(1)],
+        ));
+        let roots = [
+            id(
+                "first",
+                vec![
+                    Node(positive.clone()),
+                    Node(empty.clone()),
+                    Node(positive.clone()),
+                ],
+            ),
+            id(
+                "empty-root",
+                vec![
+                    Node(empty),
+                    Operand(7),
+                    Dependency {
+                        package: "foreign".into(),
+                        node: 8,
+                    },
+                ],
+            ),
+            id("later", vec![Index(2), Node(positive)]),
+        ];
+        let mut memo = HashSet::new();
+        for (root, expected) in roots.iter().zip([vec![3, 1, 3, 1], vec![], vec![2, 3, 1]]) {
+            let original = indices(root, &mut UnmeteredKey).unwrap();
+            assert_eq!(original, expected);
+            assert_eq!(indices_with_empty_memo(root, &mut memo), original);
+        }
+        assert!(!memo.contains(&std::ptr::from_ref(&roots[0])));
+        assert!(memo.contains(&std::ptr::from_ref(&roots[1])));
+    }
+
+    #[trace("FSpec-FR-322-AC-280")]
+    #[test]
+    fn ordinary_index_memo_admits_forward_reference_with_original_resolved_key() {
+        assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots();
+        use CheckedNodePathSegment::{Index, Node};
+        let shared = Arc::new(id("shared", Vec::new()));
+        let ids = [
+            id("root", vec![Index(1), Node(shared.clone())]),
+            id("later", vec![Node(shared)]),
+        ];
+        let shared = NodeKey::new(
+            "paid-native-graph",
+            vec![PathSegment::Text("shared".into())],
+            0,
+        )
+        .unwrap();
+        let later = NodeKey::new(
+            "paid-native-graph",
+            vec![
+                PathSegment::Text("later".into()),
+                PathSegment::Node(shared.clone()),
+            ],
+            0,
+        )
+        .unwrap();
+        let root = NodeKey::new(
+            "paid-native-graph",
+            vec![
+                PathSegment::Text("root".into()),
+                PathSegment::Node(later.clone()),
+                PathSegment::Node(shared),
+            ],
+            0,
+        )
+        .unwrap();
+        let graph = WireGraph::new(ids.iter()).expect("ordinary forward index admits");
+        assert_eq!(graph.keys(), &[root.clone(), later]);
+        assert_eq!(graph.key(&ids[0]).unwrap(), root);
+    }
+
+    #[trace("FSpec-FR-322-AC-279", "FSpec-FR-322-AC-280")]
+    #[test]
+    fn ordinary_index_memo_preserves_first_cycle_range_and_index_free_validation() {
+        use CheckedNodePathSegment::{Dependency, Index, Node, Operand};
+        for (first, second, expected) in [
+            (1, 9, WireIdError::Cycle { node: 0 }),
+            (9, 1, WireIdError::IndexOutOfRange { index: 9, len: 2 }),
+        ] {
+            let ids = [
+                id("root", vec![Index(first), Index(second)]),
+                id("back", vec![Index(0)]),
+            ];
+            match WireGraph::new(ids.iter()) {
+                Ok(_) => panic!("ordinary graph must refuse"),
+                Err(error) => assert_eq!(error, expected),
+            }
+        }
+        for (segment, expected) in [
+            (Operand(7), WireIdError::OperandSlot { slot: 7 }),
+            (
+                Dependency {
+                    package: "foreign".into(),
+                    node: 8,
+                },
+                WireIdError::DependencyPosition {
+                    package: "foreign".into(),
+                    node: 8,
+                },
+            ),
+        ] {
+            let shared = Arc::new(id("bad", vec![segment]));
+            let ids = [
+                id("first", vec![Node(shared.clone())]),
+                id("second", vec![Node(shared)]),
+            ];
+            match WireGraph::new(ids.iter()) {
+                Ok(_) => panic!("ordinary graph must refuse"),
+                Err(error) => assert_eq!(error, expected),
+            }
+        }
+        let mut malformed = id("bad", Vec::new());
+        malformed.package = "".into();
+        assert!(
+            WireGraph::new([&malformed]).is_err(),
+            "absence of indices is not native identity validity"
+        );
+    }
+
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
     #[test]
     fn paid_original_graph_keeps_forward_operand_keys_and_last_index() {
@@ -1143,6 +1320,161 @@ mod tests {
         assert!(budget.stopped.is_none());
         assert!(owner.usage().retained_bytes > 0);
         assert_eq!(cancel.tripped(), None);
+    }
+
+    type PaidFixtureOutcome = (
+        Option<Vec<NodeKey>>,
+        Option<BudgetStop>,
+        fsl_foundation::budget::DiagnosticUsage,
+        Option<CancelCause>,
+    );
+
+    /// Bypass the public paid dispatch and explicitly select its original scanner.
+    /// The empty-row fixture needs only the owner's copy/container protocol;
+    /// it has no slot-bearing ID and needs no slot-index state machine.
+    fn original_scanner_fixture_reference(
+        ids: &[CheckedNodeId],
+        empty_rows: bool,
+        budget: &mut Admission<'_>,
+    ) -> Result<WireGraph, WireGraphPreparationError> {
+        let mut provision = CallerKey { budget };
+        if !empty_rows {
+            return build_with_indices(ids.iter(), &mut provision, indices);
+        }
+        let mut borrowed = Vec::new();
+        for id in ids {
+            provision.work()?;
+            provision.room(&mut borrowed)?;
+            borrowed.push(id);
+        }
+        let mut copied = Vec::new();
+        for id in borrowed {
+            provision.work()?;
+            let mut copy = provision.copy_id(id)?;
+            resolve_slots_using(&mut copy, &[], &mut provision)?;
+            provision.room(&mut copied)?;
+            copied.push(copy);
+        }
+        let mut graph = build_with_indices(copied.iter(), &mut provision, indices)?;
+        for _ in ids {
+            let row = provision.copy_row(&[])?;
+            provision.room(&mut graph.rows)?;
+            graph.rows.push(row);
+        }
+        graph.slots = SlotIndex::Caller(Vec::new());
+        for id in ids {
+            for _ in &id.path {
+                provision.work()?;
+            }
+        }
+        Ok(graph)
+    }
+
+    fn run_paid_shared_fixture(
+        ids: &[CheckedNodeId],
+        reference: bool,
+        empty_rows: bool,
+        bytes: u64,
+        work: u64,
+        cancelled: bool,
+    ) -> PaidFixtureOutcome {
+        let cancel = Cancel::new();
+        if cancelled {
+            cancel.cancel(CancelCause::Deadline);
+        }
+        let owner = DiagnosticBudget::new(bytes, limits(work), &cancel);
+        let mut budget = Admission {
+            owner: &owner,
+            stopped: None,
+        };
+        let result = if reference {
+            original_scanner_fixture_reference(ids, empty_rows, &mut budget)
+        } else if empty_rows {
+            let rows = vec![Vec::new(); ids.len()];
+            WireGraph::try_with_operand_rows(ids.iter(), &rows, &mut budget)
+        } else {
+            WireGraph::try_new_with(ids.iter(), &mut budget)
+        };
+        let keys = match result {
+            Ok(graph) => Some(graph.keys().to_vec()),
+            Err(WireGraphPreparationError::Denied) => None,
+            Err(error) => panic!("the finite paid fixture has no structural refusal: {error:?}"),
+        };
+        assert_eq!(cancel.cause(), cancelled.then_some(CancelCause::Deadline));
+        (keys, budget.stopped, owner.usage(), cancel.tripped())
+    }
+
+    fn assert_original_scanner_schedule_for_paid_fixture(empty_rows: bool) {
+        let shared = Arc::new(id(
+            "shared",
+            vec![CheckedNodePathSegment::Node(Arc::new(id(
+                "leaf",
+                Vec::new(),
+            )))],
+        ));
+        let ids = [
+            id("a", vec![CheckedNodePathSegment::Node(shared.clone())]),
+            id("b", vec![CheckedNodePathSegment::Node(shared)]),
+        ];
+        let run = |reference, bytes, work, cancelled| {
+            run_paid_shared_fixture(&ids, reference, empty_rows, bytes, work, cancelled)
+        };
+        use fsl_foundation::budget::DiagnosticUsage;
+        let reference = run(true, 1_000_000, 10_000_000, false);
+        assert!(reference.0.is_some());
+        assert_eq!(reference.1, None);
+        let exact = reference.2;
+        assert!(exact.work_units > 0 && exact.retained_bytes > 0);
+        eprintln!("original-scanner reference empty_rows={empty_rows}: {exact:?}");
+        for (bytes, work) in [
+            (exact.retained_bytes, exact.work_units),
+            (exact.retained_bytes + 1, exact.work_units),
+            (exact.retained_bytes, exact.work_units + 1),
+        ] {
+            let expected = run(true, bytes, work, false);
+            assert_eq!(expected, reference);
+            assert_eq!(run(false, bytes, work, false), expected);
+        }
+        for bytes in [0, exact.retained_bytes - 1] {
+            let expected = run(true, bytes, 10_000_000, false);
+            assert!(expected.0.is_none());
+            assert!(matches!(&expected.1, Some(BudgetStop::Limit(_))));
+            assert_eq!(run(false, bytes, 10_000_000, false), expected);
+        }
+        for work in [0, exact.work_units - 1] {
+            let expected = run(true, 1_000_000, work, false);
+            assert!(expected.0.is_none());
+            assert!(matches!(&expected.1, Some(BudgetStop::Accounting(_))));
+            assert_eq!(run(false, 1_000_000, work, false), expected);
+        }
+        let cancelled = run(true, 1_000_000, 10_000_000, true);
+        assert_eq!(cancelled.0, None);
+        assert_eq!(
+            cancelled.1,
+            Some(BudgetStop::Cancelled(CancelCause::Deadline))
+        );
+        assert_eq!(
+            cancelled.2,
+            DiagnosticUsage {
+                work_units: 0,
+                retained_bytes: 0
+            }
+        );
+        // DiagnosticBudget forwards the request cause to its own meter.
+        assert_eq!(cancelled.3, None);
+        assert_eq!(run(false, 1_000_000, 10_000_000, true), cancelled);
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_shared_index_free_subtree_keeps_frozen_charge_schedule() {
+        assert_original_scanner_schedule_for_paid_fixture(false);
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_empty_rows_keep_original_scanner_charge_schedule() {
+        assert_original_scanner_schedule_for_paid_fixture(true);
     }
 
     #[trace("FR-226-AC-13")]

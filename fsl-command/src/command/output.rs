@@ -1656,6 +1656,7 @@ mod tests {
                 ),
             );
             let error = RunError {
+                operation: fsl_replay::Operation::Analyze,
                 recording_retained: None,
                 cause,
                 sources: crate::Sources::default(),
@@ -1709,10 +1710,8 @@ mod tests {
                 rendered["details"],
                 serde_json::json!({"limit_kind": kind, "limit": limit, "consumed": consumed})
             );
-            let document = crate::outcome_format::outcome_document_value(
-                &error.outcome_document(fsl_replay::Operation::Analyze),
-            )
-            .unwrap();
+            let document =
+                crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
             assert!(document["last_stage"].is_null());
             assert_eq!(document["category"], "incomplete");
             assert_eq!(document["diagnostics"][0]["code"], code);
@@ -1732,6 +1731,7 @@ mod tests {
     #[trace("FR-286-AC-21")]
     fn malformed_codec_output_stays_an_output_failure_without_a_budget_or_native_request() {
         let failure = RunError {
+            operation: fsl_replay::Operation::Analyze,
             recording_retained: None,
             cause: RunCause::clause_output(NativeRunResultError::Witness(
                 fsl_replay::CauseCodecError::Shape("record"),
@@ -1743,10 +1743,8 @@ mod tests {
         assert_eq!(rendered["code"], "output-failure");
         assert_eq!(rendered["cause"], "output-failure");
         assert_eq!(rendered["details"], serde_json::json!({}));
-        let document = crate::outcome_format::outcome_document_value(
-            &failure.outcome_document(fsl_replay::Operation::Analyze),
-        )
-        .unwrap();
+        let document =
+            crate::outcome_format::outcome_document_value(&failure.outcome_document()).unwrap();
         assert!(document["last_stage"].is_null());
         assert_eq!(document["category"], "internal-failure");
         assert_eq!(document["diagnostics"][0]["code"], "output-failure");
@@ -1806,15 +1804,17 @@ mod tests {
                 serde_json::Value::Null,
             ),
         ] {
-            let failed = RunError::new(RunCause::AnalyzeEmission(stop), crate::Sources::default());
+            let failed = RunError::new(
+                fsl_replay::Operation::Analyze,
+                RunCause::AnalyzeEmission(stop),
+                crate::Sources::default(),
+            );
             let document = error(&failed, false).expect("the failure serializes");
             assert_eq!(document["code"], code, "{document}");
             assert_eq!(document["cause"], cause, "{document}");
             // FR-286: the outcome document of the same stop names them too.
-            let outcome = crate::outcome_format::outcome_document_value(
-                &failed.outcome_document(fsl_replay::Operation::Analyze),
-            )
-            .expect("the outcome is JSON");
+            let outcome = crate::outcome_format::outcome_document_value(&failed.outcome_document())
+                .expect("the outcome is JSON");
             let diagnostic = &outcome["diagnostics"][0];
             assert_eq!(diagnostic["code"], code, "{outcome}");
             assert_eq!(diagnostic["cause"], cause, "{outcome}");
@@ -2038,6 +2038,7 @@ mod tests {
             identity: "test/orders".to_owned(),
         };
         let model = RunError::new(
+            fsl_replay::Operation::Execute,
             RunCause::SpineRun(Box::new(RunRefusal::Admission {
                 position: 2,
                 refusal: ModelRefusal {
@@ -2068,6 +2069,7 @@ mod tests {
             node: "foreign/W".to_owned(),
         };
         let type_refusal = RunError::new(
+            fsl_replay::Operation::Execute,
             RunCause::SpineRun(Box::new(RunRefusal::Admission {
                 position: 3,
                 refusal: ModelRefusal {
@@ -2388,7 +2390,11 @@ mod tests {
         ];
         for (cause, details) in causes {
             let label = cause.to_string();
-            let failure = RunError::new(cause, crate::Sources::default());
+            let failure = RunError::new(
+                fsl_replay::Operation::Execute,
+                cause,
+                crate::Sources::default(),
+            );
             let document = error(&failure, false).expect("the command error writes");
             assert_eq!(document["details"], details, "{label}: {document}");
             let bytes = fsl_foundation::canonical_json::encode(&document).expect("canonical");
@@ -2521,7 +2527,11 @@ mod tests {
         ];
         let mut refused = Vec::new();
         for (label, cause) in causes {
-            let failure = crate::command::RunError::new(cause, crate::Sources::default());
+            let failure = crate::command::RunError::new(
+                fsl_replay::Operation::Execute,
+                cause,
+                crate::Sources::default(),
+            );
             let document = error(&failure, false).expect("the command error writes");
             let bytes = serde_json::to_vec(&document).expect("JSON encoding");
             if let Err(read) = fsl_replay::spine::read_native_run_result(&bytes) {
@@ -2590,7 +2600,7 @@ mod tests {
     }
     fn recording_error_views(failure: &RunError) -> (Value, Value) {
         let legacy = error(failure, false).expect("original legacy output writer");
-        let document = failure.outcome_document(fsl_replay::Operation::Analyze);
+        let document = failure.outcome_document();
         let native = crate::outcome_format::outcome_document_value(&document).expect("native JSON");
         (legacy, native)
     }
@@ -2645,6 +2655,7 @@ mod tests {
                 "the original first unpaid owner outranks later cancellation"
             );
             let failure = RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativePrefix(
                     denied,
                 )),
@@ -2715,6 +2726,7 @@ mod tests {
                 fsl_replay::NativeProtocolPrefixRefusal::Key(key)
             };
             let failure = RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(crate::command::AnalyzeReadError::NativePrefix(
                     prefix,
                 )),
@@ -2759,6 +2771,7 @@ mod tests {
         assert_eq!(locus, "/items/0");
         let source = formal_source().source().clone();
         let failure = RunError::new(
+            fsl_replay::Operation::Analyze,
             RunCause::RecordingResultRead(refusal.into()),
             crate::Sources::from_sources([source.clone()]),
         );
@@ -2830,6 +2843,7 @@ mod tests {
             let row = fsl_package::NativeRowError::from_budget(&budget)
                 .expect("real first unpaid request");
             let failure = RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(crate::command::AnalyzeReadError::from(
                     fsl_package_base::NativeJoinFailure::Rows(row).with_budget(&budget),
                 )),
@@ -2874,6 +2888,7 @@ mod tests {
             let cancel = filament_exact::Cancel::new();
             cancel.cancel(cause);
             let failure = RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(crate::command::AnalyzeReadError::Cancelled(
                     cancel.cause().unwrap(),
                 )),
@@ -2909,6 +2924,7 @@ mod tests {
             ),
         ] {
             let failure = RunError::new(
+                fsl_replay::Operation::Analyze,
                 RunCause::RecordingResultRead(error),
                 crate::Sources::default(),
             );

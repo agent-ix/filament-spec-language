@@ -17,6 +17,282 @@ use crate::V2ReadLimits;
 const TIMED_MODEL_NODES: &str = "fixtures/positive-timed-model-nodes.json";
 const TICK_TIMED_MODEL_NODES: &str = "fixtures/positive-tick-timed-model-nodes.json";
 
+#[test]
+#[trace("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
+fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
+    use fsl_package_read::internal::test_support::reader_fixtures::{
+        admitted_fixture_bytes, apply_json_patch,
+    };
+    let (_fspec, directory) = fspec_v2_fixtures();
+    let base = read_fixture(&directory.join("positive-guard-families.json"));
+    let vectors = read_fixture(
+        &directory
+            .parent()
+            .unwrap()
+            .join("guard-family-vectors.json"),
+    );
+    let mut qualified = 0;
+    let mut child_zero_keys = std::collections::BTreeSet::new();
+    for case in vectors["reader_cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|case| case["expected"] == "admitted" && case["subject"] != "each")
+    {
+        let mut raw = base.clone();
+        apply_json_patch(&mut raw, &case["patch"]).unwrap();
+        let admitted = admitted_fixture_bytes(
+            "fixtures/positive-guard-families.json",
+            &serde_json::to_vec(&raw).unwrap(),
+        )
+        .unwrap();
+        let models = crate::read::TimedModelNodes::from_admitted(&admitted).unwrap();
+        let written =
+            crate::emit::emit_timed_models(&admitted, &models, crate::EmitLimits::fixture())
+                .unwrap();
+        let reread = admitted_fixture_bytes(
+            "fixtures/positive-guard-families.json",
+            written.package().bytes(),
+        )
+        .unwrap();
+        assert_timed_reference_correspondence(&admitted, &reread);
+        if matches!(
+            case["id"].as_str(),
+            Some("GF-R18" | "GF-R19" | "GF-R20" | "GF-R21")
+        ) {
+            let key = crate::wire_id::WireGraph::new(
+                reread
+                    .resolved_graph()
+                    .nodes
+                    .iter()
+                    .map(|node| &node.node_id),
+            )
+            .unwrap()
+            .key(&reread.resolved_graph().nodes[94].node_id)
+            .unwrap();
+            assert!(
+                child_zero_keys.insert(key),
+                "each family's nested child-zero quantifier changes the complete key"
+            );
+        }
+        qualified += 1;
+    }
+    assert_eq!(qualified, 9);
+    assert_eq!(child_zero_keys.len(), 4);
+}
+
+#[test]
+#[trace("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
+fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
+    use fsl_package_read::internal::test_support::reader_fixtures::{
+        admitted_fixture_bytes, admitted_guard_family_witness,
+    };
+    let original = admitted_guard_family_witness().unwrap();
+    let models = crate::read::TimedModelNodes::from_admitted(&original).unwrap();
+    let written =
+        crate::emit::emit_timed_models(&original, &models, crate::EmitLimits::fixture()).unwrap();
+    let reread = admitted_fixture_bytes(
+        "fixtures/positive-guard-families.json",
+        written.package().bytes(),
+    )
+    .unwrap();
+    let written_wire: Value = serde_json::from_slice(written.package().bytes()).unwrap();
+    assert_timed_reference_correspondence(&original, &reread);
+    let before: Vec<_> = original
+        .resolved_graph()
+        .nodes
+        .iter()
+        .filter(|node| node.node_tag.as_ref() == "timed_model")
+        .collect();
+    let guard = models
+        .iter()
+        .flat_map(|model| &model.guards)
+        .find(|guard| !guard.parts[0].families.is_empty())
+        .unwrap();
+    assert_eq!(
+        guard.parts[0].families[0].parts.len(),
+        2,
+        "both alternatives of [3ms,9ms] survive"
+    );
+    let mut legacy = 0;
+    for guard in models
+        .iter()
+        .flat_map(|model| &model.guards)
+        .filter(|guard| guard.parts[0].families.is_empty())
+    {
+        let source = before
+            .iter()
+            .find(|node| node.node_id == guard.metadata.node_id)
+            .unwrap();
+        let source_index = original
+            .resolved_graph()
+            .nodes
+            .iter()
+            .position(|node| node.node_id == guard.metadata.node_id)
+            .unwrap();
+        let output_index = source_index;
+        let mut old_layout = serde_json::to_value(&source.node_id).unwrap();
+        match source_index {
+            47 => old_layout["path"]
+                .as_array_mut()
+                .unwrap()
+                .insert(9, json!("predicate")),
+            86 => (),
+            _ => panic!("unnamed legacy guard layout {source_index}"),
+        }
+        assert_eq!(
+            serde_json::to_value(&reread.resolved_graph().nodes[output_index].node_id).unwrap(),
+            old_layout,
+            "the existing flat writer's explicit legacy key layout"
+        );
+        let mut expected = (*source).clone();
+        expected.map_node_ids(|id| {
+            original
+                .resolved_graph()
+                .nodes
+                .iter()
+                .position(|node| node.node_id == *id)
+                .map(|index| reread.resolved_graph().nodes[index].node_id.clone())
+        });
+        let mut expected_wire = written_wire.clone();
+        fsl_package_base::wire_id::resolve_operand_slots(&mut expected_wire).unwrap();
+        expected_wire["semantic_graph"]["nodes"][output_index]["body"] =
+            serde_json::to_value(&expected.body).unwrap();
+        expected_wire["semantic_graph"]["nodes"][output_index]["node_id"] = old_layout;
+        fsl_package_base::wire_id::write_operand_rows(&mut expected_wire);
+        for field in ["body", "node_id"] {
+            assert_eq!(
+                serde_json::to_vec(&expected_wire["semantic_graph"]["nodes"][output_index][field])
+                    .unwrap(),
+                serde_json::to_vec(&written_wire["semantic_graph"]["nodes"][output_index][field])
+                    .unwrap(),
+                "legacy wire {field} bytes unchanged"
+            );
+        }
+        assert_eq!(
+            expected_wire["semantic_graph"]["operand_rows"][output_index],
+            written_wire["semantic_graph"]["operand_rows"][output_index]
+        );
+        legacy += 1;
+    }
+    assert_eq!(legacy, 2, "both published legacy guard rows were compared");
+}
+
+fn assert_timed_reference_correspondence(
+    before: &filament_contract_model::CheckedPackageV2,
+    after: &filament_contract_model::CheckedPackageV2,
+) {
+    let original = &before.resolved_graph().nodes;
+    let written = &after.resolved_graph().nodes;
+    assert_eq!(original.len(), written.len());
+    let renames: std::collections::BTreeMap<_, _> = original
+        .iter()
+        .zip(written)
+        .map(|(old, new)| (old.node_id.clone(), new.node_id.clone()))
+        .collect();
+    let keys = crate::wire_id::WireGraph::new(written.iter().map(|node| &node.node_id)).unwrap();
+    for (index, (old, new)) in original.iter().zip(written).enumerate() {
+        if old.semantic_form.as_ref() == "clock_guard"
+            && old.node_id.path.iter().any(|segment| matches!(segment,
+                filament_contract_model::CheckedNodePathSegment::Name(name) if name.as_ref() == "families"))
+        {
+            // The publisher's complete key is the independent oracle. Only
+            // operand references may follow the writer's node rekeying.
+            let mut expected_key = old.node_id.clone();
+            for segment in &mut expected_key.path {
+                if let filament_contract_model::CheckedNodePathSegment::Node(operand) = segment {
+                    *operand = std::sync::Arc::new(renames.get(operand.as_ref()).unwrap().clone());
+                }
+            }
+            assert_eq!(expected_key, new.node_id, "complete authored scoped key at node {index}");
+        }
+        assert_eq!(
+            (&old.node_tag, &old.semantic_form),
+            (&new.node_tag, &new.semantic_form)
+        );
+        let mut expected = old.clone();
+        expected.map_node_ids(|id| renames.get(id).cloned());
+        expected
+            .dependencies
+            .sort_by_key(|id| keys.key(id).unwrap());
+        let mut expected_meta = serde_json::to_value(&expected).unwrap();
+        let mut actual_meta = serde_json::to_value(new).unwrap();
+        expected_meta.as_object_mut().unwrap().remove("body");
+        actual_meta.as_object_mut().unwrap().remove("body");
+        assert_eq!(
+            expected_meta, actual_meta,
+            "complete metadata correspondence at node {index}"
+        );
+        assert_literal_and_reference_layout(
+            &serde_json::to_value(&expected.body).unwrap(),
+            &serde_json::to_value(&new.body).unwrap(),
+            index,
+        );
+    }
+}
+
+fn assert_literal_and_reference_layout(expected: &Value, actual: &Value, node: usize) {
+    use std::str::FromStr;
+    let mut pending = vec![(String::new(), expected, actual)];
+    while let Some((path, left, right)) = pending.pop() {
+        match (left, right) {
+            (Value::Object(left), Value::Object(right)) => {
+                assert!(
+                    left.keys().eq(right.keys()),
+                    "node {node}{path}: complete member set"
+                );
+                let numeric = left.get("term").and_then(Value::as_str) == Some("literal")
+                    && matches!(
+                        left.get("value_kind").and_then(Value::as_str),
+                        Some("integer" | "rational" | "quantity")
+                    );
+                if numeric {
+                    let text = |value: &Value| {
+                        value
+                            .as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| value.to_string())
+                    };
+                    let left_number = text(&left["value"]);
+                    let right_number = text(&right["value"]);
+                    let exact = |text: &str| {
+                        let (numerator, denominator) = text.split_once('/').unwrap_or((text, "1"));
+                        filament_exact::Rational::new(
+                            filament_exact::Integer::from_str(numerator).unwrap(),
+                            filament_exact::Integer::from_str(denominator).unwrap(),
+                        )
+                        .unwrap()
+                    };
+                    assert_eq!(
+                        exact(&left_number),
+                        exact(&right_number),
+                        "node {node}{path}: exact numeric meaning"
+                    );
+                }
+                for (name, value) in left {
+                    if !(numeric && name == "value") {
+                        pending.push((format!("{path}/{name}"), value, &right[name]));
+                    }
+                }
+            }
+            (Value::Array(left), Value::Array(right)) => {
+                assert_eq!(
+                    left.len(),
+                    right.len(),
+                    "node {node}{path}: ordered members"
+                );
+                pending.extend(
+                    left.iter()
+                        .zip(right)
+                        .enumerate()
+                        .map(|(index, (left, right))| (format!("{path}/{index}"), left, right)),
+                );
+            }
+            _ => assert_eq!(left, right, "node {node}{path}: exact field/reference"),
+        }
+    }
+}
+
 fn fspec_v2_fixtures() -> (tempfile::TempDir, PathBuf) {
     let fspec = crate::test_support::fspec_directory();
     let directory = fspec.path().join("proposals/checked-package-v2/fixtures");

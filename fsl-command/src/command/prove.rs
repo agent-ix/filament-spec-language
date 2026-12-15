@@ -118,6 +118,7 @@ pub fn prove_with_providers_and_limits(
 /// request's explicit member.
 #[implements("FSpec-FR-833-AC-14")]
 #[implements("FSpec-FR-331-AC-81", "FSpec-FR-833-AC-20")]
+#[implements("FR-287-AC-15")]
 pub fn prove_with_providers_and_limits_and_certification(
     path: &Path,
     limits: RunLimits,
@@ -147,6 +148,7 @@ pub fn prove_with_providers_and_limits_and_certification(
     .map_err(prove_request_refusal)?;
     let bytes = crate::outcome_format::settled_run_bytes(&run).map_err(|_| {
         Box::new(RunError {
+            operation: fsl_replay::Operation::Prove,
             recording_retained: None,
             cause: super::RunCause::AnalyzeFault,
             sources: sources.clone(),
@@ -176,6 +178,7 @@ fn prove_outcome_read_error(
     sources: crate::Sources,
 ) -> Box<RunError> {
     Box::new(RunError {
+        operation: fsl_replay::Operation::Prove,
         recording_retained: None,
         cause: super::RunCause::AnalyzeOutcomeRead(super::AnalyzeReadError::Outcome(error)),
         sources,
@@ -204,12 +207,13 @@ mod tests {
     #[trace("FSpec-FR-833-AC-20")]
     fn a_typed_shared_analyze_refusal_keeps_the_prove_operation_and_root_members() {
         let error = RunError::new(
+            fsl_replay::Operation::Prove,
             super::super::RunCause::AnalyzeRefused(Box::new(
                 fsl_analyze::analyze::AnalyzeRefusal::InvocationRequired,
             )),
             crate::Sources::default(),
         );
-        let document = error.outcome_document(fsl_replay::Operation::Prove);
+        let document = error.outcome_document();
         let bytes = crate::outcome_format::outcome_document_bytes(&document).unwrap();
         let read = read_outcome_document(&bytes).expect("the prove refusal matches the schema");
         assert_eq!(read.operation(), fsl_replay::Operation::Prove);
@@ -329,7 +333,7 @@ mod tests {
             ) if index == fsl_foundation::RequestIndex::new(0)
         ));
         assert_eq!(error.cause.code(), fsl_foundation::Code::InvalidResult);
-        let document = error.outcome_document(fsl_replay::Operation::Prove);
+        let document = error.outcome_document();
         let bytes = crate::outcome_format::outcome_document_bytes(&document).unwrap();
         let read = read_outcome_document(&bytes)
             .expect("the refused Prove document round-trips through the canonical reader");

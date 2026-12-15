@@ -330,6 +330,14 @@ impl Variant {
     };
 }
 
+/// A store in the TSO fixtures writes only its receiver's value.
+fn receiver_tick(package: &str) -> Json {
+    let mut tick = operation(package, "tick", &["value"]);
+    tick["frame"]["modifies_receiver"] = tick["frame"]["modifies"].clone();
+    tick["frame"]["modifies"] = serde_json::json!([]);
+    tick
+}
+
 /// `Counter { value: Int[0, 2] }` with `inc()`, and `add(n: Bit)` when
 /// `add`, under the package identity `package`.
 fn spec_document(
@@ -346,10 +354,7 @@ fn spec_document(
         operations.push(operation(package, "tick1", &["value"]));
     }
     if tick {
-        let mut tick = operation(package, "tick", &["value"]);
-        tick["frame"]["modifies_receiver"] = tick["frame"]["modifies"].clone();
-        tick["frame"]["modifies"] = serde_json::json!([]);
-        operations.push(tick);
+        operations.push(receiver_tick(package));
         fields.push(field(package, "id", &ident(package, "Level")));
     }
     if add {
@@ -415,7 +420,7 @@ fn cas_document(variant: Variant) -> Vec<u8> {
         operations.push(step("inc", &[]));
     }
     if variant.tick {
-        operations.push(step("tick", &["value"]));
+        operations.push(receiver_tick(CAS));
     }
     let mut fields = if variant.fairness_toggle {
         vec![field(CAS, "value", &level)]

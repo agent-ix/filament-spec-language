@@ -39,6 +39,8 @@ fn world_with(prelude: &str, contracts: &str) -> World {
 fn outcome_in(world: &World) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -48,7 +50,6 @@ fn outcome_in(world: &World) -> SafetyOutcome {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -167,6 +168,8 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
         outcome,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                 .expect("the concrete input names its package"),
             refinement: RefinementRead::name(&world.refinement()).to_owned(),
@@ -180,12 +183,13 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
                 &fsl_replay::RefinementReplayRequest {
                     cancel: &filament_exact::Cancel::new(),
                     subject: SimulationCertificateRequest {
+                        concrete_protocol_binding: None,
+                        abstract_protocol_binding: None,
                         concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                             .expect("the native concrete subject"),
                         refinement: RefinementRead::name(&world.refinement()).to_owned(),
                         abstract_initial: initials.clone().into(),
                     },
-                    abstract_protocol_binding: None,
                     limits: ModelCheckLimits::default(),
                     retained: None,
                 },

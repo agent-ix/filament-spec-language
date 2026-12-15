@@ -3,7 +3,7 @@
 //! M::R;` members.
 //!
 //! `M::R` resolves in the unit's own declaration scope: `M` is the alias of
-//! a selected model and `R` the artifact id of one of its exports. A name
+//! a selected model and `R` the declared name of one of its exports. A name
 //! with no such export refuses `missing_declaration`/`missing-name`; an
 //! export that is not a relationship refuses `invalid_model_binding`/
 //! `wrong-export`, retaining the required kind, the actual kind and the
@@ -27,13 +27,14 @@ use filament_exact::ValueType;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_forms::{ProtocolConstructKind, ProtocolDeclarationForm};
+use fsl_forms::{ProtocolConstructKind, ProtocolDeclarationForm, RelationshipForm};
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::check::Scope;
 use super::lowering::AdmittedModel;
 use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
-use crate::model::domain_package::DomainPackageRecord;
+use crate::model::domain_package::{DomainPackageRecord, RelationshipRecord};
 use filament_checked::key::DeclarationKey;
 
 /// The provider's spelling of a declared connection direction.
@@ -49,11 +50,14 @@ fn connection_direction(
     }
 }
 
-fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
+#[implements("FR-218-AC-14", "FR-056-AC-76")]
+fn refusal(protocol: &ProtocolDeclarationForm, cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         // `region::DeclarationRegions::refusal_region` reads the cause's own
         // span.
-        location: Location::root(Origin::Expression),
+        location: Location::root(Origin::TypeDeclaration {
+            name: protocol.name.name.clone(),
+        }),
         cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
     }
 }
@@ -90,10 +94,64 @@ fn kind_label(record: &DomainPackageRecord) -> &'static str {
     }
 }
 
+/// Resolve one target before applying the relationship kind and end checks.
+#[implements("FR-218-AC-14", "FR-056-AC-76")]
+fn relationship_export<'a>(
+    protocol: &ProtocolDeclarationForm,
+    relationship: &RelationshipForm,
+    models: &'a [AdmittedModel],
+    scope: &Scope,
+) -> Result<(&'a AdmittedModel, &'a RelationshipRecord), SemanticCheckRefusal> {
+    let target = &relationship.target;
+    let export = target.name.split_once("::").and_then(|(alias, name)| {
+        let model = scope.declared_model(models, &protocol.name.name, alias)?;
+        Some((model, model.export_candidates(name)))
+    });
+    let Some((model, candidates)) = export.filter(|(_, candidates)| !candidates.is_empty()) else {
+        return Err(refusal(
+            protocol,
+            ProtocolAnchorCause::MissingRelationship {
+                relationship: relationship.name.name.clone(),
+                name: target.name.clone(),
+                span: target.span,
+            },
+        ));
+    };
+    let [export] = candidates.as_slice() else {
+        return Err(refusal(
+            protocol,
+            ProtocolAnchorCause::AmbiguousRelationshipExport {
+                relationship: relationship.name.name.clone(),
+                name: target.name.clone(),
+                candidates: candidates
+                    .iter()
+                    .map(|record| record.key().clone())
+                    .collect(),
+                span: target.span,
+            },
+        ));
+    };
+    let DomainPackageRecord::Relationship(record) = *export else {
+        return Err(refusal(
+            protocol,
+            ProtocolAnchorCause::RelationshipExport {
+                relationship: relationship.name.name.clone(),
+                name: target.name.clone(),
+                required: "relationship",
+                actual: kind_label(export),
+                export: Box::new(export.key().clone()),
+                span: target.span,
+            },
+        ));
+    };
+    Ok((model, record))
+}
+
 /// Every relationship member of `protocol`, checked against the selected
 /// `models` as the protocol's own unit binds their aliases in `scope`
 /// (FR-480 "Selections and imports"), in source order, or the refusals with
 /// their spans.
+#[implements("FR-218-AC-14", "FR-056-AC-76")]
 pub(crate) fn check(
     protocol: &ProtocolDeclarationForm,
     models: &[AdmittedModel],
@@ -115,11 +173,14 @@ pub(crate) fn check(
         for &span in loci {
             refusals.push((
                 span,
-                refusal(ProtocolAnchorCause::Ambiguous {
-                    name: (*name).to_owned(),
-                    loci: loci.clone(),
-                    span,
-                }),
+                refusal(
+                    protocol,
+                    ProtocolAnchorCause::Ambiguous {
+                        name: (*name).to_owned(),
+                        loci: loci.clone(),
+                        span,
+                    },
+                ),
             ));
         }
     }
@@ -127,34 +188,12 @@ pub(crate) fn check(
     let mut checked = Vec::with_capacity(protocol.relationships.len());
     for relationship in &protocol.relationships {
         let target = &relationship.target;
-        let export = target.name.split_once("::").and_then(|(alias, artifact)| {
-            let model = scope.declared_model(models, &protocol.name.name, alias)?;
-            Some((model, model.export(artifact)?))
-        });
-        let Some((model, export)) = export else {
-            refusals.push((
-                target.span,
-                refusal(ProtocolAnchorCause::MissingRelationship {
-                    relationship: relationship.name.name.clone(),
-                    name: target.name.clone(),
-                    span: target.span,
-                }),
-            ));
-            continue;
-        };
-        let DomainPackageRecord::Relationship(record) = export else {
-            refusals.push((
-                target.span,
-                refusal(ProtocolAnchorCause::RelationshipExport {
-                    relationship: relationship.name.name.clone(),
-                    name: target.name.clone(),
-                    required: "relationship",
-                    actual: kind_label(export),
-                    export: Box::new(export.key().clone()),
-                    span: target.span,
-                }),
-            ));
-            continue;
+        let (model, record) = match relationship_export(protocol, relationship, models, scope) {
+            Ok(export) => export,
+            Err(refusal) => {
+                refusals.push((target.span, refusal));
+                continue;
+            }
         };
         let end = |key: &DeclarationKey| model.object_type_id(key).map(ValueType::Reference);
         use crate::model::systems::{ConnectionCheckOutcome, ConnectionOutcome};
@@ -163,13 +202,16 @@ pub(crate) fn check(
                 for failure in failures {
                     refusals.push((
                         target.span,
-                        refusal(ProtocolAnchorCause::ConnectionAdmission {
-                            connection: Box::new(record.key.clone()),
-                            code: failure.code,
-                            cause: failure.cause.as_str(),
-                            detail: failure.detail,
-                            span: target.span,
-                        }),
+                        refusal(
+                            protocol,
+                            ProtocolAnchorCause::ConnectionAdmission {
+                                connection: Box::new(record.key.clone()),
+                                code: failure.code,
+                                cause: failure.cause.as_str(),
+                                detail: failure.detail,
+                                span: target.span,
+                            },
+                        ),
                     ));
                 }
                 continue;
@@ -177,13 +219,16 @@ pub(crate) fn check(
             Some(ConnectionCheckOutcome::Refused(cause)) => {
                 refusals.push((
                     target.span,
-                    refusal(ProtocolAnchorCause::ConnectionAdmission {
-                        connection: Box::new(record.key.clone()),
-                        code: cause.code,
-                        cause: cause.cause.as_str(),
-                        detail: cause.detail,
-                        span: target.span,
-                    }),
+                    refusal(
+                        protocol,
+                        ProtocolAnchorCause::ConnectionAdmission {
+                            connection: Box::new(record.key.clone()),
+                            code: cause.code,
+                            cause: cause.cause.as_str(),
+                            detail: cause.detail,
+                            span: target.span,
+                        },
+                    ),
                 ));
                 continue;
             }
@@ -235,11 +280,14 @@ pub(crate) fn check(
                 None => {
                     refusals.push((
                         target.span,
-                        refusal(ProtocolAnchorCause::Unimplemented {
-                            name: protocol.name.name.clone(),
-                            construct: ProtocolConstructKind::Relationship.label(),
-                            span: target.span,
-                        }),
+                        refusal(
+                            protocol,
+                            ProtocolAnchorCause::Unimplemented {
+                                name: protocol.name.name.clone(),
+                                construct: ProtocolConstructKind::Relationship.label(),
+                                span: target.span,
+                            },
+                        ),
                     ));
                     continue;
                 }

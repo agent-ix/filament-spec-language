@@ -38,6 +38,7 @@ fn world(strengthened: bool) -> World {
 fn safety(world: &World) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -45,7 +46,7 @@ fn safety(world: &World) -> SafetyOutcome {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: Some(protocol_binding()),
+            abstract_protocol_binding: Some(protocol_binding(world)),
             max_depth: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,

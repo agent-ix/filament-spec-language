@@ -1,26 +1,84 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Actual native compensation alternatives over the same fixed observation.
 
+use fsl_foundation::budget::DiagnosticBudget;
 use ix_trace_rs::implements;
 
+use super::admission::ProjectionStop;
 use super::bindings::Binding;
 use super::driver::{self, Configuration, Status as ThreadStatus, ThreadIndex, Trace};
 use super::native::{Effect, EffectData, Kind, Native, Stop};
 use super::producer::{ProducerIndex, Producers, Site};
 use crate::simulation::model::{CandidateCount, OperationRef};
+use crate::simulation::protocol::compensation::ENVIRONMENT_OUTCOMES;
 use crate::simulation::protocol::identity::StepKind;
 use crate::simulation::protocol::program::Template;
 use crate::simulation::protocol::{AttemptFact, ProtocolRefusal, Status};
+use crate::simulation::Footprint;
 
-struct Application {
-    successful: Effect,
-    refused: Effect,
+/// A compensation dispatch can have zero or many successful post-states.
+/// Its environment alternatives read the union of the admitted calls and
+/// never write a model field.
+#[derive(Default)]
+struct Dispatches(Option<Footprint>);
+
+impl Dispatches {
+    #[implements("FR-893-AC-6")]
+    fn admit(
+        &mut self,
+        mut call: Footprint,
+        owner: &DiagnosticBudget,
+    ) -> Result<(), ProjectionStop> {
+        if let Some(previous) = &mut self.0 {
+            driver::work(owner, previous.reads.len().saturating_add(call.reads.len()))?;
+            driver::work(
+                owner,
+                previous.enabling.len().saturating_add(call.enabling.len()),
+            )?;
+            previous.reads.append(&mut call.reads);
+            previous.enabling.append(&mut call.enabling);
+        } else {
+            self.0 = Some(call);
+        }
+        Ok(())
+    }
+
+    #[implements("FR-893-AC-6")]
+    fn reader(self, owner: &DiagnosticBudget) -> Result<Option<Effect>, ProjectionStop> {
+        self.0
+            .map(|footprint| {
+                Effect::new(
+                    EffectData {
+                        footprint,
+                        kind: Kind::Reader,
+                    },
+                    owner,
+                )
+            })
+            .transpose()
+    }
+}
+
+#[implements("FR-893-AC-6")]
+fn outcomes<'a>(
+    reader: Option<&'a Effect>,
+    successes: &'a [Effect],
+) -> impl Iterator<Item = (StepKind, &'static str, &'a Effect)> {
+    reader
+        .into_iter()
+        .flat_map(|effect| ENVIRONMENT_OUTCOMES.map(|(kind, label)| (kind, label, effect)))
+        .chain(
+            successes
+                .iter()
+                .map(|effect| (StepKind::CAttempt, "successful", effect)),
+        )
 }
 
 /// ST-18 always offers the original expiration. At a retry, ST-12's
 /// independently evaluated recovery alternatives coexist with actual attempts.
 /// Operation failures remain native stops, never empty applications.
 #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
+#[implements("FR-893-AC-6")]
 pub(super) fn extend(
     native: &Native<'_, '_, '_>,
     configuration: &Configuration,
@@ -187,16 +245,35 @@ pub(super) fn extend(
         receiver: producers.copy_effective(&template.declaring)?,
         name: &template.operation,
     };
-    let mut applications = driver::reserve(0, 16, native.owner)?;
+    let mut dispatches = Dispatches::default();
+    let mut successes = driver::reserve(0, 8, native.owner)?;
     super::operation::visit_applications(
         native,
         &operation,
         &|_| true,
         producers,
         candidates,
+        |receiver, arguments, producers| {
+            let footprint = native.model.dispatch_footprint(|preconditions| {
+                native.operation_footprint_selecting(
+                    &operation,
+                    receiver,
+                    arguments,
+                    Some(preconditions),
+                    producers,
+                )
+            })?;
+            dispatches.admit(footprint, native.owner)?;
+            Ok(())
+        },
         |outcome, producers| {
-            let footprint =
-                native.operation_footprint_selecting(&operation, &outcome, None, producers)?;
+            let footprint = native.operation_footprint_selecting(
+                &operation,
+                outcome.receiver,
+                outcome.arguments,
+                None,
+                producers,
+            )?;
             let unchanged = native.unchanged_cells(&footprint, &outcome, producers)?;
             let successful = Effect::new(
                 EffectData {
@@ -209,67 +286,46 @@ pub(super) fn extend(
                 },
                 native.owner,
             )?;
-            // ST-16/17 dispatch an enabled invocation but leave native model
-            // state unchanged. They contribute no completed model write.
-            let mut footprint =
-                native.operation_footprint_selecting(&operation, &outcome, None, producers)?;
-            footprint.writes.clear();
-            let refused = Effect::new(
-                EffectData {
-                    footprint,
-                    kind: Kind::Reader,
-                },
-                native.owner,
-            )?;
             super::witness::reserve_one(
-                &mut applications,
+                &mut successes,
                 native.owner,
-                u64::try_from(core::mem::size_of::<Application>())
-                    .map_err(|_| driver::overflow())?,
+                u64::try_from(core::mem::size_of::<Effect>()).map_err(|_| driver::overflow())?,
             )?;
-            applications.push(Application {
-                successful,
-                refused,
-            });
+            successes.push(successful);
             Ok(())
         },
     )?;
     // The original visitor released its unique candidate-counter loan. Each
     // actual successor extension now charges that SAME expansion counter.
-    for application in applications {
+    let reader = dispatches.reader(native.owner)?;
+    for (kind, outcome, effect) in outcomes(reader.as_ref(), &successes) {
         for record in &admitted {
-            for (kind, outcome, effect) in [
-                (StepKind::CFail, "failed", &application.refused),
-                (StepKind::CTimeout, "timed-out", &application.refused),
-                (StepKind::CAttempt, "successful", &application.successful),
-            ] {
-                candidates.charge().map_err(Stop::Expansion)?;
-                let mut next = configuration.copy(native.owner)?;
-                admit_attempt(&mut next, thread, template, native)?;
-                admit_lookups(&next, thread, native)?;
-                let path = &next.threads[thread.0].path;
-                super::lifecycle::get_mut(&mut next.lifecycle, instance, native.owner)?
-                    .record_compensation_attempt(
-                        path,
-                        template,
-                        || Binding::Produced(*record),
-                        || *record,
-                        outcome,
-                    );
-                next.threads[thread.0].control.retry_compensation(index);
-                native.observe_summary(&mut next, thread, effect, producers)?;
-                trace(
-                    native,
-                    &mut next,
-                    thread,
-                    Some(*record),
-                    kind,
-                    Some(effect.copy(native.owner)?),
-                )?;
-                super::topology::normalize(&mut next, native.program, native.owner)?;
-                super::witness::reserve_one(&mut alternatives, native.owner, 256)?;
-                alternatives.push(next);
-            }
+            candidates.charge().map_err(Stop::Expansion)?;
+            let mut next = configuration.copy(native.owner)?;
+            admit_attempt(&mut next, thread, template, native)?;
+            admit_lookups(&next, thread, native)?;
+            let path = &next.threads[thread.0].path;
+            super::lifecycle::get_mut(&mut next.lifecycle, instance, native.owner)?
+                .record_compensation_attempt(
+                    path,
+                    template,
+                    || Binding::Produced(*record),
+                    || *record,
+                    outcome,
+                );
+            next.threads[thread.0].control.retry_compensation(index);
+            native.observe_summary(&mut next, thread, effect, producers)?;
+            trace(
+                native,
+                &mut next,
+                thread,
+                Some(*record),
+                kind,
+                Some(effect.copy(native.owner)?),
+            )?;
+            super::topology::normalize(&mut next, native.program, native.owner)?;
+            super::witness::reserve_one(&mut alternatives, native.owner, 256)?;
+            alternatives.push(next);
         }
     }
     Ok(alternatives)
@@ -800,5 +856,49 @@ protocol Undoable using p over (c: M::Cell) on origin {
             &mut |_, _| Ok(())
         )
         .unwrap_or_else(|_| panic!("finish changes original instance contour")));
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+    use crate::simulation::Location;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-893-AC-6")]
+    #[test]
+    fn compensation_dispatch_history_merges_reads_without_a_success() {
+        let request = filament_exact::Cancel::new();
+        let owner = DiagnosticBudget::new(10_000_000, super::super::source_tests::LIMITS, &request);
+        let mut dispatches = Dispatches::default();
+        assert_eq!(outcomes(None, &[]).count(), 0);
+        let field = |name: &str| Location::AnyField {
+            field: filament_checked::key::DeclarationKey {
+                package: "M".into(),
+                node: name.into(),
+            },
+        };
+        for name in ["x", "y"] {
+            let call = Footprint {
+                reads: [field(name)].into(),
+                writes: Default::default(),
+                enabling: [field(name)].into(),
+            };
+            dispatches.admit(call, &owner).expect("dispatch");
+        }
+        let reader = dispatches.reader(&owner).expect("reader");
+        let alternatives = outcomes(reader.as_ref(), &[]).collect::<Vec<_>>();
+        assert_eq!(alternatives.len(), 2);
+        for ((kind, label, effect), expected) in alternatives.into_iter().zip([
+            (StepKind::CFail, "failed"),
+            (StepKind::CTimeout, "timed-out"),
+        ]) {
+            assert_eq!((kind, label), expected);
+            assert!(matches!(effect.data().kind, Kind::Reader));
+            let footprint = &effect.data().footprint;
+            assert_eq!(footprint.reads, [field("x"), field("y")].into());
+            assert_eq!(footprint.enabling, footprint.reads);
+            assert!(footprint.writes.is_empty());
+        }
     }
 }

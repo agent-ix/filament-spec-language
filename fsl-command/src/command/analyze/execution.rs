@@ -200,6 +200,7 @@ impl super::AnalyzeExecution<'_> {
     /// premise supplies binding authority or replenishes native work allowances.
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    #[implements("FR-287-AC-15")]
     pub fn settle_composition(
         &self,
         request_index: u64,
@@ -210,6 +211,7 @@ impl super::AnalyzeExecution<'_> {
         let dependencies = self.composition_dependency_graphs(request_index)?;
         let fail = |refusal| {
             Box::new(crate::command::RunError::new(
+                fsl_replay::Operation::Analyze,
                 crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
                 self.sources.clone(),
             ))
@@ -242,6 +244,7 @@ impl super::AnalyzeExecution<'_> {
 
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    #[implements("FR-287-AC-15")]
     fn composition_dependency_graphs(
         &self,
         request_index: u64,
@@ -256,6 +259,7 @@ impl super::AnalyzeExecution<'_> {
         };
         result.map_err(|refusal| {
             Box::new(crate::command::RunError::new(
+                fsl_replay::Operation::Analyze,
                 crate::command::RunCause::AnalyzeComposition(Box::new(refusal)),
                 self.sources.clone(),
             ))

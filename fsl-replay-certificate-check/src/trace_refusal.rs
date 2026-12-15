@@ -350,6 +350,12 @@ pub enum ModelTraceRefusal {
         /// The replayed send record.
         replayed: Box<SendRecord>,
     },
+    /// A finish records a different summary from the original instance's pre-state.
+    #[error("stale_dependency/content-mismatch: recovery summary differs on finish step {step}")]
+    RecoverySummary {
+        /// The step's zero-based index in the prefix.
+        step: usize,
+    },
     /// A step whose carried post-state memory component differs from the
     /// one replay recomputes, or that carries none where one is recomputed
     /// (ADR-025 MK-2, FR-227).
@@ -461,6 +467,7 @@ impl ModelTraceRefusal {
             | Self::TerminalDeclaration(_)
             | Self::PostState { .. }
             | Self::SendRecord { .. }
+            | Self::RecoverySummary { .. }
             | Self::MemoryComponent { .. } => Code::StaleDependency,
             Self::FairnessSet { .. } | Self::ProtocolFairnessSet { .. } => Code::StaleDependency,
             Self::HyperProjected | Self::PendingClauseForm { .. } => Code::UnsupportedConstruct,
@@ -536,6 +543,7 @@ impl ModelTraceRefusal {
             | Self::ProtocolFairnessSet { .. }
             | Self::PostState { .. }
             | Self::SendRecord { .. }
+            | Self::RecoverySummary { .. }
             | Self::MemoryComponent { .. } => "content-mismatch",
             Self::HyperProjected | Self::PendingClauseForm { .. } => "not-yet-implemented",
             Self::Protocol(refusal) => refusal.cause(),

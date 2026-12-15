@@ -76,7 +76,13 @@ false when they replay it.
   to `(s', v')` when `t`'s data precondition holds at `s`, a convex part of
   its guard holds at `v`, `s'` is an FR-120 post-state, `v'` is `v` with
   `t`'s resets applied, and every time invariant whose predicate holds at
-  `s'` holds at `v'`.
+  `s'` holds at `v'`. Each guard predicate SHALL bind `self` to the
+  receiver of `t`, its ordinary data parameters to the corresponding FR-120
+  arguments in declaration order, and its element binders to the selected
+  elements after those arguments. An unused argument does not change the
+  binding of a later argument. A `Clock` parameter denotes its FR-230 place
+  and consumes no data argument. FR-185's prohibition on reading a random
+  parameter in a precondition still applies.
 
 ### Behaviours, positions and time stamps
 
@@ -122,6 +128,7 @@ false when they replay it.
 | FR-231-AC-2 | Over the `Rpc` unit with `urgent when self.phase = Waiting` added, no positive delay is admissible after `send`. A behaviour of `Rpc` that ends at `Replied` reads under infinite-trace as the stutter step repeated after positive delays, and `always holds(c.phase != Waiting)` evaluated from position 2 over it is `true`; under event-position false-extension the execution closes at position 2. | Test (TC-686) |
 | FR-231-AC-3 | A digital model `time tick tick period 5 ms` whose operations are `tick` and `work` gives the trace `work, tick, work, tick` the time stamps `0, 0, 5, 5, 10`. A behaviour of it that ends at a terminal state diverges through the stutter step counted as `tick`. | Test (TC-686) |
 | FR-231-AC-4 | An ADR-018 claim `always holds(not c.late)` under infinite-trace over the timed `Rpc` subject evaluates on a timed trace exactly as on the same positions with time stamps removed, and a claim atom `c.x <= 3 ms` reads the position's clock valuation. | Test (TC-686) |
+| FR-231-AC-5 | At `self.x = 1 ms`, the guard `flag and self.x >= 1 ms` enables only the true Boolean argument. Omitting `flag` from the guard enables both values. For `work(c: Clock, a: Boolean, b: Boolean)` with `b and c >= 1 ms`, both values of `a` enable the step only when `b` is true and the bound place satisfies the clock constraint. A reset of `c` resets that place. For a bounded collection and an unbounded collection with the same live elements, `exists(e in self.ts: flag and e.n = 2 and e.x >= 1 ms)` requires a true argument and a single live element satisfying both tests. | Test |
 
 ## Dependencies
 

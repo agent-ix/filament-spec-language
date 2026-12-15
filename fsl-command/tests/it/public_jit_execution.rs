@@ -12,7 +12,7 @@ use fsl_command::outcome_format::outcome_document_bytes;
 use fsl_eval::execution::{Interpreter, SuppliedBackends};
 use fsl_foundation::Setting;
 use fsl_jit::take_integer_arithmetic_calls_for_test as arithmetic;
-use fsl_replay::{spine::RunRefusal, Operation};
+use fsl_replay::spine::RunRefusal;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -84,10 +84,9 @@ fn check_add(result: &RunResult) -> Vec<u8> {
 
 fn refusal(error: &RunError, exit: u8, code: &str, cause: &str) -> Value {
     assert_eq!(error.category().exit_code(), exit, "{error:?}");
-    let document: Value = serde_json::from_slice(
-        &outcome_document_bytes(&error.outcome_document(Operation::Execute)).unwrap(),
-    )
-    .unwrap();
+    let document: Value =
+        serde_json::from_slice(&outcome_document_bytes(&error.outcome_document()).unwrap())
+            .unwrap();
     assert_eq!(document.get("result"), Some(&Value::Null), "{document}");
     assert_eq!(document["diagnostics"].as_array().unwrap().len(), 1);
     let diagnostic = &document["diagnostics"][0];

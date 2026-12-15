@@ -662,6 +662,63 @@ fn package_retx_claim_matches_source_route(
     );
 }
 
+/// The data predicate is the second argument itself. Both values of the
+/// first argument must be possible, and neither can stand in for the second.
+#[trace("FR-231-AC-5")]
+#[test]
+fn package_timed_guard_reads_the_second_boolean_argument() {
+    use crate::timed_world::{boolean_parameter, document, unit_text, DENSE, PACKAGE};
+
+    let ws = Workspace::new("timed-package-guard-argument");
+    let mut model: Value =
+        serde_json::from_slice(&document(&["x"], &[("work", &["late", "inflight"])]))
+            .expect("timed model");
+    model["types"][1]["operations"][0]["params"] = json!([
+        boolean_parameter("work", "a"),
+        boolean_parameter("work", "b")
+    ]);
+    let unit = direct_package_milliseconds(unit_text(
+        PACKAGE,
+        crate::zone_search::TIMED,
+        &format!(
+            "{DENSE}\
+             pre Ready using v on M::Call::work {{ b and self.x >= 1 ms }}\n\
+             post Done using v on M::Call::work {{ self.late = a and self.inflight = b }}\n\
+             possible FirstFalse using v over (c: M::Call) {{ not c.late and c.inflight }}\n\
+             possible FirstTrue using v over (c: M::Call) {{ c.late and c.inflight }}\n\
+             possible SecondFalse using v over (c: M::Call) {{ c.late and not c.inflight }}\n"
+        ),
+    ));
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &serde_json::to_vec(&model).expect("model JSON"),
+        &[rpc_snapshot()],
+        json!({"items": [
+            {"claim": "FirstFalse"}, {"claim": "FirstTrue"}, {"claim": "SecondFalse"}
+        ]}),
+    );
+    let source = analyze(&source_path);
+    let request: Value = serde_json::from_slice(&std::fs::read(&source_path).expect("request"))
+        .expect("request JSON");
+    let (members, _) = package_selection(&ws, &request["request"]);
+    let package = analyze(
+        &ws.write(
+            "package-guard-argument.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    assert_eq!(package.exit, source.exit, "{}", package.document());
+    for (index, expected) in ["proved", "proved", "refuted"].into_iter().enumerate() {
+        let item = source.item(index);
+        assert_eq!(label(&item), expected, "{}", source.document());
+        assert_eq!(package.item(index)["record"], item["record"]);
+        assert_eq!(package.item(index)["certificate"], item["certificate"]);
+    }
+}
+
 /// FR-940-AC-39: each package guard disjunct keeps its own data predicate,
 /// matching the source route on the same timed model.
 #[trace("FR-940-AC-39")]

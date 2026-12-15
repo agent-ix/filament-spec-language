@@ -368,10 +368,8 @@ fn analyze(directory: &Path, request: Value, replay_input_bytes: u64) -> (u8, Va
         Err(error) => (
             error.category().exit_code(),
             serde_json::from_slice(
-                &fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(fsl_replay::Operation::Analyze),
-                )
-                .unwrap(),
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .unwrap(),
             )
             .unwrap(),
         ),

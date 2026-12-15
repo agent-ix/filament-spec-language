@@ -1605,7 +1605,7 @@ fn replay_under_work(
 
 /// FR-255-AC-57 and FR-255-AC-58: the caller's `i2.work_units` reaches the replay re-read. At
 /// a bound below what the re-read charges it refuses, naming `i2.work_units`
-/// with the bound and the attempted count (the published default of 1000000
+/// with the bound and the attempted count (the published default
 /// would have admitted it); at a raised bound the counterexample replays.
 #[trace("FR-255-AC-57", "FR-255-AC-58")]
 #[test]

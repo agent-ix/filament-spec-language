@@ -1399,7 +1399,6 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
 #[test]
 fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
     use fsl_foundation::Setting;
-    use fsl_replay::Operation;
 
     let directory = tempfile::tempdir().unwrap();
     let request = write(
@@ -1448,17 +1447,13 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
     assert!(provider_error.cause.is_incomplete());
     assert_eq!(provider_error.category().exit_code(), 22);
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &provider_error.outcome_document(Operation::Execute),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&provider_error.outcome_document())
+            .unwrap(),
     )
     .unwrap();
     let plain_outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &plain_error.outcome_document(Operation::Execute),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&plain_error.outcome_document())
+            .unwrap(),
     )
     .unwrap();
     assert_eq!(

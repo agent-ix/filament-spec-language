@@ -517,10 +517,8 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
         .expect_err("one byte above the configured limit stops intake");
         assert_eq!(error.category().exit_code(), 22);
         let outcome: Value = serde_json::from_slice(
-            &fsl_command::outcome_format::outcome_document_bytes(
-                &error.outcome_document(fsl_replay::Operation::Execute),
-            )
-            .unwrap(),
+            &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .unwrap(),
         )
         .unwrap();
         assert_eq!(outcome["category"], "incomplete", "{outcome}");

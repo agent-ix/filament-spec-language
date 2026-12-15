@@ -906,20 +906,14 @@ fn without_delivery(entry: &Entry) -> Enc {
     encoded
 }
 
+#[implements("FSpec-FR-425-AC-15")]
 fn entry_with_labels(
     entry: &Entry,
     message: &MessageOccurrence,
     delivery: u64,
     typing: Typing<'_>,
 ) -> Enc {
-    Enc::tagged(
-        "queue-entry",
-        vec![
-            ("message", message.enc()),
-            ("delivery", Enc::text(delivery.to_string())),
-            ("payload", value_enc(&entry.payload, typing)),
-        ],
-    )
+    super::identity::shape::queue_entry(message, delivery, value_enc(&entry.payload, typing))
 }
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]

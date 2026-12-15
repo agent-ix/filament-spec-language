@@ -13,9 +13,17 @@ use crate::refinement_liveness_support::{
 };
 
 /// The operation identities of `payload`'s stem and of its loop.
-fn stem_and_loop(payload: &TemporalCounterexample) -> (Vec<String>, Vec<String>) {
+fn stem_and_loop(
+    payload: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
+) -> (Vec<String>, Vec<String>) {
     let entry = payload.lasso.as_ref().expect("a lasso").entry;
-    let identity = |step: &fsl_replay::ModelStep| step.transition.operation().to_owned();
+    let identity = |step: &fsl_replay::ModelStep<fsl_replay::ConcreteTransition>| {
+        step.transition
+            .application()
+            .expect("model step")
+            .operation()
+            .to_owned()
+    };
     (
         payload.prefix[..entry].iter().map(identity).collect(),
         payload.prefix[entry..].iter().map(identity).collect(),

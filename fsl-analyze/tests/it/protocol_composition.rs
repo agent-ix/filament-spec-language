@@ -2,6 +2,9 @@
 //! FR-636 (TC-1596): a supplied finite protocol trace replays through
 //! `fsl analyze`, and channel capacity under a parallel join is analyzed.
 
+mod shape;
+mod strict;
+
 use base64::Engine as _;
 use fsl_eval::model_subject::RoleBinding;
 use fsl_eval::simulation::model::ModelSystem;
@@ -91,6 +94,9 @@ pub(crate) fn order_steps_for_protocol_with_roles_selecting(
         if let Some(record) = transition.send_record() {
             step["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(record)
                 .expect("the record is spelled");
+        }
+        if let Some(summary) = transition.finished_recovery_summary() {
+            step["recovery_summary"] = json!(summary);
         }
         steps.push(step);
         state = post;
@@ -243,14 +249,61 @@ fn replay_requests_with_the_same_trace_identity_keep_their_own_files() {
     );
 }
 
+#[trace("FR-941-AC-9", "FR-217-AC-12")]
+#[test]
+fn a_supplied_finish_replays_only_with_its_pre_state_recovery_summary() {
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    assert!(steps[2]["transition"].get("recovery_summary").is_none());
+    assert_eq!(steps[2]["recovery_summary"], "untriggered");
+    let trace = trace_document("finish", &steps);
+    let item = replay_item("finish", &trace).item(0);
+    assert_eq!(label(&item), "proved", "{item}");
+    for (name, position, replacement, cause) in [
+        ("missing", 2, None, "missing-member"),
+        ("stray", 1, Some(json!("untriggered")), "unknown-member"),
+        ("null", 2, Some(Value::Null), "wrong-value-kind"),
+        ("stale", 2, Some(json!("recovered")), "invalid-value"),
+    ] {
+        let mut altered = steps.clone();
+        let step = &mut altered[position];
+        if let Some(value) = replacement {
+            step["recovery_summary"] = value;
+        } else {
+            step.as_object_mut().unwrap().remove("recovery_summary");
+        }
+        let item = replay_item(name, &trace_document(name, &altered)).item(0);
+        assert_eq!(label(&item), "declined", "{item}");
+        let diagnostic = &item["record"]["diagnostic"];
+        assert_eq!(diagnostic["cause"], cause, "{item}");
+        assert_eq!(diagnostic["detail"]["position"], position, "{item}");
+        if name != "stale" {
+            assert_eq!(
+                diagnostic["detail"]["path"],
+                format!("/prefix/{position}/recovery_summary")
+            );
+            assert!(fsl_replay::outcome::read_protocol_step(&altered[position], "/step").is_err());
+        }
+    }
+}
+
 /// FR-636-AC-3: a supplied trace of `Placed`, `Got` and `Ship` settles
 /// `proved`; a supplied trace beginning with `Got` settles `declined`
 /// `invalid-input` naming step 0. The steps are spelled as FSpec FR-433
 /// spells them (FR-636 "Decision").
 #[trace("TC-1596", "FR-636-AC-3")]
+#[trace("FR-217-AC-12", "FR-941-AC-9")]
 #[test]
 fn a_supplied_trace_replays_or_is_declined_at_its_step() {
     let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    let sent = &steps[0]["transition"];
+    let received = &steps[1]["transition"];
+    assert!(sent["record"].is_object() && sent["message"].is_object());
+    assert_eq!(sent["record"], steps[0]["send_record"]["payload"]);
+    assert_eq!(received["record"], sent["record"]);
+    assert_eq!(received["message"], sent["message"]);
+    assert_eq!(received["delivery"], "0");
+    assert!(steps[2]["transition"].get("recovery_summary").is_none());
+    assert_eq!(steps[2]["recovery_summary"], "untriggered");
     let good = replay_item("good", &trace_document("good", &steps));
     let item = good.item(0);
     assert_eq!(label(&item), "proved", "{item}");

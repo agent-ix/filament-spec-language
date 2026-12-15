@@ -179,7 +179,7 @@ fn fixture(
     }
     if related {
         document["relationships"] = json!([{
-            "relationship": tc1070::model::id("relationship/owns"),
+            "relationship": tc1070::model::id("relationship/Node-owns-Node"),
             "complete": true,
             "instances": [{
                 "source": {"population": tc1070::model::id("nodes"), "key": "node-2"},
@@ -623,8 +623,8 @@ fn a_duplicate_delivery_applies_its_effect_once() {
                 assert_eq!(effect.ordinal(), 0);
                 let identity = fsl_eval::simulation::protocol::transition_json(transition)
                     .expect("effect identity serializes");
-                assert!(identity.get("business_effect").is_some());
-                assert!(identity.get("record").is_none(), "payload is not identity");
+                assert_eq!(identity["effect_occurrence"]["type"], "effect-occurrence");
+                assert!(identity.get("record").is_some());
             }
         }
     }
@@ -704,7 +704,7 @@ fn a_redelivered_review_acknowledgement_establishes_one_effect_identity() {
                 assert_eq!(effect.ordinal(), 0);
                 let identity = fsl_eval::simulation::protocol::transition_json(transition)
                     .expect("effect identity serializes");
-                let current_identity = identity["business_effect"].clone();
+                let current_identity = identity["effect_occurrence"].clone();
                 if let Some(effect_identity) = &effect_identity {
                     assert_eq!(effect_identity, &current_identity);
                 } else {

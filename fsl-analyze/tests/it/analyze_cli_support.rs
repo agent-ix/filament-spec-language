@@ -63,7 +63,7 @@ impl Run {
             Err(error) => Self {
                 exit: i32::from(error.category().exit_code()),
                 stdout: fsl_command::outcome_format::outcome_document_bytes(
-                    &error.outcome_document(fsl_replay::Operation::Analyze),
+                    &error.outcome_document(),
                 )
                 .expect("the edge writer serializes the outcome document"),
             },
@@ -636,10 +636,8 @@ pub(crate) fn analyze_under(request: &Path, settings: &[(fsl_foundation::Setting
         },
         Err(error) => Run {
             exit: i32::from(error.category().exit_code()),
-            stdout: fsl_command::outcome_format::outcome_document_bytes(
-                &error.outcome_document(fsl_replay::Operation::Analyze),
-            )
-            .expect("the edge writer serializes the outcome document"),
+            stdout: fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .expect("the edge writer serializes the outcome document"),
         },
     }
 }

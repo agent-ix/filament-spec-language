@@ -18,6 +18,7 @@ use fsl_analyze::analyze::document::{
     PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
+use fsl_analyze::protocol_analysis::SuppliedTrace;
 use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
 use fsl_foundation::serde_object::Object;
@@ -147,6 +148,7 @@ mod receipt_failure_tests {
             location: None,
         });
         let error = RunError {
+            operation: fsl_replay::Operation::Analyze,
             recording_retained: None,
             cause: native_construction_shared_cause(Arc::clone(&source)),
             sources: crate::Sources::default(),
@@ -155,10 +157,8 @@ mod receipt_failure_tests {
             panic!("the original shared source must remain retained");
         };
         assert!(Arc::ptr_eq(retained, &source));
-        let document = crate::outcome_format::outcome_document_value(
-            &error.outcome_document(fsl_replay::Operation::Analyze),
-        )
-        .expect("the original allocation has its native diagnostic");
+        let document = crate::outcome_format::outcome_document_value(&error.outcome_document())
+            .expect("the original allocation has its native diagnostic");
         assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
         assert_eq!(
@@ -169,6 +169,7 @@ mod receipt_failure_tests {
 
         let source = Arc::new(ClauseOutcome::NotBoolean);
         let error = RunError {
+            operation: fsl_replay::Operation::Analyze,
             recording_retained: None,
             cause: native_construction_shared_cause(Arc::clone(&source)),
             sources: crate::Sources::default(),
@@ -188,14 +189,13 @@ mod receipt_failure_tests {
         // Typed failure-boundary projection; host allocator exhaustion is
         // deliberately not induced. This is the actual intake error adapter.
         let error = RunError::new(
+            fsl_replay::Operation::Analyze,
             receipt_failure(ReceiptError::Allocation { requested: 8193 }),
             crate::Sources::default(),
         );
         assert_eq!(error.category().exit_code(), 22);
-        let document = crate::outcome_format::outcome_document_value(
-            &error.outcome_document(fsl_replay::Operation::Analyze),
-        )
-        .unwrap();
+        let document =
+            crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
         assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(document["diagnostics"][0]["cause"], "allocation-failed");
         assert_eq!(
@@ -204,14 +204,13 @@ mod receipt_failure_tests {
         );
         assert_eq!(document["last_stage"], serde_json::Value::Null);
         let error = RunError::new(
+            fsl_replay::Operation::Analyze,
             receipt_failure(ReceiptError::Fault),
             crate::Sources::default(),
         );
         assert_eq!(error.category().exit_code(), 30);
-        let document = crate::outcome_format::outcome_document_value(
-            &error.outcome_document(fsl_replay::Operation::Analyze),
-        )
-        .unwrap();
+        let document =
+            crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
         assert_eq!(document["diagnostics"][0]["code"], "runtime_invariant");
     }
 }
@@ -424,11 +423,13 @@ impl PreparedAnalyze {
 /// `invalid-request` for a malformed, wrong-format or unknown-member
 /// request; FR-026's resource causes for a byte or file limit; the source
 /// refusal of an unreadable program.
+#[implements("FR-287-AC-15")]
 pub fn prepare_analyze(
     path: &Path,
     limits: RunLimits,
 ) -> std::result::Result<PreparedAnalyze, Box<RunError>> {
-    super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
+    let operation = fsl_replay::Operation::Analyze;
+    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
         prepare_bytes(directory, bytes, limits)
     })
 }
@@ -1557,6 +1558,7 @@ pub fn analyze_with_providers_and_limits(
     reason = "The established analyze command arguments plus one scoped visitor preserve direct ownership and call-site parity."
 )]
 #[implements("FR-620-AC-20")]
+#[implements("FR-287-AC-15")]
 pub fn with_analyze_execution<R>(
     path: &Path,
     limits: RunLimits,
@@ -1571,12 +1573,17 @@ pub fn with_analyze_execution<R>(
         .require(super::limits::LimitedOperation::Analyze)
         .map_err(|mismatch| {
             Box::new(RunError::new(
+                fsl_replay::Operation::Analyze,
                 invalid("limits", mismatch.to_string()),
                 crate::Sources::default(),
             ))
         })?;
-    super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
-        match read(
+    let operation = fsl_replay::Operation::Analyze;
+    super::with_request_limits(
+        operation,
+        path,
+        limits.request_bytes,
+        |directory, bytes| match read(
             directory,
             bytes,
             limits,
@@ -1603,8 +1610,8 @@ pub fn with_analyze_execution<R>(
                 fsl_replay::Operation::Analyze,
                 visit,
             ),
-        }
-    })
+        },
+    )
 }
 
 /// The scoped command execution over its original admitted source owners.
@@ -1726,6 +1733,7 @@ impl<'a> AnalyzeExecution<'a> {
     reason = "The Prove entry forwards the command limits and original provider and cancellation inputs."
 )]
 #[implements("FSpec-FR-833-AC-2")]
+#[implements("FR-287-AC-15")]
 pub(super) fn run_prove(
     path: &Path,
     limits: RunLimits,
@@ -1740,13 +1748,14 @@ pub(super) fn run_prove(
         .require(super::limits::LimitedOperation::Prove)
         .map_err(|mismatch| {
             Box::new(RunError {
+                operation: fsl_replay::Operation::Prove,
                 recording_retained: None,
                 cause: invalid("limits", mismatch.to_string()),
                 sources: crate::Sources::default(),
             })
         })?;
     let operation = fsl_replay::Operation::Prove;
-    super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
+    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
         let (input, mut intake) = match read(
             directory,
             bytes,
@@ -3412,6 +3421,7 @@ type PopulationPaths = std::collections::BTreeMap<DocumentRef, std::sync::Arc<st
 /// its authority/identity key.
 #[implements("FR-620-AC-17", "FR-071-AC-33")]
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
+#[implements("FR-941-AC-12")]
 pub(super) fn read_documents(
     intake: &mut super::Intake<'_>,
     selections: &[wire::DocumentFileSelection],
@@ -3484,30 +3494,21 @@ pub(super) fn read_documents(
                 .map(str::to_owned);
             let identity = parsed
                 .get("identity")
-                .map(|value| read_provisioned_document_identity(format.as_deref(), value))
-                .transpose()
-                .map_err(|error| {
-                    invalid(
-                        &format!("/documents/{position}/identity"),
-                        format!("document identity is malformed: {error}"),
-                    )
-                })?;
+                .map(|value| provisioned_identity(position, format.as_deref(), value, false))
+                .transpose()?;
             (format, identity)
         };
-        let stated_identity = match &document.identity {
-            Some(value) => Some(
-                serde_json::from_value::<fsl_analyze::analyze::document::DocumentSelection>(
-                    value.clone(),
-                )
-                .map_err(|error| {
-                    invalid(
-                        &format!("/documents/{position}/identity"),
-                        format!("document identity is malformed: {error}"),
-                    )
-                })?,
-            ),
-            None => None,
-        };
+        if format.as_deref() == Some(SuppliedTrace::FORMAT) && declared_identity.is_none() {
+            return Err(invalid(
+                &format!("/documents/{position}/identity"),
+                "a supplied protocol trace must declare its identity",
+            ));
+        }
+        let stated_identity = document
+            .identity
+            .as_ref()
+            .map(|value| provisioned_identity(position, format.as_deref(), value, true))
+            .transpose()?;
         if format.as_deref() == Some("filament.state.snapshot/v1") && document.identity.is_some() {
             return Err(invalid(
                 &format!("/documents/{position}/identity"),
@@ -3607,6 +3608,31 @@ enum DocumentIdentityError {
     Shape(#[from] serde_json::Error),
     #[error("invocation identity labels must be nonempty")]
     EmptyLabel,
+}
+
+#[implements("FR-941-AC-12")]
+fn provisioned_identity(
+    position: usize,
+    format: Option<&str>,
+    value: &serde_json::Value,
+    wrapper: bool,
+) -> std::result::Result<fsl_analyze::analyze::document::DocumentSelection, RunCause> {
+    if format == Some(SuppliedTrace::FORMAT) {
+        return SuppliedTrace::read_identity(value).map_err(|defect| {
+            invalid(
+                &format!("/documents/{position}{}", defect.path()),
+                format!("document identity is malformed: {}", defect.cause()),
+            )
+        });
+    }
+    read_provisioned_document_identity(if wrapper { None } else { format }, value).map_err(
+        |error| {
+            invalid(
+                &format!("/documents/{position}/identity"),
+                format!("document identity is malformed: {error}"),
+            )
+        },
+    )
 }
 
 fn read_provisioned_document_identity(

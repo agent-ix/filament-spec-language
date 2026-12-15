@@ -156,6 +156,20 @@ in a model unit is one segment. Clause bodies (`block`) are FSL expressions
 over `self`, the operation's parameters, `result` and `pre(...)`, exactly as
 a state clause on the declaring type reads them (FR-104).
 
+An invariant declared on a model-unit type is a type-level invariant under
+FR-366. A run request selects it with a `value_invariants` entry inside
+`items.selections`, not by a unit state-clause name. When a named clause selection names that invariant
+and the consuming unit declares no state clause of the same name, the
+compiler SHALL preserve FR-109's `missing_declaration`/`missing-name` refusal
+at `select`. Its message SHALL explain that only unit state clauses are
+selected by name and explain the type-invariant selection placement: put
+`{"value_invariants":{"snapshot":"current"}}` in `items.selections`.
+
+This guidance applies only to ordinary `Clause` and `ClauseWithPath`
+selections. A missing function or temporal selection, or a report projected
+without its selection, SHALL retain its existing missing-name record
+without this state-clause guidance.
+
 ### Compilation
 
 The compiler SHALL map each declaration to the document node FSpec FR-154
@@ -234,6 +248,15 @@ from its type name through its closing `]`. A collision with an authored or
 another generated type identity SHALL refuse under the existing
 `ambiguous_declaration`/`ambiguous-name` rule, at that inline type span,
 with no document written.
+
+An inline bounded Integer operation parameter or result SHALL use the same
+scalar-and-constraints representation and source-span rules. Its generated
+type identity is `ix://<domain>/<Owner><U(operation)>Parameter<U(parameter)>`
+for a parameter and `ix://<domain>/<Owner><U(operation)>Result` for a result.
+`Owner` is the declaring type name and `U` is the capitalized slug used by
+FCD FR-095's constrained-field identity convention. These generated types
+participate in the same declaration collision check as bounded field types;
+the compiler SHALL NOT widen a bounded parameter or result to native Integer.
 
 ### Systems declarations and endpoint qualifiers
 
@@ -400,6 +423,8 @@ checked package (FR-810).
 | FR-710-AC-12 | In TC-3013's source model, replacing `SysPump.PumpOut` by `Missing.PumpOut` or `SysPump.Missing` refuses `missing_declaration`/`missing-name` at `Missing`; `Sys.PumpOut` refuses `invalid_model_binding`/`wrong-export` at `Sys` requiring Part; `SysPump.Flow` refuses the same at `Flow` requiring Port; and `SysTank.PumpOut` refuses `invalid_model_binding`/`malformed-declaration` at `SysTank`, retaining `PumpOut`, written owner `SysTank` and declared owner `SysPump`. The equivalent mutations of the target end refuse at that end. Each refusal is located in the model source and produces no document. | Test |
 | FR-710-AC-13 | A model unit declaring `abstract object Shape { }`, `object Circle extends Shape { }` and `population shapes: Shape;` compiles to a document whose `Shape` type carries `abstract` `true` and whose `Circle` type carries no `abstract` member. A `native-run/1` clause request over a snapshot of `shapes` with an object of type `ix://<domain>/Shape` refuses `invalid_runtime_input`/`abstract-instance` (exit `20`); the same snapshot with an object of type `Circle` admits (exit `0`). | Test |
 | FR-710-AC-14 | A `native-run/1` request selecting the AC-1 model unit with file `sub/../shop.fsl`, where `sub` exists and the file resolves inside the request directory, returns the same successful call result as `shop.fsl` and the compiled `semantic-ir/2.0.0` document. Invoking that request from different process working directories gives equal results. Fixed source bytes and labels at the same-file locators `models/shop.fsl` and `sub/../models/shop.fsl` give equal compiled bytes with origin path `models/shop.fsl`, retaining both offered display paths. With those bytes and labels at `other/shop.fsl`, only the origin and source-span path members differ. `models/./shop.fsl` and a backslash spelling normalize to `models/shop.fsl`; `../x.fsl` and an absolute local operand take the filename fallback, preserving root/leading-parent status until that step, and are read exactly as the request layer permits. Every case retains the offered authority, identity, exact source bytes and raw authored display path. | Test |
+| FR-710-AC-15 | A model unit declaring `object Order { total: Integer; operation set(n: Int[0,9]) modifies self.total; operation get(): Int[0,9]; } population orders: Order;` compiles to an admitted document whose parameter and result name generated integer definitions `ix://<domain>/OrderSetParameterN` and `ix://<domain>/OrderGetResult`, each retaining inclusive bounds `[0,9]`, the offered source identity and the inline `Int[0,9]` span, including on each constraint. Repeated compilation gives equal bytes. Through `native-run/1`, a unit precondition on `set` with argument `4` succeeds; argument `10` refuses at admission with `invalid_runtime_input`/`invalid-value` under FR-106 check 10. The compiled `semantic-ir/2.0.0` route gives equal results. An authored declaration colliding with either generated identity refuses `ambiguous_declaration`/`ambiguous-name` at the inline type span, with no document. | Test |
+| FR-710-AC-16 | A model unit declaring `object Order { total: Integer; invariant Bounded { self.total >= 0 }; } population orders: Order;` is supplied to a unit that declares no state clause `Bounded`. Through `native-run/1`, a named clause selection `Bounded` refuses at `select`, exit `20`, with `missing_declaration`/`missing-name` and a message explaining that only unit state clauses are selected by name and directing callers to put `{"value_invariants":{"snapshot":"current"}}` in `items.selections`. That selection over the same model and snapshot reports `ix://<domain>/Order/Bounded` and the object's runtime path: `success`, exit `0`, for `total` `1`, and `violation`, exit `10`, for `total` `-1`. | Test |
 
 ## Dependencies
 
