@@ -2528,9 +2528,10 @@ fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
         PackageRunError::Pending(_) | PackageRunError::Policy(_) => true,
         PackageRunError::Input(form) => !matches!(
             form,
-            fsl_eval::simulation::model::PendingPackageForm::World(
-                fsl_package::BareSelectionFailure::NativeJoin(_)
-            )
+            fsl_eval::simulation::model::PendingPackageForm::Preparation(_)
+                | fsl_eval::simulation::model::PendingPackageForm::World(
+                    fsl_package::BareSelectionFailure::NativeJoin(_)
+                )
         ),
         _ => false,
     }
@@ -3957,3 +3958,6 @@ fn loop_proof_projection_requires_fallback(
 
 #[cfg(test)]
 mod loop_proof_projection_fallback_tests;
+
+#[cfg(test)]
+mod probability_policy_fallback_tests;

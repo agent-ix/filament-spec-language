@@ -35,10 +35,7 @@ fn emitted(claims: &[&str], clocks: bool) -> (Arc<CheckedPackageV2>, Emission) {
 fn clock_policy_checks_each_admitted_probability_predicate_position() {
     let clock = "holds(c.alpha >= 3 ms)";
     let plain = "holds(true)";
-    let mut declarations = vec![
-        "profile inf = \"filament.temporal.infinite-trace/v1\";".to_owned(),
-        "reward cost on ConfigVersion::attemptUpdate = 1;".to_owned(),
-    ];
+    let mut declarations = vec!["reward cost on ConfigVersion::attemptUpdate = 1;".to_owned()];
     let mut cases = Vec::new();
     for target in [
         format!("eventually {clock}"),
@@ -85,7 +82,12 @@ fn clock_policy_checks_each_admitted_probability_predicate_position() {
         ));
     }
     let borrowed: Vec<_> = declarations.iter().map(String::as_str).collect();
-    let (admitted, emission) = emitted(&borrowed, true);
+    let (document, unit) = timed_claims_source_in("time Config dense unit ms;", &borrowed);
+    let unit = String::from_utf8(unit).unwrap().replace(
+        "model Config =",
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\nmodel Config =",
+    );
+    let (admitted, emission) = emitted_models(unit.as_bytes(), &[clock_document(&document, true)]);
     prepared(&admitted, &emission, |bare, timed, keys, preparation| {
         for (index, _) in cases.iter().enumerate() {
             let selected = occurrence(bare, &format!("C{index}"));
