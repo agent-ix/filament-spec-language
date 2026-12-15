@@ -1077,16 +1077,39 @@ impl EngineBounds {
         })
     }
 
-    /// Refuse a caller bound no hybrid budget can carry: 0, or above the
-    /// `PositiveCount` maximum.
+    /// Refuse caller bounds outside the model accounting count domain or
+    /// the hybrid budget domain before running an item.
     ///
     /// # Errors
     ///
     /// [`AnalyzeRefusal::CallerBound`] naming the setting.
     #[implements("FR-255-AC-49")]
     pub fn admit_bounds(&self) -> Result<(), AnalyzeRefusal> {
-        self.hybrid_budget(fsl_replay::SolverBudget::default())
-            .map(drop)
+        self.hybrid_budget(fsl_replay::SolverBudget::default())?;
+        // FR-255's model-check engine rows are FR-331 counts. Preserve
+        // zero witness samples and leave unrelated u64 allowances alone.
+        for setting in [
+            Setting::ModelCheckMaxStates,
+            Setting::ModelCheckMaxTransitions,
+            Setting::ModelCheckMaxAutomatonStates,
+            Setting::ModelCheckWitnessSamples,
+            Setting::ModelCheckMaxWalkSteps,
+            Setting::ModelCheckMaxWitnessSet,
+            Setting::ModelCheckMaxRelationTuples,
+            Setting::ModelCheckMaxLiveInstances,
+            Setting::ModelCheckMaxStoreBuffer,
+            Setting::ModelCheckMaxMessages,
+        ] {
+            if let Some(value) = self.get(setting) {
+                fsl_replay::outcome::accounting::AccountingCount::new(value).map_err(|_| {
+                    AnalyzeRefusal::CallerBound {
+                        setting,
+                        refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
+                    }
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// `budget` under the caller's `hybrid.*` bounds.
@@ -2308,7 +2331,7 @@ pub enum AnalyzeRefusal {
     },
     /// FR-255-AC-49: the caller's bound is one no item budget can carry; the
     /// run ends before any item runs.
-    #[error("`--limit {}` must be from 1 to 9007199254740991", .setting.name())]
+    #[error("`--limit {}` must be from {} to 9007199254740991", .setting.name(), u8::from(.setting.is_positive_count()))]
     CallerBound {
         /// The setting the caller set.
         setting: Setting,
@@ -7360,6 +7383,46 @@ mod proof_value_tests {
             )
             .is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod caller_count_tests {
+    use super::{AnalyzeRefusal, EngineBounds, Setting};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-255-AC-49", "FR-621-AC-37")]
+    fn model_check_count_admission_keeps_the_exact_setting_and_boundary() {
+        let maximum = (1_u64 << 53) - 1;
+        for setting in [
+            Setting::ModelCheckMaxStates,
+            Setting::ModelCheckMaxTransitions,
+            Setting::ModelCheckMaxAutomatonStates,
+            Setting::ModelCheckWitnessSamples,
+            Setting::ModelCheckMaxWalkSteps,
+            Setting::ModelCheckMaxWitnessSet,
+            Setting::ModelCheckMaxRelationTuples,
+            Setting::ModelCheckMaxLiveInstances,
+            Setting::ModelCheckMaxStoreBuffer,
+            Setting::ModelCheckMaxMessages,
+        ] {
+            let mut bounds = EngineBounds::default();
+            assert!(bounds.set(setting, maximum));
+            bounds.admit_bounds().unwrap();
+            assert_eq!(bounds.get(setting), Some(maximum));
+            assert!(bounds.set(setting, maximum + 1));
+            let error = bounds.admit_bounds().unwrap_err();
+            assert!(
+                matches!(error,
+                AnalyzeRefusal::CallerBound {setting: name, refusal: fsl_replay::BudgetRefusal::OutOfDomain(key)}
+                    if name == setting && key == setting.name()),
+                "{error:?}"
+            );
+        }
+        let mut bounds = EngineBounds::default();
+        assert!(bounds.set(Setting::ModelCheckWitnessSamples, 0));
+        bounds.admit_bounds().unwrap();
     }
 }
 

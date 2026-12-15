@@ -1660,9 +1660,8 @@ impl RunCause {
                 _ => Code::RuntimeInvariant,
             },
             Self::PlanOutputAdmission(_) => Code::ResourceExhausted,
-            Self::AnalyzeFault | Self::MonitorFault | Self::ItemsFault | Self::MonitorCancelled => {
-                Code::RuntimeInvariant
-            }
+            Self::MonitorCancelled => Code::Cancelled,
+            Self::AnalyzeFault | Self::MonitorFault | Self::ItemsFault => Code::RuntimeInvariant,
             Self::ReplayRequest(_) => Code::InvalidRequest,
             Self::ReplayBytes { cause, .. } => cause.code(),
             Self::Replay(failure) => failure.refusal.code(),

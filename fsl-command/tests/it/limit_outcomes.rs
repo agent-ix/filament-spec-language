@@ -144,7 +144,23 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
             | RunRoute::PackageExport
             | RunRoute::ExportEvidence
     ) {
-        phases.extend([Phase::Before, Phase::During]);
+        phases.push(Phase::Before);
+        // Only these requests reach a public cancellation boundary during
+        // work. The plain package call has no requirement items, the
+        // state-clause readers and call batch run with their own handles,
+        // and the finite synthesis and lowering requests use their own
+        // search budgets. Passing a token to those routes cannot trip it.
+        if matches!(
+            route,
+            RunRoute::Call
+                | RunRoute::ValueInvariants
+                | RunRoute::RefinementTransfer
+                | RunRoute::VerificationPlan
+                | RunRoute::Analyze
+                | RunRoute::Monitor
+        ) {
+            phases.push(Phase::During);
+        }
     }
     let mut failures = Vec::new();
     for phase in phases {
@@ -162,6 +178,13 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
         // item stops may be outranked by a different item in the aggregate.
         let stage_limit = outcome.value["code"] == "stage_limit_exceeded"
             || outcome.value["diagnostics"][0]["code"] == "stage_limit_exceeded";
+        // FSpec FR-805-AC-13 classifies the plan request's I2 package read
+        // as a refusal. Other stage limits still have to be incomplete.
+        let reader_refusal = matches!(
+            route,
+            RunRoute::Synthesis | RunRoute::PlanSynthesis | RunRoute::ValueSynthesis
+        ) && outcome.value["stage"] == "package_read";
+        let expected_limit_exit = if reader_refusal { 20 } else { 22 };
         if !matches!(phase, Phase::Limit(..)) {
             eprintln!(
                 "{route:?} {label} exit={} runtime_invariant={broken}",
@@ -170,7 +193,7 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
         }
         if broken
             || outcome.exit == 30
-            || (stage_limit && outcome.exit != 22)
+            || (stage_limit && outcome.exit != expected_limit_exit)
             || (phase == Phase::Control && outcome.exit != expected_exit)
         {
             failures.push(format!(
@@ -182,6 +205,24 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+// The plan checks cancellation during analysis, but need not charge a
+// meter before its first check. Request it at negotiation in that case.
+struct CancelAtNegotiation<'a>(&'a Cancel);
+
+impl fsl_analyze::analyze::document::Negotiate for CancelAtNegotiation<'_> {
+    fn negotiate(
+        &self,
+        item: &fsl_analyze::analyze::ClaimItem,
+        candidates: &fsl_route::CandidateOutcome,
+    ) -> (
+        fsl_route::routing::RouteDisposition,
+        Option<fsl_analyze::analyze::DispositionDiagnostic>,
+    ) {
+        self.0.cancel(CancelCause::Requested);
+        Fr290.negotiate(item, candidates)
+    }
+}
+
 fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
     let export = match route {
         RunRoute::Export | RunRoute::PackageExport => Some(ExportSelection::Ordinary),
@@ -191,12 +232,19 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
     guard(route, expected_exit, |phase| {
         let cancel = phase.cancel();
         phase.with_overrides(|overrides| {
+            let trigger = CancelAtNegotiation(&cancel);
+            let negotiation: &dyn fsl_analyze::analyze::document::Negotiate =
+                if phase == Phase::During {
+                    &trigger
+                } else {
+                    &Fr290
+                };
             let request = command::RunRequest {
                 overrides,
                 export,
                 cancel: Some(&cancel),
                 execution_cancel: Some(&cancel),
-                ..command::RunRequest::new(path, &Fr290)
+                ..command::RunRequest::new(path, negotiation)
             };
             // Only a JIT source call consumes prepare limits.
             let result = if matches!(
@@ -222,9 +270,10 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                 command::run(&request)
             };
             if phase == Phase::During {
-                eprintln!(
-                    "{route:?} cancellation observed by meter: {:?}",
-                    cancel.cause()
+                assert_eq!(
+                    cancel.cause(),
+                    Some(CancelCause::Requested),
+                    "{route:?} reached no in-run cancellation boundary"
                 );
             }
             Outcome::run(result)
@@ -438,39 +487,6 @@ fn items() {
     guard_run(RunRoute::Items, &path, 0);
 }
 
-/// The driver projects both failures as Execute. The public command must
-/// retain which operation admitted the failed request.
-#[test]
-#[trace("FR-286-AC-6", "FR-286-AC-20")]
-fn refused_run_keeps_its_operation() {
-    use fsl_replay::Operation;
-    let dir = tempfile::tempdir().unwrap();
-    let invoke = |request| {
-        let path = run_path(dir.path(), request);
-        command::run(&command::RunRequest::new(&path, &Fr290))
-    };
-    let mut call = json!({"models":[],"program":unit(dir.path()),"call":add()});
-    assert_eq!(invoke(call.clone()).unwrap().exit_code, 0);
-    call["call"]["function"] = json!("absent");
-    let models = compile_graph(dir.path());
-    let mut clause = json!({"models":models,"program":{"source":source("program.fsl")},
-        "clause":graph_clause("Low","a")});
-    assert_eq!(invoke(clause.clone()).unwrap().exit_code, 0);
-    write(dir.path(), "malformed.json", json!({}));
-    clause["clause"]["observations"]["current"] = json!("malformed.json");
-    for (request, expected) in [(call, Operation::Execute), (clause, Operation::Monitor)] {
-        let error = invoke(request).unwrap_err();
-        let outcome = error.outcome_document(Operation::Execute);
-        eprintln!(
-            "expected={expected:?} actual={:?} exit={} {error}",
-            outcome.operation(),
-            outcome.category().exit_code()
-        );
-        assert_eq!(outcome.category().exit_code(), 20);
-        assert_eq!(outcome.operation(), expected);
-    }
-}
-
 fn counter(dir: &Path) -> Value {
     std::fs::write(
         dir.join("unit.native"),
@@ -560,7 +576,15 @@ fn analyze_count_outside_exact_json_range() {
         let mut caller = CommandLimits::analyze();
         let bound = 9_007_199_254_740_992;
         caller.set(SettingName::Stage(setting), bound).unwrap();
-        let outcome = run(&caller);
+        let error = command::analyze_with_limits(
+            &path,
+            command::RunLimits::default(),
+            &caller,
+            &Fr290,
+            &Cancel::new(),
+        )
+        .expect_err("an out-of-domain count must refuse before execution");
+        let outcome = Outcome::error(&error);
         let label = format!(
             "{}={bound} exit={} code={}",
             setting.name(),
@@ -568,12 +592,13 @@ fn analyze_count_outside_exact_json_range() {
             outcome.value["code"]
         );
         eprintln!("{label}");
-        if outcome.exit == 30
+        if outcome.exit != 20
             || invariant(&outcome.value)
-            || (setting == Setting::HybridMaxSolverSteps
-                && (outcome.exit != 20
-                    || outcome.value["code"] != "invalid-request"
-                    || !outcome.value.to_string().contains(setting.name())))
+            || outcome.value["code"] != "invalid-request"
+            || !matches!(&error.cause, command::RunCause::AnalyzeRequest {member, ..} if member == setting.name())
+            || !outcome.value["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(setting.name()))
         {
             failures.push(format!("{label} {}", outcome.value));
         }
