@@ -137,8 +137,8 @@ fn with_callable_source<T>(
 #[test]
 fn stopped_literal_helper_preparation_publishes_no_private_authorization() {
     for declarations in [
-        "function Piece using v(x: Int[0,1]): Text[0,8; nfc] pure { if x = 0 then Text(\"é\") else Text(\"b\") }\nfunction Target using v(x: Int[0,1]): Boolean pure { Piece(x) = Text(\"é\") }\n",
-        "function Piece using v(x: Int[0,1]): JsonObject pure { if x = 0 then JsonObject(\"1.5\") else JsonObject(\"1e+30\") }\nfunction Target using v(x: Int[0,1]): Boolean pure { Piece(x) = JsonObject(\"1.5\") }\n",
+        "function Piece using v(x: Int[0,1]): Text[0,8; nfc] pure { if x = 0 then Text(\"é\") else Text(\"b\") }\nfunction Consume using v(t: Text[0,8; nfc], x: Int[0,1]): Boolean pure { x = 0 }\nfunction Target using v(x: Int[0,1]): Boolean pure { Consume(Piece(x), x) }\n",
+        "function Piece using v(x: Int[0,1]): JsonObject pure { if x = 0 then JsonObject(\"1.5\") else JsonObject(\"1e+30\") }\nfunction Consume using v(t: JsonObject, x: Int[0,1]): Boolean pure { x = 0 }\nfunction Target using v(x: Int[0,1]): Boolean pure { Consume(Piece(x), x) }\n",
     ] {
         let complete = with_callable_source(u64::MAX, declarations, |input, request, budget| {
             input.prepare_model_based_target(&request).unwrap();

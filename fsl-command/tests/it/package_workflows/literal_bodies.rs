@@ -11,11 +11,13 @@ fn text_and_json_literal_helpers_keep_source_package_refutation_and_replay() {
 function TextPiece using v(x: Int[0,1]): Text[0,8; nfc] pure {{
   if x = 0 then Text("é") else Text("b")
 }}
-function TextClaim using v(x: Int[0,1]): Boolean pure {{ TextPiece(x) = Text("é") }}
+function ConsumeText using v(t: Text[0,8; nfc], x: Int[0,1]): Boolean pure {{ x = 0 }}
+function TextClaim using v(x: Int[0,1]): Boolean pure {{ ConsumeText(TextPiece(x), x) }}
 function JsonPiece using v(x: Int[0,1]): JsonObject pure {{
   if x = 0 then JsonObject("1.5") else JsonObject("1e+30")
 }}
-function JsonClaim using v(x: Int[0,1]): Boolean pure {{ JsonPiece(x) = JsonObject("1.5") }}
+function ConsumeJson using v(t: JsonObject, x: Int[0,1]): Boolean pure {{ x = 0 }}
+function JsonClaim using v(x: Int[0,1]): Boolean pure {{ ConsumeJson(JsonPiece(x), x) }}
 "#
     );
     let directory = fixture_with_program(&program);

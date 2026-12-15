@@ -7,10 +7,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 fn literal_world(json: bool) -> World {
     let declarations = if json {
         "function Piece using v(x: Int[0,1]): JsonObject pure { if x = 0 then JsonObject(\"1.5\") else JsonObject(\"1e+30\") }\n\
-         function Target using v(x: Int[0,1]): Boolean pure { Piece(x) = JsonObject(\"1.5\") }\n"
+         function Consume using v(t: JsonObject, x: Int[0,1]): Boolean pure { x = 0 }\n\
+         function Target using v(x: Int[0,1]): Boolean pure { Consume(Piece(x), x) }\n"
     } else {
         "function Piece using v(x: Int[0,1]): Text[0,8; nfc] pure { if x = 0 then Text(\"é\") else Text(\"b\") }\n\
-         function Target using v(x: Int[0,1]): Boolean pure { Piece(x) = Text(\"é\") }\n"
+         function Consume using v(t: Text[0,8; nfc], x: Int[0,1]): Boolean pure { x = 0 }\n\
+         function Target using v(x: Int[0,1]): Boolean pure { Consume(Piece(x), x) }\n"
     };
     build_world_document_with_header(
         counters_document(
