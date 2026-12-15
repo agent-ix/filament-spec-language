@@ -1110,7 +1110,6 @@ fn rmw(node: &str, cell: &str, ordering: &str, post: &str) -> String {
 /// excluded from the shared-write decision, on both input routes.
 #[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory and native-scope qualification remains deferred"]
 fn load_buffering_uses_no_write_rmw_loads_and_their_read_barriers() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
@@ -1146,7 +1145,6 @@ fn load_buffering_uses_no_write_rmw_loads_and_their_read_barriers() {
 /// endpoints nor the warning's acquire-load barrier.
 #[trace("FR-226-AC-4", "FSpec-FR-439-AC-12")]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory and native-scope qualification remains deferred"]
 fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
@@ -1221,7 +1219,6 @@ fn load_buffering_distinguishes_writing_and_mixed_rmw_successors() {
 /// write: the real RA execution records a read and allocates no message.
 #[trace("FR-226-AC-4", "FR-229-AC-3", "FSpec-FR-435-AC-5")]
 #[test]
-#[ignore = "QSL-4351: post-alpha weak-memory and native-scope qualification remains deferred"]
 fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
