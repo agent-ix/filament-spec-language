@@ -14,6 +14,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fsl_eval::simulation::StateKey;
 
+mod journal;
+mod resident;
+#[cfg(test)]
+mod tests;
+pub use journal::Journal;
+pub use resident::{Reservation, Resident};
+
+// Separator, prefix, 32 hexadecimal time digits, dash and 16 id digits.
+const DIRECTORY_BYTES: usize = 1 + "fsl-model-check-".len() + 32 + 1 + 16;
+const SEGMENT_BYTES: usize = 1 + "frontier-".len() + 16 + ".bin".len();
+
 #[cfg(feature = "test-support")]
 thread_local! {
     static NEXT_FAILURE: std::cell::RefCell<Option<(&'static str, &'static str)>> = const {
@@ -53,8 +64,7 @@ pub struct StateKeyStore {
 
 const STATE_KEY_SEGMENT: u64 = u64::MAX;
 
-/// A breadth-first FIFO that moves its pending node handles to disk when its
-/// explicit resident-memory ceiling is crossed.
+/// A breadth-first FIFO. With a ceiling the first handle goes straight to disk.
 #[derive(Debug)]
 pub struct Frontier {
     memory: VecDeque<usize>,
@@ -65,8 +75,7 @@ pub struct Frontier {
     memory_ceiling_bytes: Option<u64>,
 }
 
-/// An exact or fingerprint identity index that moves its keys to disk when
-/// its resident-memory ceiling is crossed.
+/// An exact or fingerprint identity index with one in-memory or disk strategy.
 #[derive(Debug)]
 pub struct SeenSet {
     memory: HashMap<Vec<u8>, usize>,
@@ -82,7 +91,7 @@ const INITIAL_SEEN_SLOTS: u64 = 64;
 const SEEN_SLOT_BYTES: u64 = 32;
 
 impl SeenSet {
-    /// Resident identity buffers retained before this set spills.
+    /// Dynamic identity storage beyond the fixed resident allowance.
     pub fn resident_bytes(&self) -> u64 {
         self.memory_bytes
     }
@@ -102,8 +111,28 @@ impl SeenSet {
     /// Find an exact key or fingerprint in memory or through the disk index.
     #[implements("FR-126-AC-34")]
     pub fn get(&mut self, identity: &[u8]) -> Result<Option<usize>, SpillStorageError> {
+        self.lookup(Identity::Bytes(identity))
+    }
+
+    /// Look up a variable-length identity without materializing the range.
+    #[implements("FR-126-AC-34")]
+    pub fn get_range(
+        &mut self,
+        journal: &Journal,
+        offset: u64,
+        len: u64,
+    ) -> Result<Option<usize>, SpillStorageError> {
+        journal.range(offset, len)?;
+        self.lookup(Identity::Range {
+            journal,
+            offset,
+            len,
+        })
+    }
+
+    fn lookup(&mut self, identity: Identity<'_>) -> Result<Option<usize>, SpillStorageError> {
         if let (Some(keys), Some(index)) = (&mut self.key_segment, &mut self.index_segment) {
-            let hash = seen_hash(identity);
+            let hash = identity.hash()?;
             let mut slot = hash % self.slots;
             for _ in 0..self.slots {
                 let record = read_seen_slot(index, slot, self.next_index_segment - 1)?;
@@ -126,11 +155,14 @@ impl SeenSet {
             }
             return Err(invalid_segment("seen-set", "verify"));
         }
-        Ok(self.memory.get(identity).copied())
+        match identity {
+            Identity::Bytes(bytes) => Ok(self.memory.get(bytes).copied()),
+            Identity::Range { .. } if self.memory.is_empty() => Ok(None),
+            Identity::Range { .. } => Err(invalid_segment("seen-set", "verify")),
+        }
     }
 
-    /// Store a new identity, spilling the set when its configured resident
-    /// bytes would be exceeded.
+    /// Store a new identity under the search's chosen strategy.
     #[implements("FR-126-AC-34")]
     pub fn insert(
         &mut self,
@@ -139,23 +171,53 @@ impl SeenSet {
         memory_ceiling_bytes: Option<u64>,
         scratch: &mut Option<Scratch>,
     ) -> Result<(), SpillStorageError> {
-        let extra = u64::try_from(identity.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(48);
-        if self.key_segment.is_none()
-            && memory_ceiling_bytes
-                .is_some_and(|ceiling| self.memory_bytes.saturating_add(extra) > ceiling)
-        {
-            self.spill(scratch)?;
-        }
-        if self.key_segment.is_some() {
-            self.ensure_index_capacity(scratch)?;
-            self.insert_disk(identity, index)?;
-            self.entries = self.entries.saturating_add(1);
+        if memory_ceiling_bytes.is_some() || self.key_segment.is_some() {
+            self.store(Identity::Bytes(identity), index, scratch)?;
         } else {
+            let extra = (identity.len() as u64).saturating_add(48);
             self.memory.insert(identity.to_vec(), index);
             self.memory_bytes = self.memory_bytes.saturating_add(extra);
         }
+        Ok(())
+    }
+
+    /// Install an admitted journal range in the exact seen index.
+    #[implements("FR-126-AC-34")]
+    pub fn insert_range(
+        &mut self,
+        journal: &Journal,
+        offset: u64,
+        len: u64,
+        index: usize,
+        scratch: &mut Option<Scratch>,
+    ) -> Result<(), SpillStorageError> {
+        journal.range(offset, len)?;
+        self.store(
+            Identity::Range {
+                journal,
+                offset,
+                len,
+            },
+            index,
+            scratch,
+        )
+    }
+
+    fn store(
+        &mut self,
+        identity: Identity<'_>,
+        index: usize,
+        scratch: &mut Option<Scratch>,
+    ) -> Result<(), SpillStorageError> {
+        if self.key_segment.is_none() {
+            self.spill(scratch)?;
+        }
+        self.ensure_index_capacity(scratch)?;
+        self.insert_disk(identity, index)?;
+        self.entries = self
+            .entries
+            .checked_add(1)
+            .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
         Ok(())
     }
 
@@ -166,30 +228,13 @@ impl SeenSet {
             empty => empty.insert(Scratch::create("seen-set")?),
         };
         let mut keys = scratch.create_segment("seen-set", 0)?;
-        let slots = INITIAL_SEEN_SLOTS.max(
-            u64::try_from(self.memory.len())
-                .unwrap_or(u64::MAX)
-                .saturating_mul(2)
-                .next_power_of_two(),
-        );
+        let slots = INITIAL_SEEN_SLOTS;
+        if self.memory.capacity() != 0 {
+            return Err(invalid_segment("seen-set", "verify"));
+        }
         let mut index = scratch.create_segment("seen-set", 1)?;
         prepare_seen_index(&mut index, slots, 1)?;
-        let entries = u64::try_from(self.memory.len()).unwrap_or(u64::MAX);
-        for (identity, value) in self.memory.drain() {
-            let offset = append_seen_key(&mut keys, &identity, value)?;
-            place_seen_index(
-                &mut index,
-                slots,
-                1,
-                seen_hash(&identity),
-                offset,
-                u64::try_from(value).map_err(|_| invalid_segment("seen-set", "verify"))?,
-                u64::try_from(identity.len()).unwrap_or(u64::MAX),
-            )?;
-        }
         verify_seen_files(&mut keys, &mut index, slots, 1)?;
-        self.memory_bytes = 0;
-        self.entries = entries;
         self.slots = slots;
         self.next_index_segment = 2;
         self.key_segment = Some(keys);
@@ -204,12 +249,18 @@ impl SeenSet {
         if self.entries.saturating_add(1).saturating_mul(10) <= self.slots.saturating_mul(7) {
             return Ok(());
         }
-        let new_slots = self.slots.saturating_mul(2).max(INITIAL_SEEN_SLOTS);
+        let new_slots = self
+            .slots
+            .checked_mul(2)
+            .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
         let mut next = scratch
             .as_ref()
             .expect("a seen set segment has scratch storage")
             .create_segment("seen-set", self.next_index_segment)?;
-        self.next_index_segment = self.next_index_segment.saturating_add(1);
+        self.next_index_segment = self
+            .next_index_segment
+            .checked_add(1)
+            .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
         prepare_seen_index(&mut next, new_slots, self.next_index_segment - 1)?;
         let old = self.index_segment.as_mut().expect("index segment exists");
         let old_segment = self.next_index_segment - 2;
@@ -232,6 +283,7 @@ impl SeenSet {
             }
         }
         verify_seen_index(&mut next, new_slots, self.next_index_segment - 1)?;
+        Scratch::close_segment_at("seen-set", old_segment, &mut self.index_segment)?;
         self.index_segment = Some(next);
         self.slots = new_slots;
         Ok(())
@@ -239,7 +291,7 @@ impl SeenSet {
 
     fn insert_disk(
         &mut self,
-        identity: &[u8],
+        identity: Identity<'_>,
         index_value: usize,
     ) -> Result<(), SpillStorageError> {
         let keys = self.key_segment.as_mut().expect("key segment exists");
@@ -249,10 +301,10 @@ impl SeenSet {
             index,
             self.slots,
             self.next_index_segment - 1,
-            seen_hash(identity),
+            identity.hash()?,
             offset,
             u64::try_from(index_value).map_err(|_| invalid_segment("seen-set", "verify"))?,
-            u64::try_from(identity.len()).unwrap_or(u64::MAX),
+            identity.len(),
         )?;
         inject("seen-set", "flush", Some(0))?;
         keys.flush()
@@ -264,8 +316,16 @@ impl SeenSet {
     /// Flush and close the seen-set segment.
     #[implements("FR-126-AC-34", "FR-126-AC-35")]
     pub fn close(&mut self) -> Result<(), SpillStorageError> {
-        Scratch::close_segment("seen-set", &mut self.index_segment)?;
-        Scratch::close_segment("seen-set", &mut self.key_segment)
+        Scratch::close_segment_at(
+            "seen-set",
+            self.next_index_segment - 1,
+            &mut self.index_segment,
+        )
+        .and(Scratch::close_segment_at(
+            "seen-set",
+            0,
+            &mut self.key_segment,
+        ))
     }
 }
 
@@ -276,9 +336,9 @@ impl Default for SeenSet {
 }
 
 impl Frontier {
-    /// Resident handles; spilled handles are held in the segment instead.
+    /// Allocated handle slots (zero throughout a bounded search).
     pub fn resident_bytes(&self) -> u64 {
-        u64::try_from(self.memory.len())
+        u64::try_from(self.memory.capacity())
             .unwrap_or(u64::MAX)
             .saturating_mul(std::mem::size_of::<usize>() as u64)
     }
@@ -307,18 +367,17 @@ impl Frontier {
             category: "handle_out_of_range",
             segment: Some(0),
         })?;
-        if self.segment.is_none()
-            && self.memory_ceiling_bytes.is_some_and(|ceiling| {
-                self.memory
-                    .len()
-                    .saturating_add(1)
-                    .saturating_mul(std::mem::size_of::<u64>())
-                    > usize::try_from(ceiling).unwrap_or(usize::MAX)
-            })
-        {
+        if self.segment.is_none() && self.memory_ceiling_bytes.is_some() {
             self.spill(scratch)?;
         }
         if let Some(segment) = &mut self.segment {
+            let written = self
+                .written
+                .checked_add(1)
+                .ok_or_else(|| invalid_segment("frontier", "verify"))?;
+            let expected = written
+                .checked_mul(8)
+                .ok_or_else(|| invalid_segment("frontier", "verify"))?;
             inject("frontier", "write", Some(0))?;
             segment
                 .seek(SeekFrom::End(0))
@@ -329,7 +388,6 @@ impl Frontier {
                 .flush()
                 .map_err(|error| failure("frontier", "flush", error, Some(0)))?;
             inject("frontier", "verify", Some(0))?;
-            let expected = self.written.saturating_add(1).saturating_mul(8);
             if segment
                 .metadata()
                 .map_err(|error| failure("frontier", "verify", error, Some(0)))?
@@ -338,7 +396,7 @@ impl Frontier {
             {
                 return Err(invalid_segment("frontier", "verify"));
             }
-            self.written = self.written.saturating_add(1);
+            self.written = written;
         } else {
             self.memory
                 .push_back(usize::try_from(handle).map_err(|_| SpillStorageError {
@@ -348,7 +406,10 @@ impl Frontier {
                     segment: Some(0),
                 })?);
         }
-        self.pending = self.pending.saturating_add(1);
+        self.pending = self
+            .pending
+            .checked_add(1)
+            .ok_or_else(|| invalid_segment("frontier", "verify"))?;
         Ok(())
     }
 
@@ -365,7 +426,10 @@ impl Frontier {
                 .seek(SeekFrom::Start(self.read_offset))
                 .and_then(|_| segment.read_exact(&mut bytes))
                 .map_err(|error| failure("frontier", "read", error, Some(0)))?;
-            self.read_offset = self.read_offset.saturating_add(8);
+            self.read_offset = self
+                .read_offset
+                .checked_add(8)
+                .ok_or_else(|| invalid_segment("frontier", "verify"))?;
             usize::try_from(u64::from_le_bytes(bytes)).map_err(|_| SpillStorageError {
                 store: "frontier",
                 operation: "verify",
@@ -381,34 +445,37 @@ impl Frontier {
         Ok(Some(value))
     }
 
-    /// Read the next batch without consuming it. The caller consumes each
-    /// handle with `pop_front` as its breadth-first result is committed.
+    /// Read one handle relative to the current FIFO head without retaining a batch.
+    #[implements("FR-126-AC-34")]
+    pub fn peek_at(&self, ordinal: usize) -> Result<Option<usize>, SpillStorageError> {
+        if ordinal as u64 >= self.pending {
+            return Ok(None);
+        }
+        let Some(segment) = &self.segment else {
+            return Ok(self.memory.get(ordinal).copied());
+        };
+        let at = (ordinal as u64)
+            .checked_mul(8)
+            .and_then(|skip| self.read_offset.checked_add(skip))
+            .ok_or_else(|| invalid_segment("frontier", "verify"))?;
+        inject("frontier", "read", Some(0))?;
+        let mut bytes = [0; 8];
+        segment
+            .read_exact_at(&mut bytes, at)
+            .map_err(|error| failure("frontier", "read", error, Some(0)))?;
+        usize::try_from(u64::from_le_bytes(bytes))
+            .map(Some)
+            .map_err(|_| invalid_segment("frontier", "verify"))
+    }
+
+    /// Read an already funded batch of worker handles without consuming it.
     #[implements("FR-126-AC-34")]
     pub fn peek_front(&mut self, limit: usize) -> Result<Vec<usize>, SpillStorageError> {
         let count = usize::try_from(self.pending)
             .unwrap_or(usize::MAX)
             .min(limit);
-        if let Some(segment) = &mut self.segment {
-            inject("frontier", "read", Some(0))?;
-            segment
-                .seek(SeekFrom::Start(self.read_offset))
-                .map_err(|error| failure("frontier", "read", error, Some(0)))?;
-            let mut handles = Vec::with_capacity(count);
-            for _ in 0..count {
-                let mut bytes = [0; 8];
-                segment
-                    .read_exact(&mut bytes)
-                    .map_err(|error| failure("frontier", "read", error, Some(0)))?;
-                handles.push(usize::try_from(u64::from_le_bytes(bytes)).map_err(|_| {
-                    SpillStorageError {
-                        store: "frontier",
-                        operation: "verify",
-                        category: "handle_out_of_range",
-                        segment: Some(0),
-                    }
-                })?);
-            }
-            Ok(handles)
+        if self.memory_ceiling_bytes.is_some() {
+            Err(invalid_segment("frontier", "verify"))
         } else {
             Ok(self.memory.iter().take(count).copied().collect())
         }
@@ -420,49 +487,21 @@ impl Frontier {
         self.pending == 0
     }
 
-    /// Move the current frontier into a segment and release its resident
-    /// handles before appending the crossing item.
+    /// A bounded queue creates the segment on its first admitted handle.
     #[implements("FR-126-AC-34")]
     fn spill(&mut self, scratch: &mut Option<Scratch>) -> Result<(), SpillStorageError> {
         let scratch = match scratch {
             Some(scratch) => scratch,
             empty => empty.insert(Scratch::create("frontier")?),
         };
-        let mut segment = scratch.create_segment("frontier", 0)?;
-        for handle in self.memory.drain(..) {
-            inject("frontier", "write", Some(0))?;
-            let handle = u64::try_from(handle).map_err(|_| SpillStorageError {
-                store: "frontier",
-                operation: "verify",
-                category: "handle_out_of_range",
-                segment: Some(0),
-            })?;
-            segment
-                .write_all(&handle.to_le_bytes())
-                .map_err(|error| failure("frontier", "write", error, Some(0)))?;
-        }
-        inject("frontier", "flush", Some(0))?;
-        segment
-            .flush()
-            .map_err(|error| failure("frontier", "flush", error, Some(0)))?;
-        inject("frontier", "verify", Some(0))?;
-        if segment
-            .metadata()
-            .map_err(|error| failure("frontier", "verify", error, Some(0)))?
-            .len()
-            != self.pending.saturating_mul(8)
-        {
-            return Err(invalid_segment("frontier", "verify"));
-        }
-        self.written = self.pending;
-        self.segment = Some(segment);
+        self.segment = Some(scratch.create_segment("frontier", 0)?);
         Ok(())
     }
 
     /// Flush and close the frontier segment.
     #[implements("FR-126-AC-34", "FR-126-AC-35")]
     pub fn close(&mut self) -> Result<(), SpillStorageError> {
-        Scratch::close_segment("frontier", &mut self.segment)
+        Scratch::close_segment_at("frontier", 0, &mut self.segment)
     }
 }
 
@@ -477,7 +516,16 @@ impl Scratch {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |duration| duration.as_nanos());
             let id = NEXT_SCRATCH_ID.fetch_add(1, Ordering::Relaxed);
-            let path = base.join(format!("fsl-model-check-{nonce:x}-{id:x}"));
+            let mut path = PathBuf::with_capacity(base.as_os_str().len() + DIRECTORY_BYTES);
+            path.push(&base);
+            path.push("fsl-model-check-");
+            let mut suffix = [0; 49];
+            let mut cursor = io::Cursor::new(suffix.as_mut_slice());
+            write!(&mut cursor, "{nonce:x}-{id:x}")
+                .map_err(|error| failure(store, "create", error, None))?;
+            let len = cursor.position() as usize;
+            path.as_mut_os_string()
+                .push(std::str::from_utf8(&suffix[..len]).expect("hex digits and dash"));
             match fs::create_dir(&path) {
                 Ok(()) => {
                     #[cfg(unix)]
@@ -512,7 +560,14 @@ impl Scratch {
         segment: u64,
     ) -> Result<File, SpillStorageError> {
         inject(store, "create", Some(segment))?;
-        let path = self.path.join(format!("{store}-{segment:016x}.bin"));
+        let mut path = PathBuf::with_capacity(self.path.as_os_str().len() + SEGMENT_BYTES);
+        path.push(&self.path);
+        let mut name = [0; SEGMENT_BYTES - 1];
+        let mut cursor = io::Cursor::new(name.as_mut_slice());
+        write!(&mut cursor, "{store}-{segment:016x}.bin")
+            .map_err(|error| failure(store, "create", error, Some(segment)))?;
+        let len = cursor.position() as usize;
+        path.push(std::str::from_utf8(&name[..len]).expect("store name and hexadecimal segment"));
         OpenOptions::new()
             .read(true)
             .write(true)
@@ -540,17 +595,17 @@ impl Scratch {
     }
 
     /// Flush and close a segment before deleting the run directory.
-    pub(crate) fn close_segment(
+    fn close_segment_at(
         store: &'static str,
+        ordinal: u64,
         segment: &mut Option<File>,
     ) -> Result<(), SpillStorageError> {
-        let Some(file) = segment else {
+        let Some(file) = segment.take() else {
             return Ok(());
         };
-        inject(store, "close", Some(0))?;
+        inject(store, "close", Some(ordinal))?;
         file.sync_all()
-            .map_err(|error| failure(store, "close", error, Some(0)))?;
-        *segment = None;
+            .map_err(|error| failure(store, "close", error, Some(ordinal)))?;
         Ok(())
     }
 }
@@ -565,11 +620,16 @@ impl StateKeyStore {
             .metadata()
             .map_err(|error| failure("seen-set", "verify", error, Some(STATE_KEY_SEGMENT)))?
             .len();
-        let len = u64::try_from(key.len()).unwrap_or(u64::MAX);
-        write_at_all(&self.file, &len.to_le_bytes(), offset)
-            .and_then(|_| write_at_all(&self.file, key, offset.saturating_add(8)))
+        let len = u64::try_from(key.len()).map_err(|_| invalid_segment("seen-set", "write"))?;
+        let start = offset
+            .checked_add(8)
+            .filter(|start| start.checked_add(len).is_some())
+            .ok_or_else(|| invalid_segment("seen-set", "write"))?;
+        self.file
+            .write_all_at(&len.to_le_bytes(), offset)
+            .and_then(|_| self.file.write_all_at(key, start))
             .map_err(|error| failure("seen-set", "write", error, Some(STATE_KEY_SEGMENT)))?;
-        Ok((offset.saturating_add(8), len))
+        Ok((start, len))
     }
 
     /// Keep an exact certificate key as a range in the run's state-key spool.
@@ -579,41 +639,43 @@ impl StateKeyStore {
             .map_err(|error| failure("seen-set", "read", error, Some(STATE_KEY_SEGMENT)))
     }
 
-    /// Read one canonical state key by its stable byte range.
-    #[implements("FR-126-AC-34")]
-    pub fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, SpillStorageError> {
-        inject("seen-set", "read", Some(STATE_KEY_SEGMENT))?;
-        let len = usize::try_from(len).map_err(|_| invalid_segment("seen-set", "read"))?;
-        let mut bytes = vec![0; len];
-        let mut read = 0;
-        while read < bytes.len() {
-            let at = offset.saturating_add(u64::try_from(read).unwrap_or(u64::MAX));
-            let count = self
-                .file
-                .read_at(&mut bytes[read..], at)
+    /// Check a reconstructed identity without allocating a second key.
+    #[implements("FR-126-AC-34", "FR-126-AC-35")]
+    pub fn matches(&self, offset: u64, len: u64, bytes: &[u8]) -> Result<bool, SpillStorageError> {
+        if len != bytes.len() as u64 {
+            return Ok(false);
+        }
+        let mut block = [0; 32];
+        let mut at = offset;
+        for chunk in bytes.chunks(block.len()) {
+            inject("seen-set", "read", Some(STATE_KEY_SEGMENT))?;
+            self.file
+                .read_exact_at(&mut block[..chunk.len()], at)
                 .map_err(|error| failure("seen-set", "read", error, Some(STATE_KEY_SEGMENT)))?;
-            if count == 0 {
-                return Err(invalid_segment("seen-set", "read"));
+            if chunk != &block[..chunk.len()] {
+                return Ok(false);
             }
-            read = read.saturating_add(count);
+            at = at
+                .checked_add(chunk.len() as u64)
+                .ok_or_else(|| invalid_segment("seen-set", "read"))?;
         }
-        Ok(bytes)
+        Ok(true)
     }
-}
 
-fn write_at_all(file: &File, mut bytes: &[u8], mut offset: u64) -> io::Result<()> {
-    while !bytes.is_empty() {
-        let written = file.write_at(bytes, offset)?;
-        if written == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::WriteZero,
-                "state-key spool write made no progress",
-            ));
-        }
-        bytes = &bytes[written..];
-        offset = offset.saturating_add(u64::try_from(written).unwrap_or(u64::MAX));
+    /// Finalize the writer. Published certificate references retain a read handle.
+    #[implements("FR-126-AC-35")]
+    pub fn close(&self) -> Result<(), SpillStorageError> {
+        let segment = Some(STATE_KEY_SEGMENT);
+        inject("seen-set", "flush", segment)?;
+        self.file
+            .sync_all()
+            .map_err(|error| failure("seen-set", "flush", error, segment))?;
+        inject("seen-set", "verify", segment)?;
+        self.file
+            .metadata()
+            .map_err(|error| failure("seen-set", "verify", error, segment))?;
+        inject("seen-set", "close", segment)
     }
-    Ok(())
 }
 
 impl Drop for Scratch {
@@ -624,17 +686,78 @@ impl Drop for Scratch {
     }
 }
 
-fn seen_hash(identity: &[u8]) -> u64 {
-    let hash = identity.iter().fold(0xcbf29ce484222325_u64, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
-    });
-    hash.max(1)
+#[derive(Clone, Copy)]
+enum Identity<'a> {
+    Bytes(&'a [u8]),
+    Range {
+        journal: &'a Journal,
+        offset: u64,
+        len: u64,
+    },
+}
+
+impl Identity<'_> {
+    fn len(self) -> u64 {
+        match self {
+            Self::Bytes(bytes) => bytes.len() as u64,
+            Self::Range { len, .. } => len,
+        }
+    }
+
+    fn chunks(
+        self,
+        mut visit: impl FnMut(&[u8]) -> Result<bool, SpillStorageError>,
+    ) -> Result<bool, SpillStorageError> {
+        match self {
+            Self::Bytes(bytes) => {
+                for chunk in bytes.chunks(32) {
+                    if !visit(chunk)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Self::Range {
+                journal,
+                mut offset,
+                mut len,
+            } => {
+                let mut window = [0; 32];
+                while len != 0 {
+                    let count = len.min(32);
+                    let chunk = &mut window[..count as usize];
+                    journal.read_at(offset, chunk)?;
+                    if !visit(chunk)? {
+                        return Ok(false);
+                    }
+                    offset += count;
+                    len -= count;
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn hash(self) -> Result<u64, SpillStorageError> {
+        let mut hash = 0xcbf29ce484222325_u64;
+        self.chunks(|chunk| {
+            for byte in chunk {
+                hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+            }
+            Ok(true)
+        })?;
+        Ok(hash.max(1))
+    }
+}
+
+fn slot_offset(slot: u64) -> Result<u64, SpillStorageError> {
+    slot.checked_mul(SEEN_SLOT_BYTES)
+        .ok_or_else(|| invalid_segment("seen-set", "verify"))
 }
 
 fn prepare_seen_index(index: &mut File, slots: u64, segment: u64) -> Result<(), SpillStorageError> {
     inject("seen-set", "write", Some(segment))?;
     index
-        .set_len(slots.saturating_mul(SEEN_SLOT_BYTES))
+        .set_len(slot_offset(slots)?)
         .and_then(|_| index.seek(SeekFrom::Start(0)).map(|_| ()))
         .map_err(|error| failure("seen-set", "write", error, Some(segment)))?;
     inject("seen-set", "flush", Some(segment))?;
@@ -646,7 +769,7 @@ fn prepare_seen_index(index: &mut File, slots: u64, segment: u64) -> Result<(), 
 
 fn append_seen_key(
     keys: &mut File,
-    identity: &[u8],
+    identity: Identity<'_>,
     value: usize,
 ) -> Result<u64, SpillStorageError> {
     let segment = 0;
@@ -654,14 +777,22 @@ fn append_seen_key(
         .metadata()
         .map_err(|error| failure("seen-set", "verify", error, Some(segment)))?
         .len();
-    let len = u64::try_from(identity.len()).unwrap_or(u64::MAX);
+    let len = identity.len();
+    offset
+        .checked_add(16)
+        .and_then(|n| n.checked_add(len))
+        .ok_or_else(|| invalid_segment("seen-set", "write"))?;
     let value = u64::try_from(value).map_err(|_| invalid_segment("seen-set", "write"))?;
     inject("seen-set", "write", Some(segment))?;
     keys.seek(SeekFrom::End(0))
         .and_then(|_| keys.write_all(&len.to_le_bytes()))
         .and_then(|_| keys.write_all(&value.to_le_bytes()))
-        .and_then(|_| keys.write_all(identity))
         .map_err(|error| failure("seen-set", "write", error, Some(segment)))?;
+    identity.chunks(|chunk| {
+        keys.write_all(chunk)
+            .map_err(|error| failure("seen-set", "write", error, Some(segment)))?;
+        Ok(true)
+    })?;
     Ok(offset)
 }
 
@@ -669,7 +800,7 @@ fn seen_key_matches(
     keys: &mut File,
     offset: u64,
     expected_len: u64,
-    identity: &[u8],
+    identity: Identity<'_>,
 ) -> Result<bool, SpillStorageError> {
     let segment = 0;
     inject("seen-set", "read", Some(segment))?;
@@ -681,21 +812,15 @@ fn seen_key_matches(
     if stored_len != expected_len {
         return Err(invalid_segment("seen-set", "verify"));
     }
-    if usize::try_from(stored_len).ok() != Some(identity.len()) {
+    if stored_len != identity.len() {
         return Ok(false);
     }
-    let mut buffer = [0; 4096];
-    let mut compared = 0;
-    while compared < identity.len() {
-        let count = (identity.len() - compared).min(buffer.len());
-        keys.read_exact(&mut buffer[..count])
+    let mut buffer = [0; 32];
+    identity.chunks(|chunk| {
+        keys.read_exact(&mut buffer[..chunk.len()])
             .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
-        if buffer[..count] != identity[compared..compared + count] {
-            return Ok(false);
-        }
-        compared += count;
-    }
-    Ok(true)
+        Ok(&buffer[..chunk.len()] == chunk)
+    })
 }
 
 fn read_seen_slot(
@@ -706,7 +831,7 @@ fn read_seen_slot(
     inject("seen-set", "read", Some(segment))?;
     let mut bytes = [0; 32];
     index
-        .seek(SeekFrom::Start(slot.saturating_mul(SEEN_SLOT_BYTES)))
+        .seek(SeekFrom::Start(slot_offset(slot)?))
         .and_then(|_| index.read_exact(&mut bytes))
         .map_err(|error| failure("seen-set", "read", error, Some(segment)))?;
     Ok(bytes)
@@ -735,7 +860,7 @@ fn place_seen_index(
         if u64::from_le_bytes(existing[..8].try_into().expect("8 bytes")) == 0 {
             inject("seen-set", "write", Some(segment))?;
             index
-                .seek(SeekFrom::Start(slot.saturating_mul(SEEN_SLOT_BYTES)))
+                .seek(SeekFrom::Start(slot_offset(slot)?))
                 .and_then(|_| index.write_all(&record))
                 .map_err(|error| failure("seen-set", "write", error, Some(segment)))?;
             return Ok(());
@@ -751,7 +876,7 @@ fn verify_seen_index(index: &mut File, slots: u64, segment: u64) -> Result<(), S
         .metadata()
         .map_err(|error| failure("seen-set", "verify", error, Some(segment)))?
         .len()
-        != slots.saturating_mul(SEEN_SLOT_BYTES)
+        != slot_offset(slots)?
     {
         return Err(invalid_segment("seen-set", "verify"));
     }
