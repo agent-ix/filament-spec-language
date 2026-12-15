@@ -36,7 +36,7 @@ use ix_trace_rs::implements;
 mod value;
 mod value_text;
 pub use value::{QuantityMagnitude, WitnessField, WitnessSlot, WitnessValue};
-pub use value_text::{EntryFault, ValueTextError};
+pub use value_text::{BoundedWitnessReadError, EntryFault, ValueTextError};
 
 // ---------------------------------------------------------------------------
 // `Witness`: the one-stored-field transcript carrier (ADR-013 O-25, QC-13).
@@ -179,7 +179,6 @@ impl Witness {
         self.decode_optional(bindings, |_| false)
             .map(|values| values.into_iter().flatten().collect())
     }
-
 }
 
 /// Internal operations on [`Witness`] used by higher replay layers.
@@ -473,16 +472,28 @@ impl EnvelopeSource {
 
 #[implements("FR-070-AC-11")]
 pub(crate) fn measured_assignments(assignments: &[CanonicalAssignment]) -> usize {
+    measured_assignments_with(assignments, &mut || Ok(())).expect("infallible measurement poll")
+}
+
+#[implements("FR-121-AC-43")]
+pub(crate) fn measured_assignments_with(
+    assignments: &[CanonicalAssignment],
+    poll: &mut dyn FnMut() -> Result<(), filament_exact::CancelCause>,
+) -> Result<usize, filament_exact::CancelCause> {
     assignments
         .iter()
         .map(|assignment| {
-            32_usize.saturating_add(match &assignment.value {
+            poll()?;
+            Ok(32_usize.saturating_add(match &assignment.value {
                 WitnessValue::Boolean(_) => 8,
                 WitnessValue::Integer(_) => 16,
                 other => other.value_text_len(),
-            })
+            }))
         })
-        .fold(0, usize::saturating_add)
+        .try_fold(
+            0usize,
+            |sum, next: Result<usize, filament_exact::CancelCause>| Ok(sum.saturating_add(next?)),
+        )
 }
 
 #[implements("FR-073-AC-3")]

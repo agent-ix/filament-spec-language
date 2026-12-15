@@ -21,12 +21,14 @@ impl From<fsl_command::replay_request::RequestDefect> for Failure {
 }
 
 #[implements("FR-350-AC-11", "FSpec-FR-331-AC-87")]
+#[implements("FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
     root: &Path,
     limits: &fsl_replay::CallerLimits,
     overrides: &[String],
     schema: &jsonschema::JSONSchema,
+    cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let (request_file, bytes) = inputs.one(InputKind::ReplayRequest)?;
     drop(document(bytes, schema)?);
@@ -90,12 +92,15 @@ pub(super) fn execute(
             .0,
         },
     );
-    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        fsl_replay::decode_replay_request(request, limits.replay),
-        &packages,
-        limits.replay,
-        &mut output_owner,
-    ));
+    let result = fsl_replay::replay(
+        fsl_replay::ReplayJob::new(
+            fsl_replay::decode_replay_request(request, limits.replay),
+            &packages,
+            limits.replay,
+            &mut output_owner,
+        )
+        .with_cancel(cancel),
+    );
     let mut outcome_document = None;
     let actual = match &result {
         Ok(result) => {

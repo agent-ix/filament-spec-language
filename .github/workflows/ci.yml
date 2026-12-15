@@ -36,7 +36,7 @@ jobs:
           cargo test --locked -p fsl-analyze --lib --no-default-features
           cargo test --locked -p fsl-analyze --test it --test it_monitor_protocol --test qsl_3680_timed_windows --test it_refinement_cx1 --no-default-features
           RUST_MIN_STACK=16777216 cargo test --locked -p fsl-analyze --test it_model_check --no-default-features
-          RUST_MIN_STACK=16777216 cargo test --locked -p fsl-analyze --test it_probabilistic --no-default-features
+          RUST_MIN_STACK=16777216 cargo test --locked -p fsl-analyze --test it_probabilistic --test it_probabilistic_product --no-default-features
           RUST_MIN_STACK=16777216 cargo test --locked -p fsl-analyze --test it_refinement --no-default-features
           cargo test --locked -p fsl-analyze --doc --no-default-features
       - name: Lints with all native integrations
@@ -47,7 +47,7 @@ jobs:
           cargo test --locked -p fsl-analyze --lib --all-features
           cargo test --locked -p fsl-analyze --test it --test it_monitor_protocol --test qsl_3680_timed_windows --test it_refinement_cx1 --all-features
           RUST_MIN_STACK=16777216 cargo test --locked -p fsl-analyze --test it_model_check --all-features
-          RUST_MIN_STACK=16777216 cargo test --locked -p fsl-analyze --test it_probabilistic --all-features
+          RUST_MIN_STACK=16777216 cargo test --locked -p fsl-analyze --test it_probabilistic --test it_probabilistic_product --all-features
           RUST_MIN_STACK=16777216 cargo test --locked -p fsl-analyze --test it_refinement --all-features
           cargo test --locked -p fsl-analyze --doc --all-features
       - name: Docs

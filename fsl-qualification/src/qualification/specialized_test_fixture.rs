@@ -172,6 +172,7 @@ impl SpecializedFixture {
         .unwrap();
         crate::qualify::execute_with_analysis(
             &crate::qualify::QualifyInputs {
+                cancel: None,
                 fspec: self.fspec.path().to_path_buf(),
                 operands: vec![
                     OsString::from("--corpus"),

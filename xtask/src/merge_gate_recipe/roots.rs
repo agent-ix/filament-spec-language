@@ -29,6 +29,10 @@ pub(super) const ANALYZE_IT_ROOTS: &[(&str, &str)] = &[
     ),
     ("it_probabilistic", "fsl-analyze/tests/it/probabilistic.rs"),
     (
+        "it_probabilistic_product",
+        "fsl-analyze/tests/it/probabilistic_product.rs",
+    ),
+    (
         "it_statistical",
         "fsl-analyze/tests/it/statistical_binary.rs",
     ),
@@ -59,6 +63,17 @@ pub(super) const COMMAND_IT_ROOTS: &[(&str, &str)] = &[
     ("it", "fsl-command/tests/it/main.rs"),
     ("it_run", "fsl-command/tests/it/run_binary.rs"),
     ("it_export", "fsl-command/tests/it/export_binary.rs"),
+    (
+        "replay_leaf_facade",
+        "fsl-command/tests/it/replay_leaf_facade_main.rs",
+    ),
+];
+pub(super) const REPLAY_IT_ROOTS: &[(&str, &str)] = &[
+    ("it", "fsl-replay/tests/it/main.rs"),
+    (
+        "frame_preparation",
+        "fsl-replay/tests/it/frame_preparation_main.rs",
+    ),
 ];
 
 use super::{

@@ -38,7 +38,6 @@ mod unlisted_rejection_route_tests {
                 diagnostics: Vec::new(),
                 item_diagnostics: BTreeMap::new(),
                 precomputed_outcomes: BTreeMap::new(),
-                diagnostic_item_level: false,
                 protocol_conformance: BTreeMap::new(),
                 graphs: super::super::DocumentGraphs::default(),
             },

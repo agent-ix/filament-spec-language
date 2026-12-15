@@ -4,6 +4,10 @@ use filament_canonical::Node;
 use fsl_foundation::diagnostic::JsonPointer;
 use ix_trace_rs::implements;
 
+#[path = "neutral.rs"]
+mod neutral;
+pub use neutral::parse_neutral_document;
+
 /// 2^53 in decimal: the largest magnitude up to which every whole number
 /// has an exact IEEE 754 double, and so an exact RFC 8785 spelling.
 const TWO_TO_THE_53: &[u8] = b"9007199254740992";

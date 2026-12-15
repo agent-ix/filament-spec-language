@@ -38,6 +38,8 @@ use ix_trace_rs::implements;
 use serde_json::Value;
 
 mod funding;
+mod related;
+use related::{retain_stale, stale_step};
 #[cfg(test)]
 mod selection_tests;
 mod shape;
@@ -70,6 +72,16 @@ pub mod cancellation_probe {
         Shortened(u64),
         /// Work consumed at the first ordinary protocol expansion.
         Expanding(u64),
+        /// Work consumed before diagnosing a rejected event.
+        Diagnosing(u64),
+        /// The observer funded enumeration of a rejected candidate.
+        Enumerating,
+        /// Candidate enumeration stopped on the caller's cancellation.
+        CandidateCancelled,
+        /// Work consumed before matching a rejected candidate.
+        Matching(u64),
+        /// A diagnostic charge was denied at this consumed prefix.
+        DiagnosticDenied(u64),
         /// Source binding enumeration begins.
         SourceInstances,
         /// Source replay of a selected instance begins.
@@ -471,7 +483,13 @@ pub enum ReplayVerdict {
     Replayed(usize),
     /// The step at this position is not enabled at the replayed state, or
     /// reaches another post-state than it records.
-    StaleStep(usize),
+    StaleStep {
+        /// The furthest mismatching step.
+        position: usize,
+        /// The event node and first failed relationship, only when the
+        /// rejected binding reproduces the entire supplied step.
+        related: Option<(String, String)>,
+    },
     /// The trace names an initial state the subject does not have.
     NoInitialState,
     /// A protocol expression was undefined at a replayed state (FR-941
@@ -866,6 +884,7 @@ fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
 #[implements("FR-941-AC-4", "FR-941-AC-5")]
 #[implements("FR-1051-AC-43")]
 #[implements("FR-941-AC-9", "FR-941-AC-16")]
+#[implements("FR-731-AC-3", "FR-941-AC-3")]
 fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
@@ -954,10 +973,7 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
         };
         let mut reached = None;
         for (transition, post) in expansion.successors {
-            if protocol_transition_wire(&transition).as_ref() != Some(&step.transition)
-                || transition.send_record().and_then(protocol_send_record_wire) != step.send_record
-                || transition.finished_recovery_summary() != step.recovery_summary.as_deref()
-            {
+            if !step.matches_transition(&transition) {
                 continue;
             }
             let key = key_of(&post)?;
@@ -975,7 +991,7 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
                 });
                 state = post;
             }
-            None => return Ok(ReplayVerdict::StaleStep(position)),
+            None => return stale_step(system, &state, step, position, formula),
         }
     }
     if formula.required.is_empty() {
@@ -1189,31 +1205,23 @@ impl<'a> ReplaySubject<'a, '_> {
     /// the verdict is the stale step that came furthest.
     #[implements("FR-941-AC-4", "FR-941-AC-5")]
     #[implements("FR-255-AC-70")]
+    #[implements("FR-731-AC-3")]
     pub fn replay<A: FiniteReplayEvaluator>(
         &self,
         trace: &SuppliedTrace,
         ledger: &PlanLedger,
     ) -> Result<ReplayVerdict, ReplayFault<A::Error>> {
-        let mut furthest: Option<usize> = None;
-        let mut no_initial = false;
+        let mut furthest = ReplayVerdict::NoInitialState;
         for instance in self.instances::<A::Error>(ledger)? {
             match self.replay_over::<A>(instance, trace, ledger)? {
-                ReplayVerdict::StaleStep(position) => {
-                    furthest = Some(furthest.map_or(position, |held| held.max(position)));
-                }
-                ReplayVerdict::NoInitialState => no_initial = true,
+                stale @ ReplayVerdict::StaleStep { .. } => retain_stale(&mut furthest, stale),
+                ReplayVerdict::NoInitialState => {}
                 decided @ (ReplayVerdict::Replayed(_)
                 | ReplayVerdict::Undefined(_)
                 | ReplayVerdict::Claimed(_)) => return Ok(decided),
             }
         }
-        Ok(match furthest {
-            Some(position) => ReplayVerdict::StaleStep(position),
-            None => {
-                let _ = no_initial;
-                ReplayVerdict::NoInitialState
-            }
-        })
+        Ok(furthest)
     }
 }
 
@@ -1273,6 +1281,8 @@ pub enum FiniteReplayReport<R> {
         /// The JSON pointer of a wire-shape defect inside the trace
         /// document (FR-941 "Read").
         path: Option<String>,
+        /// Matched event node and first rejected relationship, if known.
+        related: Option<(String, String)>,
     },
     /// A required clause was read over the replayed behaviour (FR-941
     /// "Formula claims").
@@ -1399,6 +1409,7 @@ pub struct PackageReplayFinding<'a> {
 /// Evaluate a package trace and return raw native evidence for its owner.
 #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-1051-AC-43")]
 #[implements("FR-255-AC-69", "FR-255-AC-70")]
+#[implements("FR-731-AC-3")]
 pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
     run: &PackageFiniteReplay<'a, '_>,
     protocol: &str,
@@ -1455,7 +1466,7 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
             })
         })
         .collect::<Vec<_>>();
-    let mut furthest = None;
+    let mut furthest = ReplayVerdict::NoInitialState;
     for instance in instances {
         #[cfg(feature = "test-support")]
         visit(Event::PackageReplay);
@@ -1513,9 +1524,7 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
                 }),
         };
         match verdict? {
-            ReplayVerdict::StaleStep(position) => {
-                furthest = Some(furthest.map_or(position, |held: usize| held.max(position)));
-            }
+            stale @ ReplayVerdict::StaleStep { .. } => retain_stale(&mut furthest, stale),
             ReplayVerdict::NoInitialState => {}
             verdict => {
                 return Ok(PackageReplayFinding {
@@ -1527,7 +1536,7 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
         }
     }
     Ok(PackageReplayFinding {
-        verdict: furthest.map_or(ReplayVerdict::NoInitialState, ReplayVerdict::StaleStep),
+        verdict: furthest,
         subject: None,
         required,
     })

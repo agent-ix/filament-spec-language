@@ -206,12 +206,14 @@ pub(super) fn observation_limits(bounds: [usize; 13]) -> filament_observation::a
 
 /// Complete fixture execution uses the existing full-value comparator.
 #[implements("FR-1062-AC-1", "FR-1062-AC-2", "FR-1062-AC-3")]
+#[implements("FR-350-AC-86")]
 pub(super) fn with_settlement<R>(
     inputs: &Inputs<'_>,
     file: &InputFile,
     bytes: &[u8],
     expected: &Expected,
     compilation: SpineLimits,
+    cancel: &Cancel,
     settle: impl Fn(
         Result<Execution, Failure>,
         Option<&Result<AdmittedPlanAuthority, OwnerRefusal>>,
@@ -253,7 +255,6 @@ pub(super) fn with_settlement<R>(
         source: NativeJoinLocusSource::ReachedRow(input.locus.0),
         form: "fsl_authority_selection",
     };
-    let cancel = Cancel::new();
     let report = admit(
         inputs,
         file,
@@ -263,7 +264,7 @@ pub(super) fn with_settlement<R>(
         validation,
         &mut budget,
         locus,
-        &cancel,
+        cancel,
         |result, budget| match result {
             Err(failure) => settle(Err(failure), None, Some(budget)),
             Ok(native) => {

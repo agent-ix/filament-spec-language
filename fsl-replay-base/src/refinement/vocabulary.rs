@@ -35,6 +35,55 @@ pub struct AbstractClassData {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct StateIndex(pub usize);
 
+/// The only observations available to protocol refinement. Occurrence
+/// identities are deliberately absent, including on visible channels.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RefinementLabel {
+    /// A hidden communication or any other protocol action.
+    Internal,
+    /// A send on this checked channel.
+    Send(CheckedNodeId),
+    /// A receive on this checked channel.
+    Receive(CheckedNodeId),
+}
+
+/// One successor in discovery order, without a representative's transition.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RefinementEdge {
+    /// The class this edge leaves.
+    pub from: StateIndex,
+    /// The class this edge reaches.
+    pub to: StateIndex,
+    /// The observation selected by the channel fragment.
+    pub label: RefinementLabel,
+}
+
+/// A concrete stem followed by one traversal of the internal cycle.
+#[derive(Clone, Debug)]
+pub struct ConcreteRefinementRun {
+    /// Exact transitions from the successive concrete states.
+    pub transitions: Vec<ProtocolTransition>,
+    /// Number of transitions in the stem.
+    pub split: usize,
+}
+
+/// Why a projected walk could not be lifted or its concrete evidence verified.
+#[derive(Debug, thiserror::Error)]
+pub enum RefinementPathError {
+    /// The indices, closure or evidence do not describe an enabled walk.
+    #[error("invalid protocol refinement path")]
+    InvalidPath,
+    /// The caller's allowance for this walk was exceeded.
+    #[error("protocol refinement path exceeds {max_steps} steps")]
+    StepLimit {
+        /// Maximum number of steps including repeated edges.
+        max_steps: usize,
+    },
+    /// The admitted system could not determine the required steps.
+    #[error(transparent)]
+    Exploration(#[from] StepViewRefusal),
+}
+
 /// One labelled step of a protocol view.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProtocolStep {

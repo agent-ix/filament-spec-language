@@ -102,28 +102,12 @@ pub fn parse_document(
 /// package reader to the returned value.
 #[implements("FR-056-AC-13", "FR-056-AC-14")]
 pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, ModelRefusal> {
-    let text = std::str::from_utf8(bytes).map_err(|error| refusal(error.to_string()))?;
-    let parsed = agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
-        text,
-        agent_ix_semantic_ir::json::ReadLimits {
-            max_bytes: bytes.len(),
-            max_depth: None,
-        },
-    )
-    .map_err(|error| {
-        refusal(format!(
-            "package document is malformed JSON at byte {}: {}",
-            error.offset, error.message
-        ))
-    })?;
-    if let Some((pointer, inexact, lexeme)) = first_inexact_number(&parsed) {
-        return Err(noncanonical_number(pointer, inexact, lexeme));
-    }
-    let canonical = agent_ix_semantic_ir::json::try_to_canonical_string(&parsed)
-        .map_err(|error| refusal(error.to_string()))?;
-    let value = serde_json::from_str(&canonical).map_err(|error| refusal(error.to_string()))?;
-    Ok(ModelPackageDocument::from_value(value))
+    fsl_semantics::model::intake::parse_neutral_document(bytes)
 }
+
+#[cfg(test)]
+#[path = "neutral_adapter_tests.rs"]
+mod neutral_adapter_tests;
 
 /// Parses a package while retaining every typed reader refusal in reader order.
 /// The FCD reader sorts diagnostics by their byte-ordered JSON pointers

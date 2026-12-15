@@ -5731,7 +5731,6 @@ fn with_settlement<'a, R>(
                         item_diagnostics: outcome.item_diagnostics,
                         protocol_conformance: outcome.protocol_conformance,
                         precomputed_outcomes: outcome.precomputed_outcomes,
-                        diagnostic_item_level: true,
                         graphs: outcome.graphs,
                     },
                     settled,
@@ -6399,9 +6398,6 @@ struct SettledParts {
     protocol_conformance: BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
     precomputed_outcomes:
         BTreeMap<RequestIndex, Result<fsl_replay::OutcomeItem, super::OutcomeItemError>>,
-    /// Source-native diagnostics are item members; package-native consuming-use
-    /// diagnostics retain the package record's nested member shape.
-    diagnostic_item_level: bool,
     graphs: super::DocumentGraphs,
 }
 
@@ -6725,7 +6721,6 @@ fn write_run(
                     .map(|backend| backend.as_str().to_owned()),
                 disposed,
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
-                diagnostic_item_level: outcome.diagnostic_item_level,
             },
             Some(&mut output_admission),
         )?;
@@ -7006,7 +7001,6 @@ fn unavailable_graph_item(
             producer: None,
             disposed: true,
             smt_cross_check_disagreement: None,
-            diagnostic_item_level: true,
         },
         None,
     )
@@ -7188,7 +7182,6 @@ struct ItemMembers {
     /// The solver parity evidence not representable on an FR-331
     /// `certificate-rejected` record.
     smt_cross_check_disagreement: Option<Value>,
-    diagnostic_item_level: bool,
 }
 
 /// FR-621's note for the cvc5 proof claim and a disagreeing Z3 result when the
@@ -7474,7 +7467,6 @@ fn item_document(
         producer,
         disposed,
         smt_cross_check_disagreement,
-        diagnostic_item_level,
     } = members;
     let Value::Object(mut record) = written else {
         return Err(AnalyzeDocumentError::Fault);
@@ -7508,9 +7500,7 @@ fn item_document(
     notes.extend(smt_cross_check_disagreement);
     notes.sort_by(|a, b| a["code"].as_str().cmp(&b["code"].as_str()));
     let mut item = Map::new();
-    let item_level_diagnostics = diagnostic_item_level
-        .then(|| record.remove("load_buffering_diagnostics"))
-        .flatten();
+    let item_level_diagnostics = record.remove("load_buffering_diagnostics");
     item.insert(
         "accounting".to_owned(),
         serde_json::to_value(accounting).map_err(|_| AnalyzeDocumentError::Fault)?,
@@ -7819,7 +7809,6 @@ pub fn test_support_prove_item(
                 .map(|backend| backend.as_str().to_owned()),
             disposed,
             smt_cross_check_disagreement: None,
-            diagnostic_item_level: true,
         },
         None,
     )?;

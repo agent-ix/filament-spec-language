@@ -45,6 +45,7 @@ impl NativeAnalysis for Host {
             limits,
             overrides: *overrides,
             cancel: Some(cancel),
+            execution_cancel: Some(cancel),
             ..command::RunRequest::new(path, &no_analysis)
         })
     }
@@ -146,7 +147,15 @@ fn lowering_complete_value_and_changed_expected_atom_settle_vector_and_capabilit
     let inputs = inputs(&files, &contents);
     let host = Host::default();
     let run = || {
-        super::specialized_run::execute(&inputs, &files[1], &contents[1], &[], Some(&host)).unwrap()
+        super::specialized_run::execute(
+            &inputs,
+            &files[1],
+            &contents[1],
+            &[],
+            Some(&host),
+            &fsl_replay::Cancel::new(),
+        )
+        .unwrap()
     };
     let expected = lowering_expected();
     let result = run();
@@ -178,6 +187,7 @@ fn lowering_unsupported_direction_is_the_original_complete_typed_record() {
         &contents[1],
         &[],
         Some(&Host::default()),
+        &fsl_replay::Cancel::new(),
     )
     .unwrap();
     let expected = json!({"format":"native-tl-lowering-result/1","tl_lowering":{
@@ -203,6 +213,7 @@ fn lowering_owner_error_retains_complete_public_execute_outcome_and_diagnostic()
             &contents[1],
             &[],
             Some(&host),
+            &fsl_replay::Cancel::new(),
         )
         .unwrap()
     };
@@ -306,6 +317,7 @@ fn lowering_mixed_modes_and_unlisted_cross_evaluation_never_execute_host() {
             &bytes,
             &[],
             Some(&host),
+            &fsl_replay::Cancel::new(),
         )
         .err()
         .unwrap();
@@ -326,6 +338,7 @@ fn lowering_mixed_modes_and_unlisted_cross_evaluation_never_execute_host() {
         &bytes,
         &[],
         Some(&host),
+        &fsl_replay::Cancel::new(),
     )
     .err()
     .unwrap();
@@ -345,6 +358,7 @@ fn lowering_mixed_modes_and_unlisted_cross_evaluation_never_execute_host() {
             &contents[1],
             &[],
             Some(&host),
+            &fsl_replay::Cancel::new(),
         )
         .err()
         .unwrap();
@@ -399,7 +413,10 @@ fn original_fixed_command_batch_preserves_refused_record_and_complete_summary() 
             &fsl_replay::CallerLimits::default(),
             &[],
             &schemas,
-            Some(&host),
+            super::Dispatch {
+                analysis: Some(&host),
+                cancel: &fsl_replay::Cancel::new(),
+            },
             &inputs,
         )
         .unwrap()
@@ -525,7 +542,10 @@ fn original_lowering_and_state_plan_captures_compare_complete_values() {
                 &fsl_replay::CallerLimits::default(),
                 &[],
                 &schemas,
-                Some(&host),
+                super::Dispatch {
+                    analysis: Some(&host),
+                    cancel: &fsl_replay::Cancel::new(),
+                },
                 &inputs,
             )
             .unwrap()
@@ -593,7 +613,10 @@ synthesis Reach using p grammar Tank domain Lengths satisfies { Reach.final.mode
             &fsl_replay::CallerLimits::default(),
             &[],
             &schemas,
-            Some(&host),
+            super::Dispatch {
+                analysis: Some(&host),
+                cancel: &fsl_replay::Cancel::new(),
+            },
             &inputs,
         )
         .unwrap()

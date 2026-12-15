@@ -1384,7 +1384,6 @@ fn with_package_settlement<R>(
                 item_diagnostics,
                 protocol_conformance,
                 precomputed_outcomes,
-                diagnostic_item_level: false,
                 graphs: super::super::DocumentGraphs {
                     own: super::super::DocumentGraphs::of_bytes(package_bytes),
                     unavailable_nodes: BTreeMap::new(),
