@@ -86,6 +86,7 @@ fn fault(text: &str) -> EntryFault {
 }
 
 #[test]
+#[trace("FR-862-AC-11", "FR-862-AC-13", "FR-862-AC-14")]
 fn native_record_field_name_refusal_retains_original_row_and_bound_order() {
     use super::BoundedWitnessReadError;
     use crate::bounds::ReplayLimits;

@@ -111,6 +111,7 @@ fn corpus_nested_task_cancellation_returns_no_partial_value() {
 }
 
 #[test]
+#[trace("FR-862-AC-13", "FR-862-AC-14")]
 fn corpus_native_record_field_name_keeps_original_row_and_admission_order() {
     let (graph, declaration) = tuple_graph();
     for first_slot in [
