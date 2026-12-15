@@ -77,6 +77,7 @@ impl NativePremise {
 /// The planner's settlement refusal, or [`SettleRefusal::UnsupportedRule`]
 /// for a declaration that is not a composition.
 #[implements("FR-1044-AC-2", "FR-1044-AC-19", "FSpec-FR-489-AC-15")]
+#[implements("FR-289-AC-3")]
 pub fn settle_native(
     mut declaration: PlannerDeclaration,
     mut premises: BTreeMap<usize, NativePremise>,
