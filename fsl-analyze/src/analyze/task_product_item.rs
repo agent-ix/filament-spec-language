@@ -383,7 +383,7 @@ pub(super) fn prepared_item_selected<'a>(
                     }
                 };
                 let timed = match fsl_eval::simulation::model::TimedSystem::in_package(
-                    &system, &model, &package,
+                    &system, model, package,
                 ) {
                     Ok(timed) => timed,
                     Err(refusal) => {
@@ -443,7 +443,7 @@ pub(super) fn prepared_item_selected<'a>(
                         &product,
                         certificate_simulation,
                         TaskProofClaim {
-                            model: &model,
+                            model,
                             checked_claim,
                             claim: &claim,
                         },
@@ -557,7 +557,7 @@ pub(super) fn prepared_item_selected<'a>(
                         ) {
                             if let Some(certificate) = &proof.native_certificate {
                                 let identity = fsl_replay::certificate_identity_wire(
-                                    &claim, &model,
+                                    &claim, model,
                                 )
                                 .map_err(|_| {
                                     fsl_replay::ReferenceOutputError::ZoneWire(
@@ -654,7 +654,7 @@ fn task_counterexample(
                 product.state_key(state).ok()?,
             );
             Some(ModelStep {
-                transition: step.transition.clone().into(),
+                transition: step.transition.clone(),
                 post_state,
                 delay: Some(step.delay.clone()),
             })
@@ -860,7 +860,7 @@ fn task_search_evidence(
             let depth = u64::try_from(index + 1).ok()?;
             // The path ends at the open node, which is not expanded.
             let next = add(states.get(index + 1)?, depth, index + 1 < total)?;
-            let transition: TaskProductTransition = step.transition.clone().into();
+            let transition: TaskProductTransition = step.transition.clone();
             let transition = fsl_replay::task_product_transition_wire(&transition).ok()?;
             let edge = json!({"node": previous, "transition": transition, "target": next});
             // Frontier paths share prefixes; each edge is written once.

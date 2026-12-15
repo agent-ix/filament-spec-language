@@ -27,13 +27,14 @@ use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
     ReferenceBudget,
 };
-use fsl_eval::simulation::protocol::{PackageProtocolProgram, ProtocolTransition};
+use fsl_eval::simulation::protocol::PackageProtocolProgram;
+#[cfg(test)]
+use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
     replay_model_subject, replay_model_trace_with_temporal_selections,
-    replay_protocol_trace_from_model_subject_package, replay_protocol_trace_from_package,
     CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelSubjectTarget,
     ModelTraceReplayResult, ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject,
     QualifiedName, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
@@ -50,7 +51,7 @@ use super::items::{
 };
 use super::request::ProtocolBinding;
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
-use crate::analyze::derived_item::{derived_target, NoLetters};
+use crate::analyze::derived_item::NoLetters;
 use crate::analyze::protocol_item::over_instance;
 use crate::model_check::{manifest as en1, ModelCheckRequest, ProtocolCheckRequest};
 
@@ -443,7 +444,7 @@ impl<'a> ClauseSubject<'a> {
 
     fn settlement_replay_data(
         &self,
-        timed: Option<fsl_replay::TimedReplay>,
+        _timed: Option<fsl_replay::TimedReplay>,
     ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
         let name = clause_name(self.node)
             .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")))?;

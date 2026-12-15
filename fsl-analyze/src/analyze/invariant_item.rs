@@ -22,7 +22,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
-use super::clause_item::{replay_over, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
+use super::clause_item::{ReplayShape, CLAUSE_TRANSCRIPT};
 use super::items::{run_model_item, ModelItem};
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;

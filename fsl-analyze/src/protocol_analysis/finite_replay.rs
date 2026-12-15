@@ -14,7 +14,6 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::plan_ledger::PlanLedger;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{live_instance_bound, over_reference, ProtocolTransition};
-use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
 use fsl_foundation::QualifiedName;
 use fsl_package::AnalysisView;
 use fsl_replay::outcome::ProtocolWire;
@@ -206,7 +205,7 @@ impl Run<'_, '_> {
             .iter()
             .map(|binding| (binding.role.clone(), binding.model.clone()))
             .collect();
-        let trace_subject = ProtocolTraceSubject {
+        let _trace_subject = ProtocolTraceSubject {
             model: ModelTraceSubject {
                 timed: None,
                 initial: self.binding.initial.clone(),
@@ -437,7 +436,7 @@ fn refute_package<'a>(
         .with_identity_limits(run.limits.model_check.identity);
     let clause = match required {
         Some(RequiredClause::Package { clause, .. }) => Some(clause),
-        Some(RequiredClause::Source(_)) => return Err((ReplayFault::Broken).into()),
+        Some(RequiredClause::Source(_)) => return Err(ReplayFault::Broken),
         None => None,
     };
     let clause_letters = match required {
@@ -518,7 +517,7 @@ fn refute_package<'a>(
         None
     };
     if required.is_none() && model_subject_occurrence.is_none() {
-        return Err(ReplayFault::Broken.into());
+        return Err(ReplayFault::Broken);
     }
     let item = match clause {
         Some(clause) => ModelCheckItem::Clause { clause, letters },
@@ -570,7 +569,7 @@ fn refute_package<'a>(
         .as_ref()
         .and_then(|letters| letters.take_use_failure())
     {
-        return Err((ReplayFault::PackageUse(Box::new(failure))).into());
+        return Err(ReplayFault::PackageUse(Box::new(failure)));
     }
     let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
     let wire = record

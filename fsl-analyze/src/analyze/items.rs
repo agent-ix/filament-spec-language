@@ -19,14 +19,14 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode, ModelTraceRefusal,
-    ModelTraceReplayResult, ProofRefusalCause, RefinementTraceSettlement, ReplayRefusal,
-    SubjectRefusal, TemporalCounterexample, TerminalValue, UnavailabilityCause,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode,
+    ProofRefusalCause, ReplayRefusal,
+    SubjectRefusal, TerminalValue, UnavailabilityCause,
     ZoneCertificateRequest,
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
-    SubjectIdentity, SubjectPackage, ZoneCertificateRefusal,
+    SubjectIdentity, SubjectPackage,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::request::{DerivedLimit, DerivedLimits, ItemKind, RequestItem, RequirementItem};

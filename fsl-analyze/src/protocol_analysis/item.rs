@@ -28,7 +28,7 @@ use super::{
     RealizabilityRefusal, RealizabilityRequest,
 };
 use crate::analyze::{
-    AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, ReplayShape, SourceProvision, SubjectBinding,
+    AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SourceProvision, SubjectBinding,
 };
 
 /// Select the finite replay engine's domain limits from the wider analyze
@@ -98,7 +98,7 @@ fn finite_replay_report_fault(
                 failure.as_ref()
             {
                 if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED {
-                    return crate::analyze::document::effect_decision::allocation_report(&record);
+                    return crate::analyze::document::effect_decision::allocation_report(record);
                 }
             }
             EngineReport::Refused(crate::analyze::admission(&failure))

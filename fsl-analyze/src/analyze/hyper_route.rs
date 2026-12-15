@@ -15,7 +15,7 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
-    replay_hyper_trace_tuple, settle_hyper_check, BoundCovers, HyperOutcome, HyperReplayRequest,
+    settle_hyper_check, BoundCovers, HyperOutcome, HyperReplayRequest,
     IncompleteCause, InconclusiveCause, RunStats, UndecidedCause,
 };
 use fsl_route::Mode;
