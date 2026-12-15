@@ -1021,8 +1021,7 @@ fn replay_failure_details(
     failure: &super::replay::ReplayFailure,
 ) -> (types::Stage, types::Details<'_>) {
     if let fsl_replay::ReplayRefusal::Recompile { refusal, .. }
-    | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. }
-    | fsl_replay::ReplayRefusal::RefinementInternals { refusal, .. } = &failure.refusal
+    | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } = &failure.refusal
     {
         if let Some(details) = emission_fields(refusal) {
             return (
@@ -2696,6 +2695,7 @@ mod tests {
     #[test]
     #[trace("FR-255-AC-1", "FR-255-AC-50")]
     fn e4_limit_fields_survive_compile_and_replay_wrappers() {
+        use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
         use fsl_foundation::{diagnostic::LimitExceeded, Setting};
         use fsl_package::{EmitRefusal, LinkRefusal};
         use fsl_replay::spine::{CompileRefusal, NestedRefusal, RunRefusal};
@@ -2731,25 +2731,7 @@ mod tests {
         let reached = dependency().causes()[0].limit.unwrap();
         assert_eq!(reached.name, "emit.use_location_storage");
         assert_eq!(reached.bound, 9);
-        for cause in [
-            run(CompileRefusal::Emit(emit(), None)),
-            run(CompileRefusal::Limit(limit())),
-            run(dependency()),
-            replay(ReplayRefusal::Recompile {
-                refusal: Box::new(dependency()),
-                pointer: None,
-            }),
-            replay(ReplayRefusal::RecompileWithProtocolResults {
-                refusal: Box::new(CompileRefusal::Link(LinkRefusal::SourceCapture(emit()))),
-                protocol_results: Vec::new(),
-                pointer: None,
-            }),
-            replay(ReplayRefusal::RefinementInternals {
-                refusal: Box::new(CompileRefusal::Emit(emit(), None)),
-                pointer: "/refinement_internals".to_owned(),
-                protocol_results: None,
-            }),
-        ] {
+        let check = |cause| {
             let operation = if matches!(cause, RunCause::Replay(_)) {
                 Operation::Replay
             } else {
@@ -2768,15 +2750,27 @@ mod tests {
             let diagnostic = &read.diagnostics()[0];
             assert_eq!(diagnostic["details"], expected);
             assert_eq!(diagnostic["cause"], expected["kind"]);
-            if let RunCause::Replay(failure) = &failure.cause {
-                if matches!(failure.refusal, ReplayRefusal::RefinementInternals { .. }) {
-                    assert_eq!(diagnostic["locus"]["path"], "replay.json");
-                    assert_eq!(
-                        diagnostic["locus"]["pointer"],
-                        "/request/refinement_internals"
-                    );
-                }
-            }
+            diagnostic["locus"].clone()
+        };
+        let region =
+            SourceRegion::new(RawSourceRef::new("test", "unit.native").unwrap(), 3, 9).unwrap();
+        let locus = check(run(CompileRefusal::Emit(emit(), Some(region))));
+        assert_eq!(locus["start"], 3);
+        assert_eq!(locus["end"], 9);
+        for cause in [
+            run(CompileRefusal::Limit(limit())),
+            run(dependency()),
+            replay(ReplayRefusal::Recompile {
+                refusal: Box::new(dependency()),
+                pointer: None,
+            }),
+            replay(ReplayRefusal::RecompileWithProtocolResults {
+                refusal: Box::new(CompileRefusal::Link(LinkRefusal::SourceCapture(emit()))),
+                protocol_results: Vec::new(),
+                pointer: None,
+            }),
+        ] {
+            assert!(check(cause).is_null());
         }
     }
 

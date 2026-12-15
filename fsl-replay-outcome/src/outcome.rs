@@ -6778,7 +6778,6 @@ impl OutcomeDocument {
         .with_details(match refusal {
             ReplayRefusal::Recompile { refusal, .. }
             | ReplayRefusal::RecompileWithProtocolResults { refusal, .. }
-            | ReplayRefusal::RefinementInternals { refusal, .. }
                 if refusal
                     .limit()
                     .is_some_and(|limit| limit.setting().is_emission_limit()) =>
