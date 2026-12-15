@@ -260,6 +260,7 @@ struct SubjectInput<'a, 's> {
     storage: &'a mut u64,
 }
 
+#[implements("FR-202-AC-51")]
 fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentError> {
     let SubjectInput {
         system,
@@ -449,6 +450,7 @@ fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentEr
 
 /// Compare the objective over the named initial's all-action positive support.
 /// The graph keeps its complete admitted states for subsequent scheduler checks.
+#[implements("FR-202-AC-51")]
 fn admit_rooted_base(
     graph: &mut CheckerGraph,
     root: &ProbabilityProductKey,
@@ -478,6 +480,7 @@ fn admit_rooted_base(
 type ObjectiveMembers = (Vec<ProbabilityProductKey>, Vec<ProbabilityProductKey>);
 
 /// Borrow traversal keys; only the two canonical objective lists retain copies.
+#[implements("FR-202-AC-51")]
 fn rooted_members(
     graph: &CheckerGraph,
     failures: &[ProbabilityProductKey],
@@ -549,6 +552,7 @@ fn rooted_members(
     Ok((targets, explicit_failures))
 }
 
+#[implements("FR-202-AC-51")]
 fn retain_root_member<'a>(
     key: &'a ProbabilityProductKey,
     seen: &mut BTreeSet<&'a ProbabilityProductKey>,
@@ -657,6 +661,7 @@ pub(in crate::probability_certificate) enum SubsystemRefutationCheck {
 /// counterexample's deterministic memoryless rows; it is empty under a
 /// workload.
 #[implements("FR-203-AC-32", "FR-202-AC-49")]
+#[implements("FR-202-AC-51")]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::probability_certificate) fn check(
     system: &ModelSystem<'_>,
@@ -898,6 +903,7 @@ pub(in crate::probability_certificate) fn check(
 /// scheduler walk and threshold comparison all start there, so no other
 /// initial state's value can carry the refutation.
 #[implements("FR-202-AC-49")]
+#[implements("FR-202-AC-51")]
 pub(super) fn root_at(
     graph: &mut CheckerGraph,
     root: &ProbabilityProductKey,
