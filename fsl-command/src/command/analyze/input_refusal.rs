@@ -102,6 +102,7 @@ pub(in crate::command) fn package_input_refusal(
         }
         PendingPackageForm::Form { form, node } => RunCause::AnalyzeNotYetImplemented {
             member: "package",
+            item: None,
             detail: format!(
                 ": the {} form at {node:?} has no package form yet",
                 form.name()

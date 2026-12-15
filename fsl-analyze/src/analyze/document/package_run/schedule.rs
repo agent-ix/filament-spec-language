@@ -197,13 +197,13 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let (claim, release_backed, read) = match prepared_task {
             Some((_, claim, _, _)) => {
                 let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim)
-                    .ok_or_else(|| super::pending_declaration(index, declaration))?;
+                    .ok_or_else(|| super::pending_declaration(index, name, declaration))?;
                 (occurrence, true, None)
             }
             None => match read(self.package, declaration, ordinal) {
                 Ok((claim, backed, read)) => (claim, backed, Some(read)),
                 Err(Unread::Absent | Unread::Malformed) => {
-                    return Err(super::pending_declaration(index, declaration))
+                    return Err(super::pending_declaration(index, name, declaration))
                 }
             },
         };

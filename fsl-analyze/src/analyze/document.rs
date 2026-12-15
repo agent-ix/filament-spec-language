@@ -1240,15 +1240,19 @@ impl ItemSelection {
         if !matches!(item, ResolvedItem::Settled { .. }) {
             return item;
         }
-        let kind = match self.kind.as_deref() {
-            Some(REFINEMENT_KIND) => Some(Capability::TemporalSatisfaction),
-            Some(label) => capability_from_wire(label).ok(),
-            None => inferred,
-        };
-        match kind {
+        match self.settlement_kind(inferred) {
             // Composition resolution owns its scope once the name matches.
             Some(Capability::Composition) | None => item,
             Some(kind) => item.with_settlement_kind(kind),
+        }
+    }
+
+    #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
+    fn settlement_kind(&self, inferred: Option<Capability>) -> Option<Capability> {
+        match self.kind.as_deref() {
+            Some(REFINEMENT_KIND) => Some(Capability::TemporalSatisfaction),
+            Some(label) => capability_from_wire(label).ok(),
+            None => inferred,
         }
     }
 
@@ -2567,7 +2571,7 @@ pub use package_run::{
     admitted_analysis_read, settle_package_call, settle_package_run, settle_prove_package_run,
     with_admitted_package_analyze, with_admitted_package_protocol_monitor,
     with_admitted_package_prove, AdmittedProtocolMonitor, PackageRun, PackageRunError,
-    PendingFamily, PendingPackageFamily,
+    PendingFamily, PendingPackageFamily, PendingPackageItem,
 };
 
 /// One requirement item of a run call (FR-395 "Item of the call") with the

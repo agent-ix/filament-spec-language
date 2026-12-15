@@ -31,7 +31,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     ) -> Result<Resolution<()>, PackageRunError> {
         let pending = |family| {
             PackageRunError::Pending(PendingPackageFamily {
-                request_index: Some(index),
+                item: Some(PendingPackageItem::contract(index, selection)),
                 note: None,
                 family,
                 node: Some(declaration.clone()),
@@ -44,7 +44,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         // them up there first turns the expected pending package record into
         // an internal fault.
         let requirement_record_family = || PendingPackageFamily {
-            request_index: Some(index),
+            item: Some(PendingPackageItem::contract(index, selection)),
             family: PendingFamily::OperationContractRequirementRecord,
             node: Some(declaration.clone()),
             note: Some(format!("`{name}` (claim occurrence {ordinal})")),
