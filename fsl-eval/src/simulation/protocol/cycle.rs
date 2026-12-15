@@ -806,6 +806,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ///
     /// # Errors
     /// Returns the same expansion and canonicalization stops as ordinary exploration.
+    #[implements("FR-101-AC-1")]
     pub fn successors_with_transition_keys(
         &self,
         state: &ProtocolState<M>,
