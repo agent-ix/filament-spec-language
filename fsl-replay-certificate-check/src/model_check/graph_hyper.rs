@@ -1460,15 +1460,43 @@ mod identity_halt_tests {
             hyper ClosedTrap using t over behaviours (c: Config::ConfigVersion)
             exists trace a of Config { eventually [0, 2] holds(c.versionNumber @ a = 3) }
         "#;
-        let unit = spine::compose(
-            crate::SourceIdentity::new("checker", "closed-trap"),
-            "closed-trap.native",
-            source,
-            &packages,
-            &spine::DependencyInput::default(),
-            spine::SpineLimits::default(),
+        use fsl_replay_spine::spine::source_fixture::{
+            fixture_check, fixture_package, fixture_selections,
+        };
+        let cancel = Cancel::new();
+        let limits = spine::SpineLimits::default();
+        let parsed = spine::parse(
+            &spine::ParseRequest {
+                source: &crate::SourceIdentity::new("checker", "closed-trap"),
+                path: "closed-trap.native",
+                bytes: source,
+            },
+            limits.source,
+            &cancel,
         )
-        .expect("the event-position clause compiles");
+        .unwrap()
+        .into_value();
+        let models = spine::select(&parsed, &packages, limits.model, &cancel)
+            .unwrap()
+            .into_value();
+        let checked = fixture_check(
+            (&parsed).into(),
+            spine::UnitCheckOptions::new(
+                "fixture".into(),
+                &models,
+                &spine::DependencyInput::default(),
+                limits,
+                &cancel,
+            ),
+        )
+        .unwrap()
+        .into_value();
+        // Model-derived clocks are selected per quantified trace (FR-640).
+        let selections = fixture_selections(&spine::RequestClocks::default(), &checked, &[&parsed])
+            .expect("select trace a's event-position clock");
+        fixture_package(&checked, &selections, limits.package, &cancel)
+            .expect("the event-position clause emits with its clock");
+        let checked_package = checked.package();
         let selected = DocumentRef {
             authority: "test".into(),
             identity: "initial".into(),
@@ -1491,7 +1519,7 @@ mod identity_halt_tests {
             DocumentProvision::from([(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]);
         let meter = spine::default_accounting(1_000_000);
         let system = ModelSystem::new(ModelSimulationRequest {
-            input: ModelCheckInput::source(&unit.package),
+            input: ModelCheckInput::source(checked_package),
             packages: &packages,
             snapshots: &snapshots,
             initial: vec![selected],
@@ -1525,9 +1553,9 @@ mod identity_halt_tests {
             replay_evidence(
                 &system,
                 system.input().evaluator,
-                Some(&unit.package),
+                Some(checked_package),
                 None,
-                &unit.package.checked().hyper_clauses()[0],
+                &checked_package.checked().hyper_clauses()[0],
                 &evidence,
                 states,
                 edges,
@@ -1537,7 +1565,6 @@ mod identity_halt_tests {
                 cancel,
             )
         };
-        let cancel = Cancel::new();
         let replayed = run(3, 2, &cancel).unwrap();
         assert!(
             matches!(replayed.settlement, GraphReplaySettlement::Reproduced),
