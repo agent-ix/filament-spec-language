@@ -92,7 +92,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
 - Step 3: each stage ran at FR-255's defaults, and the recorded effective
   limits equal them.
 - Step 4: with explicit limits the fixture reads under them; with the outer
-  configuration the defaults are `i2.work_units=1000000` and
+  configuration takes FR-255’s published table defaults: `i2.work_units=16777216` and
   `i2.native_join_storage=16777216` and `i2.read_storage_bytes=16777216`; a
   limits value with no storage value is not constructible.
 - Step 5: every override changes only its matching field.

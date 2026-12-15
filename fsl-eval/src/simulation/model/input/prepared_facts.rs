@@ -99,6 +99,7 @@ impl PackageModelInput<'_> {
             );
             self.unavailable_sources
                 .occurrence_refusal(occurrence, &mut preparation)
+                .map_err(PendingPackageForm::from)
         };
         match &self.reference_budget {
             Some((original, _)) => {

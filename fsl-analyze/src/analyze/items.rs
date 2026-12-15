@@ -34,9 +34,12 @@ use fsl_route::Mode;
 use fsl_semantics::family::UnsupportedItem;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
+use serde_json::Value;
 
 use filament_exact::{Cancel, ObjectReference, ValueType};
-use fsl_replay::settle::zone_check::{settle_timed_refinement, settle_zone_check, ZoneItem};
+use fsl_replay::settle::zone_check::{
+    settle_timed_refinement, settle_zone_check, ZoneItem, ZoneSettlementRequest,
+};
 
 use super::settlement::zone_settle_refusal;
 use super::{AnalyzeItem, AnalyzeRefusal, EngineBounds, EngineReport, Refusal};
@@ -110,6 +113,11 @@ pub(super) const INVALID_VALUE: CatalogCode =
 /// counterexample (FR-128), which in production is `replay_model_trace` over
 /// the same source.
 pub struct ModelItem<'a> {
+    /// Original item-scoped clock authority used by native and replay checks.
+    #[cfg(feature = "test-support")]
+    pub clocks: fsl_replay::SettlementClockSelection,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) clocks: fsl_replay::SettlementClockSelection,
     /// The EN-1 run.
     pub request: ModelCheckRequest<'a>,
     /// Whether this temporal liveness item is checked over the abstract
@@ -118,19 +126,11 @@ pub struct ModelItem<'a> {
     /// The closure checker's request over the same subject and item.
     pub certificate: CertificateRequest<'a>,
     /// Replays the run's counterexample.
-    pub replay: Box<CounterexampleReplayFn<'a>>,
+    pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
     /// The caller's engine settings: the run stores its states within their
     /// `analysis.retained_bytes` (FR-255).
     pub engines: EngineBounds,
 }
-
-/// The replay of an EN-1 counterexample (FR-128).
-pub(crate) type CounterexampleReplayFn<'a> = dyn FnOnce(
-        &TemporalCounterexample,
-        &Cancel,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal>
-    + 'a;
 
 /// The `temporal-satisfaction` item that runs `item` on EN-1 and settles it
 /// by `settle_model_check` (FR-127). It is `Supported(EN-1)` until the
@@ -233,6 +233,7 @@ fn settle_model_item_inner(
     claim_context: Option<Option<&OccurrenceKey>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let ModelItem {
+        clocks,
         request,
         stutter_closure,
         certificate,
@@ -280,33 +281,19 @@ fn settle_model_item_inner(
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
             Ok((outcome, system)) => {
-                let allocation = super::document::effect_decision::ReplayAllocation::default();
-                let replay = |payload: &TemporalCounterexample,
-                              output_owner: &mut OutputAdmission| {
-                    allocation.capture(replay(payload, cancel, output_owner))
+                let settlement = fsl_replay::ModelSettlementRequest {
+                    clocks,
+                    reading: None,
+                    certificate: &certificate,
+                    limits: &limits,
+                    cancel,
+                    replay,
                 };
                 let record = if stutter_closure {
-                    fsl_replay::settle_model_check_over_stutter_closure(
-                        outcome,
-                        &limits,
-                        &certificate,
-                        owner,
-                        cancel,
-                        replay,
-                    )
+                    fsl_replay::settle_model_check_over_stutter_closure(outcome, settlement, owner)
                 } else {
-                    fsl_replay::settle_model_check(
-                        outcome,
-                        &limits,
-                        &certificate,
-                        owner,
-                        cancel,
-                        replay,
-                    )
+                    fsl_replay::settle_model_check(outcome, settlement, owner)
                 };
-                if let Some(report) = allocation.report() {
-                    return Ok(report);
-                }
                 let mut record = match record {
                     Ok(record) => record,
                     Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
@@ -322,9 +309,6 @@ fn settle_model_item_inner(
                     }
                     Ok(())
                 });
-                if let Some(report) = allocation.report() {
-                    return Ok(report);
-                }
                 let Some(claim) = claim_context else {
                     return Ok(EngineReport::Model(Box::new(record)));
                 };
@@ -372,23 +356,21 @@ fn settle_model_item_inner(
 /// (FR-217), which in production is `replay_protocol_trace_with_temporal_selections` over the same
 /// source.
 pub struct ProtocolItem<'a> {
+    /// Original item-scoped clock authority, separate from emission rows.
+    #[cfg(feature = "test-support")]
+    pub clocks: fsl_replay::SettlementClockSelection,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) clocks: fsl_replay::SettlementClockSelection,
     /// The EN-1 run over the protocol subject.
     pub request: ProtocolCheckRequest<'a>,
     /// The protocol closure checker's request over the same subject and
     /// item.
     pub certificate: ProtocolCertificateRequest<'a>,
     /// Replays the run's counterexample.
-    pub replay: Box<ProtocolReplayFn<'a>>,
+    pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
     /// The caller's engine settings, as [`ModelItem::engines`].
     pub engines: EngineBounds,
 }
-
-/// The replay of an EN-1 counterexample over a protocol subject (FR-217).
-pub type ProtocolReplayFn<'a> = dyn FnOnce(
-        &TemporalCounterexample<ProtocolTransition>,
-        &mut OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal>
-    + 'a;
 
 /// The `temporal-satisfaction` item that runs `item` on EN-1 over its
 /// protocol subject and settles it by `settle_protocol_check` (FR-215,
@@ -427,14 +409,19 @@ pub(super) fn run_protocol_item(
         family,
         Mode::Bounded,
         en1::BACKEND_ID,
-        move |cancel, _engine, _claim, _diagnostic, owner| {
-            settle_protocol_item(
+        move |cancel, engine, claim, diagnostic, owner| {
+            settle_protocol_item_with_diagnostics(
                 index,
+                Capability::TemporalSatisfaction,
+                engine,
+                claim,
                 item,
                 None,
                 &fsl_route::reductions::Reductions::default(),
                 owner,
                 cancel,
+                diagnostic,
+                std::convert::identity,
             )
         },
     )
@@ -469,6 +456,15 @@ pub(super) fn settle_protocol_item(
         index,
         fsl_replay::outcome::accounting::AccountingSettlement::Result,
     );
+    super::accounting::update(&mut accounting, |core| {
+        if let Some(constraint) = &constraint_node {
+            core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
+        }
+        if let Some(bytes) = spill {
+            core.set_spill_memory_ceiling(bytes)?;
+        }
+        Ok(())
+    });
     let (request, retained, finish) = protocol_settlement_parts(item, cancel, true);
     let mut finalizer = ProtocolSettlement {
         finish: Some(finish),
@@ -486,16 +482,48 @@ pub(super) fn settle_protocol_item(
     if let EngineReport::Protocol(record, _) = &report {
         super::accounting::update(&mut accounting, |core| {
             super::settlement::accounting::model_parameters(core, record, owner)?;
-            if let Some(constraint) = &constraint_node {
-                core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
-            }
-            if let Some(bytes) = spill {
-                core.set_spill_memory_ceiling(bytes)?;
-            }
             Ok(())
         });
     }
     Ok(report.with_accounting(accounting))
+}
+
+/// Settle a protocol item through the request-wide native producer when its
+/// admitted route requires diagnostics; otherwise keep the legacy result path.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(super) fn settle_protocol_item_with_diagnostics<T>(
+    index: RequestIndex,
+    kind: Capability,
+    engine: &super::Engine,
+    claim: Option<&OccurrenceKey>,
+    item: ProtocolItem<'_>,
+    constraint: Option<&str>,
+    reductions: &fsl_route::reductions::Reductions,
+    owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    diagnostic: Option<super::DiagnosticExecution<'_>>,
+    transform: T,
+) -> Result<EngineReport, AnalyzeRefusal>
+where
+    T: FnOnce(EngineReport) -> EngineReport,
+{
+    let Some(diagnostic) = diagnostic else {
+        return settle_protocol_item(index, item, constraint, reductions, owner, cancel)
+            .map(transform);
+    };
+    let original = settle_protocol_item_retaining_native_with(
+        item,
+        constraint,
+        reductions,
+        owner,
+        cancel,
+        (index, kind, engine, claim.cloned()),
+        diagnostic.load_buffering,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        Some(transform),
+    )?;
+    let record = super::diagnostics::finish_native_protocol_record(original)?;
+    Ok(EngineReport::Settled(Box::new(record)))
 }
 
 /// A protocol item's refusal as the analyzer settles it: a requires-bound
@@ -537,6 +565,7 @@ where
     'a: 'scope,
 {
     let ProtocolItem {
+        clocks,
         request,
         certificate,
         replay,
@@ -571,29 +600,20 @@ where
                        owner: &mut OutputAdmission| {
         Ok(match result {
             Ok(outcome) => {
-                let allocation = super::document::effect_decision::ReplayAllocation::default();
+                let settlement = fsl_replay::ProtocolSettlementRequest {
+                    clocks,
+                    certificate: &certificate,
+                    limits: &limits,
+                    cancel,
+                    replay,
+                };
                 let record = if legacy_diagnostics {
-                    fsl_replay::settle_protocol_check(
-                        outcome,
-                        &limits,
-                        &certificate,
-                        owner,
-                        cancel,
-                        |payload, output_owner| allocation.capture(replay(payload, output_owner)),
-                    )
+                    fsl_replay::settle_protocol_check(outcome, settlement, owner)
                 } else {
                     fsl_replay::settle_protocol_verdict_before_diagnostics(
-                        outcome,
-                        &limits,
-                        &certificate,
-                        owner,
-                        cancel,
-                        |payload, output_owner| allocation.capture(replay(payload, output_owner)),
+                        outcome, settlement, owner,
                     )
                 };
-                if let Some(report) = allocation.report() {
-                    return Ok(report);
-                }
                 let mut record = match record {
                     Ok(record) => record,
                     Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
@@ -639,6 +659,12 @@ where
     fn unprepared(
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        _accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
         // Before successful construction, the native result is a refusal,
         // memory finding or typed stop, each of which carries no trace subject.
@@ -650,8 +676,14 @@ where
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         model: ModelSystem<'_>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
-        let output = self.unprepared(result);
+        let output = self.unprepared(result, accounting);
         drop(model);
         output
     }
@@ -691,10 +723,68 @@ pub fn settle_protocol_item_retaining_native(
     diagnostics: &fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'_>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal> {
+    settle_protocol_item_retaining_native_with(
+        item,
+        constraint,
+        reductions,
+        owner,
+        cancel,
+        context,
+        diagnostics,
+        identity,
+        Some(std::convert::identity),
+    )
+}
+
+/// Production protocol settlement that applies existing post-settlement
+/// adapters before the verdict is recorded and native diagnostics run.
+#[must_use = "retain the actual native diagnostic, original main record and consuming output token"]
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FR-621-AC-37")]
+pub(crate) fn settle_protocol_item_retaining_native_with<T>(
+    item: ProtocolItem<'_>,
+    constraint: Option<&str>,
+    reductions: &fsl_route::reductions::Reductions,
+    owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    context: (
+        RequestIndex,
+        Capability,
+        &super::Engine,
+        Option<OccurrenceKey>,
+    ),
+    diagnostics: &fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'_>,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    transform: Option<T>,
+) -> Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal>
+where
+    T: FnOnce(EngineReport) -> EngineReport,
+{
     let applicable = super::diagnostics::uses_ra(&item.request.subject.memory);
+    let spill = item.request.spill_memory_ceiling_bytes;
+    let constraint_node = constraint.or(item.request.constraint).and_then(|name| {
+        item.request
+            .subject
+            .model
+            .simulation
+            .input
+            .constraint_node(name)
+    });
     let session = fsl_eval::simulation::model::native_protocol_session_policy();
     let (request, retained, finish) = protocol_settlement_parts(item, cancel, false);
     let (index, kind, engine, claim) = context;
+    let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+        index,
+        fsl_replay::outcome::accounting::AccountingSettlement::Result,
+    );
+    super::accounting::update(&mut accounting, |core| {
+        if let Some(constraint) = &constraint_node {
+            core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
+        }
+        if let Some(bytes) = spill {
+            core.set_spill_memory_ceiling(bytes)?;
+        }
+        Ok(())
+    });
     let mut finalizer = NativeProtocolSettlement {
         finish: Some(finish),
         owner,
@@ -708,20 +798,45 @@ pub fn settle_protocol_item_retaining_native(
         identity,
         session,
         applicable,
+        accounting_handed_off: false,
+        transform,
     };
-    crate::model_check::check_protocol_finalizing(
+    let mut record = check_protocol_finalizing_with_accounting(
         request,
         constraint,
         reductions,
         cancel,
         &retained,
         &mut finalizer,
-    )
+        Some(&mut accounting),
+    )?;
+
+    let settled = &mut record.0;
+    restore_native_protocol_accounting(
+        settled,
+        accounting,
+        finalizer.accounting_handed_off,
+    );
+    Ok(record)
 }
 
-#[cfg(any(test, feature = "test-support"))]
-struct NativeProtocolSettlement<'run, 'owner, 'output, F> {
+#[implements("FR-621-AC-37")]
+fn restore_native_protocol_accounting<Record>(
+    record: &mut super::AnalyzeRecord<Record>,
+    accounting: Result<
+        fsl_replay::outcome::accounting::ItemAccounting,
+        fsl_replay::outcome::accounting::AccountingError,
+    >,
+    handed_off: bool,
+) {
+    if handed_off {
+        *record.accounting = accounting;
+    }
+}
+
+struct NativeProtocolSettlement<'run, 'owner, 'output, F, T> {
     finish: Option<F>,
+    transform: Option<T>,
     owner: &'output mut OutputAdmission,
     backend: Option<fsl_foundation::BackendId>,
     index: RequestIndex,
@@ -733,30 +848,50 @@ struct NativeProtocolSettlement<'run, 'owner, 'output, F> {
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     session: filament_eval::SessionLimits,
     applicable: bool,
+    accounting_handed_off: bool,
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl<F> NativeProtocolSettlement<'_, '_, '_, F>
+impl<F, T> NativeProtocolSettlement<'_, '_, '_, F, T>
 where
     F: FnOnce(
         Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         Option<ObjectReference>,
         &mut OutputAdmission,
     ) -> Result<EngineReport, AnalyzeRefusal>,
+    T: FnOnce(EngineReport) -> EngineReport,
 {
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-621-AC-37")]
     fn main_record(
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         over: Option<ObjectReference>,
+        mut accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Result<super::AnalyzeRecord, AnalyzeRefusal> {
+        self.accounting_handed_off = accounting.is_some();
         let report = self
             .finish
             .take()
             .expect("native protocol main settlement runs once")(
             result, over, self.owner
         )?;
-        super::settle_finished_report(
+        if let Some(accounting) = accounting.as_deref_mut() {
+            if let EngineReport::Protocol(model, _) = &report {
+                super::accounting::update(accounting, |core| {
+                    super::settlement::accounting::model_parameters(core, model, self.owner)?;
+                    Ok(())
+                });
+            }
+        }
+        let report = self
+            .transform
+            .take()
+            .expect("native protocol report transform runs once")(report);
+        let mut record = super::settle_finished_report(
             self.index,
             self.kind,
             self.engine,
@@ -768,18 +903,31 @@ where
                 .take()
                 .expect("native main backend moves once before H"),
             self.owner,
-        )
+            accounting.is_some(),
+        )?;
+        if let Some(accounting) = accounting {
+            *record.accounting = std::mem::replace(
+                accounting,
+                Err(fsl_replay::outcome::accounting::AccountingError::Identity),
+            );
+            super::settlement::accounting::finish(&mut record, self.engine, self.owner);
+            *accounting = std::mem::replace(
+                &mut *record.accounting,
+                Err(fsl_replay::outcome::accounting::AccountingError::Identity),
+            );
+        }
+        Ok(record)
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-impl<F> ProtocolFinalizer for NativeProtocolSettlement<'_, '_, '_, F>
+impl<F, T> ProtocolFinalizer for NativeProtocolSettlement<'_, '_, '_, F, T>
 where
     F: FnOnce(
         Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         Option<ObjectReference>,
         &mut OutputAdmission,
     ) -> Result<EngineReport, AnalyzeRefusal>,
+    T: FnOnce(EngineReport) -> EngineReport,
 {
     type Output = Result<super::diagnostics::NativeProtocolRecord, AnalyzeRefusal>;
 
@@ -792,8 +940,14 @@ where
     fn unprepared(
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
-        let record = self.main_record(result, None)?;
+        let record = self.main_record(result, None, accounting)?;
         Ok(super::diagnostics::consume_unprepared_protocol(
             record,
             self.session,
@@ -809,8 +963,14 @@ where
         &mut self,
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         model: ModelSystem<'_>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
-        let record = self.main_record(result, None)?;
+        let record = self.main_record(result, None, accounting)?;
         Ok(super::diagnostics::consume_model_prepared_protocol(
             record,
             model,
@@ -827,8 +987,14 @@ where
         result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
         preparation: fsl_eval::simulation::protocol::ProtocolPreparation<'_>,
         max_live_instances: u64,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
     ) -> Self::Output {
-        let record = self.main_record(result, None)?;
+        let record = self.main_record(result, None, accounting)?;
         Ok(super::diagnostics::consume_protocol_preparation(
             record,
             preparation,
@@ -847,7 +1013,31 @@ where
         system: fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
     ) -> Self::Output {
         let over = system.selected_over_reference();
-        let record = self.main_record(result, over)?;
+        let record = self.main_record(result, over, None)?;
+        Ok(super::diagnostics::consume_protocol_system(
+            record,
+            system,
+            self.identity,
+            self.diagnostics,
+            self.applicable,
+            self.owner,
+        ))
+    }
+
+    #[implements("FR-226-AC-13", "FR-226-AC-16", "FR-621-AC-37")]
+    fn prepared_with_accounting<M: fsl_eval::simulation::protocol::MemoryModel>(
+        &mut self,
+        result: Result<fsl_replay::ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>,
+        system: fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
+        accounting: Option<
+            &mut Result<
+                fsl_replay::outcome::accounting::ItemAccounting,
+                fsl_replay::outcome::accounting::AccountingError,
+            >,
+        >,
+    ) -> Self::Output {
+        let over = system.selected_over_reference();
+        let record = self.main_record(result, over, accounting)?;
         Ok(super::diagnostics::consume_protocol_system(
             record,
             system,
@@ -986,14 +1176,19 @@ fn counterexample_wire_refusal(error: fsl_replay::CounterexampleWireError) -> Re
 /// counterexample (FR-237), which in production is
 /// `replay_timed_counterexample` over the same source.
 pub struct TimedItem<'a, S> {
+    /// Original configured finite replay exploration ceiling.
+    #[cfg(feature = "test-support")]
+    pub exploration: fsl_eval::simulation::ExplorationLimits,
+    #[cfg(not(feature = "test-support"))]
+    pub(crate) exploration: fsl_eval::simulation::ExplorationLimits,
     /// The EN-6 run.
     pub request: ZoneCheckRequest<'a, 'a, 'a, S>,
     /// The checker's request over the same subject and item.
     pub certificate: ZoneCertificateRequest<'a>,
     /// The checker's budgets.
     pub certificate_limits: CertificateCheckLimits,
-    /// Replays the run's counterexample.
-    pub replay: Box<CounterexampleReplayFn<'a>>,
+    /// Original replay transport data; settlement executes the checker.
+    pub replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
 }
 
 /// The `temporal-satisfaction` item that runs `item` on EN-6 and settles it
@@ -1006,9 +1201,9 @@ pub struct TimedItem<'a, S> {
 /// [`DerivedItemMismatch::DerivedRun`] when `item` runs a derived item
 /// (deadlock or time-lock freedom): it settles only through
 /// [`derived_zone_item`] (FR-411, FSpec FR-368).
-pub fn zone_item<'a, S: Clone + Eq + 'a>(
+pub fn zone_item<'a>(
     index: RequestIndex,
-    item: TimedItem<'a, S>,
+    item: TimedItem<'a, Value>,
 ) -> Result<AnalyzeItem<'a>, DerivedItemMismatch> {
     match item.request.item {
         ZoneCheckItem::Clause { .. } => Ok(run_zone_item(index, CLAUSE_FAMILY, item)),
@@ -1019,10 +1214,10 @@ pub fn zone_item<'a, S: Clone + Eq + 'a>(
 }
 
 /// [`zone_item`] with no check of what `item` runs.
-fn run_zone_item<'a, S: Clone + Eq + 'a>(
+fn run_zone_item<'a>(
     index: RequestIndex,
     family: Option<DeclarationFamily>,
-    item: TimedItem<'a, S>,
+    item: TimedItem<'a, Value>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -1063,14 +1258,15 @@ pub(super) fn zone_certificate_with_provision<'a>(
 #[implements("FR-621-AC-40")]
 #[implements("FR-632-AC-1")]
 #[implements("FR-235-AC-2")]
-pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
+pub(super) fn settle_zone_item_with_claim(
     index: RequestIndex,
-    item: TimedItem<'_, S>,
+    item: TimedItem<'_, Value>,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
     claim: Option<&OccurrenceKey>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let TimedItem {
+        exploration,
         request,
         certificate,
         certificate_limits,
@@ -1093,29 +1289,25 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match check_timed_model(request, cancel) {
             Ok(outcome) => {
-                let allocation = super::document::effect_decision::ReplayAllocation::default();
                 let record = match settle_zone_check(
                     ZoneItem::Outcome(&outcome),
+                    ZoneSettlementRequest {
+                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                        exploration,
+                        certificate,
+                        obligation,
+                        limits: certificate_limits,
+                        replay,
+                        cancel,
+                    },
                     owner,
-                    cancel,
-                    || {
-                        checked.set(true);
-                        zone_certificate_with_provision(certificate, cancel)
-                            .map(|request| (request, obligation, certificate_limits))
-                            .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))
-                    },
-                    |payload, output_owner| {
-                        allocation.capture(replay(payload, cancel, output_owner))
-                    },
                 ) {
                     Ok(record) => record,
                     Err(refusal) => {
                         return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
                     }
                 };
-                if let Some(report) = allocation.report() {
-                    return Ok(report);
-                }
+                checked.set(record.certificate_checked());
                 let over = record
                     .counterexample()
                     .and_then(|found| found.over_binding.as_ref())
@@ -1389,17 +1581,12 @@ fn join_terminals<'p>(
 /// found under one declaration never settles the item under another.
 #[implements("FR-411-AC-8")]
 pub(super) fn joined_replay<'a>(
-    replay: Box<CounterexampleReplayFn<'a>>,
+    replay: Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal>,
     expected: TerminalKeys,
-) -> Box<CounterexampleReplayFn<'a>> {
-    Box::new(move |payload, cancel, output_owner| {
-        let replayed = replay(payload, cancel, output_owner)?;
-        match expected.mismatch(&replayed.terminals) {
-            None => Ok(replayed),
-            Some(mismatch) => Err(ReplayRefusal::ModelTrace(Box::new(
-                ModelTraceRefusal::TerminalDeclaration(mismatch),
-            ))),
-        }
+) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+    replay.map(|mut data| {
+        data.terminals = Some(expected);
+        data
     })
 }
 
@@ -1624,9 +1811,9 @@ pub fn derived_protocol_item<'a, S>(
 /// over a package that does not hold `derived`'s anchor refuses
 /// [`DerivedItemMismatch::OtherAnchor`].
 #[implements("FSpec-FR-368-AC-17", "FR-1051-AC-4")]
-pub fn derived_zone_item<'a, S: Clone + Eq + 'a>(
+pub fn derived_zone_item<'a>(
     derived: &RequestItem,
-    mut item: TimedItem<'a, S>,
+    mut item: TimedItem<'a, Value>,
 ) -> Result<AnalyzeItem<'a>, DerivedItemMismatch> {
     let index = derived.index();
     let (Some(kind), Some(limits)) = (derived.item_kind(), derived.derived_limits()) else {
@@ -1713,21 +1900,13 @@ pub fn derived_zone_item<'a, S: Clone + Eq + 'a>(
 pub struct TimedRefinementItem<'a, S> {
     /// The EN-6 run.
     pub request: TimedRefinementRequest<'a, S>,
-    /// The checker's request over the same refinement and subjects.
-    pub certificate: ZoneCertificateRequest<'a>,
+    /// Plain proof acquisition data beside the native refinement selection.
+    pub certificate: fsl_replay::settle::zone_check::TimedRefinementProofData,
     /// The checker's budgets.
     pub certificate_limits: CertificateCheckLimits,
-    /// Replays the run's counterexample.
-    pub replay: Box<RefinementReplayFn<'a>>,
+    /// The one native refinement selection and original replay resources.
+    pub replay: fsl_replay::RefinementReplayRequest<'a, 'a>,
 }
-
-/// The replay of a timed refinement counterexample (FR-145).
-pub type RefinementReplayFn<'a> = dyn FnOnce(
-        &TemporalCounterexample,
-        &Cancel,
-        &mut OutputAdmission,
-    ) -> Result<RefinementTraceSettlement, ReplayRefusal>
-    + 'a;
 
 /// The `temporal-satisfaction` refinement item over a `time dense`
 /// concrete subject, run on EN-6 and settled by `settle_timed_refinement`.
@@ -1738,9 +1917,9 @@ pub type RefinementReplayFn<'a> = dyn FnOnce(
 #[implements("FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-430-AC-8")]
-pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
+pub fn timed_refinement_item<'a>(
     index: RequestIndex,
-    item: TimedRefinementItem<'a, S>,
+    item: TimedRefinementItem<'a, Value>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -1781,15 +1960,14 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                 }
                 let record = settle_timed_refinement(
                     &run.outcome,
-                    owner,
-                    cancel,
-                    || {
-                        checked.set(true);
-                        zone_certificate_with_provision(certificate, cancel)
-                            .map(|request| (request, obligation, certificate_limits))
-                            .map_err(|refusal| ZoneCertificateRefusal::Provision(Box::new(refusal)))
+                    fsl_replay::settle::zone_check::TimedRefinementSettlementRequest {
+                        replay: &replay,
+                        proof: certificate,
+                        obligation,
+                        limits: certificate_limits,
+                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                     },
-                    |payload, output_owner| replay(payload, cancel, output_owner),
+                    owner,
                 );
                 let record = match record {
                     Ok(record) => record,
@@ -1797,6 +1975,7 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                         return Ok(EngineReport::Refused(zone_settle_refusal(refusal)?))
                     }
                 };
+                checked.set(record.certificate_checked());
                 let output = match record.counterexample() {
                     Some(found) => match super::reference_output::refinement_for_systems(
                         &run.concrete,
@@ -2062,6 +2241,7 @@ pub(crate) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[implements("FSpec-FR-785-AC-2")]
+#[implements("FR-214-AC-6")]
 fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
     use filament_semantic_value::model_transition::TransitionCause;
     use filament_semantic_value::semantic_node::IdentityRefusal;
@@ -2201,11 +2381,19 @@ fn model_refusal_borrowed(refusal: ModelCheckRefusal) -> Refusal {
         // An unobservable state settles by the stop's own cause, which is
         // the broken invariant for an internal failure.
         ModelCheckRefusal::StateUnobservable(ref stop) => Refusal::Failed(stop.cause),
-        // The forms and subjects EN-1 does not decide yet: a liveness or
-        // refinement form, a protocol refinement or abstract side, a liveness
-        // clause over an `ra` `parallel`.
-        ModelCheckRefusal::ProtocolRefinement
-        | ModelCheckRefusal::FormNotDecided { form: Some(_) }
+        ModelCheckRefusal::Protocol(ProtocolRefusal::Unsupported(construct)) => {
+            Refusal::unsupported_with_detail(
+                NOT_YET,
+                [(
+                    "construct".to_owned(),
+                    serde_json::json!(construct.construct()),
+                )]
+                .into_iter()
+                .collect(),
+            )
+        }
+        ModelCheckRefusal::ConcreteProtocolMismatch => Refusal::Failed(INVALID_VALUE),
+        ModelCheckRefusal::FormNotDecided { form: Some(_) }
         | ModelCheckRefusal::ProtocolAbstractSide
         | ModelCheckRefusal::Hyper(HyperRefusal::FormNotDecided {
             form: Some(filament_checked::model::hyper::HyperForm::Other { .. }),
@@ -2526,6 +2714,7 @@ pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> 
 /// Preserve the physical constructor failure or the original request-owner
 /// refusal without projecting or copying its certificate rejection locus.
 #[implements("FSpec-FR-331-AC-87")]
+#[implements("FR-255-AC-1", "FR-1051-AC-43")]
 pub(crate) fn model_settlement_refusal(
     error: fsl_replay::ModelCheckSettlementError,
 ) -> Result<Refusal, AnalyzeRefusal> {
@@ -2536,6 +2725,28 @@ pub(crate) fn model_settlement_refusal(
         fsl_replay::ModelCheckSettlementError::OutputAdmission { rejection, failure } => {
             Err(AnalyzeRefusal::CertificateRetention { rejection, failure })
         }
+        fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) => match *original {
+            fsl_replay::ReplayRefusal::Provision(original) => match *original {
+                fsl_package::ImportViewRefusal::RootEmission { refusal }
+                | fsl_package::ImportViewRefusal::Emission {
+                    refusal: Some(refusal),
+                    ..
+                } => Ok(Refusal::UnavailableEmission(refusal)),
+                original => Err(AnalyzeRefusal::ModelSettlement(
+                    fsl_replay::ModelCheckSettlementError::ReplayMaterialization(Box::new(
+                        fsl_replay::ReplayRefusal::Provision(Box::new(original)),
+                    )),
+                )),
+            },
+            fsl_replay::ReplayRefusal::Admission(
+                fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
+            ) if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED => {
+                Ok(Refusal::NativeReplayAllocation(record))
+            }
+            original => Err(AnalyzeRefusal::ModelSettlement(
+                fsl_replay::ModelCheckSettlementError::ReplayMaterialization(Box::new(original)),
+            )),
+        },
         refusal => Err(AnalyzeRefusal::ModelSettlement(refusal)),
     }
 }

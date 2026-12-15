@@ -304,29 +304,9 @@ fn write_reset(reset: &ClockResetNode, types: &TimedLiteralTypes) -> CheckedSema
     )
 }
 
+#[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 fn write_guard(guard: &ClockGuardNode, types: &TimedLiteralTypes) -> CheckedSemanticNodeV2 {
-    let parts = guard
-        .parts
-        .iter()
-        .map(|part| {
-            let binders = (!part.binders.is_empty())
-                .then(|| binding_term("binders", reference_terms(&part.binders)));
-            let quantifier = part.quantifier.map(|quantifier| {
-                let spelling = match quantifier {
-                    CheckedGuardQuantifier::Each => "each",
-                    CheckedGuardQuantifier::Some => "some",
-                };
-                binding_term("quantifier", text_literal(&types.text, spelling))
-            });
-            aggregate_term(
-                std::iter::once(binding_term("predicate", reference_term(&part.predicate)))
-                    .chain(binders)
-                    .chain(quantifier)
-                    .chain(part.constraints.iter().map(reference_term))
-                    .collect(),
-            )
-        })
-        .collect();
+    let parts = write_guard_parts(&guard.parts, types);
     metadata_node(
         &guard.metadata,
         TimedModelForm::Guard,
@@ -340,6 +320,93 @@ fn write_guard(guard: &ClockGuardNode, types: &TimedLiteralTypes) -> CheckedSema
             .collect(),
         ),
     )
+}
+
+#[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570", "FR-356-AC-14")]
+fn write_guard_parts(
+    parts: &[fsl_package_read::CheckedGuardPart],
+    types: &TimedLiteralTypes,
+) -> Vec<CheckedTerm> {
+    enum Frame<'a> {
+        Enter(&'a fsl_package_read::CheckedGuardPart),
+        Finish(&'a fsl_package_read::CheckedGuardPart),
+    }
+    let mut pending: Vec<_> = parts.iter().rev().map(Frame::Enter).collect();
+    let mut built = Vec::new();
+    while let Some(frame) = pending.pop() {
+        let part = match frame {
+            Frame::Enter(part) => {
+                pending.push(Frame::Finish(part));
+                pending.extend(
+                    part.families
+                        .iter()
+                        .rev()
+                        .flat_map(|family| family.parts.iter().rev())
+                        .map(Frame::Enter),
+                );
+                continue;
+            }
+            Frame::Finish(part) => part,
+        };
+        let count = part
+            .families
+            .iter()
+            .map(|family| family.parts.len())
+            .sum::<usize>();
+        let children = built.split_off(built.len() - count);
+        let mut children = children.into_iter();
+        let families = (!part.families.is_empty()).then(|| {
+            binding_term(
+                "families",
+                aggregate_term(
+                    part.families
+                        .iter()
+                        .map(|family| {
+                            aggregate_term(vec![
+                                binding_term("domain", reference_term(&family.domain)),
+                                binding_term("binders", reference_terms(&family.binders)),
+                                binding_term(
+                                    "quantifier",
+                                    text_literal(
+                                        &types.text,
+                                        match family.quantifier {
+                                            CheckedGuardQuantifier::Each => "each",
+                                            CheckedGuardQuantifier::Some => "some",
+                                        },
+                                    ),
+                                ),
+                                binding_term(
+                                    "parts",
+                                    aggregate_term(
+                                        children.by_ref().take(family.parts.len()).collect(),
+                                    ),
+                                ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            )
+        });
+        let binders = (!part.binders.is_empty())
+            .then(|| binding_term("binders", reference_terms(&part.binders)));
+        let quantifier = part.quantifier.map(|quantifier| {
+            let spelling = match quantifier {
+                CheckedGuardQuantifier::Each => "each",
+                CheckedGuardQuantifier::Some => "some",
+            };
+            binding_term("quantifier", text_literal(&types.text, spelling))
+        });
+        let part_term = aggregate_term(
+            std::iter::once(binding_term("predicate", reference_term(&part.predicate)))
+                .chain(binders)
+                .chain(quantifier)
+                .chain(families)
+                .chain(part.constraints.iter().map(reference_term))
+                .collect(),
+        );
+        built.push(part_term);
+    }
+    built
 }
 
 /// FSpec FR-322-AC-454: the final `point_anchor` binding of a point-bound
@@ -546,4 +613,205 @@ fn integer_literal(types: &TimedLiteralTypes, value: u64) -> Result<CheckedTerm,
         .as_ref()
         .ok_or(TimedModelError::TimedModelNeedsAnIntegerLiteralTypeToWriteThisClockPath)?;
     Ok(CheckedTerm::literal_integer(type_id.clone(), value))
+}
+
+#[cfg(test)]
+mod family_tests {
+    use super::*;
+    use fsl_package_read::{CheckedGuardFamily, CheckedGuardPart};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-322-AC-570")]
+    fn guard_families_legacy_keys_use_the_unchanged_flat_helper() {
+        use fsl_package_read::internal::test_support::reader_fixtures::{
+            admitted_fixture_bytes, admitted_guard_family_witness,
+        };
+        let original = admitted_guard_family_witness().unwrap();
+        let models = TimedModelNodes::from_admitted(&original).unwrap();
+        let emitted =
+            super::super::emit_timed_models(&original, &models, EmitLimits::fixture()).unwrap();
+        let admitted = admitted_fixture_bytes(
+            "fixtures/positive-guard-families.json",
+            emitted.package().bytes(),
+        )
+        .unwrap();
+        let ids = StructuralIds::default();
+        let mut nodes = admitted.resolved_graph().nodes.clone();
+        let mut source_map = admitted.source_map().to_vec();
+        super::super::read_index_segments(&ids, &mut nodes, &mut source_map, &mut NoopEmitProbe)
+            .unwrap();
+        let mut keys = ids.key_reader();
+        for index in [47, 86] {
+            let node = &nodes[index];
+            let body = serde_json::to_value(&node.body).unwrap();
+            assert_eq!(
+                body["members"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|m| m["name"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["operation", "parts"]
+            );
+            for part in body["members"][1]["value"]["members"].as_array().unwrap() {
+                let members = part["members"].as_array().unwrap();
+                assert_eq!(members[0]["name"], "predicate");
+                assert!(members[1..]
+                    .iter()
+                    .all(|member| member["term"] == "reference"));
+            }
+            let mut operands = Vec::new();
+            super::super::timed_body_operands(&mut keys, &node.body, &mut operands).unwrap();
+            let expected = fsl_semantics::check::derived_node_key(
+                &node.node_id.package,
+                NodeTag::TimedModel,
+                "clock_guard",
+                operands,
+                fsl_semantics::check::timed_node_ordinal("clock_guard", node.node_id.ordinal),
+            )
+            .unwrap();
+            assert_eq!(keys.key(&node.node_id).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-322-AC-570")]
+    fn guard_families_mixed_outer_parts_have_one_prefix_and_ordered_atomic_suffix() {
+        use fsl_package_read::internal::test_support::reader_fixtures::admitted_guard_family_witness;
+        let admitted = admitted_guard_family_witness().unwrap();
+        let id = |name: &str| CheckedNodeId {
+            package: "p".into(),
+            path: vec![filament_contract_model::CheckedNodePathSegment::Name(
+                name.into(),
+            )],
+            ordinal: 0,
+        };
+        let op = id("operation");
+        let p0 = id("predicate0");
+        let p1 = id("predicate1");
+        let c0 = id("constraint0");
+        let c1 = id("constraint1");
+        let domain = id("domain");
+        let binder = id("selector");
+        let child = id("child");
+        let anchor = id("anchor");
+        let types = TimedLiteralTypes {
+            text: id("text"),
+            integer: None,
+        };
+        for family_outer in [0usize, 1] {
+            let atomic_outer = 1 - family_outer;
+            let mut parts: Vec<_> = [(p0.clone(), c0.clone()), (p1.clone(), c1.clone())]
+                .into_iter()
+                .map(|(predicate, constraint)| CheckedGuardPart {
+                    predicate,
+                    binders: Vec::new(),
+                    quantifier: None,
+                    families: Vec::new(),
+                    constraints: vec![constraint],
+                })
+                .collect();
+            parts[atomic_outer].binders = vec![binder.clone()];
+            parts[atomic_outer].quantifier = Some(CheckedGuardQuantifier::Some);
+            parts[family_outer].families = vec![CheckedGuardFamily {
+                domain: domain.clone(),
+                binders: vec![binder.clone()],
+                quantifier: CheckedGuardQuantifier::Each,
+                parts: vec![CheckedGuardPart {
+                    predicate: child.clone(),
+                    binders: Vec::new(),
+                    quantifier: None,
+                    families: Vec::new(),
+                    constraints: Vec::new(),
+                }],
+            }];
+            let mut node = admitted.resolved_graph().nodes[94].clone();
+            node.node_id = id("unrelated-original-key");
+            node.body = aggregate_term(vec![
+                binding_term("operation", reference_term(&op)),
+                binding_term("parts", aggregate_term(write_guard_parts(&parts, &types))),
+                binding_term("point_anchor", reference_term(&anchor)),
+            ]);
+            let ids = StructuralIds::default();
+            let mut keys = ids.key_reader();
+            let word = |s: &str| PathSegment::Text(s.to_owned());
+            let operand = |id: &CheckedNodeId| PathSegment::Node(ids.key_reader().key(id).unwrap());
+            let expected = fsl_semantics::check::derived_node_key(
+                "p",
+                NodeTag::TimedModel,
+                "clock_guard",
+                vec![
+                    word("operation"),
+                    operand(&op),
+                    word("parts"),
+                    word("predicate"),
+                    operand(&p0),
+                    operand(&c0),
+                    operand(&p1),
+                    operand(&c1),
+                    word("point_anchor"),
+                    operand(&anchor),
+                    word("quantifier"),
+                    word(&atomic_outer.to_string()),
+                    word("some"),
+                    word("families"),
+                    word("part"),
+                    word(&family_outer.to_string()),
+                    word("family"),
+                    word("0"),
+                    word("domain"),
+                    operand(&domain),
+                    word("binders"),
+                    operand(&binder),
+                    word("quantifier"),
+                    word("each"),
+                    word("parts"),
+                    word("part"),
+                    word("0"),
+                    word("predicate"),
+                    operand(&child),
+                    word("constraints"),
+                    word("end_part"),
+                    word("end_family"),
+                ],
+                fsl_semantics::check::timed_node_ordinal("clock_guard", 0),
+            )
+            .unwrap();
+            let actual = super::super::timed_model_node_id(&ids, &mut keys, &node).unwrap();
+            assert_eq!(keys.key(&actual).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    #[trace("FR-356-AC-14", "FSpec-FR-322-AC-570")]
+    fn guard_families_deep_writer_and_identity_use_heap_walks() {
+        std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
+            let node = CheckedNodeId { package: "p".into(), path: vec![filament_contract_model::CheckedNodePathSegment::Name("n".into())], ordinal: 0 };
+            let make = |families| CheckedGuardPart { predicate: node.clone(), binders: Vec::new(), quantifier: None, families, constraints: Vec::new() };
+            let mut part = make(Vec::new());
+            for _ in 0..100_000 {
+                part = make(vec![CheckedGuardFamily { domain: node.clone(), binders: vec![node.clone()], quantifier: CheckedGuardQuantifier::Each, parts: vec![part] }]);
+            }
+            let types = TimedLiteralTypes { text: node.clone(), integer: None };
+            let parts = write_guard_parts(&[part], &types);
+            let body = aggregate_term(vec![binding_term("operation", reference_term(&node)), binding_term("parts", aggregate_term(parts))]);
+            let ids = StructuralIds::default();
+            let mut keys = ids.key_reader();
+            let mut operands = Vec::new();
+            assert!(super::super::scoped_guard_operands(&mut keys, &body, &mut operands).unwrap());
+            let text = |value: &str| PathSegment::Text(value.to_owned());
+            let reference = PathSegment::Node(ids.key_reader().key(&node).unwrap());
+            let mut expected = vec![text("operation"), reference.clone(), text("parts"), text("predicate"), reference.clone(), text("families"), text("part"), text("0")];
+            for depth in 0..100_000 {
+                expected.extend([text("family"), text("0"), text("domain"), reference.clone(), text("binders"), reference.clone(), text("quantifier"), text("each"), text("parts"), text("part"), text("0"), text("predicate"), reference.clone(), text("constraints")]);
+                if depth != 99_999 { expected.push(text("families")); }
+            }
+            for _ in 0..100_000 { expected.extend([text("end_part"), text("end_family")]); }
+            assert_eq!(operands, expected, "complete deep key operands, including every index and terminator");
+            assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_family")).count(), 100_000);
+            assert_eq!(operands.iter().filter(|segment| matches!(segment, PathSegment::Text(value) if value == "end_part")).count(), 100_000);
+            crate::term_scan::deep::dismantle(body);
+        }).unwrap().join().unwrap();
+    }
 }

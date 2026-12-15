@@ -6,6 +6,8 @@ extern crate alloc;
 #[cfg(feature = "std")]
 pub mod input_preparation;
 #[cfg(feature = "std")]
+pub mod source_model_availability;
+#[cfg(feature = "std")]
 use ix_trace_rs::implements;
 
 /// FR-286: the typed refusal pairs emitted by checked-package admission.
@@ -302,7 +304,8 @@ pub mod internal {
         #[cfg(feature = "test-support")]
         pub mod reader_fixtures {
             pub use crate::read::test_support::{
-                admitted_fixture_graph, fspec_directory, read_fixture_graph, FixtureSupportError,
+                admitted_fixture_bytes, admitted_fixture_graph, admitted_guard_family_witness,
+                apply_json_patch, fspec_directory, read_fixture_graph, FixtureSupportError,
             };
         }
     }

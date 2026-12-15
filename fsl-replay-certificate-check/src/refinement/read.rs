@@ -111,15 +111,16 @@ use crate::refinement_cas as refinement_fixture;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
     use crate::model_check::refinement_replay::replay_timed_refinement_trace;
     use crate::model_check::replay::ModelTraceRefusal;
     use crate::{
-        compile_fixture, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity,
-        StageLimits,
+        compile_fixture, CompileUnit, DependencyInput, ReplayLimits, SourceIdentity, StageLimits,
     };
     use fsl_eval::simulation::model::ModelCheckInput;
     use fsl_eval::simulation::ExplorationLimits;
+    use fsl_replay_base::model_check::counterexample::{
+        CounterexampleKind, TemporalCounterexample,
+    };
     use ix_trace_rs::trace;
 
     use super::refinement_fixture::{cas_refines_counter, documents, Variant, World, CAS};
@@ -191,8 +192,9 @@ mod tests {
                     abstract_initial: crate::AbstractInitial::Snapshots(vec![
                         world.abstract_initial()
                     ]),
+                    concrete_protocol_binding: None,
+                    abstract_protocol_binding: None,
                 },
-                abstract_protocol_binding: None,
                 limits: crate::ModelCheckLimits {
                     limits: ExplorationLimits::default(),
                     ..crate::ModelCheckLimits::default()
@@ -200,6 +202,7 @@ mod tests {
                 retained: None,
             },
             &payload,
+            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         );
         assert!(matches!(
             replay,

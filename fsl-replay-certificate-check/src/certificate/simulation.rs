@@ -4,7 +4,7 @@
 //! and [`check_simulation_certificate`], the core's checker of it.
 //!
 //! The checker reads nothing from the engine but the certificate. It
-//! re-opens the refinement's two `ModelSystem`s with [`open_systems`], runs
+//! re-opens the refinement's two `ModelSystem`s from their own checked bindings, runs
 //! [`check_initial`] on every concrete initial state, recomputes the concrete
 //! successors of every position and runs `check_step` on every one of them.
 //! It applies its rules in this order and rejects at the first failing
@@ -35,8 +35,8 @@
 //! verdict writes its `where` and `cause` as kinds only; FR-127's full
 //! encoding of them is remaining work on QSL-549.
 
-use fsl_replay_base::proof_result::failed_step::UndeterminedStepExt as _;
 pub(crate) use fsl_replay_base::certificate::simulation::vocabulary;
+use fsl_replay_base::proof_result::failed_step::UndeterminedStepExt as _;
 pub use vocabulary::{CertifiedEdge, CertifiedPosition, SimulationCertificate};
 
 use filament_checked::model::refinement::CheckedRefinement;
@@ -46,6 +46,7 @@ use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::simulation::model::{
     check_model_bounds, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem,
 };
+use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{TransitionSystem, BOUND_POSITIONS};
 use fsl_package_base::CheckedPackage;
@@ -54,34 +55,48 @@ use ix_trace_rs::implements;
 use crate::certificate::check::{
     expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
 };
-use crate::certificate::closure::{CertificateRejection, ClosureRefusal, TemporalCertificateCheck};
+use crate::certificate::closure::{
+    admit_capacity_rule, CapacityAdmissionRefusal, CertificateRejection, ClosureRefusal,
+    TemporalCertificateCheck,
+};
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-pub use fsl_replay_base::proof_result::failed_step::{
-    EvaluationOutcome, FailedStep, IncompleteLimit, UndeterminedStep,
-};
 use crate::refinement::failure::{StepVerdict, Taken, Undetermined};
 use crate::refinement::map::EvalFailure;
 use crate::refinement::package::{read_package_refinement, PackageRefinement};
+use crate::refinement::protocol_system::{
+    protocol_initial, protocol_model_state, protocol_state_key, protocol_successors,
+    protocol_transition_key, vocabulary::AbstractProtocolSystem,
+};
 use crate::refinement::vocabulary::SubjectRefusal;
 use crate::refinement::{
-    check_initial, check_step_for_model, open_systems, ConcreteStep, RefinementPosition,
-    RefinementSystems,
+    check_initial, check_step_for_model, ConcreteStep, RefinementPosition, RefinementSystems,
 };
+use crate::refinement::{ProtocolBindingData, ProtocolSystemsRefusal};
 use crate::RefinementFailure;
+pub use fsl_replay_base::proof_result::failed_step::{
+    EvaluationOutcome, FailedStep, IncompleteLimit, UndeterminedStep,
+};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use vocabulary::ConcreteTransition;
 
 /// Whether the listed position `listed` is `position`: its concrete
 /// state's key, its history key and its abstract states' keys, in
 /// order (FR-149, and FR-245's refinement form).
+#[implements("FR-149-AC-13")]
 pub(crate) fn position_matches(
     concrete: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
+    protocol: Option<&AbstractProtocolSystem<'_>>,
     listed: &CertifiedPosition,
     position: &RefinementPosition,
 ) -> Result<bool, fsl_foundation::diagnostic::EncodingRefusal> {
-    let (bytes, _) = concrete.state_key_of(&position.concrete)?;
+    let (bytes, _) = match (protocol, &position.concrete_protocol) {
+        (Some(system), Some(state)) => protocol_state_key(system, state)?,
+        (None, None) => concrete.state_key_of(&position.concrete)?,
+        _ => return Ok(false),
+    };
     let state = StateKey::from_canonical_bytes(bytes);
     if listed.concrete != state {
         return Ok(false);
@@ -102,6 +117,18 @@ pub(crate) fn position_matches(
         keys.push(StateKey::from_canonical_bytes(bytes));
     }
     Ok(listed.abstract_states == keys)
+}
+
+/// Match the transition identity and its independently recomputed results.
+#[implements("FR-217-AC-12", "FR-149-AC-14")]
+pub(crate) fn protocol_step_matches(
+    listed: &ProtocolTransition,
+    actual: &ProtocolTransition,
+) -> bool {
+    listed == actual
+        && listed.send_record() == actual.send_record()
+        && listed.memory_component() == actual.memory_component()
+        && listed.finished_recovery_summary() == actual.finished_recovery_summary()
 }
 
 /// The limit an incomplete evaluation of `limit` ran out of.
@@ -209,6 +236,10 @@ pub struct SimulationCertificateRequest<'a> {
     /// The abstract subject's initial states: its FR-106 snapshots, or the
     /// mapping's image of the concrete initial states.
     pub abstract_initial: crate::refinement::AbstractInitial,
+    /// Concrete protocol bindings, present precisely for a protocol subject.
+    pub concrete_protocol_binding: Option<ProtocolBindingData>,
+    /// Abstract protocol bindings, used by replay, outside simulation proofs.
+    pub abstract_protocol_binding: Option<ProtocolBindingData>,
 }
 
 /// Why [`check_simulation_certificate`] checked nothing: the request, not
@@ -275,7 +306,7 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
         if row != name {
             return None;
         }
-        AnalysisView::refinement(bare, &node.node_id)
+        AnalysisView::refinement_with_fairness(bare, &node.node_id)
             .ok()
             .and_then(|view| {
                 read_package_refinement(
@@ -300,7 +331,7 @@ pub(crate) fn find_declared<'a>(package: &SubjectPackage<'a>, name: &str) -> Opt
 /// refinement the certificate names, a subject does not open, a root is
 /// unbounded, or the concrete subject has no initial state. A refusal is
 /// never an acceptance.
-#[implements("FR-149-AC-1")]
+#[implements("FR-149-AC-1", "FR-149-AC-13")]
 pub fn check_simulation_certificate(
     request: &SimulationCertificateRequest<'_>,
     certificate: &SimulationCertificate,
@@ -322,48 +353,109 @@ pub fn check_simulation_certificate(
     };
     let concrete_request = crate::certificate::subject::subject_simulation(&request.concrete);
     let budgets = Budgets::of(&concrete_request);
-    let RefinementSystems {
-        concrete,
-        abstract_system,
-        ..
-    } = open_systems(
+    if !matches!(
+        declared.abstract_side(),
+        fsl_semantics::check::AbstractSide::Model
+    ) {
+        return Err(ClosureRefusal::ProtocolAbstractSide.into());
+    }
+    crate::refinement::subject::with_bound_systems(
         declared,
         &concrete_request,
         world,
-        request.abstract_initial.clone(),
+        request,
+        Some(limits.limits.max_states),
+        |systems| {
+            if let Some(binding) = &request.concrete_protocol_binding {
+                admit_capacity_rule(
+                    &systems.concrete,
+                    systems.concrete.input(),
+                    &binding.protocol,
+                    &binding.capacities,
+                    &binding.memory,
+                )
+                .map_err(|refusal| match refusal {
+                    CapacityAdmissionRefusal::Protocol(error) => ClosureRefusal::Protocol(error),
+                    CapacityAdmissionRefusal::NotSimulated(error) => {
+                        ClosureRefusal::from_not_simulated(error)
+                    }
+                })?;
+            }
+            check_opened(declared, systems, certificate, limits, cancel, budgets)
+        },
     )
     .map_err(|refusal| match refusal {
-        SubjectRefusal::Admission(failure) => ClosureRefusal::Admission(failure),
-        SubjectRefusal::ProtocolSubject => ClosureRefusal::ProtocolRefinement,
-        SubjectRefusal::NoModels | SubjectRefusal::NoUniverse => {
-            Checker::Simulation.fault("the-subjects-of-a-refinement-open")
+        ProtocolSystemsRefusal::Subject(SubjectRefusal::Admission(failure)) => {
+            ClosureRefusal::Admission(failure)
         }
-        SubjectRefusal::ProtocolAbstractSide => ClosureRefusal::ProtocolAbstractSide,
-        SubjectRefusal::Stopped(_) | SubjectRefusal::InitialStateLimit(_) => {
-            Checker::Simulation.fault("the-abstract-initial-states-build-within-the-check-budget")
+        ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialEncoding) => {
+            ClosureRefusal::Encoding
         }
-        SubjectRefusal::InitialEncoding => ClosureRefusal::Encoding,
-        SubjectRefusal::InitialConstruction(_) => {
-            Checker::Simulation.fault("the-concrete-initial-state-construction-is-typed")
+        ProtocolSystemsRefusal::Protocol(error) => ClosureRefusal::Protocol(error),
+        ProtocolSystemsRefusal::Capacity(error) => ClosureRefusal::Protocol(
+            fsl_eval::simulation::protocol::ProtocolRefusal::Capacity(error),
+        ),
+        ProtocolSystemsRefusal::UnboundCapacity(names) => match names.first() {
+            Some(first) => {
+                ClosureRefusal::Protocol(fsl_eval::simulation::protocol::ProtocolRefusal::Capacity(
+                    fsl_eval::simulation::protocol::CapacityRefusal::Missing {
+                        name: first.name.clone(),
+                    },
+                ))
+            }
+            None => Checker::Simulation.fault("a-missing-capacity-has-a-name"),
+        },
+        ProtocolSystemsRefusal::Subject(SubjectRefusal::ProtocolSubject) => {
+            ClosureRefusal::Protocol(
+                fsl_eval::simulation::protocol::ProtocolRefusal::UnknownProtocol {
+                    protocol: request
+                        .concrete_protocol_binding
+                        .as_ref()
+                        .map_or_else(String::new, |binding| binding.protocol.clone()),
+                },
+            )
         }
-    })?;
+        ProtocolSystemsRefusal::Subject(SubjectRefusal::ProtocolAbstractSide) => {
+            ClosureRefusal::ProtocolAbstractSide
+        }
+        _ => Checker::Simulation.fault("the-subjects-of-a-refinement-open"),
+    })?
+}
+
+#[implements("FR-149-AC-13")]
+fn check_opened(
+    declared: &dyn crate::RefinementRead,
+    systems: RefinementSystems<'_>,
+    certificate: &SimulationCertificate,
+    limits: &ModelCheckLimits,
+    cancel: &Cancel,
+    budgets: Budgets,
+) -> Result<TemporalCertificateCheck, SimulationRefusal> {
+    let RefinementSystems {
+        concrete,
+        abstract_system,
+        concrete_protocol,
+        ..
+    } = systems;
     for system in [&concrete, &abstract_system] {
         check_model_bounds(system, BOUND_POSITIONS).map_err(ClosureRefusal::from_not_simulated)?;
     }
-    if concrete
-        .initial_states()
-        .map_err(|stop| {
-            ClosureRefusal::from_not_simulated(
-                fsl_eval::simulation::NotSimulated::native_construction(stop),
-            )
-        })?
-        .is_empty()
+    if concrete_protocol.is_none()
+        && concrete
+            .initial_states()
+            .map_err(|stop| {
+                ClosureRefusal::from_not_simulated(
+                    fsl_eval::simulation::NotSimulated::native_construction(stop),
+                )
+            })?
+            .is_empty()
     {
         return Err(ClosureRefusal::NoInitialState.into());
     }
     let mut run = Run {
         refinement: declared,
         concrete: &concrete,
+        protocol: concrete_protocol.as_ref(),
         abstract_system: &abstract_system,
         certificate,
         limits,
@@ -387,6 +479,7 @@ struct Run<'r, 'a> {
     refinement: &'r dyn crate::refinement::read::vocabulary::RefinementRead,
     concrete: &'r ModelSystem<'a>,
     abstract_system: &'r ModelSystem<'a>,
+    protocol: Option<&'r AbstractProtocolSystem<'a>>,
     certificate: &'r SimulationCertificate,
     limits: &'r ModelCheckLimits,
     cancel: &'r Cancel,
@@ -448,6 +541,7 @@ impl Run<'_, '_> {
         Self::encoding(position_matches(
             self.concrete,
             self.abstract_system,
+            self.protocol,
             listed,
             position,
         ))
@@ -470,13 +564,35 @@ impl Run<'_, '_> {
                 None,
             ));
         }
-        if certificate.initial.len()
-            != self
-                .concrete
+        let initial = if let Some(protocol) = self.protocol {
+            let mut states = Vec::new();
+            for state in protocol_initial(protocol) {
+                self.poll()?;
+                if states.len() >= self.limits.limits.max_states {
+                    return Err(stopped(
+                        ModelCheckLimit::MaxStates,
+                        widen(self.limits.limits.max_states),
+                    ));
+                }
+                let candidate = state
+                    .map_err(|error| Halt::Refusal(Box::new(ClosureRefusal::Protocol(error))))?;
+                let model = protocol_model_state(protocol, &candidate)
+                    .ok_or_else(|| Self::fault("protocol-initial-belongs-to-system"))?;
+                states.push((model.clone(), Some(candidate)));
+            }
+            if states.is_empty() {
+                return Err(Halt::Refusal(Box::new(ClosureRefusal::NoInitialState)));
+            }
+            states
+        } else {
+            self.concrete
                 .initial_states()
                 .map_err(|stop| expansion_halt(&stop, self.budgets, Checker::Simulation))?
-                .len()
-        {
+                .iter()
+                .map(|state| (state.clone(), None))
+                .collect()
+        };
+        if certificate.initial.len() != initial.len() {
             return Err(Self::reject(
                 CertificateRule::Malformed,
                 widen(certificate.initial.len()),
@@ -491,7 +607,7 @@ impl Run<'_, '_> {
                 widen(self.limits.limits.max_states),
             ));
         }
-        self.initial()?;
+        self.initial(initial)?;
         for at in 0..positions {
             self.poll()?;
             self.position(at)?;
@@ -535,13 +651,12 @@ impl Run<'_, '_> {
 
     /// `InitialMismatch`: each concrete initial state passes `check_initial`
     /// with the position the certificate lists for it.
-    fn initial(&mut self) -> Step<()> {
-        let initial = self
-            .concrete
-            .initial_states()
-            .map_err(|stop| expansion_halt(&stop, self.budgets, Checker::Simulation))?
-            .to_vec();
-        for (index, state) in initial.iter().enumerate() {
+    #[implements("FR-149-AC-13")]
+    fn initial(
+        &mut self,
+        initial: Vec<(ModelSimState, Option<vocabulary::ProtocolCandidate>)>,
+    ) -> Step<()> {
+        for (index, (state, candidate)) in initial.into_iter().enumerate() {
             self.poll()?;
             let Some(&listed) = self.certificate.initial.get(index) else {
                 return Err(Self::fault("every-initial-state-lists-a-position"));
@@ -554,7 +669,7 @@ impl Run<'_, '_> {
                 index,
                 state.state(),
             );
-            let StepVerdict::Passes { post, .. } = verdict else {
+            let StepVerdict::Passes { mut post, .. } = verdict else {
                 return Err(self.unsound(&verdict, mismatch()));
             };
             let slot = usize::try_from(listed)
@@ -563,11 +678,12 @@ impl Run<'_, '_> {
             let Some((at, entry)) = slot else {
                 return Err(mismatch());
             };
+            post.concrete_protocol = candidate;
             if !self.matches(entry, &post)? {
                 return Err(mismatch());
             }
             self.known[at].get_or_insert(Known {
-                state: state.clone(),
+                state,
                 position: *post,
             });
         }
@@ -590,39 +706,70 @@ impl Run<'_, '_> {
     }
 
     /// The checks of position `at`: its successors, then each edge.
+    #[implements("FR-149-AC-13", "FR-149-AC-14")]
     fn position(&mut self, at: u64) -> Step<()> {
         let index = usize::try_from(at).map_err(|_| Self::fault("a-position-indexes"))?;
         let Some(known) = self.known.get(index).cloned().flatten() else {
             return Err(Self::fault("a-reached-position-has-a-state"));
         };
-        let expansion = self
-            .concrete
-            .successors(&known.state)
-            .map_err(|stop| expansion_halt(&stop, self.budgets, Checker::Simulation))?;
-        // FR-120 turns an incomplete clause set into an expansion stop, so a
-        // contract finding never carries an incomplete evaluation: any one
-        // leaves the successors unknown.
-        if expansion
-            .findings
+        let mut computed = Vec::new();
+        let stop = |stop| expansion_halt(&stop, self.budgets, Checker::Simulation);
+        let findings = match (self.protocol, known.position.concrete_protocol.as_ref()) {
+            (Some(protocol), Some(candidate)) => {
+                let expansion = protocol_successors(protocol, candidate).map_err(stop)?;
+                for (step, post) in expansion.successors {
+                    let order = Self::encoding(protocol_transition_key(protocol, &step))?;
+                    let (key, _) = Self::encoding(protocol_state_key(protocol, &post))?;
+                    let model = protocol_model_state(protocol, &post)
+                        .ok_or_else(|| Self::fault("protocol-post-belongs-to-system"))?
+                        .clone();
+                    computed.push((
+                        order,
+                        key,
+                        Some(ConcreteTransition::Protocol(step)),
+                        model,
+                        Some(post),
+                    ));
+                }
+                expansion.findings
+            }
+            (None, None) => {
+                let expansion = self.concrete.successors(&known.state).map_err(stop)?;
+                for (step, state) in expansion.successors {
+                    let order = Self::encoding(self.concrete.transition_key(&step))?;
+                    let (key, _) = Self::encoding(self.concrete.state_key(
+                        &state,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ))?;
+                    computed.push((
+                        order,
+                        key,
+                        Some(ConcreteTransition::Model(step)),
+                        state,
+                        None,
+                    ));
+                }
+                expansion.findings
+            }
+            _ => return Err(Self::fault("concrete-position-belongs-to-system")),
+        };
+        if findings
             .iter()
             .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
         {
             return Err(Self::reject(CertificateRule::BadState, at, None, None));
         }
-        let mut computed = Vec::with_capacity(expansion.successors.len());
-        for (transition, state) in expansion.successors {
-            let order = Self::encoding(self.concrete.transition_key(&transition))?;
-            let (key, _) = Self::encoding(self.concrete.state_key(
-                &state,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            ))?;
-            computed.push((order, key, Some(transition), state));
-        }
         computed.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         if computed.is_empty() {
             // ADR-018 SM-4: a terminal state repeats forever, one stutter
             // step that is no model step.
-            computed.push((Vec::new(), Vec::new(), None, known.state.clone()));
+            computed.push((
+                Vec::new(),
+                Vec::new(),
+                None,
+                known.state.clone(),
+                known.position.concrete_protocol.clone(),
+            ));
         }
         let listed = self
             .certificate
@@ -633,7 +780,16 @@ impl Run<'_, '_> {
             && listed
                 .iter()
                 .zip(&computed)
-                .all(|(edge, (_, _, transition, _))| edge.transition == *transition);
+                .all(|(edge, (_, _, transition, _, _))| {
+                    // Step results are evidence outside transition identity.
+                    match (&edge.transition, transition) {
+                        (
+                            Some(ConcreteTransition::Protocol(listed)),
+                            Some(ConcreteTransition::Protocol(actual)),
+                        ) => protocol_step_matches(listed, actual),
+                        _ => edge.transition == *transition,
+                    }
+                });
         if !same {
             return Err(Self::reject(
                 CertificateRule::SuccessorsDiffer,
@@ -642,7 +798,8 @@ impl Run<'_, '_> {
                 None,
             ));
         }
-        for (number, (edge, (_, _, transition, state))) in listed.iter().zip(&computed).enumerate()
+        for (number, (edge, (_, _, transition, state, candidate))) in
+            listed.iter().zip(&computed).enumerate()
         {
             self.poll()?;
             if self.edges >= self.limits.limits.max_transitions {
@@ -673,7 +830,7 @@ impl Run<'_, '_> {
                     Some(Box::new(verdict)),
                 )
             };
-            let (post, taken) = match verdict {
+            let (mut post, taken) = match verdict {
                 StepVerdict::Passes { post, taken } => (post, taken),
                 StepVerdict::NativeConstruction(stop) => {
                     return Err(expansion_halt(&stop, self.budgets, Checker::Simulation))
@@ -686,7 +843,17 @@ impl Run<'_, '_> {
                             return Err(self.meter_stop(counter));
                         }
                     }
-                    let Some(verdict) = failed_step_of(failure, transition.as_ref()) else {
+                    let Some(verdict) = (match (&failure, transition) {
+                        (StepVerdict::Fails(failed), Some(ConcreteTransition::Protocol(_))) => {
+                            Some(FailedStep::Fails(*failed.clone()))
+                        }
+                        _ => failed_step_of(
+                            failure,
+                            transition
+                                .as_ref()
+                                .and_then(ConcreteTransition::application),
+                        ),
+                    }) else {
                         return Err(Self::fault("an-unmatched-abstract-step-has-a-transition"));
                     };
                     return Err(failed(verdict));
@@ -702,6 +869,7 @@ impl Run<'_, '_> {
             let Some((post_at, entry)) = slot else {
                 return Err(differs());
             };
+            post.concrete_protocol = candidate.clone();
             if edge.taken != *taken || !self.matches(entry, &post)? {
                 return Err(differs());
             }

@@ -86,6 +86,9 @@ fn raw_step(
         "transition": fsl_replay::shared_wire::protocol_transition_wire(&transition).expect("original transition writer"),
         "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
     });
+    if let Some(summary) = transition.finished_recovery_summary() {
+        raw["recovery_summary"] = serde_json::json!(summary);
+    }
     if let Some(send) = transition.send_record() {
         raw["send_record"] =
             fsl_replay::shared_wire::protocol_send_record_wire(send).expect("original send writer");
@@ -166,6 +169,137 @@ fn native_prefix_uses_original_numeric_initial_and_full_post_key() {
     assert!(matches!(
         with_producer_native_protocol_prefix(&system, &original_budget, 2, &[], &cancel, |_| ()),
         Err(NativeProtocolPrefixRefusal::Initial { index: 2 })
+    ));
+}
+
+#[trace("FR-217-AC-12")]
+#[test]
+fn finish_counterexample_replays_native_summary() {
+    let run = format!("sequence Main {{ {} }}", touch("Work"));
+    let claim = "temporal Live using t0 over (k: M::Cell) clock \"model-steps\" \
+                 on origin { always eventually holds(k.v = 2) }\n";
+    let world = World::new(&(unit(ORIGIN, "", "", &run) + claim), &["c"], &[0]);
+    let letters = CellV { holds: |v| v == 2 };
+    let outcome = world.check(world.claim(&letters), None, None);
+    let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+        panic!("touch never sets the cell to two: {outcome:?}");
+    };
+    let subject = world.subject();
+    let clause = &world.package.checked().temporal_clauses()[0];
+    let item = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
+    let over = fsl_eval::simulation::protocol::over_reference(
+        subject.model.simulation.clone(),
+        "R",
+        &subject.over,
+    )
+    .expect("the checked cell");
+    let written = fsl_replay::protocol_temporal_wire(
+        &counterexample,
+        &fsl_replay::outcome::ProtocolWire {
+            protocol: "R".to_owned(),
+            over,
+            roles: subject
+                .roles
+                .iter()
+                .map(|role| (role.role.clone(), role.model.clone()))
+                .collect(),
+            capacities: Vec::new(),
+            max_live_instances: None,
+        },
+        Some(&item),
+    )
+    .expect("the actual counterexample writer");
+    let finish = &written["prefix"][1];
+    assert_eq!(finish["transition"]["step"], "finish", "{written}");
+    assert_eq!(finish["recovery_summary"], "untriggered");
+    assert!(finish["transition"].get("recovery_summary").is_none());
+    let trace_subject = ProtocolTraceSubject {
+        model: ModelTraceSubject {
+            timed: None,
+            initial: world.initial.clone(),
+            universes: universe(&world.extra.keys),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            stutter_closure: false,
+        },
+        protocol: subject.protocol,
+        over: subject.over,
+        roles: subject.roles,
+        capacities: Vec::new(),
+        memory: subject.memory,
+        max_store_buffer: None,
+        max_messages: None,
+        max_live_instances: None,
+    };
+    let limits = fsl_replay::CallerLimits::default();
+    let source = fsl_replay::CheckedItemSource {
+        package: &world.package,
+        packages: &world.documents.packages,
+        snapshots: &world.documents.snapshots,
+        limits: &limits,
+    };
+    let replay = |document: &Json| {
+        let wire = fsl_replay::read_protocol_counterexample(document).expect("valid shape");
+        fsl_replay::replay_protocol_wire(&source, &trace_subject, &wire, &item)
+    };
+    assert!(matches!(
+        replay(&written)
+            .expect("the terminal lasso replays")
+            .settlement(),
+        fsl_replay::ModelTraceObservation::Reproduced { .. }
+    ));
+    let allowance = budget(WORK, STORAGE);
+    let cancel = Cancel::new();
+    let system = original(&world, Some(&allowance), Some(&cancel));
+    let native = |document: &Json| {
+        let steps = document["prefix"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(read)
+            .collect::<Vec<_>>();
+        [
+            with_producer_native_protocol_prefix(&system, &allowance, 0, &steps, &cancel, |_| ()),
+            fsl_replay::with_native_protocol_prefix(
+                &system,
+                &allowance,
+                0,
+                &steps,
+                &cancel,
+                |_| (),
+            ),
+        ]
+    };
+    for result in native(&written) {
+        result.expect("the emitted finish matches the native successor");
+    }
+    let mut stale = written.clone();
+    stale["prefix"][1]["recovery_summary"] = Json::from("recovered");
+    for result in native(&stale) {
+        assert!(
+            matches!(
+                result,
+                Err(NativeProtocolPrefixRefusal::Mismatch {
+                    step: 1,
+                    member: NativeProtocolPrefixMember::RecoverySummary
+                })
+            ),
+            "{result:?}"
+        );
+    }
+    assert!(matches!(
+        replay(&stale), Err(ReplayRefusal::ModelTrace(refusal))
+            if *refusal == fsl_replay::ModelTraceRefusal::NativeWire {
+                pointer: "/prefix/1/recovery_summary".to_owned()
+            }
+    ));
+    let mut nested = written;
+    nested["prefix"][1]["transition"]["recovery_summary"] = Json::from("untriggered");
+    assert!(matches!(fsl_replay::read_protocol_counterexample(&nested),
+        Err(fsl_replay::TemporalCounterexampleReadRefusal::MalformedWire {
+            cause: "unknown-member", pointer
+        }) if pointer == "/prefix/1/transition/recovery_summary"
     ));
 }
 
@@ -685,6 +819,9 @@ fn raw_path_to_business_effect(system: &ProtocolSystem<'_, Sc>) -> (Vec<Json>, u
                         "transition": fsl_replay::shared_wire::protocol_transition_wire(transition).expect("original transition wire"),
                         "post_state": fsl_replay::shared_wire::StateLocus::from(&key),
                     });
+                    if let Some(summary) = transition.finished_recovery_summary() {
+                        raw["recovery_summary"] = serde_json::json!(summary);
+                    }
                     if let Some(send) = transition.send_record() {
                         raw["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(send).expect("original send wire");
                     }

@@ -35,6 +35,12 @@ pub(crate) fn over_for_run(
     let package = match package {
         SubjectPackage::Source { package, .. } => package,
         SubjectPackage::Package(owner) => {
+            super::super::super::clock_selection::validate_package_clock(
+                owner,
+                clause.clause(),
+                claim,
+                selections,
+            )?;
             return resolve_clause_root(owner.package().package(), claim)
                 .map(|root| (root.over().cloned(), root.captures().to_vec()))
                 .map_err(Into::into);
@@ -51,6 +57,9 @@ pub(crate) fn over_for_run(
         .ok_or_else(|| ClauseRootRefusal::Undeclared {
             name: clause.clause().name().to_owned(),
         })?;
+    fsl_package_read::source_read::validate_temporal_clock_selection(
+        package, node, claim, selections,
+    )?;
     if has_reference_literal(package.checker_record(), node) {
         return Ok((
             Some(node.over().clone()),
@@ -165,7 +174,7 @@ fn node_has_reference_literal(
     false
 }
 
-fn has_reference_literal(
+pub(crate) fn has_reference_literal(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
 ) -> bool {

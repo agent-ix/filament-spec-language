@@ -30,7 +30,7 @@ pub use fsl_replay_base::outcome::counterexample::{
     temporal_wire_from_initial, test_trace_wire, CounterexampleWireError, ModelCounterexampleWire,
     ProbabilisticValueSchema, ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire,
     ProtocolWireStep, ReadCounterexample, TaskProductCounterexampleDocument,
-    TemporalCounterexampleReadRefusal, TraceAlphabet,
+    Spelling, TemporalCounterexampleReadRefusal, TraceAlphabet,
 };
 pub use fsl_replay_base::outcome::diagnostic::{
     native_allocation_details, ItemDiagnostic, OutcomeDiagnostic, RecordingDiagnostic,

@@ -499,6 +499,10 @@ pub enum TemporalCause {
         name: String,
         span: Span,
     },
+    InvalidTimeOwner {
+        name: String,
+        span: Span,
+    },
     AmbiguousTimedModel {
         name: String,
         span: Span,
@@ -820,6 +824,10 @@ impl From<&native::TemporalCause> for TemporalCause {
                 }
             }
             native::TemporalCause::MissingTimedModel { name, span } => Self::MissingTimedModel {
+                name: name.clone(),
+                span: *span,
+            },
+            native::TemporalCause::InvalidTimeOwner { name, span } => Self::InvalidTimeOwner {
                 name: name.clone(),
                 span: *span,
             },
@@ -1500,6 +1508,12 @@ pub enum ProtocolAnchorCause {
         name: String,
         span: Span,
     },
+    AmbiguousRelationshipExport {
+        relationship: String,
+        name: String,
+        candidates: Vec<filament_checked::key::DeclarationKey>,
+        span: Span,
+    },
     RelationshipExport {
         relationship: String,
         name: String,
@@ -2059,21 +2073,8 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
                 name: name.clone(),
                 span: *span,
             },
-            native::ProtocolAnchorCause::RelationshipExport {
-                relationship,
-                name,
-                required,
-                actual,
-                export,
-                span,
-            } => Self::RelationshipExport {
-                relationship: relationship.clone(),
-                name: name.clone(),
-                required,
-                actual,
-                export: export.clone(),
-                span: *span,
-            },
+            value @ (native::ProtocolAnchorCause::AmbiguousRelationshipExport { .. }
+            | native::ProtocolAnchorCause::RelationshipExport { .. }) => relationship_export(value),
             native::ProtocolAnchorCause::MissingChannelConnection {
                 channel,
                 name,
@@ -2185,6 +2186,38 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
         }
     }
 }
+fn relationship_export(value: &native::ProtocolAnchorCause) -> ProtocolAnchorCause {
+    match value {
+        native::ProtocolAnchorCause::AmbiguousRelationshipExport {
+            relationship,
+            name,
+            candidates,
+            span,
+        } => ProtocolAnchorCause::AmbiguousRelationshipExport {
+            relationship: relationship.clone(),
+            name: name.clone(),
+            candidates: candidates.clone(),
+            span: *span,
+        },
+        native::ProtocolAnchorCause::RelationshipExport {
+            relationship,
+            name,
+            required,
+            actual,
+            export,
+            span,
+        } => ProtocolAnchorCause::RelationshipExport {
+            relationship: relationship.clone(),
+            name: name.clone(),
+            required,
+            actual,
+            export: export.clone(),
+            span: *span,
+        },
+        _ => unreachable!("the exhaustive conversion selects only relationship export refusals"),
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum StateGraphCause {
     NotStateLayer {

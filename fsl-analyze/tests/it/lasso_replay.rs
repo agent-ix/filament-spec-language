@@ -25,7 +25,7 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     settle_model_check, DisagreementCause, InconclusiveCause, ModelCheckItem, ModelCheckLimits,
-    ModelCheckOutcome, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement,
+    ModelCheckOutcome, ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult,
     ModelTraceSubject, ModelTraceValue, ReplayLimits, ReplayRefusal, ResultLabel,
     TemporalCounterexample, TerminalValue, UndefinedEvaluation, UndefinedLocus,
 };
@@ -239,8 +239,8 @@ pub(crate) fn found_from_checked(fixture: &Fixture) -> TemporalCounterexample {
 }
 
 fn reproduced(result: Result<ModelTraceReplayResult, ReplayRefusal>) -> Option<u64> {
-    match result.expect("replays").settlement {
-        ModelTraceSettlement::Reproduced {
+    match result.expect("replays").into_observations().0 {
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position,
         } => trace_position,
@@ -253,7 +253,10 @@ pub(crate) fn hints_of(
     fixture: &Fixture,
     payload: &TemporalCounterexample,
 ) -> Vec<fsl_replay::StrongFairnessHint> {
-    replay_with(fixture, payload).expect("replays").hints
+    replay_with(fixture, payload)
+        .expect("replays")
+        .into_observations()
+        .1
 }
 
 pub(crate) fn refusal(
@@ -283,15 +286,15 @@ fn a_lasso_reproduces_with_its_formula_false_on_the_unrolled_trace() {
     let first = replay_with(&stutter, &payload).expect("replays");
     let second = replay_with(&stutter, payload).expect("replays");
     let (
-        ModelTraceSettlement::Reproduced {
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(first_value),
             trace_position: first_position,
         },
-        ModelTraceSettlement::Reproduced {
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(second_value),
             trace_position: second_position,
         },
-    ) = (first.settlement, second.settlement)
+    ) = (first.settlement(), second.settlement())
     else {
         panic!("both replay requests must reproduce the same false formula");
     };
@@ -299,8 +302,8 @@ fn a_lasso_reproduces_with_its_formula_false_on_the_unrolled_trace() {
         (first_value, first_position),
         (second_value, second_position)
     );
-    assert_eq!(first.hints, second.hints);
-    assert_eq!(first.terminals, second.terminals);
+    assert_eq!(first.hints(), second.hints());
+    assert_eq!(first.terminals(), second.terminals());
 
     let fair = counter(
         document_with_ranged_parameter(),
@@ -421,8 +424,8 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
     )
     .expect("the lasso replays");
     assert!(matches!(
-        result.settlement,
-        ModelTraceSettlement::Reproduced {
+        result.settlement(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: Some(3),
         }
@@ -456,8 +459,10 @@ fn a_lasso_on_which_the_claim_holds_disagrees() {
     // Deliberately wrong producer readings find a lasso for a true clause.
     // The envelope still names that clause and its steps genuinely execute.
     let payload = found(&fixture, |_| Some(false));
-    let ModelTraceSettlement::Inconclusive(cause) =
-        replay_with(&fixture, payload).expect("replays").settlement
+    let ModelTraceObservation::Inconclusive(cause) = replay_with(&fixture, payload)
+        .expect("replays")
+        .into_observations()
+        .0
     else {
         panic!("a true claim disagrees with the refutation");
     };
@@ -656,46 +661,42 @@ fn a_liveness_violation_settles_refuted_through_replay() {
     let letters = Letters { atom: is_three };
     let settled = fsl_replay::settle_model_check_with_source(
         outcome,
-        &ModelCheckLimits::default(),
-        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &subject(
-                &fixture.package,
-                &fixture.documents,
-                fixture.initial.clone(),
-                &fixture.keys,
-                UNLIMITED,
-            ),
-            &fixture.temporal_clock_selections,
-            &ModelCheckItem::Clause {
-                clause: &fixture.clauses[0],
-                letters: &letters,
-            },
-            Some(&fsl_replay::node_occurrence(
-                &fixture.package.checked().temporal_clauses()[0],
-            )),
-            fsl_replay::SmtEncodingLimits::default(),
-        )
-        .expect("the certificate request names the subject's package and clause"),
-        &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _| {
-            crate::model_intake_support::replay_model_trace_with_temporal_selections(
-                request(
+        fsl_replay::ModelSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
+                &subject(
                     &fixture.package,
-                    &fixture.temporal_clock_selections,
-                    &fixture.documents.document,
-                    fixture.documents.snapshot_bytes(),
-                    &fixture.unit,
+                    &fixture.documents,
+                    fixture.initial.clone(),
+                    &fixture.keys,
+                    UNLIMITED,
                 ),
-                &subject_of(&fixture),
-                &envelope_at(counterexample, node.clone(), occurrence.clone()),
-                None,
                 &fixture.temporal_clock_selections,
-                ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
+                &ModelCheckItem::Clause {
+                    clause: &fixture.clauses[0],
+                    letters: &letters,
+                },
+                Some(&fsl_replay::node_occurrence(
+                    &fixture.package.checked().temporal_clauses()[0],
+                )),
+                fsl_replay::SmtEncodingLimits::default(),
             )
+            .expect("the certificate request names the subject's package and clause"),
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                fixture.temporal_clock_selections.clone(),
+            ),
+            reading: None,
+            cancel: &Cancel::new(),
+            replay: Ok(crate::model_settle_support::source_trace_data(
+                &fixture.package,
+                &fixture.unit,
+                node.clone(),
+                occurrence.clone(),
+                &fixture.temporal_clock_selections,
+            )),
         },
+        &mut output_owner,
     )
     .expect("the fixture native construction succeeds");
     let prefix = (output_owner.work_units(), output_owner.output_bytes());
@@ -736,50 +737,49 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         prefix
     );
 
+    let mut outcome = outcome;
+    let ModelCheckOutcome::Violated { counterexample, .. } = &mut outcome else {
+        panic!("the restored source retains its native counterexample");
+    };
+    counterexample.prefix.pop();
     let stale = settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &subject(
-                &fixture.package,
-                &fixture.documents,
-                fixture.initial.clone(),
-                &fixture.keys,
-                UNLIMITED,
-            ),
-            &fixture.temporal_clock_selections,
-            &ModelCheckItem::Clause {
-                clause: &fixture.clauses[0],
-                letters: &letters,
-            },
-            Some(&fsl_replay::node_occurrence(
-                &fixture.package.checked().temporal_clauses()[0],
-            )),
-            fsl_replay::SmtEncodingLimits::default(),
-        )
-        .expect("the certificate request names the subject's package and clause"),
-        &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _| {
-            let mut open = counterexample.clone();
-            open.prefix.pop();
-            crate::model_intake_support::replay_model_trace_with_temporal_selections(
-                request(
+        fsl_replay::ModelSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
+                &subject(
                     &fixture.package,
-                    &fixture.temporal_clock_selections,
-                    &fixture.documents.document,
-                    fixture.documents.snapshot_bytes(),
-                    &fixture.unit,
+                    &fixture.documents,
+                    fixture.initial.clone(),
+                    &fixture.keys,
+                    UNLIMITED,
                 ),
-                &subject_of(&fixture),
-                &envelope_at(open, node.clone(), occurrence.clone()),
-                None,
                 &fixture.temporal_clock_selections,
-                ReplayLimits::default(),
-                &filament_exact::Cancel::new(),
+                &ModelCheckItem::Clause {
+                    clause: &fixture.clauses[0],
+                    letters: &letters,
+                },
+                Some(&fsl_replay::node_occurrence(
+                    &fixture.package.checked().temporal_clauses()[0],
+                )),
+                fsl_replay::SmtEncodingLimits::default(),
             )
+            .expect("the certificate request names the subject's package and clause"),
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                fixture.temporal_clock_selections.clone(),
+            ),
+            reading: None,
+            cancel: &Cancel::new(),
+            replay: Ok(crate::model_settle_support::source_trace_data(
+                &fixture.package,
+                &fixture.unit,
+                node.clone(),
+                occurrence.clone(),
+                &fixture.temporal_clock_selections,
+            )),
         },
+        &mut output_owner,
     )
     .expect("the fixture native construction succeeds");
     assert!(
@@ -833,10 +833,10 @@ fn an_authored_clauses_undefined_evaluation_replays() {
     };
     assert_eq!(claimed.site.position, 2);
     let result = replay_with(&fixture, &payload).expect("replays");
-    let ModelTraceSettlement::Reproduced {
+    let ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Undefined(actual),
         trace_position,
-    } = result.settlement
+    } = result.into_observations().0
     else {
         panic!("replay must reproduce the original undefined evaluation");
     };
@@ -845,9 +845,10 @@ fn an_authored_clauses_undefined_evaluation_replays() {
 
     let parity = |payload: TemporalCounterexample| match replay_with(&fixture, payload)
         .expect("replays")
-        .settlement
+        .into_observations()
+        .0
     {
-        ModelTraceSettlement::Inconclusive(cause) => {
+        ModelTraceObservation::Inconclusive(cause) => {
             assert!(
                 matches!(cause, DisagreementCause::Verdicts { .. }),
                 "{cause:?}"
@@ -922,11 +923,14 @@ fn an_authored_clauses_letter_is_read_before_its_contract_conjunctions() {
     assert!(matches!(atom.site.locus, UndefinedLocus::Atom(_)));
 
     let settle = |fixture: &Fixture, payload: &TemporalCounterexample| {
-        replay_with(fixture, payload).expect("replays").settlement
+        replay_with(fixture, payload)
+            .expect("replays")
+            .into_observations()
+            .0
     };
     let reproduces =
         |fixture: &Fixture, payload: &TemporalCounterexample, evaluation: &UndefinedEvaluation| {
-            let ModelTraceSettlement::Reproduced {
+            let ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Undefined(actual),
                 trace_position,
             } = settle(fixture, payload)
@@ -939,7 +943,7 @@ fn an_authored_clauses_letter_is_read_before_its_contract_conjunctions() {
     let disagrees = |fixture: &Fixture, payload: &TemporalCounterexample| {
         assert!(matches!(
             settle(fixture, payload),
-            ModelTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+            ModelTraceObservation::Inconclusive(DisagreementCause::Verdicts { .. })
         ));
     };
     let with = |payload: &TemporalCounterexample, evaluation: &UndefinedEvaluation| {
@@ -1145,14 +1149,14 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
     .expect("replays");
     assert!(
         matches!(
-            result.settlement,
-            ModelTraceSettlement::Reproduced {
+            result.settlement(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 trace_position: Some(2),
             }
         ),
         "{:?}",
-        result.settlement
+        result.settlement()
     );
 }
 

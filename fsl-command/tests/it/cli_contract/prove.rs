@@ -184,10 +184,8 @@ fn caller_certification_does_not_hide_an_invalid_request_member() {
     )
     .expect_err("a non-boolean request member remains a refusal");
     let document: serde_json::Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(fsl_replay::Operation::Prove),
-        )
-        .expect("the refusal document writes"),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+            .expect("the refusal document writes"),
     )
     .expect("the refusal document is JSON");
     assert_eq!(document["category"], "refusal");
@@ -420,8 +418,8 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
         .expect_err("package normalizes the larger result before binding");
     assert_eq!(source_error.category(), package_error.category());
     assert_eq!(source_error.category().exit_code(), 30);
-    let source_document = source_error.outcome_document(fsl_replay::Operation::Prove);
-    let package_document = package_error.outcome_document(fsl_replay::Operation::Prove);
+    let source_document = source_error.outcome_document();
+    let package_document = package_error.outcome_document();
     let source_bytes = fsl_command::outcome_format::outcome_document_bytes(&source_document)
         .expect("source bound refusal encodes");
     let package_bytes = fsl_command::outcome_format::outcome_document_bytes(&package_document)

@@ -1,6 +1,68 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use super::{AnalysisView, CheckedNodeId, PendingFamily};
+use ix_trace_rs::implements;
+
+use super::{
+    AnalysisView, CheckedNodeId, ExtentClassification, ItemSelection, PendingFamily, ResolvedItem,
+    SubjectSelection,
+};
+
+/// Like source resolution, use the admitted declaration only, without
+/// preparing a model or converting a lookup failure into another refusal.
+#[implements("FSpec-FR-521-AC-2")]
+pub(super) fn temporal_declaration(view: &dyn AnalysisView, name: &str) -> bool {
+    use filament_contract_model::{CapabilityKind, CheckedNodeKind, ClaimForm};
+    let Some(claim) = view.claim_name(name) else {
+        return false;
+    };
+    let mut kinds = view
+        .requirement_items()
+        .iter()
+        .filter(|row| row.claim == claim.declaration)
+        .map(|row| &row.kind);
+    match kinds.next() {
+        Some(kind) => {
+            *kind == CapabilityKind::TemporalSatisfaction && kinds.all(|other| other == kind)
+        }
+        None => {
+            view.clause_names()
+                .iter()
+                .any(|row| row.name.as_ref() == name)
+                || matches!(
+                    view.package().node_kind(&claim.declaration),
+                    Some(CheckedNodeKind::Claim(
+                        ClaimForm::StateGraph | ClaimForm::Hyperproperty
+                    ))
+                )
+        }
+    }
+}
+
+/// A default derived item is named by no claim (FR-620), as the source
+/// route writes it; an authored one is named by its model's identity.
+#[implements("FR-620-AC-5")]
+pub(super) fn default_derived_items(
+    items: &[ItemSelection],
+    resolved: &mut [ResolvedItem],
+    subject: &SubjectSelection,
+) {
+    for (selection, item) in items.iter().zip(resolved) {
+        let derived = selection
+            .temporal
+            .as_ref()
+            .is_some_and(|temporal| temporal.item_kind.is_some());
+        if let (true, ResolvedItem::Claim(claim)) = (derived, item) {
+            if let Some(protocol) = subject.protocol.as_ref() {
+                claim.claim_name.clone_from(&protocol.protocol);
+                claim.item.extent = ExtentClassification::Unbounded {
+                    finite_bound_available: false,
+                };
+            } else {
+                claim.claim_name.clear();
+            }
+        }
+    }
+}
 
 /// Refine only the pending diagnostic of an already resolved declaration.
 pub(super) fn declaration_pending_family(

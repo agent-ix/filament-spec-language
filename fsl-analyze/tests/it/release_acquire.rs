@@ -19,8 +19,8 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{independent, TransitionSystem};
 use fsl_replay::{
-    MemoryBound, MemoryBoundMember, ModelCheckItem, ModelCheckOutcome, ModelTraceRefusal,
-    ModelTraceSettlement, ReplayRefusal, ResultLabel, StatedMemoryBound, TemporalCounterexample,
+    MemoryBound, MemoryBoundMember, ModelCheckItem, ModelCheckOutcome, ModelTraceObservation,
+    ModelTraceRefusal, ReplayRefusal, ResultLabel, StatedMemoryBound, TemporalCounterexample,
 };
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
@@ -1399,7 +1399,10 @@ fn an_ra_counterexample_replays_by_its_message_depths() {
         .replay(&ra, counterexample.as_ref().clone())
         .expect("replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 

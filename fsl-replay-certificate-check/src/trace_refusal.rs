@@ -2,10 +2,13 @@
 //! Typed model trace refusals shared by replay and its failure catalog.
 use filament_checked::model::terminal::TerminalMismatch;
 use filament_exact::{NodeKey, Rational};
+use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::protocol::{CarriedComponent, ProtocolFairness, ProtocolRefusal, ProtocolTransition, SendRecord};
+use fsl_eval::simulation::protocol::{
+    CarriedComponent, ProtocolFairness, ProtocolRefusal, ProtocolTransition, SendRecord,
+};
 use fsl_eval::simulation::NotSimulated;
 use fsl_foundation::diagnostic::{Code, EncodingRefusal};
 use ix_trace_rs::implements;
@@ -69,6 +72,9 @@ impl std::fmt::Display for ClosureRule {
 /// Why `replay_model_trace` settled no result (FR-128).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ModelTraceRefusal {
+    /// The original item's selected clock configuration does not bind its checked declaration.
+    #[error("stale_dependency/content-mismatch: selected clock does not bind {0}")]
+    ClockSelection(Box<fsl_package_read::source_read::ClauseRootUnresolved>),
     /// FSL FR-243: an `always possible` or `unique path` claim replayed under
     /// digital-clock timing, whose integer-clock graph does not visit every
     /// timed state either form quantifies over.
@@ -350,6 +356,12 @@ pub enum ModelTraceRefusal {
         /// The replayed send record.
         replayed: Box<SendRecord>,
     },
+    /// A finish records a different summary from the original instance's pre-state.
+    #[error("stale_dependency/content-mismatch: recovery summary differs on finish step {step}")]
+    RecoverySummary {
+        /// The step's zero-based index in the prefix.
+        step: usize,
+    },
     /// A step whose carried post-state memory component differs from the
     /// one replay recomputes, or that carries none where one is recomputed
     /// (ADR-025 MK-2, FR-227).
@@ -398,6 +410,9 @@ pub enum ModelTraceRefusal {
     /// The subject's protocol system does not build (FR-205).
     #[error("{0}")]
     Protocol(ProtocolRefusal),
+    /// Original native keying refusal, retaining identity limits and allocation details.
+    #[error("native replay keying refused: {0}")]
+    Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     /// No successor of a step's transition identity has the recorded
     /// post-state key (FR-101).
     #[error("stale_dependency/content-mismatch: step {step} reaches no state; recorded {recorded:?}, reached {reached:?}")]
@@ -456,15 +471,26 @@ impl ModelTraceRefusal {
     #[implements("FR-255-AC-1")]
     pub fn code(&self) -> Code {
         match self {
+            Self::ClockSelection(_) => Code::StaleDependency,
             Self::UnknownTemporalClause { .. }
             | Self::ItemIdentity { .. }
             | Self::TerminalDeclaration(_)
             | Self::PostState { .. }
             | Self::SendRecord { .. }
+            | Self::RecoverySummary { .. }
             | Self::MemoryComponent { .. } => Code::StaleDependency,
             Self::FairnessSet { .. } | Self::ProtocolFairnessSet { .. } => Code::StaleDependency,
             Self::HyperProjected | Self::PendingClauseForm { .. } => Code::UnsupportedConstruct,
             Self::Protocol(refusal) => refusal.code(),
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(_)) => {
+                Code::StageLimitExceeded
+            }
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. }) => {
+                Code::ResourceExhausted
+            }
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_)) => {
+                Code::RuntimeInvariant
+            }
             Self::NotSimulated(refusal) => not_simulated_code(refusal),
             Self::Automaton(fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
@@ -529,6 +555,7 @@ impl ModelTraceRefusal {
     #[implements("FR-255-AC-1")]
     pub fn cause(&self) -> &'static str {
         match self {
+            Self::ClockSelection(_) => "content-mismatch",
             Self::UnknownTemporalClause { .. }
             | Self::ItemIdentity { .. }
             | Self::TerminalDeclaration(_)
@@ -536,9 +563,19 @@ impl ModelTraceRefusal {
             | Self::ProtocolFairnessSet { .. }
             | Self::PostState { .. }
             | Self::SendRecord { .. }
+            | Self::RecoverySummary { .. }
             | Self::MemoryComponent { .. } => "content-mismatch",
             Self::HyperProjected | Self::PendingClauseForm { .. } => "not-yet-implemented",
             Self::Protocol(refusal) => refusal.cause(),
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => {
+                limit.catalog_code().cause()
+            }
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. }) => {
+                "allocation-failed"
+            }
+            Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_)) => {
+                "established-invariant-broken"
+            }
             Self::NotSimulated(refusal) => match refusal.catalog_code() {
                 Some(code) => code.cause(),
                 None => "invalid-value",

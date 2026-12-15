@@ -66,7 +66,7 @@ pub struct ModelTimeSource {
     /// The source unit that declares the `time` declaration, `None` for a
     /// package of one unit.
     pub declared_in: Option<fsl_foundation::source::provenance::RawSourceRef>,
-    /// The model node of the selected package's one object type, the state
+    /// The model node of the selected package's explicit or sole object type, the state
     /// object: the timed root's and every clock place's `model` (FSpec FR-322
     /// "Timed-model nodes", FR-415-AC-17).
     pub model_node: filament_exact::NodeKey,
@@ -150,11 +150,20 @@ impl ModelTimeSource {
     /// whose state object is its model node. Two units may bind one alias to
     /// two packages (FR-480 "Selections and imports"), so the alias alone
     /// does not name the model.
+    #[implements("FR-230-AC-73")]
     pub(crate) fn times(&self, model: &AdmittedModel) -> bool {
         (model.alias() == Some(self.model.as_str()) || model.alias() == Some(""))
-            && model
-                .object_type_model_node_keys()
-                .contains(&self.model_node)
+            && self.covers_clocks_of(model)
+    }
+
+    /// Multiple aliases of one selected package share its clocks. Membership
+    /// uses the authenticated object node, while `times` retains the alias
+    /// written on the one timed root.
+    #[implements("FR-230-AC-73", "FR-230-AC-76")]
+    pub(crate) fn covers_clocks_of(&self, model: &AdmittedModel) -> bool {
+        model
+            .object_type_model_node_keys()
+            .contains(&self.model_node)
     }
 }
 

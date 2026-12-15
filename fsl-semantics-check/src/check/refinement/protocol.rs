@@ -13,6 +13,7 @@
 //! every step class has exactly one row. A refused clause is reported by the
 //! clause's own checks alone.
 
+use ix_trace_rs::implements;
 use crate::check::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -361,6 +362,7 @@ enum Need {
     OrOperation(Option<DeclarationKey>),
 }
 
+#[implements("FR-214-AC-8")]
 fn node_entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel, entries: &mut Vec<Entry>) {
     let tree = &clause.checked.controls;
     for control in tree.controls() {
@@ -391,7 +393,12 @@ fn node_entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel, entries: 
                     Need::OrOperation(operation),
                 );
             }
-            ProtocolNodeKind::Effect | ProtocolNodeKind::Event | ProtocolNodeKind::Commit => plain(
+            // These bare node rows, including recommendation events and
+            // fences, keep the checked control identity. None applies an operation.
+            ProtocolNodeKind::Effect
+            | ProtocolNodeKind::Event
+            | ProtocolNodeKind::Commit
+            | ProtocolNodeKind::Fence => plain(
                 row(CheckedProtocolStepKind::Event),
                 None,
                 RowClass::Node,
@@ -431,15 +438,13 @@ fn node_entries(clause: &ProtocolClause<'_>, concrete: &AdmittedModel, entries: 
                     Need::Row,
                 );
             }
-            // Structure, which has no step (ST-1 to ST-9). A `fence` has one
-            // (ADR-027 SE-5), but FR-136's coverage lists no class for it.
+            // Structure has no step (ST-1 to ST-9).
             ProtocolNodeKind::Sequence
             | ProtocolNodeKind::Choice
             | ProtocolNodeKind::Repeat
             | ProtocolNodeKind::Branch
             | ProtocolNodeKind::Case
             | ProtocolNodeKind::Check
-            | ProtocolNodeKind::Fence
             | ProtocolNodeKind::Finish
             | ProtocolNodeKind::CompensateTemplate => {}
         }

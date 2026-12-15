@@ -3,7 +3,7 @@
 
 use filament_exact::NodeKey;
 use ix_trace_rs::implements;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashSet};
 
 use super::*;
 
@@ -13,8 +13,9 @@ pub(super) struct TimeSourceNodeRequest<'a> {
     pub(super) ids: &'a StructuralIds,
     pub(super) graph: &'a SourceCheckedGraph,
     pub(super) timed_models_by_source: &'a TimedModelsBySource<'a>,
-    pub(super) existing_node_ids: &'a mut BTreeSet<CheckedNodeId>,
-    pub(super) clock_place_nodes: &'a ClockPlaces,
+    pub(super) existing_node_ids: &'a mut HashSet<NodeKey>,
+    pub(super) keys: &'a mut StructuralKeys,
+    pub(super) clock_place_nodes: &'a TimedClockPlaces,
     pub(super) text_type: &'a CheckedNodeId,
     pub(super) rational_type: &'a CheckedNodeId,
     pub(super) nodes: &'a mut Vec<CheckedSemanticNodeV2>,
@@ -30,6 +31,7 @@ pub(super) fn append_time_source_nodes(
         graph,
         timed_models_by_source,
         existing_node_ids,
+        keys,
         clock_place_nodes,
         text_type,
         rational_type,
@@ -85,10 +87,11 @@ pub(super) fn append_time_source_nodes(
             nodes,
             source_map,
             existing_node_ids,
+            keys,
             text_type,
             "text",
             &generated,
-        );
+        )?;
         if matches!(
             &source.source,
             filament_checked::model::temporal::TimeSourceKind::Tick { .. }
@@ -97,10 +100,11 @@ pub(super) fn append_time_source_nodes(
                 nodes,
                 source_map,
                 existing_node_ids,
+                keys,
                 rational_type,
                 "rational",
                 &generated,
-            );
+            )?;
         }
         // FSpec FR-322 "Timed-model nodes": the template `clock_place`
         // of each clock path, which S3 wrote so that a `presence_read`
@@ -110,21 +114,12 @@ pub(super) fn append_time_source_nodes(
             fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
                 .map_err(encoding)?,
         );
-        model.clock_places = source_timed_models
-            .iter()
-            .flat_map(|timed| timed.place_nodes().iter())
-            .map(|key| {
-                let id = node_id(ids, key);
-                let written = clock_place_nodes.get(&id).ok_or(
-                    fsl_package_base::EmitRefusal::TimedModelWriterInvariant(
-                        "a clock place S3 wrote is emitted",
-                    ),
-                )?;
-                written.clone().map_err(|error| {
-                    fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
-                })
-            })
-            .collect::<Result<_, _>>()?;
+        model.clock_places = projected_clock_places(
+            source_timed_models
+                .iter()
+                .flat_map(|timed| timed.place_nodes()),
+            clock_place_nodes,
+        )?;
         // FSpec FR-322 "Timed-model nodes": one `urgency` node for each
         // `urgent` declaration, in declared order (FR-322 "Aggregate
         // order"), each located at its declaration so that its order key
@@ -262,10 +257,11 @@ pub(super) fn append_time_source_nodes(
                 nodes,
                 source_map,
                 existing_node_ids,
+                keys,
                 &integer_type,
                 "integer",
                 &generated,
-            );
+            )?;
             model.literal_types.integer = Some(integer_type);
         }
         for nominal in &source.nominal_nodes {
@@ -275,7 +271,8 @@ pub(super) fn append_time_source_nodes(
             fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
         })? {
             // A clock place is S3's node, emitted with the graph.
-            if existing_node_ids.contains(&node.node_id) {
+            let key = admitted_key(keys, &node.node_id)?;
+            if existing_node_ids.contains(&key) {
                 continue;
             }
             if node.occurrences.is_empty() {
@@ -301,7 +298,7 @@ pub(super) fn append_time_source_nodes(
                     }],
                 });
             }
-            existing_node_ids.insert(node.node_id.clone());
+            existing_node_ids.insert(key);
             nodes.push(node);
         }
     }

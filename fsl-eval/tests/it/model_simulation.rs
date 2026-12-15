@@ -1310,7 +1310,7 @@ fn claim_bindings_charge_universe_enumeration() {
 
 /// A single complete snapshot supplies both the initial state and the universe.
 /// One population and the first two keys fit. The third key needs unit four.
-#[trace("FR-255-AC-68")]
+#[trace("FR-255-AC-70")]
 #[test]
 fn finite_replay_universe_admission_stops_before_the_third_key() {
     let mut world = world(vec![increment()], "");

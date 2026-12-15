@@ -12,7 +12,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use super::{check, no_replay, step_part};
+use super::{check, step_part};
 use crate::refinement_fixture::{cas_refines_counter, mutated, World};
 use crate::refinement_proofs::{
     and_step, assertions, certificate, encode, initial_proof, operands, part, row_of, smt_request,
@@ -116,20 +116,16 @@ fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_ex
                 output_bytes: 1_048_576,
             },
         );
-        let checked = certify_step_records(
-            &smt_request(request),
-            Some(&forged),
-            7,
-            &limits,
-            &Cancel::new(),
-            output_owner,
-        )
-        .expect("the fixture native construction succeeds");
+        let selected = smt_request(request);
+        let cancel = Cancel::new();
+        let checked =
+            certify_step_records(&selected, Some(&forged), 7, &limits, &cancel, output_owner)
+                .expect("the fixture native construction succeeds");
         let settled = settle_step_records(
             (0..8).map(|_| StepRecordVerdict::Holds).collect(),
             checked,
             &[],
-            no_replay,
+            None,
         )
         .expect("the fixture native construction succeeds");
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -149,16 +145,12 @@ fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_ex
         assert_eq!((part, index), (step_part(commit), 1));
         let mut honest: Vec<_> = (0..8).map(|_| StepRecordVerdict::Holds).collect();
         honest[usize::try_from(commit).expect("small") + 1] = StepRecordVerdict::Counterexample;
-        let uncertified = certify_step_records(
-            &smt_request(request),
-            None,
-            7,
-            &limits,
-            &Cancel::new(),
-            settled.output_owner,
-        )
-        .expect("the fixture native construction succeeds");
-        let refuted = settle_step_records(honest, uncertified, &[], no_replay)
+        let selected = smt_request(request);
+        let cancel = Cancel::new();
+        let uncertified =
+            certify_step_records(&selected, None, 7, &limits, &cancel, settled.output_owner)
+                .expect("the fixture native construction succeeds");
+        let refuted = settle_step_records(honest, uncertified, &[], None)
             .expect("the fixture native construction succeeds");
         assert!(
             !matches!(

@@ -34,7 +34,7 @@ use crate::zone_search::{
     reason = "the fixtures are shared by split integration test binaries that each use part of them"
 )]
 #[path = "../support/zone_dense_fixtures.rs"]
-mod zone_dense_fixtures;
+pub(crate) mod zone_dense_fixtures;
 pub(crate) use zone_dense_fixtures::{calls, swap, timers_declaring, ClaimHeader, STEPS};
 
 /// FR-430-AC-3's `Timer`: objects `t1` and `t2` of a `symmetric`
@@ -61,7 +61,7 @@ fn timers_over(latching: bool, body: &str, keys: &[&str], armed: &[&str]) -> Wor
 const CLOCKED: ClaimHeader = (TIMED, "using tt over (t: M::Call) clock \"model-time\"");
 
 /// `outcome` settles V-8 naming symmetry, with no state stored.
-fn refused_symmetry(outcome: ZoneCheckOutcome<&'static str>) {
+fn refused_symmetry(outcome: ZoneCheckOutcome<serde_json::Value>) {
     assert!(
         matches!(
             outcome,
@@ -76,7 +76,7 @@ fn refused_symmetry(outcome: ZoneCheckOutcome<&'static str>) {
     );
 }
 
-fn stored(outcome: &ZoneCheckOutcome<&'static str>) -> u64 {
+fn stored(outcome: &ZoneCheckOutcome<serde_json::Value>) -> u64 {
     match outcome {
         ZoneCheckOutcome::Holds { stats, .. }
         | ZoneCheckOutcome::HoldsReduced { stats, .. }
@@ -131,12 +131,21 @@ fn symmetry_permutes_each_timer_with_its_clock() {
         panic!("one applied symmetry: {reductions:?}");
     };
     assert_eq!(groups, stabiliser);
+    let cancel = Cancel::new();
     let record = settle_zone_check(
         ZoneItem::Outcome(&reduced),
+        {
+            let mut request = crate::zone_replay::settlement_request(
+                &world,
+                fsl_replay::CertifiedItem::DeadlockFreedom,
+                CertificateCheckLimits::default(),
+                Default::default(),
+                &cancel,
+            );
+            request.obligation.reductions = swap().obligation_identity();
+            request
+        },
         &mut output_admission,
-        &Cancel::new(),
-        || panic!("a reduced proof has no certificate"),
-        |_, _owner| panic!("a proof has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(
@@ -377,12 +386,21 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
     assert_eq!(unsupported(constraint), ReductionKind::StateConstraint);
     assert_eq!(unsupported(both), ReductionKind::PartialOrder);
     let outcome = deadlock_with(&world, &por);
+    let cancel = Cancel::new();
     let record = settle_zone_check(
         ZoneItem::Outcome(&outcome),
+        {
+            let mut request = crate::zone_replay::settlement_request(
+                &world,
+                fsl_replay::CertifiedItem::DeadlockFreedom,
+                CertificateCheckLimits::default(),
+                Default::default(),
+                &cancel,
+            );
+            request.obligation.reductions = por.obligation_identity();
+            request
+        },
         &mut output_admission,
-        &Cancel::new(),
-        || panic!("no certificate"),
-        |_, _owner| panic!("no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Unsupported(cause) = record.value().native_value() else {
@@ -520,12 +538,21 @@ fn symmetry_admission_is_judged_before_the_search() {
     };
     assert_eq!(*population, calls());
     assert_eq!(stats.symbolic_states, 0);
+    let cancel = Cancel::new();
     let record = settle_zone_check(
         ZoneItem::Outcome(&outcome),
+        {
+            let mut request = crate::zone_replay::settlement_request(
+                &broken,
+                fsl_replay::CertifiedItem::DeadlockFreedom,
+                CertificateCheckLimits::default(),
+                Default::default(),
+                &cancel,
+            );
+            request.obligation.reductions = swap().obligation_identity();
+            request
+        },
         &mut output_admission,
-        &Cancel::new(),
-        || panic!("no certificate"),
-        |_, _owner| panic!("no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(

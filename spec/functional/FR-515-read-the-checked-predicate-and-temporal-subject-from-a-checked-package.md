@@ -119,16 +119,18 @@ returns no partial row. FR-519's `ViewRefusal` gains neither variant.
 
 `temporal_subject` and `mapping_support` (FR-527) take no caller work budget and
 return no work receipt. Their owner work, namely building the view and
-enumerating or classifying its rows, is bounded by one owner default: the
-checked-package reader's work-unit limit (`CheckedPackageReadLimits` work, the
-`i2.work_units` default of FR-255, whose reader limit FR-264 passes to IR's checked-package reader), counted as one visit per formula application
-expanded in pre-order, where a node shared by several parents counts once per
-parent. An expansion past that default refuses `ViewRefusal::FormulaTooLarge`, an
+enumerating or classifying its rows, is bounded by the checked views' own
+formula-visit bound: 1000000 visits, owned by Contract IR's checked-package
+reader and named by `FORMULA_VISITS = CheckedPackageReadLimits::bounded().work`
+at the pinned revision. This bound is not raised by `i2.work_units` or any
+other setting. It counts one visit per formula application expanded in
+pre-order, where a node shared by several parents counts once per parent.
+An expansion past this bound refuses `ViewRefusal::FormulaTooLarge`, an
 existing variant of the `checked_views` enum, and leaves no partial view. A consumer
 that meters its own work, such as the Contract IR bridge requirement FR-350
 (a Contract IR requirement, unrelated to this repository's FR-350), therefore
 meters only its own visits and does not charge this owner work to its caller.
-This is the QSL-1734 ruling: owner work is accounted under the owner default,
+This is the QSL-1734 ruling: owner work is accounted under its own formula-visit bound,
 not under a caller budget.
 
 ## Behavior
@@ -347,7 +349,7 @@ need no `BarePackage`.
 | FR-515-AC-28 | Over an `Emission` whose `temporal_bindings` rows do not match the package, `from_emission` returns `PackageMismatch::Bindings`. | Test (TC-1310) |
 | FR-515-AC-29 | For each temporal declaration in an admitted `CheckedPackageV2`, `arena_of` returns for every authored occurrence keyed by `{ role, ordinal }` a distinct handle, and `occurrence_of` of that handle returns the same key; two structurally equal declarations sharing a checked node retain both keys and both handles; the keys and handles equal those of the package built a second time from the same source, and none is derived from formula bytes, a digest or a hash. | Test |
 | FR-515-AC-30 | `arena_of` over an occurrence key the declaration does not hold (ordinal one past the last, and a key of another declaration) refuses `ViewRefusal::OccurrenceNotDeclared`, and `occurrence_of` over a handle no row declares (a handle of another package's view, and one past the last handle) refuses `ViewRefusal::ArenaHandleNotDeclared`; neither returns a row. | Test |
-| FR-515-AC-31 | The signatures of `temporal_subject`, `arena_of`, `occurrence_of` and `mapping_support` take no budget, limit or receipt parameter and return none. A clause whose pre-order expansion equals the reader's work-unit default builds its view and the one with a single further expansion refuses `ViewRefusal::FormulaTooLarge` with no partial view, so the owner default, not an unbounded walk, bounds the work. | Test; Inspection |
+| FR-515-AC-31 | The signatures of `temporal_subject`, `arena_of`, `occurrence_of` and `mapping_support` take no budget, limit or receipt parameter and return none. A clause whose pre-order expansion equals the checked views' formula-visit bound of 1000000 (`FORMULA_VISITS = CheckedPackageReadLimits::bounded().work` at the pinned Contract IR revision) builds its view and the one with a single further expansion refuses `ViewRefusal::FormulaTooLarge` with no partial view, so this separate owner bound, not an unbounded walk, bounds the work; `i2.work_units` and other settings do not raise it. | Test; Inspection |
 
 ## Dependencies
 

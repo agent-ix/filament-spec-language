@@ -34,7 +34,7 @@ use fsl_replay::node_occurrence;
 use fsl_replay::{
     check_protocol_closure, CertificateRule, CounterexampleKind, DisagreementCause,
     IncompleteCause, MemoryBound, MemoryBoundMember, ModelCheckItem, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceSettlement, ProofCertificate,
+    ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceObservation, ProofCertificate,
     ProtocolCertificateRequest, Race, ResultLabel, TemporalCertificateCheck,
     TemporalCounterexample, TerminalValue,
 };
@@ -361,7 +361,10 @@ fn a_relaxed_flag_refutes_race_freedom_under_ra_and_the_race_replays() {
         .replay_race(&ra(), (*counterexample).clone())
         .expect("the race replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -381,7 +384,7 @@ fn disagreement_under(
     payload: TemporalCounterexample<ProtocolTransition>,
 ) {
     let replayed = case.replay_race(selection, payload).expect("replays");
-    let ModelTraceSettlement::Inconclusive(cause) = &replayed.settlement else {
+    let ModelTraceObservation::Inconclusive(cause) = replayed.settlement() else {
         panic!("{replayed:?}");
     };
     let DisagreementCause::Verdicts { proved, replayed } = cause else {
@@ -594,7 +597,10 @@ fn a_forged_race_through_release_and_acquire_fences_is_refused() {
     assert!(matches!(counterexample.kind, CounterexampleKind::Race(_)));
     let replayed = racy.replay_race(&ra(), counterexample).expect("replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -650,7 +656,10 @@ fn a_race_replays_through_a_nested_fork_and_join() {
         .replay_race(&ra(), counterexample)
         .expect("the race replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -734,7 +743,10 @@ fn a_store_after_the_send_races_with_the_receivers_load() {
     );
     let replayed = case.replay_race(&ra(), counterexample).expect("replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -928,7 +940,10 @@ fn a_duplicate_leaves_the_original_in_place_and_adds_one_copy_after_it() {
     let race = forged_race(&case, &path, location_of(&case, "x"), 4, 8);
     let replayed = case.replay_race(&ra(), race).expect("replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -945,7 +960,10 @@ fn equal_queue_entries_with_different_views_still_expose_the_race() {
     assert!(matches!(counterexample.kind, CounterexampleKind::Race(_)));
     let replayed = case.replay_race(&ra(), counterexample).expect("replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -998,7 +1016,10 @@ fn a_second_receiver_of_an_older_equal_entry_races_with_the_store() {
     assert!(matches!(counterexample.kind, CounterexampleKind::Race(_)));
     let replayed = case.replay_race(&ra(), counterexample).expect("replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -1051,7 +1072,10 @@ fn a_second_receiver_of_an_older_equal_entry_races_with_the_store_under_tso() {
     assert!(matches!(counterexample.kind, CounterexampleKind::Race(_)));
     let replayed = case.replay_race(&tso(), counterexample).expect("replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -1091,7 +1115,10 @@ fn a_relaxed_flag_refutes_race_freedom_under_tso_and_the_race_replays() {
         .replay_race(&tso(), (*counterexample).clone())
         .expect("the race replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -1500,7 +1527,10 @@ fn a_forged_race_through_a_tso_channel_is_refused_and_a_real_one_replays() {
     assert!(matches!(counterexample.kind, CounterexampleKind::Race(_)));
     let replayed = racy.replay_race(&tso(), counterexample).expect("replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -1531,7 +1561,10 @@ fn seq_cst_fences_do_not_order_threads_under_tso() {
     assert!(matches!(counterexample.kind, CounterexampleKind::Race(_)));
     let replayed = case.replay_race(&tso(), counterexample).expect("replays");
     assert!(
-        matches!(replayed.settlement, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.settlement(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
 }
@@ -1937,6 +1970,9 @@ fn protocol_run<'c>(
 ) -> ProtocolItem<'c> {
     let race = matches!(item, ModelCheckItem::RaceFreedom);
     ProtocolItem {
+        clocks: fsl_replay::SettlementClockSelection::Configured(
+            case.temporal_clock_selections().to_vec(),
+        ),
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -1963,13 +1999,7 @@ fn protocol_run<'c>(
         )
         .expect("the protocol item names its package"),
         engines: Default::default(),
-        replay: Box::new(move |payload, _owner| {
-            if race {
-                case.replay_race(selection, payload.clone())
-            } else {
-                case.replay(selection, payload.clone())
-            }
-        }),
+        replay: Ok(case.replay_data(race)),
     }
 }
 

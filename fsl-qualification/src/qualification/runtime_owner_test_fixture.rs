@@ -11,19 +11,16 @@ use serde_json::Value;
 /// comparison and report. This runs no other qualification part and issues no
 /// whole-corpus qualification verdict.
 #[implements("FR-1062-AC-3", "FR-1063-AC-3")]
+#[implements("FR-563-AC-21")]
 pub fn execute_corpus_vectors(
     fspec: &Path,
     operands: &[OsString],
 ) -> crate::error::Result<Vec<Value>> {
     let prepared = super::prepare(fspec, operands)?;
+    let selection = super::ResolvedSelection::resolve(&prepared);
     let mut reports = Vec::new();
     for vector in &prepared.corpus.vectors {
-        if !prepared.scope_ids.contains(&vector.capability_id)
-            || !vector
-                .applicability
-                .consumer_types
-                .contains(&vector.subject.consumer_type)
-        {
+        if !selection.contains(&vector.id) {
             continue;
         }
         let (report, _) = super::execute_vector_with_analysis(

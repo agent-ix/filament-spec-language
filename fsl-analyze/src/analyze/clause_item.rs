@@ -45,7 +45,7 @@ use fsl_route::Mode;
 use ix_trace_rs::implements;
 
 use super::items::{
-    admission, settle_model_item, settle_protocol_item, ModelItem, ProtocolItem, BROKEN,
+    admission, settle_model_item, ModelItem, ProtocolItem, BROKEN,
     CLAUSE_FAMILY,
 };
 use super::request::ProtocolBinding;
@@ -293,17 +293,11 @@ impl<'a> ClauseSubject<'a> {
                 };
                 certificate_subject.binding.universe_selectors =
                     subject.binding.universe_selectors.clone();
-                let package_provision = crate::provider::package_provision_for_analysis(
-                    subject.package,
-                    &subject.selections,
-                    cancel,
-                    subject.limits.subject.emit,
-                )
-                .map(Some);
                 let certificate_claim = fsl_replay::node_occurrence(subject.node);
                 let report = settle_model_item(
                     index,
                     ModelItem {
+                        clocks: subject.settlement_clocks(),
                         request: ModelCheckRequest {
                             fingerprint: subject.limits.model_check_search.fingerprint,
                             spill_memory_ceiling_bytes: subject
@@ -343,7 +337,7 @@ impl<'a> ClauseSubject<'a> {
                         certificate: CertificateRequest {
                             temporal_clock_selections: &subject.selections,
                             subject: certificate_subject,
-                            package_provision,
+                            package_provision: Ok(None),
                             item: fsl_replay::CheckItem::Clause {
                                 claim: &certificate_claim,
                             },
@@ -354,9 +348,7 @@ impl<'a> ClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
-                        replay: Box::new(|payload, cancel, output_owner| {
-                            subject.replay(payload, cancel, output_owner)
-                        }),
+                        replay: subject.settlement_replay_data(None),
                     },
                     output_owner,
                     cancel,
@@ -428,6 +420,57 @@ impl<'a> ClauseSubject<'a> {
             simulation: self.simulation(),
             proof_bounds: self.proof_bounds.clone(),
         }
+    }
+    fn settlement_clocks(&self) -> fsl_replay::SettlementClockSelection {
+        let record = self.package.checker_record();
+        let facts = record.temporal_clause_facts_of(self.node);
+        let region = record
+            .checked()
+            .occurrences()
+            .resolve(self.node.identity(), self.node.claim())
+            .and_then(|location| record.region(location));
+        fsl_replay::SettlementClockSelection::Configured(
+            self.selections
+                .iter()
+                .filter(|row| {
+                    facts.is_some_and(|facts| facts.span() == row.declaration_span)
+                        && region
+                            .as_ref()
+                            .is_some_and(|region| region.source() == &row.source)
+                })
+                .cloned()
+                .collect(),
+        )
+    }
+
+    fn settlement_replay_data(
+        &self,
+        timed: Option<fsl_replay::TimedReplay>,
+    ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+        let name = clause_name(self.node)
+            .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")))?;
+        trace_replay_data(
+            fsl_replay::TraceReplayRoute::Source {
+                bytes: self.provision.wire_entries(),
+                dependencies: super::request::dependency_wires(self.package),
+                emission_selections: acquire_clock_selections(self.package, self.provision),
+            },
+            &self.binding,
+            &self.limits,
+            ReplayShape {
+                target: RequestTargetWire::state_clause(name.clone()),
+                members: ReplayTargetMembers::state_clause(name),
+                node: self.node.identity().clone(),
+                occurrence: OccurrenceKey::new(
+                    self.node.identity().clone(),
+                    self.node.claim().clone(),
+                ),
+                transcript: CLAUSE_TRANSCRIPT,
+            },
+            en1::BACKEND_ID,
+            None,
+            None,
+        )
     }
     /// FR-128's replay of `payload` over the same source and subject.
     #[implements("FR-621-AC-31", "FR-128-AC-18")]
@@ -601,6 +644,106 @@ pub(crate) struct ReplayShape {
     pub(crate) node: filament_exact::NodeKey,
     pub(crate) occurrence: OccurrenceKey,
     pub(crate) transcript: &'static str,
+}
+
+/// Assemble transport metadata without executing replay or copying a candidate.
+pub(crate) fn trace_replay_data<'a>(
+    route: fsl_replay::TraceReplayRoute<'a>,
+    binding: &SubjectBinding<'_>,
+    limits: &AnalyzeLimits,
+    shape: ReplayShape,
+    backend: &'static str,
+    invocation: Option<&filament_semantic_value::value_path::InvocationDocumentRef>,
+    observation: Option<&fsl_semantics::model::observation::DocumentRef>,
+) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+    let witness = Witness::parse(shape.transcript)
+        .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "replay-transcript")))?;
+    let mut excluded_documents = Vec::new();
+    for (name, bytes) in binding.snapshots {
+        if super::document::effect_decision::is_receipt(bytes)
+            .map_err(super::document::effect_decision::ReceiptError::into_replay_error)?
+        {
+            excluded_documents.push(name.clone());
+        }
+    }
+    let is_model = ModelSubjectTarget::from_occurrence(&shape.occurrence).is_some();
+    let is_function = !is_model && shape.members.function.is_some();
+    let identity = if is_model {
+        let model = fsl_package::ModelIdentity::new(shape.node.package().to_owned());
+        let ordinal = u32::try_from(shape.occurrence.origin().ordinal()).map_err(|_| {
+            ReplayRefusal::Fault(InternalFault::new(
+                "analyze",
+                "model-subject-obligation-ordinal",
+            ))
+        })?;
+        ObligationIdentity::new(shape.node.clone(), Some(model), ordinal)
+    } else {
+        ObligationIdentity::new(shape.node.clone(), None, 0)
+    };
+    Ok(fsl_replay::TraceReplayData {
+        route,
+        packet: WitnessPacket {
+            obligation_identity: Some(identity),
+            occurrence_key: Some(shape.occurrence),
+            clause_node: Some(shape.node),
+            replay_target: if is_model {
+                Default::default()
+            } else {
+                shape.members
+            },
+            profile_selections: Some(Vec::new()),
+            run_limits: Some(limits.subject.meter),
+            declared_domains: Some(Vec::new()),
+            backend: Some(backend.to_owned()),
+            trace_position: Some(None),
+            source: Some(if is_model {
+                EnvelopeSource::ModelTrace
+            } else {
+                EnvelopeSource::Witness(witness)
+            }),
+            family_payload: Some(fsl_replay::NoPayload),
+        },
+        target: if is_model {
+            RequestTargetWire::default()
+        } else {
+            shape.target
+        },
+        limits: limits.replay,
+        stage_limits: limits.replay_stage_limits(),
+        invocation: is_function.then(|| invocation.cloned()).flatten(),
+        observation: if is_function {
+            observation.map(
+                |source| filament_semantic_value::value_path::ObservationIdentity {
+                    authority: source.authority.clone(),
+                    identity: source.identity.clone(),
+                },
+            )
+        } else {
+            None
+        },
+        excluded_documents,
+        terminals: None,
+    })
+}
+
+/// Preserve the source acquisition as data for settlement's independent replay.
+pub(crate) fn source_replay_data<'a>(
+    inputs: &ReplayInputs<'_, '_>,
+    shape: ReplayShape,
+) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+    trace_replay_data(
+        fsl_replay::TraceReplayRoute::Source {
+            bytes: inputs.provision.wire_entries(),
+            dependencies: super::request::dependency_wires(inputs.package),
+            emission_selections: acquire_clock_selections(inputs.package, inputs.provision),
+        },
+        inputs.binding,
+        inputs.limits,
+        shape,
+        inputs.backend,
+        inputs.invocation,
+        inputs.source_observation,
+    )
 }
 
 /// FR-128's replay of `payload` over the same source and subject, for the
@@ -814,7 +957,25 @@ pub(super) fn complete_provision(
 
 /// Preserve the checked acquisition's selections, deriving only model-owned rows
 /// not already supplied by that acquisition.
-pub(super) fn clock_selections(
+pub(crate) fn acquire_clock_selections(
+    package: &CheckedPackage,
+    provision: &super::SourceProvision,
+) -> Result<Vec<fsl_package::TemporalClockSelection>, Box<fsl_replay::spine::CompileRefusal>> {
+    let mut selections = provision.temporal_selections().to_vec();
+    for derived in fsl_replay::spine::request_model_selections(package)? {
+        if !selections.iter().any(|held| {
+            held.source == derived.source
+                && held.declaration_span == derived.declaration_span
+                && held.trace == derived.trace
+        }) {
+            selections.push(derived);
+        }
+    }
+    Ok(selections)
+}
+
+/// Legacy emission acquisition for callers outside the settlement boundary.
+pub(crate) fn clock_selections(
     package: &CheckedPackage,
     provision: &super::SourceProvision,
 ) -> Vec<fsl_package::TemporalClockSelection> {
@@ -1130,148 +1291,6 @@ pub(super) fn clause_name(
     QualifiedName::new(vec![segment]).map_err(|_| ClauseItemRefusal::UnnamedClause)
 }
 
-/// What FR-217's replay of a protocol counterexample reads of the run: the
-/// checked package, the subject binding, the shared limits, the source bytes,
-/// and the protocol subject the counterexample was found over.
-pub(crate) struct ProtocolReplayInputs<'r, 'a> {
-    pub(crate) reference_budget: Option<ReferenceBudget>,
-    pub(crate) package: &'a CheckedPackage,
-    pub(crate) binding: &'r SubjectBinding<'a>,
-    pub(crate) limits: &'r AnalyzeLimits,
-    pub(crate) provision: &'r super::SourceProvision,
-    pub(crate) subject: fsl_replay::ProtocolTraceSubject,
-    /// The engine whose run the counterexample came from.
-    pub(crate) backend: &'static str,
-    /// The explicit caller-selected invocation identity for function replay.
-    pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
-    /// The independently caller-selected source observation for function replay.
-    pub(crate) source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
-}
-
-/// FR-217's replay of the protocol counterexample `payload` over the same
-/// source and subject, for the item `shape` names: the protocol analogue of
-/// [`replay_over`].
-#[implements("FR-217-AC-10", "FR-071-AC-34", "FR-941-AC-8")]
-#[implements(
-    "FR-620-AC-17",
-    "FR-620-AC-22",
-    "FSpec-FR-323-AC-50",
-    "FSpec-FR-207-AC-13"
-)]
-pub(crate) fn replay_protocol_over(
-    inputs: &ProtocolReplayInputs<'_, '_>,
-    shape: ReplayShape,
-    payload: &TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-    let ReplayShape {
-        target,
-        members,
-        node: identity,
-        occurrence,
-        transcript: text,
-    } = shape;
-    let emission = crate::provider::emit_selected(
-        inputs.package,
-        &clock_selections(inputs.package, inputs.provision),
-        inputs.limits.subject.emit,
-    )
-    .map_err(|_| fault("package-emission"))?;
-    let package = read_package(emission.package().bytes(), inputs.limits)?;
-    if members.function.is_some() && ModelSubjectTarget::from_occurrence(&occurrence).is_some() {
-        let (wire, target, envelope) = request_and_envelope_model_subject(
-            WireParts {
-                package,
-                dependencies: super::request::dependency_wires(inputs.package),
-                binding: inputs.binding,
-                limits: inputs.limits,
-                byte_provision: inputs.provision.wire_entries(),
-                backend: inputs.backend,
-                invocation: inputs.invocation,
-                source_observation: inputs.source_observation,
-            },
-            &occurrence,
-            payload,
-            output_owner,
-        )?;
-        return fsl_replay::replay_protocol_trace_from_model_subject(
-            wire,
-            inputs.binding.packages,
-            target,
-            &inputs.subject,
-            &envelope,
-            inputs.reference_budget.clone(),
-            inputs.limits.replay,
-        );
-    }
-    let transcript = || Witness::parse(text).map_err(|_| fault("transcript"));
-    let wire = ReplayRequestWire {
-        certificate: None,
-        package,
-        profile_selections: Vec::new(),
-        dependencies: super::request::dependency_wires(inputs.package),
-        replay_target: target,
-        source: ReplaySource::Witness(transcript()?),
-        invocation: members
-            .function
-            .is_some()
-            .then(|| inputs.invocation.cloned())
-            .flatten(),
-        observation: members
-            .function
-            .as_ref()
-            .and(inputs.source_observation)
-            .map(
-                |source| filament_semantic_value::value_path::ObservationIdentity {
-                    authority: source.authority.clone(),
-                    identity: source.identity.clone(),
-                },
-            ),
-        source_invocation: members
-            .function
-            .is_some()
-            .then(|| inputs.invocation.cloned())
-            .flatten(),
-        obligation_identity: ObligationIdentity::new(identity.clone(), None, 0),
-        backend: inputs.backend.to_owned(),
-        state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: inputs.limits.subject.meter,
-        stage_limits: inputs.limits.replay_stage_limits(),
-        supplied_limits: None,
-        object_environment: None,
-        declared_domains: Vec::new(),
-        byte_provision: inputs.provision.wire_entries(),
-        documents: super::replay_documents(inputs.binding, output_owner)?,
-    };
-    let envelope = WitnessEnvelope::reconstruct(
-        WitnessPacket {
-            obligation_identity: Some(ObligationIdentity::new(identity.clone(), None, 0)),
-            occurrence_key: Some(occurrence),
-            clause_node: Some(identity),
-            replay_target: members,
-            profile_selections: Some(Vec::new()),
-            run_limits: Some(inputs.limits.subject.meter),
-            declared_domains: Some(Vec::new()),
-            backend: Some(inputs.backend.to_owned()),
-            trace_position: Some(None),
-            source: Some(EnvelopeSource::Witness(transcript()?)),
-            family_payload: Some(payload.clone()),
-        },
-        inputs.limits.replay,
-    )
-    .map_err(|error| envelope_refusal(error, fault("envelope")))?;
-    fsl_replay::replay_protocol_trace_with_temporal_selections(
-        wire,
-        inputs.binding.packages,
-        &inputs.subject,
-        &envelope,
-        inputs.reference_budget.clone(),
-        &clock_selections(inputs.package, inputs.provision),
-        inputs.limits.replay,
-    )
-}
-
 /// FR-850, FR-940: the inputs of one authored-clause item on the package
 /// route. The clause is its package form, read from the `BarePackage` by its
 /// node key ([`fsl_eval::simulation::model::PackageModelInput::temporal_clause`]),
@@ -1481,6 +1500,7 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_zone_item_with_claim(
                     request_index,
                     TimedItem {
+                        exploration: ExplorationLimits::default(),
                         request: ZoneCheckRequest {
                             subject: &timed,
                             item: ZoneCheckItem::Clause {
@@ -1488,7 +1508,7 @@ impl<'a> PackageClauseSubject<'a> {
                                 letters: &letters,
                             },
                             obligation: ItemObligation {
-                                subject: (),
+                                subject: serde_json::Value::Null,
                                 kind: ObligationKind::Authored(subject.occurrence.clone()),
                                 reductions: ObligationReductions::default(),
                             },
@@ -1496,6 +1516,7 @@ impl<'a> PackageClauseSubject<'a> {
                             reductions: &form.reductions,
                         },
                         certificate: fsl_replay::ZoneCertificateRequest {
+                            identity: system.identity_limits(),
                             subject: certificate_subject,
                             package_provision: Ok(None),
                             model: binding.model(),
@@ -1505,14 +1526,7 @@ impl<'a> PackageClauseSubject<'a> {
                             },
                         },
                         certificate_limits: certificate_limits(&subject.limits.engines),
-                        replay: Box::new(|payload, cancel, output_owner| {
-                            subject.replay_with_timing(
-                                payload,
-                                subject.replay_timing(),
-                                cancel,
-                                output_owner,
-                            )
-                        }),
+                        replay: subject.settlement_replay_data(subject.replay_timing()),
                     },
                     output_owner,
                     cancel,
@@ -1590,6 +1604,7 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_model_item(
                     index,
                     ModelItem {
+                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request: ModelCheckRequest {
                             fingerprint: subject.limits.model_check_search.fingerprint,
                             spill_memory_ceiling_bytes: subject
@@ -1640,9 +1655,7 @@ impl<'a> PackageClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
-                        replay: Box::new(|payload, cancel, output_owner| {
-                            subject.replay(payload, cancel, output_owner)
-                        }),
+                        replay: subject.settlement_replay_data(None),
                     },
                     output_owner,
                     cancel,
@@ -1723,6 +1736,10 @@ impl<'a> PackageClauseSubject<'a> {
         self.replay_with_timing(payload, self.replay_timing(), cancel, output_owner)
     }
 
+    fn settlement_clocks(&self) -> fsl_replay::SettlementClockSelection {
+        fsl_replay::SettlementClockSelection::RetainedNative
+    }
+
     fn replay_timing(&self) -> Option<fsl_replay::TimedReplay> {
         self.facts
             .time_binding()
@@ -1736,6 +1753,37 @@ impl<'a> PackageClauseSubject<'a> {
                     .unwrap_or(fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS),
                 digital: false,
             })
+    }
+
+    fn settlement_replay_data(
+        &self,
+        timed: Option<fsl_replay::TimedReplay>,
+    ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+        let name = named(self.source_clause.name())
+            .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")))?;
+        let backend = if timed.is_some() {
+            crate::zone_check::manifest::BACKEND_ID
+        } else {
+            en1::BACKEND_ID
+        };
+        trace_replay_data(
+            fsl_replay::TraceReplayRoute::Package {
+                bytes: self.package_bytes,
+                supply: self.supply,
+            },
+            &self.binding,
+            &self.limits,
+            ReplayShape {
+                target: RequestTargetWire::state_clause(name.clone()),
+                members: ReplayTargetMembers::state_clause(name),
+                node: self.key.clone(),
+                occurrence: self.occurrence.clone(),
+                transcript: CLAUSE_TRANSCRIPT,
+            },
+            backend,
+            self.invocation.as_ref(),
+            None,
+        )
     }
 
     /// FR-128's replay of `payload` over the package bytes and the handoff
@@ -1914,7 +1962,7 @@ impl<'a> PackageProtocolWork<'a> {
             family,
             Mode::Bounded,
             en1::BACKEND_ID,
-            move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            move |cancel, engine, claim, diagnostic, output_owner| {
 
                 let unsupported = || {
                     EngineReport::Refused(Refusal::Unsupported(
@@ -2153,12 +2201,23 @@ impl<'a> PackageProtocolWork<'a> {
                     max_messages: self.form.max_messages,
                     max_live_instances: self.form.max_live_instances,
                 };
-                let replay = Box::new(|payload: &TemporalCounterexample<ProtocolTransition>, output_owner: &mut fsl_foundation::budget::OutputAdmission| {
-                    self.replay(&trace, payload, loop_repeat, output_owner)
-                });
-                let report = settle_protocol_item(
+                let replay = self.settlement_replay_data(&trace);
+                let transform = |report| match clause_letters
+                    .as_ref()
+                    .and_then(|letters| letters.take_use_failure())
+                {
+                    Some(failure) => {
+                        super::reference_output::consuming_use(report, failure, &self.occurrence)
+                    }
+                    None => report,
+                };
+                super::items::settle_protocol_item_with_diagnostics(
                     index,
+                    Capability::TemporalSatisfaction,
+                    engine,
+                    claim,
                     ProtocolItem {
+                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         request,
                         certificate,
                         engines: self.limits.engines,
@@ -2168,11 +2227,9 @@ impl<'a> PackageProtocolWork<'a> {
                     &self.form.reductions,
                     output_owner,
                     cancel,
-                )?;
-Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) {
-                    Some(failure) => super::reference_output::consuming_use(report, failure, &self.occurrence),
-                    None => report,
-                })
+                    diagnostic,
+                    transform,
+                )
 
             },
         )
@@ -2206,59 +2263,11 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
         "FR-620-AC-22",
         "FR-730-AC-2"
     )]
-    fn replay(
+    fn settlement_replay_data(
         &self,
         trace: &ProtocolTraceSubject,
-        payload: &TemporalCounterexample<ProtocolTransition>,
-        loop_repeat: Option<filament_checked::model::protocol::ProtocolNodeId>,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        let fault =
-            |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-        let package = read_package(self.package_bytes, &self.limits)?;
-        if self.clause.is_none()
-            && !matches!(payload.kind, fsl_replay::CounterexampleKind::LoopProof(_))
-        {
-            let occurrence =
-                selected_model_subject_occurrence(&self.input, &trace.over.population.package)
-                    .ok_or_else(|| fault("model-subject-root"))?;
-            let (wire, target, envelope) = request_and_envelope_model_subject(
-                WireParts {
-                    package,
-                    dependencies: Vec::new(),
-                    binding: &self.binding,
-                    limits: &self.limits,
-                    byte_provision: Vec::new(),
-                    backend: en1::BACKEND_ID,
-                    invocation: self.invocation.as_ref(),
-                    source_observation: None,
-                },
-                &occurrence,
-                payload,
-                output_owner,
-            )?;
-            return replay_protocol_trace_from_model_subject_package(
-                wire,
-                self.binding.packages,
-                target,
-                self.supply,
-                trace,
-                &envelope,
-                replay_budget(&self.input),
-                self.limits.replay,
-            );
-        }
-        let replay_occurrence = match loop_repeat {
-            Some(repeat) => OccurrenceKey::new(
-                self.key.clone(),
-                filament_exact::Origin::new(
-                    filament_exact::Role::new("repeat"),
-                    u64::try_from(repeat.index())
-                        .map_err(|_| fault("package-loop-proof-repeat-ordinal"))?,
-                ),
-            ),
-            None => self.occurrence.clone(),
-        };
+    ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+        let fault = |cause| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let shape = match self.clause.as_ref() {
             Some(clause) => {
                 let name = named(clause.name()).map_err(|_| fault("clause-name"))?;
@@ -2266,98 +2275,34 @@ Ok(match clause_letters.as_ref().and_then(|letters| letters.take_use_failure()) 
                     target: RequestTargetWire::state_clause(name.clone()),
                     members: ReplayTargetMembers::state_clause(name),
                     node: self.key.clone(),
-                    occurrence: replay_occurrence.clone(),
+                    occurrence: self.occurrence.clone(),
                     transcript: CLAUSE_TRANSCRIPT,
                 }
             }
             None => {
-                let target = derived_target().ok_or_else(|| fault("derived-target"))?;
+                let occurrence =
+                    selected_model_subject_occurrence(&self.input, &trace.over.population.package)
+                        .ok_or_else(|| fault("model-subject-root"))?;
                 ReplayShape {
-                    target: RequestTargetWire::function(target.clone(), replay_occurrence.clone()),
-                    members: ReplayTargetMembers::function(target),
-                    node: self.key.clone(),
-                    occurrence: replay_occurrence.clone(),
-                    transcript: if self.form.item_kind == fsl_route::request::ItemKind::RaceFreedom
-                    {
-                        "<<<assertion|model_check|race|>>>"
-                    } else {
-                        "<<<assertion|model_check|deadlock|>>>"
-                    },
+                    target: RequestTargetWire::default(),
+                    members: Default::default(),
+                    node: occurrence.node().clone(),
+                    occurrence,
+                    transcript: CLAUSE_TRANSCRIPT,
                 }
             }
         };
-        if matches!(payload.kind, fsl_replay::CounterexampleKind::LoopProof(_)) {
-            let model_root = self
-                .input
-                .package_owner()
-                .and_then(|owner| {
-                    owner
-                        .package()
-                        .model_selections()
-                        .iter()
-                        .find_map(|selection| {
-                            let root = fsl_semantics::check::model_root_key(selection).ok()?;
-                            self.binding
-                                .universes
-                                .iter()
-                                .any(|universe| {
-                                    universe.population.package.as_str() == root.package()
-                                })
-                                .then_some(root)
-                        })
-                })
-                .ok_or_else(|| fault("package-loop-proof-model-root"))?;
-            let model_occurrence = OccurrenceKey::generated(model_root);
-            let (wire, target, envelope) = request_and_envelope_model_subject(
-                WireParts {
-                    package,
-                    dependencies: Vec::new(),
-                    binding: &self.binding,
-                    limits: &self.limits,
-                    byte_provision: Vec::new(),
-                    backend: en1::BACKEND_ID,
-                    invocation: self.invocation.as_ref(),
-                    source_observation: self.source_observation.as_ref(),
-                },
-                &model_occurrence,
-                payload,
-                output_owner,
-            )?;
-            return fsl_replay::replay_protocol_model_subject_from_package(
-                wire,
-                self.binding.packages,
-                target,
-                &replay_occurrence,
-                self.supply,
-                trace,
-                &envelope,
-                replay_budget(&self.input),
-                self.limits.replay,
-            );
-        }
-        let (wire, envelope) = request_and_envelope(
-            WireParts {
-                package,
-                dependencies: Vec::new(),
-                binding: &self.binding,
-                limits: &self.limits,
-                byte_provision: Vec::new(),
-                backend: en1::BACKEND_ID,
-                invocation: self.invocation.as_ref(),
-                source_observation: self.source_observation.as_ref(),
+        trace_replay_data(
+            fsl_replay::TraceReplayRoute::Package {
+                bytes: self.package_bytes,
+                supply: self.supply,
             },
+            &self.binding,
+            &self.limits,
             shape,
-            payload,
-            output_owner,
-        )?;
-        replay_protocol_trace_from_package(
-            wire,
-            self.binding.packages,
-            self.supply,
-            trace,
-            &envelope,
-            replay_budget(&self.input),
-            self.limits.replay,
+            en1::BACKEND_ID,
+            self.invocation.as_ref(),
+            self.source_observation.as_ref(),
         )
     }
 }
@@ -2464,7 +2409,7 @@ mod tests {
     /// branch, so the replay emission is driven directly.
     #[trace("FR-255-AC-1")]
     #[test]
-    fn protocol_replay_emission_keeps_the_output_limit_typed() {
+    fn complete_provision_keeps_the_original_output_limit_typed() {
         use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
         let model = include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -2543,8 +2488,18 @@ protocol Flow using p over (input: M::Widget) on origin {
             source_observation: None,
         };
         let unavailable = UnavailableEmission::default();
-        let fault = super::super::protocol_item::replay_emission(&inputs, &unavailable)
-            .expect_err("a ten byte output limit refuses the package emission");
+        let fault = complete_provision(
+            crate::provider::package_provision_for_analysis(
+                inputs.package,
+                &acquire_clock_selections(inputs.package, inputs.provision)
+                    .expect("the protocol fixture has a checked clock selection"),
+                inputs.cancel,
+                inputs.limits.subject.emit,
+            ),
+            &unavailable,
+        )
+        .err()
+        .expect("a ten byte output limit refuses the package emission");
         assert!(matches!(fault, ReplayRefusal::Fault(_)));
         let kept = unavailable
             .take()

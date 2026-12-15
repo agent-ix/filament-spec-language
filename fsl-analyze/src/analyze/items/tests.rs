@@ -10,6 +10,353 @@ use serde_json::json;
 
 use super::*;
 
+fn assert_handed_off_accounting<Record>(
+    mut record: crate::analyze::AnalyzeRecord<Record>,
+    accounting: Result<
+        fsl_replay::outcome::accounting::ItemAccounting,
+        fsl_replay::outcome::accounting::AccountingError,
+    >,
+    index: RequestIndex,
+    entry: &str,
+    result_record: bool,
+    handed_off: bool,
+) {
+    use fsl_replay::outcome::accounting::AccountingSettlement;
+
+    restore_native_protocol_accounting(&mut record, accounting, handed_off);
+    let retained = record
+        .accounting
+        .as_ref()
+        .as_ref()
+        .expect("restored accounting");
+    assert_eq!(retained.request_index(), index.get() as u64, "{entry}");
+    assert_eq!(
+        retained.settled_by(),
+        if result_record {
+            AccountingSettlement::Result
+        } else {
+            AccountingSettlement::Disposition
+        },
+        "the entry keeps its result or identity-only disposition"
+    );
+    assert_eq!(
+        retained.spill_memory_ceiling_bytes(),
+        result_record.then_some(4096),
+        "{entry} retains producer spill for results and keeps dispositions identity-only"
+    );
+}
+
+#[trace("FR-226-AC-13", "FR-621-AC-37")]
+#[test]
+fn native_main_record_returns_seeded_accounting_for_each_early_entry() {
+    use fsl_foundation::budget::{DiagnosticBudget, DiagnosticGrant, OutputAdmissionLimits};
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let engine = crate::analyze::Engine::model_check().expect("registered model-check engine");
+    let cancel = filament_exact::Cancel::new();
+    let grant = DiagnosticGrant {
+        retained_bytes: 1_000_000,
+        scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
+        max_candidates: 1_000_000,
+    };
+    let diagnostic_budget = DiagnosticBudget::new(1_000_000, grant.scalar_limits, &cancel);
+    let diagnostics =
+        fsl_eval::simulation::protocol::LoadBufferingDiagnostics::new(&diagnostic_budget, &grant);
+    let identity = filament_semantic_value::identity_limits::IdentityLimits {
+        input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
+    };
+    let mut output = fsl_foundation::budget::OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+
+    use fsl_eval::model_subject::{ModelInstance, RoleBinding};
+    use fsl_eval::simulation::model::{
+        ExpansionLimits, ModelCheckInput, ModelSystem, PopulationUniverse,
+    };
+    use fsl_eval::simulation::protocol::{
+        ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolSystem, Sc,
+    };
+    use fsl_foundation::SourceIdentity;
+    use fsl_replay::spine::{
+        check, parse, select, DependencyInput, ParseRequest, SpineLimits, UnitCheckOptions,
+    };
+    use fsl_semantics::model::observation::DocumentRef;
+    use std::collections::BTreeMap;
+
+    let model_bytes = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../examples/config-version/model.semantic-ir.json"
+    ));
+    let model_inputs = fsl_model_intake::package_input([model_bytes.as_slice()])
+        .expect("the original configuration model is admitted");
+    let source_text = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "example/config-version";
+protocol Flow using p over (input: Boolean) on origin {
+  role Observer on M::ConfigVersion;
+  run sequence Main { check Ready using v { true }; }
+  finish End as (finished: Boolean) { true };
+}
+"#;
+    let source = SourceIdentity::new("test", "native-accounting-handoff");
+    let spine = SpineLimits::default();
+    let parsed = parse(
+        &ParseRequest {
+            source: &source,
+            path: "native-accounting-handoff.native",
+            bytes: source_text.as_bytes(),
+        },
+        spine.source,
+        &cancel,
+    )
+    .expect("the protocol source parses")
+    .into_value();
+    let selected = select(&parsed, &model_inputs, spine.model, &cancel)
+        .expect("the protocol model is selected")
+        .into_value();
+    let dependencies = DependencyInput::default();
+    let checked = check(
+        &parsed,
+        UnitCheckOptions::new(
+            "native-accounting-handoff".to_owned(),
+            &selected,
+            &dependencies,
+            spine,
+            &cancel,
+        ),
+    )
+    .expect("the source protocol checks")
+    .into_value();
+    let package = checked.package();
+    let initial = DocumentRef {
+        authority: "test".to_owned(),
+        identity: "native-accounting-handoff".to_owned(),
+    };
+    let snapshots = BTreeMap::from([(
+        initial.clone(),
+        serde_json::json!({
+            "format":"filament.state.snapshot/v1",
+            "identity":{"authority":"test","identity":"native-accounting-handoff"},
+            "observation":"current",
+            "model":{"identity":"example/config-version"},
+            "anchor":{"kind":"initialization","name":"start"},
+            "populations":[{"population":"ix://example/config-version/config_history",
+                "complete":true,"objects":[{"key":"c1",
+                    "type":"ix://example/config-version/ConfigVersion",
+                    "fields":{"versionNumber":{"integer":"1"},"parent":{"absent":{}}}}]}]
+        })
+        .to_string()
+        .into_bytes(),
+    )]);
+    let population = filament_checked::key::DeclarationKey {
+        package: "example/config-version".to_owned(),
+        node: "ix://example/config-version/config_history".to_owned(),
+    };
+    let subject_limits = fsl_eval::simulation::model::SubjectRunLimits {
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        observation: fsl_semantics::model::observation::ObservationLimits::default(),
+        expansion: ExpansionLimits {
+            max_candidates: 100,
+        },
+        meter: fsl_replay::spine::default_accounting(1_000_000),
+        emit: fsl_package::EmitLimits::new(1_000_000),
+    };
+    let subject = crate::protocol_analysis::protocol_subject(
+        crate::protocol_analysis::SubjectPackage {
+            input: ModelCheckInput::source(package),
+            packages: &model_inputs,
+            snapshots: &snapshots,
+        },
+        crate::protocol_analysis::SubjectBindings {
+            protocol: "Flow".to_owned(),
+            over: ModelInstance {
+                population: population.clone(),
+                key: "c1".to_owned(),
+            },
+            roles: vec![RoleBinding {
+                role: "Observer".to_owned(),
+                model: "example/config-version".to_owned(),
+            }],
+            capacities: Vec::new(),
+            memory: Vec::new(),
+            initial: vec![initial],
+            universes: vec![PopulationUniverse {
+                population,
+                keys: vec!["c1".to_owned()],
+            }],
+            normalization: subject_limits.normalization,
+            observation: subject_limits.observation,
+            expansion: subject_limits.expansion,
+            meter: subject_limits.meter,
+            emit: subject_limits.emit,
+        },
+    )
+    .expect("the original protocol subject resolves");
+
+    // Exercise the actual no-construction, model-prepared and recovered
+    // construction callbacks. The latter two own the original model products
+    // and run the production native diagnostic consumer before restoring the
+    // same accounting borrow.
+    let cases = [
+        (
+            "unprepared Ok",
+            Ok(fsl_replay::ModelCheckOutcome::BoundReached {
+                depth: 1,
+                stats: fsl_replay::RunStats::default(),
+            }),
+            true,
+        ),
+        (
+            "unprepared refusal",
+            Err(ModelCheckRefusal::Workers),
+            false,
+        ),
+        (
+            "model-prepared",
+            Ok(fsl_replay::ModelCheckOutcome::BoundReached {
+                depth: 1,
+                stats: fsl_replay::RunStats::default(),
+            }),
+            true,
+        ),
+        (
+            "construction-prepared",
+            Ok(fsl_replay::ModelCheckOutcome::BoundReached {
+                depth: 1,
+                stats: fsl_replay::RunStats::default(),
+            }),
+            true,
+        ),
+    ];
+
+    for (offset, (entry, result, result_record)) in cases.into_iter().enumerate() {
+        let index = RequestIndex::new(offset);
+        let report = if result_record {
+            EngineReport::FiniteHyper(Box::new(crate::analyze::FiniteHyperReport {
+                terminal: fsl_replay::TerminalRecord::incomplete(
+                    index,
+                    engine.id().clone(),
+                    IncompleteCause::CertificateUnchecked,
+                ),
+                counterexample: None,
+            }))
+        } else {
+            EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
+                "unsupported_construct",
+                "test-finalizer-refusal",
+            )))
+        };
+        let mut reports = Some(report);
+        let mut finalizer = NativeProtocolSettlement {
+            finish: Some(
+                move |_: Result<
+                    fsl_replay::ModelCheckOutcome<ProtocolTransition>,
+                    ModelCheckRefusal,
+                >,
+                      _: Option<filament_exact::ObjectReference>,
+                      _: &mut fsl_foundation::budget::OutputAdmission|
+                      -> Result<EngineReport, AnalyzeRefusal> {
+                    Ok(reports.take().expect("one report"))
+                },
+            ),
+            transform: Some(|report: EngineReport| report),
+            owner: &mut output,
+            backend: Some(engine.id().clone()),
+            index,
+            kind: Capability::TemporalSatisfaction,
+            engine: &engine,
+            claim: None,
+            cancel: &cancel,
+            diagnostics: &diagnostics,
+            identity,
+            session: fsl_eval::simulation::model::native_protocol_session_policy(),
+            applicable: false,
+            accounting_handed_off: false,
+        };
+        let mut accounting = Ok(ItemAccounting::new(index, AccountingSettlement::Result)
+            .expect("valid request index and result settlement"));
+        accounting
+            .as_mut()
+            .expect("seeded accounting")
+            .set_spill_memory_ceiling(4096)
+            .expect("valid spill ceiling");
+        if entry.starts_with("unprepared") {
+            let (record, _, _, _) = finalizer
+                .unprepared(result, Some(&mut accounting))
+                .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"));
+            assert!(
+                finalizer.accounting_handed_off,
+                "{entry} reports the borrow"
+            );
+            assert_handed_off_accounting(
+                record,
+                accounting,
+                index,
+                entry,
+                result_record,
+                finalizer.accounting_handed_off,
+            );
+        } else if entry == "model-prepared" {
+            let model = ModelSystem::new(subject.model.simulation.clone())
+                .expect("the original model system prepares");
+            let (record, _, _, _) = finalizer
+                .model_prepared(result, model, Some(&mut accounting))
+                .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"));
+            assert!(
+                finalizer.accounting_handed_off,
+                "{entry} reports the borrow"
+            );
+            assert_handed_off_accounting(
+                record,
+                accounting,
+                index,
+                entry,
+                result_record,
+                finalizer.accounting_handed_off,
+            );
+        } else {
+            let model = ModelSystem::new(subject.model.simulation.clone())
+                .expect("the original model system prepares");
+            let result_for_callback = result;
+            let (record, _, _, _) = ProtocolSystem::new_with_preparation_recovery(
+                model,
+                &subject,
+                Sc,
+                Some(ProtocolLoopProofTarget {
+                    repeat: filament_checked::model::protocol::ProtocolNodeId::new(usize::MAX),
+                    kind: ProtocolLoopProofKind::Invariant,
+                }),
+                |construction, recovered| {
+                    assert!(construction.is_err(), "invalid target exercises recovery");
+                    let preparation = recovered.expect("the actual prepared owner is recovered");
+                    finalizer
+                        .construction_prepared(
+                            result_for_callback,
+                            preparation,
+                            3,
+                            Some(&mut accounting),
+                        )
+                        .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"))
+                },
+            );
+            assert!(
+                finalizer.accounting_handed_off,
+                "{entry} reports the borrow"
+            );
+            assert_handed_off_accounting(
+                record,
+                accounting,
+                index,
+                entry,
+                result_record,
+                finalizer.accounting_handed_off,
+            );
+        }
+    }
+}
+
 #[test]
 #[trace("FR-630-AC-13")]
 fn refinement_dependency_native_denial_keeps_original_stage_budget() {
@@ -175,6 +522,7 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::GraphStopRetention { .. }
         | Refusal::NativeGraphConstruction { .. }
         | Refusal::NativeGraphAllocation { .. }
+        | Refusal::NativeReplayAllocation(_)
         | Refusal::UnboundProtocolCapacities(_)
         | Refusal::TaskReplay(_)
         | Refusal::TaskCounterexampleWire(_)
@@ -387,9 +735,12 @@ fn model_refusals_are_unsupported_only_for_unsupported_codes() {
         let shown = format!("{fault:?}");
         assert_eq!(failed(fault), broken, "{shown}");
     }
+    assert_eq!(
+        failed(ModelCheckRefusal::ConcreteProtocolMismatch),
+        Some(super::INVALID_VALUE.to_string())
+    );
     // The forms the spec defines and EN-1 does not build stay unbuilt.
     for unbuilt in [
-        ModelCheckRefusal::ProtocolRefinement,
         ModelCheckRefusal::ProtocolAbstractSide,
         ModelCheckRefusal::FormNotDecided {
             form: Some(filament_semantic_value::fairness::PropertyForm::Liveness),

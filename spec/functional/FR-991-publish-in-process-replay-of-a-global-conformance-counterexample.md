@@ -22,26 +22,44 @@ relationships:
 
 ## Description
 
-`fsl-analyze` SHALL publish, in the public module
-`fsl_analyze::protocol_analysis::conformance`, a function that replays the
+With the explicit `test-support` feature, `fsl-analyze` SHALL expose in
+`fsl_analyze::protocol_analysis::conformance` a diagnostic function that replays the
 counterexample of a refuted `global-conformance` result (FR-990) in
-process. The function starts from the protocol subject a library already
-holds, and needs no source text and no `ReplayRequestWire`. It is the same
+process. The function starts from the original checked selection a library
+already holds, and needs no source text and no `ReplayRequestWire`. It is the same
 replay the engine runs before it settles `refuted`, so a library that
 carries FSL's result can confirm the refutation without recompiling the
 unit.
 
+`replay_counterexample` and `ConformanceReplaySelection` SHALL be absent
+from the ordinary default library interface. Same-crate tests may use the
+same diagnostic entry under `cfg(test)`. The evidence and observation
+carriers `ConformanceCounterexample`, `ConformanceReplay` and
+`ConformanceReplayRefusal` retain their existing public visibility.
+
 ```rust
 pub fn replay_counterexample(
-    subject: &fsl_eval::model_subject::ProtocolSubject<'_>,
+    selection: ConformanceReplaySelection<'_, '_, '_>,
     counterexample: &ConformanceCounterexample,
-    limits: fsl_replay::ReplayLimits,
-    cancel: &fsl_replay::Cancel,
 ) -> Result<ConformanceReplay, ConformanceReplayRefusal>;
+
+pub enum ConformanceReplaySelection<'a, 'p, 'r> {
+    /// The existing independent checker's original global claim and resources.
+    Protocol(&'a fsl_replay::GlobalConformanceRequest<'p, 'r>),
+    /// The existing native recording selection and original resources.
+    Recording {
+        subject: &'a fsl_eval::model_subject::ProtocolSubject<'p>,
+        limits: fsl_replay::ReplayLimits,
+        cancel: &'a fsl_replay::Cancel,
+        selected_execution_instance: Option<&'a fsl_foundation::WorkflowInstanceKey>,
+        selected_workflow_bindings: Option<&'a
+            fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings>,
+    },
+}
 
 pub enum ConformanceCounterexample {
     /// Over every behaviour: FSpec FR-433's protocol counterexample.
-    Protocol(fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>),
+    Protocol(Box<fsl_replay::TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>>),
     /// Over a recording: the retained FSpec FR-737 recording document's bytes
     /// and the deciding observation's index in its observations array.
     /// None applies only to FR-895's eligible closed-absence decision.
@@ -71,11 +89,21 @@ impl ConformanceReplayRefusal {
 }
 ```
 
-`subject` is the subject `protocol_subject` (FR-205) builds from the
-package. For a checked handoff, that package is `CompiledHandoff::checked()`
+For recording replay, `subject` is the subject `protocol_subject` (FR-205)
+builds from the package. For a checked handoff, that package is `CompiledHandoff::checked()`
 and `CompiledHandoff::packages()` (FR-992), together with the item's role
 bindings, memory selection, initial states and universes. `limits` are the
 replay run's limits, and `cancel` stops it.
+
+For protocol replay, the existing checker-owned `GlobalConformanceRequest`
+is the sole authority for the checked owner, actual global claim, role and
+capacity bindings, ordered initial scope, memory selection, bounds,
+identity and reference resources, and cancellation. The former producer
+`ProtocolSubject` plus byte limit did not carry that complete selection.
+The public data signature therefore changes to the closed selection sum;
+it supplies no default, replacement ledger, callback or source-text fallback.
+The recording alternative retains its existing selection, semantics and
+resource handling. A selection for the other evidence form is refused.
 
 ### Contract
 
@@ -83,11 +111,24 @@ replay run's limits, and `cancel` stops it.
   system under the counterexample's resolved memory models and
   `max_live_instances`, and re-executes the counterexample by FSpec FR-433's
   replay rules 1 to 6, through the re-execution FR-217 uses. Agreement
-  returns `Reproduced`. An enabled step at a deadlock's last state, an
+  returns `Reproduced`. For the separately admitted global-conformance
+  selection, pending-at-Finish evidence is a `Deadlock` carrier with no lasso,
+  no final delay and an empty blocked list. After independently re-executing
+  its prefix, the checker must find an exactly-once-premise delivery still
+  pending and an enabled Finish at that endpoint. This global pending rule
+  precedes the ordinary deadlock terminal comparison; it does not classify
+  that enabled-Finish state as deadlocked. A nonempty blocked list for that
+  pending endpoint returns `ReplayParity`.
+
+  Every other deadlock carrier follows the ordinary rule: an enabled step at
+  its last state, an
   intended state, a different blocked list, or a formula that holds at
   `trace_position` returns `ReplayParity`. A step that is not enabled, a loop
   that does not close, an unfair lasso, or a wire-shape defect is a refusal,
-  as FR-433 states.
+  as FR-433 states. An ordinary deadlock selection cannot enter the global
+  pending rule. A malformed send record or an untimed prefix delay retains
+  its actual step index in the refusal; an untimed final delay retains no
+  step index.
 - **Over a recording.** The function admits the recording against the
   subject's protocol as FR-895 admits it. It then assesses the observations
   in the supplied retained causal scope by FR-895's obligations. The required
@@ -159,10 +200,19 @@ item reports it.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-991-AC-1 | `fsl_analyze::protocol_analysis::conformance` publishes `replay_counterexample`, `ConformanceCounterexample`, `ConformanceReplay` and `ConformanceReplayRefusal` with the signatures above. | Test (TC-2802) |
+| FR-991-AC-1 | With `test-support`, `fsl_analyze::protocol_analysis::conformance` exposes `replay_counterexample` and `ConformanceReplaySelection` with the signatures above; a default external client cannot name either. `ConformanceCounterexample`, `ConformanceReplay` and `ConformanceReplayRefusal` retain their public visibility, including the boxed Protocol evidence. | Test (TC-2802) + API contract |
 | FR-991-AC-2 | The deadlock counterexample of the order fixture without its `receive` (FR-896-AC-2) replays to `Reproduced` over the subject built from that fixture's checked package, with no source text supplied. The item's `replay` member reports the same result. | Test (TC-2802) |
 | FR-991-AC-3 | The same counterexample with its last step's transition identity changed is refused, `code()` `invalid_runtime_input`, `cause()` `invalid-value` and `position()` that step's index. With an extra step appended that is enabled at the deadlock state, it returns `ReplayParity`. | Test (TC-2802) |
 | FR-991-AC-4 | FR-895-AC-5's recording, supplied by the caller as the retained recording (assessment declines it and publishes no counterexample), with `trace_position: Some(i)` at the unexpected `Tell` send's actual array index, returns `Reproduced`. With `Some(i)` one earlier it returns `ReplayParity`. FR-895-AC-61's compact/permuted recording controls reproduce at compact array positions 1 and 0 respectively, rejecting original-index or causal-rank substitutions without acquiring original authority from caller metadata. FR-895-AC-60's eligible closed-absence controls reproduce with None only after checking the actual declared missing obligation, checked target and its own closing prerequisites; open absence or refuted-plus-None with different decisive evidence does not reproduce, and actual evaluated readings retain Some(i). Replacing the required deciding_node with a different admitted checked node returns ReplayParity for both Some(i) and eligible None, including same-refuted-label controls; labels and position absence do not substitute for this identity check. A recording naming the undeclared role `Courier` is refused `invalid_runtime_input`, cause `missing-name`. | Test (TC-2803) |
+| FR-991-AC-5 | Protocol replay accepts only the existing independent checker's global-conformance request data, binds its actual checked owner, claim, ordered initial scope and original resources, and reproduces genuine source-owner and admitted-package global counterexamples without source text. Foreign owner, claim, instance or evidence-form selections cannot reproduce. Original cancellation and typed native ceiling/ledger denials remain available without becoming parity; recording AC-4 controls retain their original resources and behavior. | Test + API contract |
+
+The every-behaviour replay SHALL be performed by the independent checker
+against this checked subject and the actual global-conformance obligation,
+including FR-896's pending exactly-once delivery at Finish. The public
+entry uses the concrete selection sum above and requires no source text. An ordinary
+deadlock selection cannot acquire the global-conformance rule by sharing
+the protocol occurrence. Cancellation and native refusal code, cause and
+position remain those of the original invocation.
 
 ## Dependencies
 

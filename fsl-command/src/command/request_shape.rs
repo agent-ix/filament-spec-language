@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::Code;
+use fsl_replay::Operation;
 use serde_json::value::RawValue;
 
 use super::{CompleteRunSelection, ExportSelection, Result, RunCause};
@@ -38,6 +39,20 @@ pub(super) enum Family {
 }
 
 impl Family {
+    /// Before shape admission only the command entry is known.
+    #[implements("FR-287-AC-15")]
+    fn operation(self) -> Operation {
+        match self {
+            Self::Run | Self::RunReader => Operation::Execute,
+            Self::Compile => Operation::Package,
+            Self::Analyze => Operation::Analyze,
+            Self::Prove => Operation::Prove,
+            Self::Generate => Operation::Generate,
+            Self::Monitor => Operation::Monitor,
+            Self::Export(_) => Operation::Export,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Run => "run",
@@ -664,14 +679,16 @@ fn collect(
 /// and one that lacks required members, naming all of them, before any file
 /// the request names is read. A document that is not JSON, and every other
 /// defect, stays with the reader that owns it.
-pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
+#[implements("FR-287-AC-15")]
+pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
+    let entry = family.operation();
     let Ok(document) = serde_json::from_slice::<BTreeMap<String, &RawValue>>(bytes) else {
-        return Ok(());
+        return Ok(entry);
     };
     // An `argv` document is an argument document (FR-561, FR-661), not a
     // request envelope.
     if document.contains_key("argv") {
-        return Ok(());
+        return Ok(entry);
     }
     let Some(format) = document.get("format") else {
         let mut absent = vec![Missing::Member("/format".to_owned())];
@@ -679,13 +696,13 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
             absent.push(Missing::Member("/request".to_owned()));
         }
         if envelope_defect(&document, bytes, false) {
-            return Ok(());
+            return Ok(entry);
         }
         return Err(missing_members(&absent, None));
     };
     // A string `format` is checked before `request`.
     let Ok(format) = serde_json::from_str::<String>(format.get()) else {
-        return Ok(());
+        return Ok(entry);
     };
     let Some(format) = family
         .formats()
@@ -704,7 +721,7 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
     );
     let Some(request) = document.get("request") else {
         if envelope_defect(&document, bytes, whole_document) {
-            return Ok(());
+            return Ok(entry);
         }
         return Err(missing_members(
             &[Missing::Member("/request".to_owned())],
@@ -712,7 +729,7 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
         ));
     };
     let Some(request) = object(request) else {
-        return Ok(());
+        return Ok(entry);
     };
     let mut missing = Vec::new();
     collect(
@@ -725,14 +742,30 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
         validate_prove(&request)?;
     }
     if missing.is_empty() {
-        return Ok(());
+        // Bind the route using the admitted members already in hand. No
+        // reader of the error needs the request file or native result JSON.
+        return Ok(match (family, format) {
+            (Family::Run, WireFormat::MonitorRequest) => Operation::Monitor,
+            (Family::Run, WireFormat::ReplayRequest) => Operation::Replay,
+            (Family::Run, WireFormat::RunRequest)
+                if request.contains_key("export") || request.contains_key("export_evidence") =>
+            {
+                Operation::Export
+            }
+            (Family::Run | Family::RunReader, WireFormat::RunRequest)
+                if request.contains_key("clause") =>
+            {
+                Operation::Monitor
+            }
+            _ => entry,
+        });
     }
     // FR-1047 "A selected source with no run member": the typed reader's own
     // refusals come first, and it then gives [`no_run_member`].
     if missing == [run_group()]
         && request.contains_key("program") != request.contains_key("package")
     {
-        return Ok(());
+        return Ok(entry);
     }
     let selected = match family {
         Family::Export(ExportSelection::Ordinary) => Some(("/request/export", ORDINARY_SHAPE)),
@@ -752,7 +785,7 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
     if envelope_defect(&document, bytes, whole_document)
         || another_defect(family, format, &request, sentence.is_some())
     {
-        return Ok(());
+        return Ok(entry);
     }
     Err(missing_members(&missing, sentence))
 }

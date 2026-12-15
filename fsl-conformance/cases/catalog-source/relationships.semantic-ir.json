@@ -117,7 +117,7 @@
           "category": "structural",
           "composite": false,
           "direction": "source-to-target",
-          "identity": "ix://catalog/relationships/relationship/Order-next",
+          "identity": "ix://catalog/relationships/relationship/Order-next-Order",
           "origin": {
             "source": {
               "path": "spec.fspec",
@@ -151,7 +151,7 @@
           "category": "structural",
           "composite": false,
           "direction": "bidirectional",
-          "identity": "ix://catalog/relationships/relationship/Order-link",
+          "identity": "ix://catalog/relationships/relationship/Order-link-Order",
           "origin": {
             "source": {
               "path": "spec.fspec",
@@ -185,7 +185,7 @@
           "category": "structural",
           "composite": false,
           "direction": "undirected",
-          "identity": "ix://catalog/relationships/relationship/Order-mate",
+          "identity": "ix://catalog/relationships/relationship/Order-mate-Order",
           "origin": {
             "source": {
               "path": "spec.fspec",
@@ -219,7 +219,7 @@
           "category": "structural",
           "composite": false,
           "direction": "source-to-target",
-          "identity": "ix://catalog/relationships/relationship/Order-kids",
+          "identity": "ix://catalog/relationships/relationship/Order-kids-Order",
           "origin": {
             "source": {
               "path": "spec.fspec",
@@ -252,7 +252,7 @@
           "category": "structural",
           "composite": false,
           "direction": "source-to-target",
-          "identity": "ix://catalog/relationships/relationship/Order-litter",
+          "identity": "ix://catalog/relationships/relationship/Order-litter-Order",
           "origin": {
             "source": {
               "path": "spec.fspec",

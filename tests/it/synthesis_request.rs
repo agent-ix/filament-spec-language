@@ -370,7 +370,7 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
         &crate::negotiation::Fr290,
     ))
     .expect_err("the request is refused");
-    let document = error.outcome_document(fsl_replay::Operation::Execute);
+    let document = error.outcome_document();
     (
         error.category().exit_code(),
         serde_json::from_slice(
@@ -437,7 +437,7 @@ fn v1_run_019_refusal_packet_matches_the_native_outcome() {
         &crate::negotiation::Fr290,
     ))
     .expect_err("V1-RUN-019 selects an undeclared synthesis declaration");
-    let actual = error.outcome_document(fsl_replay::Operation::Execute);
+    let actual = error.outcome_document();
     let actual: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&actual)
             .expect("native outcome serializes"),

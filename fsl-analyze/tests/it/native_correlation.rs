@@ -107,7 +107,7 @@ impl Fixture {
             .expect("operations")
             .push(choose);
         let mut other = cell["relationships"][0].clone();
-        other["identity"] = json!("ix://test/fill/relationship/other");
+        other["identity"] = json!("ix://test/fill/relationship/Cell-other-Cell");
         cell["relationships"]
             .as_array_mut()
             .expect("relationships")
@@ -141,9 +141,9 @@ impl Fixture {
                 {"population": "ix://test/fill/idles", "complete": true, "objects": []}
             ],
             "relationships": [
-                {"relationship": "ix://test/fill/relationship/owns", "complete": true,
+                {"relationship": "ix://test/fill/relationship/Cell-owns-Cell", "complete": true,
                  "instances": if owns {vec![json!({"source": reference, "target": reference})]} else {vec![]}},
-                {"relationship": "ix://test/fill/relationship/other", "complete": true, "instances": []}
+                {"relationship": "ix://test/fill/relationship/Cell-other-Cell", "complete": true, "instances": []}
             ]
         });
         let bytes = serde_json::to_vec(&snapshot).expect("snapshot bytes");
@@ -1082,7 +1082,7 @@ fn replay_both(
     payload: fsl_replay::TemporalCounterexample<ProtocolTransition>,
     expected: ReplayExpectation<'_>,
 ) {
-    use fsl_replay::{ModelTraceRefusal, ModelTraceSettlement, ReplayLimits, ReplayRefusal};
+    use fsl_replay::{ModelTraceObservation, ModelTraceRefusal, ReplayLimits, ReplayRefusal};
     let unit = fill::unit_text_with("", &fixture.body);
     let wire = crate::model_settle_support::request(
         &fixture.checked,
@@ -1115,8 +1115,8 @@ fn replay_both(
         expected, result,
     ) {
         (ReplayExpectation::Reproduced, Ok(result)) => assert!(matches!(
-            result.settlement,
-            ModelTraceSettlement::Reproduced { .. }
+            result.settlement(),
+            ModelTraceObservation::Reproduced { .. }
         )),
         (ReplayExpectation::Related(alias), Err(ReplayRefusal::ModelTrace(refusal))) => {
             assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);
@@ -1183,6 +1183,7 @@ fn replay_both(
         &envelope,
         None,
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     ));
 }
 

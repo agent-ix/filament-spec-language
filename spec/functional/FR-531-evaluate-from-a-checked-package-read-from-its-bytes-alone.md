@@ -1200,8 +1200,9 @@ follows.
   `fsl-package` and cannot name the package limits.
 - **Where the ceilings come from.** `V2ReadLimits` (FR-255's `i2.*` row owner)
   gains the required member `storage`, the logical-storage ceiling, and has no
-  `Default`; `V2ReadLimits::bounded(storage)` states it and takes the other
-  members from Contract IR's bounded reader limits. A read's view builds its
+  `Default`; `V2ReadLimits::bounded(storage)` states it, takes `work` from FSL’s
+  published `i2.work_units` row (FR-255), and takes the node, edge, occurrence
+  and diagnostic ceilings from Contract IR’s bounded reader limits. A read's view builds its
   budget once from the read's `work` and `storage`. The storage ceiling is a
   count of logical ownership units, never derived from `artifact_bytes`, and
   is the `i2.native_join_storage` setting (FR-255); `V2ReadLimits.work` is

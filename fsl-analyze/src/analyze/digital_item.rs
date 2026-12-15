@@ -147,29 +147,23 @@ pub(super) fn digital_clause_item<'a>(
                 else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                let package_provision = crate::provider::package_provision_for_analysis(
-                    package,
-                    &[],
-                    cancel,
-                    limits.subject.emit,
-                )
-                .map(Some);
                 let claim = fsl_replay::node_occurrence(node);
                 let certificate = CertificateRequest {
                     temporal_clock_selections: &[],
                     subject,
-                    package_provision,
+                    package_provision: Ok(None),
                     item: fsl_replay::CheckItem::Clause { claim: &claim },
                     smt_encoding: form.smt_encoding.unwrap_or_default(),
                 };
                 let record = settle_model_check(
                     outcome.outcome,
-                    &form.limits,
-                    &certificate,
-                    owner,
-                    cancel,
-                    |payload, output_owner| {
-                        replay_over(
+                    fsl_replay::ModelSettlementRequest {
+                        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                        reading: inputs.timed.clone(),
+                        certificate: &certificate,
+                        limits: &form.limits,
+                        cancel,
+                        replay: super::clause_item::source_replay_data(
                             &inputs,
                             ReplayShape {
                                 target: RequestTargetWire::state_clause(name.clone()),
@@ -181,10 +175,9 @@ pub(super) fn digital_clause_item<'a>(
                                 ),
                                 transcript: CLAUSE_TRANSCRIPT,
                             },
-                            payload,
-                            output_owner,
-                        )
+                        ),
                     },
+                    owner,
                 );
                 let record = match record {
                     Ok(record) => record,

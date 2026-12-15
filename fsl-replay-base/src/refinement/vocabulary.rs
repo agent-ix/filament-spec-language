@@ -8,11 +8,11 @@ use filament_contract_model::CheckedNodeId;
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::fairness::{FairnessError, Identity};
-use fsl_eval::model_subject::{CapacityBinding, ModelInstance};
+use fsl_eval::model_subject::{CapacityBinding, ModelInstance, RoleBinding};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::{
     CapacityRefusal, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolTransition,
-    StepKind, UnboundCapacity, Unsupported,
+    ResolvedMemory, StepKind, UnboundCapacity, Unsupported,
 };
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -173,9 +173,15 @@ pub struct ProtocolAssumptionFairness {
     pub required_temporal: Option<RequiredTemporalFairness>,
 }
 
-/// Request-owned binding for the selected abstract protocol subject.
+/// Request-owned binding for one side of a refinement.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AbstractProtocolBinding {
+pub struct ProtocolBindingData {
+    /// Name resolved in this side's checked owner.
+    pub protocol: String,
+    /// The role-to-model bindings from the request.
+    pub roles: Vec<RoleBinding>,
+    /// Memory selection at each outermost parallel.
+    pub memory: ResolvedMemory,
     /// The object bound to the protocol's checked `over` input.
     pub over: ModelInstance,
     /// The binding of the clause's symbolic capacities (FSpec FR-785).
@@ -214,9 +220,7 @@ pub enum SubjectRefusal {
     /// An abstract population's source population has no universe in the
     /// concrete request.
     NoUniverse,
-    /// The refinement's step rows select a concrete protocol (FR-136). The
-    /// systems here explore a concrete model, and a protocol subject's
-    /// refinement check (FR-142, FR-145) is not built yet.
+    /// The concrete protocol binding does not match the selected declaration.
     ProtocolSubject,
     /// The abstract subject is a protocol clause, whose steps FR-148 decides
     /// and no model system does.
@@ -261,7 +265,7 @@ impl From<SubjectRefusal> for ProtocolSystemsRefusal {
 
 /// The concrete and abstract systems of `refinement`.
 pub struct RefinementSystemsData<'a, P> {
-    /// The system whose states a refinement explores and maps.
+    /// The model projection used for mapping and operation effects.
     pub concrete: ModelSystem<'a>,
     /// The system the mapped states are built in and judged by.
     pub abstract_system: ModelSystem<'a>,
@@ -269,6 +273,8 @@ pub struct RefinementSystemsData<'a, P> {
     pub abstract_request: ModelSimulationRequest<'a>,
     /// The selected abstract model's package identity.
     pub abstract_model: String,
+    /// The independently admitted concrete protocol system, when selected.
+    pub concrete_protocol: Option<P>,
     /// The admitted abstract protocol system when the abstract side is a
     /// protocol subject. Replay uses the same system that produced the run.
     pub abstract_protocol: Option<P>,

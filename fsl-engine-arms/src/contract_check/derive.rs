@@ -862,6 +862,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             &history,
         ) {
             Ok(mapped) => RefinementPosition {
+                concrete_protocol: None,
                 concrete: state.state().clone(),
                 history,
                 abstract_states: vec![mapped.visible],
@@ -878,6 +879,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     }
                 };
                 let unmapped = RefinementPosition {
+                    concrete_protocol: None,
                     concrete: state.state().clone(),
                     history: initial_history(refinement, self.concrete, state.state()),
                     abstract_states: Vec::new(),
@@ -890,7 +892,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     &unmapped,
                     &ConcreteStep {
                         position: 1,
-                        transition: Some(&first.transition),
+                        transition: Some(&fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::Model(first.transition.clone())),
                         post: &first.post,
                     },
                 );
@@ -928,7 +930,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 &position,
                 &ConcreteStep {
                     position: 1,
-                    transition: Some(&step.transition),
+                    transition: Some(&fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::Model(step.transition.clone())),
                     post: &step.post,
                 },
             );
@@ -939,7 +941,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 &position,
                 &ConcreteStep {
                     position: 1,
-                    transition: Some(&step.transition),
+                    transition: Some(&fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::Model(step.transition.clone())),
                     post: &step.post,
                 },
             )

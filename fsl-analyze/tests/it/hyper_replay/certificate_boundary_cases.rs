@@ -9,8 +9,11 @@ fn genuine_refuting_traces_do_not_authorize_a_foreign_or_missing_instance() {
     let world = leaky();
     let original = refuted(&world);
     assert!(matches!(
-        world.replay(&original).expect("genuine replay"),
-        ModelTraceSettlement::Reproduced {
+        world
+            .replay(&original)
+            .expect("genuine replay")
+            .observation(),
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             ..
         }

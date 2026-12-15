@@ -18,8 +18,6 @@ use fsl_semantics::check::{
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
-pub(crate) use crate::{EmitLimits, EmittedPackage};
-
 /// S4 in-process checked package (ADR-013 T-1): this package's own checked
 /// declarations (a [`SourceCheckedGraph`], S3's stage output) plus the checked
 /// dependency closure E4 names. Every field is private to this module

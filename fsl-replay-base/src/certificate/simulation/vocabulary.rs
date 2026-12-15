@@ -2,9 +2,12 @@
 //! FR-149's stored simulation certificate, which an engine writes and the
 //! checker reads. Nothing here checks a certificate.
 
+use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::protocol::{ProtocolState, ProtocolTransition, Ra, Sc, Tso};
-use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::protocol::{
+    ProtocolFairness, ProtocolState, ProtocolTransition, Ra, Sc, Tso,
+};
+use fsl_eval::simulation::{StateKey, SubjectTransition};
 use ix_trace_rs::implements;
 
 /// One position of a simulation certificate: a product state EN-1 stored.
@@ -38,12 +41,53 @@ impl CertifiedPosition {
     }
 }
 
+/// The complete identity of a concrete refinement step.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ConcreteTransition {
+    /// A model operation.
+    Model(ModelTransition),
+    /// A protocol step, including its thread, node and message identity.
+    Protocol(ProtocolTransition),
+}
+
+impl ConcreteTransition {
+    /// The model operation or successful protocol application. Compensation
+    /// failure and timeout outcomes carry no application.
+    pub fn application(&self) -> Option<&ModelTransition> {
+        match self {
+            Self::Model(operation) => Some(operation),
+            Self::Protocol(step) => step.application(),
+        }
+    }
+
+    /// Operation whose update took effect in the concrete model.
+    pub fn applied_application(&self) -> Option<&ModelTransition> {
+        match self {
+            Self::Model(operation) => Some(operation),
+            Self::Protocol(step) => step.applied_application(),
+        }
+    }
+}
+
+/// One assumption on a concrete refinement subject.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ConcreteFairness {
+    /// An operation constraint.
+    Model(FairnessConstraint),
+    /// A protocol constraint with its target and origin.
+    Protocol(ProtocolFairness),
+}
+
+impl SubjectTransition for ConcreteTransition {
+    type Fairness = ConcreteFairness;
+}
+
 /// One edge a simulation certificate retains.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CertifiedEdge {
     /// The concrete transition; `None` is the terminal stutter step of a
     /// state with no successor (ADR-018 SM-4).
-    pub transition: Option<ModelTransition>,
+    pub transition: Option<ConcreteTransition>,
     /// The index of the post position in `positions`.
     pub post: u64,
     /// What `check_step` returned for the edge.

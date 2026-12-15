@@ -20,7 +20,26 @@ mod rational;
 pub mod request_clocks;
 mod state;
 mod transition;
+pub(crate) use transition::typed::typed_value;
 pub(crate) mod wire_values;
+
+/// The length of `value`'s JSON encoding, counted without building it.
+#[implements("FR-072-AC-5")]
+pub(crate) fn encoded_bytes(value: &serde_json::Value) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // The sink admits every write and a `Value`'s keys are strings.
+    serde_json::to_writer(&mut count, value).map_or(usize::MAX, |()| count.0)
+}
 
 /// The authority label of a position that carries a record sample.
 #[doc(hidden)]
@@ -49,6 +68,8 @@ pub use locus::{WireLocus, WireNode, WireNodeExt};
 pub use rational::RationalObject;
 pub use state::{state_key_from_text, state_key_text, StateLocus};
 pub(crate) use transition::{identity_digits, write_reference_identities};
+#[doc(hidden)]
+pub use transition::validate_protocol_value;
 pub use transition::{identity_from_wire, identity_octets};
 pub use transition::{
     protocol_send_record_wire, protocol_transition_wire, typed_value_wire, TransitionIdentity,
@@ -157,7 +178,9 @@ pub(crate) fn closed_object<'v>(
 
 /// Join unchanged pointer bases/literals and, separately, one raw member token.
 /// The token is RFC6901 escaped once; the existing base is never respelled.
-pub(crate) fn join_pointer(parts: &[&str], token: Option<&str>) -> String {
+#[doc(hidden)]
+#[implements("FR-941-AC-13")]
+pub fn join_pointer(parts: &[&str], token: Option<&str>) -> String {
     let result: Result<String, std::convert::Infallible> = join_pointer_with(
         parts,
         token,

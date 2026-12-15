@@ -604,6 +604,7 @@ fn same_named_loop_proofs_in_sibling_cases_keep_distinct_source_ordinals() {
 
 #[test]
 #[trace("TC-3215", "FR-1048-AC-3")]
+#[trace("FR-217-AC-12")]
 fn compensation_graphs_preserve_attempt_facts_and_all_instance_summaries() {
     let mut attempt_outcomes = BTreeSet::new();
     let mut aggregate_facts = BTreeSet::new();
@@ -667,6 +668,15 @@ fn compensation_graphs_preserve_attempt_facts_and_all_instance_summaries() {
                 for (identity, value) in &entries {
                     if identity["type"] == "protocol-instance" {
                         if let Some(summary) = value["recovery_summary"].as_str() {
+                            for (step, _) in &state.steps {
+                                if step.kind() == StepKind::Finish {
+                                    assert_eq!(step.finished_recovery_summary(), Some(summary));
+                                    let transition =
+                                        fsl_replay::shared_wire::protocol_transition_wire(step)
+                                            .expect("a finish has a transition identity");
+                                    assert!(transition.get("recovery_summary").is_none());
+                                }
+                            }
                             summaries.insert(summary.to_owned());
                         }
                     }
@@ -792,16 +802,19 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             .expect("the protocol item names its package");
             let failed = settle_protocol_check(
                 outcome,
-                &limits,
-                &certificate,
-                &mut output_admission,
-                &cancel,
-                |_, _owner| {
-                    Err(ReplayRefusal::Fault(InternalFault::new(
+                fsl_replay::ProtocolSettlementRequest {
+                    limits: &limits,
+                    certificate: &certificate,
+                    clocks: fsl_replay::SettlementClockSelection::Configured(
+                        certificate.temporal_clock_selections.to_vec(),
+                    ),
+                    replay: Err(ReplayRefusal::Fault(InternalFault::new(
                         "test",
                         "compensation-replay-port",
-                    )))
+                    ))),
+                    cancel: &cancel,
                 },
+                &mut output_admission,
             )
             .expect("the fixture native construction succeeds");
             assert_eq!(failed.label, ResultLabel::Failed);
@@ -819,11 +832,19 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             };
             let normal = settle_protocol_check(
                 safe,
-                &limits,
-                &sibling_certificate,
+                fsl_replay::ProtocolSettlementRequest {
+                    limits: &limits,
+                    certificate: &sibling_certificate,
+                    clocks: fsl_replay::SettlementClockSelection::Configured(
+                        sibling_certificate.temporal_clock_selections.to_vec(),
+                    ),
+                    replay: Err(ReplayRefusal::Fault(InternalFault::new(
+                        "test",
+                        "proof-replay-not-demanded",
+                    ))),
+                    cancel: &cancel,
+                },
                 &mut output_admission,
-                &cancel,
-                |_, _owner| panic!("the proved sibling does not replay a counterexample"),
             )
             .expect("the fixture native construction succeeds");
             assert_eq!(normal.label, ResultLabel::Proved);

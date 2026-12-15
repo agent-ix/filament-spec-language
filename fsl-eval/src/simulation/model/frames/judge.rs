@@ -13,6 +13,7 @@
 //! abstract system's own expansion and the two never disagree.
 
 use std::cell::RefCell;
+use ix_trace_rs::implements;
 
 use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
@@ -100,6 +101,8 @@ pub struct Judged {
 /// a transition identity and the post-state it reached stand for.
 #[derive(Clone, Debug)]
 pub struct ResolvedStep {
+    /// Checked operation applied even when a protocol node overrides the step row.
+    pub operation: DeclarationKey,
     /// The receiver, an object of the pre-state.
     pub receiver: ObjectReference,
     /// The arguments, in declaration order.
@@ -159,6 +162,7 @@ impl ModelSystem<'_> {
     /// An [`ExpansionStop`] when `pre` is no state of this system, the
     /// identity names no operation of the receiver's type, or a result
     /// domain is too large to enumerate.
+    #[implements("FR-214-AC-8")]
     pub fn resolve_step(
         &self,
         pre: &ModelState,
@@ -204,6 +208,7 @@ impl ModelSystem<'_> {
                 }
                 let result = self.result_of(application, post)?;
                 return Ok(result.map(|result| ResolvedStep {
+                    operation: application.key.clone(),
                     receiver: row.reference.clone(),
                     arguments: args.into_iter().map(|(_, value)| value).collect(),
                     result,

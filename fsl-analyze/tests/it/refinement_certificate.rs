@@ -44,7 +44,91 @@ fn request(world: &World) -> SimulationCertificateRequest<'_> {
         .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
+        concrete_protocol_binding: None,
+        abstract_protocol_binding: None,
     }
+}
+
+/// A send changes the queue without touching the counter. Both choices of
+/// the Boolean field are enabled, giving distinct edges at one position.
+pub(crate) fn protocol_world(value: i64) -> World {
+    let source = r#"profile p = "filament.protocol.finite-global/v1";
+record Notice { flag: Boolean; }
+protocol Transfer using p over (c: Impl::Counter) on origin {
+role sender on Impl::Counter;
+role reader on Impl::Counter;
+channel Mail from sender to reader carries Notice
+    ordering unordered delivery exactly-once-premise capacity 2 overflow reject;
+run sequence Main {
+send Sent via Mail as (sent: Notice) { true };
+receive Read via Mail of Sent as (seen: Notice) { true };
+}
+finish Done as (done: Boolean) { true };
+}
+refinement TransferRefinesCounter using inf abstract Spec concrete Impl {
+population Spec::counters from Impl::counters;
+object Spec::Counter from Impl::Counter { value = self.value; }
+step Impl::Transfer::Sent -> stutter;
+step Impl::Transfer::Read -> stutter;
+step Impl::Transfer::Done -> stutter;
+}"#;
+    World::with(
+        Variant {
+            concrete_value: value,
+            ..Variant::CAS
+        },
+        source,
+    )
+}
+
+pub(crate) fn concrete_binding() -> fsl_replay::ProtocolBindingData {
+    fsl_replay::ProtocolBindingData {
+        protocol: "Transfer".to_owned(),
+        over: fsl_eval::model_subject::ModelInstance {
+            population: key(CAS, "counters"),
+            key: "c".to_owned(),
+        },
+        roles: ["sender", "reader"]
+            .into_iter()
+            .map(|role| fsl_eval::model_subject::RoleBinding {
+                role: role.to_owned(),
+                model: CAS.to_owned(),
+            })
+            .collect(),
+        capacities: Vec::new(),
+        memory: Default::default(),
+    }
+}
+
+pub(crate) fn protocol_request(world: &World) -> SimulationCertificateRequest<'_> {
+    SimulationCertificateRequest {
+        concrete_protocol_binding: Some(concrete_binding()),
+        ..request(world)
+    }
+}
+
+pub(crate) fn protocol_outcome(world: &World) -> SafetyOutcome {
+    check_refinement(
+        RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            refinement: &world.refinement(),
+            concrete: ModelSubject {
+                simulation: world.concrete_request(UNLIMITED),
+                proof_bounds: Vec::new(),
+            },
+            abstract_package: world.package(),
+            abstract_initial: vec![world.abstract_initial()].into(),
+            concrete_protocol_binding: Some(concrete_binding()),
+            abstract_protocol_binding: None,
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
+        &Cancel::new(),
+    )
+    .expect("concrete protocol opens")
+    .safety
 }
 
 /// `CasRefinesCounter` without its `ensure` row: the item FR-149-AC-1 names.
@@ -69,6 +153,7 @@ fn run(world: &World) -> SafetyOutcome {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
+            concrete_protocol_binding: None,
             abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
@@ -126,6 +211,296 @@ fn assert_rejected_at(
     ));
 }
 
+fn protocol_certificate(world: &World) -> SimulationCertificate {
+    let safety = protocol_outcome(world);
+    let SafetyOutcome::Holds { certificate, .. } = safety else {
+        panic!("the concrete protocol refines the model: {safety:?}");
+    };
+    *certificate
+}
+
+fn check_protocol(world: &World, proof: &SimulationCertificate) -> TemporalCertificateCheck {
+    check_simulation_certificate(
+        &protocol_request(world),
+        proof,
+        &ModelCheckLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the checker opens the protocol independently")
+}
+
+#[test]
+#[trace("FR-149-AC-13", "FR-149-AC-14")]
+fn protocol_certificate_baseline_is_accepted() {
+    let world = protocol_world(0);
+    let proof = protocol_certificate(&world);
+    assert_accepted(check_protocol(&world, &proof));
+    let edges = &proof.successors[0];
+    assert_eq!(edges.len(), 2);
+    let records = edges
+        .iter()
+        .map(|edge| {
+            let Some(fsl_replay::ConcreteTransition::Protocol(step)) = &edge.transition else {
+                panic!("a protocol send must be retained")
+            };
+            assert_eq!(step.kind(), fsl_eval::simulation::protocol::StepKind::Send);
+            step.send_record().expect("the send has an outcome")
+        })
+        .collect::<Vec<_>>();
+    assert_ne!(records[0], records[1]);
+    let mut duplicate = protocol_request(&world);
+    let roles = &mut duplicate
+        .concrete_protocol_binding
+        .as_mut()
+        .expect("selected")
+        .roles;
+    roles.push(roles[0].clone());
+    assert!(matches!(
+        check_simulation_certificate(
+            &duplicate,
+            &proof,
+            &ModelCheckLimits::default(),
+            &Cancel::new()
+        ),
+        Err(SimulationRefusal::Subject(_))
+    ));
+    let mut wrong = protocol_request(&world);
+    wrong
+        .concrete_protocol_binding
+        .as_mut()
+        .expect("concrete protocol")
+        .protocol = "Another".into();
+    assert!(matches!(
+        check_simulation_certificate(&wrong, &proof, &ModelCheckLimits::default(), &Cancel::new()),
+        Err(SimulationRefusal::Subject(_))
+    ));
+}
+
+#[test]
+#[trace("FR-217-AC-12")]
+fn protocol_certificate_prefix_retains_finish_summary_on_the_concrete_wire() {
+    let proof = protocol_certificate(&protocol_world(0));
+    let mut position = usize::try_from(proof.initial[0]).unwrap();
+    let mut prefix = Vec::new();
+    for _ in 0..3 {
+        let edge = &proof.successors[position][0];
+        position = usize::try_from(edge.post).unwrap();
+        prefix.push(fsl_replay::ModelStep {
+            transition: edge.transition.clone().expect("send, receive, finish"),
+            post_state: proof.positions[position].concrete.clone(),
+            delay: None,
+        });
+    }
+    let trace = fsl_replay::TemporalCounterexample {
+        initial_state: 0,
+        prefix,
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: fsl_replay::CounterexampleKind::Formula,
+        lasso: None,
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let wire = fsl_replay::temporal_wire(&trace, None, None).expect("a concrete trace");
+    let steps = &wire["prefix"];
+    assert!(steps[0]["send_record"].is_object());
+    assert_eq!(steps[2]["transition"]["step"], "finish");
+    assert_eq!(steps[2]["recovery_summary"], "untriggered");
+    assert!(steps[2]["transition"].get("recovery_summary").is_none());
+}
+
+#[test]
+#[trace("FR-149-AC-13", "FR-141-AC-18")]
+fn protocol_certificate_changed_queue_at_initial_and_non_initial_post() {
+    let world = protocol_world(0);
+    let mut proof = protocol_certificate(&world);
+    let edges = &proof.successors[0];
+    let first = usize::try_from(edges[0].post).unwrap();
+    let second = usize::try_from(edges[1].post).unwrap();
+    assert_ne!(
+        proof.positions[first].concrete,
+        proof.positions[second].concrete
+    );
+    assert_eq!(
+        proof.positions[first].abstract_states,
+        proof.positions[second].abstract_states
+    );
+    let original = proof.positions[first].concrete.clone();
+    proof.positions[first].concrete = proof.positions[second].concrete.clone();
+    assert_rejected_at(
+        check_protocol(&world, &proof),
+        CertificateRule::PostDiffers,
+        0,
+        Some(0),
+    );
+    proof.positions[first].concrete = original;
+    proof.positions[0].concrete = proof.positions[second].concrete.clone();
+    assert_rejected_at(
+        check_protocol(&world, &proof),
+        CertificateRule::InitialMismatch,
+        0,
+        None,
+    );
+}
+
+#[test]
+#[trace("FR-149-AC-14")]
+fn protocol_certificate_reordered_repeated_and_missing_edges_are_rejected() {
+    let world = protocol_world(0);
+    let mut proof = protocol_certificate(&world);
+    proof.successors[0].swap(0, 1);
+    assert_rejected_at(
+        check_protocol(&world, &proof),
+        CertificateRule::SuccessorsDiffer,
+        0,
+        None,
+    );
+    proof.successors[0].swap(0, 1);
+    let duplicate = proof.successors[0][0].clone();
+    proof.successors[0].push(duplicate);
+    assert_rejected_at(
+        check_protocol(&world, &proof),
+        CertificateRule::SuccessorsDiffer,
+        0,
+        None,
+    );
+    proof.successors[0].pop();
+    proof.successors[0][0].taken = Taken::Abstract(Vec::new());
+    assert_rejected_at(
+        check_protocol(&world, &proof),
+        CertificateRule::PostDiffers,
+        0,
+        Some(0),
+    );
+    proof.successors[0][0].taken = Taken::Stutter;
+    let terminal = proof
+        .successors
+        .iter()
+        .position(|edges| edges.len() == 1 && edges[0].transition.is_none())
+        .unwrap();
+    proof.successors[terminal].clear();
+    assert_rejected_at(
+        check_protocol(&world, &proof),
+        CertificateRule::SuccessorsDiffer,
+        u64::try_from(terminal).unwrap(),
+        None,
+    );
+}
+
+/// Both commits change history. The mapped value is one commit behind,
+/// so only the second commit takes the operation row's increment.
+fn commit_protocol(override_target: &str) -> World {
+    let source = r#"profile p = "filament.protocol.finite-global/v1";
+protocol Transfer using p over (c: Impl::Counter) on origin {
+role sender on Impl::Counter;
+role reader on Impl::Counter;
+run sequence Main {
+attempt First by sender on Impl::Counter::beginA contracts [BeginAPre, BeginAPost] as (r1: Impl::Counter) { true };
+attempt Override by sender on Impl::Counter::commitA contracts [CommitAPre, CommitAPost] as (r2: Impl::Counter) { true };
+attempt Second by reader on Impl::Counter::beginA contracts [BeginAPre, BeginAPost] as (r3: Impl::Counter) { true };
+attempt Fallback by reader on Impl::Counter::commitA contracts [CommitAPre, CommitAPost] as (r4: Impl::Counter) { true };
+}
+finish Done as (done: Boolean) { true };
+}
+refinement TransferRefinesCounter using inf abstract Spec concrete Impl {
+population Spec::counters from Impl::counters;
+object Spec::Counter from Impl::Counter { value = self.last; }
+history Impl::Counter.last : Int[0, 2] = 0 { on Impl::Counter::commitA : pre(self.value); }
+history Impl::Counter.currentValue : Int[0, 2] = 0 { on Impl::Counter::commitA : self.value; }
+step Impl::Transfer::Override -> TARGET;
+step Impl::Counter::beginA -> stutter;
+step Impl::Counter::commitA -> Spec::Counter::inc(self);
+step Impl::Transfer::Done -> stutter;
+}"#;
+    World::new(&source.replace("TARGET", override_target))
+}
+
+#[test]
+#[trace("FR-149-AC-14", "FR-214-AC-8")]
+fn protocol_certificate_taken_changed_to_fallback_where_override_applies() {
+    let world = commit_protocol("stutter");
+    let mut proof = protocol_certificate(&world);
+    assert_accepted(check_protocol(&world, &proof));
+    let fallback = proof.successors[3][0].taken.clone();
+    assert!(matches!(&fallback, Taken::Abstract(steps) if steps.len() == 1));
+    assert_eq!(proof.successors[1][0].taken, Taken::Stutter);
+    proof.successors[1][0].taken = fallback;
+    assert_rejected_at(
+        check_protocol(&world, &proof),
+        CertificateRule::PostDiffers,
+        1,
+        Some(0),
+    );
+}
+
+#[test]
+#[trace("FR-214-AC-8")]
+fn protocol_history_updates_on_both_override_and_fallback() {
+    for target in ["stutter", "any"] {
+        let world = commit_protocol(target);
+        let proof = protocol_certificate(&world);
+        assert_accepted(check_protocol(&world, &proof));
+        for index in [1, 3] {
+            let post = usize::try_from(proof.successors[index][0].post).unwrap();
+            assert_ne!(
+                proof.positions[index].history,
+                proof.positions[post].history
+            );
+        }
+    }
+}
+
+/// A genuine send returns to the same model value with a new queue.
+#[test]
+#[trace("FR-141-AC-18")]
+fn protocol_lasso_with_drifting_queue_does_not_close() {
+    use fsl_replay::{
+        replay_refinement_trace, CounterexampleKind, Lasso, ModelStep, ModelTraceRefusal,
+        RefinementReplayRequest, ReplayRefusal, TemporalCounterexample,
+    };
+
+    let world = protocol_world(0);
+    let proof = protocol_certificate(&world);
+    let send = &proof.successors[0][0];
+    let post = &proof.positions[usize::try_from(send.post).unwrap()];
+    let payload = TemporalCounterexample {
+        initial_state: 0,
+        prefix: vec![ModelStep {
+            transition: send.transition.clone().expect("a send"),
+            post_state: post.concrete.clone(),
+            delay: None,
+        }],
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: CounterexampleKind::Formula,
+        lasso: Some(Lasso {
+            entry: 0,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        }),
+        refinement: Some(RefinementFailure::Divergence {
+            constraint: None,
+            protocol_class: Some("Transfer::Sent".into()),
+        }),
+        blocked: Vec::new(),
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let request = RefinementReplayRequest {
+        cancel: &Cancel::new(),
+        subject: protocol_request(&world),
+        limits: ModelCheckLimits::default(),
+        retained: None,
+    };
+    let Err(ReplayRefusal::ModelTrace(refusal)) = replay_refinement_trace(&request, &payload)
+    else {
+        panic!("a pending message prevents a loop")
+    };
+    assert_eq!(*refusal, ModelTraceRefusal::LoopDrifts { entry: 0 });
+}
+
 fn assert_accepted(check: TemporalCertificateCheck) {
     assert!(matches!(check, TemporalCertificateCheck::Accepted));
 }
@@ -167,6 +542,7 @@ fn edge_of(certificate: &SimulationCertificate, from: u64, operation: &str) -> u
         .position(|edge| {
             edge.transition
                 .as_ref()
+                .and_then(fsl_replay::ConcreteTransition::application)
                 .is_some_and(|transition| transition.operation() == text)
         })
         .expect("the position has the edge")
@@ -466,6 +842,7 @@ fn listed(world: &World) -> SimulationCertificate {
     let concrete = &systems.concrete;
     let abstract_system = &systems.abstract_system;
     let position = |state: &ModelState| RefinementPosition {
+        concrete_protocol: None,
         concrete: state.clone(),
         history: HistoryValues::default(),
         abstract_states: vec![
@@ -533,7 +910,12 @@ fn listed(world: &World) -> SimulationCertificate {
                     )
                     .expect("a key")
                     .0;
-                (order, key, Some(transition), post)
+                (
+                    order,
+                    key,
+                    Some(fsl_replay::ConcreteTransition::Model(transition)),
+                    post,
+                )
             })
             .collect::<Vec<_>>();
         edges.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
@@ -694,11 +1076,13 @@ fn an_accepted_certificate_settles_certified() {
     let mut output_owner = output_admission();
     let record = settle_refinement_safety(
         outcome,
-        &ModelCheckLimits::default(),
-        &request(&world),
+        &fsl_replay::RefinementReplayRequest {
+            subject: request(&world),
+            limits: ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            retained: None,
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -732,11 +1116,13 @@ fn a_rejected_certificate_settles_inconclusive() {
     let mut output_owner = output_admission();
     let record = settle_refinement_safety(
         SafetyOutcome::Holds { certificate, stats },
-        &ModelCheckLimits::default(),
-        &request(&world),
+        &fsl_replay::RefinementReplayRequest {
+            subject: request(&world),
+            limits: ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            retained: None,
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
@@ -778,11 +1164,13 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
             certificate: certificate.clone(),
             stats,
         },
-        &limits,
-        &request(&world),
+        &fsl_replay::RefinementReplayRequest {
+            subject: request(&world),
+            limits: limits.clone(),
+            cancel: &Cancel::new(),
+            retained: None,
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -797,11 +1185,13 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
     let mut output_owner = output_admission();
     let stale = settle_refinement_safety(
         SafetyOutcome::Holds { certificate, stats },
-        &ModelCheckLimits::default(),
-        &request(&world),
+        &fsl_replay::RefinementReplayRequest {
+            subject: request(&world),
+            limits: ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            retained: None,
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -840,6 +1230,7 @@ fn run_to(world: &World, max_depth: Option<usize>) -> SafetyOutcome {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
+            concrete_protocol_binding: None,
             abstract_protocol_binding: None,
             max_depth,
             limits: ModelCheckLimits::default(),
@@ -1058,11 +1449,13 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
     let mut output_owner = output_admission();
     let record = settle_refinement_safety(
         SafetyOutcome::Holds { certificate, stats },
-        &ModelCheckLimits::default(),
-        &empty,
+        &fsl_replay::RefinementReplayRequest {
+            subject: empty,
+            limits: ModelCheckLimits::default(),
+            cancel: &Cancel::new(),
+            retained: None,
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_| panic!("a holding half has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1289,6 +1682,7 @@ fn an_unmatched_concrete_step_names_its_transition_in_the_checker_diagnostic() {
     let expected_transition = certificate_edge
         .transition
         .as_ref()
+        .and_then(fsl_replay::ConcreteTransition::application)
         .expect("the rejected certificate edge names its concrete transition");
     let expected_post = certificate_edge.post;
     let FailedStep::NoAbstractMatch {
@@ -1362,6 +1756,8 @@ fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
         .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(&package.refinement()).to_owned(),
         abstract_initial: vec![package.abstract_initial()].into(),
+        concrete_protocol_binding: None,
+        abstract_protocol_binding: None,
     };
     let outcome = check_simulation_certificate(
         &request,

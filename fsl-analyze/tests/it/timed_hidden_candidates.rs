@@ -26,7 +26,7 @@ use crate::timed_refinement::{
 };
 use crate::timed_world::{document, refining, renamed_package, wire_field, Refining, DENSE};
 
-type Certificate = fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>;
+type Certificate = fsl_replay::StoredZoneCertificate<ItemObligation<serde_json::Value>>;
 
 /// The request limits every test here runs under: a few MiB of zones.
 const LIMITS: ZoneCheckLimits = ZoneCheckLimits {
@@ -76,7 +76,7 @@ fn world(abstract_guard: &str, invariant: &str, step: &str) -> Refining {
 /// The abstract time invariant that holds `y` at 0 while `h` is set.
 const TRAP: &str = "time invariant Trap when { self.h } { self.y <= 0 ms }";
 
-fn safety_with_limits(world: &Refining) -> TimedSafetyOutcome<&'static str> {
+fn safety_with_limits(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
     let mut request = safety_request(world);
     request.limits = LIMITS;
     check_timed_refinement(request, &Cancel::new())
@@ -553,7 +553,7 @@ fn timed_hidden_a_removed_death_edge_is_rejected() {
 }
 
 /// The refutation `AbstractTimeInvariant` of `outcome`.
-fn assert_time_invariant(outcome: TimedSafetyOutcome<&'static str>) -> TemporalCounterexample {
+fn assert_time_invariant(outcome: TimedSafetyOutcome<serde_json::Value>) -> TemporalCounterexample {
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the delay leaves the abstract invariant: {outcome:?}");
     };
@@ -935,12 +935,13 @@ fn an_undelayed_failure_into_a_locked_successor_is_completeness_only() {
         ),
         "the producer must preserve this as completeness loss: {outcome:?}"
     );
+    let cancel = Cancel::new();
+    let replay =
+        crate::timed_refinement::replay_request(&world, world.abstract_initials.clone(), &cancel);
     let record = settle_timed_refinement(
         &outcome,
+        crate::timed_refinement::settlement_request(&world, &replay),
         &mut output_admission,
-        &Cancel::new(),
-        || panic!("an undecided producer outcome has no proof certificate"),
-        |_, _output_owner| panic!("an undecided producer outcome has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1120,7 +1121,9 @@ fn polling(invariants: &str, ensures: &str) -> Refining {
 }
 
 /// Both halves of `world` under the tests' limits.
-fn both_halves(world: &Refining) -> fsl_analyze::zone_check::TimedRefinementOutcome<&'static str> {
+fn both_halves(
+    world: &Refining,
+) -> fsl_analyze::zone_check::TimedRefinementOutcome<serde_json::Value> {
     let mut request = safety_request(world);
     request.limits = LIMITS;
     check_timed_refinement(request, &Cancel::new()).expect("EN-6 takes the refinement")
@@ -1195,12 +1198,17 @@ fn timed_hidden_a_survivor_that_satisfies_the_claim_holds_both_halves() {
     );
     // ADR-020 CT-4: no core checker covers the liveness half.
     let outcome = both_halves(&world);
+    let cancel = Cancel::new();
+    let mut replay =
+        crate::timed_refinement::replay_request(&world, world.abstract_initials.clone(), &cancel);
+    replay.limits.limits.max_states =
+        usize::try_from(LIMITS.max_symbolic_states).expect("fixture state bound fits usize");
+    replay.limits.limits.max_transitions = usize::try_from(LIMITS.max_symbolic_transitions)
+        .expect("fixture transition bound fits usize");
     let record = settle_timed_refinement(
         &outcome,
+        crate::timed_refinement::settlement_request(&world, &replay),
         &mut output_admission,
-        &Cancel::new(),
-        || Ok((certificate_request(&world), obligation(&world), CertificateCheckLimits::default())),
-        |_, _output_owner| panic!("a holding half replays no lasso"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(

@@ -4,6 +4,7 @@
 use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use crate::{CheckedPackage, EmitRefusal, ResolvedDependency};
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
 
 /// One import the E4 link step binds (ADR-011 §4 dependency binding): the
 /// library identity `L` an `import "L"` names and the dependency's checked
@@ -47,13 +48,21 @@ pub enum LinkRefusal {
         selections: Box<[ResolvedDependency; 2]>,
     },
     /// A dependency's complete v2 bytes could not be emitted.
-    #[error("the dependency {identity} does not emit a complete package")]
+    #[error("the dependency {identity} does not emit a complete package{}", dependency_limit(.refusal.as_deref()))]
     DependencyEmission {
         /// The library identity.
         identity: LibraryName,
         /// The emitter's refusal, or `None` when the emission omits nodes.
         refusal: Option<Box<EmitRefusal>>,
     },
+}
+
+#[implements("FR-255-AC-50", "FSpec-FR-461-AC-1")]
+fn dependency_limit(refusal: Option<&EmitRefusal>) -> String {
+    match refusal {
+        Some(denial) if denial.limit().is_some() => format!(": {denial}"),
+        _ => String::new(),
+    }
 }
 
 impl LinkRefusal {

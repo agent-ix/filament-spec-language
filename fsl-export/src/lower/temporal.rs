@@ -502,6 +502,7 @@ impl Walk for Build<'_, '_> {
 /// # Errors
 ///
 /// A [`super::Refusal`] naming the clause shape this build does not lower.
+#[implements("FSpec-FR-813-AC-24")]
 pub(super) fn read(
     graph: &Graph<'_>,
     name: &str,
@@ -566,6 +567,7 @@ pub(super) fn read(
         .position(view.over())
         .ok_or_else(|| refusal(CONSTRUCT, "the `over` binder names no package node"))?;
     let (context, context_node) = super::context_of(graph, over)?;
+    super::refuse_guard_families(graph, timed_models, context_node)?;
     let profile =
         fsl_semantics::check::temporal_profile_from_identity(&view.profile().definition.identity);
     let timed_model = timed_models

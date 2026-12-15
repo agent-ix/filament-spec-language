@@ -815,7 +815,7 @@ impl Product<'_, '_> {
                     &self.positions[q],
                     &ConcreteStep {
                         position: widen(depth.saturating_add(1)),
-                        transition: Some(step.transition()),
+                        transition: Some(&fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::Model(step.transition().clone())),
                         post: step.post(),
                     },
                 );

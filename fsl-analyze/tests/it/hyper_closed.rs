@@ -12,7 +12,7 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause};
 use fsl_replay::{
     settle_hyper_check, ExistentialOutcome, HyperCounterexampleKind, HyperOutcome, HyperStep,
-    IncompleteCause, ModelCheckLimits, ModelTraceSettlement, ModelTraceValue, ResultLabel, RunEnd,
+    IncompleteCause, ModelCheckLimits, ModelTraceObservation, ModelTraceValue, ResultLabel, RunEnd,
     TerminalValue,
 };
 use fsl_route::reductions::Reductions;
@@ -44,16 +44,15 @@ fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, TerminalValue)
             output_bytes: 16_777_216,
         },
     );
-    let record = settle_hyper_check(
-        outcome,
-        &ModelCheckLimits::default(),
-        &[],
-        None,
-        &mut output_owner,
-        &Cancel::new(),
-        |counterexample, _output_owner| world.replay(counterexample),
-    )
-    .expect("the outcome settles");
+    let cancel = Cancel::new();
+    let replay_request = world.replay_request(&cancel);
+    let settlement_request = fsl_replay::HyperSettlementRequest {
+        replay: replay_request,
+        limits: ModelCheckLimits::default(),
+        requested: &[],
+    };
+    let record = settle_hyper_check(outcome, &settlement_request, &mut output_owner)
+        .expect("the outcome settles");
     (record.label, record.value)
 }
 
@@ -111,16 +110,17 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
                 output_bytes: 16_777_216,
             },
         );
-        let record = settle_hyper_check(
-            outcome,
-            &ModelCheckLimits::default(),
-            &[],
-            Some(&request),
-            &mut output,
-            &Cancel::new(),
-            |_, _| panic!("holding result does not replay"),
-        )
-        .expect("checker-free outcome settles uncertified");
+        let cancel = Cancel::new();
+        let mut replay_request = world.replay_request(&cancel);
+        replay_request.subject = request.subject.clone();
+        replay_request.meter = request.meter;
+        let settlement_request = fsl_replay::HyperSettlementRequest {
+            replay: replay_request,
+            limits: ModelCheckLimits::default(),
+            requested: &[],
+        };
+        let record = settle_hyper_check(outcome, &settlement_request, &mut output)
+            .expect("checker-free outcome settles uncertified");
         assert_eq!(record.label, ResultLabel::Proved);
         assert!(
             matches!(
@@ -161,8 +161,8 @@ fn an_event_position_universal_clause_is_refuted_by_closed_traces() {
     let replayed = world.replay(&counterexample).expect("the replay reads it");
     assert!(
         matches!(
-            replayed,
-            ModelTraceSettlement::Reproduced {
+            replayed.observation(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 ..
             }
@@ -294,7 +294,10 @@ fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
     }
     let replayed = leaky.replay(&counterexample).expect("the replay reads it");
     assert!(
-        matches!(replayed, ModelTraceSettlement::Reproduced { .. }),
+        matches!(
+            replayed.observation(),
+            ModelTraceObservation::Reproduced { .. }
+        ),
         "{replayed:?}"
     );
     assert_eq!(settled(&leaky, outcome).0, ResultLabel::Refuted);
@@ -386,8 +389,8 @@ fn an_event_position_trace_that_ends_inside_the_horizon_is_closed_there() {
     let replayed = ended.replay(&counterexample).expect("the replay reads it");
     assert!(
         matches!(
-            replayed,
-            ModelTraceSettlement::Reproduced {
+            replayed.observation(),
+            ModelTraceObservation::Reproduced {
                 value: ModelTraceValue::Truth(false),
                 ..
             }
@@ -665,14 +668,20 @@ fn a_closed_undefined_replay_below_the_identity_bound_refuses_with_the_typed_lim
                 else {
                     panic!("bound {bound}: expected the typed identity limit, got {refusal:?}");
                 };
-                assert_eq!(exceeded.setting(), fsl_foundation::Setting::IdentityInputBytes);
+                assert_eq!(
+                    exceeded.setting(),
+                    fsl_foundation::Setting::IdentityInputBytes
+                );
                 assert_eq!(exceeded.configured_bound(), bound);
                 assert!(exceeded.actual() > u128::from(bound));
                 refused += 1;
             }
             Ok(settlement) => {
                 assert!(
-                    matches!(settlement, ModelTraceSettlement::Reproduced { .. }),
+                    matches!(
+                        settlement.observation(),
+                        ModelTraceObservation::Reproduced { .. }
+                    ),
                     "{settlement:?}"
                 );
                 break;

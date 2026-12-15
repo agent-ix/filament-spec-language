@@ -44,6 +44,45 @@ pub fn undefined_reason(cause: &fsl_eval::temporal::UndefinedCause) -> &'static 
     }
 }
 
+/// Decode the reason-only kernel or family representation. Temporal window
+/// failures carry additional counts and are read by the temporal codec.
+#[doc(hidden)]
+#[implements("FR-072-AC-8")]
+pub fn read_undefined_reason(reason: &str) -> Option<fsl_eval::temporal::UndefinedCause> {
+    use filament_exact::Undefined;
+    use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
+    use fsl_eval::temporal::UndefinedCause;
+    let kernel = [
+        Undefined::DivisionByZero,
+        Undefined::IeeeNotFinite,
+        Undefined::EmptyReduction,
+        Undefined::NoneValue,
+        Undefined::NoElement,
+        Undefined::SumOutOfDomain,
+        Undefined::MalformedNumber,
+    ];
+    if let Some(found) = kernel
+        .into_iter()
+        .find(|item| kernel_undefined_reason(item.clone()) == reason)
+    {
+        return Some(UndefinedCause::Kernel(found));
+    }
+    [
+        UndefinedReason::PreconditionFalse,
+        UndefinedReason::AbsentKey,
+        UndefinedReason::IncompleteClosure,
+        UndefinedReason::OnlyNotOne,
+    ]
+    .into_iter()
+    .find(|item| item.as_str() == reason)
+    .map(|reason| {
+        UndefinedCause::Family(UndefinedRecord {
+            reason,
+            fields: Default::default(),
+        })
+    })
+}
+
 pub use fsl_foundation::budget::{DiagnosticItemContext, DiagnosticReadContext};
 
 /// Why a stream cannot be accepted against the caller's actual request context.
@@ -375,17 +414,14 @@ pub fn kernel_diagnostic_fields(code: &str) -> Option<&'static [&'static str]> {
 /// Callers retain the original failure separately when the diagnostic needs
 /// its work/output counters or requested amount.
 #[must_use]
+#[implements("FR-255-AC-68")]
 pub fn output_admission_catalog(
     failure: &fsl_foundation::budget::OutputAdmissionFailure,
 ) -> (Code, &'static str) {
-    match failure {
-        fsl_foundation::budget::OutputAdmissionFailure::Work { .. } => {
-            (Code::ResourceExhausted, "insufficient-next-charge")
-        }
-        fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => {
-            (Code::StageLimitExceeded, "output-bytes-exceeded")
-        }
-    }
+    use filament_semantic_value::catalog::CatalogCoded;
+    let catalog = failure.catalog_code();
+    let code = Code::from_code(catalog.code()).expect("output admission uses a foundation code");
+    (code, catalog.cause())
 }
 
 /// A producer stream shared by the native model record and terminal projection.

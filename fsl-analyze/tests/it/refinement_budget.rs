@@ -34,6 +34,8 @@ fn meter(work: u64) -> ScalarLimits {
 fn run(world: &RingWorld, work: u64) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
@@ -43,7 +45,6 @@ fn run(world: &RingWorld, work: u64) -> SafetyOutcome {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -88,6 +89,8 @@ fn budget() -> u64 {
 /// The certificate request of `world` under the work-unit budget `work`.
 fn certified(world: &RingWorld, work: u64) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
+        concrete_protocol_binding: None,
+        abstract_protocol_binding: None,
         concrete: fsl_analyze::analyze::checked_subject(
             &world.concrete_request(meter(work)),
             Vec::new(),
@@ -153,6 +156,7 @@ fn put(
         transition,
         reached,
         RefinementPosition {
+            concrete_protocol: None,
             concrete: pre,
             history: HistoryValues::default(),
             abstract_states: vec![mapped.visible],
@@ -179,7 +183,7 @@ fn an_abstract_contract_over_the_budget_stops_the_step_check() {
         &pre,
         &ConcreteStep {
             position: 1,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition)),
             post: &reached,
         },
     );
@@ -224,11 +228,13 @@ fn a_run_over_the_budget_stops_and_settles_incomplete() {
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
     let record = settle_refinement_safety(
         outcome,
-        &limits,
-        &certified(&world, b),
+        &fsl_replay::RefinementReplayRequest {
+            subject: certified(&world, b),
+            limits,
+            cancel: &Cancel::new(),
+            retained: None,
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_| panic!("a stopped run has no counterexample"),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -357,7 +363,7 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
     let payload = TemporalCounterexample {
         initial_state: 0,
         prefix: vec![ModelStep {
-            transition,
+            transition: fsl_replay::ConcreteTransition::Model(transition),
             post_state: state_key,
             delay: None,
         }],
@@ -373,7 +379,6 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
     let replay_request = fsl_replay::RefinementReplayRequest {
         cancel: &filament_exact::Cancel::new(),
         subject: certified(&world, b),
-        abstract_protocol_binding: None,
         limits: ModelCheckLimits::default(),
         retained: None,
     };
@@ -388,7 +393,6 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         value: b,
     };
     assert_eq!(limit, reached);
-    let limits = ModelCheckLimits::default();
     let analyze_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
@@ -397,11 +401,8 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
             counterexample: Box::new(payload),
             stats: Default::default(),
         },
-        &limits,
-        &certified(&world, b),
+        &replay_request,
         &mut output_admission,
-        &Cancel::new(),
-        |payload| replay_refinement_trace(&replay_request, payload),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -437,6 +438,8 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
         let before = fsl_analyze::model_check::keyed_initial_states();
         let outcome = check_refinement(
             RefinementCheckRequest {
+                concrete_protocol_binding: None,
+                abstract_protocol_binding: None,
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 refinement: &world.refinement(),
@@ -446,7 +449,6 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
                 },
                 abstract_package: world.package(),
                 abstract_initial: vec![world.abstract_initial()].into(),
-                abstract_protocol_binding: None,
                 max_depth: Some(0),
                 limits,
                 retained: None,

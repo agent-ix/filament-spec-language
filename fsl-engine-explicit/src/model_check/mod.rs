@@ -103,7 +103,7 @@ pub use reduce::{
 };
 #[doc(hidden)]
 pub use refine::check_refinement_with_accounting;
-pub use refine::{check_refinement, AbstractProtocolBinding, RefinementCheckRequest};
+pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
 pub use refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 #[doc(hidden)]
 pub use relation::check_model_relation_input_with_accounting;
@@ -117,8 +117,7 @@ pub(crate) use scc::component_visits;
 pub use spill::inject_failure_once as inject_spill_failure_once;
 pub use spill::SpillStorageError;
 pub use state_graph::{
-    check_and_settle_state_graph, check_and_settle_state_graph_with_accounting, check_state_graph,
-    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, PredicateLabel, SettledStateGraphRun,
-    StateGraphItem, StateGraphNodeIndex, StateGraphPipelineRefusal, StateGraphRequest,
-    StateGraphRun, StateGraphSettlement,
+    check_state_graph, check_state_graph_with_accounting,
+    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, PredicateLabel,
+    StateGraphItem, StateGraphNodeIndex, StateGraphRequest, StateGraphRun,
 };

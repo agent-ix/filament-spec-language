@@ -41,6 +41,8 @@ use crate::hybrid_replay::counterexample::{HybridCounterexample, HybridCounterex
 use filament_semantic_value::catalog::Category;
 
 pub mod fairness;
+mod refinement;
+use refinement::FailureObject;
 pub mod temporal;
 pub mod witness_record;
 #[cfg(test)]
@@ -48,7 +50,17 @@ mod value;
 use crate::result::wire::witness_record::{present, ElementSlot, Elements, RecordWire};
 use fsl_foundation::value_wire::{decode_element, ValueWireContext};
 
-/// A [`CauseCodecError::Shape`] refusal.
+/// The replay arm that owns a typed disagreement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CauseFamily {
+    /// Refinement evidence may name two different failures.
+    Refinement,
+    /// Function, frame or clause evidence may name a separating witness.
+    Witness,
+    /// All other replay rows exclude refinement failure pairs.
+    Other,
+}
+
 impl DisagreementCause {
     /// Validate the closed cause syntax without resolving package declarations.
     ///
@@ -58,17 +70,25 @@ impl DisagreementCause {
     ///
     /// # Errors
     /// Returns the shared member/value refusal or missing hybrid context.
-    #[implements("FR-630-AC-14")]
-    pub fn validate_json_shape(text: &str) -> Result<(), CauseCodecError> {
+    #[implements("FR-630-AC-14", "FR-630-AC-15")]
+    pub fn validate_json_shape_for(text: &str, family: CauseFamily) -> Result<(), CauseCodecError> {
         let document = filament_canonical::read(text.as_bytes(), u64::MAX)?;
         let splice = Splice {
             document: &document,
             elements: RefCell::new(Vec::new()),
         };
         let bytes = filament_canonical::to_vec(&splice, Limits::new(u64::MAX))?;
-        let wire: CauseWire<ElementSlot> = serde_json::from_slice(&bytes)?;
+        let wire: CauseWire<ElementSlot> = serde_json::from_slice(&bytes)
+            .map_err(|_| CauseCodecError::Shape("/disagreement"))?;
         match wire {
             CauseWire::Verdicts { .. } | CauseWire::NoValue { .. } => Ok(()),
+            CauseWire::Failure { expected, recomputed } if family == CauseFamily::Refinement => {
+                FailureObject::pair(*expected, *recomputed).map(drop)
+            }
+            CauseWire::Failure { .. } => Err(CauseCodecError::Shape("/disagreement")),
+            CauseWire::Witness { .. } if family != CauseFamily::Witness => {
+                Err(CauseCodecError::Shape("/disagreement"))
+            }
             CauseWire::Witness {
                 given,
                 derived,
@@ -87,11 +107,12 @@ impl DisagreementCause {
     }
 
     /// FR-269: this cause's JSON document.
+    #[implements("FR-072-AC-8")]
     pub fn to_json(
         &self,
         hybrid_model: Option<&CheckedHybridModel>,
     ) -> Result<String, CauseCodecError> {
-        Ok(serde_json::to_string(&CauseWire::<Box<RawValue>>::of(
+        Ok(serde_json::to_string(&CauseWire::<Box<RawValue>>::encode(
             self,
             hybrid_model,
         )?)?)
@@ -100,6 +121,7 @@ impl DisagreementCause {
     /// FR-269: read a cause from `text`, refusing any document that is not
     /// exactly a cause this codec writes. Declaration identities resolve
     /// among those `package` admitted.
+    #[implements("FR-072-AC-8")]
     pub fn from_json(
         text: &str,
         package: &CheckedPackage,
@@ -201,6 +223,10 @@ fn read_deciding(
 )]
 #[doc(hidden)]
 pub enum CauseWire<E> {
+    Failure {
+        expected: Box<FailureObject>,
+        recomputed: Box<FailureObject>,
+    },
     Verdicts {
         proved: VerdictWire,
         replayed: VerdictWire,
@@ -232,12 +258,33 @@ pub enum CauseWire<E> {
 }
 
 impl CauseWire<Box<RawValue>> {
+    /// Encode the disagreement of a non-refinement replay row.
     #[doc(hidden)]
+    #[implements("FR-630-AC-15")]
     pub fn of(
         cause: &DisagreementCause,
         hybrid_model: Option<&CheckedHybridModel>,
     ) -> Result<Self, CauseCodecError> {
+        if matches!(cause, DisagreementCause::Failure { .. }) {
+            return Err(CauseCodecError::Shape("/disagreement"));
+        }
+        Self::encode(cause, hybrid_model)
+    }
+
+    #[implements("FR-072-AC-8")]
+    fn encode(
+        cause: &DisagreementCause,
+        hybrid_model: Option<&CheckedHybridModel>,
+    ) -> Result<Self, CauseCodecError> {
         Ok(match cause {
+            DisagreementCause::Failure { expected, recomputed } => {
+                let expected = FailureObject::of(expected)?;
+                let recomputed = FailureObject::of(recomputed)?;
+                if expected == recomputed {
+                    return Err(CauseCodecError::Shape("/disagreement"));
+                }
+                Self::Failure { expected: Box::new(expected), recomputed: Box::new(recomputed) }
+            }
             DisagreementCause::Verdicts { proved, replayed } => Self::Verdicts {
                 proved: VerdictWire::of(*proved),
                 replayed: VerdictWire::of(*replayed),
@@ -278,6 +325,7 @@ impl CauseWire<Box<RawValue>> {
 }
 
 impl CauseWire<ElementSlot> {
+    #[implements("FR-072-AC-8")]
     fn read(
         self,
         keys: ValueWireContext<'_>,
@@ -285,6 +333,7 @@ impl CauseWire<ElementSlot> {
         hybrid_model: Option<&CheckedHybridModel>,
     ) -> Result<DisagreementCause, CauseCodecError> {
         Ok(match self {
+            Self::Failure { expected, recomputed } => FailureObject::pair(*expected, *recomputed)?,
             Self::Verdicts { proved, replayed } => DisagreementCause::Verdicts {
                 proved: proved.read(),
                 replayed: replayed.read(),

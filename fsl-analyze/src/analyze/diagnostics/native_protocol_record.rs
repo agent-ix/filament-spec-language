@@ -19,6 +19,7 @@ use super::super::{AnalyzeRecord, ProtocolDiagnosticSource};
 /// The original raw record, its pre-H main outcome, its previous diagnostic
 /// field and its original unused consuming output reservation, all by move.
 /// This alias adds no semantic result or warning list.
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub type NativeProtocolRecord = (
     AnalyzeRecord<TerminalRecord<OwnedDiagnosticStream<DiagnosticWhere>>>,
     Option<Result<OutcomeItem, OutcomeItemError>>,
@@ -28,6 +29,7 @@ pub type NativeProtocolRecord = (
 
 /// The same native record after its cause codec succeeds. Endpoints and stop
 /// remain in the original shared native stream; no Recorded storage is implied.
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub type NativeCauseProtocolRecord = (
     AnalyzeRecord<
         TerminalRecord<
@@ -44,6 +46,7 @@ pub type NativeCauseProtocolRecord = (
 
 /// The same record after its original inline/shared output owner accepts it.
 /// The original unused token, if any, remains in the tuple; it is never reused.
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub type RecordedProtocolRecord = (
     AnalyzeRecord<TerminalRecord>,
     Option<Result<OutcomeItem, OutcomeItemError>>,
@@ -68,6 +71,7 @@ pub type RecordedProtocolRecord = (
     "FSpec-FR-331-AC-79",
     "FSpec-FR-331-AC-80"
 )]
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub fn try_project_native_protocol_record(
     original: NativeProtocolRecord,
 ) -> Result<NativeCauseProtocolRecord, NativeProtocolRecord> {
@@ -106,8 +110,21 @@ pub fn try_project_native_protocol_record(
     "FSpec-FR-331-AC-79",
     "FSpec-FR-331-AC-80"
 )]
+#[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
 pub fn try_record_native_protocol_record(
     original: NativeCauseProtocolRecord,
+) -> Result<RecordedProtocolRecord, NativeCauseProtocolRecord> {
+    try_record_native_protocol_record_with_inline_denial(original, false)
+}
+
+/// Production may retain a fixed inline stop when its shared stream envelope
+/// reservation was denied, but never for a recording observation that needs
+/// shared ownership. The denied token is otherwise returned unchanged.
+#[allow(clippy::result_large_err)]
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn try_record_native_protocol_record_with_inline_denial(
+    original: NativeCauseProtocolRecord,
+    allow_inline_denial: bool,
 ) -> Result<RecordedProtocolRecord, NativeCauseProtocolRecord> {
     // The actual verdict-only finalizer leaves this field absent. Preserve an
     // adverse caller's existing field rather than silently replacing it.
@@ -120,7 +137,9 @@ pub fn try_record_native_protocol_record(
         return Err(original);
     }
     let (record, outcome, previous, mut output) = original;
-    if output.as_ref().is_some_and(Result::is_err) {
+    if output.as_ref().is_some_and(Result::is_err)
+        && (!allow_inline_denial || record.recording_identity.is_some())
+    {
         // Early producer exits can skip `prepare_output`; retain its exact
         // denial in this original tuple for the outer failure path.
         return Err((record, outcome, previous, output));
@@ -140,9 +159,14 @@ pub fn try_record_native_protocol_record(
             }
             match RecordedDiagnosticStream::from_inline(original) {
                 Ok(inline) => Ok(Some(inline)),
-                Err(original) => match output.take() {
-                    Some(Ok(reserved)) => Ok(Some(reserved.finish(original))),
-                    Some(Err(_)) => unreachable!("reservation denial returned above"),
+                Err(original) => match output.as_ref() {
+                    Some(Err(_)) => Err((Some(original), ())),
+                    Some(Ok(_)) => {
+                        let Some(Ok(reserved)) = output.take() else {
+                            unreachable!("successful reservation was checked before consumption")
+                        };
+                        Ok(Some(reserved.finish(original)))
+                    }
                     None => Err((Some(original), ())),
                 },
             }
@@ -160,6 +184,96 @@ pub fn try_record_native_protocol_record(
             has_projected.then_some(ProtocolDiagnosticSource::Terminal);
     }
     Ok((record, outcome, previous, output))
+}
+
+/// Complete the native field's two preserving codecs and return it through
+/// the ordinary analyze record owner. The already-admitted outcome item moves
+/// with the record so the later document writer does not charge output twice.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(in crate::analyze) fn finish_native_protocol_record(
+    original: NativeProtocolRecord,
+) -> Result<AnalyzeRecord, super::super::AnalyzeRefusal> {
+    let projected = try_project_native_protocol_record(original)
+        .map_err(|_| super::super::AnalyzeRefusal::NativeProtocolDiagnostic("projection"))?;
+    finish_projected_native_protocol_record(projected)
+}
+
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn finish_projected_native_protocol_record(
+    projected: NativeCauseProtocolRecord,
+) -> Result<AnalyzeRecord, super::super::AnalyzeRefusal> {
+    let (record, outcome, _, _) =
+        match try_record_native_protocol_record_with_inline_denial(projected, true) {
+            Ok(record) => record,
+            Err(original) => {
+                let recording = original.0.recording_identity.is_some();
+                let denied = original.3.as_ref().is_some_and(Result::is_err);
+                let inline = original
+                    .0
+                    .terminal_holder()
+                    .and_then(TerminalRecord::load_buffering_diagnostics)
+                    .is_some_and(|stream| match stream {
+                        fsl_foundation::budget::DiagnosticWarningStream::Complete {
+                            warnings,
+                            ..
+                        } => warnings.is_empty(),
+                        fsl_foundation::budget::DiagnosticWarningStream::Incomplete {
+                            warnings,
+                            cause,
+                            ..
+                        } => warnings.is_empty() && cause.is_fixed_storage(),
+                    });
+                let reason = match (recording, denied, inline) {
+                    (true, _, _) => "recording-observation-needs-shared-storage",
+                    (false, true, false) => "reservation-denied-and-stream-needs-shared-storage",
+                    (false, false, false) => "stream-needs-shared-storage",
+                    (false, _, true) => "canonical-recording-refusal",
+                };
+                return Err(super::super::AnalyzeRefusal::NativeProtocolDiagnostic(
+                    reason,
+                ));
+            }
+        };
+    let mut record = match record.try_map_terminal(|terminal| {
+        Ok::<_, (TerminalRecord, core::convert::Infallible)>(Box::new(terminal))
+    }) {
+        Ok(record) => record,
+        Err((_, never)) => match never {},
+    };
+    let precomputed_outcome = match outcome {
+        Some(Ok(item)) => {
+            if record.reference_output_error.is_some() {
+                record.precomputed_outcome = Some(Ok(item));
+                return Ok(record);
+            }
+            let mut moved = None;
+            record = match record.try_map_terminal(|terminal| {
+                let (terminal, item, _) =
+                    fsl_replay::outcome::move_load_buffering_diagnostics_to_outcome(
+                        *terminal, item,
+                    );
+                moved = Some(item);
+                Ok::<_, (Box<TerminalRecord>, core::convert::Infallible)>(Box::new(terminal))
+            }) {
+                Ok(record) => record,
+                Err((_, never)) => match never {},
+            };
+            let outcome = moved.map(Ok);
+            if outcome
+                .as_ref()
+                .and_then(|outcome| outcome.as_ref().ok())
+                .is_some_and(|item| item.load_buffering_diagnostics().is_some())
+            {
+                if let Some(protocol) = record.protocol_check.as_mut() {
+                    protocol.load_buffering_diagnostics = Some(ProtocolDiagnosticSource::Outcome);
+                }
+            }
+            outcome
+        }
+        outcome => outcome,
+    };
+    record.precomputed_outcome = precomputed_outcome;
+    Ok(record)
 }
 
 /// Main spelling completes while actual Source/Bare context is alive, before
@@ -325,4 +439,77 @@ fn consume_prepared_record(
         Err((_, never)) => match never {},
     };
     (record, outcome, previous, output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analyze::AnalysisSettlement;
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_foundation::budget::{DiagnosticStop, DiagnosticUsage, DiagnosticWarningStream};
+    use fsl_foundation::RequestIndex;
+    use fsl_replay::{IncompleteCause, TerminalValue};
+    use fsl_semantics::model::observation::AdmissionRecord;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    #[trace("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    #[test]
+    fn cached_observation_admission_stops_keep_the_typed_finalizer_refusal() {
+        let index = RequestIndex::new(0);
+        let grant = fsl_foundation::budget::DiagnosticGrant {
+            retained_bytes: 0,
+            scalar_limits: fsl_replay::spine::default_accounting(0),
+            max_candidates: 0,
+        };
+        for incomplete in [false, true] {
+            let admission = AdmissionRecord {
+                catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                fields: BTreeMap::new(),
+                path: Vec::new(),
+                kernel: None,
+            };
+            let stop = if incomplete {
+                DiagnosticStop::AdmissionIncomplete(Box::new(admission))
+            } else {
+                DiagnosticStop::AdmissionRefused(Box::new(admission))
+            };
+            let cause = fsl_foundation::budget::DiagnosticCause::from_native(stop, None, &grant)
+                .expect("the fixture preserves its native admission stop");
+            let stream = DiagnosticWarningStream::Incomplete {
+                warnings: Vec::new(),
+                cause,
+                usage: DiagnosticUsage {
+                    work_units: 0,
+                    retained_bytes: 0,
+                },
+            };
+            let terminal = TerminalRecord::from_value(
+                index,
+                TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked),
+            );
+            let record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
+            let original = record
+                .try_map_terminal(|terminal| {
+                    let terminal = (*terminal)
+                        .try_map_load_buffering_diagnostics(|original| {
+                            assert!(original.is_none());
+                            Ok::<_, (Option<fsl_replay::RecordedDiagnosticStream>, ())>(Some(
+                                stream,
+                            ))
+                        })
+                        .expect("the typed cause takes the canonical terminal field");
+                    Ok::<_, (Box<_>, core::convert::Infallible)>(terminal)
+                })
+                .expect("the original terminal keeps its concrete diagnostic cause");
+            let refusal = finish_projected_native_protocol_record((original, None, None, None))
+                .expect_err("dynamic admission payloads require shared storage");
+            assert!(matches!(
+                refusal,
+                crate::analyze::AnalyzeRefusal::NativeProtocolDiagnostic(
+                    "stream-needs-shared-storage"
+                )
+            ));
+        }
+    }
 }

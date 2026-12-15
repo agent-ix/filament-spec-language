@@ -27,7 +27,7 @@ use fsl_eval::simulation::{
 use fsl_replay::{
     settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
     InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceSettlement, ProofBasis, ProofCertificate, Proviso, ReachedLimit, ReductionCause,
+    ModelTraceObservation, ProofBasis, ProofCertificate, Proviso, ReachedLimit, ReductionCause,
     ResultLabel, SettlementBasis, TerminalValue,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
@@ -392,7 +392,7 @@ fn the_deadlock_item_sees_no_visible_transition_and_reaches_the_terminal_state()
     assert_eq!(plain.prefix.len(), 6);
     assert!(matches!(
         world.replay(counterexample.as_ref().clone()),
-        ModelTraceSettlement::Reproduced { .. }
+        ModelTraceObservation::Reproduced { .. }
     ));
 }
 
@@ -527,7 +527,7 @@ fn fairness_visibility_keeps_the_fair_violation() {
         );
         assert!(matches!(
             fixture.replay(Some(0), counterexample.as_ref().clone()),
-            ModelTraceSettlement::Reproduced { .. }
+            ModelTraceObservation::Reproduced { .. }
         ));
     }
 }
@@ -745,7 +745,7 @@ fn with_no_fairness_the_arming_ample_sets_remain_and_the_violation_is_found() {
             };
             assert!(matches!(
                 fixture.replay(Some(1), counterexample.as_ref().clone()),
-                ModelTraceSettlement::Reproduced { .. }
+                ModelTraceObservation::Reproduced { .. }
             ));
             (
                 counterexample.lasso.as_ref().expect("a lasso").entry,
@@ -862,7 +862,7 @@ fn a_strong_constraint_makes_the_same_writes_visible() {
         };
         assert!(matches!(
             fixture.replay(Some(3), counterexample.as_ref().clone()),
-            ModelTraceSettlement::Reproduced { .. }
+            ModelTraceObservation::Reproduced { .. }
         ));
     }
 }
@@ -936,7 +936,7 @@ fn the_breadth_first_proviso_prevents_ignoring_a_visible_transition() {
     assert_eq!(names, ["step", "step", "bump", "step", "step", "bump"]);
     assert!(matches!(
         fixture.replay(Some(0), counterexample.as_ref().clone()),
-        ModelTraceSettlement::Reproduced { .. }
+        ModelTraceObservation::Reproduced { .. }
     ));
     let plain = fixture
         .run(Some(0), below_two(), Reductions::default())
@@ -981,7 +981,7 @@ fn vector(
             } else {
                 assert!(matches!(
                     fixture.replay(Some(0), counterexample.as_ref().clone()),
-                    ModelTraceSettlement::Reproduced { .. }
+                    ModelTraceObservation::Reproduced { .. }
                 ));
             }
             (
@@ -1204,19 +1204,28 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &world.subject(),
-            &[],
-            &ModelCheckItem::DeadlockFreedom,
-            None,
-            fsl_replay::SmtEncodingLimits::default(),
-        )
-        .expect("the certificate request names the subject's package and clause"),
+        fsl_replay::ModelSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
+                &world.subject(),
+                &[],
+                &ModelCheckItem::DeadlockFreedom,
+                None,
+                fsl_replay::SmtEncodingLimits::default(),
+            )
+            .expect("the certificate request names the subject's package and clause"),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_owner,
-        &Cancel::new(),
-        |_, _| panic!("a reduced outcome settles without a replay"),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -1467,7 +1476,7 @@ fn a_read_free_pure_call_preserves_the_footprint_and_replayed_refutation() {
     for counterexample in [plain, reduced] {
         assert!(matches!(
             fixture.replay(Some(0), *counterexample),
-            ModelTraceSettlement::Reproduced {
+            ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
             }
@@ -1674,8 +1683,8 @@ fn assert_lasso_over(world: &World, reductions: Reductions, over: &str) {
     let replayed = world.replay_clause(0, *counterexample);
     assert!(
         matches!(
-            replayed,
-            ModelTraceSettlement::Reproduced {
+            &replayed,
+            ModelTraceObservation::Reproduced {
                 value: fsl_replay::ModelTraceValue::Truth(false),
                 ..
             }

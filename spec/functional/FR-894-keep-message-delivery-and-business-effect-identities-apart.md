@@ -33,16 +33,19 @@ separate identities, in the protocol system and in the assessment of a
 recorded execution (FR-895). It SHALL never derive one identity from
 another (FSpec FR-051, FR-226).
 
-- **Message identity.** A `send` step's send record (ADR-027 ST-3) is the
-  message identity: the protocol instance, the send node, the thread path and
+- **Message identity.** A `send` step has a `message` occurrence in its
+  transition identity (ADR-027 TS-2). The occurrence consists of the protocol
+  instance, the send node, the thread path and
   the send's occurrence ordinal on that path.
 - **Delivery identity.** A message has one delivery for each copy in its
   queue. The original copy is delivery 0, and each `duplicate` step (ST-5)
   adds the next delivery index to the same message identity. A `receive` step
   binds one delivery: its transition identity carries the message identity
-  and the delivery index.
+  and the decimal delivery index alongside its payload `record`. The new
+  copy’s index is absent from the `duplicate` transition identity.
 - **Business-effect identity.** An `effect` step establishes one business
-  effect of one attempt occurrence. Its occurrence key is the protocol
+  effect of one attempt occurrence. The `effect_occurrence` member has type
+  `effect-occurrence` and accompanies the event’s `record`. Its key is the protocol
   instance, the effect node, the thread path and the occurrence ordinal of
   that node on the path, which advances once per `repeat` iteration. In a
   recorded execution, the effect's key is the observation's FSpec FR-287
@@ -175,6 +178,7 @@ the distinction in a ledger of its own.
 | FR-894-AC-7 | Variant `ChargeLoop`: AC-1's fixture with `run repeat { send Snd via ch; receive Rcv via ch of Snd; attempt Pay; effect Paid of Pay }`, a `repeat` with no maximum. "No `Paid` occurrence is established twice" (`on each` on `present(filament::protocol::effect(ChargeLoop::Paid))`, capture `e`, `not eventually[1, *] holds(filament::protocol::effect(ChargeLoop::Paid) = some(e))`) has no counterexample within `max_depth` 8 and settles `inconclusive` `BoundReached{depth: 8}` in exploration (FR-205-AC-17). Assessed as an identity-claim obligation over a recording with one `Paid` occurrence per iteration it is `satisfied`; over a recording whose second iteration's `Paid` observation is bound to the first iteration's occurrence key under a second business-effect key, both observations read that one occurrence key, so the obligation is `violated` at the second `Paid` observation and the item settles `refuted` there, beside AC-2's `duplicate-business-effect` fact naming both keys. `filament::protocol::delivery(ChargeLoop::Snd)` refuses `ill_typed`/`operator-ineligible` at S3, and the obligation requested over a model subject refuses `invalid_runtime_input`/`invalid-value` naming the read. | Test (TC-2528) |
 | FR-894-AC-8 | Instance scope, over FSpec FR-828-AC-8's fixture: protocol `Once` over the `Fill` model, `activation on each (r: M::Request) when { true }` with `M::Request` an event type whose one field is `id: Int[0, 0]`, channel `ch` `fifo`, capacity 1, `delivery exactly-once-premise`, `run sequence { send Snd via ch; receive Rcv via ch of Snd }`, checked with `max_live_instances` 1, so the second instance starts only after the first is removed, reuses ordinal 0, and sends a message byte-equal to the first's. The obligation `on each` on `present(filament::protocol::message(Once::Rcv))`, capture `m`, `not eventually[1, *] holds(filament::protocol::message(Once::Rcv) = some(m))` has no counterexample, because the obligation instance activated at the first receive reads `none` at the second instance's receive, and EN-1 settles `inconclusive`, cause `instance-bound-reached` (FR-209), never `refuted`; its automaton keys carry the capture vector with `bound` turning `"removed"` and the captured message dropped (FR-338-AC-27). Over a recording of the two runs the identity-claim obligation is `satisfied`. A product that compares raw identities across the two lifetimes refutes the obligation, which this criterion rejects. | Test (TC-2528) |
 | FR-894-AC-9 | `Charge` with `requires temporal Due;`, where `Due` holds `filament::protocol::delivery(Charge::Rcv)`, refuses `invalid_package`/`definition-cycle` at the requirement, naming `Charge` and `Due`, with no package; the same `Due` required by a protocol `Drain` that it does not read checks, and `Due` requested over `Charge`'s protocol subject is admitted. A capture typed `filament::protocol::Message` checks, and a model field typed `filament::protocol::Message` refuses `ill_typed`/`operator-ineligible` at the type. | Test (TC-2528) |
+| FR-894-AC-10 | When a send or effect offers two Boolean payloads in the same state, its two identities differ only in `record` and retain the same `message` or `effect_occurrence` respectively. For one payload on an interval channel [0,1], the send identities instead differ only in `count`. After a duplicate on an unordered channel, the receive identities differ only in `delivery` ("0" or "1"). The duplicate has no top-level `delivery` member. | Test |
 
 ## Dependencies
 

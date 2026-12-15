@@ -411,10 +411,19 @@ A relationship member `relationship r = M::R;` declares the protocol-local name
 `related by r (a, b)` clause on an event node requires the supplied instance of
 that relationship with those two typed ends (FSpec FR-051).
 
-- S3 SHALL resolve `M::R` in the unit's own declaration scope. A name that
-  resolves to no export of the package SHALL refuse with `missing_declaration`/
-  `missing-name` at the name. A name that resolves to an export that is not a
-  relationship SHALL refuse with `invalid_model_binding`/`wrong-export` at the
+- S3 SHALL resolve `M::R` in the protocol's own unit's declaration scope and
+  only in the package selected by `M` there. Root declarations contribute
+  their artifact identifiers; inline relationships contribute the source names
+  defined by FR-056-AC-76, retaining their canonical declaration keys.
+  A target's candidates SHALL be distinct by canonical declaration key and
+  ordered by that key. Neither end's role, the full canonical relationship
+  identity suffix nor display names SHALL supply additional source spellings.
+  A name that resolves to no export of the package SHALL refuse with
+  `missing_declaration`/`missing-name` at the name. Multiple distinct candidates
+  SHALL refuse with `ambiguous_declaration`/`ambiguous-name` at the whole
+  `M::R` target in the protocol's declaring source, retaining every candidate
+  key in key order, before filtering candidates by kind. Exactly one candidate
+  that is not a relationship SHALL refuse with `invalid_model_binding`/`wrong-export` at the
   name, retaining the required kind `relationship`, the actual kind and the
   export's declaration key, as FR-086 refuses a wrong kind. The relationship
   member being checked has no declaration key at S3, so the export's key is

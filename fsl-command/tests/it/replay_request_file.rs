@@ -463,7 +463,7 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
         &crate::negotiation::Fr290,
     ))
     .expect_err("a request package without its name refuses");
-    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let outcome = error.outcome_document();
     let document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
     )
@@ -481,7 +481,7 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
         &crate::negotiation::Fr290,
     ))
     .expect_err("an absent request refuses");
-    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let outcome = error.outcome_document();
     let document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
     )
@@ -616,16 +616,7 @@ fn replay_with_limits_applies_the_callers_settings() {
         .unwrap();
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &accounting)
         .expect_err("zero work refuses before source-observation admission");
-    let envelope = error.value().unwrap();
-    assert_eq!(envelope["code"], "resource_exhausted", "{envelope}");
-    assert_eq!(envelope["cause"], "insufficient-next-charge", "{envelope}");
-    assert!(
-        envelope["message"]
-            .as_str()
-            .unwrap()
-            .contains("Work { limit: 0, consumed: 0, requested: 1 }"),
-        "{envelope}"
-    );
+    assert_replay_output_work(&error);
 
     let mut stage = CommandLimits::replay();
     stage
@@ -633,7 +624,7 @@ fn replay_with_limits_applies_the_callers_settings() {
         .unwrap();
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &stage)
         .expect_err("one token cannot recompile the program");
-    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let outcome = error.outcome_document();
     let document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
     )
@@ -658,7 +649,7 @@ fn replay_with_limits_applies_the_callers_settings() {
     .expect("replay exposes the emit limit");
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &emit)
         .expect_err("one byte cannot hold the recompiled package");
-    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let outcome = error.outcome_document();
     let document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
     )
@@ -725,16 +716,29 @@ fn a_replay_run_applies_or_refuses_each_override() {
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     })
     .expect_err("zero work refuses before source-observation admission");
+    assert_replay_output_work(&error);
+}
+
+fn assert_replay_output_work(error: &fsl_command::command::RunError) {
+    assert_eq!(error.category().exit_code(), 22);
     let envelope = error.value().unwrap();
-    assert_eq!(envelope["code"], "resource_exhausted", "{envelope}");
-    assert_eq!(envelope["cause"], "insufficient-next-charge", "{envelope}");
-    assert!(
-        envelope["message"]
-            .as_str()
-            .unwrap()
-            .contains("Work { limit: 0, consumed: 0, requested: 1 }"),
-        "{envelope}"
+    assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
+    assert_eq!(envelope["cause"], "work-budget-exceeded", "{envelope}");
+    assert_eq!(
+        envelope["details"],
+        json!({
+            "setting": "accounting.work_units", "kind": "work-budget-exceeded",
+            "bound": "0", "actual": "1",
+        })
     );
+    let message = envelope["message"].as_str().unwrap();
+    assert!(message.contains("accounting.work_units"), "{message}");
+    assert!(!message.contains("Work {"), "{message}");
+    let bytes =
+        fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap();
+    let read =
+        fsl_replay::read_outcome_document(&bytes).expect("the replay limit meets the schema");
+    assert_eq!(read.diagnostics()[0]["details"], envelope["details"]);
 }
 
 /// FR-255 Behavior 15: the caller's stage setting replaces the replay
@@ -843,7 +847,7 @@ fn a_noncanonical_replay_package_refusal_message_names_the_reason() {
         &crate::negotiation::Fr290,
     ))
     .expect_err("a noncanonical package refuses");
-    let outcome = error.outcome_document(fsl_replay::Operation::Replay);
+    let outcome = error.outcome_document();
     let document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap(),
     )

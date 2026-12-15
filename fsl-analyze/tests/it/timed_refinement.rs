@@ -73,7 +73,7 @@ fn steps(counterexample: &TemporalCounterexample) -> Vec<(String, Rational)> {
 }
 
 /// EN-6's safety half of `world`'s one refinement.
-pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<&'static str> {
+pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
     check_timed_refinement(safety_request(world), &Cancel::new())
         .expect("EN-6 takes the refinement")
         .safety
@@ -88,14 +88,41 @@ pub(crate) fn replay_request<'w, 'r>(
     fsl_replay::RefinementReplayRequest {
         cancel,
         subject: fsl_replay::SimulationCertificateRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             concrete: fsl_replay::checked_subject(&world.concrete_request(), Vec::new())
                 .expect("the native concrete timed subject"),
             refinement: fsl_replay::RefinementRead::name(&the_refinement(world)).to_owned(),
             abstract_initial: abstract_initial.into(),
         },
-        abstract_protocol_binding: None,
         limits: fsl_replay::ModelCheckLimits::default(),
         retained: None,
+    }
+}
+
+/// Original package acquisition data beside this fixture's native selection.
+pub(crate) fn settlement_proof_data(
+    world: &Refining,
+) -> fsl_replay::settle::zone_check::TimedRefinementProofData {
+    let (_, abstract_package) = refinement_provisions(world);
+    fsl_replay::settle::zone_check::TimedRefinementProofData {
+        max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        emission_selections: fsl_replay::spine::request_model_selections(&world.package),
+        abstract_package: Ok(abstract_package),
+    }
+}
+
+/// One concrete refinement selection for both proof and trace settlement.
+pub(crate) fn settlement_request<'a, 'p, 'r>(
+    world: &Refining,
+    replay: &'a fsl_replay::RefinementReplayRequest<'p, 'r>,
+) -> fsl_replay::settle::zone_check::TimedRefinementSettlementRequest<'a, 'p, 'r> {
+    fsl_replay::settle::zone_check::TimedRefinementSettlementRequest {
+        replay,
+        proof: settlement_proof_data(world),
+        obligation: obligation(world),
+        limits: fsl_replay::CertificateCheckLimits::default(),
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
     }
 }
 
@@ -750,6 +777,7 @@ pub(crate) fn replay_attempt(
             &filament_exact::Cancel::new(),
         ),
         payload,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
     )
 }
 
@@ -835,6 +863,7 @@ fn a_timed_refinement_counterexample_with_an_early_step_is_refused() {
             &filament_exact::Cancel::new()
         ),
         &counterexample,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
     )
     .is_err());
 }
@@ -1036,7 +1065,7 @@ fn undo_world_with(retried: bool, invariant: bool, idle: bool) -> Refining {
 }
 
 /// The time-lock-freedom item of `world`'s concrete model.
-fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<&'static str> {
+fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
     let system = ModelSystem::new(world.concrete_request()).expect("the system admits");
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     check_timed_model(
@@ -1044,7 +1073,7 @@ fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<&'static str> {
             subject: &timed,
             item: ZoneCheckItem::TimeLockFreedom,
             obligation: ItemObligation {
-                subject: "timed-refinement",
+                subject: serde_json::Value::String("timed-refinement".to_owned()),
                 kind: ObligationKind::TimeLockFreedom,
                 reductions: ObligationReductions::default(),
             },
@@ -1228,16 +1257,11 @@ fn analyzed_with_reference_budget(
     let mut replay = replay_request(world, vec![world.abstract_initial.clone()], &replay_cancel);
     replay.subject.concrete = fsl_replay::checked_subject(&request.concrete, Vec::new())
         .expect("the original timed subject and its reference ledger");
-    let mut certificate = certificate_request(world);
-    certificate.subject = fsl_replay::checked_subject(&request.concrete, Vec::new())
-        .expect("the certificate retains the same reference ledger");
     let item = TimedRefinementItem {
         request,
-        certificate,
+        certificate: settlement_proof_data(world),
         certificate_limits: fsl_replay::CertificateCheckLimits::default(),
-        replay: Box::new(move |payload, _cancel, _owner| {
-            replay_timed_refinement_trace(&replay, payload)
-        }),
+        replay,
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,

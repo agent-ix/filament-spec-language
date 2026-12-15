@@ -857,14 +857,23 @@ fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
 #[trace("FR-087-AC-13", "TC-379")]
 #[test]
 fn e3_resolves_an_imported_name_only_through_its_qualifier() {
+    use fsl_semantics::check::CheckCause;
+
     let geometry = library("test/geometry", "geometry", F);
     let dependencies = input(vec![geometry]);
     let unqualified = "import \"test/geometry\";\n".to_owned();
     let qualified = import("test/geometry", "l");
-    for (declaration, call, name) in [
-        (&unqualified, "f(y)", "f"),
-        (&unqualified, "geometry::f(y)", "geometry::f"),
-        (&qualified, "l::Q(y)", "Q"),
+    // An unbound qualifier leaves the whole source name unresolved.
+    // Once the alias binds, lookup in the selected library sees only Q.
+    for (declaration, call, name, segments) in [
+        (&unqualified, "f(y)", "f", None),
+        (
+            &unqualified,
+            "geometry::f(y)",
+            "geometry::f",
+            Some(["geometry", "f"]),
+        ),
+        (&qualified, "l::Q(y)", "Q", None),
     ] {
         let source = unit(&format!(
             "{declaration}function p using v(y: Int[0, 9]): Boolean pure {{ {call} }}\n"
@@ -875,21 +884,14 @@ fn e3_resolves_an_imported_name_only_through_its_qualifier() {
         let CompileRefusal::Check { refusals } = &*refusal else {
             panic!("{call}: expected a check refusal, got {refusal:?}");
         };
-        let missing_name_matches = if call.contains("::") {
-            matches!(
-                refusals[0].cause.as_ref(),
-                fsl_semantics::check::CheckCause::MissingQualifiedName(missing)
-                    if missing.name == call.split('(').next().unwrap_or_default()
-                        && missing.segments.iter().map(String::as_str).collect::<Vec<_>>()
-                            == call.split('(').next().unwrap_or_default().split("::").collect::<Vec<_>>()
-            )
-        } else {
-            matches!(
-                refusals[0].cause.as_ref(),
-                fsl_semantics::check::CheckCause::MissingName(missing) if missing == name
-            )
-        };
-        assert!(missing_name_matches, "{call}: {:?}", refusals[0].cause);
+        match (segments, refusals[0].cause.as_ref()) {
+            (Some(expected), CheckCause::MissingQualifiedName(missing)) => {
+                assert_eq!(missing.name, name, "{call}");
+                assert_eq!(missing.segments.as_ref(), expected, "{call}");
+            }
+            (None, CheckCause::MissingName(missing)) => assert_eq!(missing, name, "{call}"),
+            (_, cause) => panic!("{call}: expected missing {name}, got {cause:?}"),
+        }
         assert_eq!(refusals[0].cause.cause(), Some("missing-name"), "{call}");
     }
 }

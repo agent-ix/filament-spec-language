@@ -58,7 +58,7 @@ fn with_provider_context(path: &std::path::Path, overrides: &RequestOverrides<'_
             Some(document) => Outcome::from_document(document, result.exit_code),
             None => Outcome::from_value(result.value.as_value(), result.exit_code),
         },
-        Err(error) => Outcome::refusal(&error, fsl_replay::Operation::Execute),
+        Err(error) => Outcome::refusal(&error),
     }
 }
 
@@ -1045,7 +1045,7 @@ fn source_byte_stage_limit_is_reached() {
 /// FR-640-AC-14 (`--clocks`): a request that carries `clocks` and is also
 /// handed the override refuses `invalid-request` at stage `request`, exit 20.
 #[test]
-#[trace("FR-640-AC-14")]
+#[trace("FR-640-AC-14", "FR-287-AC-15")]
 fn clocks_given_twice_refuse() {
     let case = Case::new();
     let path = finite_window(&case, [0, 0, 1], false);
@@ -1060,7 +1060,7 @@ fn clocks_given_twice_refuse() {
         ..RequestOverrides::default()
     };
     let outcome = run(&path, RunLimits::default(), &overrides);
-    outcome.refused("execute", 20, "invalid-request");
+    outcome.refused("monitor", 20, "invalid-request");
     assert!(
         outcome.document["last_stage"].is_null(),
         "{}",
@@ -1213,7 +1213,7 @@ fn clause_overrides_reach_accounting_and_stages(extracted: bool) {
         "{document}"
     );
 
-    // A caller's clocks beside the request's own are refused on this path too.
+    // The clause has been admitted before the caller's clocks conflict with its own.
     let mut doubled = job.clone();
     doubled["request"]["clocks"] = json!({});
     let clocks = RawValue::from_string("{}".to_owned()).unwrap();
@@ -1225,7 +1225,7 @@ fn clause_overrides_reach_accounting_and_stages(extracted: bool) {
             ..Default::default()
         },
     )
-    .refused("execute", 20, "invalid-request");
+    .refused("monitor", 20, "invalid-request");
 
     // Just-enough caller limits (the published defaults, supplied explicitly)
     // leave the result exactly as it is without overrides.
@@ -1295,7 +1295,7 @@ fn clause_observation_document_limit_names_input_bytes() {
 /// FR-640-AC-14, FR-651-AC-1: an ordinary clause run honors the caller's
 /// accounting, S1 stage limits and clocks, and a just-enough limit completes.
 #[test]
-#[trace("FR-640-AC-14", "FR-651-AC-1")]
+#[trace("FR-640-AC-14", "FR-651-AC-1", "FR-287-AC-15")]
 fn caller_overrides_reach_ordinary_clause_runs() {
     clause_overrides_reach_accounting_and_stages(false);
 }
@@ -1303,7 +1303,7 @@ fn caller_overrides_reach_ordinary_clause_runs() {
 /// The same caller overrides reach an extracted Markdown clause run.
 #[cfg(feature = "filament-extraction")]
 #[test]
-#[trace("FR-640-AC-14", "FR-651-AC-1")]
+#[trace("FR-640-AC-14", "FR-651-AC-1", "FR-287-AC-15")]
 fn caller_overrides_reach_extracted_clause_runs() {
     clause_overrides_reach_accounting_and_stages(true);
 }

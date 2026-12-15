@@ -14,8 +14,8 @@ use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity,
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
-    ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject, ModelTraceValue, ReplayLimits,
-    ReplayRefusal, TemporalCounterexample,
+    ModelTraceObservation, ModelTraceReplayResult, ModelTraceSubject, ModelTraceValue,
+    ReplayLimits, ReplayRefusal, TemporalCounterexample,
 };
 use ix_trace_rs::trace;
 
@@ -78,14 +78,14 @@ fn the_update_lasso_is_false_under_weak_and_refused_unfair_under_weak_each() {
     let weak_constraint = weak.extra.clauses[0].fairness().to_vec();
     assert_eq!(weak_constraint.len(), 1);
     assert_eq!(lasso_payload.fairness, weak_constraint);
-    match replay(&weak, lasso_payload.clone()).expect("a fair lasso replays") {
-        ModelTraceReplayResult {
-            settlement:
-                ModelTraceSettlement::Reproduced {
-                    value: ModelTraceValue::Truth(false),
-                    trace_position,
-                },
-            ..
+    match replay(&weak, lasso_payload.clone())
+        .expect("a fair lasso replays")
+        .into_observations()
+        .0
+    {
+        ModelTraceObservation::Reproduced {
+            value: ModelTraceValue::Truth(false),
+            trace_position,
         } => assert_eq!(trace_position, Some(0)),
         other => panic!("expected a reproduction at position 0, got {other:?}"),
     }

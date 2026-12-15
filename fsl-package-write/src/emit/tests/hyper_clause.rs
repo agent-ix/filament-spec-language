@@ -1192,8 +1192,8 @@ fn a_universal_package_hyper_form_rebuilds_equal_from_emitted_facts() {
 /// FR-400-AC-70 (package route): a clause rebuilt from its emitted facts
 /// returns the fairness-preserving copy group recorded here. Each route
 /// numbers atoms in its own formula order, so the permutations are the
-/// route's own; the classes are the source clause's. The package route reads
-/// no fairness set, so no clause here has one and the group is the clause's
+/// route's own; the classes are the source clause's. These fixtures have
+/// no fairness set, so the group is the clause's
 /// copy group.
 #[trace("FR-400-AC-70")]
 #[test]
@@ -2594,4 +2594,178 @@ fn wrapper_slots_take_levels_in_byte_name_order_with_over_first() {
     let other = slots.get("slot_se_sn").expect("the slot e@n");
     assert_eq!(binding(&other["body"], "level")["value"], "1");
     admitted(&built);
+}
+
+/// The two aliases both declare ConfigVersion::step. A valid reference to
+/// the wrong model must fail at the quantifier that uses it, before the
+/// caller can reconstruct a clause.
+#[trace("FR-940-AC-82")]
+#[test]
+fn package_hyper_fairness_refuses_a_foreign_owner_non_operation_or_missing_name() {
+    use filament_contract_model::{
+        CheckedPackageRefusalCause as Cause, CheckedPackageRefusalCode as Code,
+    };
+
+    let built = build(
+        INFINITE,
+        &["S", "N"],
+        "hyper Fair using t over behaviours (d: S::ConfigVersion, e: N::ConfigVersion) \
+         forall trace s of S fair weak S::ConfigVersion::step; \
+         forall trace n of N fair weak N::ConfigVersion::step; \
+         { always holds(d.versionNumber @ s <= e.versionNumber @ n) }",
+    );
+    let packages = packages_of(&built.documents);
+    let admit = |wire: &Value| {
+        crate::admit_checked_package(&jcs(wire), &packages, crate::V2ReadLimits::fixture())
+    };
+    admit(&built.wire).expect("both operations belong to their own model");
+    let index = |node: &Value| {
+        nodes(&built.wire)
+            .iter()
+            .position(|candidate| candidate == node)
+            .unwrap()
+    };
+    let claim = index(hyper_node(&built.wire));
+    let pointer = format!("/semantic_graph/nodes/{claim}/body/members/3/value/members/0/members/3");
+    let other = format!("/semantic_graph/nodes/{claim}/body/members/3/value/members/1/members/3");
+    let first = built.wire.pointer(&pointer).unwrap();
+    let second = built.wire.pointer(&other).unwrap();
+    assert_ne!(target(first), target(second));
+    let operation = index(node_via(&built.wire, first));
+    let mut foreign = built.wire.clone();
+    *foreign.pointer_mut(&pointer).unwrap() = second.clone();
+    *foreign.pointer_mut(&other).unwrap() = first.clone();
+    let changed = |key: &str, value: &str| {
+        let mut wire = built.wire.clone();
+        wire["semantic_graph"]["nodes"][operation]["body"]["operation"]["member"]["target"][key] =
+            json!(value);
+        wire
+    };
+    for (wire, code, cause) in [
+        (
+            foreign,
+            Code::InvalidModelBinding,
+            Cause::MalformedDeclaration,
+        ),
+        (
+            changed("kind", "hybrid_transition"),
+            Code::InvalidModelBinding,
+            Cause::MalformedDeclaration,
+        ),
+        (
+            changed("name", "Absent"),
+            Code::MissingDeclaration,
+            Cause::MissingName,
+        ),
+    ] {
+        assert_eq!(
+            strict_verdict(&built, &wire),
+            Some((format!("{code:?}"), pointer.clone()))
+        );
+        let refusal =
+            admit(&wire).expect_err("strict package admission must refuse the quantifier");
+        assert_eq!(refusal.code, fsl_foundation::Code::InvalidPackage);
+        assert_eq!(refusal.cause, Some(cause));
+        assert_eq!(refusal.pointer.as_deref(), Some(pointer.as_str()));
+    }
+}
+
+/// Checked order is observable independently of the sorted identity prefix
+/// and the two copy groups. X and Y name distinct effective operations.
+#[trace("FR-940-AC-82")]
+#[test]
+fn package_hyper_fairness_keeps_order_and_only_swaps_equal_sets_before_reduction() {
+    use filament_semantic_value::fairness::{
+        FairnessConstraint, FairnessGranularity, FairnessKind,
+    };
+
+    let x = "fair weak V::ConfigVersion::step;";
+    let y = "fair strong each V::ConfigVersion::attemptUpdate;";
+    let whole = "fair strong whole V::ConfigVersion::attemptUpdate;";
+    let xy = format!("{x} {y}");
+    let yx = format!("{y} {x}");
+    let check = |a: &str, b: &str, symmetric: bool| {
+        let declaration = format!(
+            "hyper Equal using t over behaviours (c: V::ConfigVersion) \
+             forall trace a of V {a} forall trace b of V {b} \
+             {{ always holds(c.versionNumber @ a = c.versionNumber @ b) }}"
+        );
+        let built = build(INFINITE, &["V"], &declaration);
+        let source = &built.clauses[0].0;
+        let package = admitted(&built);
+        let root = hyper_roots(&package).expect("hyper roots").remove(0);
+        supplied_hyper(&built, &package, |bare| {
+            let form = bare
+                .hyper_clause_form(root.occurrence())
+                .expect("ordered quantifiers");
+            if symmetric && !a.is_empty() {
+                let mut stale = form.clone();
+                // Keep both two-member sets and the supplied swap intact.
+                // Change only b's strong each Y to strong whole.
+                assert_eq!(stale.copy_group.classes().len(), 1);
+                assert_eq!(stale.copy_group.generators().len(), 1);
+                assert_eq!(stale.quantifiers[0].fairness.len(), 2);
+                assert_eq!(stale.quantifiers[1].fairness.len(), 2);
+                let member = stale.quantifiers[1]
+                    .fairness
+                    .iter_mut()
+                    .find(|constraint| constraint.operation().name() == "attemptUpdate")
+                    .expect("Y in b's set");
+                assert_eq!(member.kind(), FairnessKind::Strong);
+                assert_eq!(member.granularity(), FairnessGranularity::Each);
+                *member = FairnessConstraint::new(
+                    member.kind(),
+                    member.operation().clone(),
+                    FairnessGranularity::Whole,
+                );
+                assert!(matches!(
+                    fsl_semantics::source::package_hyper_clause(stale, &built.types, 1_000_000),
+                    Err(fsl_semantics::check::PackageClauseRefusal::Shape)
+                ));
+            }
+            let (rebuilt, _) =
+                fsl_semantics::source::package_hyper_clause(form, &built.types, 1_000_000)
+                    .expect("package hyper clause");
+            assert_eq!(source.identity().prefix(), rebuilt.identity().prefix());
+            for (before, after) in source.quantifiers().iter().zip(rebuilt.quantifiers()) {
+                assert_eq!(before.fairness(), after.fairness());
+            }
+            for clause in [source, &rebuilt] {
+                for (group, swap) in [
+                    (clause.copy_group(), symmetric),
+                    (
+                        clause.fairness_preserving_copy_group(),
+                        a.is_empty() && b.is_empty(),
+                    ),
+                ] {
+                    let classes = if swap {
+                        vec![vec!["a".to_owned(), "b".to_owned()]]
+                    } else {
+                        vec![]
+                    };
+                    assert_eq!(group.classes(), classes);
+                    assert_eq!(group.generators().len(), usize::from(swap));
+                }
+            }
+        });
+        source.clone()
+    };
+    let forward = check(&xy, &yx, true);
+    let reverse = check(&yx, &xy, true);
+    let repeat = check(&format!("{x} {y} {x}"), &yx, true);
+    assert_eq!(forward.identity().prefix(), reverse.identity().prefix());
+    assert_eq!(forward.identity().prefix(), repeat.identity().prefix());
+    let ordered = forward.quantifiers()[0].fairness();
+    assert_eq!(ordered.len(), 2);
+    assert_eq!(repeat.quantifiers()[0].fairness(), ordered);
+    assert_eq!(
+        reverse.quantifiers()[0].fairness(),
+        &[ordered[1].clone(), ordered[0].clone()]
+    );
+    let left = check(&xy, x, false);
+    let right = check(x, &xy, false);
+    assert_ne!(left.identity().prefix(), right.identity().prefix());
+    let changed = check(&xy, &format!("{x} {whole}"), false);
+    assert_ne!(forward.identity().prefix(), changed.identity().prefix());
+    check("", "", true);
 }

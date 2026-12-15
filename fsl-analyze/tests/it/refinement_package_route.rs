@@ -148,6 +148,8 @@ fn request<'a>(
     claimed: &str,
 ) -> SimulationCertificateRequest<'a> {
     SimulationCertificateRequest {
+        concrete_protocol_binding: None,
+        abstract_protocol_binding: None,
         concrete: fsl_analyze::analyze::checked_subject(&concrete(world, input), Vec::new())
             .expect("the concrete input names its package"),
         refinement: claimed.to_owned(),
@@ -163,6 +165,8 @@ fn certificate(
 ) -> SimulationCertificate {
     let checked = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement,
@@ -172,7 +176,6 @@ fn certificate(
             },
             abstract_package: input,
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -209,6 +212,8 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
     let seed = FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid seed");
     let checked = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: Some(FingerprintOptions {
                 bits: FingerprintBits::Bits64,
                 seed,
@@ -221,7 +226,6 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -383,6 +387,8 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
     let twin = twin_refinement(&world);
     let checked = check_refinement(
         RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            abstract_protocol_binding: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             refinement: &twin,
@@ -392,7 +398,6 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
             },
             abstract_package: world.package(),
             abstract_initial: vec![world.abstract_initial()].into(),
-            abstract_protocol_binding: None,
             max_depth: None,
             limits: ModelCheckLimits::default(),
             retained: None,
@@ -404,6 +409,8 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
         panic!("the twin refinement's safety half holds");
     };
     let claim = |claimed: &str| SimulationCertificateRequest {
+        concrete_protocol_binding: None,
+        abstract_protocol_binding: None,
         concrete: fsl_analyze::analyze::checked_subject(
             &world.concrete_request(UNLIMITED),
             Vec::new(),

@@ -32,8 +32,8 @@ pub(crate) use crate::internal::read::{
 pub(crate) use crate::read::{
     checked_package_refusal_code, hyper_roots, resolve_hyper_root, resolve_schedulability_root,
     resolve_state_graph_root, schedulability_roots, state_graph_roots, AdmittedPackages,
-    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardPart, CheckedGuardQuantifier,
-    CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
+    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
+    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
     ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, HyperRoot,
     HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep, SchedulabilityRoot,
     SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode, TimedLiteralTypes,
@@ -61,7 +61,8 @@ pub mod selected_rows;
 pub use clause_root::emitted_identity as emitted_clause_identity;
 pub(crate) use clause_root::resolve_clause_root_base;
 pub use clause_root::{
-    clause_roots, resolve_clause_root, retained_temporal_over, ClauseRoot, ClauseRootUnresolved,
+    clause_roots, resolve_clause_root, retained_temporal_over, validate_temporal_clock_selection,
+    ClauseRoot, ClauseRootUnresolved,
 };
 mod hybrid;
 #[cfg(all(test, not(feature = "test-support")))]

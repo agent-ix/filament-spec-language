@@ -33,7 +33,7 @@ use fsl_foundation::ReductionKind;
 use fsl_replay::{
     settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
     InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceSettlement, ModelTraceValue, ProofBasis, ReachedLimit, ReductionCause, ResultLabel,
+    ModelTraceObservation, ModelTraceValue, ProofBasis, ReachedLimit, ReductionCause, ResultLabel,
     RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal, TerminalValue,
     UnavailabilityCause, UndefinedLocus,
 };
@@ -1126,7 +1126,7 @@ fn an_authored_clauses_letter_is_read_before_a_state_constraint() {
     assert!(matches!(claimed.site.locus, UndefinedLocus::Atom(_)));
     assert_eq!(claimed.site.position, 2);
     assert!(matches!(world.replay_clause(0, payload.clone()),
-        ModelTraceSettlement::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
+        ModelTraceObservation::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
             if actual == claimed && trace_position == payload.trace_position()));
     let mut at_constraint = payload.clone();
     let mut constrained = claimed;
@@ -1134,7 +1134,7 @@ fn an_authored_clauses_letter_is_read_before_a_state_constraint() {
     at_constraint.kind = CounterexampleKind::UndefinedEvaluation(constrained);
     assert!(matches!(
         world.replay_clause(0, at_constraint),
-        ModelTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Verdicts { .. })
+        ModelTraceObservation::Inconclusive(fsl_replay::DisagreementCause::Verdicts { .. })
     ));
 }
 
@@ -1191,7 +1191,7 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
         UndefinedLocus::Constraint("Odd".to_owned())
     );
     assert!(matches!(world.replay(counterexample.clone()),
-        ModelTraceSettlement::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
+        ModelTraceObservation::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
             if actual == *claimed && trace_position == counterexample.trace_position()));
     match world.run(
         Some(0),
@@ -1649,19 +1649,28 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
     let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
     settle_model_check(
         outcome,
-        &ModelCheckLimits::default(),
-        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &world.subject(),
-            &[],
-            &ModelCheckItem::DeadlockFreedom,
-            None,
-            fsl_replay::SmtEncodingLimits::default(),
-        )
-        .expect("the certificate request names the subject's package and clause"),
+        fsl_replay::ModelSettlementRequest {
+            limits: &ModelCheckLimits::default(),
+            certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                fsl_analyze::analyze::checked_model_subject,
+                &world.subject(),
+                &[],
+                &ModelCheckItem::DeadlockFreedom,
+                None,
+                fsl_replay::SmtEncodingLimits::default(),
+            )
+            .expect("the certificate request names the subject's package and clause"),
+            cancel: &Cancel::new(),
+            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            reading: None,
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "test",
+                    "proof-replay-not-demanded",
+                ),
+            )),
+        },
         &mut output_admission,
-        &Cancel::new(),
-        |_, _| panic!("a reduced outcome settles without a replay"),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -1841,12 +1850,10 @@ fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
         let positions = world.positions(counterexample);
         assert_eq!(positions.last().map(|state| value(state, "a")), Some(2));
         assert!(matches!(world.replay_clause(0, counterexample.clone()),
-            ModelTraceSettlement::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
+            ModelTraceObservation::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
                 if actual == *evaluation && trace_position == counterexample.trace_position()));
     }
-    let (record, replay_calls) =
-        world.settle_clause_with_replay_count(0, undefined(), reduced, &mut output_owner);
-    assert_eq!(replay_calls, 1, "the settlement replay callback runs once");
+    let record = world.settle_clause(0, undefined(), reduced, &mut output_owner);
     assert!(matches!(
         record.value.native_value(),
         TerminalValue::Refuted
@@ -1879,7 +1886,7 @@ fn a_reduced_prefix_concretises_to_a_subject_path() {
     assert_eq!(states.last(), Some(&(2, 2, 2)));
     assert!(matches!(
         world.replay(violation(&reduced).clone()),
-        ModelTraceSettlement::Reproduced {
+        ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None
         }

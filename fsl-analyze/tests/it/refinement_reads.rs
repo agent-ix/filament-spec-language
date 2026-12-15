@@ -147,6 +147,7 @@ fn verdict(
     let (pre, post) = (pre(&systems.concrete), post(&systems.concrete));
     let (transition, reached) = step_between(&systems, &pre, &post);
     let position = RefinementPosition {
+        concrete_protocol: None,
         history: initial_history(&world.refinement(), &systems.concrete, &pre),
         concrete: pre,
         abstract_states: vec![systems
@@ -170,7 +171,7 @@ fn verdict(
         &position,
         &ConcreteStep {
             position: 1,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
     )

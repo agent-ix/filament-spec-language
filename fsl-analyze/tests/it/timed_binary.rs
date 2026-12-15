@@ -57,9 +57,12 @@ mod probabilistic_request_support;
 mod provider_schema_support;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
+mod qualified_time_owner;
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_fixture;
 mod time_lock_item;
+mod time_owner_per_unit;
+mod time_owner_refusal_region;
 mod timed_admitted_program_route;
 mod timed_hidden_candidates;
 mod timed_probability_checker;

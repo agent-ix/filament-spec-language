@@ -103,11 +103,31 @@ undefined violation without accepting an undefined success or true violation.
   either boundary, the item SHALL stop there and settle `incomplete` with
   cause `cancelled` and the original source. Setup follows FR-255's
   charging and cancellation rules.
+- **Strict input.** The reader SHALL reject duplicate member names at every
+  depth before constructing the replay prefix. Compare names after JSON
+  decoding. A duplicate is `invalid_runtime_input`/`duplicate-member`
+  at the repeated member, with the step position when inside the prefix.
+  All defect pointers use RFC 6901, encoding `~` as `~0` and `/` as `~1`
+  within a member name. Nested transition and send-record objects use
+  the same closed member tables as their writers (FSpec FR-425 and FR-426).
+  A well-shaped but disabled step remains a replay decision.
+- **Provision.** A supplied trace SHALL declare its own `identity` object,
+  even when the request states a matching identity. The object contains
+  exactly two nonempty strings, `authority` and `identity`.
+  The command loader applies this rule to
+  the document declaration and any stated identity before resolving items,
+  reporting `invalid-request` at the offending provision member. A caller
+  supplying the trace directly receives the corresponding document defect.
 - **Replay.** A trace that reads SHALL then be replayed step by step as FR-217
   replays a counterexample. A step that is stale or not enabled at its
-  pre-state, or whose recorded post-state or send record differs from the
+  pre-state, or whose recorded post-state, send record or finish summary differs from the
   replayed one, SHALL settle the item `declined` `invalid-input`, diagnostic
   `invalid_runtime_input`/`invalid-value`, `details.position` that step.
+- **Finish summary.** The trace reader SHALL require a `recovery_summary`
+  string on each `finish` wrapper and reject it elsewhere, including inside
+  `transition` (FR-217-AC-12). Its values are `pending`, `untriggered`,
+  `recovered`, `partially-recovered` and `unrecovered` (FSpec FR-736).
+  A string outside this set is `invalid-value`.
 - **Bare claim.** When every step replays, no protocol expression is
   undefined at a replayed state, and the clause states no temporal formula,
   the item SHALL settle `proved` over the trace. The trace need not
@@ -259,7 +279,12 @@ The order fixture is FR-636's.
 | FR-941-AC-6 | The trace of AC-1 with step 1's `post_state.key` written `AB`, whose unused trailing bits are not zero, settles `declined` `invalid-input`, `invalid_runtime_input`/`invalid-value`, `details.position` 1, `details.path` `/prefix/1/post_state/key`; the same bad key in step 2 behind a stale step 0 reports the step-2 defect, not the stale step. | Test (TC-2621) |
 | FR-941-AC-7 | The worked canonical requirement selection, in both authored orders, reports the first `violated` or `undefined` clause in the admitted resolved-key order: with `K_F < K_U`, `Fails`'s position-0 `violated` disposition and formula counterexample, never `Undefined`'s diagnostic; with the opposite key order, `Undefined`'s position-0 undefined-evaluation locus and division-by-zero cause. Source and source-deleted package intakes select the same clause and evidence in each case; a preceding pending clause does not mask a later refutation, and all-holding requirements still settle `proved`. | Test |
 | FR-941-AC-8 | Source and admitted-package finite replay publish FSpec FR-520-AC-20's exact generic dispositions for empty, nonterminal and complete bare traces, malformed and stale traces, and undefined protocol expressions, without a synthetic temporal row. The shared reader round-trips the generic undefined violation and rejects the same undefined outcome as success, with truth true or with an added refusal. Required formulas retain their actual complete temporal disposition; terminal records, trace/step counts, counterexamples and replay status remain unchanged. | Test |
-| FR-941-AC-9 | On each of the source and admitted-package routes, a caller's `Cancel` tripped before instance enumeration stops enumeration. Tripped instead before replay of a selected instance, it stops that replay. At all four boundaries the item settles `incomplete` with `cancelled` and preserves `Requested` and `Deadline` in separate runs. | Test |
+| FR-941-AC-9 | The supplied `Placed`, `Got`, `Ship` trace with `recovery_summary` equal to `untriggered` on the finish wrapper replays. Removing the member, placing it on `Got` or supplying null declines with `missing-member`, `unknown-member` or `wrong-value-kind` respectively at that member. Substituting `recovered` declines with `invalid-value` at the finish position. | Test |
+| FR-941-AC-10 | Given a stale receive followed by a send, removing the send's message path or record channel, adding a member to its thread or send record, or mistyping its message ordinal or record payload declines the item before replay. The cause is respectively `missing-member`, `unknown-member` or `wrong-value-kind` at position 1 and the exact nested pointer. An interval send with one entry replays. Removing the transition count or the entry outcome instead declines at the missing member. A Boolean delivery in a displaced entry, an operation on `cfail` or an extra member of its actor’s object type declines at that nested pointer. | Test |
+| FR-941-AC-11 | Repeating `prefix` at the document root or repeating the first transition's `step` through an escaped spelling declines with `duplicate-member` at `/prefix` or `/prefix/0/transition/step`. Only the latter has position 0. | Test |
+| FR-941-AC-12 | A trace missing its identity object refuses the request at `/documents/<index>/identity` with or without a stated identity. Direct reading reports `missing-member` at `/identity`. Equal declared and stated identities are accepted. An empty `authority` or `identity` in a provisioned trace refuses the request at `/documents/<index>/identity/<label>`. Direct reading reports `invalid-value` at `/identity/<label>`. | Test |
+| FR-941-AC-13 | The extra root member `extra/name` declines with `unknown-member` at `/extra~1name`. The extra first step member `extra~1name` declines at `/prefix/0/extra~01name` with position 0. | Test |
+| FR-941-AC-14 | On each of the source and admitted-package routes, a caller's `Cancel` tripped before instance enumeration stops enumeration. Tripped instead before replay of a selected instance, it stops that replay. At all four boundaries the item settles `incomplete` with `cancelled` and preserves `Requested` and `Deadline` in separate runs. | Test |
 
 ## Dependencies
 

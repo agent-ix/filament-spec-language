@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use super::{Execution, Failure, Inputs};
 
+#[implements("FR-287-AC-15")]
 #[implements("FR-350-AC-45")]
 pub(super) fn execute(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execution, Failure> {
     let (file, bytes) =
@@ -60,7 +61,7 @@ pub(super) fn execute(inputs: &Inputs<'_>, operands: &[String]) -> Result<Execut
         Ok(result) => result
             .outcome
             .ok_or_else(|| Failure::decode("", "export route returned no lifecycle outcome"))?,
-        Err(error) => error.outcome_document(fsl_replay::Operation::Export),
+        Err(error) => error.outcome_document(),
     };
     super::from_document(outcome, None)
 }

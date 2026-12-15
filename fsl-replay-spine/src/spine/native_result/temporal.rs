@@ -78,36 +78,12 @@ const RETAINED_IDENTITIES_SETTING: &str = "monitor.retained_identities";
 /// family reason with the empty payload (the outcome carries no `fields`).
 #[doc(hidden)]
 pub fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
-    use filament_exact::Undefined;
-    use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
-    let kernel = [
-        Undefined::DivisionByZero,
-        Undefined::IeeeNotFinite,
-        Undefined::EmptyReduction,
-        Undefined::NoneValue,
-        Undefined::NoElement,
-        Undefined::SumOutOfDomain,
-        Undefined::MalformedNumber,
-    ]
-    .into_iter()
-    .find(|undefined| crate::spine::kernel_undefined_reason(undefined.clone()) == reason)
-    .map(TemporalUndefinedCause::Kernel);
-    kernel.or_else(|| {
-        [
-            UndefinedReason::PreconditionFalse,
-            UndefinedReason::AbsentKey,
-            UndefinedReason::IncompleteClosure,
-            UndefinedReason::OnlyNotOne,
-        ]
-        .into_iter()
-        .find(|family| family.as_str() == reason)
-        .map(|reason| {
-            TemporalUndefinedCause::Family(UndefinedRecord {
-                reason,
-                fields: BTreeMap::new(),
-            })
-        })
-    })
+    use fsl_eval::temporal::UndefinedCause;
+    match fsl_replay_base::shared_wire::diagnostic::read_undefined_reason(reason)? {
+        UndefinedCause::Kernel(cause) => Some(TemporalUndefinedCause::Kernel(cause)),
+        UndefinedCause::Family(record) => Some(TemporalUndefinedCause::Family(record)),
+        UndefinedCause::InsufficientData(_) => None,
+    }
 }
 
 fn counterexample_wire(

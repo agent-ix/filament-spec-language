@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::state_graph_settle::{transact, OwnedInstance};
-use crate::terminal_two_models::handoff_package;
+use crate::model_settle_support::handoff_package;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::simulation::model::{PackageModelInput, TerminalClass};
 use fsl_replay::{GraphReplaySettlement, ModelTraceRefusal, ReplayRefusal, WitnessPath};
@@ -265,53 +265,58 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
         key: "g".to_owned(),
     };
     assert_eq!(names(&stem.steps), ["play", "lose"]);
-    let mut observed = None;
+    let evidence = GraphEvidence::Trap {
+        stem: stem.clone(),
+        closure: fsl_replay::TrapClosure::StateGraph,
+        over: vec![over.clone()],
+    };
+    let replay_data = world.replay_data(
+        world.claim("CanStillWin"),
+        &evidence,
+        &["g"],
+        ReplayLimits::default(),
+        &mut graph_output_owner,
+    );
+    let replay = world
+        .replay_evidence(
+            world.claim("CanStillWin"),
+            evidence,
+            &["g"],
+            ReplayLimits::default(),
+            &mut graph_output_owner,
+        )
+        .expect("the genuine trap replays");
+    let subject = world.subject(&["g"], UNLIMITED);
+    let checked = fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+        .expect("the original checked owner");
     let record = transact(&mut instance, |native| {
         fsl_replay::settle_state_graph(
             native,
-            fsl_replay::StateGraphSettlementContext::new(
-                &fsl_replay::StateGraphMethod {
-                    limits: no_samples(),
-                    max_depth: None,
-                    seed: DEFAULT_WITNESS_SEED,
-                    state_constraint: false,
-                },
-                &world.subject(&["g"], UNLIMITED),
-                world.claim("CanStillWin"),
-                &crate::fill::tcb_01_event_position_selection(&world.package),
-            ),
-            &mut graph_output_owner,
-            &Cancel::new(),
-            |offered, replay_owner| {
-                let StateGraphOutcome::Trapped { stem } = &offered.outcome else {
-                    panic!("settlement must replay its returned trap")
-                };
-                let replay = world.replay_evidence(
-                    world.claim("CanStillWin"),
-                    GraphEvidence::Trap {
-                        stem: stem.clone(),
-                        closure: fsl_replay::TrapClosure::StateGraph,
-                        over: vec![over.clone()],
+            fsl_replay::GraphSettlementRequest {
+                context: fsl_replay::StateGraphSettlementContext::new(
+                    &fsl_replay::StateGraphMethod {
+                        limits: no_samples(),
+                        max_depth: None,
+                        seed: DEFAULT_WITNESS_SEED,
+                        state_constraint: false,
                     },
-                    &["g"],
-                    ReplayLimits::default(),
-                    replay_owner,
-                )?;
-                observed = Some((
-                    matches!(&replay.settlement, GraphReplaySettlement::Reproduced),
-                    replay.closure_nodes,
-                    replay.first_target.is_none(),
-                ));
-                Ok(replay)
+                    &checked,
+                    world.claim("CanStillWin"),
+                    &crate::fill::tcb_01_event_position_selection(&world.package),
+                ),
+                replay: replay_data,
+                cancel: &Cancel::new(),
             },
+            &mut graph_output_owner,
         )
     })
     .expect("the fixture native construction succeeds");
-    let (reproduced, closure_nodes, first_target_missing) =
-        observed.expect("a trap must replay before settlement");
-    assert!(reproduced);
-    assert_eq!(closure_nodes, Some(1));
-    assert!(first_target_missing);
+    assert!(matches!(
+        replay.settlement,
+        GraphReplaySettlement::Reproduced
+    ));
+    assert_eq!(replay.closure_nodes, Some(1));
+    assert!(replay.first_target.is_none());
     assert!(matches!(
         (record.value).native_value(),
         fsl_replay::TerminalValue::Refuted
@@ -407,21 +412,13 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
             no_samples(),
         );
         request.reductions.constraint = constraint.map(str::to_owned);
-        let mut offered = None;
-        let settled = check_and_settle_state_graph(
-            request,
-            &mut graph_output_owner,
-            &Cancel::new(),
-            |instance, replay_owner| {
-                let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
-                    panic!("undefined: {:?}", instance.outcome);
-                };
-                offered = Some((stem.clone(), undefined.clone()));
-                replay(stem, undefined, replay_owner)
-            },
-        )
-        .expect("the subject is checked");
-        let (stem, undefined) = offered.expect("an undefined evaluation is replayed");
+        let settled = world
+            .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+            .expect("the subject is checked");
+        let StateGraphOutcome::Undefined { stem, undefined } = &settled.run.items[0][0].outcome
+        else {
+            panic!("the native undefined evaluation is retained");
+        };
         assert_eq!(stem.steps.len(), 2, "{extra}");
         assert_eq!(undefined.predicate, None);
         assert_eq!(undefined.transition.is_some(), extra == UNDEFINED_GUARD);
@@ -434,7 +431,7 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
             record.basis,
             fsl_replay::SettlementBasis::DecisiveCounterexample
         );
-        assert_eq!(record.undefined.as_ref(), Some(&undefined));
+        assert_eq!(record.undefined.as_ref(), Some(undefined));
 
         let mut disagrees = |stem: &ModelPath, undefined: &fsl_replay::GraphUndefined| {
             let replayed =
@@ -587,31 +584,13 @@ fn an_undefined_evaluation_with_no_located_expression_is_read() {
         vec![StateGraphItem::for_binding(claim, over.clone())],
         no_samples(),
     );
-    let mut offered = None;
-    check_and_settle_state_graph(
-        request,
-        &mut graph_output_owner,
-        &Cancel::new(),
-        |instance, replay_owner| {
-            let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
-                panic!("undefined: {:?}", instance.outcome);
-            };
-            offered = Some((stem.clone(), undefined.clone()));
-            world.replay_evidence(
-                claim,
-                GraphEvidence::Undefined {
-                    stem: stem.clone(),
-                    undefined: undefined.clone(),
-                    over: vec![over.clone()],
-                },
-                keys,
-                ReplayLimits::default(),
-                replay_owner,
-            )
-        },
-    )
-    .expect("the subject is checked");
-    let (stem, mut undefined) = offered.expect("an undefined evaluation is replayed");
+    let settled = world
+        .settle_requested_graph(request, &mut graph_output_owner, &Cancel::new())
+        .expect("the subject is checked");
+    let StateGraphOutcome::Undefined { stem, undefined } = &settled.run.items[0][0].outcome else {
+        panic!("the native undefined evaluation is retained");
+    };
+    let mut undefined = undefined.clone();
     assert!(undefined.predicate.is_some());
     assert!(
         undefined.locus.is_some(),
@@ -624,7 +603,7 @@ fn an_undefined_evaluation_with_no_located_expression_is_read() {
         .replay_evidence(
             claim,
             GraphEvidence::Undefined {
-                stem,
+                stem: stem.clone(),
                 undefined,
                 over: vec![over],
             },

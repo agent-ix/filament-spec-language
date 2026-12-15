@@ -1436,6 +1436,8 @@ struct ClauseInfo {
 struct Clauses {
     invariants: Vec<ClauseInfo>,
     preconditions: Vec<ClauseInfo>,
+    /// Borrowed by both footprint routes without allocating in the diagnostic walk.
+    precondition_ids: Arc<BTreeSet<NodeKey>>,
     postconditions: Vec<ClauseInfo>,
 }
 
@@ -3073,12 +3075,13 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     ///
     /// As [`Self::new`] and [`Self::over_model`].
+    #[implements("FR-940-AC-61")]
     pub fn for_model_identity(
         request: ModelSimulationRequest<'a>,
         identity: &str,
     ) -> Result<Self, AdmissionFailure> {
         if request.input.model_selections.len() > 1 {
-            Self::over_model_of(request, identity, true)
+            Self::over_model_of(request, identity, true, None)
         } else {
             Self::new(request)
         }
@@ -3093,11 +3096,26 @@ impl<'a> ModelSystem<'a> {
     ///
     /// `invalid_runtime_input`/`wrong-role-mapping` when the package selects
     /// no model named `model`; otherwise as [`Self::new`].
+    #[implements("FR-940-AC-61")]
     pub fn over_model(
         request: ModelSimulationRequest<'a>,
         model: &str,
     ) -> Result<Self, AdmissionFailure> {
-        Self::over_model_of(request, model, false)
+        Self::over_model_of(request, model, false, None)
+    }
+
+    /// [`Self::over_model`] with the original caller cancellation supplied to
+    /// native admission and reward evaluation, as in [`Self::new_with_cancel`].
+    ///
+    /// # Errors
+    /// Preserves the selected model's native admission failures and cancellation.
+    #[implements("FR-1051-AC-43", "FR-940-AC-61")]
+    pub fn over_model_with_cancel(
+        request: ModelSimulationRequest<'a>,
+        model: &str,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, AdmissionFailure> {
+        Self::over_model_of(request, model, false, Some(cancel))
     }
 
     /// [`Self::over_model`], skipping each universe of a population that
@@ -3106,10 +3124,12 @@ impl<'a> ModelSystem<'a> {
     /// A universe of no selected model's population is refused either way.
     #[implements("FR-940-AC-61")]
     #[implements("FR-226-AC-9")]
+    #[implements("FR-1051-AC-43")]
     fn over_model_of(
         mut request: ModelSimulationRequest<'a>,
         model: &str,
         skip_other_models: bool,
+        cancel: Option<&filament_exact::Cancel>,
     ) -> Result<Self, AdmissionFailure> {
         let selected: Vec<_> = request
             .input
@@ -3144,7 +3164,7 @@ impl<'a> ModelSystem<'a> {
         Self::over(
             request,
             fsl_semantics::model::observation::ModelSelections::new(&selected, sources),
-            None,
+            cancel,
             others.as_ref(),
         )
     }
@@ -3195,7 +3215,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-226-AC-9", "FR-533-AC-5", "FR-533-AC-6")]
     #[implements("FR-226-AC-13")]
     #[implements("FSpec-FR-331-AC-87")]
-    #[implements("FR-255-AC-68")]
+    #[implements("FR-255-AC-70")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -4986,8 +5006,10 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// The package's state clauses by kind, each kind in ascending name order.
+    #[implements("FR-893-AC-6")]
     fn clauses_of(entries: &[StateClauseEntry]) -> Result<Clauses, AdmissionFailure> {
         let mut clauses = Clauses::default();
+        let mut precondition_ids = BTreeSet::new();
         for clause in entries {
             let info = ClauseInfo {
                 name: clause.name.clone(),
@@ -4999,10 +5021,14 @@ impl<'a> ModelSystem<'a> {
             };
             match clause.observation {
                 Observation::Current => clauses.invariants.push(info),
-                Observation::Pre => clauses.preconditions.push(info),
+                Observation::Pre => {
+                    precondition_ids.insert(info.identity.clone());
+                    clauses.preconditions.push(info);
+                }
                 Observation::Post => clauses.postconditions.push(info),
             }
         }
+        clauses.precondition_ids = Arc::new(precondition_ids);
         for group in [
             &mut clauses.invariants,
             &mut clauses.preconditions,

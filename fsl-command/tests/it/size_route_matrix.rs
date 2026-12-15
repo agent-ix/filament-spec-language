@@ -232,7 +232,7 @@ fn assert_observation_values_refusal(
 ) {
     let error = outcome.expect_err("a value count over the bound refuses the document");
     assert_eq!(error.category().exit_code(), 22);
-    let document = error.outcome_document(fsl_replay::Operation::Analyze);
+    let document = error.outcome_document();
     let value: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&document)
             .expect("outcome serializes"),
@@ -272,7 +272,7 @@ fn assert_analyze_request_exact_and_one_byte_over(path: &Path) {
     std::fs::write(path, bytes).expect("one byte appends");
     let error = analyze_with_request_bound(path, request_bytes)
         .expect_err("one byte above the request limit refuses before the item");
-    let document = error.outcome_document(fsl_replay::Operation::Analyze);
+    let document = error.outcome_document();
     let value: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&document)
             .expect("incomplete outcome serializes"),
@@ -451,7 +451,7 @@ fn analyze_admits_one_hundred_thousand_observation_values_at_their_bound() {
     std::fs::write(&path, over).expect("one request byte appends");
     let error = analyze_with_request_bound(&path, request_bytes)
         .expect_err("one request byte over remains a whole-document refusal");
-    let document = error.outcome_document(fsl_replay::Operation::Analyze);
+    let document = error.outcome_document();
     let value: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&document)
             .expect("request-limit outcome serializes"),

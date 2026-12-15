@@ -803,6 +803,19 @@ impl<'a> ModelSystem<'a> {
             .collect()
     }
 
+    /// ST-16 and ST-17 observe membership and preconditions before trying
+    /// any post-state. The original derivation resolves these against the
+    /// operation and receiver. No part of its model frame is written.
+    #[implements("FR-893-AC-6")]
+    pub(crate) fn dispatch_footprint<E>(
+        &self,
+        derive: impl FnOnce(&Arc<BTreeSet<NodeKey>>) -> Result<Footprint, E>,
+    ) -> Result<Footprint, E> {
+        let mut footprint = derive(&self.clauses.precondition_ids)?;
+        footprint.writes.clear();
+        Ok(footprint)
+    }
+
     /// [`Self::footprint`] over only the clauses `selected` names: a protocol
     /// attempt's application with the contracts its node selects (ADR-027
     /// FT-1).

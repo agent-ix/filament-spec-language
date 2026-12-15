@@ -84,6 +84,101 @@ mod tests {
         }
     }
 
+    /// FR-226 pre-admits one terminal item before native diagnostics; the
+    /// real document writer must reuse both success and the original refusal.
+    #[trace("FR-226-AC-13", "FR-226-AC-16")]
+    #[test]
+    fn precomputed_protocol_outcome_is_admitted_once_by_the_real_document_writer() {
+        use fsl_foundation::budget::{
+            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
+        };
+        use fsl_replay::OutcomeItem;
+
+        let index = RequestIndex::new(0);
+        let proved_terminal = || TerminalRecord::proved(index, BackendId::new("native"), 1);
+        let mut probe = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: u64::MAX,
+            output_bytes: u64::MAX,
+        });
+        let _item = OutcomeItem::from_terminal_using(&mut proved_terminal(), &mut probe)
+            .expect("the probe owner admits the real terminal item");
+        let (work_units, output_bytes) = (probe.work_units(), probe.output_bytes());
+
+        let mut exact = OutputAdmission::new(OutputAdmissionLimits {
+            work_units,
+            output_bytes,
+        });
+        let item = OutcomeItem::from_terminal_using(&mut proved_terminal(), &mut exact)
+            .expect("the exact owner admits once before diagnostics");
+        let mut record = AnalyzeRecord::of(index, terminal(proved_terminal()));
+        record.precomputed_outcome = Some(Ok(item));
+        let (mut records, counterexamples, _, mut precomputed) =
+            split_records_over_retaining_with_precomputed(vec![record], None);
+        let document = analyze_document_routed_with_precomputed(
+            &mut records,
+            &counterexamples,
+            &Default::default(),
+            &mut precomputed,
+            Default::default(),
+            &Default::default(),
+            &Default::default(),
+            |_| None,
+            &mut exact,
+        )
+        .expect("the canonical writer reuses the single admitted item");
+        assert_eq!(exact.work_units(), work_units);
+        assert_eq!(exact.output_bytes(), output_bytes);
+        assert_eq!(document.items().len(), 1);
+
+        for limits in [
+            OutputAdmissionLimits {
+                work_units,
+                output_bytes: output_bytes.saturating_sub(1),
+            },
+            OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes,
+            },
+        ] {
+            let mut refused_owner = OutputAdmission::new(limits);
+            let refusal =
+                OutcomeItem::from_terminal_using(&mut proved_terminal(), &mut refused_owner)
+                    .expect_err("the first native admission refusal is retained");
+            assert!(matches!(
+                refusal,
+                fsl_replay::CauseCodecError::OutputAdmission(
+                    OutputAdmissionFailure::OutputBytes { .. } | OutputAdmissionFailure::Work { .. }
+                )
+            ));
+            let refusal = OutcomeItemError::CauseProjection(refusal);
+            let refusal_debug = format!("{refusal:?}");
+            let mut record = AnalyzeRecord::of(index, terminal(proved_terminal()));
+            record.precomputed_outcome = Some(Err(refusal));
+            let (mut records, counterexamples, _, mut precomputed) =
+                split_records_over_retaining_with_precomputed(vec![record], None);
+            let returned = analyze_document_routed_with_precomputed(
+                &mut records,
+                &counterexamples,
+                &Default::default(),
+                &mut precomputed,
+                Default::default(),
+                &Default::default(),
+                &Default::default(),
+                |_| None,
+                &mut refused_owner,
+            )
+            .expect_err("the document returns the original first refusal");
+            assert!(matches!(
+                returned,
+                OutcomeItemError::CauseProjection(fsl_replay::CauseCodecError::OutputAdmission(
+                    OutputAdmissionFailure::OutputBytes { .. }
+                        | OutputAdmissionFailure::Work { .. }
+                ))
+            ));
+            assert_eq!(format!("{returned:?}"), refusal_debug);
+        }
+    }
+
     /// FR-620 preflight selects the node-less model-subject route even when
     /// its checked model-root occurrence is unavailable; replay reports that
     /// missing root at the model-subject boundary.
@@ -486,7 +581,12 @@ mod tests {
             },
             max_candidates: 0,
         };
-        let observations = std::cell::RefCell::new(Vec::new());
+        let observations = std::cell::RefCell::new(Vec::<(
+            fsl_foundation::budget::DiagnosticBudget,
+            *const (),
+            fsl_foundation::budget::DiagnosticUsage,
+            Result<(), fsl_foundation::budget::BudgetStop>,
+        )>::new());
         let items = [9, 1, 7]
             .into_iter()
             .map(|index| {
@@ -498,15 +598,21 @@ mod tests {
                     Mode::Bounded,
                     "native",
                     move |_, _, context| {
-                        let (owner, actual_grant) = context.expect("the actual request owner");
-                        assert_eq!(*actual_grant, grant);
+                        let context = context.expect("the actual request owner");
+                        let arena = std::ptr::from_ref(context.load_buffering) as *const ();
+                        let owner = context.load_buffering.diagnostic_budget();
                         let result = owner.charge(
                             filament_exact::Charge::new(
                                 filament_exact::ChargePoint::CollectionVisit,
                             )
                             .work(filament_exact::Integer::one()),
                         );
-                        observations.borrow_mut().push((owner.usage(), result));
+                        observations.borrow_mut().push((
+                            owner.clone(),
+                            arena,
+                            owner.usage(),
+                            result,
+                        ));
                         EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                             "runtime_invariant",
                             "established-invariant-broken",
@@ -531,18 +637,24 @@ mod tests {
         .expect("the authored request grant admits before dispatch");
         let observations = observations.into_inner();
         assert_eq!(observations.len(), 3);
-        assert!(observations[0].1.is_ok() && observations[1].1.is_ok());
-        assert_eq!(observations[0].0.work_units, 1);
-        assert_eq!(observations[1].0.work_units, 2);
-        assert_eq!(observations[2].0.work_units, 2);
-        assert!(matches!(&observations[2].1,
+        assert!(observations
+            .iter()
+            .all(|(owner, _, _, _)| owner.shares_owner_with(&observations[0].0)));
+        assert!(observations
+            .iter()
+            .all(|(_, arena, _, _)| std::ptr::eq(*arena, observations[0].1)));
+        assert!(observations[0].3.is_ok() && observations[1].3.is_ok());
+        assert_eq!(observations[0].2.work_units, 1);
+        assert_eq!(observations[1].2.work_units, 2);
+        assert_eq!(observations[2].2.work_units, 2);
+        assert!(matches!(&observations[2].3,
             Err(fsl_foundation::budget::BudgetStop::Accounting(denied))
                 if denied.limit_kind == filament_exact::LimitKind::WorkUnits
                 && denied.limit == 2 && denied.consumed == 2
         ));
         assert!(observations
             .iter()
-            .all(|(usage, _)| usage.retained_bytes == 0));
+            .all(|(_, _, usage, _)| usage.retained_bytes == 0));
         assert_eq!(
             records
                 .iter()
@@ -2614,11 +2726,19 @@ mod tests {
                 limit: None,
                 stats: fsl_replay::RunStats::default(),
             },
-            &fsl_replay::ModelCheckLimits::default(),
-            &certificate,
+            fsl_replay::ProtocolSettlementRequest {
+                limits: &fsl_replay::ModelCheckLimits::default(),
+                certificate: &certificate,
+                clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "analyze-test",
+                        "stopped-verdict-must-not-demand-replay",
+                    ),
+                )),
+                cancel: &request,
+            },
             &mut output_owner,
-            &request,
-            |_, _| panic!("the stopped outcome has no replay"),
         )
         .expect("the original verdict settles");
         let snapshot = record

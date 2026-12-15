@@ -445,7 +445,7 @@ fn check_write(world: &World<'_>, pre: &RefinementPosition, x: i64, at: u64) -> 
         pre,
         &ConcreteStep {
             position: at,
-            transition: Some(&transition),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
     )
@@ -1047,6 +1047,7 @@ fn a_failed_update_skips_the_rows_of_its_own_object_only() {
     let system = world.concrete_system(UNLIMITED);
     let pre = registers(&world, &[("r", 0), ("s", 0)]);
     let position = RefinementPosition {
+        concrete_protocol: None,
         history: initial_history(&world.refinement(), &system, &pre),
         concrete: pre.clone(),
         abstract_states: vec![world.abstract_state(&[("value", int(0)), ("prev", int(0))])],
@@ -1067,7 +1068,7 @@ fn a_failed_update_skips_the_rows_of_its_own_object_only() {
         &position,
         &ConcreteStep {
             position: 1,
-            transition: Some(&written),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(written.clone())),
             post: &reached,
         },
     )

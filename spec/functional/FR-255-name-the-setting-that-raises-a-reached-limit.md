@@ -172,7 +172,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `i2.edges` | I2 v2 reader | edge count | the v2 read limits' edges | 100000 edges |
 | `i2.occurrences` | I2 v2 reader | occurrence count | the v2 read limits' occurrences | 100000 occurrences |
 | `i2.diagnostics` | I2 v2 reader | diagnostic count | the v2 read limits' diagnostics | 10000 diagnostics |
-| `i2.work_units` | I2 v2 reader and native identity join | work budget | the v2 read limits' work; native-join budget work | 1000000 units |
+| `i2.work_units` | I2 v2 reader, native identity joins and package input preparation | work budget | the v2 read limits' work and shared native-join/input-preparation budget work; not the checked views' separate formula-visit bound (FR-515) | 16777216 units |
 | `i2.native_join_storage` | I2 v2 reader native identity join | logical storage | `V2ReadLimits.storage`; native-join budget storage | 16777216 logical units |
 | `i2.read_storage_bytes` | I2 v2 strict read | input bytes | `V2ReadLimits.read_storage_bytes`; strict-read native budget | 16777216 bytes |
 | `emit.output_bytes` | E4 emit | input bytes | `fsl_package::EmitLimits` output_bytes; `fsl_replay::spine::PackageLimits` output_bytes | 16777216 bytes |
@@ -457,7 +457,7 @@ observation, identity, I2-read and accounting settings:
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
-`i2.native_join_storage`, `i2.read_storage_bytes`, all ten `accounting.*` settings,
+`i2.native_join_storage`, `i2.read_storage_bytes`, all eleven `accounting.*` settings,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
@@ -494,7 +494,7 @@ it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnos
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
-`i2.native_join_storage`, `i2.read_storage_bytes`, all ten `accounting.*` settings,
+`i2.native_join_storage`, `i2.read_storage_bytes`, all eleven `accounting.*` settings,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
@@ -534,7 +534,7 @@ request can execute: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`,
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
-`i2.native_join_storage`, `i2.read_storage_bytes`, all ten `accounting.*` settings,
+`i2.native_join_storage`, `i2.read_storage_bytes`, all eleven `accounting.*` settings,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
@@ -567,12 +567,12 @@ An item's `temporal.limits.max_states`, `max_transitions` and
 timed model; that refusal is made once the program is compiled, before any
 item runs.
 
-“All ten `accounting.*` settings” expands to `accounting.integer_bits`,
+“All eleven `accounting.*` settings” expands to `accounting.integer_bits`,
 `accounting.decimal_digits`, `accounting.scale_expansion`,
 `accounting.text_input_bytes`, `accounting.text_scalars`,
 `accounting.normalized_scalars`, `accounting.unit_edges`,
-`accounting.value_occurrences`, `accounting.work_units`, and
-`accounting.result_units`. The thirteen `temporal_evidence.*` names are
+`accounting.value_occurrences`, `accounting.work_units`,
+`accounting.result_units`, and `accounting.projection_bytes`. The thirteen `temporal_evidence.*` names are
 `temporal_evidence.formula_nodes`,
 `temporal_evidence.instances`, `temporal_evidence.positions`,
 `temporal_evidence.valuations`, `temporal_evidence.captures`,
@@ -624,12 +624,12 @@ The operation lists' grouped names expand to these exact `--limit` spellings:
 - The four certificate names are `certificate_check.max_certificate_edges`,
   `certificate_check.max_certificate_bytes`,
   `certificate_check.max_working_bytes`, and `certificate_check.max_rank`.
-- The ten accounting names are `accounting.integer_bits`,
+- The eleven accounting names are `accounting.integer_bits`,
   `accounting.decimal_digits`, `accounting.scale_expansion`,
   `accounting.text_input_bytes`, `accounting.text_scalars`,
   `accounting.normalized_scalars`, `accounting.unit_edges`,
-  `accounting.value_occurrences`, `accounting.work_units`, and
-  `accounting.result_units`.
+  `accounting.value_occurrences`, `accounting.work_units`,
+  `accounting.result_units`, and `accounting.projection_bytes`.
 - The thirteen temporal-evidence names (not accepted by replay under this
   operation matrix) are
   `temporal_evidence.formula_nodes`, `temporal_evidence.instances`,
@@ -680,7 +680,7 @@ registers it.
 
 ## Accounting setting names
 
-The S6a evaluation of a call charges the ten counters of
+The S6a evaluation of a call charges the eleven counters of
 `filament.value.accounting/v1` (FSpec FR-323 `limits`), which the call's
 accounting limits (`filament_exact::ScalarLimits`) bound. Each counter's
 setting name is `accounting`, a dot and its `filament.value.accounting/v1`
@@ -694,7 +694,7 @@ Behavior 6 names them: `PopulationAdmissionLimitsV1`'s as `admission.*` and
 `admission.work_units` and `model.work_units` are three settings of three
 independent counters. No setting-table or engine-table name starts with
 `accounting.`, so no accounting name equals another table's name. A bare
-counter name is no setting. The table lists all ten. Each row's default is the
+counter name is no setting. The table lists all eleven. Each row's default is the
 bound a call gets when the caller does not configure that counter, the
 defaults FR-100 gives a `1-draft` run.
 
@@ -710,6 +710,7 @@ defaults FR-100 gives a `1-draft` run.
 | `accounting.value_occurrences` | `value_occurrences` | 18446744073709551615 (`u64::MAX`) |
 | `accounting.work_units` | `work_units` | 1000000 units |
 | `accounting.result_units` | `result_units` | 18446744073709551615 (`u64::MAX`) |
+| `accounting.projection_bytes` | `projection_bytes` | 18446744073709551615 (`u64::MAX`) |
 
 For an EN-4 or EN-5 model-subject run, `accounting.work_units` is the one
 cumulative candidate and clause-work allowance of
@@ -719,12 +720,17 @@ is separate from the local `expansion.max_candidates` ceiling; an explicit
 caller accounting bound replaces the default without being raised by the
 native adapter.
 
-An accounting setting is not a stage limit. A reached budget settles the
-call `Incomplete`, never `LimitExceeded` (FSpec FR-461 Behavior 6), so
-Behaviors 1 to 4 do not apply to this table. The settings operation sets
+A reached evaluation budget settles the call `Incomplete`, never
+`LimitExceeded` (FSpec FR-461 Behavior 6), so Behaviors 1 to 4 do not
+apply to the evaluation counters in this table. The settings operation sets
 these names through the same operand grammar as the stage settings
 (Behavior 8), and a replay request's `stage_limits` takes them as entries
 (Behavior 10).
+
+Output preparation copies the effective `accounting.work_units` bound
+into `OutputAdmissionLimits.work_units`. Each request's output owner starts
+its own cumulative work count at zero. A charge to that count leaves the
+evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
 
 ## Behavior
 
@@ -738,6 +744,7 @@ these names through the same operand grammar as the stage settings
 
    | Carrying type | Code | Settings |
    | --- | --- | --- |
+   | `OutputAdmissionLimits.work_units` for output preparation and retention | `stage_limit_exceeded`/`work-budget-exceeded` | `accounting.work_units` |
    | `ModelNormalizationLimitsV1`, `PopulationAdmissionLimitsV1` (caller budgets) | `resource_exhausted`/`insufficient-next-charge` for a denied charge, a walk ceiling (`model.ancestor_steps`, `model.family_steps`, `admission.ancestor_steps`) being a denied one-edge charge (FR-082-AC-3, FR-083, FSpec FR-150-AC-11), wherever the ceiling is read, observation admission's re-run walks included | `model.*`, `admission.*` |
    | the format, intake and library resolution budgets | `resource_exhausted`/`input-bytes-exceeded`, `resource_exhausted`/`intake-limit-exceeded`, `resource_exhausted`/`insufficient-next-charge` | `format.output_bytes`, `intake.input_bytes`, `library.*` |
    | a stage's or reader's own limits type | `stage_limit_exceeded` | `s1.*`, `s3.*`, `environment.*`, `i2.*`, `replay.input_bytes`, `observation.*`, `dependency.*`, `identity.input_bytes`, `inspect.max_view_entries`, `render.output_bytes`, `emit.output_bytes`, `monitor.preparation_work_units`, `monitor.preparation_storage` |
@@ -933,14 +940,14 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-5 | The settings operation given `s9.nodes=1`, given `s3.nodes=ten`, given `s3.nodes=-1`, and given `s3.nodes=5` and `s3.nodes=6` together, each returns a usage refusal naming the offending operand, and no stage runs. | Test (TC-721) |
 | FR-255-AC-6 | A compile with no limit configured at any entry point runs each stage at the defaults the table lists, and the effective limits a checked package records equal those defaults; an unconfigured format operation uses 1048576 output bytes. | Test (TC-721, TC-931) |
 | FR-255-AC-7 | FR-100's `seven` (`tests/fixtures/spine-compile.native`), called under the accounting limits the settings operation returns for the operand `accounting.work_units=0`, settles `Incomplete` naming counter `work_units`, bound 0, count 1 and setting `accounting.work_units`; its outcome names setting `accounting.work_units`. Under the operand `accounting.work_units=1000000` the same call completes with 7. | Test (TC-921) |
-| FR-255-AC-8 | For each of the ten rows of the accounting table, the settings operation given `accounting.<counter>=123456789` returns accounting limits with that counter at 123456789 and the other nine at their accounting-table defaults; given no operand, it returns accounting limits equal to the accounting-table defaults; given `accounting.work_units=18446744073709551615`, it returns `work_units` at `u64::MAX`. | Test (TC-921) |
+| FR-255-AC-8 | For each of the eleven rows of the accounting table, the settings operation given `accounting.<counter>=123456789` returns accounting limits with that counter at 123456789 and the other ten at their accounting-table defaults; given no operand, it returns accounting limits equal to the accounting-table defaults; given `accounting.work_units=18446744073709551615`, it returns `work_units` at `u64::MAX`. | Test (TC-921) |
 | FR-255-AC-9 | The settings operation given `depth=1`, the bare counter `work_units=1` and `accounting=1` each returns a usage refusal with cause unknown setting; given `accounting.work_units=ten`, `accounting.work_units=-1` and `accounting.work_units=18446744073709551616` each returns cause not an integer; given `accounting.work_units=5` and `accounting.work_units=6` together returns cause repeated naming `accounting.work_units=6`. Each refusal names its operand, and no stage runs. | Test (TC-921) |
 | FR-255-AC-10 | A replay request whose `stage_limits` holds the entry `accounting.work_units` at `B` decodes, and its call runs with `work_units` at `B` whatever the request's accounting limits give `work_units`, and with every other counter at the request's accounting-limits value. For FR-098-AC-9's counterexample, the entry `accounting.work_units` one below the argument's node count settles `inconclusive` with cause `NoValue`, naming `work_units`, and the entry raised to fit replays. | Test (TC-921) |
 | FR-255-AC-11 | Two replay requests that differ only in how they reach the same effective accounting limits, one carrying every counter in its accounting limits and no accounting entry in `stage_limits`, the other carrying `accounting.work_units` and `accounting.value_occurrences` only as `stage_limits` entries over accounting limits holding other values for them, give the same function-level value-parity claim identity (`claim()`, FR-357) on every outcome, settle the same, and charge the same. | Test (TC-921) |
 | FR-255-AC-12 | Every limit name of the engine table matches `^[a-z][a-z0-9_]*$`; every setting name in the setting and engine tables matches `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`; and setting names are distinct across the setting, engine and accounting tables. Each engine limits type and the typed inspection operation maps each limit member to the table's (limit name, setting name) pair (`ExactProbLimits.model`'s members map to the `exact_prob.*` product rows; `InspectLimits.max_view_entries` maps to `max_view_entries`/`inspect.max_view_entries`; `TimedSampling.q` maps to none). Each engine's `LimitReached` names its member's pair. The inspection operation's `StageFailure::Limit` identifies `max_view_entries`, its configured bound and attempted count, and `inspect.max_view_entries` (FR-277, FR-297). Method-bound stops (`max_live_instances`, `max_store_buffer`, `max_messages`) retain their owner's member and value naming; their row's setting raises them through the settings operation. `spill_memory_ceiling_bytes` names `spill_memory_bytes` with `model_check.spill_memory_ceiling_bytes` and the configured byte ceiling. A stop outside the listed limits (evaluation meter, `MaxCandidates` of an engine without `ExpansionLimits`, `Time`, `ClauseMeter` or cancellation) is not covered here. Given `model_check.max_states=0`, the settings operation returns a usage refusal naming the operand; given `model_check.witness_samples=0`, it returns `ModelCheckLimits` with `witness_samples` 0. | Test (TC-1161, TC-3245) |
 | FR-255-AC-13 | FR-126-AC-8's run stopped by `max_states` 2 settles `incomplete`, `LimitReached{limit: max_states, value: 2, setting: model_check.max_states}`, and the settings operation given `model_check.max_states=3` raises it; FR-101-AC-15's exploration with `max_states` 2 returns `Outcome::Bounded` at `Limit::States` with value 2 under setting `explore.states`, and `explore.states=3` leaves a model check's `max_states` at its default. FR-126-AC-6's `max_automaton_states` 50 stop names `max_automaton_states` and `model_check.max_automaton_states`; a ceiling of 1024 bytes that stops after spill names `spill_memory_bytes`, value 1024 and `model_check.spill_memory_ceiling_bytes`; FR-254-AC-3's `max_sample_steps` 1 stop names `statistical.max_sample_steps`. | Test (TC-1161, TC-3245) |
 | FR-255-AC-14 | The settings operation given `smt_encoding.max_constants=8` returns `SmtEncodingLimits` with `max_constants` 8 and its other five members at their defaults, and given `smt.max_solver_steps=1000` and `smt.max_solver_time=5` returns `SmtRunLimits` with those values; given no operand it returns both at the engine table's defaults; given `smt.max_solver_time=0` or `smt_encoding.max_monitor_states=0` it returns a usage refusal naming the operand. A replay request's `stage_limits` entry `smt_encoding.max_constants` at 8 refuses at decode, naming the entry: a replay encodes no SMT query, so it consumes no `smt_encoding.*` setting ("Lifecycle caller-limit coverage"). FR-315-AC-40's `max_constants` 7 refusal names the row's limit name and setting, and FR-182-AC-14's solver stops name `max_solver_steps` with `smt.max_solver_steps` and `max_solver_time` with `smt.max_solver_time`. | Test (TC-1250) |
-| FR-255-AC-15 | With no I2 limits supplied by the outer configuration, an I2 v2 read uses work limit 1000000 from `i2.work_units`, logical storage limit 16777216 from `i2.native_join_storage`, and read-storage byte limit 16777216 from `i2.read_storage_bytes`; `V2ReadLimits.storage` has no `Default`, so a limits value built without a native-join storage value does not compile and a fixture states an explicit value. | Test (TC-721) |
+| FR-255-AC-15 | With no I2 limits supplied by the outer configuration, an I2 v2 read uses work limit 16777216 from `i2.work_units`, logical storage limit 16777216 from `i2.native_join_storage`, and read-storage byte limit 16777216 from `i2.read_storage_bytes`; `V2ReadLimits.storage` has no `Default`, so a limits value built without a native-join storage value does not compile and a fixture states an explicit value. | Test (TC-721) |
 | FR-255-AC-16 | Setting `i2.work_units` through the library limits, a replay request's `stage_limits`, and the settings operation changes only `V2ReadLimits.work`; setting `i2.native_join_storage` the same three ways changes only `V2ReadLimits.storage`; setting `i2.read_storage_bytes` changes only `V2ReadLimits.read_storage_bytes`; the FR-517 handoff request's `native_join` work and logical storage follow the first two names. | Test (TC-721) |
 | FR-255-AC-17 | `i2.work_units`, `i2.native_join_storage` and `i2.read_storage_bytes` accept 0 and `u64::MAX`; a zero logical-storage bound refuses the nonempty identity join at its first positive storage charge, and a zero read-storage bound refuses the first positive strict-read heap charge; with `u64::MAX` each operation is admitted. | Test (TC-721) |
 | FR-255-AC-18 | For an identity-join fixture with measured charges W (work) and S (storage), limits (W, S) admit the join, (W - 1, S) refuses it as a work-budget limit naming `i2.work_units`, and (W, S - 1) refuses it as a logical-storage limit naming `i2.native_join_storage`. | Test (TC-721) |
@@ -993,8 +1000,9 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-65 | Setting a `model_check.*` value changes none of the four `zone_check` limits the zone search receives. | Test |
 | FR-255-AC-66 | For each native operation above, the system enforces the route's measured work and storage boundaries through its `NativeJoinBudget` alone, with no corresponding charge or size admission in the shared item `Budget`. | Test |
 | FR-255-AC-67 | When a package recording's original result is read back one unit below its measured storage need, the system reports the denial with `i2.native_join_storage`, its configured bound and a positive consumed storage count from that read-back's `NativeJoinBudget`. | Test |
-| FR-255-AC-68 | With one universe of at least three keys and `accounting.work_units=3`, finite replay model admission charges the universe and the first two keys. It refuses the third key before copying it, naming `accounting.work_units`, bound 3 and attempted count 4. | Test |
+| FR-255-AC-68 | For both work and output-byte denials, the typed output failure retains the original limit, consumed count and requested amount. The diagnostic's wire `details` contain exactly `kind`, `bound`, `actual` and `setting`, with the bound and the sum of consumed and requested amounts as decimal strings. With `accounting.work_units=0`, the first one-unit charge to retain the run-end result of TC-720's verification plan leaves step `safe` `incomplete`, exit 22. Its `stage_limit_exceeded` diagnostic has cause `work-budget-exceeded` and details `{"kind":"work-budget-exceeded","bound":"0","actual":"1","setting":"accounting.work_units"}`. | Test (TC-720) |
 | FR-255-AC-69 | Given an admitted model with a population whose first member type must be checked for overlap, finite replay claim binding under `accounting.work_units=1` charges the population visit and refuses the first member inspection, naming `accounting.work_units`, bound 1 and attempted count 2. | Test |
+| FR-255-AC-70 | With one universe of at least three keys and `accounting.work_units=3`, finite replay model admission charges the universe and the first two keys. It refuses the third key before copying it, naming `accounting.work_units`, bound 3 and attempted count 4. | Test |
 
 ## Status
 
@@ -1046,7 +1054,7 @@ Named exceptions to the literal-limit rule: the value-check `evaluate` and
 1,048,576 (not `u64::MAX`); the position walk of a checked type environment in
 the value-check target's extent classification passes `u64::MAX` because the
 package's own `s3.nodes` bounds the types it reads and a refusal leaves the
-extent unclassified; FR-100's default accounting leaves the nine counters
+extent unclassified; FR-100's default accounting leaves the ten counters
 other than `work_units` at `u64::MAX`; and every `SCALAR_LIMITS_UNLIMITED`
 meter in `fsl-eval` is test code. `make limit-literals` fails on any
 other production use of a type's maximum, an `UNLIMITED` constant or an

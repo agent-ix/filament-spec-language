@@ -30,7 +30,7 @@ pub enum FiniteReplayAdmissionError {
 
 /// Pay for a complete copy before allocating even its outer vectors. The
 /// worker request and each protocol subject retain separate owned copies.
-#[implements("FR-255-AC-68")]
+#[implements("FR-255-AC-70")]
 pub(super) fn admit_copy(
     budget: &SetupBudget<'_>,
     universes: &[PopulationUniverse],
@@ -59,7 +59,7 @@ pub(super) fn admit_copy(
 
 /// Check the population and key order once on every construction path.
 /// Only finite replay supplies a paid visitor.
-#[implements("FR-120-AC-7", "FR-255-AC-68")]
+#[implements("FR-120-AC-7", "FR-255-AC-70")]
 pub(super) fn admit_universes(
     supplied: Vec<PopulationUniverse>,
     populations: &[StatePopulation],
@@ -141,7 +141,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The first structural failure, accounting denial or cancellation.
-    #[implements("FR-255-AC-68")]
+    #[implements("FR-255-AC-70")]
     pub fn for_finite_replay(
         input: ModelCheckInput<'a>,
         packages: &'a ModelPackageInput,
@@ -203,7 +203,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The original accounting stop or cancellation before the copy.
-    #[implements("FR-255-AC-68")]
+    #[implements("FR-255-AC-70")]
     pub fn finite_replay_simulation(&self) -> Result<ModelSimulationRequest<'a>, PolicyStateError> {
         let request = &self.worker_request;
         admit_copy(

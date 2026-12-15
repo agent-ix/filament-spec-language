@@ -495,6 +495,7 @@ mod tests {
 
     #[test]
     #[trace("FR-350-AC-73")]
+    #[trace("FR-563-AC-21")]
     fn recording_adapter_requires_host_in_original_preflight_before_input_io() {
         let fspec = crate::test_support::published_files_dir("proposals/");
         let mut prepared = qualification::prepare(fspec.path(), &[]).unwrap();
@@ -522,7 +523,11 @@ mod tests {
             },
         }];
         assert!(matches!(
-            qualification::require_analysis_host(&prepared, None),
+            qualification::require_analysis_host(
+                &prepared,
+                &qualification::ResolvedSelection::resolve(&prepared),
+                None,
+            ),
             Err(crate::error::Error::QualificationHostRefusal {
                 cause: crate::error::QualificationCause::MissingAnalysisHost,
                 locus: crate::error::QualificationLocus::AnalysisHost

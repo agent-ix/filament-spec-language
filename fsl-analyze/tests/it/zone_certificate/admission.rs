@@ -95,6 +95,7 @@ fn a_node_divergence_witness_must_repeat_its_named_cycle_with_unbounded_time() {
         let native = fsl_replay::read_stored_certificate(certificate).expect("native zones");
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
+                identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap(),
                 package_provision: Ok(None),
                 model: "M",
@@ -216,6 +217,7 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
             }
             fsl_replay::check_state_graph_certificate(
                 ZoneCertificateRequest {
+                    identity: world.system().identity_limits(),
                     subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
                     package_provision: Ok(None),
                     model: "M",
@@ -263,44 +265,36 @@ fn possible_with_no_admitted_initial_point_is_not_certified() {
 #[trace("FR-125-AC-13", "FR-125-AC-23", "FR-245-AC-18")]
 #[test]
 fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
-    use fsl_semantics::model::domain_package::DomainPackageRecord;
     use serde_json::json;
+    let mut doc: serde_json::Value = serde_json::from_slice(&document(&[], &[])).unwrap();
+    let mut derived = doc["types"][1].clone();
+    derived["identity"] = json!("ix://test/timed/DerivedCall");
+    derived["displayName"] = json!("DerivedCall");
+    derived["supertypes"] = json!(["ix://test/timed/Call"]);
+    derived["fields"] = json!([]);
+    doc["types"].as_array_mut().unwrap().push(derived);
+    let mut population = doc["populations"][0].clone();
+    population["identity"] = json!("ix://test/timed/derived_calls");
+    population["displayName"] = json!("derived_calls");
+    population["members"] = json!(["ix://test/timed/DerivedCall"]);
+    doc["populations"].as_array_mut().unwrap().push(population);
+    let time = DENSE.replace("time M dense unit ms;", "time M::Call dense unit ms;");
     let mut world = crate::timed_world::world(
-        &document(&[], &[]),
+        &serde_json::to_vec(&doc).unwrap(),
         INFINITE,
-        &format!(
-            "{DENSE}object Base {{ population bases; }}\n\
-         object Derived extends Base {{ }}\n\
-         possible PO using v over (c: Base) {{ true }}\n"
-        ),
+        &format!("{time}possible PO using v over (c: M::Call) {{ c.phase = 0 }}\n"),
     );
-    let bases = world
-        .package
-        .checker_record()
-        .source_packages()
-        .iter()
-        .flat_map(|source| &source.records)
-        .find_map(|record| match record {
-            DomainPackageRecord::Population(population) => Some(population.key.clone()),
-            _ => None,
-        })
-        .expect("the unit owns bases");
-    let original_snapshot: serde_json::Value =
+    let mut snapshot: serde_json::Value =
         serde_json::from_slice(world.documents.snapshots.values().next().unwrap()).unwrap();
-    world.initial.clear();
+    let mut second = snapshot["populations"][0].clone();
+    second["population"] = json!("ix://test/timed/derived_calls");
+    second["objects"][0]["type"] = json!("ix://test/timed/DerivedCall");
+    snapshot["populations"].as_array_mut().unwrap().push(second);
+    let bytes = serde_json::to_vec(&snapshot).unwrap();
+    let reference = fsl_semantics::model::observation::document_reference(&bytes).unwrap();
+    world.initial = vec![reference.clone()];
     world.documents.snapshots.clear();
-    for (index, kind) in ["Base", "Derived"].into_iter().enumerate() {
-        let mut snapshot = original_snapshot.clone();
-        snapshot["identity"]["identity"] = json!(format!("state-{index}"));
-        snapshot["populations"].as_array_mut().unwrap().push(json!({
-            "population": "bases", "complete": true,
-            "objects": [{"key": "c", "type": kind, "fields": {}}]
-        }));
-        let bytes = serde_json::to_vec(&snapshot).unwrap();
-        let reference = fsl_semantics::model::observation::document_reference(&bytes).unwrap();
-        world.initial.push(reference.clone());
-        world.documents.snapshots.insert(reference, bytes);
-    }
+    world.documents.snapshots.insert(reference, bytes);
     let original = graph_world();
     let mut certificate = fsl_replay::read_stored_certificate(&proved(claim(
         &original,
@@ -319,7 +313,10 @@ fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
             simulation
                 .universes
                 .push(fsl_eval::simulation::model::PopulationUniverse {
-                    population: bases.clone(),
+                    population: filament_checked::key::DeclarationKey {
+                        package: "test/timed".to_owned(),
+                        node: "ix://test/timed/derived_calls".to_owned(),
+                    },
                     keys: vec!["c".to_owned()],
                 });
         }
@@ -328,6 +325,7 @@ fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
         }
         let result = fsl_replay::check_state_graph_certificate(
             ZoneCertificateRequest {
+                identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
                 package_provision: Ok(None),
                 model: "M",
@@ -369,9 +367,11 @@ fn state_graph_admission_keeps_conflicting_identity_and_its_priority() {
                 panic!("the original conflict is retained: {error:?}");
             };
             assert_eq!(conflict.key, "c");
-            assert_ne!(conflict.first_type, conflict.second_type);
-            assert!(
-                conflict.first_type.contains("Base") && conflict.second_type.contains("Derived")
+            let mut types = [conflict.first_type.as_str(), conflict.second_type.as_str()];
+            types.sort_unstable();
+            assert_eq!(
+                types,
+                ["ix://test/timed/Call", "ix://test/timed/DerivedCall"]
             );
         }
     }
@@ -420,6 +420,7 @@ fn state_graph_scope_admission_precedes_the_written_reference_check() {
             }
             let result = fsl_replay::check_state_graph_certificate(
                 ZoneCertificateRequest {
+                    identity: world.system().identity_limits(),
                     subject: fsl_replay::checked_subject(&simulation, Vec::new()).unwrap(),
                     package_provision: Ok(None),
                     model: "M",
