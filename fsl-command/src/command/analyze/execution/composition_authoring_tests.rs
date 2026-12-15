@@ -458,7 +458,7 @@ fn composition_preserves_original_requested_and_deadline_stops() {
                             let error = execution.settle_composition(0, bytes, &fsl_replay::planner::ReadLimits::default(), fsl_replay::planner::Budget::default()).unwrap_err();
                             assert_eq!(error.cause.code().as_str(), "cancelled");
                             assert_eq!(error.category(), filament_semantic_value::catalog::Category::Incomplete);
-                            let document = error.outcome_document(fsl_replay::Operation::Analyze);
+                            let document = error.outcome_document();
                             assert_eq!(document.diagnostics()[0].code(), "cancelled");
                             let command::RunCause::AnalyzeComposition(refusal) = &error.cause else { panic!("contextual stop: {error:?}") };
                             assert_eq!(refusal.cancelled(), Some(cause));

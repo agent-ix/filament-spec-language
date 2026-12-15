@@ -2918,10 +2918,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let error = fsl_command::command::execute_tl_lowering(*prepared)
         .expect_err("the stage limit refuses TL lowering execution");
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(fsl_replay::Operation::Execute),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
     assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
@@ -2958,10 +2955,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let error = fsl_command::command::execute_tl_lowering(*prepared)
         .expect_err("the emit limit refuses TL lowering execution");
     let outcome: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &error.outcome_document(fsl_replay::Operation::Execute),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
     assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");

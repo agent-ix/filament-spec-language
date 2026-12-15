@@ -1648,10 +1648,7 @@ fn snapshot_refusals_carry_a_document_locus() {
     ))
     .expect_err("an absent request refuses");
     let document: Value = serde_json::from_slice(
-        &fsl_command::outcome_format::outcome_document_bytes(
-            &absent.outcome_document(fsl_replay::Operation::Execute),
-        )
-        .unwrap(),
+        &fsl_command::outcome_format::outcome_document_bytes(&absent.outcome_document()).unwrap(),
     )
     .unwrap();
     let diagnostic = &document["diagnostics"][0];

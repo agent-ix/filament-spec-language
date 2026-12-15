@@ -2,7 +2,7 @@
 //! Drive checked-in source programs through the public command entry points.
 
 use filament_exact::Cancel;
-use fsl_replay::{Operation, OutcomeDocument};
+use fsl_replay::OutcomeDocument;
 use ix_trace_rs::trace;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -333,10 +333,10 @@ fn execute_request(
     require_paired_program(request, paired_program, &request_json, expected_package)?;
     match request_json.get("format").and_then(Value::as_str) {
         Some(format @ ("native-run/1" | "native-monitor/1" | "native-analyze/1")) => {
-            let (verb, operation) = match format {
-                "native-run/1" => ("run", Operation::Execute),
-                "native-monitor/1" => ("monitor", Operation::Monitor),
-                _ => ("analyze", Operation::Analyze),
+            let verb = match format {
+                "native-run/1" => "run",
+                "native-monitor/1" => "monitor",
+                _ => "analyze",
             };
             if expected.verb != verb {
                 return Err(format!(
@@ -412,7 +412,7 @@ fn execute_request(
                         format!("{}: cannot encode refusal: {error}", request.display())
                     })?;
                     actual_error(
-                        &error.outcome_document(operation),
+                        &error.outcome_document(),
                         error.category().exit_code(),
                         &value,
                     )
@@ -446,7 +446,7 @@ fn execute_request(
                         format!("{}: cannot encode refusal: {error}", request.display())
                     })?;
                     Ok(actual_error(
-                        &error.outcome_document(Operation::Package),
+                        &error.outcome_document(),
                         error.category().exit_code(),
                         &value,
                     )?)
@@ -600,7 +600,7 @@ fn execute_compile(program: &Path, expected: &Expectation) -> Result<Actual, Str
                 format!("{}: cannot encode refusal: {error}", program.display())
             })?;
             Ok(actual_error(
-                &error.outcome_document(Operation::Package),
+                &error.outcome_document(),
                 error.category().exit_code(),
                 &value,
             )?)

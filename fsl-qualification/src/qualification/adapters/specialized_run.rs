@@ -31,6 +31,7 @@ pub(in crate::qualification) fn requires_host(
     })
 }
 
+#[implements("FR-287-AC-15")]
 #[implements(
     "FR-350-AC-37",
     "FR-350-AC-38",
@@ -110,7 +111,7 @@ pub(super) fn execute(
             (bytes, category)
         }
         Err(error) => {
-            let outcome = error.outcome_document(fsl_replay::Operation::Execute);
+            let outcome = error.outcome_document();
             let category = outcome.category();
             let bytes = fsl_command::outcome_format::outcome_document_bytes(&outcome)
                 .map_err(|error| Failure::decode("", error.to_string()))?;
