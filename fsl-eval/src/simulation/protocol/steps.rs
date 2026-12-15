@@ -970,6 +970,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         clippy::too_many_arguments,
         reason = "the relatedness check reads the protocol's distinct step inputs"
     )]
+    #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
     pub(super) fn related_admits(
         &self,
         instance: &Instance,
@@ -1134,6 +1135,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
     )]
     #[implements("FR-1048-AC-1", "FR-1048-AC-2")]
+    #[implements("FR-731-AC-3")]
     fn event(
         &self,
         state: &ProtocolState<M>,
@@ -1749,6 +1751,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// FR-206: emit each checked call as a typed recommendation while
     /// keeping the model component untouched.
     #[implements("FR-1048-AC-1")]
+    #[implements("FR-731-AC-3")]
     fn recommend(
         &self,
         state: &ProtocolState<M>,
@@ -1835,6 +1838,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// receiver and argument vector) and post-state, over the clauses its
     /// `contracts` select and the thread's observation, whose binder
     /// constraint holds; the delta is written through the memory model.
+    #[implements("FR-731-AC-3")]
     fn attempt(
         &self,
         state: &ProtocolState<M>,

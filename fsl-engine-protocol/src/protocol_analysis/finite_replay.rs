@@ -874,6 +874,7 @@ fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
 #[implements("FR-941-AC-4", "FR-941-AC-5")]
 #[implements("FR-1051-AC-43")]
 #[implements("FR-941-AC-9", "FR-941-AC-16")]
+#[implements("FR-731-AC-3", "FR-941-AC-3")]
 fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     trace: &SuppliedTrace,
@@ -1194,6 +1195,7 @@ impl<'a> ReplaySubject<'a, '_> {
     /// the verdict is the stale step that came furthest.
     #[implements("FR-941-AC-4", "FR-941-AC-5")]
     #[implements("FR-255-AC-70")]
+    #[implements("FR-731-AC-3")]
     pub fn replay<A: FiniteReplayEvaluator>(
         &self,
         trace: &SuppliedTrace,
@@ -1397,6 +1399,7 @@ pub struct PackageReplayFinding<'a> {
 /// Evaluate a package trace and return raw native evidence for its owner.
 #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-1051-AC-43")]
 #[implements("FR-255-AC-69", "FR-255-AC-70")]
+#[implements("FR-731-AC-3")]
 pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
     run: &PackageFiniteReplay<'a, '_>,
     protocol: &str,

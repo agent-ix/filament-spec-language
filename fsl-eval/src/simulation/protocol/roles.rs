@@ -225,6 +225,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-731-AC-3")]
     pub(super) fn by_owner_typed<E: From<ExpansionStop> + From<ProtocolRefusal>>(
         &self,
         instance: &Instance,

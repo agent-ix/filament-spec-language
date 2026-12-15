@@ -272,6 +272,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-206-AC-7", "FR-206-AC-12")]
     #[implements("FSpec-FR-425-AC-15")]
+    #[implements("FR-731-AC-3")]
     pub(super) fn send(
         &self,
         state: &ProtocolState<M>,
@@ -723,6 +724,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// `unordered` one. The entry is removed and the binder bound to its
     /// payload.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-731-AC-3")]
     pub(super) fn receive(
         &self,
         state: &ProtocolState<M>,

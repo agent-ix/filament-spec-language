@@ -332,6 +332,7 @@ impl Run<'_, '_> {
     }
 }
 
+#[implements("FR-731-AC-3", "FR-941-AC-3")]
 fn replay_declined<R>(
     position: Option<usize>,
     path: Option<String>,
@@ -348,6 +349,7 @@ fn replay_declined<R>(
 /// Execute an admitted finite trace and return only engine-owned outcomes.
 #[implements("FSpec-FR-520-AC-11", "FR-620-AC-22")]
 #[implements("FR-941-AC-14", "FR-941-AC-16")]
+#[implements("FR-731-AC-3")]
 pub(crate) fn replay_trace(
     run: &Run<'_, '_>,
     trace: &FundedTrace,
@@ -596,6 +598,7 @@ fn refute_package<'a>(
 }
 
 #[implements("FR-941-AC-14", "FR-941-AC-16")]
+#[implements("FR-731-AC-3")]
 pub(crate) fn package_replay_trace<'a>(
     run: &PackageFiniteReplay<'a, '_>,
     protocol: &str,

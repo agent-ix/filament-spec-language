@@ -5,6 +5,7 @@ use super::{
     default_expansion_stop, Cursor, Cut, ExpansionStop, Gathered, MemoryModel, ObservedIdentities,
     ProtocolState, ProtocolSystem, ProtocolThreadDisposition, ProtocolTransition, Rest, ThreadStep,
 };
+use ix_trace_rs::implements;
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// Explain a disabled event only if a binding rejected by a relationship
@@ -14,6 +15,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ///
     /// # Errors
     /// Propagates the evaluator's expansion stop or the observer's error.
+    #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
     pub fn rejected_relationship<E>(
         &self,
         state: &ProtocolState<M>,

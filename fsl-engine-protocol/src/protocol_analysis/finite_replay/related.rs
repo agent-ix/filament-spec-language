@@ -6,8 +6,10 @@ use super::{
     ProtocolSystem, ProtocolTransition, ReplayFault, ReplayVerdict, SuppliedStep,
 };
 use fsl_eval::simulation::{protocol::ProtocolState, SubjectSystem};
+use ix_trace_rs::implements;
 
 impl SuppliedStep {
+    #[implements("FR-731-AC-3", "FR-941-AC-3")]
     pub(super) fn matches_transition(&self, transition: &ProtocolTransition) -> bool {
         protocol_transition_wire(transition).as_ref() == Some(&self.transition)
             && transition.send_record().and_then(protocol_send_record_wire) == self.send_record
@@ -15,6 +17,7 @@ impl SuppliedStep {
     }
 }
 
+#[implements("FR-731-AC-3", "FSpec-FR-051-AC-9", "FR-941-AC-3")]
 pub(super) fn stale_step<S, M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,
@@ -61,6 +64,7 @@ pub(super) fn stale_step<S, M: MemoryModel>(
 
 /// Prefer the longest matching prefix. At the same position, a reproduced
 /// observation gives more information than an unrelated instance's mismatch.
+#[implements("FR-731-AC-3")]
 pub(super) fn retain_stale(held: &mut ReplayVerdict, candidate: ReplayVerdict) {
     let rank = |verdict: &ReplayVerdict| match verdict {
         ReplayVerdict::StaleStep { position, related } => Some((*position, related.is_some())),
