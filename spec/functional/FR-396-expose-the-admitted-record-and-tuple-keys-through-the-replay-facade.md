@@ -29,25 +29,24 @@ every `ValueType::Composite` of it in FSL's own checked signatures carries,
 and which every replayed record or tuple value carries. A union is settled
 under a second key: the environment's `union_key(key)` is the union's
 `composite_type` node id, and the `UnionMember` of every union value, and the
-`final_key` of `seal_union_verified`, are that node id. The kernel key of a record or tuple is not the id of the
+`final_key` of `seal_union_verified`, are that node id. The kernel key of a source record or tuple is not the id of the
 declaration's `composite_type` node (FR-092-AC-12), which is what the
 emitted package and a contract IR document name. This requirement extends
 the `AdmittedContext` that `compile_admitted` returns (FR-394) with the
 record, tuple and union table, so the consumer looks a declaration up by its
-`composite_type` node's wire id and reads its kernel key, and never decodes
+declaration node's wire id and reads its kernel key, and never decodes
 or builds one.
 
 ## Inputs
 
 - A `compile_admitted` result (FR-394).
-- For a lookup, the wire node id of a record, tuple or union declaration's
-  `composite_type` node, as the emitted package or a contract IR document
-  carries it.
+- For a lookup, the wire id of the source `composite_type` node or selected
+  model declaration node, as the emitted package or a contract IR document carries it.
 
 ## Outputs
 
 - The context lists every record, tuple and union declaration the check
-  admitted, each with the id of its `composite_type` node, its kernel key, its
+  admitted, each with the id of its declaration node, its kernel key, its
   qualified name and its form (`Record`, `Tuple` or `Union`), ascending by
   node id.
 - A union additionally lists its members in declared order, each with its
@@ -64,6 +63,11 @@ or builds one.
 
 ## Behavior
 
+- For a selected model record, the context SHALL retain the original
+  model-owned node as both the lookup id and the kernel key (FR-359 item 9).
+  The qualified name contains the selected alias and exact artifact id,
+  including any hyphens in the id. The alias contributes only to the name.
+  Retaining the context preserves the emitted bytes.
 - The table holds only the keys the check admitted for the package's record,
   tuple and union declarations. A lookup finds a key or refuses; it creates
   none and returns no partial value.
@@ -101,6 +105,7 @@ or builds one.
 | FR-396-AC-8 | Two same-shaped unions have distinct kernel keys, no `VariantId` is shared by two members of the unit's unions, and a repeated lookup and a recompile return the same declarations and members. | Test (TC-1090) |
 | FR-396-AC-9 | A replay witness whose union value names the union's `composite_type` node id and an admitted member replays on both arms, and the same witness naming the union's kernel key refuses. | Test (TC-1090) |
 | FR-396-AC-10 | A consumer holding a structural wire id (package, path, ordinal) resolves it through `AdmittedContext::wire_graph` (`WireGraph::key`) to the node's key, so it never constructs or decodes a `NodeKey`, and the NodeKey lookups answer for that node with their own refusals: `Foreign` naming the dependency's `package_id`, `Unknown` for an id no package admitted (naming the case for a missing enum case), and, for `composite_declaration`, `WrongKind` for another node of this package (the enum lookups refuse `Unknown` for it). No `AdmittedContext` lookup takes a checked-graph type (FR-270); an id that is not a well-formed node identity against the package graph is refused by `WireGraph::key` with its `WireIdError`. | Test (TC-1090) |
+| FR-396-AC-11 | With `model M = "test/original-encoding"`, the admitted context resolves the emitted model node of `Money` as record `M::Money` even when the function uses only integers. Its lookup and kernel keys equal that original node id and its retained package bytes equal the ordinary compilation's bytes. Changing the alias to `N` changes only the displayed qualifier. The same-shaped record's key from an unselected model gives `Unknown`. A domain artifact `Money-Net` retains that exact spelling and its original node. | Test (TC-1090) |
 
 ## Dependencies
 
