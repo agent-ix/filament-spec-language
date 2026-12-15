@@ -19,6 +19,7 @@ use crate::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSimState, Mod
 ///
 /// # Errors
 /// The original caller stop or native allocation failure.
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub fn grow_policy_storage<T>(
     values: &mut Vec<T>,
     extra: usize,
