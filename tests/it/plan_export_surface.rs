@@ -4455,7 +4455,7 @@ fn checked_transfer_fairness_cannot_be_overridden_by_proved_premises() {
 
 #[test]
 #[trace("FR-1030-AC-13")]
-fn checked_transfer_refuses_certified_records_without_original_obligation_custody() {
+fn checked_transfer_refuses_provider_records_without_original_obligation_custody() {
     use crate::support::refinement_cas::{self, Variant};
     use fsl_replay::planner::{
         read_premise_item, read_result_entry, settle_transfer, Budget, ProviderParty,
@@ -4473,6 +4473,20 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
     let records = supplied.each_ref().map(|entry| {
         read_result_entry(&entry["result"], 0, ProviderParty::FirstParty)
             .expect("the uncapped reader admits the certified spelling")
+    });
+    assert!(
+        records
+            .iter()
+            .all(|entry| entry.record.value().certification()
+                == Some(fsl_replay::Certification::Certified)),
+        "the decoded certification spelling remains observational"
+    );
+    let native = keys.each_ref().map(|item| {
+        fsl_replay::TerminalRecord::proved(
+            fsl_replay::RequestIndex::new(item.request_index),
+            fsl_foundation::BackendId::new("public-provider"),
+            1,
+        )
     });
     let packages = refinement_cas::packages(Variant::CAS);
     let unit = refinement_cas::unit_text(&packages, &transfer_declarations(true), Variant::CAS);
@@ -4562,11 +4576,8 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
         checked.package(),
         refinement,
         &keys[1].key.claim,
-        [
-            (&keys[0].key, &records[0].record),
-            (&keys[1].key, &records[1].record),
-        ]
-        .map(|(key, record)| fsl_replay::planner::TransferPremise::native(key, record)),
+        [(&keys[0].key, &native[0]), (&keys[1].key, &native[1])]
+            .map(|(key, record)| fsl_replay::planner::TransferPremise::native(key, record)),
         &admitted_subjects,
         Budget::default(),
         fsl_replay::CertificationPolicy::RequireCertified,
@@ -4574,7 +4585,7 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
     );
     assert!(
         refused.is_err(),
-        "a parsed certification label without native custody must confer no proof"
+        "a public provider proof without original obligation custody must confer no transfer proof"
     );
 }
 

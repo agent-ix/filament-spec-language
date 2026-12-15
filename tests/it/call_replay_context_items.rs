@@ -14,7 +14,7 @@ use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, InconclusiveCause, Integer, InvocationDocumentRef, ObjectEnvironment,
-    ReplayLimits, TerminalRecord, TerminalValue, Value, WitnessValue,
+    ReplayLimits, TerminalValue, Value, WitnessValue,
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
