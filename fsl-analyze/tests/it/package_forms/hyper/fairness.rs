@@ -27,7 +27,7 @@ fn counter_with_child() -> Vec<u8> {
     serde_json::to_vec(&model).expect("model bytes")
 }
 
-#[trace("FR-940-AC-82")]
+#[trace("FR-940-AC-82", "FR-940-AC-19")]
 #[test]
 fn both_model_inputs_require_the_declaring_fairness_owner() {
     let model = counter_with_child();

@@ -826,6 +826,7 @@ pub enum PendingClauseForm {
 }
 
 impl From<fsl_package_read::BareClauseRefusal> for PendingClauseForm {
+    #[implements("FR-940-AC-82")]
     fn from(error: fsl_package_read::BareClauseRefusal) -> Self {
         Self::Read(error)
     }
