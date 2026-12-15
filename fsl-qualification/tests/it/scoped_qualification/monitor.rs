@@ -336,3 +336,29 @@ fn monitor_dependency_path_refusal_retains_the_unsafe_path_cause() {
         "whole-corpus safe-path validation still applies before a host or report"
     );
 }
+
+#[test]
+#[trace("FR-563-AC-22")]
+fn standalone_monitor_selection_accepts_a_relative_corpus_directory() {
+    let fixture = fixture();
+    let current = std::env::current_dir().unwrap();
+    let filesystem_root = current.ancestors().last().unwrap();
+    let mut relative = std::path::PathBuf::new();
+    for _ in current.strip_prefix(filesystem_root).unwrap().components() {
+        relative.push("..");
+    }
+    relative.push(fixture.corpus.strip_prefix(filesystem_root).unwrap());
+    assert!(relative.is_relative());
+    let mut inputs = ParityInputs::new(relative);
+    inputs.count = 0;
+    let report = run_parity(
+        &[(ExecutionBackendChoice::Jit, &Interpreter, None)],
+        &inputs,
+        &ParityLimits::default(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(report.exit_code(), 0, "{report:#?}");
+    assert_eq!(report.not_selected, 1);
+    assert_eq!(report.units, 1);
+}

@@ -303,7 +303,9 @@ pub(super) fn admits_monitor_batch(
         safe_input_path(&file.path, "/input/files")
             .map_err(|_| crate::UnbuildableCause::UnsafePath(file.path.clone()))?;
     }
-    let inputs = Inputs::read_files(&input.files, root, false)
+    let root = fs::canonicalize(root)
+        .map_err(|_| crate::UnbuildableCause::UnreadableFile(root.display().to_string()))?;
+    let inputs = Inputs::read_files(&input.files, &root, false)
         .map_err(|failure| crate::UnbuildableCause::UnreadableFile(failure.pointer))?;
     Ok(native_monitor::is_valid_batch(&inputs))
 }
