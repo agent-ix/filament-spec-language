@@ -151,7 +151,7 @@ impl IdentityValue<'_> {
     ) -> Result<(), Error> {
         self.write_admitted(writer, &mut EncodeAdmission::Funded(reject))
     }
-    fn write_admitted<S: Sink + ?Sized>(
+    pub(super) fn write_admitted<S: Sink + ?Sized>(
         self,
         writer: &mut Writer<'_, S>,
         admission: &mut EncodeAdmission<'_>,

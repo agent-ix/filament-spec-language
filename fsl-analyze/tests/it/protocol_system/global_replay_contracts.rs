@@ -485,6 +485,142 @@ fn diagnostic_global_replay_uses_the_same_cumulative_native_ledger_on_both_route
 }
 
 #[test]
+#[trace("FR-991-AC-5", "FR-1051-AC-43", "FR-120-AC-42")]
+fn global_replay_funds_the_original_tso_and_ra_owners_on_both_routes() {
+    use filament_contract_model::{
+        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use std::sync::{Arc, Mutex};
+    for memory in ["tso", "ra"] {
+        let body = fill_unit("self.v = 0", "")
+            .replace(
+                "parallel Both {",
+                &format!("parallel Both memory {memory} {{"),
+            )
+            .replace("::inc contracts", "::inc ordering seq_cst contracts")
+            .replace("::setTwo contracts", "::setTwo ordering seq_cst contracts");
+        let case = Case::new(&body, &[0]);
+        let selected = selection_of(&case, "Fill");
+        crate::package_protocol_forms::with_routes(
+            &case.checked,
+            || case.subject("Fill"),
+            "Fill",
+            |source, package, _| {
+                for route in [source, package] {
+                    let cancel = Cancel::new();
+                    let ModelCheckOutcome::Violated { counterexample, .. } =
+                        native_outcome(route, &cancel)
+                    else {
+                        panic!("the original {memory} owner reaches the genuine Fill deadlock");
+                    };
+                    assert!(matches!(
+                        counterexample.kind,
+                        fsl_replay::CounterexampleKind::Deadlock
+                    ));
+                    assert!(!counterexample.prefix.is_empty());
+                    let evidence = ConformanceCounterexample::Protocol(counterexample);
+                    let mut limits = ModelCheckLimits::default();
+                    limits.identity.input_bytes = 1_000_003;
+                    for resource in ["genuine", "work", "storage"] {
+                        let budget = Arc::new(Mutex::new(NativeJoinBudget::new(
+                            if resource == "work" { 7 } else { 1_000_000_000 },
+                            if resource == "storage" {
+                                0
+                            } else {
+                                1_000_000_000
+                            },
+                        )));
+                        budget
+                            .lock()
+                            .unwrap()
+                            .accounted_charge(
+                                NativeJoinChargeKind::Work,
+                                7,
+                                NativeJoinLocus {
+                                    source: NativeJoinLocusSource::Package,
+                                    form: "prior-weak-global-work",
+                                },
+                            )
+                            .unwrap();
+                        let mut native = crate::package_protocol_forms::copied_subject(route);
+                        native.model.simulation.input = native
+                            .model
+                            .simulation
+                            .input
+                            .clone()
+                            .with_reference_budget(Arc::clone(&budget), limits.identity);
+                        let checked = fsl_analyze::model_check::protocol_certificate_request(
+                            native,
+                            &[],
+                            ModelCheckItem::DeadlockFreedom,
+                            None,
+                            None,
+                            None,
+                            None,
+                        )
+                        .expect("the original native selection retains its ledger");
+                        assert!(Arc::ptr_eq(
+                            &checked.subject.model.reference_budget.as_ref().unwrap().0,
+                            &budget
+                        ));
+                        let request = request(&checked.subject, &selected, &limits, &cancel);
+                        let result = replay_counterexample(
+                            ConformanceReplaySelection::Protocol(&request),
+                            &evidence,
+                        );
+                        if resource == "genuine" {
+                            assert!(
+                                matches!(result, Ok(ConformanceReplay::Reproduced)),
+                                "{memory}: {result:?}"
+                            );
+                            let first = budget.lock().unwrap().consumed();
+                            assert!(first.work > 7 && first.storage > 0);
+                            assert!(matches!(
+                                replay_counterexample(
+                                    ConformanceReplaySelection::Protocol(&request),
+                                    &evidence
+                                ),
+                                Ok(ConformanceReplay::Reproduced)
+                            ));
+                            assert!(budget.lock().unwrap().consumed().work > first.work);
+                        } else {
+                            let error = result
+                                .expect_err("the original native owner refuses before parity");
+                            assert_eq!(
+                                error.code().code(),
+                                "stage_limit_exceeded",
+                                "{memory}: {error:?}"
+                            );
+                            let fields = error
+                                .catalog_fields()
+                                .expect("the original native denial has its fields");
+                            assert_eq!(
+                                fields["setting"],
+                                if resource == "work" {
+                                    "i2.work_units"
+                                } else {
+                                    "i2.native_join_storage"
+                                }
+                            );
+                            assert_eq!(fields["bound"], if resource == "work" { "7" } else { "0" });
+                            let unpaid = budget.lock().unwrap().first_unpaid().unwrap();
+                            assert_eq!(
+                                unpaid.kind,
+                                if resource == "work" {
+                                    NativeJoinChargeKind::Work
+                                } else {
+                                    NativeJoinChargeKind::Storage
+                                }
+                            );
+                        }
+                    }
+                }
+            },
+        );
+    }
+}
+
+#[test]
 #[trace("FR-991-AC-5", "FR-217-AC-3")]
 fn diagnostic_global_replay_keeps_ordinary_deadlock_and_exact_blocked_comparison_distinct() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);

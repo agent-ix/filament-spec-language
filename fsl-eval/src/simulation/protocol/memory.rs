@@ -5,6 +5,8 @@
 
 use std::borrow::Cow;
 
+pub(super) mod borrowed;
+
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::AccessClass;
 use filament_semantic_value::memory::MemoryModelName;
