@@ -41,8 +41,8 @@ fn assert_json_equal(actual: &Value, expected: &Value) {
 }
 
 fn assert_run_equal(actual: &(u8, Value), expected: &(u8, Value)) {
-    assert_eq!(actual.0, expected.0, "unexpected exit; actual code {}, cause {}", actual.1["code"], actual.1["cause"]);
     assert_json_equal(&actual.1, &expected.1);
+    assert_eq!(actual.0, expected.0, "unexpected exit; actual code {}, cause {}", actual.1["code"], actual.1["cause"]);
 }
 
 const MODEL: &str = r#"language "ix:native" edition "1-draft";
