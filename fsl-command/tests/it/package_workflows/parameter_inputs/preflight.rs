@@ -70,21 +70,16 @@ verify Release using v {{
     directory
 }
 
-#[trace("FR-753-AC-11", "FR-752-AC-26")]
-#[test]
-fn whole_plan_signature_denial_after_world_acquisition_precedes_missing_bits_and_dispatch() {
-    let directory = fixture();
-    let root = directory.path();
-    let count = Count::default();
+fn minimum_signature_budget(root: &Path, count: &Count) -> u64 {
     let cancel = Cancel::new();
     let (mut low, mut high) = (0, 1_u64 << 40);
-    let missing = invoke(root, high, &cancel, &count);
+    let missing = invoke(root, high, &cancel, count);
     assert_eq!(missing.0, 20);
     assert_eq!(missing.1["cause"], "missing-member");
     assert!(missing.1.to_string().contains("max_value_bits"));
     while high - low > 1 {
         let middle = low + (high - low) / 2;
-        let probe = invoke(root, middle, &cancel, &count);
+        let probe = invoke(root, middle, &cancel, count);
         match probe.0 {
             20 => {
                 assert_eq!(probe.1["cause"], "missing-member");
@@ -98,10 +93,22 @@ fn whole_plan_signature_denial_after_world_acquisition_precedes_missing_bits_and
             other => panic!("allowance{middle} gave exit{other}: {probe:?}"),
         }
     }
+    high
+}
+
+#[trace("FR-753-AC-11", "FR-752-AC-26")]
+#[test]
+fn whole_plan_signature_denial_after_world_acquisition_precedes_missing_bits_and_dispatch() {
+    let directory = fixture();
+    let root = directory.path();
+    let count = Count::default();
+    let high = minimum_signature_budget(root, &count);
+    let cancel = Cancel::new();
     let stopped = invoke(root, high - 1, &cancel, &count);
     assert_eq!(stopped.0, 22);
     assert_eq!(stopped.1["code"], "stage_limit_exceeded");
     let message = stopped.1["message"].as_str().unwrap();
+    eprintln!("signature-denial: {message}");
     for fact in [
         "i2.work_units",
         "paid",
@@ -125,14 +132,24 @@ fn whole_plan_signature_cancellation_precedes_missing_bits_and_dispatch() {
     let directory = fixture();
     let root = directory.path();
     let count = Count::default();
+    let allowance = minimum_signature_budget(root, &count) - 1;
     let polls = Arc::new(AtomicU64::new(0));
     let observed = polls.clone();
     let observer = Cancel::observing(move || {
         observed.fetch_add(1, Ordering::SeqCst);
     });
-    let missing = invoke(root, u64::MAX, &observer, &count);
-    assert_eq!(missing.0, 20);
-    assert_eq!(missing.1["cause"], "missing-member");
+    let denied = invoke(root, allowance, &observer, &count);
+    assert_eq!(denied.0, 22);
+    assert_eq!(denied.1["code"], "stage_limit_exceeded");
+    let denied_message = denied.1["message"].as_str().unwrap();
+    assert!(denied_message.contains("callable-signature-input"));
+    let paid = denied_message
+        .split_once("paid: ")
+        .unwrap()
+        .1
+        .split_once(", locus:")
+        .unwrap()
+        .0;
     let final_poll = polls.load(Ordering::SeqCst);
     assert!(final_poll > 1);
     polls.store(0, Ordering::SeqCst);
@@ -147,13 +164,18 @@ fn whole_plan_signature_cancellation_precedes_missing_bits_and_dispatch() {
         }
     });
     slot.set(cancel.clone()).unwrap();
-    let stopped = invoke(root, u64::MAX, &cancel, &count);
+    let stopped = invoke(root, allowance, &cancel, &count);
     assert_eq!(stopped.0, 22, "{stopped:?}");
     assert_eq!(stopped.1["code"], "cancelled");
     assert_eq!(stopped.1["cause"], "deadline");
     let message = stopped.1["message"].as_str().unwrap();
+    eprintln!("signature-cancellation: {message}");
     assert!(message.contains("callable-signature-input"), "{message}");
     assert!(message.contains("paid"), "{message}");
+    assert!(
+        message.contains(&format!("paid: {paid}")),
+        "the same signature work charge retains its complete paid prefix: {message}"
+    );
     assert!(stopped.1.get("verification_plan").is_none());
     assert_eq!(count.0.get(), 0);
 }

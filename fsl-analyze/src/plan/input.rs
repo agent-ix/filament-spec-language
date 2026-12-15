@@ -2,7 +2,6 @@
 //! Whole-plan admission over source or admitted package facts.
 
 use super::*;
-use fsl_package::AnalysisView;
 use fsl_eval::simulation::model::{
     ModelBasedTestInput, ModelCheckInput, PackageModelInput, ReferenceBudget,
 };

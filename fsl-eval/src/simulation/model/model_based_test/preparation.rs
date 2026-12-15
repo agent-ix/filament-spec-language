@@ -6,7 +6,7 @@ use fsl_package_read::analysis_view::AnalysisView;
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 
 #[derive(Clone)]
-pub(in crate::simulation::model) enum PreparedTarget {
+pub(super) enum PreparedTarget {
     Value(std::sync::Arc<ValueTarget<'static>>),
     Temporal(TemporalTarget<'static>),
     State,
