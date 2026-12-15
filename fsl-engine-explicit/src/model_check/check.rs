@@ -2742,17 +2742,20 @@ fn check_reduced<'a>(
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
+    let meter = request.subject.simulation.limits.meter;
+    let prepare_item = || {
+        prepare(
+            request.item,
+            max_automaton_states,
+            Counting::Every,
+            false,
+            Meter::new(meter).with_cancel(cancel.clone()),
+        )
+    };
     // The form is refused before admission reads any snapshot.
-    if let Err(refusal) = prepare(
-        request.item,
-        max_automaton_states,
-        Counting::Every,
-        false,
-        Meter::new(request.subject.simulation.limits.meter).with_cancel(cancel.clone()),
-    ) {
+    if let Err(refusal) = prepare_item() {
         return prepare_stop(refusal).map(ModelCheckRun::without_system);
     }
-    let meter = request.subject.simulation.limits.meter;
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
     let system =
@@ -2829,13 +2832,7 @@ fn check_reduced<'a>(
         let mut horizon = false;
         let mut applied = Vec::new();
         for plan in plans {
-            let (mut item, automaton, _) = match prepare(
-                request.item,
-                max_automaton_states,
-                Counting::Every,
-                false,
-                Meter::new(request.subject.simulation.limits.meter).with_cancel(cancel.clone()),
-            ) {
+            let (mut item, automaton, _) = match prepare_item() {
                 Ok(prepared) => prepared,
                 Err(refusal) => return prepare_stop(refusal),
             };

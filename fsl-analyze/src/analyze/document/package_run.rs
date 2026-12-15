@@ -1427,7 +1427,7 @@ fn with_package_settlement<R>(
             AnalyzeDocumentError::from(super::super::AnalyzeRefusal::Binding(failure))
         })?;
     }
-    let facts = super::admitted::selection_facts(&negotiated, &echoes, |claim| {
+    let selection = super::admitted::selection_facts(&negotiated, &echoes, |claim| {
         !binding.initial.is_empty() && is_invariant(claim)
     });
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
@@ -1650,11 +1650,11 @@ fn with_package_settlement<R>(
             super::AnalyzeSelection {
                 registry: &registry,
                 emission: None,
-                selected: facts.selected,
-                requests: facts.requests,
-                claim_names: facts.claim_names,
+                selected: selection.selected,
+                requests: selection.requests,
+                claim_names: selection.claim_names,
                 routes: admitted_routes,
-                required: facts.required,
+                required: selection.required,
                 reference_budget: Some((reference_budget, reference_identity)),
                 cancel: Some(cancel.clone()),
                 source_owner: None,
