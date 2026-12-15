@@ -273,6 +273,7 @@ fn source_requirement(
     }
 }
 
+#[implements("FR-283-AC-13", "FR-895-AC-68")]
 fn monitor_failure(
     name: &str,
     failure: fsl_foundation::diagnostic::StageFailure<fsl_monitor::monitor::MonitorRefusal>,
@@ -303,6 +304,7 @@ fn monitor_failure(
     )
 }
 
+#[implements("FR-645-AC-3")]
 fn trace_refusal(
     name: &str,
     disposition: &fsl_replay::spine::ClauseDisposition,
