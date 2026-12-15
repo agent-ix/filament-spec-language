@@ -49,6 +49,8 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
     let payload = counterexample(&case);
     let handoff =
         crate::model_settle_support::handoff_package(case.checked(), &case.documents.packages);
+    let reader_bound = u64::try_from(handoff.bytes.len() / 2).expect("fixture bytes fit u64");
+    assert!(reader_bound > 0);
     let bare = handoff.bare();
     let cancel = Cancel::new();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -72,6 +74,7 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
             "observation-conflict",
             "identity-denial",
             "observation-denial",
+            "envelope-byte-denial",
             "package-reader-denial",
         ] {
             let mut request = case.request();
@@ -101,7 +104,8 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
                 ..source
             };
             match variant {
-                "package-reader-denial" => data.limits.input_bytes = 0,
+                "envelope-byte-denial" => data.limits.input_bytes = 0,
+                "package-reader-denial" => data.limits.input_bytes = reader_bound,
                 "identity-conflict" => {
                     data.stage_limits
                         .insert(Setting::IdentityInputBytes.name().to_owned(), 1_000_019);
@@ -142,11 +146,17 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
                 "package-reader-denial" => {
                     let error = result.expect_err("the original replay reader ceiling stops retention");
                     assert_eq!(error.code(), Code::StageLimitExceeded);
-                    assert_eq!(error.cause(), Some("input-bytes-exceeded"));
+                    assert_eq!(error.cause(), Some("input-bytes-exceeded"), "package={packaged}: {error:?}");
                     assert!(matches!(error, ReplayRefusal::PackageWireRead(
                         filament_canonical::ReadError::Limit(native)
                     ) if native.kind == filament_canonical::LimitKind::InputBytes
-                        && native.bound == 0 && native.required > 0), "package={packaged}");
+                        && native.bound == reader_bound && native.required > reader_bound), "package={packaged}: {error:?}");
+                }
+                "envelope-byte-denial" => {
+                    let error = result.expect_err("the earlier envelope limit wins before package reading");
+                    assert!(matches!(error, ReplayRefusal::Request(
+                        fsl_replay::ReplayRequestRefusal::BoundExceeded(native)
+                    ) if native.bound == 0 && native.actual > 0), "package={packaged}: {error:?}");
                 }
                 _ => assert!(matches!(result, Err(ReplayRefusal::Admission(_))), "the original observation denial remains native, package={packaged}: {result:?}"),
             }
@@ -1233,7 +1243,8 @@ fn automatic_model_readmission_keeps_the_callers_original_cancellation() {
         };
         assert_eq!(cancel.tripped(), Some(cause));
         assert!(
-            matches!(record.value.incomplete_cause(), Some(IncompleteCause::Cancelled { source }) if *source == cause)
+            matches!(record.value.incomplete_cause(), Some(IncompleteCause::Cancelled { source }) if *source == cause),
+            "{cause:?}: {record:?}"
         );
         assert!(record.counterexample.is_none());
     }
