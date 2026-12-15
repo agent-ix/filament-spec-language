@@ -4,6 +4,24 @@
 use super::*;
 use ix_trace_rs::implements;
 
+/// Missing package forms can still use source settlement. An imported use
+/// refusal or an original preparation stop is final for this request.
+pub(super) fn admitted_forms_do_not_cover(failure: &PackageRunError) -> bool {
+    use fsl_eval::simulation::model::PendingPackageForm;
+    match failure {
+        PackageRunError::Pending(_) => true,
+        PackageRunError::Input(PendingPackageForm::ImportedUse(_)) => false,
+        PackageRunError::Input(PendingPackageForm::Preparation(failure)) => {
+            failure.stop().is_none()
+        }
+        PackageRunError::Input(PendingPackageForm::World(failure)) => {
+            !matches!(failure.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(_))
+        }
+        PackageRunError::Input(_) => true,
+        _ => false,
+    }
+}
+
 /// Retain the original admission, limit or invariant class of an input that
 /// could not rebuild from the admitted package.
 #[implements("FR-1044-AC-16", "FR-940-AC-76", "FR-531-AC-69")]
@@ -139,5 +157,45 @@ pub(in crate::command) fn preparation_cause(
         cause: cause.map(str::to_owned),
         pointer: None,
         message,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use fsl_eval::simulation::model::PendingPackageForm;
+    use fsl_package::input_preparation::InputPreparation;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-531-AC-69", "FR-940-AC-67")]
+    fn imported_use_and_preparation_stops_never_retry_over_source() {
+        let cancel = filament_exact::Cancel::new();
+        let mut budget = NativeJoinBudget::new(1, 1);
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "imported-operation-clauses",
+        };
+        let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
+        input.work(1).unwrap();
+        let stop = input.work(1).unwrap_err();
+        let denial = PackageRunError::Input(PendingPackageForm::Preparation(Box::new(stop.into())));
+        assert!(!admitted_forms_do_not_cover(&denial));
+        assert_eq!(
+            package_run_cause(denial, "test").code().as_str(),
+            "stage_limit_exceeded"
+        );
+
+        let failure = PackageRunError::Input(PendingPackageForm::ImportedUse(Box::new(
+            fsl_package::UseSourceRefusal::SizeOverflow,
+        )));
+        assert!(!admitted_forms_do_not_cover(&failure));
+        let RunCause::AnalyzePackage { cause, pointer, .. } = package_run_cause(failure, "test")
+        else {
+            panic!("imported consuming-use failure must retain its package cause");
+        };
+        assert_eq!(cause.as_deref(), Some("size-overflow"));
+        assert_eq!(pointer.as_deref(), Some("/checked_term_data/use_locations"));
     }
 }

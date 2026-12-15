@@ -1088,6 +1088,11 @@ fn value_invariant_items(
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Join(refusal)) => {
             Err(super::analyze::dependency_join_cause(refusal))
         }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::ImportedUse(original)) => Err(
+            super::analyze::reference_output_cause(Box::new(
+                fsl_replay::ReferenceOutputError::UseSource(original),
+            )),
+        ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => {
             use filament_contract_model::CheckedTraversalBudgetError;
             use fsl_package::input_preparation::InputPreparationStop;
