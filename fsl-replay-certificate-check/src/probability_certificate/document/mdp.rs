@@ -2,7 +2,6 @@
 //! FR-201's exact cyclic MDP values, independently checked against all actions.
 
 use super::*;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use ix_trace_rs::implements;
 
 /// Unchecked exact document with its closed wire-profile selection retained.

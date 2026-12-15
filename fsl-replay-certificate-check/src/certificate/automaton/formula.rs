@@ -19,7 +19,6 @@ use filament_semantic_value::bound::TemporalUpper;
 use crate::certificate::automaton::error::AutomatonError;
 use crate::certificate::automaton::key_state::{Occurrence, PastOperator, Polarity};
 use crate::certificate::automaton::letter::Atom;
-use serde_json::Value as Enc;
 
 /// One node of the arena, by index. Operands have smaller indexes than their
 /// operators.
@@ -170,102 +169,6 @@ impl Ir {
 
     pub(super) fn len(&self) -> usize {
         self.nodes.len()
-    }
-
-    /// A deterministic context for a reached property-state key. Arena
-    /// indexes are meaningful only inside this context; the state key never
-    /// uses a run-local `StateId`.
-    pub(super) fn key_context(&self) -> Enc {
-        let window = |window: Window| match window {
-            Window::Closed { lower, upper } => Enc::Array(vec![
-                crate::certificate::automaton::key::text("closed"),
-                crate::certificate::automaton::key::text(lower.to_string()),
-                crate::certificate::automaton::key::text(upper.to_string()),
-            ]),
-            Window::From { lower } => Enc::Array(vec![
-                crate::certificate::automaton::key::text("from"),
-                crate::certificate::automaton::key::text(lower.to_string()),
-            ]),
-        };
-        let node = |node: Node| match node {
-            Node::Constant(value) => Enc::Array(vec![
-                crate::certificate::automaton::key::text("constant"),
-                Enc::Bool(value),
-            ]),
-            Node::Atom(atom) => Enc::Array(vec![
-                crate::certificate::automaton::key::text("atom"),
-                crate::certificate::automaton::key::text(atom.index().to_string()),
-            ]),
-            Node::Not(operand) => Enc::Array(vec![
-                crate::certificate::automaton::key::text("not"),
-                crate::certificate::automaton::key::text(operand.index().to_string()),
-            ]),
-            Node::And(left, right) | Node::Or(left, right) => Enc::Array(vec![
-                crate::certificate::automaton::key::text(if matches!(node, Node::And(..)) {
-                    "and"
-                } else {
-                    "or"
-                }),
-                crate::certificate::automaton::key::text(left.index().to_string()),
-                crate::certificate::automaton::key::text(right.index().to_string()),
-            ]),
-            Node::Past {
-                kind,
-                window: offsets,
-                left,
-                right,
-            } => Enc::Array(vec![
-                crate::certificate::automaton::key::text("past"),
-                crate::certificate::automaton::key::text(match kind {
-                    PastKind::Once => "once",
-                    PastKind::Since => "since",
-                }),
-                window(offsets),
-                left.map_or(Enc::Null, |id| {
-                    crate::certificate::automaton::key::text(id.index().to_string())
-                }),
-                crate::certificate::automaton::key::text(right.index().to_string()),
-            ]),
-            Node::Future {
-                kind,
-                window: offsets,
-                left,
-                right,
-            } => Enc::Array(vec![
-                crate::certificate::automaton::key::text("future"),
-                crate::certificate::automaton::key::text(match kind {
-                    FutureKind::Eventually => "eventually",
-                    FutureKind::Always => "always",
-                    FutureKind::Until => "until",
-                    FutureKind::Release => "release",
-                }),
-                window(offsets),
-                left.map_or(Enc::Null, |id| {
-                    crate::certificate::automaton::key::text(id.index().to_string())
-                }),
-                crate::certificate::automaton::key::text(right.index().to_string()),
-            ]),
-        };
-        let nodes = Enc::Array(
-            self.nodes
-                .iter()
-                .enumerate()
-                .map(|(index, current)| {
-                    Enc::Array(vec![
-                        crate::certificate::automaton::key::text(index.to_string()),
-                        node(*current),
-                    ])
-                })
-                .collect(),
-        );
-        let has_future = Enc::Array(self.has_future.iter().copied().map(Enc::Bool).collect());
-        let cores = Enc::Array(
-            self.cores
-                .iter()
-                .map(|node| crate::certificate::automaton::key::text(node.index().to_string()))
-                .collect(),
-        );
-        Enc::Array(vec![nodes, has_future, cores])
     }
 
     pub(super) fn node(&self, id: AutomatonNodeId) -> Result<Node, AutomatonError> {

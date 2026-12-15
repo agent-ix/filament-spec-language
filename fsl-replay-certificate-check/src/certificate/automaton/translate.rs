@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The property-automaton translation (ADR-018 SM-6, IV-3): a checked
-//! temporal clause becomes a [`Gba`] over the letter of its atoms.
+//! temporal clause becomes a lazy automaton over the letter of its atoms.
 //!
 //! A state of the automaton is a [`Config`]: the formulas the next position
 //! must satisfy, one counter per interval-operator occurrence (IV-3), the
@@ -27,15 +27,14 @@
 //! when the caller first reaches it through [`PropertyAutomaton::initial`] or
 //! [`PropertyAutomaton::successors`], and `max_states` counts the states
 //! reached, so an interval of any length costs only the counter values the
-//! product visits. [`PropertyAutomaton::explore`] builds the explicit [`Gba`]
-//! of everything reachable, for a caller that needs the whole graph.
+//! product visits.
 
 use super::letter::CheckerGuard;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::{
-    Activation, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile,
+    Activation, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
 };
 
 use crate::certificate::automaton::counters::{
@@ -46,17 +45,14 @@ use crate::certificate::automaton::error::AutomatonError;
 use crate::certificate::automaton::formula::{
     invariant, lower, AutomatonNodeId, FutureKind, Ir, Lowered, Node, SourceOccurrence, Window,
 };
-use crate::certificate::automaton::gba::{Gba, GbaBuilder, Transition};
-use crate::certificate::automaton::key::{
-    canonical_key_value, canonical_state_key_value, AutomatonStateKey, SubjectKind,
-};
+use crate::certificate::automaton::gba::Transition;
+use crate::certificate::automaton::key::SubjectKind;
 use crate::certificate::automaton::key_buchi::{BuchiPhase, BuchiState};
 use crate::certificate::automaton::key_state::{Configuration, Obligation, Window as KeyWindow};
 use crate::certificate::automaton::letter::{Atom, Guard, Letter};
 use crate::certificate::automaton::numbering::Numbering;
 use crate::certificate::automaton::past::{Memory, Outcome, Past};
 use crate::certificate::automaton::state::StateId;
-use serde_json::Value as Enc;
 
 /// How the steps of a behaviour count for interval distance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -112,6 +108,10 @@ pub(crate) struct PropertyAutomaton {
     uncounted: Option<Atom>,
     /// For each generator of the body's atom symmetry, where it takes each
     /// node the translation uses.
+    #[expect(
+        dead_code,
+        reason = "construction performs fallible validation and native charges; removing or renaming retained storage changes behavior or derived Debug"
+    )]
     exchanges: Vec<BTreeMap<AutomatonNodeId, AutomatonNodeId>>,
 }
 
@@ -246,76 +246,6 @@ impl PropertyAutomaton {
             .configuration(config, &self.eventualities, max_key_bytes)
     }
 
-    /// The canonical key of a reached property state, independent of its
-    /// run-local [`StateId`]. The same scheme covers bounded, safety and
-    /// liveness translations. Its context binds the key to this automaton's
-    /// kind, subject algebra and lowered formula.
-    ///
-    /// # Errors
-    ///
-    /// [`AutomatonError::UnknownState`] when `state` was not reached, or
-    /// [`AutomatonError::KeyEncodingLimit`] when its canonical encoding is
-    /// larger than `max_key_bytes`.
-    #[implements("FR-338-AC-7")]
-    pub(crate) fn state_key(
-        &self,
-        state: StateId,
-        max_key_bytes: u64,
-    ) -> Result<AutomatonStateKey, AutomatonError> {
-        let key = self.state_key_value(state)?;
-        canonical_key_value(&key, max_key_bytes)
-            .map_err(|error| state_key_encoding_error(error, max_key_bytes))
-    }
-
-    /// The canonical value underlying a reached property-state key. Hyper
-    /// product identities encode this value in their own bounded writer,
-    /// avoiding an intermediate allocation outside that writer's limit.
-    pub(crate) fn state_key_value(&self, state: StateId) -> Result<Enc, AutomatonError> {
-        let config = self
-            .reached
-            .key(state)
-            .ok_or(AutomatonError::UnknownState { state })?;
-        let kind = crate::certificate::automaton::key::text(match self.kind {
-            AutomatonKind::Bounded => "bounded",
-            AutomatonKind::Safety => "safety",
-            AutomatonKind::Liveness => "liveness",
-        });
-        let subject = crate::certificate::automaton::key::text(match self.translator.subject {
-            SubjectKind::Ordinary => "ordinary",
-            SubjectKind::Protocol => "protocol",
-        });
-        let atom = |atom: Option<Atom>| {
-            atom.map_or(Enc::Null, |atom| {
-                crate::certificate::automaton::key::text(atom.index().to_string())
-            })
-        };
-        let context = Enc::Array(vec![
-            crate::certificate::automaton::key::text("property-automaton-context/v1"),
-            kind,
-            subject,
-            Enc::Array(
-                self.atoms
-                    .iter()
-                    .map(|node| crate::certificate::automaton::key::text(node.index().to_string()))
-                    .collect(),
-            ),
-            self.translator.ir.key_context(),
-            self.initial.key_value(),
-            Enc::Array(vec![
-                atom(self.when),
-                atom(self.live),
-                atom(self.uncounted),
-                self.translator.activation_root.map_or(Enc::Null, |root| {
-                    crate::certificate::automaton::key::text(root.index().to_string())
-                }),
-                self.translator
-                    .activation_guarded
-                    .map_or(Enc::Null, Enc::Bool),
-            ]),
-        ]);
-        Ok(canonical_state_key_value(&context, config.key_value()))
-    }
-
     /// The `holds` atoms of the clause: atom `i` of the letter is
     /// `atoms()[i]`.
     pub(crate) fn atoms(&self) -> &[FormulaNodeId] {
@@ -403,40 +333,6 @@ impl PropertyAutomaton {
         Ok(states)
     }
 
-    /// Whether the automaton offers the generators of the atom symmetry it was
-    /// translated with: it has one, and each generator maps the automaton onto
-    /// itself, fixing the initial state and every acceptance set.
-    pub(crate) fn is_symmetric(&self) -> bool {
-        !self.exchanges.is_empty()
-    }
-
-    /// The state `from` becomes under generator `generator` of the atom
-    /// symmetry the automaton was translated with: the state that obliges the
-    /// word read with the generator's atoms exchanged. It is numbered when it
-    /// is new.
-    ///
-    /// # Errors
-    ///
-    /// [`AutomatonError::UnknownState`] when `from` has not been reached;
-    /// [`AutomatonError::StateLimit`] when numbering the state would exceed
-    /// the limit.
-    pub(crate) fn exchange(
-        &mut self,
-        from: StateId,
-        generator: usize,
-    ) -> Result<StateId, AutomatonError> {
-        let config = self
-            .reached
-            .key(from)
-            .ok_or(AutomatonError::UnknownState { state: from })?;
-        let map = self
-            .exchanges
-            .get(generator)
-            .ok_or_else(|| invariant("generator-exists"))?;
-        let exchanged = config.exchanged(map)?;
-        Ok(self.reached.intern(exchanged)?.state)
-    }
-
     /// Every guarded transition out of `from`, each target numbered the first
     /// time it is reached: the row a caller that reasons over all letters at
     /// once reads, such as the bad-prefix [`Monitor`](crate::certificate::automaton::Monitor)
@@ -465,27 +361,6 @@ impl PropertyAutomaton {
             .collect()
     }
 
-    /// Whether the reached `state` owes an interval eventuality that only a
-    /// counted step can close (ADR-027 PB-3): a pending `eventually` or
-    /// `until` deadline, or one still waiting out its lower bound. A state
-    /// that owes one and repeats on uncounted steps never discharges it.
-    pub(crate) fn owes_eventuality(&self, state: StateId) -> bool {
-        let Some(config) = self.reached.key(state) else {
-            return false;
-        };
-        let deadline = config
-            .counters
-            .values()
-            .any(|counter| matches!(counter, Counter::Deadline(counter) if counter.is_pending()));
-        deadline
-            || config.shifts.keys().any(|core| {
-                matches!(
-                    self.translator.ir.node(*core),
-                    Ok(Node::Future { kind, .. }) if kind.is_eventuality()
-                )
-            })
-    }
-
     /// The number of acceptance sets: one for each unbounded `eventually`
     /// or `until` of the translated formula. A run accepts when it visits
     /// every set infinitely often; with none it is a safety automaton.
@@ -500,59 +375,6 @@ impl PropertyAutomaton {
             (Some(core), Some(config)) => !config.must.contains(core),
             _ => false,
         }
-    }
-
-    /// The number of states reached so far.
-    pub(crate) fn reached_states(&self) -> usize {
-        self.reached.len()
-    }
-
-    /// The reached state numbered `index`; `None` when no state has that
-    /// number yet.
-    pub(crate) fn reached_state(&self, index: usize) -> Option<StateId> {
-        (index < self.reached.len()).then(|| StateId(index))
-    }
-
-    /// The explicit automaton of every state reachable on some letter, built
-    /// by reaching them all. This is for a caller that needs the whole graph,
-    /// such as a test comparing it with the evaluator; a product reaches
-    /// states through [`successors`](Self::successors) or a lazy
-    /// [`Monitor`](crate::certificate::automaton::Monitor) instead.
-    ///
-    /// # Errors
-    ///
-    /// [`AutomatonError::StateLimit`] when the reachable states exceed the
-    /// limit.
-    pub(crate) fn explore(&mut self) -> Result<Gba, AutomatonError> {
-        self.initial()?;
-        let mut builder = GbaBuilder::new();
-        let mut added = 1;
-        let mut index = 0;
-        while index < self.reached.len() {
-            let state = StateId(index);
-            for transition in self.transitions(state)? {
-                while added <= transition.target.0 {
-                    builder.add_state();
-                    added += 1;
-                }
-                builder.add_transition(state, transition.guard, transition.target)?;
-            }
-            index += 1;
-        }
-        while added < self.reached.len() {
-            builder.add_state();
-            added += 1;
-        }
-        for set in 0..self.eventualities.len() {
-            let quiet: Vec<StateId> = (0..self.reached.len())
-                .map(StateId)
-                .filter(|state| self.is_accepting_in(set, *state))
-                .collect();
-            if quiet.len() < self.reached.len() {
-                builder.add_acceptance_set(quiet)?;
-            }
-        }
-        Ok(builder.build())
     }
 
     /// Compute the guarded successors of `state` once.
@@ -571,22 +393,6 @@ impl PropertyAutomaton {
             *slot = Some(row);
         }
         Ok(())
-    }
-}
-
-fn state_key_encoding_error(
-    error: filament_canonical::Error,
-    max_key_bytes: u64,
-) -> AutomatonError {
-    match error {
-        filament_canonical::Error::Limit(limit)
-            if limit.kind == filament_canonical::LimitKind::CanonicalBytes =>
-        {
-            AutomatonError::KeyEncodingLimit {
-                limit: max_key_bytes,
-            }
-        }
-        _ => invariant("property-automaton-key-canonical-encoding"),
     }
 }
 
@@ -681,33 +487,6 @@ pub(crate) fn translate_negation(
     )
 }
 
-/// Translate a hyper clause's `body` to the generalized Büchi automaton of the
-/// body itself, whatever the body's fragment (ADR-023 SE-3): an infinite word
-/// has an accepting run in it exactly when it satisfies the body, so EN-1
-/// searches an HP-5 claim's product for a fair accepting cycle. The kind is
-/// [`AutomatonKind::Liveness`], as [`translate_negation`]'s is: the
-/// representation with acceptance sets. The body is read from the origin of
-/// the behaviour, which is a lasso.
-///
-/// # Errors
-///
-/// As [`translate`].
-pub(super) fn translate_itself(
-    body: &CheckedFormula,
-    profile: TemporalProfile,
-    max_states: u64,
-) -> Result<PropertyAutomaton, AutomatonError> {
-    translate_formula(
-        body,
-        profile,
-        Activation::Origin,
-        Selection::Itself,
-        Counting::Every,
-        max_states,
-        None,
-    )
-}
-
 /// Translate a hyper clause's safety `body` to the automaton of the body
 /// itself (ADR-023 HC-2): for a body in the safety fragment an infinite word
 /// has a run in it exactly when it satisfies the body, so a witness set can
@@ -735,78 +514,6 @@ pub(crate) fn translate_body(
     )
 }
 
-/// Translate the negation of `clause`, with its activation, to a
-/// generalized Büchi automaton read over positions, whatever its fragment:
-/// the claim automaton of EN-6's liveness product (FR-240), in which a
-/// safety violation too is a fair accepting cycle, through the automaton's
-/// rejecting state. A timed-profile clause with no interval reads alike over
-/// positions and translates as an infinite-trace one; one with an interval
-/// counts time, which FR-242's timed automata read.
-///
-/// # Errors
-///
-/// [`AutomatonError::ProfileNotTranslated`] for a timed-profile clause with
-/// an interval and for the timestamped profile; otherwise as [`translate`].
-pub(super) fn translate_position_negation(
-    clause: &CheckedTemporalClause,
-    max_states: u64,
-) -> Result<PropertyAutomaton, AutomatonError> {
-    translate_position(clause, Selection::Negation, max_states)
-}
-
-/// Translate a timed-profile clause without timed intervals as the property
-/// itself, using the same position semantics as EN-6. This is the safety
-/// automaton from which a finite bad-prefix monitor can be built.
-///
-/// # Errors
-///
-/// As [`translate_position_negation`].
-pub(super) fn translate_position_clause(
-    clause: &CheckedTemporalClause,
-    max_states: u64,
-) -> Result<PropertyAutomaton, AutomatonError> {
-    translate_position(clause, Selection::Clause, max_states)
-}
-
-fn translate_position(
-    clause: &CheckedTemporalClause,
-    selection: Selection,
-    max_states: u64,
-) -> Result<PropertyAutomaton, AutomatonError> {
-    let profile = position_profile(clause);
-    translate_formula(
-        clause.formula(),
-        profile,
-        clause.activation(),
-        selection,
-        Counting::Every,
-        max_states,
-        None,
-    )
-}
-
-fn position_profile(clause: &CheckedTemporalClause) -> TemporalProfile {
-    match clause.profile() {
-        TemporalProfile::Timed
-            if clause.formula().nodes().iter().all(|node| {
-                !matches!(
-                    node,
-                    FormulaNode::Unary {
-                        interval: Some(_),
-                        ..
-                    } | FormulaNode::Binary {
-                        interval: Some(_),
-                        ..
-                    }
-                )
-            }) =>
-        {
-            TemporalProfile::InfiniteTrace
-        }
-        profile => profile,
-    }
-}
-
 /// Which automaton [`translate_formula`] builds.
 #[derive(Clone, Copy)]
 enum Selection {
@@ -814,8 +521,6 @@ enum Selection {
     Clause,
     /// The automaton of the negation, whatever the fragment.
     Negation,
-    /// The automaton of the formula itself, whatever the fragment.
-    Itself,
 }
 
 fn translate_formula(
@@ -882,8 +587,6 @@ fn translate_formula(
     };
     let (kind, target) = if matches!(selection, Selection::Negation) {
         (AutomatonKind::Liveness, negation)
-    } else if matches!(selection, Selection::Itself) {
-        (AutomatonKind::Liveness, property)
     } else if bounded {
         (AutomatonKind::Bounded, property)
     } else if is_safety(&mut ir, property)? {
@@ -1034,67 +737,6 @@ struct Config {
     shifts: BTreeMap<AutomatonNodeId, BTreeSet<u64>>,
     /// The memory of every past operator.
     memory: BTreeMap<AutomatonNodeId, Memory>,
-}
-
-impl Config {
-    fn key_value(&self) -> Enc {
-        let id = |node: AutomatonNodeId| {
-            crate::certificate::automaton::key::text(node.index().to_string())
-        };
-        let must = Enc::Array(self.must.iter().copied().map(id).collect());
-        let counters = Enc::Array(
-            self.counters
-                .iter()
-                .map(|(node, counter)| {
-                    let (kind, pending, remaining) = match counter {
-                        Counter::Deadline(counter) => {
-                            ("deadline", counter.is_pending(), counter.remaining())
-                        }
-                        Counter::Extent(counter) => {
-                            ("extent", counter.is_pending(), counter.remaining())
-                        }
-                    };
-                    Enc::Array(vec![
-                        id(*node),
-                        crate::certificate::automaton::key::text(kind),
-                        Enc::Bool(pending),
-                        crate::certificate::automaton::key::text(remaining.to_string()),
-                    ])
-                })
-                .collect(),
-        );
-        let shifts = Enc::Array(
-            self.shifts
-                .iter()
-                .map(|(node, values)| {
-                    Enc::Array(vec![
-                        id(*node),
-                        Enc::Array(
-                            values
-                                .iter()
-                                .map(|value| {
-                                    crate::certificate::automaton::key::text(value.to_string())
-                                })
-                                .collect(),
-                        ),
-                    ])
-                })
-                .collect(),
-        );
-        let memory = Enc::Array(
-            self.memory
-                .iter()
-                .map(|(node, value)| Enc::Array(vec![id(*node), value.key_value()]))
-                .collect(),
-        );
-        Enc::Array(vec![
-            crate::certificate::automaton::key::text("property-state/v1"),
-            must,
-            counters,
-            shifts,
-            memory,
-        ])
-    }
 }
 
 impl Config {

@@ -11,6 +11,11 @@ use fsl_eval::simulation::model::{GuardedStep, ScheduledIdentity, TimedState, Ti
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
 
+type QualifiedChoices<Post, ScheduleMetadata, Identity, Probability, Pending> = (
+    Vec<PhysicalChoice<Post, ScheduleMetadata, Identity, Probability, Pending>>,
+    Vec<Schedule>,
+);
+
 pub(super) struct Racer {
     pub(super) schedule: Schedule,
     pub(super) support: Vec<(u64, Rational)>,
@@ -115,6 +120,7 @@ pub(super) fn conditioned_racers(
     "FSpec-FR-725-AC-16",
     "FSpec-FR-725-AC-18"
 )]
+#[cfg(test)]
 pub(super) fn conditioned_racers_at_point(
     ready: &Frame,
     actual: &TimedState,
@@ -912,13 +918,7 @@ fn remaining_from_qualified<
     remaining: &[Schedule],
     workload: bool,
     budget: &mut Budget<'_>,
-) -> Result<
-    (
-        Vec<PhysicalChoice<Post, ScheduleMetadata, Identity, Probability, Pending>>,
-        Vec<Schedule>,
-    ),
-    Error,
-> {
+) -> Result<QualifiedChoices<Post, ScheduleMetadata, Identity, Probability, Pending>, Error> {
     validate_remaining(original, remaining)?;
     choices.retain(|choice| remaining.binary_search(choice.schedule.borrow()).is_ok());
     let mut disabled = budget.vector(remaining.len())?;
@@ -1007,6 +1007,7 @@ pub(super) fn ordered_tree(
     "FSpec-FR-725-AC-18",
     "FSpec-FR-725-AC-20"
 )]
+#[cfg(test)]
 pub(super) fn ordered_trees_at_ready(
     cell: LawCell,
     ready: &Frame,
@@ -1044,15 +1045,22 @@ type PendingTree = (
     bool,
 );
 
+type SymbolicObservation<'a> = (
+    &'a TimedState,
+    &'a [PhysicalChoice],
+    &'a filament_checked::model::probabilistic::ProbScheduler,
+);
+type ObservationParts<'a> = (
+    Option<&'a TimedState>,
+    Option<SymbolicObservation<'a>>,
+    Option<&'a [super::PhysicalChoice]>,
+);
+
 pub(super) enum OrderedTreeObservation<'a> {
     Initial(&'a [super::PhysicalChoice]),
-    Ready(
-        (
-            &'a TimedState,
-            &'a [PhysicalChoice],
-            &'a filament_checked::model::probabilistic::ProbScheduler,
-        ),
-    ),
+    #[cfg(test)]
+    Ready(SymbolicObservation<'a>),
+    #[cfg(test)]
     Actual {
         point: &'a TimedState,
         choices: &'a [super::PhysicalChoice],
@@ -1129,9 +1137,11 @@ pub(super) fn ordered_trees_with(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<LawCell>, Error> {
-    let (actual, symbolic, initial_choices) = match observation {
+    let (actual, symbolic, initial_choices): ObservationParts<'_> = match observation {
         OrderedTreeObservation::Initial(choices) => (None, None, Some(choices)),
+        #[cfg(test)]
         OrderedTreeObservation::Ready(symbolic) => (None, Some(symbolic), None),
+        #[cfg(test)]
         OrderedTreeObservation::Actual { point, choices } => (Some(point), None, Some(choices)),
     };
     let super::SourceContext {
@@ -1167,13 +1177,13 @@ pub(super) fn ordered_trees_with(
     let mut symbolic_branches = Vec::new();
     while let Some((cell, mut pending)) = candidates.pop() {
         let Some((frame, actual, before, remaining, initial)) = pending.pop() else {
-            if symbolic.is_some() {
-                if !cell.contains_ready_with_projection(
+            if symbolic.is_some()
+                && !cell.contains_ready_with_projection(
                     ready_projection.as_deref().ok_or_else(unavailable)?,
                     budget,
-                )? {
-                    continue;
-                }
+                )?
+            {
+                continue;
             }
             budget.reserve_vector(&mut complete, 1)?;
             complete.push(cell);
@@ -1862,12 +1872,7 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
                 }
             }
         }
-        if workload.is_some() && !choices.is_empty() {
-            for branch in branches {
-                budget.reserve_vector(result, 1)?;
-                result.push(branch);
-            }
-        } else if remaining.is_empty() {
+        if (workload.is_some() && !choices.is_empty()) || remaining.is_empty() {
             for branch in branches {
                 budget.reserve_vector(result, 1)?;
                 result.push(branch);
@@ -1912,8 +1917,8 @@ fn queue_symbolic_post(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
+    use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use ix_trace_rs::trace;
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {

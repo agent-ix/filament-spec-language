@@ -39,6 +39,7 @@ impl Safety {
     ///
     /// [`KeyRefusal::Encoding`] when the context does not encode within the
     /// identity byte budget.
+    #[cfg(test)]
     pub(crate) fn deadlock_freedom() -> Result<Self, KeyRefusal> {
         Self::new(SafetyItem::DeadlockFreedom, &context::deadlock_freedom())
     }
@@ -54,30 +55,9 @@ impl Safety {
         )
     }
 
-    /// The translation of the race-freedom item.
-    ///
-    /// # Errors
-    ///
-    /// [`KeyRefusal::Encoding`] when the context does not encode within the
-    /// identity byte budget.
-    pub(crate) fn race_freedom() -> Result<Self, KeyRefusal> {
-        Self::new(SafetyItem::RaceFreedom, &context::race_freedom())
-    }
-
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(crate) fn race_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
         Self::new_with_limits(SafetyItem::RaceFreedom, &context::race_freedom(), identity)
-    }
-
-    /// The translation of the invariant item whose `state`/`state_clause`
-    /// node and `claim` occurrence is `occurrence` (FR-338, FR-951).
-    ///
-    /// # Errors
-    ///
-    /// [`KeyRefusal::Encoding`] when the context does not encode within the
-    /// identity byte budget.
-    pub(crate) fn state_invariant(occurrence: OccurrenceKey) -> Result<Self, KeyRefusal> {
-        Self::new(SafetyItem::StateInvariant, &context::invariant(occurrence))
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -92,11 +72,6 @@ impl Safety {
         )
     }
 
-    /// The safety-state key translation for a protocol repeat's invariant.
-    pub(crate) fn loop_invariant(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
-        Self::new(SafetyItem::LoopInvariant, &context::loop_invariant(repeat))
-    }
-
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(crate) fn loop_invariant_with_limits(
         repeat: ProtocolNodeId,
@@ -106,14 +81,6 @@ impl Safety {
             SafetyItem::LoopInvariant,
             &context::loop_invariant(repeat),
             identity,
-        )
-    }
-
-    /// The safety-state key translation for a protocol repeat's termination.
-    pub(crate) fn loop_termination(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
-        Self::new(
-            SafetyItem::LoopTermination,
-            &context::loop_termination(repeat),
         )
     }
 
@@ -137,6 +104,7 @@ impl Safety {
     /// holds(A)` under infinite-trace or `context` names another profile;
     /// [`TranslationRefusal::Key`] when the context does not encode.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
+    #[cfg(test)]
     pub(crate) fn reachable_invariant(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -171,6 +139,7 @@ impl Safety {
     }
 
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
+    #[cfg(test)]
     fn new(item: SafetyItem, context: &StateContext) -> Result<Self, KeyRefusal> {
         Self::new_with_limits(item, context, IdentityLimits::default())
     }
@@ -519,28 +488,10 @@ impl SafetyKeys {
         }
         Ok(())
     }
-    /// The states of the unbounded-profile clause `clause` over a `subject`
-    /// under `context`.
-    ///
-    /// # Errors
-    ///
-    /// [`TranslationRefusal::NotTranslated`] when the clause is under a
-    /// profile other than infinite-trace, is a liveness clause,
-    /// holds a timed interval, has more operand paths than the path bound,
-    /// or `context` names another profile; [`TranslationRefusal::Key`] when
-    /// the context does not encode.
-    #[implements("FR-338-AC-4", "FR-338-AC-7")]
-    pub(crate) fn clause(
-        clause: &CheckedTemporalClause,
-        context: &StateContext,
-        subject: SubjectKind,
-    ) -> Result<Self, TranslationRefusal> {
-        Self::clause_with_property_form(clause, context, subject, None, IdentityLimits::default())
-    }
-
     /// Build safety states from the paired FSL source clause so its checked
     /// property-form classification remains authoritative.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
+    #[cfg(test)]
     pub(crate) fn clause_from_source(
         node: &CheckedTemporalClauseNode,
         context: &StateContext,

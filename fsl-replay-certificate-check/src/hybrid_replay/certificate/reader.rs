@@ -364,16 +364,6 @@ pub(crate) fn box_advance(bx: &HybridBox, h: &Rational, rates: &[Interval]) -> H
     machine::advance(bx, h, rates)
 }
 
-/// Whether `a` lies in `b`.
-pub(crate) fn box_within(a: &[Interval], b: &[Interval]) -> bool {
-    machine::within(a, b)
-}
-
-/// The interval hull of two boxes.
-pub(crate) fn box_hull(a: &[Interval], b: &[Interval]) -> HybridBox {
-    machine::hull_boxes(a, b)
-}
-
 fn root_of(value: &Integer) -> Option<Integer> {
     let root = Integer::from_big(value.as_big().sqrt());
     (root.mul(&root) == *value).then_some(root)

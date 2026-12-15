@@ -89,7 +89,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
         refinement: request.subject.refinement.clone(),
     })?;
     let refinement: &dyn RefinementRead = match &declared {
-        Declared::Source(_, refinement) => &*refinement,
+        Declared::Source(_, refinement) => refinement,
         Declared::Package(_, refinement) => refinement.as_ref(),
     };
     let abstract_world: &dyn RefinementWorld = match &declared {
@@ -125,16 +125,14 @@ fn with_world_accounted<R: ReplayCompletion>(
         |systems| read_opened(request, refinement, systems, read),
     );
     match opened {
-        Ok(result) => return result,
-        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => {
-            return Ok((
-                stopped(ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates,
-                    value: crate::certificate::timed_explore::widen(limit),
-                }),
-                None,
-            ));
-        }
+        Ok(result) => result,
+        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => Ok((
+            stopped(ReachedLimit {
+                limit: ModelCheckLimit::MaxStates,
+                value: crate::certificate::timed_explore::widen(limit),
+            }),
+            None,
+        )),
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)))
             if !stop.is_internal_failure() && stop.limit.is_some() =>
         {
@@ -156,12 +154,12 @@ fn with_world_accounted<R: ReplayCompletion>(
                     )))
                 }
             };
-            return Ok((stopped(reached), None));
+            Ok((stopped(reached), None))
         }
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Admission(failure))) => {
-            return Err(ReplayRefusal::Admission(*failure));
+            Err(ReplayRefusal::Admission(*failure))
         }
-        Err(refusal) => return Err(ReplayRefusal::RefinementSubject(Box::new(refusal))),
+        Err(refusal) => Err(ReplayRefusal::RefinementSubject(Box::new(refusal))),
     }
 }
 

@@ -857,13 +857,15 @@ fn state_has_open_finding(findings: &[HyperFinding]) -> bool {
         .any(|finding| !matches!(finding, HyperFinding::Enabled { .. }))
 }
 
+type FairnessGraph = (ProductGraph<usize>, Vec<Constraint>, Vec<Vertex>);
+
 #[implements("FR-181-AC-13")]
 fn fairness_graph(
     system: &ModelSystem<'_>,
     clause: &CheckedHyperClause,
     product: &HyperProduct<'_, '_>,
     nodes: &[ProductNode],
-) -> Result<(ProductGraph<usize>, Vec<Constraint>, Vec<Vertex>), ReplayRefusal> {
+) -> Result<FairnessGraph, ReplayRefusal> {
     let transitions: BTreeSet<ModelTransition> = nodes
         .iter()
         .flat_map(|node| {

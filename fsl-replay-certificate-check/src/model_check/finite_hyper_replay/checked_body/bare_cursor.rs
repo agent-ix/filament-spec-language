@@ -13,7 +13,6 @@ use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::enumeration::EnumMemberIndex;
 use filament_semantic_value::location::ExpressionLocation;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_read::bare_world::BareWorld;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -26,12 +25,6 @@ pub(super) trait Cursor<'a>: Copy + 'a {
     fn at(self, child: Self::Child) -> Self;
     fn value_type(self) -> &'a ValueType;
     fn location(self) -> Option<&'a ExpressionLocation>;
-    fn occurrence(self) -> Option<&'a OccurrenceKey> {
-        None
-    }
-    fn runtime_position(self) -> Option<usize> {
-        None
-    }
     fn callee(
         self,
         graph: Option<&'a SourceCheckedGraph>,
@@ -138,12 +131,6 @@ impl<'a> Cursor<'a> for BareCursor<'a> {
     }
     fn location(self) -> Option<&'a ExpressionLocation> {
         self.projection.location(self.index)
-    }
-    fn occurrence(self) -> Option<&'a OccurrenceKey> {
-        self.projection.occurrence(self.index)
-    }
-    fn runtime_position(self) -> Option<usize> {
-        self.projection.runtime_position(self.index)
     }
     fn callee(
         self,

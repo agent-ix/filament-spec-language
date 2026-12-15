@@ -368,7 +368,7 @@ fn part_holds(parts: &[Vec<PlaceConstraint>], values: &[Value], instant: &Ration
 ///
 /// A [`ClockReadError`] when the abstract subject cannot be read or the inputs
 /// disagree in length.
-pub fn loop_segments(
+pub(crate) fn loop_segments(
     abstract_system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     candidates: &[&[ModelState]],
