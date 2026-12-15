@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Activation and capture selection for the original timed clause evaluator.
 
-use filament_checked::model::temporal::{Activation, CheckedTemporalClause};
+use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_exact::Meter;
 use ix_trace_rs::implements;
 
@@ -27,6 +27,11 @@ pub fn evaluate_timed_clause<L: TemporalLetters>(
     meter: &mut Meter,
     mut note_undefined: impl FnMut(&mut L, ObservedLocus, TemporalPosition, &UndefinedCause),
 ) -> Result<TemporalOutcome, TemporalRefusal> {
+    if clause.profile() != TemporalProfile::Timed {
+        return Err(TemporalRefusal::NotTimedProfile {
+            profile: clause.profile(),
+        });
+    }
     let activation_positions = match super::timed::activation_positions(clause, trace, meter) {
         Ok(positions) => positions,
         Err(super::timed::Stop::Incomplete(incomplete)) => {
