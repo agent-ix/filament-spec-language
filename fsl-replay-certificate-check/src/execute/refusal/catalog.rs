@@ -18,6 +18,7 @@ use crate::outcome::hint::MissingSelection;
 use crate::request::ReplayRequestRefusal;
 
 /// Preserve the native key operation's established denial categories.
+#[implements("FR-1051-AC-43", "FR-991-AC-5")]
 fn native_protocol_key_catalog(
     original: &fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
 ) -> (Code, Option<&str>) {

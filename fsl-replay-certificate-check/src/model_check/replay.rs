@@ -3209,6 +3209,7 @@ fn replay_prefix_stopped_with_mismatch_explanation<S: SubjectSystem>(
     clippy::type_complexity,
     reason = "native replay or its original expansion/refusal"
 )]
+#[implements("FR-1051-AC-43", "FR-991-AC-5")]
 fn replay_prefix_with_key<S: SubjectSystem>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
