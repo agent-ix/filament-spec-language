@@ -3627,7 +3627,7 @@ fn plan_tail_world(profile: &str, terminal: bool, formula: &str) -> World {
     );
     native_plan_world_with_profile(
         &model,
-        "type Lengths = Int[1,1]; synthesis Reach using t grammar M::Counter domain Lengths satisfies { true };",
+        "type Lengths = Int[1,1]; synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };",
         profile,
         &[model_world::Clause { activation: "on origin", formula }],
         &[("c", json!({"number":{"integer":"0"}}))],
@@ -3822,7 +3822,7 @@ fn step_profile_plan_tails_reject_a_policy_breaking_reported_candidate() {
     for profile in [model_world::INFINITE, model_world::BOUNDED] {
         let world = native_plan_world_with_profile(
             POLICY_DIAMOND_MODEL,
-            "type Lengths = Int[1,1]; synthesis Reach using t grammar M::Counter domain Lengths maximize Reach.final.number satisfies { true };",
+            "type Lengths = Int[1,1]; synthesis Reach using v grammar M::Counter domain Lengths maximize Reach.final.number satisfies { true };",
             profile,
             &[model_world::Clause { activation: "on origin", formula: "always[0,4] holds(c.number != 2)" }],
             &[("c", json!({"number":{"integer":"0"}}))],
