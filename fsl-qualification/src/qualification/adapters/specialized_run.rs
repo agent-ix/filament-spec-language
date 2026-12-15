@@ -152,3 +152,24 @@ fn synthesis_family(document: &serde_json::Value) -> Result<SynthesisFamily, Fai
     serde_json::from_value(document.pointer("/synthesis/format").cloned().unwrap_or(serde_json::Value::Null))
         .map_err(|error| Failure::decode("/synthesis/format", error.to_string()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FR-350-AC-80")]
+    fn synthesis_family_is_selected_only_by_its_typed_format() {
+        for (format,plan) in [("filament.plan-outcome/v1",true),("filament.synthesis-outcome/v1",false)] {
+            let document=json!({"synthesis":{"format":format,"plan":"arbitrary user-looking member","candidate":7}});
+            assert_eq!(matches!(synthesis_family(&document).unwrap(),SynthesisFamily::Plan),plan);
+        }
+        for document in [json!({"synthesis":{"plan":{},"status":"optimal"}}),
+            json!({"synthesis":{"format":null}}), json!({"synthesis":{"format":123}}),
+            json!({"synthesis":{"format":"filament.plan-outcome/v2"}})] {
+            assert!(synthesis_family(&document).is_err());
+        }
+    }
+}

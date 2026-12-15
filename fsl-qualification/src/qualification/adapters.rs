@@ -47,6 +47,8 @@ mod runtime_query_components_input;
 mod runtime_query_context_input;
 mod runtime_query_input;
 mod specialized_run;
+#[cfg(test)]
+mod corpus_subject_tests;
 
 #[cfg(test)]
 mod runtime_owner_lifetime_tests;

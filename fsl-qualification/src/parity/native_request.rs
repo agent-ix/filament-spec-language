@@ -556,6 +556,52 @@ fn named_i11(root: &Path, files: &[Value]) -> Result<Option<NativeCase>, Unbuild
 }
 
 #[cfg(test)]
+mod corpus_subject_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-350-AC-78", "FR-350-AC-80", "FR-563-AC-17")]
+    fn lowering_and_plan_are_unselected_beside_a_genuine_function_case() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("unit.native"),
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction f using v(): Boolean pure { true }\n").unwrap();
+        let base = json!({"format":"native-run/1","request":{"models":[],
+            "program":{"source":{"file":"unit.native","authority":"test","identity":"parity"}}}});
+        let mut vectors = Vec::new();
+        for (name, member) in [("function",json!({"call":{"function":"f","arguments":[]}})),
+            ("lowering",json!({"tl_lowering":{"clause":"Low"}})),
+            ("plan",json!({"synthesis":{"declaration":"Reach","initial":"start.json"}}))] {
+            let mut request=base.clone();
+            request["request"].as_object_mut().unwrap().extend(member.as_object().unwrap().clone());
+            let filename=format!("{name}.json");
+            std::fs::write(root.path().join(&filename),serde_json::to_vec(&request).unwrap()).unwrap();
+            vectors.push(json!({"id":name,"subject":{"consumer_type":"runtime","operation":"run"},
+                "applicability":{"consumer_types":["runtime"]},"input":{"files":[
+                    {"kind":"source","path":"unit.native"},{"kind":"input","path":filename}]},
+                "expected":{"disposition":"value","value":true}}));
+        }
+        std::fs::write(root.path().join("complete-v1.json"),serde_json::to_vec(&json!({"vectors":vectors})).unwrap()).unwrap();
+        let cases=super::super::corpus_units(root.path(),&Cancel::new()).unwrap();
+        assert_eq!(cases.units.len(),1,"the function still builds");
+        assert_eq!(cases.units[0].id,"function");
+        assert_eq!(cases.not_selected,2);
+        assert!(cases.unbuildable.is_empty(),"no finding for non-function subjects");
+        assert!(cases.native_outcomes.is_empty(),"no non-function outcome comparison");
+
+        let mut mixed=base;
+        mixed["request"]["call"]=json!({"function":"f","arguments":[]});
+        mixed["request"]["tl_lowering"]=json!({"clause":"Low"});
+        let files=[json!({"kind":"input","path":"mixed.json"})];
+        for bytes in [serde_json::to_vec(&mixed).unwrap(),b"{invalid-json".to_vec()] {
+            std::fs::write(root.path().join("mixed.json"),bytes).unwrap();
+            let mut inputs=CaseInputs::default();
+            assert!(matches!(build(root.path(),&files,"mixed",&Value::Null,None,&mut inputs,&Cancel::new()),Err(UnbuildableCause::InvalidCall(_))));
+        }
+    }
+}
+
+#[cfg(test)]
 mod i11_tests {
     use ix_trace_rs::trace;
 
