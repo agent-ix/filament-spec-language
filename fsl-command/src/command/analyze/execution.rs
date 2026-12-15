@@ -746,6 +746,7 @@ struct Meaning<'a> {
 }
 
 #[implements("FR-620-AC-19")]
+#[implements("FR-621-AC-34")]
 fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
     let mut settings: BTreeMap<_, _> = fsl_replay::AccountingLimits(limits.subject.meter)
         .bounds()
