@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native operation-contract issuers and the actual refinement certifier.
 
-use crate::refinement_fixture::{cas_refines_counter, World};
+use crate::refinement_fixture::{cas_refines_counter, lost_update_refinement, Variant, World};
 use crate::refinement_proofs::{certificate, with_request};
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -15,7 +15,8 @@ use ix_trace_rs::trace;
 
 // This concrete invariant is itself preserved by every native operation;
 // the weaker busyA disjunction does not establish the retryA preservation case.
-const CAS_INV: &str = "invariant CasInv using inf on Impl::Counter at current { self.tmpA <= self.value }\n";
+const CAS_INV: &str =
+    "invariant CasInv using inf on Impl::Counter at current { self.tmpA <= self.value }\n";
 // The SMT-only fixture never authored a clause for the empty-frame `peek`.
 // Native contract execution needs that operation's actual admitted anchor.
 const PEEK: &str = "pre PeekReady using v on Impl::Counter::peek { true }\n";
@@ -155,8 +156,12 @@ fn genuine_native_rows_and_invariant_keep_their_own_certificate_standing() {
         let (records, _) = rows(request, &mut output);
         let hypotheses = hypotheses(request, &mut output);
         for hypothesis in &hypotheses {
-            assert_eq!(hypothesis.value().certification(), Some(Certification::Uncertified),
-                "the actual invariant issuer retains its native standing: {:?}", hypothesis.value());
+            assert_eq!(
+                hypothesis.value().certification(),
+                Some(Certification::Uncertified),
+                "the actual invariant issuer retains its native standing: {:?}",
+                hypothesis.value()
+            );
         }
         let settled = settle(
             request,
@@ -200,17 +205,69 @@ fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_per
                 matches!(settle(request, records, None, Vec::new(), output), Err(StepSimulationRefusal::RecordCount { expected: 8, given }) if given == size)
             );
         }
+    });
+    let lost = World::with(
+        Variant::LOST_UPDATE,
+        &format!("{}\n{PEEK}", lost_update_refinement()),
+    );
+    with_request(&lost, |request| {
         let mut output = owner();
         let (mut records, labels) = rows(request, &mut output);
         let other = labels
             .iter()
             .position(|label| *label != labels[0])
-            .expect("the genuine Initial and an unclosed step have different outcomes");
+            .expect("the genuine Initial and lost-update step have different native outcomes");
         records.swap(0, other);
         assert!(matches!(
             settle(request, records, None, Vec::new(), output),
             Err(StepSimulationRefusal::Binding { position: 0 })
         ));
+    });
+}
+
+#[test]
+#[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
+fn native_hypothesis_issuance_preserves_unproved_and_foreign_owner_results() {
+    let body = format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter());
+    let world = World::new(&body);
+    let foreign = World::new(&body);
+    with_request(&world, |request| {
+        let mut output = owner();
+        let (records, _) = rows(request, &mut output);
+        let native = hypotheses(request, &mut output);
+        let settled = settle(request, records, None, native, output).unwrap();
+        assert_proved(settled.safety().value, Certification::Uncertified);
+        with_request(&foreign, |foreign_request| {
+            let mut output = owner();
+            let (records, _) = rows(request, &mut output);
+            let other_owner = hypotheses(foreign_request, &mut output);
+            assert!(matches!(
+                settle(request, records, None, other_owner, output),
+                Err(StepSimulationRefusal::Hypotheses)
+            ));
+        });
+        let mut output = owner();
+        let (records, _) = rows(request, &mut output);
+        assert!(matches!(
+            settle(request, records, None, Vec::new(), output),
+            Err(StepSimulationRefusal::Hypotheses)
+        ));
+    });
+    let weak = World::new(&format!("{}\ninvariant CasInv using inf on Impl::Counter at current {{ self.busyA or self.tmpA <= self.value }}\n{PEEK}", cas_refines_counter()));
+    with_request(&weak, |request| {
+        let mut output = owner();
+        let (records, _) = rows(request, &mut output);
+        let native = hypotheses(request, &mut output);
+        let label = ItemLabel::of(native[0].value());
+        assert_ne!(
+            label,
+            ItemLabel::Proved,
+            "retryA does not preserve the weak invariant for every admitted pre-state"
+        );
+        let settled = settle(request, records, None, native, output).unwrap();
+        assert!(
+            matches!(settled.safety().value, TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::HypothesesNotEstablished { result, .. }) if *result == label)
+        );
     });
 }
 
