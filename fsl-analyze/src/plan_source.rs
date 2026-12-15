@@ -55,6 +55,7 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     ) -> Result<Option<Self::Step>, Self::Stop> {
         PlanRules::prepare_step(rules, &native_view(prefix), step, post)
     }
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
     fn prepare_replayed_step(
         &self,
         rules: &mut CheckedPlanReader<'a>,

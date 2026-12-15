@@ -148,6 +148,7 @@ impl<'a> CheckedPlanReader<'a> {
         "FSpec-FR-803-AC-5"
     )]
     #[implements("FR-1012-AC-15")]
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-1")]
     pub fn supports_positive_policy(
         node: &CheckedTemporalClauseNode,
         time_source: Option<&CheckedTimeSourceRef>,
@@ -566,6 +567,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         Ok(Some(current))
     }
 
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
     fn timed_replay_step(
         &self,
         timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
@@ -1945,6 +1947,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         }))
     }
 
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
     fn prepare_replayed_step(
         &mut self,
         prefix: &PlanView<'_>,

@@ -1856,7 +1856,7 @@ fn an_urgent_state_admits_no_positive_delay() {
 
 /// FR-231-AC-2, ADR-018 V-6: a refused operation guard leaves urgency
 /// undecided instead of making the operation look disabled.
-#[trace("FR-231-AC-2")]
+#[trace("FR-231-AC-2", "FR-1012-AC-19")]
 #[test]
 fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
     let body = rpc_unit(

@@ -1131,6 +1131,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// Preserve native predicate refusals for plan evaluation and replay.
     #[must_use]
+    #[implements("FR-1012-AC-19")]
     pub fn retaining_plan_predicate_stops(mut self) -> Self {
         self.retain_plan_predicate_stops = true;
         self
@@ -2178,6 +2179,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
     }
 
+    #[implements("FR-1012-AC-19")]
     fn read_predicates(
         &self,
         state: &ModelSimState,
@@ -2963,6 +2965,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// The undecided stop for a refused expansion finding (ADR-018 V-6).
     #[must_use]
+    #[implements("FR-1012-AC-19")]
     pub fn refused_stop(&self, finding: super::ModelFinding) -> TimedStop {
         if let Some(original) = self
             .retain_plan_predicate_stops

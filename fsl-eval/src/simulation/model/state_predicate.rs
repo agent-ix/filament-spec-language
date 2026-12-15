@@ -273,6 +273,7 @@ impl ModelSystem<'_> {
         )
     }
 
+    #[implements("FR-1012-AC-19", "FR-262-AC-14")]
     pub(super) fn plan_predicates_with_in<P: StatePredicate>(
         &self,
         state: &ModelSimState,
@@ -428,6 +429,7 @@ fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading,
     })
 }
 
+#[implements("FR-1012-AC-19", "FR-262-AC-14")]
 fn timed_reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, TimedStop> {
     predicate_verdict(evaluation, |original| {
         Err(match original {

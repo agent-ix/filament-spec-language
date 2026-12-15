@@ -403,6 +403,7 @@ pub trait PlanRules {
     ///
     /// # Errors
     /// As in [Self::prepare_step].
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
     fn prepare_replayed_step(
         &mut self,
         prefix: &PlanView<'_>,

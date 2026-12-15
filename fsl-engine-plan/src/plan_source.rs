@@ -11,6 +11,7 @@ use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
 use fsl_replay_base::plan_certificate_transport::CertificateStep;
+use ix_trace_rs::implements;
 
 /// Borrow a prefix without choosing its caller's step representation.
 #[derive(Debug)]
@@ -60,6 +61,7 @@ pub trait PlanOperations<R> {
     ) -> Result<Option<Self::Step>, Self::Stop>;
     /// Validate the recorded delay against the original invocation and post-state.
     /// Integrations with one possible delay retain their default preparation.
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
     fn prepare_replayed_step(
         &self,
         rules: &mut R,

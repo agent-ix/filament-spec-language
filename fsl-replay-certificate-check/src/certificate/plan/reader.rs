@@ -183,6 +183,7 @@ impl<'a> CheckedPlanReader<'a> {
         "FSpec-FR-803-AC-5"
     )]
     #[implements("FR-1012-AC-15")]
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-1")]
     pub(crate) fn supports_positive_policy(
         node: &TemporalClauseNode,
         time_source: Option<&CheckedTimeSourceRef>,
