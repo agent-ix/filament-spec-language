@@ -2,6 +2,7 @@
 //! FR-752 model-based run record over a checked counter invariant.
 
 use super::*;
+use filament_exact::ValueType;
 use unicode_normalization::UnicodeNormalization;
 
 use fsl_eval::simulation::model::{
