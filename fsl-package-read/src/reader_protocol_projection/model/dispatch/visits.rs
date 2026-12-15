@@ -8,6 +8,7 @@ use crate::protocol_selection::SlotSelectionFailure;
 use filament_contract_model::CheckedUseLocationSlot;
 use filament_semantic_value::provenance::OccurrenceKey;
 
+#[implements("FR-226-AC-13")]
 fn same(
     admission: &SlotAdmission<'_>,
     left: &CheckedNodeId,
@@ -20,6 +21,7 @@ fn same(
 }
 
 impl ReaderProtocolProjection {
+    #[implements("FR-390-AC-41", "FR-940-AC-86", "FR-226-AC-13")]
     pub(crate) fn bind_state_dispatch(
         &mut self,
         package: &CheckedPackageV2,

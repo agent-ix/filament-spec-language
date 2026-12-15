@@ -9,7 +9,7 @@ use ix_trace_rs::implements;
 impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
     /// Both routes preserve the operation of this exact call site. A table
     /// may serve more than one operation, so it cannot identify the member.
-    #[implements("FR-390-AC-11", "FR-390-AC-15")]
+    #[implements("FR-390-AC-11", "FR-390-AC-41", "FR-940-AC-86")]
     pub(super) fn select_dispatch(
         &mut self,
         node: N,
@@ -48,6 +48,7 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
         ))
     }
 
+    #[implements("FR-390-AC-41", "FR-940-AC-86")]
     pub(super) fn enter_dispatch(node: N, function: usize) -> Result<(), Halt> {
         if let Some((projection, _)) = node.reader_point() {
             if let Some(cause) = ReaderProtocolProjection::dispatch_refusal(projection, function) {

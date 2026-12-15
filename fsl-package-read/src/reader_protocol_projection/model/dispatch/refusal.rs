@@ -20,10 +20,12 @@ struct Fields {
 pub(in crate::reader_protocol_projection) struct DispatchRefusal(Arc<Fields>);
 
 impl CatalogCoded for DispatchRefusal {
+    #[implements("FR-390-AC-41", "FR-940-AC-86")]
     fn catalog_code(&self) -> CatalogCode {
         CatalogCode::new("unknown_required_feature", "unsupported-feature")
     }
 
+    #[implements("FR-096-AC-7")]
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::from([
             ("feature", FEATURE.to_owned()),
@@ -32,6 +34,7 @@ impl CatalogCoded for DispatchRefusal {
         ]))
     }
 
+    #[implements("FR-096-AC-7", "FR-226-AC-13")]
     fn project_catalog_fields(
         &self,
         output: &mut FieldFormatter<'_>,
@@ -44,6 +47,7 @@ impl CatalogCoded for DispatchRefusal {
 }
 
 impl ReaderFunction {
+    #[implements("FR-390-AC-41", "FR-940-AC-86", "FR-226-AC-13")]
     pub(super) fn retain_dispatch_refusal(
         &mut self,
         nodes: &[ReaderProjectedNode],
@@ -94,12 +98,14 @@ impl ReaderFunction {
 struct Provision<'a>(&'a dyn ReaderProvision);
 
 impl Reservation for Provision<'_> {
+    #[implements("FR-226-AC-13")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.0
             .permit_allocation(bytes)
             .map_err(|_| ReservationDenied)
     }
 
+    #[implements("FR-226-AC-13")]
     fn request(&mut self, request: ReservationRequest) -> Result<(), ReservationDenied> {
         match request {
             ReservationRequest::Work { units, .. } => self.0.work(units),
@@ -117,6 +123,7 @@ struct Output<'a> {
 }
 
 impl filament_canonical::Sink for Output<'_> {
+    #[implements("FR-226-AC-13")]
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         #[cfg(feature = "test-support")]
         retention::observe(bytes.len());
@@ -177,6 +184,7 @@ mod retention {
     }
 }
 
+#[implements("FR-226-AC-13", "FR-096-AC-7")]
 fn funded_key(key: &NodeKey, caller: &dyn ReaderProvision) -> Result<String, BuildError> {
     let mut output = Output {
         caller,

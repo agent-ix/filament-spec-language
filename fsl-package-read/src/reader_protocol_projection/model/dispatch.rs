@@ -60,6 +60,7 @@ impl ReaderProtocolProjection {
 
     /// A retained missing-location refusal belongs only to the function
     /// entered by the evaluator, never to another candidate or its guard.
+    #[implements("FR-390-AC-41", "FR-940-AC-86")]
     pub fn dispatch_refusal(
         &self,
         index: usize,
