@@ -6516,7 +6516,6 @@ baseline	fsl-engine-explicit	variant	model_check::digitisable::DigitalInvariant:
 baseline	fsl-engine-explicit	variant	model_check::digitisable::DigitalItem::StateGraph
 baseline	fsl-engine-explicit	variant	model_check::digitisable::DigitalItem::Temporal
 baseline	fsl-engine-kernel	enum	extent_failure::ExtentFailureDisposition
-baseline	fsl-engine-kernel	enum	model_check::graph::CandidateAdmission
 baseline	fsl-engine-kernel	enum	model_check::graph::ModelReconstruction
 baseline	fsl-engine-kernel	enum	zone_check::dbm::ConstraintEffect
 baseline	fsl-engine-kernel	field	model_check::graph::GraphExploration::fingerprint_key_inputs
@@ -6670,10 +6669,6 @@ baseline	fsl-engine-kernel	trait-item	instance_records::InstanceRecord::terminal
 baseline	fsl-engine-kernel	type	model_check::fair_walk::LoopEdge
 baseline	fsl-engine-kernel	variant	extent_failure::ExtentFailureDisposition::Failed
 baseline	fsl-engine-kernel	variant	extent_failure::ExtentFailureDisposition::ResourceExhausted
-baseline	fsl-engine-kernel	variant	model_check::graph::CandidateAdmission::Existing
-baseline	fsl-engine-kernel	variant	model_check::graph::CandidateAdmission::ExistingAndNew
-baseline	fsl-engine-kernel	variant	model_check::graph::CandidateAdmission::New
-baseline	fsl-engine-kernel	variant	model_check::graph::CandidateAdmission::OverLimit
 baseline	fsl-engine-kernel	variant	model_check::graph::ModelReconstruction::CanonicalKey
 baseline	fsl-engine-kernel	variant	model_check::graph::ModelReconstruction::Packed
 baseline	fsl-engine-kernel	variant	model_check::graph::RetainError::Encoding
