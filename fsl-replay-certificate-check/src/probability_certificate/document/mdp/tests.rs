@@ -143,6 +143,127 @@ fn key(n: u8) -> ProbabilityProductKey {
     ProbabilityProductKey::from_canonical_bytes(vec![n])
 }
 
+fn minimum_reward_trap_graph(
+    dead_end: bool,
+) -> (CheckerGraph, super::super::super::reward::RewardGraph) {
+    let edge = |target, probability| ProbabilityEdge {
+        target: key(target),
+        probability: rational(probability),
+    };
+    let graph = CheckerGraph {
+        initial: key(0),
+        initial_states: vec![key(0)],
+        states: BTreeMap::from([
+            (
+                key(0),
+                CheckerState {
+                    terminal: None,
+                    choices: vec![vec![edge(1, 1), edge(2, 0)], vec![edge(2, 1)]],
+                },
+            ),
+            (
+                key(1),
+                CheckerState {
+                    terminal: Some(true),
+                    choices: Vec::new(),
+                },
+            ),
+            (
+                key(2),
+                CheckerState {
+                    terminal: dead_end.then_some(false),
+                    choices: if dead_end {
+                        Vec::new()
+                    } else {
+                        vec![vec![edge(2, 1), edge(1, 0)]]
+                    },
+                },
+            ),
+        ]),
+        scheduler_actions: BTreeMap::new(),
+        actions_by_state: None,
+    };
+    let reward = super::super::super::reward::RewardGraph {
+        objective: ProbabilityRewardObjective {
+            model: crate::fixture_node(1),
+            name: filament_exact::Identifier::new("cost").unwrap(),
+            unit: None,
+        },
+        costs: BTreeMap::from([
+            (
+                key(0),
+                vec![vec![rational(1), rational(0)], vec![rational(2)]],
+            ),
+            (key(1), Vec::new()),
+            (
+                key(2),
+                if dead_end {
+                    Vec::new()
+                } else {
+                    vec![vec![rational(0), rational(0)]]
+                },
+            ),
+        ]),
+    };
+    (graph, reward)
+}
+
+fn check_minimum_reward_rows(
+    graph: &CheckerGraph,
+    reward: &super::super::super::reward::RewardGraph,
+    finite_rows: &[ExactProbabilityValue],
+    infinity_rows: &[ProbabilityProductKey],
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let cancel = Cancel::new();
+    let mut cx = Context::new(super::super::tests::limits(), &cancel, None);
+    check_expected_reward_exact(ExpectedRewardInput {
+        graph,
+        objective: ProbabilityObjective::Minimum,
+        bound: &Bound::AtLeast(rational(1)),
+        reward,
+        finite_rows,
+        infinity_rows,
+        ranking_rows: &[(key(0), 2), (key(1), 0), (key(2), 1)],
+        bytes: b"minimum-reward-infinity-proof",
+        cx: &mut cx,
+    })
+}
+
+#[test]
+fn minimum_expected_reward_zero_cost_traps_check_infinity_kind_before_progress() {
+    for dead_end in [false, true] {
+        let (graph, reward) = minimum_reward_trap_graph(dead_end);
+        let row = |state, value| ExactProbabilityValue {
+            state: key(state),
+            value: rational(value),
+        };
+        let finite = [row(0, 1), row(1, 0)];
+        let accepted = check_minimum_reward_rows(&graph, &reward, &finite, &[key(2)]);
+        let Ok(ExactProbabilityCertificateCheck::Accepted(accepted)) = accepted else {
+            panic!("the genuine trap marker must certify minimum one: {accepted:?}");
+        };
+        assert_eq!(accepted.value(), &rational(1));
+        let forged = [row(0, 1), row(1, 0), row(2, 0)];
+        assert!(matches!(
+            check_minimum_reward_rows(&graph, &reward, &forged, &[]),
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                if rejection.rule == ProbabilityCertificateRule::InequalityFails
+                    && rejection.at == ProbabilityCertificateLocus::ProductState(key(2))
+        ));
+        assert!(matches!(
+            check_minimum_reward_rows(&graph, &reward, &finite, &[]),
+            Err(ProbabilityDocumentError::MalformedMember("values"))
+        ));
+        // Moving the marker retains complete, disjoint coverage.
+        assert!(matches!(
+            check_minimum_reward_rows(&graph, &reward, &forged[1..], &[key(0)]),
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                if rejection.rule == ProbabilityCertificateRule::InequalityFails
+                    && rejection.at == ProbabilityCertificateLocus::ProductState(key(0))
+        ));
+    }
+}
+
 /// FSpec-FR-412-AC-45: a zero-cost non-target closed component cannot
 /// support a finite maximum expected-reward proof, even with a positive rank.
 #[trace("FR-203-AC-24", "FSpec-FR-412-AC-45")]
