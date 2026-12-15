@@ -11677,7 +11677,7 @@ fn selected_clock_selections(
             source.clone(),
             declaration_span.start,
             declaration_span.end,
-            trace.cloned(),
+            trace.map(Box::<str>::from),
         );
         if selected.insert(key, selection).is_some() {
             return Err(
