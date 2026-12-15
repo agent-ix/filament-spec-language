@@ -105,9 +105,16 @@ pub(super) fn build(
         return Err(UnbuildableCause::DuplicateFile);
     }
     let invalid = || UnbuildableCause::InvalidCall(path.to_owned());
+    if crate::lowering_run_input::admits_subset(&document) {
+        document
+            .pointer("/request/tl_lowering/clause")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(invalid)?;
+        return Ok(NativeCase::NotSelected);
+    }
     if crate::runtime_owner_input::selects(&document)
         || crate::specialized_run_input::admits_subset(&document)
-        || crate::lowering_run_input::admits_subset(&document)
     {
         return Ok(NativeCase::NotSelected);
     }
@@ -623,6 +630,7 @@ mod corpus_subject_tests {
             serde_json::to_vec(&mixed).unwrap(),
             b"{invalid-json".to_vec(),
             br#"{"format":"native-run/1","request":{"models":[],"program":{"source":{"file":"unit.native"}},"tl_lowering":null}}"#.to_vec(),
+            br#"{"format":"native-run/1","request":{"models":[],"program":{"source":{"file":"unit.native"}},"tl_lowering":{}}}"#.to_vec(),
         ] {
             std::fs::write(root.path().join("mixed.json"), bytes).unwrap();
             let mut inputs = CaseInputs::default();
