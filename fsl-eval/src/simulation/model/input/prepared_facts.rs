@@ -104,16 +104,16 @@ impl PackageModelInput<'_> {
         match &self.reference_budget {
             Some((original, _)) => {
                 let mut budget = original.lock().map_err(|_| {
-                    PendingPackageForm::Preparation(InputPreparationFailure::Codec(
+                    PendingPackageForm::Preparation(Box::new(InputPreparationFailure::Codec(
                         fsl_package_base::wire_id::WireGraphPreparationError::Denied,
-                    ))
+                    )))
                 })?;
                 run(Some(&mut *budget))
             }
             None if self.native_preparation_required => Err(PendingPackageForm::Preparation(
-                InputPreparationFailure::Codec(
+                Box::new(InputPreparationFailure::Codec(
                     fsl_package_base::wire_id::WireGraphPreparationError::Denied,
-                ),
+                )),
             )),
             None => run(None),
         }

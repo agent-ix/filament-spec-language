@@ -30,12 +30,12 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         selection: &ItemSelection,
     ) -> Result<Resolution<()>, PackageRunError> {
         let pending = |family| {
-            PackageRunError::Pending(PendingPackageFamily {
+            PackageRunError::Pending(Box::new(PendingPackageFamily {
                 item: Some(PendingPackageItem::contract(index, selection)),
                 note: None,
                 family,
                 node: Some(declaration.clone()),
-            })
+            }))
         };
         // FR-376 / FSpec FR-825: the admitted row carries S3's classified
         // extent and contract facts. Resolve that exact claim occurrence;
@@ -49,7 +49,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             node: Some(declaration.clone()),
             note: Some(format!("`{name}` (claim occurrence {ordinal})")),
         };
-        let pending_requirement_record = || PackageRunError::Pending(requirement_record_family());
+        let pending_requirement_record =
+            || PackageRunError::Pending(Box::new(requirement_record_family()));
         let row = self
             .package
             .requirement_items()
@@ -69,13 +70,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         // FR-940: an admitted record is a request item whatever its kind of
         // clause, so negotiation settles it before any evaluator is chosen.
         let claim = if record.invariant {
-            let input = self
-                .input
-                .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+            let input = self.input.ok_or(PackageRunError::Document(Box::new(
+                AnalyzeDocumentError::Fault,
+            )))?;
             let key = self
                 .package
                 .node_key(declaration)
-                .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+                .ok_or(PackageRunError::Document(Box::new(
+                    AnalyzeDocumentError::Fault,
+                )))?;
             let origin = filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal);
             let Some(clause) = input.state_clause(&key, &origin) else {
                 return Err(pending_requirement_record());
@@ -87,7 +90,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             let key = self
                 .package
                 .node_key(&row.claim)
-                .ok_or(PackageRunError::Document(AnalyzeDocumentError::Fault))?;
+                .ok_or(PackageRunError::Document(Box::new(
+                    AnalyzeDocumentError::Fault,
+                )))?;
             OccurrenceKey::new(
                 key,
                 filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),

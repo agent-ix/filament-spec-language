@@ -157,6 +157,26 @@ impl QualifyInputs<'_> {
     }
 }
 
+/// Inputs to settlement through the host's original analyze operation (FR-287).
+pub struct NativeCompositionRequest<'a> {
+    /// The staged native analyze request's path.
+    pub path: &'a Path,
+    /// The original command invocation's byte ceilings.
+    pub limits: fsl_command::command::RunLimits,
+    /// The caller's original command limits.
+    pub caller: &'a fsl_command::command::CommandLimits,
+    /// The caller's cancellation authority.
+    pub cancel: &'a fsl_replay::Cancel,
+    /// The effective composition request selected by the original operation.
+    pub request_index: u64,
+    /// The full planner-settlement request bytes.
+    pub settlement: &'a [u8],
+    /// The planner request reader's original limits.
+    pub read_limits: &'a fsl_replay::planner::ReadLimits,
+    /// The original fallback planner work budget.
+    pub budget: fsl_replay::planner::Budget,
+}
+
 /// Production native-analysis operation supplied by the Driver host.
 ///
 /// This port does not select a parity reference or backend. Its types are
@@ -190,14 +210,7 @@ pub trait NativeAnalysis {
     #[implements("FR-287-AC-15")]
     fn settle_composition(
         &self,
-        _path: &Path,
-        _limits: fsl_command::command::RunLimits,
-        _caller: &fsl_command::command::CommandLimits,
-        _cancel: &fsl_replay::Cancel,
-        _request_index: u64,
-        _settlement: &[u8],
-        _read_limits: &fsl_replay::planner::ReadLimits,
-        _budget: fsl_replay::planner::Budget,
+        _request: NativeCompositionRequest<'_>,
     ) -> std::result::Result<fsl_replay::planner::PlannerResult, Box<fsl_command::command::RunError>>
     {
         Err(Box::new(fsl_command::command::RunError::new(

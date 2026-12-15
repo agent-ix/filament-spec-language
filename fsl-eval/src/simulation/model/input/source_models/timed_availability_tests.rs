@@ -298,9 +298,8 @@ fn unavailable_timed_source_keeps_full_cache_and_distinct_available_model() {
         ));
         assert!(matches!(
             prepare(bare, packages, &mut budget, &cancel, false),
-            Err(PendingPackageForm::SourceModel(
-                SourceModelFault::MissingOperationEffect { .. }
-            ))
+            Err(PendingPackageForm::SourceModel(failure))
+                if matches!(failure.as_ref(), SourceModelFault::MissingOperationEffect { .. })
         ));
     });
 }
