@@ -1530,6 +1530,26 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
 #[test]
 fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_representation() {
     let world = transported_clock_world();
+    with_bare(&world, |bare| {
+        let admission = bare.admit_protocol_observation(
+            &bare.model_selections()[0],
+            &world.packages,
+            ModelNormalizationLimits::default(),
+            &world.snapshots,
+            &world.initial,
+            ObservationLimits::default(),
+        );
+        let filament_semantic_value::admission::ObservationAdmission::Refused(record) = admission
+        else {
+            panic!("direct Bare admission without its Call representation refuses");
+        };
+        assert_eq!(record.catalog.code(), "unknown_required_feature");
+        assert_eq!(record.catalog.cause(), "unsupported-feature");
+        assert_eq!(
+            record.fields.get("reason").map(String::as_str),
+            Some("missing-type-representation")
+        );
+    });
     with_bare_system(&world, false, |system| {
         let Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record)) = system
         else {
