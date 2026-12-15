@@ -495,18 +495,24 @@ fn rooted_members(
     while let Some(key) = pending.pop_front() {
         admission
             .work(1)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            .map_err(|filament_exact::ReservationDenied| {
+                admission.refusal(ModelKeyError::Denied)
+            })?;
         let state = graph
             .states
             .get(key)
             .ok_or(ProbabilityDocumentError::Malformed)?;
         admission
             .work(1)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            .map_err(|filament_exact::ReservationDenied| {
+                admission.refusal(ModelKeyError::Denied)
+            })?;
         for edge in state.choices.iter().flatten() {
             admission
                 .work(1)
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                .map_err(|filament_exact::ReservationDenied| {
+                    admission.refusal(ModelKeyError::Denied)
+                })?;
             if edge.probability > rational(0) {
                 retain_root_member(&edge.target, &mut seen, &mut pending, admission)?;
             }
@@ -518,7 +524,9 @@ fn rooted_members(
     for key in seen {
         admission
             .work(1)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            .map_err(|filament_exact::ReservationDenied| {
+                admission.refusal(ModelKeyError::Denied)
+            })?;
         let state = graph
             .states
             .get(key)
@@ -536,11 +544,9 @@ fn rooted_members(
                 .len()
                 .checked_add(std::mem::size_of::<ProbabilityProductKey>())
                 .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-            admission
-                .reserve_storage(
-                    u64::try_from(bytes).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-                )
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            filament_exact::Reservation::reserve(admission, bytes).map_err(
+                |filament_exact::ReservationDenied| admission.refusal(ModelKeyError::Denied),
+            )?;
             kept = kept
                 .checked_add(bytes)
                 .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
@@ -562,11 +568,9 @@ fn retain_root_member<'a>(
     use fsl_eval::simulation::model::ModelKeyError;
     if !seen.contains(key) {
         // Two borrowed keys and three tree links; the queue retains no model state.
-        let bytes = u64::try_from(5 * std::mem::size_of::<usize>())
-            .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
-        admission
-            .reserve_storage(bytes)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+        filament_exact::Reservation::reserve(admission, 5 * std::mem::size_of::<usize>()).map_err(
+            |filament_exact::ReservationDenied| admission.refusal(ModelKeyError::Denied),
+        )?;
         seen.insert(key);
         pending.push_back(key);
     }
