@@ -209,11 +209,13 @@ fn lowering_owner_error_retains_complete_public_execute_outcome_and_diagnostic()
     // execute_lowering maps its MissingName disposition to RunCause::TlClause;
     // RunError::outcome_document's public Execute form has no source locus or
     // details for this request-name error. Retain those explicit null members.
+    // OutcomeDiagnostic::new has no catalog hint for missing_declaration/None;
+    // its serializer consequently omits hint rather than writing a null value.
     let expected = json!({
         "format":"filament-outcome/1","operation":"execute","category":"refusal",
         "last_stage":null,"result":null,"items":[],"artifacts":[],
         "diagnostics":[{"cause":null,"code":"missing_declaration","details":null,
-            "hint":"Declare the name or import the package that declares it.","locus":null,
+            "locus":null,
             "message":"missing_declaration/missing-name: tl_lowering.clause \"Missing\" names no temporal clause"}]
     });
     let actual = run();
