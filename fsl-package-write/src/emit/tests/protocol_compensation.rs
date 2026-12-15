@@ -61,10 +61,29 @@ pub(super) fn emitted_unit(
 }
 
 fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheckRefusal>> {
+    emitted_text_with(
+        unit,
+        &filament_contract_model::ClockConfiguration::EventPosition {
+            sequence_authority: "compensation-events".into(),
+        },
+    )
+}
+
+/// [`emitted_text`] with every clock-configured declaration selecting `clock`.
+fn emitted_text_with(
+    unit: &str,
+    clock: &filament_contract_model::ClockConfiguration,
+) -> Result<(Emission, Value, Read), Vec<SemanticCheckRefusal>> {
+    emitted_text_with_clocks(unit, &|_| clock.clone())
+}
+
+fn emitted_text_with_clocks(
+    unit: &str,
+    clock: &impl Fn(
+        filament_checked::model::temporal::TemporalProfile,
+    ) -> filament_contract_model::ClockConfiguration,
+) -> Result<(Emission, Value, Read), Vec<SemanticCheckRefusal>> {
     let (graph, owner) = checked_prepared(unit)?;
-    let clock = filament_contract_model::ClockConfiguration::EventPosition {
-        sequence_authority: "compensation-events".into(),
-    };
     let mut selections = graph
         .checked()
         .protocols()
@@ -77,11 +96,11 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
                 .iter()
                 .enumerate()
                 .filter(|(_, template)| template.temporal_profile().is_some())
-                .map(|(index, _)| {
+                .map(|(index, template)| {
                     crate::emit::temporal_clock_selection(
                         graph.source().clone(),
                         facts.compensation_span(index).expect("a template span"),
-                        clock.clone(),
+                        clock(template.temporal_profile().expect("selected profile")),
                     )
                 })
         })
@@ -98,11 +117,11 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
                     .iter()
                     .enumerate()
                     .filter_map(|(index, awaited)| {
-                        awaited.profile().map(|_| {
+                        awaited.profile().map(|profile| {
                             crate::emit::temporal_clock_selection(
                                 graph.source().clone(),
                                 facts.await_span(index).expect("an await span"),
-                                clock.clone(),
+                                clock(profile),
                             )
                         })
                     })
@@ -124,12 +143,11 @@ fn emitted_text(unit: &str) -> Result<(Emission, Value, Read), Vec<SemanticCheck
                 crate::emit::temporal_clock_selection(
                     graph.source().clone(),
                     crate::emit::tests::temporal_span(&graph, temporal),
-                    clock.clone(),
+                    clock(temporal.clause().profile()),
                 )
             }),
     );
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("unit emits");
@@ -179,7 +197,7 @@ pub(super) fn checked_prepared(
 
 /// FR-892-AC-1 (TC-2525): one package may bind a compensation template, an
 /// awaited event and a required temporal clause to clock configurations.
-#[trace("TC-2525", "FR-892-AC-1")]
+#[trace("TC-2525", "FR-892-AC-1", "FR-383-AC-70")]
 #[test]
 fn a_compensation_and_a_timed_await_emit_together() {
     let temporal = "temporal Due using t over (c: M::Ledger) clock \"model-steps\" on origin { always[0,120] true }\n";
@@ -370,6 +388,119 @@ fn a_missing_await_clock_names_the_await() {
         .expect_err("the await has no selected clock");
     let message = refusal.to_string();
     assert!(message.contains("await Flow::Wait"), "{message}");
+}
+
+#[trace("FR-383-AC-70", "FR-508-AC-3")]
+#[test]
+fn each_compensation_keeps_its_own_profile_in_both_header_orders() {
+    use filament_checked::model::temporal::TemporalProfile;
+    use filament_contract_model::ClockConfiguration;
+
+    let timed = "profile u = \"filament.temporal.timed/v1\";\n";
+    let event = "profile t = \"filament.temporal.event-position.false-extension/v1\";\n";
+    let clock = |profile| match profile {
+        TemporalProfile::Timed => ClockConfiguration::Timed { unit: "s".into() },
+        TemporalProfile::EventPositionFalseExtension => ClockConfiguration::EventPosition {
+            sequence_authority: "compensation-events".into(),
+        },
+        other => panic!("the fixture selects only its two profiles: {other:?}"),
+    };
+    let mut original = None;
+    for header in [format!("{event}{timed}"), format!("{timed}{event}")] {
+        let unit = unit_text("", "true", "false")
+            .replace(event, &header)
+            .replace(
+                "on M::Ledger::pay using t clock",
+                "on M::Ledger::pay using u clock",
+            )
+            .replacen(
+                "on M::Ledger::pay using u clock",
+                "on M::Ledger::pay using t clock",
+                1,
+            );
+        let (emission, wire, read) = emitted_text_with_clocks(&unit, &clock).expect("unit checks");
+        super::source_objects::assert_published_checked_package_schema(emission.package().bytes());
+        assert!(matches!(read, Read::Verified { .. }), "{read:?}");
+        let nodes = wire["semantic_graph"]["nodes"].as_array().expect("nodes");
+        let templates = nodes
+            .iter()
+            .filter(|node| node["semantic_form"] == "compensation")
+            .collect::<Vec<_>>();
+        assert_eq!(templates.len(), 2);
+        for template in &templates {
+            let name = template["declaration"]["qualified_name"]
+                .as_array()
+                .expect("declaration")
+                .last()
+                .expect("name");
+            let identity = if name == "Full" {
+                "filament.temporal.event-position.false-extension/v1"
+            } else {
+                assert_eq!(name, "Partial");
+                "filament.temporal.timed/v1"
+            };
+            let definition = json!({"authority": "agent-ix", "identity": identity});
+            assert_eq!(template["body"]["temporal_profile"], definition);
+            assert!(wire["lock"]["profile_selections"]
+                .as_array()
+                .expect("selections")
+                .iter()
+                .any(|row| row["role"] == "temporal_profile" && row["definition"] == definition));
+        }
+        let snapshot = templates.into_iter().cloned().collect::<Vec<_>>();
+        if let Some(expected) = &original {
+            assert_eq!(
+                &snapshot, expected,
+                "header order does not select a control's profile"
+            );
+        } else {
+            original = Some(snapshot);
+        }
+    }
+}
+
+#[trace("FR-383-AC-70", "FR-264-AC-6")]
+#[test]
+fn governing_profile_bytes_obey_the_original_callers_exact_output_allowance() {
+    let unit = unit_text("", "true", "false").replace(
+        "filament.temporal.event-position.false-extension/v1",
+        "filament.temporal.timed/v1",
+    );
+    let (graph, owner) = checked_prepared(&unit).expect("the genuine source checks");
+    let package = crate::link_prepared(graph, owner).expect("the original owner links");
+    let emit = |bound| {
+        crate::emit(
+            &package,
+            &crate::EmitRequest {
+                temporal_selections: Some(&[]),
+                through_original_operation: true,
+                ..crate::EmitRequest::new(crate::EmitLimits::new(bound))
+            },
+        )
+    };
+    let original = emit(1 << 32).expect("the package emits");
+    let document = wire(&original);
+    let templates = document["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter(|node| node["semantic_form"] == "compensation")
+        .collect::<Vec<_>>();
+    assert_eq!(templates.len(), 2);
+    assert!(templates
+        .iter()
+        .all(|node| node["body"]["temporal_profile"].is_object()));
+    let required = u64::try_from(original.package().bytes().len()).expect("byte count");
+    let exact = emit(required).expect("the exact canonical allowance emits");
+    assert_eq!(exact.package().bytes(), original.package().bytes());
+    for bound in [0, required - 1] {
+        let refusal = emit(bound).expect_err("no partial package may escape");
+        let EmitRefusal::OutputLimit(limit) = refusal else {
+            panic!("the original output allowance must stop emission: {refusal:?}");
+        };
+        assert_eq!(limit.configured_bound(), bound);
+        assert_eq!(limit.actual(), u128::from(bound) + 1);
+    }
 }
 
 /// FR-383-AC-20, TC-1063 row 8i: a compensation retains its temporal-profile
@@ -633,7 +764,7 @@ fn a_sum_binder_in_a_recovery_predicate_is_a_parameter_named_by_its_source() {
 /// FR-640-AC-15 (TC-1660): under the `timed` profile a template's and an
 /// await's clock selections are checked and consumed, and the package binds no
 /// clock to either.
-#[trace("TC-1660", "FR-640-AC-15")]
+#[trace("TC-1660", "FR-640-AC-15", "FR-383-AC-70")]
 #[test]
 fn a_timed_protocol_clock_selection_is_checked_and_writes_no_row() {
     let unit = unit_text("", "true", "false")
@@ -746,4 +877,74 @@ fn a_timed_protocol_clock_selection_is_checked_and_writes_no_row() {
             );
         }
     }
+}
+
+/// QSL-4605, FR-322-AC-294, FR-322-AC-305: two compensations under the
+/// timestamped-event profile on clock `line-clock`, beside an authored
+/// temporal clause under the infinite-trace profile on clock `model-steps`,
+/// which configures no clock. The writer emits one `timestamped_event`
+/// `temporal_bindings` row per compensation and none for the clause, and the
+/// strict reader admits the package: a compensation row's kind is the one the
+/// compensation's clock-configured `temporal_profile` selection determines,
+/// whatever other `temporal_profile` selection the lock carries for the clause
+/// (FR-322 `lock`: lock order supplies no association).
+#[trace("FR-383-AC-70", "FSpec-FR-322-AC-294", "FSpec-FR-322-AC-305")]
+#[test]
+fn a_compensation_beside_an_infinite_trace_clause_reads_back() {
+    let unit = unit_text(
+        "temporal Once using inf over (c: M::Ledger) clock \"model-steps\" on origin \
+         { always[0,1] true }\n",
+        "true",
+        "false",
+    )
+    .replace(
+        "profile t = \"filament.temporal.event-position.false-extension/v1\";",
+        "profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
+         profile inf = \"filament.temporal.infinite-trace/v1\";",
+    )
+    .replace("clock \"c\"", "clock \"line-clock\"");
+    let clock = filament_contract_model::ClockConfiguration::TimestampedEvent {
+        timestamp_unit: "s".into(),
+    };
+    let (_, wire, read) = emitted_text_with(&unit, &clock).expect("the unit checks and emits");
+    let selected = wire["lock"]["profile_selections"]
+        .as_array()
+        .expect("lock selections")
+        .iter()
+        .filter(|selection| selection["role"] == "temporal_profile")
+        .map(|selection| selection["definition"]["identity"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(selected.len(), 2, "{selected:?}");
+    let templates = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter(|node| node["semantic_form"] == "compensation")
+        .collect::<Vec<_>>();
+    assert_eq!(templates.len(), 2);
+    for template in templates {
+        assert_eq!(
+            template["body"]["temporal_profile"],
+            json!({
+                "authority": "agent-ix",
+                "identity": "filament.temporal.timestamped-event.finite-window/v1"
+            })
+        );
+    }
+    let bindings = wire["temporal_bindings"]
+        .as_array()
+        .expect("clock bindings");
+    assert_eq!(bindings.len(), 2, "one row per compensation: {bindings:?}");
+    for row in bindings {
+        assert_eq!(row["clock_name"], "line-clock", "{row}");
+        assert_eq!(
+            row["clock"],
+            json!({"kind": "timestamped_event", "timestamp_unit": "s"}),
+            "{row}"
+        );
+    }
+    assert!(
+        matches!(read, Read::Verified { .. }),
+        "the strict reader admits the package: {read:?}"
+    );
 }

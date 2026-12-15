@@ -146,6 +146,8 @@ pub struct ApplicationTerm {
     pub result_type: NodeRef,
     /// The operands, in order.
     pub arguments: Vec<MemberTerm>,
+    /// The governing selection of an await or compensation; absent otherwise.
+    pub temporal_profile: Option<filament_checked::model::temporal::TemporalProfile>,
 }
 
 /// An ordered aggregate: a Body production whose members are each a Member.
@@ -375,12 +377,14 @@ impl DebugWith for MemberTerm {
 }
 
 impl DebugWith for ApplicationTerm {
+    #[implements("FR-383-AC-70")]
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         f.debug_struct("ApplicationTerm")
             .field("operator", &self.operator)
             .field("operation", &self.operation)
             .field("result_type", &With(&self.result_type, table))
             .field("arguments", &With(&self.arguments, table))
+            .field("temporal_profile", &self.temporal_profile)
             .finish()
     }
 }
@@ -1085,6 +1089,7 @@ impl BodyTerm {
 
     /// `{term: "application", operator, operation, result_type,
     /// arguments}` as a body.
+    #[implements("FR-383-AC-70")]
     pub(crate) fn application(
         operator: Operator,
         operation: Operation,
@@ -1096,10 +1101,29 @@ impl BodyTerm {
             operation,
             result_type: NodeRef::Admitted(result_type),
             arguments,
+            temporal_profile: None,
+        })
+    }
+
+    /// An await or compensation with its own checked governing selection.
+    #[implements("FR-383-AC-70")]
+    pub(crate) fn temporal_application(
+        operation: Operation,
+        result_type: NodeKey,
+        arguments: Vec<MemberTerm>,
+        profile: filament_checked::model::temporal::TemporalProfile,
+    ) -> Self {
+        Self::Application(ApplicationTerm {
+            operator: Operator::ProtocolControl,
+            operation,
+            result_type: NodeRef::Admitted(result_type),
+            arguments,
+            temporal_profile: Some(profile),
         })
     }
 
     /// An application typed by an admitted identity or pending handle.
+    #[implements("FR-383-AC-70")]
     pub(crate) fn application_node(
         operator: Operator,
         operation: Operation,
@@ -1111,6 +1135,7 @@ impl BodyTerm {
             operation,
             result_type,
             arguments,
+            temporal_profile: None,
         })
     }
 
@@ -1360,6 +1385,7 @@ impl BodyTerm {
         }
     }
 
+    #[implements("FR-383-AC-70")]
     fn map_refs_in(
         &self,
         map: &mut impl FnMut(&NodeRef) -> NodeRef,
@@ -1372,6 +1398,7 @@ impl BodyTerm {
                 operation,
                 result_type,
                 arguments,
+                temporal_profile,
             }) => {
                 let mut operation = operation.clone();
                 operation.member = operation
@@ -1385,6 +1412,7 @@ impl BodyTerm {
                         .iter()
                         .map(|argument| argument.map_refs(map))
                         .collect(),
+                    temporal_profile: *temporal_profile,
                 })
             }
             Self::Aggregate(AggregateTerm {

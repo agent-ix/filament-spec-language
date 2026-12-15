@@ -4,6 +4,7 @@
 
 use super::*;
 use filament_exact::PathSegment;
+use ix_trace_rs::trace;
 
 fn key(name: &str) -> NodeKey {
     NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
@@ -44,6 +45,7 @@ fn a_pending_image_for_an_operation_member_is_refused() {
         operation,
         result_type: NodeRef::Admitted(key("result")),
         arguments: Vec::new(),
+        temporal_profile: None,
     });
     let mut seen = Vec::new();
     body.for_each_ref(&mut |reference| seen.push(reference.clone()));
@@ -53,4 +55,35 @@ fn a_pending_image_for_an_operation_member_is_refused() {
         Err(NodeKeyRefusal::UnresolvedPlaceholder)
     ));
     assert!(body.map_refs(&mut |reference| reference.clone()).is_ok());
+}
+
+#[trace("FR-383-AC-70")]
+#[test]
+fn remapping_a_governing_application_retains_its_profile_and_distinguishes_content() {
+    use filament_checked::model::temporal::TemporalProfile;
+    let body = BodyTerm::temporal_application(
+        Operation::plain("filament.op.protocol.control"),
+        key("result"),
+        Vec::new(),
+        TemporalProfile::Timed,
+    );
+    let mapped = body
+        .map_refs(&mut |_| NodeRef::Admitted(key("mapped-result")))
+        .expect("the admitted reference maps");
+    let application = mapped.application_term().expect("application");
+    assert_eq!(application.temporal_profile, Some(TemporalProfile::Timed));
+    assert_eq!(
+        application.result_type,
+        NodeRef::Admitted(key("mapped-result"))
+    );
+    let mut other = mapped.clone();
+    let BodyTerm::Application(other) = &mut other else {
+        unreachable!("the cloned application");
+    };
+    other.temporal_profile = Some(TemporalProfile::EventPositionFalseExtension);
+    assert_ne!(
+        application, other,
+        "node interning compares the governing profile"
+    );
+    assert!(format!("{mapped:?}").contains("temporal_profile"));
 }
