@@ -1595,7 +1595,8 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
         zone: &mut Dbm,
     ) -> Result<(), Halt> {
         if self.timed.has_nested_banks() && !zone.is_empty() {
-            let mask = self.timed(self.timed.live_mask(
+            let mask = self.timed(fsl_eval::simulation::model::TimedSystem::live_mask(
+                self.timed,
                 state,
                 &mut self.budget.meter(),
                 self.cancel,

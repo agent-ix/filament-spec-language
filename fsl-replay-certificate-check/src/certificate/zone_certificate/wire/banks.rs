@@ -111,8 +111,14 @@ fn failure<E: From<ZoneCertificateWireError>>(
                 .as_deref_mut()
                 .expect("reference context");
             (resources.stop)(
-                r.resource_suffix(&pointer, |r| Err::<(), _>(r.resource_key_error(key)))
-                    .unwrap_err(),
+                r.resource_suffix(&pointer, |r| {
+                    Err::<(), _>(
+                        fsl_replay_base::reference_codec::ReferenceScopeExt::resource_key_error(
+                            r, key,
+                        ),
+                    )
+                })
+                .unwrap_err(),
             )
         }
         source => ZoneCertificateWireError::ClockLayout {
@@ -157,7 +163,7 @@ impl Names<'_, '_, '_> {
         let pointer = resources.child(&at, "state")?;
         let system = source.system();
         let (identity, cancel) = match resources.references.as_deref() {
-            Some(r) => r.resource_identity(),
+            Some(r) => fsl_replay_base::reference_codec::ReferenceScopeExt::resource_identity(r),
             None => (
                 system.identity_limits(),
                 system.plan_cancel_handle().unwrap_or_else(Cancel::new),
@@ -177,8 +183,8 @@ impl Names<'_, '_, '_> {
                 &cancel,
             )
             .and_then(|state| {
-                source
-                    .resolved_clock_place_identities_with_budget(
+                fsl_eval::simulation::model::TimedSystem::resolved_clock_place_identities_with_budget(
+                        source,
                         &state,
                         identity,
                         &mut budget,
