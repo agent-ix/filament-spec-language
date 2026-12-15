@@ -399,21 +399,18 @@ fn cycle_result_matches(
     }
     for policy in [&result.policy, &result.component_policy] {
         let Some(policy) = policy else { return false };
-        if policy.len() != 3 {
+        let choices_match =
+            policy
+                .iter()
+                .zip(predicate)
+                .all(|(choice, holds)| match (objective, holds) {
+                    (UnboundedObjective::Min, false) | (UnboundedObjective::Max, true) => {
+                        *choice == Some(1)
+                    }
+                    _ => matches!(choice, Some(0 | 2)),
+                });
+        if policy.len() != 3 || !choices_match {
             return false;
-        }
-        for (state, choice) in policy.iter().enumerate() {
-            let slow = match objective {
-                UnboundedObjective::Min => !predicate[state],
-                UnboundedObjective::Max => predicate[state],
-            };
-            if if slow {
-                *choice != Some(1)
-            } else {
-                !matches!(choice, Some(0 | 2))
-            } {
-                return false;
-            }
         }
     }
     let [pair] = result.gain_bias.as_slice() else {
@@ -422,19 +419,11 @@ fn cycle_result_matches(
     if pair.gain != *expected || pair.bias.len() != 3 {
         return false;
     }
-    let mut bias = [None; 3];
-    for (id, value) in &pair.bias {
-        let Some(slot) = bias.get_mut(id.index()) else {
-            return false;
-        };
-        if slot.replace(value).is_some() {
-            return false;
-        }
-    }
-    let [Some(first), Some(second), Some(third)] = bias else {
+    let mut bias = pair.bias.iter().collect::<Vec<_>>();
+    bias.sort_unstable_by_key(|(id, _)| id.index());
+    if bias.iter().map(|(id, _)| id.index()).ne(0..3) {
         return false;
-    };
-    let bias = [first, second, third];
+    }
     let Some(policy) = &result.component_policy else {
         return false;
     };
@@ -443,13 +432,17 @@ fn cycle_result_matches(
         let centered = ratio(i64::from(predicate[state]), 1).sub(expected);
         for (choice, edges) in [&row[..1], &row[1..3], &row[3..]].into_iter().enumerate() {
             let right = edges.iter().fold(ratio(0, 1), |sum, edge| {
-                sum.add(&edge.probability.mul(&centered.add(bias[edge.to.index()])))
+                sum.add(
+                    &edge
+                        .probability
+                        .mul(&centered.add(&bias[edge.to.index()].1)),
+                )
             });
             let violates_bound = match objective {
-                UnboundedObjective::Min => *bias[state] > right,
-                UnboundedObjective::Max => *bias[state] < right,
+                UnboundedObjective::Min => bias[state].1 > right,
+                UnboundedObjective::Max => bias[state].1 < right,
             };
-            if violates_bound || (policy[state] == Some(choice) && *bias[state] != right) {
+            if violates_bound || (policy[state] == Some(choice) && bias[state].1 != right) {
                 return false;
             }
         }
@@ -464,6 +457,17 @@ fn cycle_result_matches(
 // or an FR-196 product-construction criterion. Ties and bias origins are free.
 #[test]
 fn long_run_results_do_not_depend_on_the_component_member_order() {
+    let solve = |product: &ProbProduct, predicate: &[bool], objective| {
+        decide_long_run_mdp(
+            product,
+            predicate,
+            None,
+            objective,
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the cycle is one maximal end component")
+    };
     let cycle = |forward: bool| {
         let mut product = ProbProduct {
             states: (0..3).map(key).collect(),
@@ -512,15 +516,7 @@ fn long_run_results_do_not_depend_on_the_component_member_order() {
         ] {
             for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
                 let expected = &extrema[usize::from(objective == UnboundedObjective::Max)];
-                let result = decide_long_run_mdp(
-                    &product,
-                    &predicate,
-                    None,
-                    objective,
-                    &ExactProbLimits::default(),
-                    &Cancel::new(),
-                )
-                .expect("the cycle is one maximal end component");
+                let result = solve(&product, &predicate, objective);
                 assert!(
                     cycle_result_matches(&product, &predicate, objective, expected, &result),
                     "{forward:?} {predicate:?} {objective:?}: {result:?}"
@@ -549,15 +545,7 @@ fn long_run_results_do_not_depend_on_the_component_member_order() {
             ([true, false, false], UnboundedObjective::Max, ratio(3, 5)),
             ([false, true, true], UnboundedObjective::Min, ratio(2, 5)),
         ] {
-            let result = decide_long_run_mdp(
-                &changed,
-                &predicate,
-                None,
-                objective,
-                &ExactProbLimits::default(),
-                &Cancel::new(),
-            )
-            .expect("the altered cycle remains one maximal end component");
+            let result = solve(&changed, &predicate, objective);
             assert!(
                 cycle_result_matches(&changed, &predicate, objective, &expected, &result),
                 "altered {forward:?} {predicate:?} {objective:?}: {result:?}"
