@@ -916,16 +916,9 @@ fn replay_documents(
     Ok(output)
 }
 
-/// The analysis-item engine settings a caller can pass to `analyze`, and to
-/// `monitor` beside routed `items`, that the item adapters enforce (FR-255
-/// "Lifecycle caller-limit coverage"). A setting joins this list when its
-/// engine reads the caller's bound. `certificate_check.max_rank` is the one
-/// exception: it is accepted and carried in [`EngineBounds`], but no engine
-/// in this repository reads it yet (FR-255 states only that it is carried).
-/// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 48] = [
-    Setting::IdentityInputBytes,
-    Setting::ExpansionMaxCandidates,
+/// Model bounds recorded as exact FR-331 accounting counts. Byte allowances
+/// belong outside this group even when enforced by the same engine.
+const MODEL_CHECK_COUNTS: [Setting; 10] = [
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
@@ -936,43 +929,61 @@ pub const ENGINE_SETTINGS: [Setting; 48] = [
     Setting::ModelCheckMaxLiveInstances,
     Setting::ModelCheckMaxStoreBuffer,
     Setting::ModelCheckMaxMessages,
-    Setting::HybridMaxSolverSteps,
-    Setting::HybridMaxSolverTime,
-    Setting::CertificateCheckMaxCertificateEdges,
-    Setting::CertificateCheckMaxCertificateBytes,
-    Setting::CertificateCheckMaxWorkingBytes,
-    Setting::SmtEncodingMaxConstants,
-    Setting::SmtEncodingMaxApplications,
-    Setting::SmtEncodingMaxMonitorAtoms,
-    Setting::SmtEncodingMaxMonitorStates,
-    Setting::SmtEncodingMaxCandidates,
-    Setting::SmtEncodingMaxScriptBytes,
-    Setting::ZoneCheckMaxSymbolicStates,
-    Setting::ZoneCheckMaxSymbolicTransitions,
-    Setting::ZoneCheckMaxAutomatonStates,
-    Setting::ZoneCheckMaxZoneBytes,
-    Setting::ZoneCheckMaxCheckWork,
-    Setting::AnalysisRetainedBytes,
-    Setting::SimulationMaxSteps,
-    Setting::ScheduleMaxDemandPoints,
-    Setting::ExactProbMaxStates,
-    Setting::ExactProbMaxTransitions,
-    Setting::ExactProbMaxAutomatonStates,
-    Setting::ExactProbMaxIterations,
-    Setting::ExactProbPrecisionBits,
-    Setting::ExactProbMaxPrecisionBits,
-    Setting::ExactProbMaxRationalBits,
-    Setting::ExactProbMaxPolicyIterations,
-    Setting::ExactProbMaxWitnessPaths,
-    Setting::ExactProbMaxClocks,
-    Setting::ExactProbMaxClockScale,
-    Setting::ExactProbMaxClockCap,
-    Setting::StatisticalMaxSamples,
-    Setting::StatisticalMaxDraws,
-    Setting::StatisticalMaxCycleSteps,
-    Setting::StatisticalMaxSampleSteps,
-    Setting::CertificateCheckMaxRank,
 ];
+
+/// The analysis-item engine settings a caller can pass to `analyze`, and to
+/// `monitor` beside routed `items`, that the item adapters enforce (FR-255
+/// "Lifecycle caller-limit coverage"). A setting joins this list when its
+/// engine reads the caller's bound. `certificate_check.max_rank` is the one
+/// exception: it is accepted and carried in [`EngineBounds`], but no engine
+/// in this repository reads it yet (FR-255 states only that it is carried).
+/// `plan_search.*` is never listed: neither operation executes it.
+pub const ENGINE_SETTINGS: [Setting; 48] = {
+    let mut settings = [Setting::IdentityInputBytes; 48];
+    settings[1] = Setting::ExpansionMaxCandidates;
+    let (_, engines) = settings.split_at_mut(2);
+    let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
+    counts.copy_from_slice(&MODEL_CHECK_COUNTS);
+    other.copy_from_slice(&[
+        Setting::HybridMaxSolverSteps,
+        Setting::HybridMaxSolverTime,
+        Setting::CertificateCheckMaxCertificateEdges,
+        Setting::CertificateCheckMaxCertificateBytes,
+        Setting::CertificateCheckMaxWorkingBytes,
+        Setting::SmtEncodingMaxConstants,
+        Setting::SmtEncodingMaxApplications,
+        Setting::SmtEncodingMaxMonitorAtoms,
+        Setting::SmtEncodingMaxMonitorStates,
+        Setting::SmtEncodingMaxCandidates,
+        Setting::SmtEncodingMaxScriptBytes,
+        Setting::ZoneCheckMaxSymbolicStates,
+        Setting::ZoneCheckMaxSymbolicTransitions,
+        Setting::ZoneCheckMaxAutomatonStates,
+        Setting::ZoneCheckMaxZoneBytes,
+        Setting::ZoneCheckMaxCheckWork,
+        Setting::AnalysisRetainedBytes,
+        Setting::SimulationMaxSteps,
+        Setting::ScheduleMaxDemandPoints,
+        Setting::ExactProbMaxStates,
+        Setting::ExactProbMaxTransitions,
+        Setting::ExactProbMaxAutomatonStates,
+        Setting::ExactProbMaxIterations,
+        Setting::ExactProbPrecisionBits,
+        Setting::ExactProbMaxPrecisionBits,
+        Setting::ExactProbMaxRationalBits,
+        Setting::ExactProbMaxPolicyIterations,
+        Setting::ExactProbMaxWitnessPaths,
+        Setting::ExactProbMaxClocks,
+        Setting::ExactProbMaxClockScale,
+        Setting::ExactProbMaxClockCap,
+        Setting::StatisticalMaxSamples,
+        Setting::StatisticalMaxDraws,
+        Setting::StatisticalMaxCycleSteps,
+        Setting::StatisticalMaxSampleSteps,
+        Setting::CertificateCheckMaxRank,
+    ]);
+    settings
+};
 
 /// The engine settings the caller set for one run: a bound is present only
 /// when the caller named it, so an item that states the same limit in its own
@@ -1088,18 +1099,7 @@ impl EngineBounds {
         self.hybrid_budget(fsl_replay::SolverBudget::default())?;
         // FR-255's model-check engine rows are FR-331 counts. Preserve
         // zero witness samples and leave unrelated u64 allowances alone.
-        for setting in [
-            Setting::ModelCheckMaxStates,
-            Setting::ModelCheckMaxTransitions,
-            Setting::ModelCheckMaxAutomatonStates,
-            Setting::ModelCheckWitnessSamples,
-            Setting::ModelCheckMaxWalkSteps,
-            Setting::ModelCheckMaxWitnessSet,
-            Setting::ModelCheckMaxRelationTuples,
-            Setting::ModelCheckMaxLiveInstances,
-            Setting::ModelCheckMaxStoreBuffer,
-            Setting::ModelCheckMaxMessages,
-        ] {
+        for setting in MODEL_CHECK_COUNTS {
             if let Some(value) = self.get(setting) {
                 fsl_replay::outcome::accounting::AccountingCount::new(value).map_err(|_| {
                     AnalyzeRefusal::CallerBound {
@@ -7392,21 +7392,10 @@ mod caller_count_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-255-AC-49", "FR-621-AC-37")]
+    #[trace("FR-255-AC-49")]
     fn model_check_count_admission_keeps_the_exact_setting_and_boundary() {
         let maximum = (1_u64 << 53) - 1;
-        for setting in [
-            Setting::ModelCheckMaxStates,
-            Setting::ModelCheckMaxTransitions,
-            Setting::ModelCheckMaxAutomatonStates,
-            Setting::ModelCheckWitnessSamples,
-            Setting::ModelCheckMaxWalkSteps,
-            Setting::ModelCheckMaxWitnessSet,
-            Setting::ModelCheckMaxRelationTuples,
-            Setting::ModelCheckMaxLiveInstances,
-            Setting::ModelCheckMaxStoreBuffer,
-            Setting::ModelCheckMaxMessages,
-        ] {
+        for setting in super::MODEL_CHECK_COUNTS {
             let mut bounds = EngineBounds::default();
             assert!(bounds.set(setting, maximum));
             bounds.admit_bounds().unwrap();
@@ -7422,7 +7411,9 @@ mod caller_count_tests {
         }
         let mut bounds = EngineBounds::default();
         assert!(bounds.set(Setting::ModelCheckWitnessSamples, 0));
+        assert!(bounds.set(Setting::IdentityInputBytes, u64::MAX));
         bounds.admit_bounds().unwrap();
+        assert_eq!(bounds.get(Setting::IdentityInputBytes), Some(u64::MAX));
     }
 }
 
