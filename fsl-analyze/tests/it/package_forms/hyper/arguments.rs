@@ -185,6 +185,7 @@ fn member<'a>(wire: &'a mut Json, slot: &str, field: &str) -> &'a mut Json {
 
 const FIRST: &str = "arg_sa_sCounter_ssetTo_sm";
 
+#[trace("FR-940-AC-84")]
 #[test]
 fn contiguous_levels_must_follow_first_distinct_decoded_use() {
     const SECOND: &str = "arg_sb_sCounter_ssetTo_sm";
@@ -253,6 +254,7 @@ fn contiguous_levels_must_follow_first_distinct_decoded_use() {
     }
 }
 
+#[trace("FR-940-AC-84")]
 #[test]
 fn repeated_reads_share_one_level_but_inherited_written_owners_stay_distinct() {
     let docs = [model()];

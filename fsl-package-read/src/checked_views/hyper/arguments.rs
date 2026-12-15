@@ -338,6 +338,7 @@ impl<'a, 'p> Selection<'a, 'p> {
 
 /// Compare decoded labels, retaining the written type even if two names
 /// resolve to the same inherited declaration.
+#[implements("FR-940-AC-84")]
 fn same_label(
     left: &normal::Slot,
     right: &normal::Slot,

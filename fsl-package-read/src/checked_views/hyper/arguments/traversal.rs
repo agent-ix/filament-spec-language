@@ -6,12 +6,14 @@ use filament_contract_model::{
     CheckedReferenceTraversalError, CheckedTerm, CheckedTraversalBudget, CheckedTraversalCharge,
     NativeJoinLocus, NativeJoinLocusSource,
 };
+use ix_trace_rs::implements;
 
 struct Traversal<'a, 'b>(&'a mut normal::Budget<'b>);
 
 impl CheckedTraversalBudget for Traversal<'_, '_> {
     type Error = BareClauseRefusal;
 
+    #[implements("FR-940-AC-84")]
     fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
         match event {
             CheckedTraversalCharge::Work { units, .. } => self
@@ -28,6 +30,7 @@ impl CheckedTraversalBudget for Traversal<'_, '_> {
 
 /// The SDK yields original term order. Reverse only this parent's children
 /// for a left-to-right depth-first visit, preserving pending siblings.
+#[implements("FR-940-AC-84")]
 pub(super) fn push_children<'p>(
     term: &'p CheckedTerm,
     root: &CheckedNodeId,
@@ -67,7 +70,9 @@ pub(super) fn push_children<'p>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
     #[test]
+    #[trace("FR-940-AC-84")]
     fn nested_conjunct_walk_stops_at_first_denied_work_or_storage() {
         let id = |name: &str| -> CheckedNodeId {
             serde_json::from_value(serde_json::json!({"package":"test","path":[name],"ordinal":0}))
