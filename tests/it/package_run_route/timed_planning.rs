@@ -6,13 +6,7 @@ use serde_json::{json, Value};
 
 use super::{compile, run, source, without_package_name};
 
-fn timed_plan_request(
-    formula: &str,
-    activation: &str,
-    instances: usize,
-) -> (tempfile::TempDir, String, Value, Value) {
-    let directory = tempfile::tempdir().unwrap();
-    let model = r#"language "ix:native" edition "1-draft";
+const GO_MODEL: &str = r#"language "ix:native" edition "1-draft";
         domain "test/plan-time";
         object Machine {
             done: Boolean;
@@ -24,6 +18,14 @@ fn timed_plan_request(
         }
         population machines: Machine;
     "#;
+
+fn timed_plan_request(
+    model: &str,
+    formula: &str,
+    activation: &str,
+    instances: usize,
+) -> (tempfile::TempDir, String, Value, Value) {
+    let directory = tempfile::tempdir().unwrap();
     std::fs::write(
         directory.path().join("model.json"),
         crate::support::plan_model::compile(model),
@@ -108,7 +110,7 @@ fn timed_policy_regions_and_actual_captures_agree_between_source_and_package() {
         ),
     ] {
         let (directory, unit, models, synthesis) =
-            timed_plan_request(formula, activation, instances);
+            timed_plan_request(GO_MODEL, formula, activation, instances);
         let from_source = run(
             directory.path(),
             json!({
@@ -157,4 +159,61 @@ fn timed_policy_regions_and_actual_captures_agree_between_source_and_package() {
             assert!(outcome["plan"].is_null());
         }
     }
+}
+
+/// The alternatives require disjoint exact delays. Coverage retains both;
+/// the later operation wins the default-length tie by its smaller delay.
+#[test]
+fn timed_delay_precedes_operation_order_with_disjoint_policy_alternatives() {
+    let model = r#"language "ix:native" edition "1-draft";
+        domain "test/plan-time";
+        object Machine {
+            done: Boolean;
+            mark: Int[0,1];
+            operation slow() modifies self.done, self.mark {
+                pre SlowEnabled { not self.done };
+                post SlowFinished { self.done and self.mark = 0 };
+            }
+            operation fast() modifies self.done, self.mark {
+                pre FastEnabled { not self.done };
+                post FastFinished { self.done and self.mark = 1 };
+            }
+        }
+        population machines: Machine;
+    "#;
+    let formula = "(always[0 s,1 s] holds(not c.done) and eventually[2 s,2 s] holds(c.done and c.mark = 0)) \
+        or (always[0 s,0 s] holds(not c.done) and eventually[1 s,1 s] holds(c.done and c.mark = 1))";
+    let (directory, unit, models, synthesis) = timed_plan_request(model, formula, "on origin", 1);
+    let from_source = run(
+        directory.path(),
+        json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis
+        }),
+    );
+    compile(directory.path(), &unit, json!({"models":models}));
+    let from_package = run(
+        directory.path(),
+        json!({
+            "models":[], "package":{"directory":"handoff"}, "synthesis":synthesis
+        }),
+    );
+    assert_eq!(from_source.0, 0, "{}", from_source.1);
+    assert_eq!(from_package.0, 0, "{}", from_package.1);
+    assert_eq!(
+        without_package_name(from_source.1.clone()),
+        without_package_name(from_package.1)
+    );
+    let outcome = &from_source.1["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{outcome}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
+    assert_eq!(outcome["certification"], "certified", "{outcome}");
+    assert_eq!(
+        outcome["plan"]["steps"][0]["operation"], "fast",
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["plan"]["steps"][0]["delay"],
+        json!({"type":"rational", "numerator":"1", "denominator":"1", "unit":"s"})
+    );
+    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{outcome}");
 }
