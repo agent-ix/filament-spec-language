@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Select a linked operation on the runtime receiver in its own node arena.
+
+use super::{charge_dispatch_select, invariant, Halt, Machine, NodeSource};
+use filament_exact::EffectiveId;
+use ix_trace_rs::implements;
+
+impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
+    /// Both routes preserve the operation of this exact call site. A table
+    /// may serve more than one operation, so it cannot identify the member.
+    #[implements("FR-390-AC-11", "FR-390-AC-15")]
+    pub(super) fn select_dispatch(
+        &mut self,
+        node: N,
+        operation: usize,
+        table: usize,
+        receiver: &EffectiveId,
+    ) -> Result<(&'a str, usize, Option<usize>), Halt> {
+        if let Some((projection, index)) = node.reader_point() {
+            let (member, count, body, guard) = projection
+                .dispatch_selection(index, receiver)
+                .ok_or_else(|| invariant("reader-dispatch-candidate-unresolved"))?;
+            charge_dispatch_select(self.meter, count)?;
+            return Ok((member, body, guard));
+        }
+        let operation = self
+            .world
+            .dispatch_operations()
+            .get(operation)
+            .ok_or_else(|| invariant("dispatch-operation-unresolved"))?;
+        let table = self
+            .dispatch_tables
+            .get(table)
+            .ok_or_else(|| invariant("dispatch-table-unresolved"))?;
+        charge_dispatch_select(self.meter, table.candidate_count())?;
+        let candidate = table
+            .linked_for(receiver)
+            .ok_or_else(|| invariant("dispatch-candidate-unresolved"))?;
+        Ok((
+            &operation.member,
+            candidate.body(),
+            candidate.precondition(),
+        ))
+    }
+}

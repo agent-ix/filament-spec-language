@@ -6216,37 +6216,18 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let mut full_origins = Vec::with_capacity(argument_origins.len() + 1);
                 full_origins.push(receiver_origins);
                 full_origins.extend(argument_origins);
-                let subtype = reference.object_type();
-                // The exact call site that produced this node (`check.rs`'s
-                // `dispatch_call`), never re-derived by searching
-                // `dispatch_operations` for a `table` match: two call sites
-                // can share a table, and a `table`-only search would report
-                // whichever operation happens to come first, not the one
-                // this node's own `receiver.member(args)` actually named.
-                let operation = self
-                    .world
-                    .dispatch_operations()
-                    .get(*operation)
-                    .ok_or_else(|| invariant("dispatch-operation-unresolved"))?;
-                let table_ref = self
-                    .dispatch_tables
-                    .get(*table)
-                    .ok_or_else(|| invariant("dispatch-table-unresolved"))?;
-                charge_dispatch_select(self.meter, table_ref.candidate_count())?;
-                let candidate = table_ref
-                    .linked_for(subtype)
-                    .ok_or_else(|| invariant("dispatch-candidate-unresolved"))?
-                    .clone();
+                let (member, body, guard) =
+                    self.select_dispatch(node, *operation, *table, reference.object_type())?;
                 let mut full_arguments = Vec::with_capacity(arguments.len() + 1);
                 full_arguments.push(Value::Reference(reference.clone()));
                 full_arguments.extend(arguments);
-                match candidate.precondition() {
+                match guard {
                     Some(precondition_function) => {
                         let callable = node
                             .callee(self.world.graph(), precondition_function)
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
                         let selected = node
-                            .callee(self.world.graph(), candidate.body())
+                            .callee(self.world.graph(), body)
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?
                             .name
                             .to_owned();
@@ -6264,10 +6245,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             true,
                         )?;
                         self.push_task(Task::DispatchGuard(Box::new(DispatchGuard {
-                            body_function: candidate.body(),
+                            body_function: body,
                             arguments: full_arguments,
                             failure: PreconditionFailure::new(
-                                operation.member.clone(),
+                                member.to_owned(),
                                 selected,
                                 reference,
                             ),
@@ -6282,7 +6263,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                     }
                     None => {
                         let callable = node
-                            .callee(self.world.graph(), candidate.body())
+                            .callee(self.world.graph(), body)
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
                         charge_call(self.meter)?;
                         let next_charge = frame_occurrences(&full_arguments);
@@ -8086,6 +8067,7 @@ pub fn convert_text_value(
 }
 
 pub(super) mod node_source;
+mod dispatch;
 pub(super) mod reader_source;
 mod world;
 
