@@ -257,7 +257,13 @@ pub fn run_model_based_test(
   refusal, limit denial or cancellation. This error SHALL not authorize a
   replacement ledger or publish an accepted result without its required
   evidence. The command and plan callers SHALL retain the internal-failure
-  category and original fault. Existing native evaluation, expansion, replay
+  category and original fault. When it belongs to a selected plan step, both
+  routes SHALL retain it as that step's `failed` disposition and original
+  `RequestIndex`, through the existing owned `ModelTestPreparation` /
+  `PackageRefused` result. Independent siblings continue and dependents block;
+  the failed step carries no accepted test evidence. `StageFailure::Fault`
+  propagation is reserved for plan-level faults, not selected-step failures.
+  Existing native evaluation, expansion, replay
   and shrinking stops remain their record settlements below; this fault
   carrier does not change them. Direct and plan callers SHALL consume this
   same error sum from the sole entry, without a compatibility entry.
@@ -326,8 +332,8 @@ pub fn run_model_based_test(
   `AnalyzeLimits.simulation` and `AnalyzeLimits.position_limit` (FR-281),
   passes `NativeAdmission`, and maps the record's `result` and `cause` to
   the step's disposition (FSpec FR-824); a `RequestRefused` payload settles
-  the step as its original request refusal, while `Fault` retains the
-  original internal failure.
+  the step as its original request refusal, while a selected step's `Fault`
+  retains its original internal failure in the indexed `failed` disposition.
 
 ## Behavior
 
