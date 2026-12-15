@@ -9,6 +9,25 @@ use std::mem::size_of;
 type Order<T> = (Vec<T>, Rational);
 type Weighted = (ScheduledIdentity, Rational);
 
+/// Admit a branch before cloning the source or building its successor.
+/// Only the direct Given MeanTime product supplies the caller's accounts.
+pub(super) fn push_branch<S>(
+    into: &mut Vec<(Rational, S)>,
+    work: Option<&mut window::Arithmetic<'_>>,
+    build: impl FnOnce() -> Result<(Rational, S), ProbabilityDocumentError>,
+) -> Result<(), ProbabilityDocumentError> {
+    if let Some(work) = work {
+        charge_work(work.meter, work.cancel, 1)?;
+        reserve_storage(work.storage, size_of::<(Rational, S)>(), work.limits)?;
+        let branch = build()?;
+        check_scalar(&branch.0, work.limits)?;
+        into.push(branch);
+    } else {
+        into.push(build()?);
+    }
+    Ok(())
+}
+
 pub(super) fn tied_given(
     racing: &[&ScheduledIdentity],
     least: u64,
@@ -235,10 +254,8 @@ mod tests {
     use filament_exact::{ChargePoint, Incomplete, LimitKind, Meter};
     use ix_trace_rs::trace;
 
-    #[trace("FR-921-AC-29")]
-    #[test]
-    fn eight_way_tie_funds_each_order_before_retaining_it() {
-        let tied = (0..8)
+    fn equal_weights(width: usize) -> Vec<Weighted> {
+        (0..width)
             .map(|index| {
                 let identity = ScheduledIdentity {
                     operation: format!("op{index}"),
@@ -251,7 +268,82 @@ mod tests {
                 };
                 (identity, one())
             })
-            .collect::<Vec<_>>();
+            .collect()
+    }
+
+    #[trace("FR-921-AC-29")]
+    #[test]
+    fn a_funded_tie_cannot_build_an_unpaid_fourth_post() {
+        let tied = equal_weights(2);
+        let run = |bytes| {
+            let mut limits = limits();
+            limits.storage_bytes = bytes;
+            let cancel = Cancel::new();
+            let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+            let mut storage = 37;
+            let mut work = window::Arithmetic {
+                meter: &mut meter,
+                storage: &mut storage,
+                limits,
+                cancel: &cancel,
+            };
+            admit_tie(&mut work, &[1, 1], 1).expect("fund the tied identities");
+            let mut out = Vec::new();
+            orders(
+                &tied,
+                &one(),
+                &mut Vec::new(),
+                &mut out,
+                limits.edges,
+                Some(&mut work),
+                |i| i,
+            )
+            .expect("both orderings fit");
+            assert_eq!(out.len(), 2);
+
+            // Each identity independently sets its own flag to either value.
+            let half = &out[0].1;
+            let mut branches = Vec::new();
+            push_branch(&mut branches, Some(&mut work), || Ok((one(), [false; 2])))
+                .expect("start fits");
+            let mut built = 0;
+            for &index in &out[0].0 {
+                let mut next = Vec::new();
+                for (probability, flags) in branches {
+                    for value in [false, true] {
+                        let result = push_branch(&mut next, Some(&mut work), || {
+                            built += 1;
+                            let mut post = flags;
+                            post[index] = value;
+                            Ok((probability.mul(half), post))
+                        });
+                        if let Err(error) = result {
+                            return (Some(error), storage, built, next.len());
+                        }
+                    }
+                }
+                branches = next;
+            }
+            (None, storage, built, branches.len())
+        };
+        let (stop, full, built, retained) = run(limits().storage_bytes);
+        assert!(stop.is_none());
+        assert_eq!((built, retained), (6, 4));
+        let (stop, consumed, built, retained) = run(full - 1);
+        assert!(matches!(stop, Some(ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual
+        }) if bound == full - 1 && actual == full));
+        assert_eq!((built, retained), (5, 3));
+        assert_eq!(
+            full - consumed,
+            u64::try_from(size_of::<(Rational, [bool; 2])>()).expect("small branch")
+        );
+    }
+
+    #[trace("FR-921-AC-29")]
+    #[test]
+    fn eight_way_tie_funds_each_order_before_retaining_it() {
+        let tied = equal_weights(8);
         let run = |units, bytes| {
             let mut limits = limits();
             limits.edges = 40_320;

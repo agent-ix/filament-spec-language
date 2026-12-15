@@ -8090,7 +8090,30 @@ fn digital_fire_chain<'a>(
     deadline: u64,
     cancel: &Cancel,
 ) -> Result<Vec<(Rational, RegionState)>, ProbabilityDocumentError> {
-    let mut branches = vec![(one(), start.clone())];
+    digital_fire_chain_with_admission(
+        system, timed, claim, watch, binding, start, order, caps, scale, deadline, cancel, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn digital_fire_chain_with_admission<'a>(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    watch: &Watch<'_>,
+    binding: Option<&filament_exact::ObjectReference>,
+    start: &RegionState,
+    order: impl IntoIterator<Item = &'a fsl_eval::simulation::model::ScheduledIdentity>,
+    caps: &[u64],
+    scale: u64,
+    deadline: u64,
+    cancel: &Cancel,
+    mut work: Option<&mut window::Arithmetic<'_>>,
+) -> Result<Vec<(Rational, RegionState)>, ProbabilityDocumentError> {
+    let mut branches = Vec::new();
+    workload_race::push_branch(&mut branches, work.as_deref_mut(), || {
+        Ok((one(), start.clone()))
+    })?;
     for identity in order {
         let mut next = Vec::new();
         for (branch_probability, state) in branches {
@@ -8101,7 +8124,9 @@ fn digital_fire_chain<'a>(
                 && elapsed::query(claim).is_some()
                 && state.phase.decided()
             {
-                next.push((branch_probability, state));
+                workload_race::push_branch(&mut next, work.as_deref_mut(), || {
+                    Ok((branch_probability, state))
+                })?;
                 continue;
             }
             let available = digital_enabled_actions(system, timed, &state.timed, claim, cancel)?;
@@ -8109,7 +8134,9 @@ fn digital_fire_chain<'a>(
                 .iter()
                 .find(|candidate| &candidate.identity == identity)
             else {
-                next.push((branch_probability, state));
+                workload_race::push_branch(&mut next, work.as_deref_mut(), || {
+                    Ok((branch_probability, state))
+                })?;
                 continue;
             };
             let clocked_steps = timed
@@ -8136,30 +8163,32 @@ fn digital_fire_chain<'a>(
                 }) else {
                     continue;
                 };
-                let post = TimedState::new(
-                    timed_post.discrete().clone(),
-                    ClockValuation::new(reached_clocks(watch, timed_post, caps, scale)?),
-                );
-                let (phase, elapsed) = watch.fire(
-                    system,
-                    binding,
-                    post.discrete(),
-                    state.phase.clone(),
-                    state.elapsed,
-                    deadline,
-                    &draw.rewards,
-                    cancel,
-                )?;
-                next.push((
-                    branch_probability.mul(&draw.probability),
-                    RegionState {
-                        timed: post,
-                        elapsed,
-                        phase,
-                        tail: DigitalTail::Running,
-                        tied: Vec::new(),
-                    },
-                ));
+                workload_race::push_branch(&mut next, work.as_deref_mut(), || {
+                    let post = TimedState::new(
+                        timed_post.discrete().clone(),
+                        ClockValuation::new(reached_clocks(watch, timed_post, caps, scale)?),
+                    );
+                    let (phase, elapsed) = watch.fire(
+                        system,
+                        binding,
+                        post.discrete(),
+                        state.phase.clone(),
+                        state.elapsed,
+                        deadline,
+                        &draw.rewards,
+                        cancel,
+                    )?;
+                    Ok((
+                        branch_probability.mul(&draw.probability),
+                        RegionState {
+                            timed: post,
+                            elapsed,
+                            phase,
+                            tail: DigitalTail::Running,
+                            tied: Vec::new(),
+                        },
+                    ))
+                })?;
             }
         }
         branches = next;
@@ -8381,10 +8410,7 @@ impl WorkloadRun<'_, '_> {
         )?;
         let mut reached = Vec::new();
         for (order, share) in orders {
-            if let Some(work) = work.as_deref_mut() {
-                charge_work(work.meter, work.cancel, 1)?;
-            }
-            for (branch, state) in digital_fire_chain(
+            for (branch, state) in digital_fire_chain_with_admission(
                 self.system,
                 self.timed,
                 self.claim,
@@ -8396,18 +8422,11 @@ impl WorkloadRun<'_, '_> {
                 self.scale,
                 self.deadline,
                 self.cancel,
+                work.as_deref_mut(),
             )? {
-                let probability = share.mul(&branch);
-                if let Some(work) = work.as_deref_mut() {
-                    check_scalar(&branch, work.limits)?;
-                    check_scalar(&probability, work.limits)?;
-                    reserve_storage(
-                        work.storage,
-                        std::mem::size_of::<(Rational, RegionState)>(),
-                        work.limits,
-                    )?;
-                }
-                reached.push((probability, state));
+                workload_race::push_branch(&mut reached, work.as_deref_mut(), || {
+                    Ok((share.mul(&branch), state))
+                })?;
             }
         }
         Ok(reached)
