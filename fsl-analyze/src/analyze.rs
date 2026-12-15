@@ -1557,6 +1557,7 @@ impl AnalyzeLimits {
     /// Search options shared by request identity and EN-1 execution.
     /// An explicit caller ceiling overrides the typed search option.
     #[must_use]
+    #[implements("FR-255-AC-49")]
     pub fn effective_model_check_search(&self) -> ModelCheckSearchOptions {
         ModelCheckSearchOptions {
             spill_memory_ceiling_bytes: self

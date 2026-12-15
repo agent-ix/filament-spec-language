@@ -33,6 +33,7 @@ use crate::model_check::ModelCheckRequest;
 /// budgets of `form`; `None` when `claim` names no checked invariant.
 #[implements("FR-1051-AC-4")]
 #[implements("FR-128-AC-20")]
+#[implements("FR-255-AC-49")]
 pub(super) fn invariant_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -223,6 +224,7 @@ impl<'a> PackageInvariantSubject<'a> {
     /// The item that decides the invariant at `index` as the source route's
     /// `invariant_item` does.
     #[implements("FR-1051-AC-4")]
+    #[implements("FR-255-AC-49")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let clause = fsl_replay::InvariantClause {
             name: &self.clause.name,

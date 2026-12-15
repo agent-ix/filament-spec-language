@@ -293,6 +293,7 @@ impl Setting {
     /// `model_check.witness_samples` and `exact_prob.max_witness_paths`, whose
     /// owners give 0 a meaning. The settings operation refuses 0 for it.
     #[must_use]
+    #[implements("FR-255-AC-12")]
     pub const fn is_positive_count(self) -> bool {
         match self {
             Self::ModelCheckWitnessSamples | Self::ExactProbMaxWitnessPaths => false,

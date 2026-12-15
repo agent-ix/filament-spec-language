@@ -52,6 +52,7 @@ pub(super) fn search_parameters(
 /// object parameter names its own model's population.
 #[implements("FR-621-AC-37")]
 #[implements("FR-255-AC-1")]
+#[implements("FR-255-AC-49")]
 pub(super) fn hyper_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -331,6 +332,7 @@ struct SingleControl<'a, 'capture> {
 #[implements("FR-181-AC-8", "FR-181-AC-11", "FR-181-AC-12", "FR-621-AC-25")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-255-AC-1")]
+#[implements("FR-255-AC-49")]
 fn single(
     package: &fsl_package::CheckedPackage,
     (clause, evaluator_clause): (
@@ -686,6 +688,7 @@ pub(super) fn relation_item<'a>(
 #[implements("FR-125-AC-4")]
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
 #[implements("FR-255-AC-1")]
+#[implements("FR-255-AC-49")]
 fn run_relation(
     index: RequestIndex,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,

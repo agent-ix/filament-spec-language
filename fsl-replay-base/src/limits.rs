@@ -309,6 +309,7 @@ pub struct EngineLimits {
 }
 
 impl Default for EngineLimits {
+    #[implements("FR-255-AC-12")]
     fn default() -> Self {
         Self {
             model_check: ModelCheckLimits::default(),
