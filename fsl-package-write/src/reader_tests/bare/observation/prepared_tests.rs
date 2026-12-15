@@ -376,7 +376,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
     with_bare("prepared-clock", &text, &packages, |bare| {
         let mut world = bare.world().expect("the original package world");
         let selected = [selection()];
-        let mut original = StateModel::new(
+        let mut original = StateModel::new_retaining(
             ModelSelections::new(&selected, &[]),
             world.types(),
             &packages,
@@ -386,8 +386,8 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
         let operations = original
             .operation_table(&std::collections::BTreeMap::new())
             .expect("the original fixture operation table");
+        let caller_cancel = filament_exact::Cancel::new();
         let (timed, sources) = {
-            let caller_cancel = filament_exact::Cancel::new();
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
                 None,
                 &caller_cancel,
@@ -454,7 +454,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             "the cold world has not restored dense data"
         );
         world
-            .read_dense_model_data(&mut original, &sources, &names)
+            .read_dense_model_data(&mut original, &sources, &names, &caller_cancel, None)
             .expect("the model input restores its dense DATA once");
         let empty = ClockDeclarationTable::default();
         let prepared = bare

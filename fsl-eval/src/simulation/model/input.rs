@@ -1789,7 +1789,13 @@ impl<'p> PackageModelInput<'p> {
                 cancel,
             );
         }
-        let dense_result = world.read_dense_model_data(&mut model, &time_sources, &unit_names);
+        let dense_result = world.read_dense_model_data(
+            &mut model,
+            &time_sources,
+            &unit_names,
+            cancel,
+            native_budget.as_deref_mut(),
+        );
         #[cfg(test)]
         if let Some(observer) = dense_observer.as_deref_mut() {
             observer(
@@ -1804,7 +1810,17 @@ impl<'p> PackageModelInput<'p> {
                 cancel,
             );
         }
-        dense_result.map_err(PendingPackageForm::Operations)?;
+        dense_result.map_err(|failure| match failure {
+            fsl_package_read::BareStateObjectFailure::Native(failure) => PendingPackageForm::World(
+                Box::new(fsl_package_read::BareSelectionFailure::NativeJoin(failure)),
+            ),
+            fsl_package_read::BareStateObjectFailure::Admission(failure) => {
+                PendingPackageForm::Model(failure)
+            }
+            fsl_package_read::BareStateObjectFailure::Assembly(refusal) => {
+                PendingPackageForm::Operations(refusal)
+            }
+        })?;
         let time_sources = time_sources
             .iter()
             .map(|source| source.checked_ref())

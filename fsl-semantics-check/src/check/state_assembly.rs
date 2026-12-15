@@ -26,12 +26,20 @@ pub enum StateObjectTypesFailure {
 
 /// S3 operations that assemble checked types from an admitted model.
 pub trait StateModelAssembly {
+    /// Number of native object and composite declarations read by the selected
+    /// dense passes, counting a repeated source again for its repeated pass.
+    fn dense_data_declaration_count(
+        &self,
+        sources: &[ModelTimeSource],
+    ) -> Result<usize, StateObjectTypesFailure>;
+
     /// Restore dense model data declarations from retained admitted views.
     fn read_dense_data_types(
         &mut self,
         sources: &[ModelTimeSource],
         units: &BTreeMap<String, filament_exact::UnitId>,
-    ) -> Result<&TypeEnvironment, AssemblyRefusal>;
+        cancel: &filament_exact::Cancel,
+    ) -> Result<&TypeEnvironment, StateObjectTypesFailure>;
 
     /// Supply retained lifecycle types and missing ordinary object data.
     fn read_state_object_types(
@@ -54,6 +62,22 @@ pub trait StateModelAssembly {
 }
 
 impl StateModelAssembly for StateModel {
+    fn dense_data_declaration_count(
+        &self,
+        sources: &[ModelTimeSource],
+    ) -> Result<usize, StateObjectTypesFailure> {
+        sources.iter().try_fold(0usize, |total, source| {
+            let view = dense_source_view(self, source)?;
+            total
+                .checked_add(dense_declaration_count(view))
+                .ok_or_else(|| {
+                    StateObjectTypesFailure::Admission(observation_admission(
+                        "dense-data-declaration-count-overflow",
+                    ))
+                })
+        })
+    }
+
     /// Restore the complete data declarations of dense models from this
     /// model's existing admitted views. Each source has already been joined
     /// to its actual selected object node and source declaration region.
@@ -63,30 +87,51 @@ impl StateModelAssembly for StateModel {
         &mut self,
         sources: &[crate::check::ModelTimeSource],
         units: &BTreeMap<String, filament_exact::UnitId>,
-    ) -> Result<&TypeEnvironment, crate::check::AssemblyRefusal> {
+        cancel: &filament_exact::Cancel,
+    ) -> Result<&TypeEnvironment, StateObjectTypesFailure> {
+        use crate::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
         let mut types = (*self.types).clone();
         for source in sources {
-            let view = self.views.iter().find(|view| {
-                !view.is_source()
-                    && view.view.domain_package().model_selection.identity == source.model
-                    && ModelDeclarationTable::from_view(&view.view)
-                        .object_type_model_node_keys(None, None)
-                        .as_slice()
-                        == [source.model_node.clone()]
-            });
-            let Some(view) = view else {
-                return Err(crate::check::AssemblyRefusal::single(
-                    crate::check::AssemblyError {
-                        span: source.span,
-                        cause: crate::check::AssemblyCause::ModelType {
-                            alias: source.model.clone(),
-                            node: source.model_node.to_string(),
-                        },
-                    },
-                ));
+            let view = dense_source_view(self, source)?;
+            let owner = self
+                .normalized_models
+                .as_ref()
+                .and_then(|owners| {
+                    owners
+                        .iter()
+                        .find(|owner| !owner.source && std::ptr::eq(owner.view(), view))
+                })
+                .ok_or_else(|| {
+                    StateObjectTypesFailure::Admission(observation_admission(
+                        "dense-data-types-need-retained-owners",
+                    ))
+                })?;
+            owner
+                .charge_reference_work(
+                    NormalizationChargePoint::NormalizeDeclaration,
+                    u64::try_from(dense_declaration_count(view)).unwrap_or(u64::MAX),
+                )
+                .map_err(|incomplete| {
+                    StateObjectTypesFailure::Admission(AdmissionFailure::Refused(Box::new(
+                        crate::model::observation::normalization_limit_record(&incomplete),
+                    )))
+                })?;
+            let limits = owner.normalization_limits();
+            let environment = filament_semantic_value::declaration::TypeEnvironmentLimits {
+                ancestor_steps: limits.ancestor_steps,
+                work_units: limits
+                    .work_units
+                    .saturating_sub(owner.consumed(NormalizationLimitKind::WorkUnits)),
             };
-            types =
-                crate::check::dense_model_data_environment(&view.view, source.span, &types, units)?;
+            types = crate::check::dense_model_data_environment(
+                view,
+                source.span,
+                &types,
+                units,
+                environment,
+                cancel,
+            )
+            .map_err(StateObjectTypesFailure::Assembly)?;
         }
         self.types = StateTypes::Owned(Box::new(types));
         self.observation_facts.take();
@@ -236,4 +281,60 @@ impl StateModelAssembly for StateModel {
     {
         crate::check::model_operation_table(self.views.iter().map(|view| &view.view), units)
     }
+}
+
+fn dense_source_view<'a>(
+    model: &'a StateModel,
+    source: &ModelTimeSource,
+) -> Result<&'a crate::model::normalize::EffectiveView, StateObjectTypesFailure> {
+    model
+        .views
+        .iter()
+        .find(|view| {
+            !view.is_source()
+                && view.view.domain_package().model_selection.identity == source.model
+                && ModelDeclarationTable::from_view(&view.view)
+                    .object_type_model_node_keys(None, None)
+                    .as_slice()
+                    == [source.model_node.clone()]
+        })
+        .map(|view| &*view.view)
+        .ok_or_else(|| {
+            StateObjectTypesFailure::Assembly(crate::check::AssemblyRefusal::single(
+                crate::check::AssemblyError {
+                    span: source.span,
+                    cause: crate::check::AssemblyCause::ModelType {
+                        alias: source.model.clone(),
+                        node: source.model_node.to_string(),
+                    },
+                },
+            ))
+        })
+}
+
+fn dense_declaration_count(view: &crate::model::normalize::EffectiveView) -> usize {
+    use crate::model::domain_package::DomainPackageRecord;
+    let records: BTreeMap<_, _> = view
+        .domain_package()
+        .records
+        .iter()
+        .map(|record| (record.key(), record))
+        .collect();
+    records
+        .values()
+        .filter(|record| match record {
+            DomainPackageRecord::ObjectType(_)
+            | DomainPackageRecord::StateMachine(_)
+            | DomainPackageRecord::Process(_)
+            | DomainPackageRecord::PersistenceInterface(_)
+            | DomainPackageRecord::RecordValueType(_)
+            | DomainPackageRecord::EventType(_)
+            | DomainPackageRecord::TupleValueType(_) => true,
+            DomainPackageRecord::Enum(enumeration) => records.values().any(|record| {
+                matches!(record, DomainPackageRecord::Variant(variant)
+                if variant.owner == enumeration.key && variant.payload_type.is_some())
+            }),
+            _ => false,
+        })
+        .count()
 }

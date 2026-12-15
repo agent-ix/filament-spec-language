@@ -111,8 +111,24 @@ impl BareWorld {
         model: &mut fsl_semantics::model::state::StateModel,
         sources: &[fsl_semantics::check::ModelTimeSource],
         units: &BTreeMap<String, filament_exact::UnitId>,
-    ) -> Result<(), fsl_semantics::check::AssemblyRefusal> {
-        self.types = std::sync::Arc::new(model.read_dense_data_types(sources, units)?.clone());
+        cancel: &filament_exact::Cancel,
+        budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+    ) -> Result<(), BareStateObjectFailure> {
+        let declarations =
+            fsl_semantics::check::StateModelAssembly::dense_data_declaration_count(model, sources)?;
+        if let Some(budget) = budget {
+            if declarations > 0 {
+                let charged = crate::native_row::start(budget, "dense-model-data-environment")
+                    .and_then(|locus| crate::native_row::work(budget, locus, declarations as u128));
+                if let Err(error) = charged {
+                    return Err(BareStateObjectFailure::Native(
+                        fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
+                    ));
+                }
+            }
+        }
+        self.types =
+            std::sync::Arc::new(model.read_dense_data_types(sources, units, cancel)?.clone());
         Ok(())
     }
 

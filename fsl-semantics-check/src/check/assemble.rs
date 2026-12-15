@@ -4252,6 +4252,8 @@ pub(crate) fn dense_model_data_environment(
     span: Span,
     existing: &TypeEnvironment,
     units: &BTreeMap<String, filament_exact::UnitId>,
+    limits: TypeEnvironmentLimits,
+    cancel: &Cancel,
 ) -> Result<TypeEnvironment, AssemblyRefusal> {
     let alias = view.domain_package().model_selection.identity.clone();
     let selected = SelectedModel {
@@ -4324,8 +4326,8 @@ pub(crate) fn dense_model_data_environment(
         composites.into_values().collect(),
         &objects.into_values().collect::<Vec<_>>(),
         &spans,
-        TypeEnvironmentLimits::default(),
-        &Cancel::new(),
+        limits,
+        cancel,
     )
     .map(|admitted| admitted.types.with_units(existing.units().clone()))
 }
