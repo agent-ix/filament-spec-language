@@ -205,26 +205,20 @@ invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
                 ("relationship/Order-link-Order", &a),
                 ("relationship/Order-next-Order", &b),
             ];
-            let navigation = links
-                .iter()
-                .map(|(key, _)| NavigationRelationship {
-                    key: model_key(key),
-                    source: end.clone(),
-                    target: end.clone(),
-                })
-                .collect();
-            let extents = links
-                .iter()
-                .map(|(key, source)| RelationshipExtent {
-                    relationship: model_key(key),
-                    complete: true,
-                    instances: vec![RelationshipInstance {
-                        source: (*source).clone(),
-                        target: b.clone(),
-                        positions: Default::default(),
-                    }],
-                })
-                .collect();
+            let navigation = links.map(|(key, _)| NavigationRelationship {
+                key: model_key(key),
+                source: end.clone(),
+                target: end.clone(),
+            });
+            let extents = links.map(|(key, source)| RelationshipExtent {
+                relationship: model_key(key),
+                complete: true,
+                instances: vec![RelationshipInstance {
+                    source: source.clone(),
+                    target: b.clone(),
+                    positions: Default::default(),
+                }],
+            });
             let extents =
                 RelationshipExtents::admit(types, navigation, extents, &mut populations, 1)
                     .unwrap();
