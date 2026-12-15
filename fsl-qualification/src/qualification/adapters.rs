@@ -21,6 +21,8 @@ use serde_json::{json, Value};
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
 mod composition_analysis;
+#[cfg(test)]
+mod corpus_subject_tests;
 mod decided_contracts;
 mod export;
 mod library_subjects;
@@ -47,8 +49,6 @@ mod runtime_query_components_input;
 mod runtime_query_context_input;
 mod runtime_query_input;
 mod specialized_run;
-#[cfg(test)]
-mod corpus_subject_tests;
 
 #[cfg(test)]
 mod runtime_owner_lifetime_tests;
@@ -650,7 +650,9 @@ fn execute(
             {
                 let document = fsl_foundation::unique_json::read(bytes)
                     .map_err(|message| Failure::decode("/input/files", message))?;
-                if specialized_run::selects(&document) || crate::lowering_run_input::selects(&document) {
+                if specialized_run::selects(&document)
+                    || crate::lowering_run_input::selects(&document)
+                {
                     return specialized_run::execute(inputs, file, bytes, overrides, analysis);
                 }
                 native_run::execute(inputs, file, bytes, overrides)

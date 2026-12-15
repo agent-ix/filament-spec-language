@@ -24,20 +24,30 @@ pub(in crate::qualification) fn requires_host(
     // Host selection must survive an unreadable listed dependency. Inspect only
     // confined listed request envelopes, as the monitor preflight does.
     if vector.input.files.iter().any(|file| {
-        if file.kind != super::InputKind::Input { return false; }
-        let Ok(relative) = super::safe_input_path(&file.path, "/input/files") else { return false; };
-        let Ok(path) = std::fs::canonicalize(root.join(relative)) else { return false; };
+        if file.kind != super::InputKind::Input {
+            return false;
+        }
+        let Ok(relative) = super::safe_input_path(&file.path, "/input/files") else {
+            return false;
+        };
+        let Ok(path) = std::fs::canonicalize(root.join(relative)) else {
+            return false;
+        };
         path.starts_with(root)
-            && std::fs::read(path).ok()
+            && std::fs::read(path)
+                .ok()
                 .and_then(|bytes| fsl_foundation::unique_json::read(&bytes).ok())
                 .is_some_and(|document| crate::lowering_run_input::selects(&document))
-    }) { return true; }
+    }) {
+        return true;
+    }
     Inputs::read(vector, root).is_ok_and(|inputs| {
         super::native_run::request(&inputs, fsl_foundation::wire_format::WireFormat::RunRequest)
             .is_ok_and(|request| {
                 request.is_some_and(|(_, bytes)| {
-                    fsl_foundation::unique_json::read(bytes)
-                        .is_ok_and(|document| selects(&document) || crate::lowering_run_input::selects(&document))
+                    fsl_foundation::unique_json::read(bytes).is_ok_and(|document| {
+                        selects(&document) || crate::lowering_run_input::selects(&document)
+                    })
                 })
             })
     })
@@ -62,12 +72,18 @@ pub(super) fn execute(
     let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
     let lowering = crate::lowering_run_input::selects(&document);
-    if !(if lowering { crate::lowering_run_input::admits_subset(&document) }
-        else { crate::specialized_run_input::admits_subset(&document) }) {
+    if !(if lowering {
+        crate::lowering_run_input::admits_subset(&document)
+    } else {
+        crate::specialized_run_input::admits_subset(&document)
+    }) {
         return Err(Failure::decode("/request", "qualification requires one exclusive source-backed lowering, testing, executing-plan or synthesis selection"));
     }
-    let references = if lowering { crate::lowering_run_input::references(&document) }
-        else { crate::specialized_run_input::references(&document) };
+    let references = if lowering {
+        crate::lowering_run_input::references(&document)
+    } else {
+        crate::specialized_run_input::references(&document)
+    };
     let directory = super::listed_request_directory(inputs, file, bytes, &references)?;
     let parsed = fsl_foundation::setting::parse_operands(operands.iter().map(String::as_str))
         .map_err(|error| Failure::decode("/limits", error.to_string()))?;
@@ -118,8 +134,10 @@ pub(super) fn execute(
             };
             if lowering && native_value {
                 fsl_analyze::tl_lowering_result::read_tl_lowering_result(
-                    &bytes, fsl_replay::spine::NativeRunLimits::UNBOUNDED,
-                ).map_err(|error| Failure::decode("", error.to_string()))?;
+                    &bytes,
+                    fsl_replay::spine::NativeRunLimits::UNBOUNDED,
+                )
+                .map_err(|error| Failure::decode("", error.to_string()))?;
             }
             (bytes, category)
         }
@@ -149,8 +167,13 @@ enum SynthesisFamily {
 }
 
 fn synthesis_family(document: &serde_json::Value) -> Result<SynthesisFamily, Failure> {
-    serde_json::from_value(document.pointer("/synthesis/format").cloned().unwrap_or(serde_json::Value::Null))
-        .map_err(|error| Failure::decode("/synthesis/format", error.to_string()))
+    serde_json::from_value(
+        document
+            .pointer("/synthesis/format")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
+    )
+    .map_err(|error| Failure::decode("/synthesis/format", error.to_string()))
 }
 
 #[cfg(test)]
@@ -162,13 +185,22 @@ mod tests {
     #[test]
     #[trace("FR-350-AC-80")]
     fn synthesis_family_is_selected_only_by_its_typed_format() {
-        for (format,plan) in [("filament.plan-outcome/v1",true),("filament.synthesis-outcome/v1",false)] {
-            let document=json!({"synthesis":{"format":format,"plan":"arbitrary user-looking member","candidate":7}});
-            assert_eq!(matches!(synthesis_family(&document).unwrap(),SynthesisFamily::Plan),plan);
+        for (format, plan) in [
+            ("filament.plan-outcome/v1", true),
+            ("filament.synthesis-outcome/v1", false),
+        ] {
+            let document = json!({"synthesis":{"format":format,"plan":"arbitrary user-looking member","candidate":7}});
+            assert_eq!(
+                matches!(synthesis_family(&document).unwrap(), SynthesisFamily::Plan),
+                plan
+            );
         }
-        for document in [json!({"synthesis":{"plan":{},"status":"optimal"}}),
-            json!({"synthesis":{"format":null}}), json!({"synthesis":{"format":123}}),
-            json!({"synthesis":{"format":"filament.plan-outcome/v2"}})] {
+        for document in [
+            json!({"synthesis":{"plan":{},"status":"optimal"}}),
+            json!({"synthesis":{"format":null}}),
+            json!({"synthesis":{"format":123}}),
+            json!({"synthesis":{"format":"filament.plan-outcome/v2"}}),
+        ] {
             assert!(synthesis_family(&document).is_err());
         }
     }

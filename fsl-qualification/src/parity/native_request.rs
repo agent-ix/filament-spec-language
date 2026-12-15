@@ -569,34 +569,72 @@ mod corpus_subject_tests {
         let base = json!({"format":"native-run/1","request":{"models":[],
             "program":{"source":{"file":"unit.native","authority":"test","identity":"parity"}}}});
         let mut vectors = Vec::new();
-        for (name, member) in [("function",json!({"call":{"function":"f","arguments":[]}})),
-            ("lowering",json!({"tl_lowering":{"clause":"Low"}})),
-            ("plan",json!({"synthesis":{"declaration":"Reach","initial":"start.json"}}))] {
-            let mut request=base.clone();
-            request["request"].as_object_mut().unwrap().extend(member.as_object().unwrap().clone());
-            let filename=format!("{name}.json");
-            std::fs::write(root.path().join(&filename),serde_json::to_vec(&request).unwrap()).unwrap();
-            vectors.push(json!({"id":name,"subject":{"consumer_type":"runtime","operation":"run"},
+        for (name, member) in [
+            ("function", json!({"call":{"function":"f","arguments":[]}})),
+            ("lowering", json!({"tl_lowering":{"clause":"Low"}})),
+            (
+                "plan",
+                json!({"synthesis":{"declaration":"Reach","initial":"start.json"}}),
+            ),
+        ] {
+            let mut request = base.clone();
+            request["request"]
+                .as_object_mut()
+                .unwrap()
+                .extend(member.as_object().unwrap().clone());
+            let filename = format!("{name}.json");
+            std::fs::write(
+                root.path().join(&filename),
+                serde_json::to_vec(&request).unwrap(),
+            )
+            .unwrap();
+            vectors.push(
+                json!({"id":name,"subject":{"consumer_type":"runtime","operation":"run"},
                 "applicability":{"consumer_types":["runtime"]},"input":{"files":[
                     {"kind":"source","path":"unit.native"},{"kind":"input","path":filename}]},
-                "expected":{"disposition":"value","value":true}}));
+                "expected":{"disposition":"value","value":true}}),
+            );
         }
-        std::fs::write(root.path().join("complete-v1.json"),serde_json::to_vec(&json!({"vectors":vectors})).unwrap()).unwrap();
-        let cases=super::super::corpus_units(root.path(),&Cancel::new()).unwrap();
-        assert_eq!(cases.units.len(),1,"the function still builds");
-        assert_eq!(cases.units[0].id,"function");
-        assert_eq!(cases.not_selected,2);
-        assert!(cases.unbuildable.is_empty(),"no finding for non-function subjects");
-        assert!(cases.native_outcomes.is_empty(),"no non-function outcome comparison");
+        std::fs::write(
+            root.path().join("complete-v1.json"),
+            serde_json::to_vec(&json!({"vectors":vectors})).unwrap(),
+        )
+        .unwrap();
+        let cases = super::super::corpus_units(root.path(), &Cancel::new()).unwrap();
+        assert_eq!(cases.units.len(), 1, "the function still builds");
+        assert_eq!(cases.units[0].id, "function");
+        assert_eq!(cases.not_selected, 2);
+        assert!(
+            cases.unbuildable.is_empty(),
+            "no finding for non-function subjects"
+        );
+        assert!(
+            cases.native_outcomes.is_empty(),
+            "no non-function outcome comparison"
+        );
 
-        let mut mixed=base;
-        mixed["request"]["call"]=json!({"function":"f","arguments":[]});
-        mixed["request"]["tl_lowering"]=json!({"clause":"Low"});
-        let files=[json!({"kind":"input","path":"mixed.json"})];
-        for bytes in [serde_json::to_vec(&mixed).unwrap(),b"{invalid-json".to_vec()] {
-            std::fs::write(root.path().join("mixed.json"),bytes).unwrap();
-            let mut inputs=CaseInputs::default();
-            assert!(matches!(build(root.path(),&files,"mixed",&Value::Null,None,&mut inputs,&Cancel::new()),Err(UnbuildableCause::InvalidCall(_))));
+        let mut mixed = base;
+        mixed["request"]["call"] = json!({"function":"f","arguments":[]});
+        mixed["request"]["tl_lowering"] = json!({"clause":"Low"});
+        let files = [json!({"kind":"input","path":"mixed.json"})];
+        for bytes in [
+            serde_json::to_vec(&mixed).unwrap(),
+            b"{invalid-json".to_vec(),
+        ] {
+            std::fs::write(root.path().join("mixed.json"), bytes).unwrap();
+            let mut inputs = CaseInputs::default();
+            assert!(matches!(
+                build(
+                    root.path(),
+                    &files,
+                    "mixed",
+                    &Value::Null,
+                    None,
+                    &mut inputs,
+                    &Cancel::new()
+                ),
+                Err(UnbuildableCause::InvalidCall(_))
+            ));
         }
     }
 }
