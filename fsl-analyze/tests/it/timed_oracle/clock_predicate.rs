@@ -1030,13 +1030,16 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
 
 #[trace("FR-940-AC-65")]
 #[test]
-fn a_program_clock_claim_keeps_source_completion_at_its_original_sample_limit() {
+fn a_program_data_only_claim_keeps_source_completion_at_its_original_sample_limit() {
     let world = timed_world::world(
         &document(),
         PROFILES,
-        &body(&named("ClockStat", AC_12[1].1)),
+        &body(&named(
+            "PlainStat",
+            "mean of (fraction holds(c.phase = 0) over [0, 1 ms]) <= 0.25",
+        )),
     );
-    let workspace = Workspace::new("program-clock-original-sample-limit");
+    let workspace = Workspace::new("program-data-only-original-sample-limit");
     let unit = String::from_utf8(world.extra.unit.clone()).unwrap();
     let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
     let path = request_over(
@@ -1044,7 +1047,7 @@ fn a_program_clock_claim_keeps_source_completion_at_its_original_sample_limit() 
         &unit,
         &world.documents.document,
         &snapshots,
-        serde_json::json!({"items": [{"claim": "ClockStat", "kind": "probabilistic-satisfaction",
+        serde_json::json!({"items": [{"claim": "PlainStat", "kind": "probabilistic-satisfaction",
             "probabilistic": {"evidence": "statistical", "method": {"type": "okamoto"},
                 "seed": "0", "max_witnesses": 0, "limits": {"max_samples": 1}}}]}),
     );
@@ -1055,7 +1058,7 @@ fn a_program_clock_claim_keeps_source_completion_at_its_original_sample_limit() 
         panic!("the original source completion: {result}")
     };
     assert_eq!(item["request_index"], 0);
-    assert_eq!(item["claim_name"], "ClockStat");
+    assert_eq!(item["claim_name"], "PlainStat");
     assert_eq!(item["record"]["result"], "incomplete", "{result}");
     assert_eq!(item["record"]["cause"]["limit"], "max_samples", "{result}");
     assert_eq!(item["record"]["cause"]["value"], 1, "{result}");
@@ -1068,6 +1071,49 @@ fn a_program_clock_claim_keeps_source_completion_at_its_original_sample_limit() 
             > 1
     );
     assert_eq!(item["request"]["probabilistic"]["limits"]["max_samples"], 1);
+}
+
+#[trace("FR-254-AC-17")]
+#[test]
+fn a_program_clock_claim_retains_its_original_identity_refusal() {
+    let world = timed_world::world(
+        &document(),
+        PROFILES,
+        &body(&named("ClockStat", AC_12[1].1)),
+    );
+    let workspace = Workspace::new("program-clock-original-identity-refusal");
+    let unit = String::from_utf8(world.extra.unit.clone()).unwrap();
+    let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
+    let path = request_over(
+        &workspace,
+        &unit,
+        &world.documents.document,
+        &snapshots,
+        serde_json::json!({"items": [{"claim": "ClockStat", "kind": "probabilistic-satisfaction",
+            "probabilistic": {"evidence": "statistical", "method": {"type": "okamoto"},
+                "seed": "0", "max_witnesses": 0, "limits": {"max_samples": 1}}}]}),
+    );
+    let error =
+        fsl_command::command::analyze(&path, &crate::analyze_cli_support::Fr290, &Cancel::new())
+            .unwrap_err();
+    let fsl_command::command::RunCause::AnalyzeEmission(
+        fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
+    ) = &error.cause
+    else {
+        panic!("the original source identity refusal: {error:?}")
+    };
+    assert!(
+        matches!(refusal.as_ref(), fsl_package::EmitRefusal::RequirementNotEmitted { kind, shape }
+        if *kind == "probabilistic-satisfaction" && *shape == "clock-reading claim named outside its package")
+    );
+    assert_eq!(error.category().exit_code(), 21);
+    let result: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(result["diagnostics"][0]["code"], "unsupported_construct");
+    assert_eq!(result["diagnostics"][0]["cause"], "not-yet-implemented");
+    assert_eq!(result["items"], serde_json::json!([]));
 }
 
 /// FR-230 "Clock constraints and guards": a clock in a measure's threshold
