@@ -17,7 +17,6 @@ const CLAIM: &str = "MeanTime";
 fn offer_infinity(world: &World) -> Value {
     let cancel = Cancel::new();
     let input = request(world, CLAIM);
-    let identity = claim_identity(input.claim).expect("original claim");
     let ProbBuild::Built(product) = build_product(
         input,
         &cancel,
@@ -42,6 +41,12 @@ fn offer_infinity(world: &World) -> Value {
     targets.sort();
     targets.dedup();
     assert_eq!(targets.len(), 1);
+    value_free(world, targets)
+}
+
+fn value_free(world: &World, targets: Vec<fsl_replay::ProbabilityProductKey>) -> Value {
+    let cancel = Cancel::new();
+    let identity = claim_identity(request(world, CLAIM).claim).expect("original claim");
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("timed race");
     let document = ProbabilityCertificateDocument {
@@ -122,6 +127,7 @@ fn the_tie_certifies_only_a_value_free_lower_bound() {
         rejected_rule(&tie, CLAIM, &valued),
         ProbabilityCertificateRule::Malformed
     );
+    // This tests the codec alone. The value-free control below checks the race.
     let mut limited = original_limits(&tie, CLAIM);
     limited.scalar_bits = 1;
     assert!(matches!(
@@ -146,6 +152,142 @@ fn the_tie_certifies_only_a_value_free_lower_bound() {
         rejected_rule(&upper, CLAIM, &offer_infinity(&upper)),
         ProbabilityCertificateRule::ThresholdMissed
     );
+}
+
+/// Neither operation disables the other, so both flags are set by the end
+/// of the ordered step. Only the order send, toggle visits late alone.
+fn independent_tie(target: &str) -> World {
+    let declarations = format!(
+        "pre Send using v on M::Call::send {{ not self.late }}\n\
+         post Sent using v on M::Call::send {{ self.late }}\n\
+         pre Give using v on M::Call::toggle {{ not self.retried }}\n\
+         post Gave using v on M::Call::toggle {{ self.retried }}\n\
+         delay M::Call::send ~ discrete {{ 1 ms: 1 }};\n\
+         delay M::Call::toggle ~ discrete {{ 1 ms: 1 }};\n\
+         workload One on M {{ weight Call::send = 1; weight Call::toggle = 1; }}\n\
+         time invariant Deadline when {{ not self.late or not self.retried }} {{ self.x <= 2 ms }}\n\
+         probabilistic MeanTime using inf on M over (c: M::Call) under One on origin \
+         {{ expected elapsed until holds({target}) >= 3 ms }}\n"
+    );
+    timed_world::world(
+        &timed_world::document(&["x"], &[("send", &["late"]), ("toggle", &["retried"])]),
+        PROFILES,
+        &format!("{}{declarations}", timed_world::DENSE),
+    )
+}
+
+#[trace("FR-921-AC-7")]
+#[test]
+fn a_target_passed_inside_a_tie_is_unsupported_but_a_persistent_hit_is_checked() {
+    let transient = independent_tie("c.late and not c.retried");
+    let empty = value_free(&transient, Vec::new());
+    let result = check(&transient, CLAIM, &empty);
+    assert!(
+        matches!(result, Err(ProbabilityDocumentError::Unsupported)),
+        "{result:?}"
+    );
+
+    // Both orders reach late by the end of the step, so infinity is false.
+    let persistent = independent_tie("c.late");
+    assert_eq!(
+        rejected_rule(&persistent, CLAIM, &offer_infinity(&persistent)),
+        ProbabilityCertificateRule::Malformed
+    );
+}
+
+/// No rational appears in the offer. The two bits pay for the denominator
+/// of each rebuilt probability 1/2.
+#[trace("FR-921-AC-7", "FR-921-AC-29")]
+#[test]
+fn the_rebuilt_tie_probabilities_require_two_bits() {
+    let tie = race(1);
+    let offer = offer_infinity(&tie);
+    let mut limits = original_limits(&tie, CLAIM);
+    limits.scalar_bits = 1;
+    let (short, _) = check_measured(&tie, CLAIM, &offer, limits);
+    assert!(
+        matches!(
+            short,
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::RationalBits,
+                bound: 1,
+                actual: 2
+            })
+        ),
+        "{short:?}"
+    );
+    limits.scalar_bits = 2;
+    let (exact, _) = check_measured(&tie, CLAIM, &offer, limits);
+    assert!(
+        matches!(
+            exact,
+            Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_))
+        ),
+        "{exact:?}"
+    );
+}
+
+#[trace("FR-921-AC-7", "FR-921-AC-29")]
+#[test]
+fn cancellation_inside_tie_expansion_keeps_the_callers_cause() {
+    use filament_exact::{CancelCause, WorkScope};
+    use std::sync::{Arc, OnceLock};
+
+    let tie = race(1);
+    let offer = offer_infinity(&tie);
+    let limits = original_limits(&tie, CLAIM);
+    // The first trajectory stops on its second state. The most recent work
+    // charge at that point is the entry to the initial state's expansion.
+    let mut one = limits;
+    one.states = 1;
+    let (stopped, entry) = check_measured(&tie, CLAIM, &offer, one);
+    assert!(
+        matches!(
+            stopped,
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::States,
+                bound: 1,
+                actual: 2
+            })
+        ),
+        "{stopped:?}"
+    );
+    assert!(entry > 0);
+
+    let bytes = serde_json::to_vec(&offer).expect("certificate JSON");
+    let identity = claim_identity(request(&tie, CLAIM).claim).expect("original claim");
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let scope = WorkScope::new(limits.accounting);
+        let observed = scope.clone();
+        let slot = Arc::new(OnceLock::<Cancel>::new());
+        let weak = Arc::downgrade(&slot);
+        // The next poll after that charge is in actions_with_cancel.
+        let cancel = Cancel::observing(move || {
+            if observed.consumed_work() == entry {
+                weak.upgrade()
+                    .expect("live check")
+                    .get()
+                    .expect("token")
+                    .cancel(cause);
+            }
+        });
+        slot.set(cancel.clone()).expect("initialized once");
+        let result = tie.checker().check_document_as_with_work_scope(
+            tie.package.checked().probabilistic_model().claims(),
+            &identity,
+            &bytes,
+            fsl_replay::CertificateRole::Claim,
+            limits,
+            &cancel,
+            &scope,
+        );
+        assert_eq!(cancel.tripped(), Some(cause));
+        assert_eq!(scope.consumed_work(), entry);
+        assert!(
+            matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
+            "{result:?}"
+        );
+    }
 }
 
 #[trace("FR-204-AC-24", "FR-921-AC-7")]

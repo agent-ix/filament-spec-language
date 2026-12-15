@@ -36,10 +36,12 @@ pub(in crate::probability_certificate) use run::timed_prefix_without_operation;
 mod tail;
 mod window;
 mod workload_input;
+mod workload_race;
 #[cfg(feature = "test-support")]
 pub(crate) use admission::timed_certificate_route;
 pub(in crate::probability_certificate) use window::activation_members;
 use workload_input::{admit_workload, workload_weight};
+use workload_race::weighted_orderings;
 
 #[implements(
     "FR-921-AC-3",
@@ -4120,7 +4122,7 @@ impl Watch<'_> {
             Self::Until(predicate) => {
                 let readings = system
                     .state_predicates_with_cancel(state, &[(*predicate, binding)], cancel)
-                    .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+                    .map_err(|_| expansion_error(cancel))?;
                 let phase = match (readings.as_slice(), previous) {
                     ([fsl_eval::simulation::model::PredicateReading::True], _) => Phase::Reached,
                     (
@@ -4130,7 +4132,7 @@ impl Watch<'_> {
                     ([fsl_eval::simulation::model::PredicateReading::False], _) => {
                         Phase::Unmeasured
                     }
-                    _ => return Err(ProbabilityDocumentError::Unsupported),
+                    _ => return Err(expansion_error(cancel)),
                 };
                 return Ok((phase, 0));
             }
@@ -4816,11 +4818,7 @@ fn enumerate_digital_deadline(
             )?;
             continue;
         }
-        let actions = system
-            .actions_with_cancel(current.timed.discrete(), cancel)
-            .map_err(|_| ProbabilityDocumentError::Unsupported)?
-            .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-        admit_workload(system, claim, &actions)?;
+        let actions = digital_actions(system, &current.timed, claim, cancel)?;
         let enabled = digital_enabled_actions(system, timed, &current.timed, claim, cancel)?;
         if matches!(
             claim.scheduler(),
@@ -7245,100 +7243,6 @@ fn operation_shares_of<'a>(
     .collect()
 }
 
-/// Every ordering of the tied identities with its probability times
-/// `probability`: drawn without replacement by the operations' weights, and
-/// uniformly within an operation (ADR-026 SD-3).
-fn weighted_orderings(
-    tied: &[(fsl_eval::simulation::model::ScheduledIdentity, Rational)],
-    probability: &Rational,
-    prefix: &mut Vec<fsl_eval::simulation::model::ScheduledIdentity>,
-    out: &mut Vec<(
-        Vec<fsl_eval::simulation::model::ScheduledIdentity>,
-        Rational,
-    )>,
-    limit: usize,
-) -> Result<(), ProbabilityDocumentError> {
-    /// The positions in the input of the identities still to draw: an index
-    /// per identity, so a level holds no copy of the identities themselves.
-    type Tied = Vec<usize>;
-    /// The identities still to draw, on the explicit heap stack that replaces
-    /// the call stack. Each frame but the first holds one identity pushed
-    /// onto `prefix`.
-    struct Frame {
-        tied: Tied,
-        probability: Rational,
-        shares: Vec<Rational>,
-        next: usize,
-    }
-    /// A frame for `tied`, or the ordering `tied` completes.
-    fn enter(
-        all: &[(fsl_eval::simulation::model::ScheduledIdentity, Rational)],
-        tied: Tied,
-        probability: Rational,
-        prefix: &[fsl_eval::simulation::model::ScheduledIdentity],
-        out: &mut Vec<(
-            Vec<fsl_eval::simulation::model::ScheduledIdentity>,
-            Rational,
-        )>,
-        limit: usize,
-    ) -> Result<Option<Frame>, ProbabilityDocumentError> {
-        if tied.is_empty() {
-            if out.len() >= limit {
-                return Err(ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::Edges,
-                    bound: u64::try_from(limit).unwrap_or(u64::MAX),
-                    actual: u64::try_from(out.len().saturating_add(1)).unwrap_or(u64::MAX),
-                });
-            }
-            out.push((prefix.to_vec(), probability));
-            return Ok(None);
-        }
-        let shares = operation_shares_of(tied.iter().map(|&position| &all[position]))?;
-        Ok(Some(Frame {
-            tied,
-            probability,
-            shares,
-            next: 0,
-        }))
-    }
-    let mut stack: Vec<Frame> = Vec::new();
-    stack.extend(enter(
-        tied,
-        (0..tied.len()).collect(),
-        probability.clone(),
-        prefix,
-        out,
-        limit,
-    )?);
-    while let Some(top) = stack.last_mut() {
-        let index = top.next;
-        if index >= top.tied.len() {
-            stack.pop();
-            if !stack.is_empty() {
-                prefix.pop();
-            }
-            continue;
-        }
-        top.next += 1;
-        let rest: Tied = top
-            .tied
-            .iter()
-            .enumerate()
-            .filter(|(position, _)| *position != index)
-            .map(|(_, &position)| position)
-            .collect();
-        let child_probability = top.probability.mul(&top.shares[index]);
-        prefix.push(tied[top.tied[index]].0.clone());
-        match enter(tied, rest, child_probability, prefix, out, limit)? {
-            Some(frame) => stack.push(frame),
-            None => {
-                prefix.pop();
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Borrow the original declaration's support through the caller's native
 /// operation matcher. No conditioning or selected Given vector participates.
 #[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
@@ -8170,21 +8074,21 @@ fn digital_tie_choices(
 /// result is each branch's probability and state.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-877-AC-10", "FR-877-AC-16", "FR-877-AC-17")]
-fn digital_fire_chain(
+fn digital_fire_chain<'a>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     watch: &Watch<'_>,
     binding: Option<&filament_exact::ObjectReference>,
     start: &RegionState,
-    order: &[fsl_eval::simulation::model::ScheduledIdentity],
+    order: impl IntoIterator<Item = &'a fsl_eval::simulation::model::ScheduledIdentity>,
     caps: &[u64],
     scale: u64,
     deadline: u64,
     cancel: &Cancel,
 ) -> Result<Vec<(Rational, RegionState)>, ProbabilityDocumentError> {
     let mut branches = vec![(one(), start.clone())];
-    for identity in order.iter().cloned() {
+    for identity in order {
         let mut next = Vec::new();
         for (branch_probability, state) in branches {
             // The elapsed objective freezes at its first completion, even
@@ -8200,7 +8104,7 @@ fn digital_fire_chain(
             let available = digital_enabled_actions(system, timed, &state.timed, claim, cancel)?;
             let Some(enabled) = available
                 .iter()
-                .find(|candidate| candidate.identity == identity)
+                .find(|candidate| &candidate.identity == identity)
             else {
                 next.push((branch_probability, state));
                 continue;
@@ -8444,6 +8348,7 @@ impl WorkloadRun<'_, '_> {
         delay: u64,
         tied: &[fsl_eval::simulation::model::ScheduledIdentity],
         probability: &Rational,
+        mut work: Option<&mut window::Arithmetic<'_>>,
     ) -> Result<Vec<(Rational, RegionState)>, ProbabilityDocumentError> {
         let last = trajectory.states.len().saturating_sub(1);
         let index = usize::try_from(delay).unwrap_or(usize::MAX).min(last);
@@ -8461,15 +8366,20 @@ impl WorkloadRun<'_, '_> {
             })
             .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
         let mut orders = Vec::new();
-        weighted_orderings(
+        workload_race::orders(
             &weighted,
             probability,
             &mut Vec::new(),
             &mut orders,
             self.limits.edges,
+            work.as_deref_mut(),
+            |index| index,
         )?;
         let mut reached = Vec::new();
         for (order, share) in orders {
+            if let Some(work) = work.as_deref_mut() {
+                charge_work(work.meter, work.cancel, 1)?;
+            }
             for (branch, state) in digital_fire_chain(
                 self.system,
                 self.timed,
@@ -8477,19 +8387,30 @@ impl WorkloadRun<'_, '_> {
                 self.watch,
                 self.binding,
                 start,
-                &order,
+                order.iter().map(|&index| &tied[index]),
                 self.caps,
                 self.scale,
                 self.deadline,
                 self.cancel,
             )? {
-                reached.push((share.mul(&branch), state));
+                let probability = share.mul(&branch);
+                if let Some(work) = work.as_deref_mut() {
+                    check_scalar(&branch, work.limits)?;
+                    check_scalar(&probability, work.limits)?;
+                    reserve_storage(
+                        work.storage,
+                        std::mem::size_of::<(Rational, RegionState)>(),
+                        work.limits,
+                    )?;
+                }
+                reached.push((probability, state));
             }
         }
         Ok(reached)
     }
 
     /// `states` as one choice's edges, each target admitted to the graph.
+    #[allow(clippy::too_many_arguments)]
     fn choice_of(
         &self,
         states: Vec<(Rational, RegionState)>,
@@ -8498,8 +8419,19 @@ impl WorkloadRun<'_, '_> {
         pending: &mut VecDeque<ProbabilityProductKey>,
         storage: &mut u64,
         meter: &mut filament_exact::Meter,
+        given_mean: bool,
     ) -> Result<(), ProbabilityDocumentError> {
         for (probability, state) in states {
+            // Only the completed step decides whether a hit was transient.
+            // A later firing in the same tie can restore the predicate.
+            if state.phase == Phase::Passed
+                && matches!(
+                    self.claim.form(),
+                    filament_checked::model::probabilistic::ProbForm::MeanTime { .. }
+                )
+            {
+                return Err(ProbabilityDocumentError::Unsupported);
+            }
             let target = digital_key(
                 self.system,
                 self.timed,
@@ -8525,6 +8457,9 @@ impl WorkloadRun<'_, '_> {
             )?;
             if let Some(edge) = into.iter_mut().find(|edge| edge.target == target) {
                 edge.probability = edge.probability.add(&probability);
+                if given_mean {
+                    check_scalar(&edge.probability, self.limits)?;
+                }
             } else {
                 into.push(ProbabilityEdge {
                     target,
@@ -8729,9 +8664,9 @@ fn digital_workload_choices(
                     .filter(|(_, chosen)| **chosen == delay)
                     .map(|(window, _)| window.identity.clone())
                     .collect::<Vec<_>>();
-                let states = run.race_states(&trajectory, delay, &tied, &one())?;
+                let states = run.race_states(&trajectory, delay, &tied, &one(), None)?;
                 let mut choice = Vec::new();
-                run.choice_of(states, &mut choice, reached, pending, storage, meter)?;
+                run.choice_of(states, &mut choice, reached, pending, storage, meter, false)?;
                 choices.push(choice);
                 scheduler_actions.push(Vec::new());
                 charge_work(meter, run.cancel, 1)?;
@@ -8805,7 +8740,15 @@ fn digital_workload_choices(
             .into_iter()
             .map(|(probability, state)| (share.mul(&probability), state))
             .collect();
-            run.choice_of(states, &mut resolve, reached, pending, storage, meter)?;
+            run.choice_of(
+                states,
+                &mut resolve,
+                reached,
+                pending,
+                storage,
+                meter,
+                false,
+            )?;
             charge_work(meter, run.cancel, 1)?;
         }
         // A witness names the action it takes where the scheduler can resolve,
@@ -8828,43 +8771,14 @@ fn digital_workload_choices(
         .iter()
         .map(|(index, _)| &windows[*index].identity)
         .collect();
-    // The given vectors: the product of every racer's conditioned support,
-    // each with the product of the conditioned probabilities (FR-204). Each
-    // vector is at least one edge, so a product above the edge limit is
-    // refused before any vector is built.
-    let edge_limit = u64::try_from(run.limits.edges).unwrap_or(u64::MAX);
-    let rows = racers.iter().fold(1_u64, |rows, (_, support)| {
-        rows.saturating_mul(u64::try_from(support.len()).unwrap_or(u64::MAX))
-    });
-    if rows > edge_limit {
-        return Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::Edges,
-            bound: edge_limit,
-            actual: rows,
-        });
-    }
-    let mut joint: Vec<(Vec<u64>, Rational)> = vec![(Vec::new(), one())];
-    for (_, support) in &racers {
-        let mut next = Vec::new();
-        for (prefix, weight) in &joint {
-            for (delay, share) in support {
-                poll(run.cancel)?;
-                let mut draws = prefix.clone();
-                draws.push(*delay);
-                next.push((draws, weight.mul(share)));
-            }
-        }
-        joint = next;
-    }
-    let tied_given =
-        |least: u64, draws: &[u64]| -> Vec<fsl_eval::simulation::model::ScheduledIdentity> {
-            racing
-                .iter()
-                .zip(draws)
-                .filter(|(_, draw)| **draw == least)
-                .map(|(identity, _)| (*identity).clone())
-                .collect()
-        };
+    let mut work = window::Arithmetic {
+        limits: run.limits,
+        meter,
+        storage,
+        cancel: run.cancel,
+    };
+    let given_mean = free.is_empty() && mean_time_query(run.claim).is_some();
+    let joint = workload_race::joint_draws(&racers, &mut work, given_mean)?;
     if free.is_empty() {
         // Given delays alone: the least draw wins, ties by the workload's
         // weights; one race, no scheduler choice.
@@ -8875,9 +8789,26 @@ fn digital_workload_choices(
                 .copied()
                 .min()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            let states = run.race_states(&trajectory, least, &tied_given(least, &draws), &share)?;
-            run.choice_of(states, &mut race, reached, pending, storage, meter)?;
-            charge_work(meter, run.cancel, 1)?;
+            if given_mean {
+                workload_race::admit_tie(&mut work, &draws, least)?;
+            }
+            let states = run.race_states(
+                &trajectory,
+                least,
+                &workload_race::tied_given(&racing, least, &draws),
+                &share,
+                given_mean.then_some(&mut work),
+            )?;
+            run.choice_of(
+                states,
+                &mut race,
+                reached,
+                pending,
+                work.storage,
+                work.meter,
+                given_mean,
+            )?;
+            charge_work(work.meter, run.cancel, 1)?;
         }
         choices.push(race);
         scheduler_actions.push(Vec::new());
@@ -8915,15 +8846,15 @@ fn digital_workload_choices(
                 })
                 .collect::<Result<_, _>>()?;
             let least = chosen.iter().copied().fold(draw, u64::min);
-            let mut tied = tied_given(least, draws);
+            let mut tied = workload_race::tied_given(&racing, least, draws);
             for (window, delay) in free.iter().zip(&chosen) {
                 if *delay == least {
                     tied.push(window.identity.clone());
                 }
             }
-            let states = run.race_states(&trajectory, least, &tied, share)?;
+            let states = run.race_states(&trajectory, least, &tied, share, None)?;
             let mut option = Vec::new();
-            run.choice_of(states, &mut option, reached, pending, storage, meter)?;
+            run.choice_of(states, &mut option, reached, pending, storage, meter, false)?;
             let row = crate::FreeDelayRow {
                 given: racing
                     .iter()
@@ -9161,6 +9092,29 @@ fn append_checker_edge(
     }
 }
 
+/// Read only the cause observed by the evaluator. A new poll here could
+/// replace a refusal that occurred before cancellation.
+fn expansion_error(cancel: &Cancel) -> ProbabilityDocumentError {
+    match cancel.tripped() {
+        Some(cause) => ProbabilityDocumentError::Cancelled(cause),
+        None => ProbabilityDocumentError::Unsupported,
+    }
+}
+
+fn digital_actions(
+    system: &ModelSystem<'_>,
+    state: &TimedState,
+    claim: &CheckedProbabilisticClaim,
+    cancel: &Cancel,
+) -> Result<Vec<fsl_eval::simulation::model::Action>, ProbabilityDocumentError> {
+    let actions = system
+        .actions_with_cancel(state.discrete(), cancel)
+        .map_err(|_| expansion_error(cancel))?
+        .map_err(|_| expansion_error(cancel))?;
+    admit_workload(system, claim, &actions)?;
+    Ok(actions)
+}
+
 fn digital_enabled_actions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -9168,11 +9122,7 @@ fn digital_enabled_actions(
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,
 ) -> Result<Vec<fsl_eval::simulation::model::Action>, ProbabilityDocumentError> {
-    let actions = system
-        .actions_with_cancel(state.discrete(), cancel)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    admit_workload(system, claim, &actions)?;
+    let actions = digital_actions(system, state, claim, cancel)?;
     let clocked_steps = timed
         .steps(state)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
