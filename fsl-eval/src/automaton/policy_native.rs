@@ -120,6 +120,7 @@ pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>, Vec<Rational>), usize)>;
 /// # Errors
 /// Original session accounting, cancellation, allocation or native key refusal.
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub fn retain_policy_trace(
     system: &ModelSystem<'_>,
     policy: usize,
@@ -386,6 +387,7 @@ pub fn copy_policy_stamps(
 /// # Errors
 /// Original identity, accounting, allocation or cancellation condition.
 #[implements("FR-1012-AC-19")]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub fn policy_states_equal(
     system: &ModelSystem<'_>,
     left: &ModelSimState,
