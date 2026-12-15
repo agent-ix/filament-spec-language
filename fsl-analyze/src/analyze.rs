@@ -2243,7 +2243,7 @@ pub enum AnalyzeRefusal {
     },
     /// A checked closed-form result belongs to a different selected occurrence.
     #[error("closed-form settlement belongs to another claim")]
-    ClosedFormClaim(Box<fsl_replay::certificate::closed_form::settle::ClosedFormSettlement>),
+    ClosedFormClaim(Box<fsl_replay_certificate_check::certificate::closed_form::settle::ClosedFormSettlement>),
     /// A provider returned a shared proof before the trust policy's owning phase.
     #[error("hybrid trust certification encountered a prematurely shared proof")]
     HybridCertificationPhase(Box<fsl_replay::HybridSettlement>),

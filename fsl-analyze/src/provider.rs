@@ -2356,8 +2356,8 @@ impl ProviderSelection<'_> {
         match self {
             Self::Composition(target) => Some(ProviderTarget::Composition(target)),
             Self::Value(Ok(target)) => Some(ProviderTarget::Value(target)),
-            Self::Contract(Ok(request)) => Some(ProviderTarget::Contract(&request.claim)),
-            Self::Value(Err(_)) | Self::Contract(Err(_)) => None,
+            Self::Contract(Ok(request), _) => Some(ProviderTarget::Contract(&request.claim)),
+            Self::Value(Err(_)) | Self::Contract(Err(_), _) => None,
         }
     }
 }

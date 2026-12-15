@@ -3701,7 +3701,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     item: Some(PendingPackageItem::new(index, name, kind)),
                     family: PendingFamily::OperationContractRequirementRecord,
                     node: Some(declaration.clone()),
-                    note: Some(fact.fact().to_owned()),
+                    note: Some(fact.to_string()),
                 })
             })?;
             let extent = operation_contract.extent().ok_or_else(fault)?;
