@@ -1356,7 +1356,26 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    acquire_application_cases(|case, expected| {
+    use filament_checked::model::protocol::AccessClass;
+    use fsl_eval::simulation::protocol::InstanceAccess;
+
+    acquire_application_cases(|admitted, case, expected| {
+        let accesses = case.accesses(&selection(Ra));
+        let instances = &accesses.attempt("Both/t/T/F").unwrap().instances;
+        if admitted {
+            let [instance] = instances.as_slice() else {
+                panic!("one real RMW receiver");
+            };
+            assert!(matches!(
+                &instance.access,
+                InstanceAccess::Access {
+                    class: AccessClass::Rmw,
+                    ..
+                }
+            ));
+        } else {
+            assert!(instances.is_empty());
+        }
         assert_source_and_package_shapes(case, Ra, expected, &mut output_admission);
     });
 }
@@ -1372,7 +1391,7 @@ fn source_acquire_application_clears_pending_only_when_admitted() {
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let selected = selection(Ra);
-    acquire_application_cases(|case, expected| {
+    acquire_application_cases(|_, case, expected| {
         let (terminal, _, applicable) = case.diagnostic_terminal_with_limits(
             || case.subject(&selected),
             1_000_000_000_000,
@@ -1405,10 +1424,7 @@ fn source_acquire_application_clears_pending_only_when_admitted() {
     });
 }
 
-fn acquire_application_cases(mut check: impl FnMut(&Case, &[(&str, &str)])) {
-    use filament_checked::model::protocol::AccessClass;
-    use fsl_eval::simulation::protocol::InstanceAccess;
-
+fn acquire_application_cases(mut check: impl FnMut(bool, &Case, &[(&str, &str)])) {
     for admitted in [true, false] {
         let predicate = if admitted {
             "{ k.r2 = 3 }"
@@ -1418,28 +1434,12 @@ fn acquire_application_cases(mut check: impl FnMut(&Case, &[(&str, &str)])) {
         let read = rmw("F", "Z", "acquire", "Keep").replace("{ true }", predicate);
         let body = format!("{} {read} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
         let case = Case::with_three_cells(&rmw_unit(&body));
-        let accesses = case.accesses(&selection(Ra));
-        let instances = &accesses.attempt("Both/t/T/F").unwrap().instances;
-        if admitted {
-            let [instance] = instances.as_slice() else {
-                panic!("one real RMW receiver");
-            };
-            assert!(matches!(
-                &instance.access,
-                InstanceAccess::Access {
-                    class: AccessClass::Rmw,
-                    ..
-                }
-            ));
-        } else {
-            assert!(instances.is_empty());
-        }
         let expected = if admitted {
             &[][..]
         } else {
             &[("Lx", "Sy")][..]
         };
-        check(&case, expected);
+        check(admitted, &case, expected);
     }
 }
 
