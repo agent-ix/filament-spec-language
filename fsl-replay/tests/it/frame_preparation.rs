@@ -197,15 +197,31 @@ fn frame_preparation_validates_each_native_sentinel_and_full_obligation() {
 #[test]
 fn frame_preparation_rejects_wrong_owners_operation_pairs_and_absent_proved_items() {
     let mut wire = fixture();
-    wire.replay_target.members.frame_operation.as_mut().unwrap().object = QualifiedName::new(vec![
-        Identifier::new("Config").unwrap(), Identifier::new("VersionNumber").unwrap(),
-    ]).unwrap();
-    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
-        Err(FrameReplayPreparationRefusal::Selection(error)) if matches!(*error, CallSiteRefusal::NotAnOperationOwner { .. })));
+    wire.replay_target
+        .members
+        .frame_operation
+        .as_mut()
+        .unwrap()
+        .object = QualifiedName::new(vec![
+        Identifier::new("Config").unwrap(),
+        Identifier::new("VersionNumber").unwrap(),
+    ])
+    .unwrap();
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Selection(error)) if matches!(*error, CallSiteRefusal::NotAnOperationOwner { .. }))
+    );
     let mut wire = fixture();
-    wire.replay_target.members.frame_operation.as_mut().unwrap().operation = Identifier::new("absent").unwrap();
-    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
-        Err(FrameReplayPreparationRefusal::Selection(error)) if matches!(*error, CallSiteRefusal::UnknownOperation { .. })));
+    wire.replay_target
+        .members
+        .frame_operation
+        .as_mut()
+        .unwrap()
+        .operation = Identifier::new("absent").unwrap();
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Selection(error)) if matches!(*error, CallSiteRefusal::UnknownOperation { .. }))
+    );
 
     let mut model: serde_json::Value = serde_json::from_slice(MODEL).unwrap();
     let operations = model["types"][1]["operations"].as_array_mut().unwrap();
@@ -213,22 +229,106 @@ fn frame_preparation_rejects_wrong_owners_operation_pairs_and_absent_proved_item
     probe["identity"] = serde_json::json!("ix://example/config-version/ConfigVersion/probe");
     probe["name"] = serde_json::json!("probe");
     operations.push(probe);
-    let source = format!("{SOURCE}pre ProbeGuard using v on Config::ConfigVersion::probe {{ true }}\n");
+    let source =
+        format!("{SOURCE}pre ProbeGuard using v on Config::ConfigVersion::probe {{ true }}\n");
     let mut wire = fixture_from(&source, &serde_json::to_vec(&model).unwrap());
-    wire.replay_target.members.frame_operation.as_mut().unwrap().operation = Identifier::new("probe").unwrap();
-    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
-        Err(FrameReplayPreparationRefusal::Association { reason: FrameReplayAssociationReason::Obligation, requested, selected: Some(selected), .. }) if requested != selected));
+    wire.replay_target
+        .members
+        .frame_operation
+        .as_mut()
+        .unwrap()
+        .operation = Identifier::new("probe").unwrap();
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Association { reason: FrameReplayAssociationReason::Obligation, requested, selected: Some(selected), .. }) if requested != selected)
+    );
 
     let (mut wire, package) = fixture_with_package(SOURCE, MODEL);
     let mut missing: serde_json::Value = serde_json::from_slice(&package).unwrap();
     let nodes = missing["semantic_graph"]["nodes"].as_array_mut().unwrap();
-    let frame = nodes.iter().position(|node| node["semantic_form"] == "frame").unwrap();
+    let frame = nodes
+        .iter()
+        .position(|node| node["semantic_form"] == "frame")
+        .unwrap();
     nodes.remove(frame);
-    if let Some(rows) = missing["semantic_graph"]["operand_rows"].as_array_mut() { rows.remove(frame); }
-    wire.package = ReplayPackage::read(&serde_json::to_vec(&missing).unwrap(), ReplayLimits::default().input_bytes).unwrap();
-    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+    if let Some(rows) = missing["semantic_graph"]["operand_rows"].as_array_mut() {
+        rows.remove(frame);
+    }
+    wire.package = ReplayPackage::read(
+        &serde_json::to_vec(&missing).unwrap(),
+        ReplayLimits::default().input_bytes,
+    )
+    .unwrap();
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
         Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::PackageWithIdentity { .. } | ReplayRefusal::Package(_))),
-        "a source-derived frame cannot replace its absent original proved item");
+        "a source-derived frame cannot replace its absent original proved item"
+    );
+}
+
+#[test]
+fn frame_preparation_preserves_declaring_owner_and_ambiguous_selection_refusals() {
+    use serde_json::json;
+    let mut model: serde_json::Value = serde_json::from_slice(MODEL).unwrap();
+    let original = model["types"][1].clone();
+    let id = |name: &str| format!("ix://example/config-version/{name}");
+    for (name, parents, has_touch) in [
+        ("A", vec![], true),
+        ("B", vec![], true),
+        ("C", vec![id("A"), id("B")], false),
+        ("Derived", vec![id("ConfigVersion")], false),
+    ] {
+        let mut object = original.clone();
+        object["identity"] = json!(id(name));
+        object["displayName"] = json!(id(name));
+        object["fields"] = json!([]);
+        object["supertypes"] = json!(parents);
+        object["operations"] = if has_touch {
+            let mut operation = original["operations"][0].clone();
+            operation["identity"] = json!(id(&format!("{name}/touch")));
+            operation["name"] = json!("touch");
+            operation["params"] = json!([]);
+            operation["frame"] = json!({"modifies":[],"creates":[],"deletes":[]});
+            json!([operation])
+        } else {
+            json!([])
+        };
+        model["types"].as_array_mut().unwrap().push(object);
+    }
+    let source = format!("{SOURCE}post TouchA using v on Config::A::touch {{ true }}\npost TouchB using v on Config::B::touch {{ true }}\n");
+    let mut wire = fixture_from(&source, &serde_json::to_vec(&model).unwrap());
+    let selected =
+        prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).unwrap();
+    assert_eq!(
+        selected.site().frame_operation.object.segments()[1].as_str(),
+        "ConfigVersion"
+    );
+    drop(selected);
+    wire.replay_target
+        .members
+        .frame_operation
+        .as_mut()
+        .unwrap()
+        .object = QualifiedName::new(vec![
+        Identifier::new("Config").unwrap(),
+        Identifier::new("Derived").unwrap(),
+    ])
+    .unwrap();
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Association { reason: FrameReplayAssociationReason::Operation, selected_operation: Some(selected), .. }) if selected.object.segments()[1].as_str() == "ConfigVersion")
+    );
+    let operation = wire.replay_target.members.frame_operation.as_mut().unwrap();
+    operation.object = QualifiedName::new(vec![
+        Identifier::new("Config").unwrap(),
+        Identifier::new("C").unwrap(),
+    ])
+    .unwrap();
+    operation.operation = Identifier::new("touch").unwrap();
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Selection(error)) if matches!(*error, CallSiteRefusal::AmbiguousOperation { .. }))
+    );
 }
 
 #[test]
@@ -280,17 +380,24 @@ fn frame_preparation_duplicates_and_unselected_semantics_remain_distinct() {
     let state = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"state","identity":"current"}}"#.to_vec();
     let mut wire = fixture();
     wire.documents.push(state.clone());
-    wire.byte_provision.push(("state".into(), "current".into(), state.clone()));
-    assert!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).is_ok(),
-        "a two-label state channel is not a package.identity model channel");
+    wire.byte_provision
+        .push(("state".into(), "current".into(), state.clone()));
+    assert!(
+        prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).is_ok(),
+        "a two-label state channel is not a package.identity model channel"
+    );
     wire.documents.push(state.clone());
-    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
-        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::Request(ReplayRequestRefusal::IdentityContentConflict))));
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::Request(ReplayRequestRefusal::IdentityContentConflict)))
+    );
     wire.documents.pop();
     wire.byte_provision.last_mut().unwrap().0 = "different".into();
-    assert!(matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+    assert!(
+        matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
         Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::Request(ReplayRequestRefusal::IdentityContentConflict))),
-        "a state document cannot be relabelled through its outer provision key");
+        "a state document cannot be relabelled through its outer provision key"
+    );
 }
 
 #[test]
