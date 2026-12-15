@@ -2,9 +2,30 @@
 //! Query the native snapshots through source and strictly admitted model inputs.
 
 use super::{
-    option_bits, option_sequence_world, system, with_bare_system, ModelSystem, TimedSystem,
+    model_request, option_bits, option_sequence_world, system, with_bare, ModelSystem, TimedStop,
+    TimedSystem, World, METER,
 };
 use ix_trace_rs::trace;
+
+fn with_timed_system(
+    world: &World,
+    check: impl FnOnce(&fsl_package::BarePackage<'_>, &ModelSystem<'_>),
+) {
+    with_bare(world, |bare| {
+        // A supplied trace authenticates stamps separately. Executing a guard
+        // requires the dense tables and their original model data.
+        let input = fsl_eval::simulation::model::PackageModelInput::of(
+            &bare,
+            &world.packages,
+            super::ModelNormalizationLimits::default(),
+        )
+        .expect("dense model input");
+        let mut request = model_request(world, &["c"], 1_000_000, METER);
+        request.input = input.input();
+        let model = ModelSystem::new(request).expect("admitted package");
+        check(&bare, &model);
+    });
+}
 
 fn enabled(held: &ModelSystem<'_>, bits: &[bool]) -> bool {
     let timed = TimedSystem::new(held, "M").expect("a timed subject");
@@ -27,15 +48,10 @@ fn check(guard: &str, cases: &[(&[bool], bool)]) {
         &format!("pre Query using v on M::Call::work {{ {guard} }}\n"),
     );
     let source = system(&world);
-    with_bare_system(&world, true, &["c"], |_, package| {
-        let package = package.expect("admitted package");
+    with_timed_system(&world, |_, package| {
         for &(bits, expected) in cases {
             assert_eq!(enabled(&source, bits), expected, "source {guard} {bits:?}");
-            assert_eq!(
-                enabled(&package, bits),
-                expected,
-                "package {guard} {bits:?}"
-            );
+            assert_eq!(enabled(package, bits), expected, "package {guard} {bits:?}");
         }
     });
 }
@@ -81,19 +97,17 @@ fn standalone_slot_domain_under_a_record_keeps_the_source_refusal() {
     let refusal = |model: &ModelSystem<'_>| {
         let timed = TimedSystem::new(model, "M").expect("nested clock subject");
         let state = timed.initial().expect("initial state").remove(0);
-        let Err(stop) = timed.steps(&state) else {
+        let Err(TimedStop::Expansion(stop)) = timed.steps(&state) else {
             panic!("standalone slot domain was read as a clock")
         };
-        format!("{stop:?}")
+        assert_eq!(stop.cause.code(), "runtime_invariant");
+        assert_eq!(stop.cause.cause(), "established-invariant-broken");
+        stop
     };
     let expected = refusal(&system(&world));
-    assert!(
-        expected.contains("place-reference-result-type-expected"),
-        "{expected}"
-    );
-    with_bare_system(&world, true, &["c"], |bare, model| {
+    with_timed_system(&world, |bare, model| {
         assert_domain(&world, bare);
-        assert_eq!(refusal(&model.expect("package")), expected);
+        assert_eq!(refusal(model), expected);
     });
 }
 

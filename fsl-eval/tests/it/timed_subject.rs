@@ -1513,7 +1513,7 @@ fn source_clock_reference_admission_retains_values_per_owner() {
 #[test]
 fn bare_clock_reference_admission_retains_values_per_owner() {
     let world = transported_clock_world();
-    with_bare_system(&world, true, &["c1", "c2"], |_, system| {
+    with_bare_system(&world, true, |system| {
         let system = system.expect("the Bare route admits transported clock data");
         let initial = &system
             .initial_states()
@@ -1530,7 +1530,7 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
 #[test]
 fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_representation() {
     let world = transported_clock_world();
-    with_bare_system(&world, false, &["c1", "c2"], |_, system| {
+    with_bare_system(&world, false, |system| {
         let Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record)) = system
         else {
             panic!("a Bare package without a call model refuses");
@@ -1546,15 +1546,35 @@ fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_repre
 
 /// `world`'s emitted package read as a Bare package, with or without its
 /// `Call` model selected, and the model system its model-check input admits
-/// over the supplied keys, handed to `check`.
+/// over `c1` and `c2`, handed to `check`.
 fn with_bare_system<R>(
     world: &World,
     call_model: bool,
-    keys: &[&str],
     check: impl FnOnce(
-        &fsl_package::BarePackage<'_>,
         Result<ModelSystem<'_>, fsl_semantics::model::observation::AdmissionFailure>,
     ) -> R,
+) -> R {
+    with_bare(world, |mut bare| {
+        if call_model {
+            bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default());
+        }
+        let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
+            &bare,
+            &world.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("actual bare model input");
+        let request = ModelSimulationRequest {
+            input: input.input(),
+            ..model_request(world, &["c1", "c2"], 1_000_000, METER)
+        };
+        check(ModelSystem::new(request))
+    })
+}
+
+fn with_bare<R>(
+    world: &World,
+    check: impl FnOnce(fsl_package::BarePackage<'_>) -> R,
 ) -> R {
     let read = fsl_package::read_evaluation_package(
         &world.package,
@@ -1582,7 +1602,7 @@ fn with_bare_system<R>(
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("actual equality witness");
-    let mut bare = fsl_package::BarePackage::new(read.admitted())
+    let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
             fsl_package::BareSupply {
                 identities: &rows,
@@ -1591,20 +1611,7 @@ fn with_bare_system<R>(
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the admitted supply joins");
-    if call_model {
-        bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default());
-    }
-    let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
-        &bare,
-        &world.packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("actual bare model input");
-    let request = ModelSimulationRequest {
-        input: input.input(),
-        ..model_request(world, keys, 1_000_000, METER)
-    };
-    check(&bare, ModelSystem::new(request))
+    check(bare)
 }
 
 mod imported_queries;

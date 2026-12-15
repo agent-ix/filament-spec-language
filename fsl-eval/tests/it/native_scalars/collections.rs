@@ -16,7 +16,7 @@ function uniqueCount using v(): Integer pure { size(uniqueValues()) }
 function bagCount using v(): Integer pure { size(repeatedValues()) }
 function folded using v(): Integer pure { fold<Total>(a,x in digits(): a * 10 + x, identity: 1) }
 function reduced using v(): Integer pure { reduce<Total>(a,x in digits(): a * 10 + x) }
-function flattened using v(): Sequence<Integer>[0, 6] pure { flatMap(x in digits(): duplicate(x)) }
+function flattened using v(): Sequence<Integer>[2, 6] pure { flatMap(x in digits(): duplicate(x)) }
 "#;
 
 #[trace("FR-390-AC-11", "FR-940-AC-86")]

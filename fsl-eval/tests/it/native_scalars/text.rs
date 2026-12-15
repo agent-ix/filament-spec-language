@@ -87,7 +87,7 @@ fn checked_text_and_string_use_their_own_equality_laws() {
             r#"
 function same using v(x: Text[0, 8; {0}]): Boolean pure {{ x = Text("é") }}
 function different using v(x: Text[0, 8; {0}]): Boolean pure {{ x != Text("é") }}
-function exact using v(x: String, y: String): Boolean pure {{ x = y }}
+function sameString using v(x: String): Boolean pure {{ x = "é" }}
 "#,
             profile.as_str()
         );
@@ -112,8 +112,8 @@ function exact using v(x: String, y: String): Boolean pure {{ x = y }}
             both(
                 source,
                 bare,
-                "exact",
-                vec![string("é"), string("e\u{301}")],
+                "sameString",
+                vec![string("e\u{301}")],
                 |value| matches!(value, Value::Boolean(false)),
             );
         });
