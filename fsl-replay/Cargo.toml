@@ -11,6 +11,10 @@ description = "The replay facade Contract codegen names: compile and replay entr
 name = "plan_certificate"
 path = "tests/it/plan_certificate_main.rs"
 
+[[test]]
+name = "frame_preparation"
+path = "tests/it/frame_preparation_main.rs"
+
 # ADR-011 §6.1 layer 6 `replay` depends on "layers 1 to 5, F, K": the spine
 # recompile (S1 `fsl-cst`, S2 `fsl-forms`, I1 and S3 `fsl-semantics`, S4
 # `fsl-package`) and the S6a call (`fsl-eval`) of the TK-01 executor.

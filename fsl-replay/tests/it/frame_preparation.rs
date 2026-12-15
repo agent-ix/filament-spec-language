@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Request-only public preparation; no expected value or backend dispatch.
+use fsl_package_base::ObligationIdentity;
 use fsl_replay::*;
 use std::collections::BTreeMap;
 
@@ -10,7 +11,11 @@ model Config = \"example/config-version\";\n\
 pre Guard using v on Config::ConfigVersion::attemptUpdate { true }\n";
 
 fn fixture() -> ReplayRequestWire {
-    let models = fsl_model_intake::package_input([MODEL]).unwrap();
+    fixture_from(SOURCE, MODEL)
+}
+
+fn fixture_from(source: &str, model: &[u8]) -> ReplayRequestWire {
+    let models = fsl_model_intake::package_input([model]).unwrap();
     let operation = OperationName {
         model: Identifier::new("Config").unwrap(),
         object: Identifier::new("ConfigVersion").unwrap(),
@@ -19,7 +24,7 @@ fn fixture() -> ReplayRequestWire {
     let site = call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("test", "unit"),
-        CallSiteUnit::new("fixture", "unit.native", SOURCE.as_bytes()),
+        CallSiteUnit::new("fixture", "unit.native", source.as_bytes()),
         &models,
         &DependencyInput::default(),
         &RequestClocks::default(),
@@ -47,9 +52,9 @@ fn fixture() -> ReplayRequestWire {
         byte_provision: vec![(
             "test".to_owned(),
             "unit".to_owned(),
-            SOURCE.as_bytes().to_vec(),
+            source.as_bytes().to_vec(),
         )],
-        documents: vec![MODEL.to_vec()],
+        documents: vec![model.to_vec()],
     }
 }
 
@@ -137,16 +142,35 @@ fn frame_preparation_validates_each_native_sentinel_and_full_obligation() {
             Err(FrameReplayPreparationRefusal::Native(_))
         ));
     }
-    let mut wire = fixture();
-    wire.obligation_identity =
-        ObligationIdentity::new(wire.obligation_identity.node().clone(), None, 17);
-    assert!(matches!(
-        prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
-        Err(FrameReplayPreparationRefusal::Association {
-            reason: FrameReplayAssociationReason::Obligation,
-            ..
-        })
-    ));
+    for field in 0..3 {
+        let mut wire = fixture();
+        let original = &wire.obligation_identity;
+        wire.obligation_identity = match field {
+            0 => ObligationIdentity::new(
+                original.node().clone(),
+                original.model().cloned(),
+                original.ordinal() + 1,
+            ),
+            1 => ObligationIdentity::new(original.node().clone(), None, original.ordinal()),
+            _ => ObligationIdentity::new(
+                NodeKey::new(
+                    "other",
+                    vec![filament_exact::PathSegment::Text("function".into())],
+                    0,
+                )
+                .unwrap(),
+                original.model().cloned(),
+                original.ordinal(),
+            ),
+        };
+        assert!(matches!(
+            prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
+            Err(FrameReplayPreparationRefusal::Association {
+                reason: FrameReplayAssociationReason::Obligation,
+                ..
+            })
+        ));
+    }
 }
 
 #[test]

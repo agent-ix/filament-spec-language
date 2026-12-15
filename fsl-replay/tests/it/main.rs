@@ -59,7 +59,6 @@ mod declared_domain_facade;
 mod diagnostic_stream;
 mod dispatch_link_compile;
 mod emit_admit_agreement;
-mod frame_preparation;
 mod format_outcome_facade;
 mod hyper_finite_replay;
 mod hyper_identity;
