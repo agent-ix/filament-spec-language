@@ -1171,7 +1171,7 @@ fn witness_json(
                         ),
                     ]),
                     WitnessForm::Record => {
-                        let name = node_text(&value["declaration"], pointer, graph)?;
+                        let name = node_text(&value["declaration"], &format!("{pointer}/declaration"), graph)?;
                         let mut fields = Vec::new();
                         for (field, slot) in array(&value["fields"], pointer)?.iter().zip(slots) {
                             let converted = match slot {
