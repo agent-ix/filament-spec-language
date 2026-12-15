@@ -216,7 +216,11 @@ record Money { amount: Integer; }"#;
     assert_eq!(money.node(), &key);
     assert_eq!(money.key(), &key);
     assert_eq!(
-        money.qualified_name().iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+        money
+            .qualified_name()
+            .iter()
+            .map(|id| id.as_str())
+            .collect::<Vec<_>>(),
         ["M", "Money"]
     );
 }

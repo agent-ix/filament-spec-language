@@ -12,7 +12,7 @@ relationships:
 
 Verify `fsl_replay::compile_admitted`'s context lists the admitted record, tuple
 and union keys and a union's member ids, finds them by wire node id, and
-refuses as typed. Scope: FR-396-AC-1 to FR-396-AC-10.
+refuses as typed. Scope: FR-396-AC-1 to FR-396-AC-11.
 
 ## Test Procedure
 
@@ -41,6 +41,11 @@ refuses as typed. Scope: FR-396-AC-1 to FR-396-AC-10.
    (FR-396-AC-7).
 8. Replay a union witness naming the node id, then the kernel key
    (FR-396-AC-9).
+9. Admit domain `test/original-encoding` with `record Money { amount: Integer; }`
+   through model intake. Compile a unit selecting that model as `M` with
+   only an integer identity function through both `compile_package` and
+   `compile_admitted`. Look up the emitted node owned by the selected
+   package at `ix://test/original-encoding/Money`.
 
 ## Expected Results
 
@@ -61,3 +66,5 @@ refuses as typed. Scope: FR-396-AC-1 to FR-396-AC-10.
    the union holding a union; a member id of another union is refused.
 8. The node-id witness reproduces on both arms and the kernel-key witness
    refuses.
+9. Both emissions and the retained bytes are byte-identical. The lookup
+   returns record `M::Money`, with both keys equal to the emitted model node.
