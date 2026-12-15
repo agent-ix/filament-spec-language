@@ -54,6 +54,13 @@ fn imported_callable_uses_library_identity_and_keeps_outer_package_on_both_route
     assert_eq!(expected_direct.0, 0, "{expected_direct:?}");
     assert_eq!(expected_direct.1["model_based_test"]["clause"]["package"], "lib");
     assert_eq!(expected_direct.1["model_based_test"]["package"], "test:workflows:program.native");
+    super::preparation::with_input(root, |owner, _| {
+        use fsl_package::AnalysisView;
+        let bytes = std::fs::read(root.join("handoff/checked-package.json")).unwrap();
+        eprintln!("Counts alias diagnostic: artifact spelling={}, named declarations={:?}",
+            bytes.windows(b"Counts".len()).any(|window| window == b"Counts"),
+            owner.package().declared_names().iter().map(|(name, _)| name).collect::<Vec<_>>());
+    });
     let plan_request = json!({"verification_plan":{"plan":"Release","seed":7}});
     let expected_plan = run(root, false, library_request(plan_request.clone()), &BTreeMap::new());
     assert_eq!(expected_plan.0, 0, "{expected_plan:?}");

@@ -57,7 +57,7 @@ pub(super) fn select(
             let frame = owner.frame_operation(identity).map_err(|_| refuse_fault())?;
             if input.operations.declared_by(frame.declaring.clone()).iter()
                 .any(|operation| operation.name() == frame.operation && !operation.effect().is_empty()) {
-                let occurrence = node.occurrences.iter().find(|occurrence| occurrence.role == filament_contract_model::CheckedOccurrenceRole::Declaration)
+                let occurrence = node.occurrences.iter().find(|occurrence| occurrence.role == filament_contract_model::CheckedOccurrenceRole::Generated)
                     .ok_or_else(refuse_fault)?;
                 selected = Some(Selection::State { claim: OccurrenceKey::new(identity.clone(), filament_exact::Origin::new(
                     filament_exact::Role::new(occurrence.role.as_wire()), occurrence.ordinal)),

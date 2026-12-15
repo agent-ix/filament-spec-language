@@ -944,11 +944,16 @@ fn replay_model_trace_from_package_with_target<
                 terminals: input.input().terminal_keys(),
             });
         }
-        let (native_clause, _facts) = input
-            .temporal_clause_with_source(
-                envelope.occurrence_key(),
-                filament_semantic_value::checking::CheckingLimits::default().nodes(),
-            )
+        let position_limit = filament_semantic_value::checking::CheckingLimits::default().nodes();
+        let clause = if subject.timed.is_some() || matches!(
+            bare.temporal_clause_profile(envelope.clause_node()),
+            Ok(filament_checked::model::temporal::TemporalProfile::Timed)
+        ) {
+            input.temporal_clause_with_source(envelope.occurrence_key(), position_limit)
+        } else {
+            input.temporal_run_clause_with_source(envelope.occurrence_key(), position_limit)
+        };
+        let (native_clause, _facts) = clause
             .map_err(|refusal| {
                 refused(match refusal.pending_fact() {
                     Some((fact, node)) => ModelTraceRefusal::PendingClauseForm {
