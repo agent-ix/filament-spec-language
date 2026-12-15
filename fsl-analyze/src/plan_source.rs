@@ -297,6 +297,7 @@ pub(crate) fn stop_cause(
     }
 }
 
+#[implements("FR-755-AC-2")]
 pub(crate) fn checker_stop_cause(
     stop: fsl_replay::PlanCertificateCheckStop,
 ) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
