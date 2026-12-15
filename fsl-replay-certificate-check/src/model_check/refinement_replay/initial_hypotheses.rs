@@ -141,7 +141,7 @@ mod tests {
         use fsl_foundation::budget::OutputAdmissionLimits;
         for reversed in [false, true] {
             let first = "invariant Zzz using v on Impl::Counter at current { true }";
-            let second = "invariant Aaa using v on Impl::Counter at current { true }";
+            let second = "invariant Aaa using v on Impl::Counter at current { self.value = self.value }";
             let clauses = if reversed {
                 format!("{second}\n{first}")
             } else {
