@@ -698,6 +698,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-940-AC-28")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
+#[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 #[implements("FR-941-AC-15")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
@@ -1155,16 +1156,12 @@ fn with_package_settlement<R>(
                 name,
                 selection,
                 claim,
-            } => match reads.value(index, name, selection, claim.as_ref())? {
-                Resolution::Settled(settled) => resolved.push(settled),
-                Resolution::Claim(claim, target) => {
-                    if let Some(target) = target {
-                        value_claims.push(claim.item.claim.clone());
-                        routes.insert(index, Route::Value(Box::new(target)));
-                    }
-                    resolved.push(ResolvedItem::Claim(claim));
-                }
-            },
+            } => resolved.push(resolution_helpers::value_item(
+                reads.value(index, name, selection, claim.as_ref())?,
+                &registry,
+                &mut value_claims,
+                &mut routes,
+            )),
             Named::Schedule {
                 index,
                 name,
@@ -2787,7 +2784,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     /// A Boolean value clause or an explicitly selected scalar record.
     /// Non-Boolean function names retain their declaration's inapplicable
     /// family; unsupported parameter shapes keep their typed refusal.
-    #[implements("FR-940-AC-13")]
+    #[implements("FR-940-AC-13", "FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     #[ix_trace_rs::string_edge]
     fn value(
         &self,
@@ -2858,18 +2855,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
             ClauseTarget::Unread(refusal) => return Err(shape_refusal(format!("{refusal:?}"))),
         };
-        // Union and enum domains use the admitted world's complete member
-        // identities and the source route's bounded value enumeration.
-        if !target.parameters().iter().all(|parameter| {
-            matches!(
-                parameter.domain(),
-                fsl_replay::value_check::ParameterDomain::Boolean
-                    | fsl_replay::value_check::ParameterDomain::Integers(_)
-                    | fsl_replay::value_check::ParameterDomain::Unbounded
-                    | fsl_replay::value_check::ParameterDomain::Values(_)
-                    | fsl_replay::value_check::ParameterDomain::Union(_)
-            )
-        }) {
+        // Induction negotiates over the full declared type, even when it cannot be enumerated.
+        if target.induction().is_none()
+            && target.parameters().iter().any(|parameter| {
+                matches!(
+                    parameter.domain(),
+                    fsl_replay::value_check::ParameterDomain::Unsupported(_)
+                )
+            })
+        {
             let shape = target
                 .parameters()
                 .iter()
@@ -2938,11 +2932,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
             |record| record.extent(),
         );
-        let candidates = tie(
-            self.registry.candidates(kind, named.as_ref()),
-            kind,
-            named.as_ref(),
-        );
+        let candidates = self.registry.candidates(kind, named.as_ref());
         let own_subject = self.own_subject(index, selection)?;
         let temporal = selection.temporal.clone().unwrap_or_default();
         let item = ClaimItem {
@@ -4282,6 +4272,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     #[implements("FR-940-AC-6", "FR-632-AC-1")]
     #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     #[implements("FR-1051-AC-43")]
+    #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     #[implements("FR-941-AC-15")]
     fn item(
         &self,
@@ -4291,17 +4282,13 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     ) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
-        let temporal_kind = match &item.form {
-            Some(ItemForm::Temporal(form)) => form.item_kind,
-            Some(
-                ItemForm::FiniteHyper(_)
-                | ItemForm::Probabilistic(_)
-                | ItemForm::Hybrid(_)
-                | ItemForm::Composition(_),
-            )
-            | None => ItemKind::Formula,
-        };
+        let temporal_kind = item.temporal_kind();
         let family = (self.family)(temporal_kind, &item.claim);
+        if matches!(&route, Some(Route::Value(value)) if value.target.induction().is_some()) {
+            if let Some(refusal) = super::induction::refusal(self.engines, negotiated, family) {
+                return refusal;
+            }
+        }
         let mut built = match (&item.form, route) {
             (Some(ItemForm::Composition(form)), _) if item.kind == Capability::Composition => {
                 let provider = negotiated.disposition.target().filter(|backend| {

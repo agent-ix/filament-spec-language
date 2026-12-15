@@ -2505,33 +2505,25 @@ impl<'wire> BareWalker<'wire> {
     }
 
     /// The pure function `function` selects, when the package holds it.
-    #[implements("FR-940-AC-67", "FR-940-AC-39")]
+    #[implements("FR-940-AC-67", "FR-940-AC-39", "FSpec-FR-347-AC-1")]
     fn selected_function(&self, function: FunctionSelector<'_>) -> Option<&CheckedSemanticNodeV2> {
         match function {
             FunctionSelector::Name(name) if self.index.native.is_some() => {
                 self.index.native?.function_named(self.index.admitted, name)
             }
             FunctionSelector::Name(name) => self.index.nodes.values().copied().find(|node| {
-                // The name filter runs first: `has_kind` searches the graph by id.
+                // Apply the name filter before the declaration lookup.
                 node.declaration.as_ref().is_some_and(|declaration| {
                     declaration.qualified_name.len() == 1
                         && declaration.qualified_name[0].as_ref() == name
-                }) && has_kind(
-                    self.index.admitted,
-                    node,
-                    CheckedNodeKind::Function(FunctionForm::PureFunction),
-                )
+                }) && crate::analysis_view::selectable_function(self.index.admitted, &node.node_id)
             }),
             FunctionSelector::Node(key) => self
                 .index
                 .id(key)
                 .and_then(|id| self.index.node(id))
                 .filter(|node| {
-                    has_kind(
-                        self.index.admitted,
-                        node,
-                        CheckedNodeKind::Function(FunctionForm::PureFunction),
-                    )
+                    crate::analysis_view::selectable_function(self.index.admitted, &node.node_id)
                 }),
         }
     }

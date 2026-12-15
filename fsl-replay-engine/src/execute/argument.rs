@@ -105,8 +105,8 @@ pub(crate) struct Converted {
 }
 
 /// An enum declaration of the checked graph: its node key and its members.
-pub(super) struct EnumDeclaration {
-    pub(super) key: NodeKey,
+pub(crate) struct EnumDeclaration {
+    pub(crate) key: NodeKey,
     pub(super) members: Vec<String>,
 }
 
@@ -121,7 +121,8 @@ impl EnumDeclaration {
 /// checked graph and the model variant types of its scope. A variant type is
 /// keyed by its checked node (FR-360 item 11), and its cases are in the
 /// ascending UTF-8 byte order of their names.
-pub(super) fn enum_declarations(package: &CheckedPackage) -> Vec<EnumDeclaration> {
+#[implements("FSpec-FR-833-AC-11")]
+pub(crate) fn enum_declarations(package: &CheckedPackage) -> Vec<EnumDeclaration> {
     let declared = package
         .checker_record()
         .scope()
@@ -328,8 +329,7 @@ impl<'a> ReferenceModel<'a> {
     }
 
     /// A call that selects no model: no reference type can be declared.
-    #[cfg(test)]
-    pub(super) fn unselected() -> Self {
+    pub(crate) fn unselected() -> Self {
         static NONE: std::sync::OnceLock<fsl_semantics::model::intake::ModelPackageInput> =
             std::sync::OnceLock::new();
         Self {
@@ -371,7 +371,8 @@ pub(crate) fn convert_arguments(
 /// Convert the same typed witness tree over a package-neutral checked type
 /// projection, then apply the selected model's unit bounds. Source and strict
 /// checked-package callers supply their own authoritative type and enum rows.
-pub(super) fn convert_arguments_from_projection(
+#[implements("FSpec-FR-833-AC-11", "FSpec-FR-347-AC-3")]
+pub(crate) fn convert_arguments_from_projection(
     types: &TypeEnvironment,
     enums: Vec<EnumDeclaration>,
     declared: &[ValueType],
