@@ -5374,7 +5374,6 @@ impl Counterexample {
             | Self::ScheduleMiss(_)
             | Self::InterfaceMismatch(_)
             | Self::Hybrid(_)
-            | Self::HybridObservation(_)
             | Self::TaskProduct(_)
             | Self::ProtocolAnalysis(_)
             | Self::FiniteHyper(_) => None,

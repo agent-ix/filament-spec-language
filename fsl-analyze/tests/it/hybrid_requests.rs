@@ -209,29 +209,56 @@ pub(crate) fn answering(
     id: &str,
     answer: impl Fn(&HybridSolveRequest<'_>) -> HybridAnswer + Send + Sync + 'static,
 ) -> (Engine, Arc<Seen>) {
+    answering_party(id, answer, fsl_route::ProviderParty::FirstParty)
+}
+
+fn answering_party(
+    id: &str,
+    answer: impl Fn(&HybridSolveRequest<'_>) -> HybridAnswer + Send + Sync + 'static,
+    party: fsl_route::ProviderParty,
+) -> (Engine, Arc<Seen>) {
     let seen = Arc::new(Seen::default());
-    let engine = build_hybrid(
+    let engine = build_hybrid_party(
         id,
         Box::new(AnsweringProvider {
             seen: Arc::clone(&seen),
             answer: Box::new(answer),
         }),
+        party,
     )
     .unwrap_or_else(|error| panic!("the fixture engine is made: {error}"));
     (engine, seen)
 }
 
 fn build_hybrid(id: &str, provider: Box<dyn HybridProvider>) -> Result<Engine, String> {
-    let descriptor = descriptor_of(&json!({"backend": id, "dynamics": ["hybrid"],
+    build_hybrid_party(id, provider, fsl_route::ProviderParty::FirstParty)
+}
+
+fn build_hybrid_party(
+    id: &str,
+    provider: Box<dyn HybridProvider>,
+    party: fsl_route::ProviderParty,
+) -> Result<Engine, String> {
+    let descriptor = descriptor_of_party(
+        &json!({"backend": id, "dynamics": ["hybrid"],
         "advertises": [{"kind": "temporal-satisfaction", "mode": "bounded"},
             {"kind": "temporal-satisfaction", "mode": "unbounded"}],
         "options": ["step"],
-        "bounds": {"max_solver_steps": 1000, "max_solver_time": 1}}))?;
+        "bounds": {"max_solver_steps": 1000, "max_solver_time": 1}}),
+        party,
+    )?;
     Engine::hybrid(descriptor, provider).map_err(|error| error.to_string())
 }
 
 /// The routed descriptor of the FSpec FR-331 descriptor `descriptor`.
 pub(crate) fn descriptor_of(descriptor: &Value) -> Result<fsl_route::BackendDescriptor, String> {
+    descriptor_of_party(descriptor, fsl_route::ProviderParty::FirstParty)
+}
+
+fn descriptor_of_party(
+    descriptor: &Value,
+    party: fsl_route::ProviderParty,
+) -> Result<fsl_route::BackendDescriptor, String> {
     let id = descriptor["backend"].as_str().unwrap_or("hybrid-fixture");
     let pairs: Vec<(String, String)> = descriptor["advertises"]
         .as_array()
@@ -254,7 +281,7 @@ pub(crate) fn descriptor_of(descriptor: &Value) -> Result<fsl_route::BackendDesc
     fsl_route::descriptor_from_manifest_with_dynamics(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
         fsl_route::ProviderOrigin::Linked,
-        fsl_route::ProviderParty::FirstParty,
+        party,
         pairs
             .iter()
             .map(|(kind, mode)| (Some(kind.as_str()), Some(mode.as_str()))),
@@ -346,6 +373,93 @@ fn a_covering_delta_complete_proof_settles_proved_bounded_solver() {
 /// FR-750-AC-6: an item's `options` reach the provider as the strings the
 /// request wrote, and its exact numbers are read only as FSpec FR-193
 /// `{numerator, denominator}` objects.
+#[test]
+#[trace(
+    "FR-289-AC-3",
+    "FR-290-AC-18",
+    "FR-290-AC-22",
+    "FR-250-AC-2",
+    "FR-750-AC-10"
+)]
+fn hybrid_native_issuance_preserves_registered_party_and_evidence() {
+    for (party, certification, suffix) in [
+        (fsl_route::ProviderParty::FirstParty, "uncertified", "first"),
+        (fsl_route::ProviderParty::ThirdParty, "trusted", "third"),
+    ] {
+        let proof = json!({"request_index": 0, "result": "proved", "certification": "uncertified",
+            "basis": {"type": "bounded-solver", "method": "delta-complete",
+                "horizon": {"numerator": "10", "denominator": "1"}, "jumps": 1,
+                "exhaustive": ["time"]}});
+        let (engine, seen) = answering_party("hybrid-fixture", entry_answer(proof), party);
+        let (_, item) = first_item(
+            &format!("hybrid-sealed-proof-{suffix}"),
+            &braking_pair(),
+            named("SlowEnough", "hybrid-fixture"),
+            json!({}),
+            vec![engine],
+        );
+        assert_eq!(item["record"]["result"], "proved", "{item}");
+        assert_eq!(item["record"]["certification"], certification, "{item}");
+        assert_eq!(item["record"]["basis"]["type"], "bounded-solver", "{item}");
+        assert_eq!(seen.calls(), 1);
+
+        let (engine, seen) = answering_party(
+            "hybrid-fixture",
+            entry_answer(picard_violating_entry("delta-complete", 3)),
+            party,
+        );
+        let (_, rejected) = first_item(
+            &format!("hybrid-sealed-rejected-{suffix}"),
+            &braking_pair(),
+            named("SlowEnough", "hybrid-fixture"),
+            json!({}),
+            vec![engine],
+        );
+        assert_eq!(rejected["record"]["result"], "inconclusive", "{rejected}");
+        assert!(
+            rejected["record"].get("certification").is_none(),
+            "{rejected}"
+        );
+        assert_eq!(
+            rejected["record"]["cause"],
+            json!({"kind": "certificate-rejected", "rule": "picard", "at": "/certificate/steps/0"}),
+            "{rejected}"
+        );
+        assert_eq!(seen.calls(), 1);
+
+        let (engine, seen) = answering_party(
+            "hybrid-fixture",
+            |_| HybridAnswer {
+                verdict: HybridVerdict::Refuted(Box::new(point_counterexample_with_acceleration(
+                    1, 20,
+                ))),
+                certificate: None,
+            },
+            party,
+        );
+        let (_, disagreement) = first_item(
+            &format!("hybrid-sealed-parity-{suffix}"),
+            &braking_pair(),
+            named("TooSlow", "hybrid-fixture"),
+            json!({}),
+            vec![engine],
+        );
+        assert_eq!(
+            disagreement["record"]["result"], "inconclusive",
+            "{disagreement}"
+        );
+        assert_eq!(
+            disagreement["record"]["cause"]["kind"], "replay-parity",
+            "{disagreement}"
+        );
+        assert!(
+            disagreement.get("counterexample").is_none(),
+            "{disagreement}"
+        );
+        assert_eq!(seen.calls(), 1);
+    }
+}
+
 #[test]
 #[trace("TC-3035", "FR-750-AC-6")]
 fn item_options_reach_the_provider_as_strings() {
