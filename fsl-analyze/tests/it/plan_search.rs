@@ -3640,7 +3640,7 @@ fn plan_tail_world(profile: &str, terminal: bool, formula: &str) -> World {
 #[trace("FR-1012-AC-15")]
 fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification() {
     use fsl_eval::simulation::model::{read_clause, ClauseReading};
-    use fsl_eval::simulation::TransitionSystem;
+    use fsl_eval::simulation::model::{NativeCandidateControl, NativeCandidateEvent};
     use fsl_replay::plan_certificate::CheckedPlanReader;
 
     for profile in [model_world::INFINITE, model_world::BOUNDED] {
@@ -3700,14 +3700,23 @@ fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification
                 if kept {
                     let plan = result.plan.expect("the kept one-step plan is replayed");
                     assert_eq!(plan.steps.len(), 1);
-                    assert_eq!(
-                        system
-                            .successors(plan.states.last().unwrap())
-                            .unwrap()
-                            .successors
-                            .is_empty(),
-                        terminal
-                    );
+                    let mut has_successor = false;
+                    system.visit_plan_candidates(
+                        plan.states.last().unwrap(),
+                        &rules.native_operations().expect("native grammar operations"),
+                        None,
+                        &mut |event| {
+                            match event {
+                                NativeCandidateEvent::Completed { .. } => has_successor = true,
+                                NativeCandidateEvent::Undetermined { outcome, .. } => {
+                                    panic!("terminality must be decided by the native grammar: {outcome:?}");
+                                }
+                                NativeCandidateEvent::Begin(_) | NativeCandidateEvent::Disabled(_) => {}
+                            }
+                            NativeCandidateControl::Continue
+                        },
+                    ).expect("the original native grammar relation is complete");
+                    assert_eq!(!has_successor, terminal, "{profile}: native plan terminality");
                     let model_reading = read_clause(
                         &system,
                         node,
