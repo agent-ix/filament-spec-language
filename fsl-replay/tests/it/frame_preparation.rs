@@ -366,6 +366,15 @@ fn frame_preparation_duplicates_and_unselected_semantics_remain_distinct() {
     assert!(
         prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()).is_ok()
     );
+    let mut selected_invalid = fixture();
+    let mut invalid: serde_json::Value = serde_json::from_slice(MODEL).unwrap();
+    invalid["types"] = serde_json::json!(false);
+    selected_invalid.documents[0] = serde_json::to_vec(&invalid).unwrap();
+    assert!(
+        matches!(prepare_frame_replay_selection(&selected_invalid, &CallerLimits::default(), &Cancel::new()),
+        Err(FrameReplayPreparationRefusal::Native(error)) if matches!(*error, ReplayRefusal::Recompile { .. } | ReplayRefusal::RecompileWithProtocolResults { .. })),
+        "the same schema defect is admitted only when the native selected model reader runs"
+    );
     wire.documents.push(MODEL.to_vec());
     assert!(
         matches!(prepare_frame_replay_selection(&wire, &CallerLimits::default(), &Cancel::new()),
