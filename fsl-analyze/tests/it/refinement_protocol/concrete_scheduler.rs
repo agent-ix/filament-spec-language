@@ -23,9 +23,9 @@ fn unit() -> Unit {
     )
 }
 
-fn world<'u>(unit: &'u Unit, scheduler: &str) -> World<'u> {
-    unit.world(&format!(
-        "protocol Forever using p over (m: Impl::M) on origin {{
+fn concrete_protocol(name: &str, scheduler: &str) -> String {
+    format!(
+        "protocol {name} using p over (m: Impl::M) on origin {{
         role w on Impl::M; {scheduler}
         run parallel Both {{
             branch a sequence A {{ repeat LA by w visible () while {{ true }}
@@ -34,7 +34,14 @@ fn world<'u>(unit: &'u Unit, scheduler: &str) -> World<'u> {
                 attempt Tock by w on Impl::M::tock contracts [] as (u: Impl::M) {{ true }}; }}
         }} join all [a, b];
         finish Done as (d: Boolean) {{ true }};
-    }}
+    }}"
+    )
+}
+
+fn world<'u>(unit: &'u Unit, scheduler: &str) -> World<'u> {
+    let concrete = concrete_protocol("Forever", scheduler);
+    unit.world(&format!(
+        "{concrete}
     refinement FairRun using inf abstract Spec concrete Impl {{
         population Spec::ms from Impl::ms;
         object Spec::M from Impl::M {{ v = self.v; }}
@@ -49,9 +56,9 @@ fn world<'u>(unit: &'u Unit, scheduler: &str) -> World<'u> {
     ))
 }
 
-fn binding(unit: &Unit, world: &World<'_>) -> ProtocolBindingData {
+fn binding(unit: &Unit, world: &World<'_>, name: &str) -> ProtocolBindingData {
     ProtocolBindingData {
-        protocol: "Forever".to_owned(),
+        protocol: name.to_owned(),
         over: ModelInstance {
             population: unit.concrete_key("ms"),
             key: "m".to_owned(),
@@ -61,11 +68,7 @@ fn binding(unit: &Unit, world: &World<'_>) -> ProtocolBindingData {
             model: "example/hidden-fairness-impl".to_owned(),
         }],
         memory: ResolvedMemory::resolve(
-            world
-                .package()
-                .checked()
-                .protocol("Forever")
-                .expect("protocol"),
+            world.package().checked().protocol(name).expect("protocol"),
             &[],
         )
         .expect("SC"),
@@ -74,7 +77,17 @@ fn binding(unit: &Unit, world: &World<'_>) -> ProtocolBindingData {
 }
 
 fn run(unit: &Unit, world: &World<'_>) -> ModelCheckOutcome<ConcreteTransition> {
-    let result = check_refinement(
+    let result = checked_run(unit, world, "Forever", None);
+    checked_liveness(result)
+}
+
+fn checked_run(
+    unit: &Unit,
+    world: &World<'_>,
+    name: &str,
+    abstract_protocol_binding: Option<ProtocolBindingData>,
+) -> fsl_replay::RefinementOutcome {
+    check_refinement(
         RefinementCheckRequest {
             refinement: &world.refinement(),
             concrete: ModelSubject {
@@ -82,8 +95,8 @@ fn run(unit: &Unit, world: &World<'_>) -> ModelCheckOutcome<ConcreteTransition> 
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
-            concrete_protocol_binding: Some(binding(unit, world)),
-            abstract_protocol_binding: None,
+            concrete_protocol_binding: Some(binding(unit, world, name)),
+            abstract_protocol_binding,
             abstract_initial: vec![world.abstract_initial()].into(),
             max_depth: None,
             fingerprint: None,
@@ -93,7 +106,12 @@ fn run(unit: &Unit, world: &World<'_>) -> ModelCheckOutcome<ConcreteTransition> 
         },
         &Cancel::new(),
     )
-    .expect("both subjects admit");
+    .expect("both subjects admit")
+}
+
+fn checked_liveness(
+    result: fsl_replay::RefinementOutcome,
+) -> ModelCheckOutcome<ConcreteTransition> {
     assert!(
         matches!(result.safety, SafetyOutcome::Holds { .. }),
         "{:?}",
@@ -149,7 +167,7 @@ fn protocol_unfair_trace_is_refused_by_replay() {
                 .expect("subject"),
             refinement: fair.refinement().name().to_owned(),
             abstract_initial: vec![fair.abstract_initial()].into(),
-            concrete_protocol_binding: Some(binding(&unit, &fair)),
+            concrete_protocol_binding: Some(binding(&unit, &fair, "Forever")),
             abstract_protocol_binding: None,
         },
         retained: None,
@@ -162,5 +180,127 @@ fn protocol_unfair_trace_is_refused_by_replay() {
     assert!(
         matches!(failure.as_ref(),ModelTraceRefusal::UnfairProtocolLasso {constraint} if constraint.origin()==FairnessOrigin::Scheduler),
         "{failure:?}"
+    );
+}
+
+fn two_protocol_world<'u>(unit: &'u Unit, scheduler: &str, tick: &str, ensure: &str) -> World<'u> {
+    let concrete = concrete_protocol("Running", scheduler);
+    let refinement = super::forever_refinement(ensure).replace(
+        "step Impl::M::tick -> Spec::M::flip(self);",
+        &format!(
+            "step fork Impl::Running::Both -> stutter;
+                  step join Impl::Running::Both -> stutter;
+                  step memory drain -> stutter;
+                  step Impl::Running::Done -> stutter;
+                  step Impl::M::tick -> {tick};"
+        ),
+    );
+    unit.world_with_internals(
+        &format!("{concrete}\n{refinement}"),
+        super::forever_internals(),
+    )
+}
+
+fn two_protocol_run(unit: &Unit, world: &World<'_>) -> fsl_replay::RefinementOutcome {
+    checked_run(
+        unit,
+        world,
+        "Running",
+        Some(super::forever_binding(unit, world)),
+    )
+}
+
+fn two_protocol_request<'p, 'r>(
+    unit: &Unit,
+    world: &'p World<'_>,
+    cancel: &'r Cancel,
+) -> RefinementReplayRequest<'p, 'r> {
+    let mut request = super::native_replay_request(
+        world.concrete_request(UNLIMITED),
+        world.refinement().name(),
+        vec![world.abstract_initial()],
+        super::forever_binding(unit, world),
+        cancel,
+    );
+    request.subject.concrete_protocol_binding = Some(binding(unit, world, "Running"));
+    request
+}
+
+#[trace("FR-145-AC-12")]
+#[test]
+fn two_protocol_bindings_replay_in_owner_order() {
+    let unit = unit();
+    let world = two_protocol_world(
+        &unit,
+        "scheduling adversarial;",
+        "Spec::M::flip(self)",
+        "ensure fair weak Spec::M::other;",
+    );
+    let outcome = two_protocol_run(&unit, &world);
+    assert!(
+        matches!(outcome.safety, SafetyOutcome::HoldsUncertified { .. }),
+        "{:?}",
+        outcome.safety
+    );
+    let Some(LivenessHalf::Checked(ModelCheckOutcome::Violated { counterexample, .. })) =
+        outcome.liveness
+    else {
+        panic!(
+            "Running may starve Forever's other branch: {:?}",
+            outcome.liveness
+        )
+    };
+    assert!(matches!(
+        counterexample.refinement,
+        Some(fsl_replay::RefinementFailure::HiddenUnfair { .. })
+    ));
+    let cancel = Cancel::new();
+    let mut request = two_protocol_request(&unit, &world, &cancel);
+    let replay =
+        replay_refinement_trace(&request, &counterexample).expect("paired protocol replay");
+    assert!(
+        matches!(&replay, fsl_replay::RefinementTraceSettlement::Reproduced {failure, ..} if Some(failure) == counterexample.refinement.as_ref()),
+        "{replay:?}"
+    );
+    std::mem::swap(
+        &mut request.subject.concrete_protocol_binding,
+        &mut request.subject.abstract_protocol_binding,
+    );
+    let refused = replay_refinement_trace(&request, &counterexample);
+    assert!(
+        matches!(&refused, Err(ReplayRefusal::RefinementSubject(reason)) if matches!(reason.as_ref(), fsl_replay::ProtocolSystemsRefusal::Subject(fsl_replay::SubjectRefusal::ProtocolAbstractSide))),
+        "{refused:?}"
+    );
+}
+
+#[trace("FR-145-AC-11", "FR-148-AC-5")]
+#[test]
+fn observable_divergence_precedes_default_scheduler_fairness() {
+    let unit = unit();
+    let world = two_protocol_world(&unit, "", "stutter", "");
+    let outcome = two_protocol_run(&unit, &world);
+    assert!(outcome.liveness.is_none());
+    let SafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
+        panic!(
+            "Tick starves Tock while an observable step remains enabled: {:?}",
+            outcome.safety
+        )
+    };
+    let failure = counterexample.refinement.as_ref().expect("safety evidence");
+    assert!(matches!(
+        failure,
+        fsl_replay::RefinementFailure::Divergence {
+            constraint: None,
+            protocol_class: Some(_)
+        }
+    ));
+    let replay = replay_refinement_trace(
+        &two_protocol_request(&unit, &world, &Cancel::new()),
+        &counterexample,
+    )
+    .expect("safety evidence is independent of scheduler fairness");
+    assert!(
+        matches!(&replay, fsl_replay::RefinementTraceSettlement::Reproduced {failure: actual,..} if actual == failure),
+        "{replay:?}"
     );
 }
