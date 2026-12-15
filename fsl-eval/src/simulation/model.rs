@@ -3083,6 +3083,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// As [`Self::for_model_identity`], including cancellation during admission.
+    #[implements("FR-170-AC-12", "FR-1051-AC-43")]
     pub fn for_model_identity_with_cancel(
         request: ModelSimulationRequest<'a>,
         identity: &str,
@@ -3091,6 +3092,7 @@ impl<'a> ModelSystem<'a> {
         Self::for_model_identity_scoped(request, identity, Some(cancel))
     }
 
+    #[implements("FR-940-AC-61", "FR-170-AC-12")]
     fn for_model_identity_scoped(
         request: ModelSimulationRequest<'a>,
         identity: &str,

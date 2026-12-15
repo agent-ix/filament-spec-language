@@ -143,6 +143,7 @@ pub fn preflight_graph<'a>(
 /// }
 /// ```
 #[implements("FR-170-AC-4", "FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-170-AC-12")]
 #[implements("FR-1051-AC-4", "FR-1051-AC-20")]
 pub fn check_graph(
     input: GraphInput<'_>,
