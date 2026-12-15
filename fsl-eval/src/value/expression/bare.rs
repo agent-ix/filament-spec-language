@@ -278,6 +278,7 @@ pub fn evaluate_bare_expression(
 ///
 /// # Errors
 /// The original evaluator's contract fault.
+#[implements("FSpec-FR-802-AC-7")]
 pub fn evaluate_bare_plan_node(
     world: &BareWorld,
     node: ReaderNode<'_>,

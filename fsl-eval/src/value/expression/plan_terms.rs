@@ -12,6 +12,7 @@ use fsl_semantics::check::CheckedSynthesis;
 
 use crate::simulation::model::PackageModelInput;
 use fsl_package::CheckedPackage;
+use ix_trace_rs::implements;
 
 /// Read and evaluate a synthesis's original admitted terms. The package
 /// type selects the existing evaluator and its actual native world.
@@ -32,6 +33,7 @@ pub trait PlanTerms<'a>: 'a {
     ///
     /// # Errors
     /// The existing evaluator's contract fault or an inconsistent native owner.
+    #[implements("FSpec-FR-802-AC-7")]
     fn evaluate(
         &'a self,
         context: &Self::Context,
@@ -60,6 +62,7 @@ impl<'a> PlanTerms<'a> for CheckedSynthesis {
     fn objective_node(&'a self) -> Option<Self::Node> {
         CheckedSynthesis::objective(self).map(CheckedBody::root)
     }
+    #[implements("FSpec-FR-802-AC-7")]
     fn evaluate(
         &'a self,
         context: &Self::Context,
@@ -101,6 +104,7 @@ impl<'a> PlanTerms<'a> for BareSynthesis {
     fn objective_node(&'a self) -> Option<Self::Node> {
         BareSynthesis::objective(self).map(|objective| ReaderNode::root(objective.expression()))
     }
+    #[implements("FSpec-FR-802-AC-7")]
     fn evaluate(
         &'a self,
         context: &Self::Context,
