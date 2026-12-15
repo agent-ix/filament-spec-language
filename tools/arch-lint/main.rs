@@ -289,7 +289,9 @@ fn run_api_surface(mut args: Vec<String>) -> Result<(String, bool)> {
     // *caller* of one of FSL's own constructors, so it is evaluated
     // separately rather than as one more `Rule` entry.
     let fsl_replay_src = fsl.join("fsl-replay/src");
-    if fsl_replay_src.join("spine.rs").is_file() || fsl.join("fsl-replay-spine/src/spine.rs").is_file() {
+    if fsl_replay_src.join("spine.rs").is_file()
+        || fsl.join("fsl-replay-spine/src/spine.rs").is_file()
+    {
         let findings = api_surface::spine_surface_fsl_eval_findings(&fsl_replay_src)?;
         if findings.is_empty() {
             summary.push_str("  FR-100-AC-8 [fsl_replay::spine names no fsl_eval path]: PASS\n");
@@ -1210,6 +1212,59 @@ mod tests {
         assert!(String::from_utf8(writer.bytes)
             .expect("guard output is UTF-8")
             .contains("GUARD-TIME second"));
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn public_surface_retired_refreeze_refuses_growth_and_substitution() {
+        for source in [
+            "pub struct Original; pub struct Fresh;",
+            "pub struct Replacement;",
+        ] {
+            let root = tempfile::tempdir().expect("root");
+            write(
+                root.path(),
+                "Cargo.toml",
+                "[workspace]\nmembers=[\"provider\"]\nresolver=\"2\"\n",
+            );
+            write(
+                root.path(),
+                "provider/Cargo.toml",
+                "[package]\nname=\"provider\"\nversion=\"0.1.0\"\nedition=\"2021\"\n",
+            );
+            write(root.path(), "provider/src/lib.rs", source);
+            let baseline = "baseline\tprovider\tstruct\tOriginal\n";
+            let origin = "origin\tprovider\tstruct\tOriginal\n";
+            write(
+                root.path(),
+                "tools/arch-lint/public-surface.baseline",
+                baseline,
+            );
+            write(root.path(), "tools/arch-lint/public-surface.origin", origin);
+            for snapshot in [false, true] {
+                let mut args = vec![
+                    "--fsl".into(),
+                    root.path().to_string_lossy().into_owned(),
+                    "--refreeze".into(),
+                ];
+                if snapshot {
+                    args.push("--snapshot".into());
+                }
+                let error = run_public_surface(args)
+                    .expect_err("retired writer cannot reset any inventory");
+                assert_eq!(error.code, Code::Usage);
+                assert_eq!(
+                    fs::read_to_string(root.path().join("tools/arch-lint/public-surface.baseline"))
+                        .unwrap(),
+                    baseline
+                );
+                assert_eq!(
+                    fs::read_to_string(root.path().join("tools/arch-lint/public-surface.origin"))
+                        .unwrap(),
+                    origin
+                );
+            }
+        }
     }
 
     fn write(root: &Path, relative: &str, contents: &str) {
