@@ -13,6 +13,8 @@ use fsl_semantics::check::{
     RustMember, SlotKind, TimeUnitCause, TypeFormFault, WeightOwner,
 };
 
+use ix_trace_rs::implements;
+
 use super::value_type_source;
 
 /// The last segment of a declaration's node identity: the name the author
@@ -241,6 +243,7 @@ fn induction_name(what: InductionName) -> &'static str {
     }
 }
 
+#[implements("FR-1064-AC-11")]
 fn induction_text(refusal: &InductionRefusal) -> String {
     match refusal {
         InductionRefusal::MissingMember { kind, .. } => {

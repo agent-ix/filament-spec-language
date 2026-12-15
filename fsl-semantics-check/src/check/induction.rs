@@ -112,6 +112,7 @@ pub enum InductionRefusal {
 
 impl InductionRefusal {
     /// The catalog code.
+    #[implements("FR-1064-AC-11")]
     pub fn code(&self) -> Code {
         match self {
             Self::MissingName { .. } => Code::MissingDeclaration,
@@ -127,6 +128,7 @@ impl InductionRefusal {
     }
 
     /// The catalog cause.
+    #[implements("FR-1064-AC-11")]
     pub fn cause(&self) -> &'static str {
         match self {
             Self::MissingName { .. } => "missing-name",
@@ -140,6 +142,7 @@ impl InductionRefusal {
     }
 
     /// The span of what the refusal names.
+    #[implements("FR-1064-AC-11")]
     pub fn span(&self) -> Span {
         match self {
             Self::MissingMember { span, .. }
@@ -236,7 +239,7 @@ impl SourceCheckedGraph {
     /// # Errors
     ///
     /// Each declaration's first refusal, in declaration order.
-    #[implements("FR-1064-AC-9")]
+    #[implements("FR-1064-AC-9", "FR-1064-AC-11")]
     pub(super) fn check_declared_inductions(
         &self,
     ) -> Result<Vec<CheckedInduction>, Vec<(usize, InductionRefusal)>> {
