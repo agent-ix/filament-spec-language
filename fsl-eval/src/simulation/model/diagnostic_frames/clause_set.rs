@@ -191,6 +191,7 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
         })
     }
 
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn resolve<Q>(
         &self,
         name: &QualifiedName,
@@ -235,6 +236,7 @@ impl<'walk, 'state, 'tree, O> Host<'walk, 'state, 'tree, O> {
 
 /// Equal structural keys may have distinct claim names. Preserve the exact
 /// prepared declaration and its point owner for the requested name.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
 fn resolve_package<'a>(
     clauses: &'a [crate::value::ProjectedClause],
     selected: &str,

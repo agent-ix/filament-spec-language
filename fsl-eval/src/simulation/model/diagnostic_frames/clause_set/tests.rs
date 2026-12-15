@@ -10,6 +10,7 @@ use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_foundation::diagnostic::DiagnosticFrameError;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+use ix_trace_rs::trace;
 
 fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
     let mut model = coin();
@@ -65,6 +66,7 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
     rows
 }
 
+#[trace("FR-226-AC-16")]
 #[test]
 fn prepared_names_select_the_original_row_in_either_declaration_order() {
     for names in [["First", "Second"], ["Second", "First"]] {
@@ -93,6 +95,7 @@ fn prepared_names_select_the_original_row_in_either_declaration_order() {
     }
 }
 
+#[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn prepared_name_alias_preserves_the_next_comparison_stop() {
     let rows = projected(["First", "Second"]);
