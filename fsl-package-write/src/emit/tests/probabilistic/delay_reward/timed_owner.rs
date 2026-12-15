@@ -291,7 +291,7 @@ fn a_package_root_clock_predicate_does_not_borrow_a_foreign_place() {
             (
                 "InvalidPackage".to_owned(),
                 "Some(TimedNodeReference)".to_owned(),
-                format!("/semantic_graph/nodes/{foreign_index}/body/members/0")
+                format!("/semantic_graph/nodes/{foreign_index}/body/members/0/value")
             )
         );
     });
