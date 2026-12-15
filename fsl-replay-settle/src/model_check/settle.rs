@@ -223,9 +223,11 @@ pub fn settle_global_conformance(
     };
     settle_protocol_check_product(
         outcome,
-        request.limits,
-        &certificate,
-        None,
+        ProtocolSettlementEvidence {
+            limits: request.limits,
+            certificate: &certificate,
+            clocks: None,
+        },
         output_owner,
         request.cancel,
         |payload, _| replay_global_conformance(request, payload),
@@ -1373,9 +1375,11 @@ pub fn settle_protocol_check(
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_using(
         outcome,
-        request.limits,
-        request.certificate,
-        Some(&request.clocks),
+        ProtocolSettlementEvidence {
+            limits: request.limits,
+            certificate: request.certificate,
+            clocks: Some(&request.clocks),
+        },
         output_owner,
         request.cancel,
         |payload, owner| {
@@ -1421,9 +1425,11 @@ pub fn settle_protocol_check_with_source(
 > {
     settle_protocol_check_product(
         outcome,
-        request.limits,
-        request.certificate,
-        Some(&request.clocks),
+        ProtocolSettlementEvidence {
+            limits: request.limits,
+            certificate: request.certificate,
+            clocks: Some(&request.clocks),
+        },
         output_owner,
         request.cancel,
         |payload, owner| {
@@ -1459,9 +1465,11 @@ pub fn settle_protocol_verdict_before_diagnostics(
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_using(
         outcome,
-        request.limits,
-        request.certificate,
-        Some(&request.clocks),
+        ProtocolSettlementEvidence {
+            limits: request.limits,
+            certificate: request.certificate,
+            clocks: Some(&request.clocks),
+        },
         output_owner,
         request.cancel,
         |payload, owner| {
@@ -1480,12 +1488,18 @@ pub fn settle_protocol_verdict_before_diagnostics(
     )
 }
 
+struct ProtocolSettlementEvidence<'limits, 'certificate, 'package, 'clocks> {
+    limits: &'limits ModelCheckLimits,
+    certificate: &'certificate ProtocolCertificateRequest<'package>,
+    clocks: Option<
+        &'clocks fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
+    >,
+}
+
 #[implements("FR-226-AC-13")]
 fn settle_protocol_check_using(
     outcome: ModelCheckOutcome<ProtocolTransition>,
-    limits: &ModelCheckLimits,
-    certificate: &ProtocolCertificateRequest<'_>,
-    clocks: Option<&fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection>,
+    evidence: ProtocolSettlementEvidence<'_, '_, '_, '_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -1496,9 +1510,7 @@ fn settle_protocol_check_using(
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_product(
         outcome,
-        limits,
-        certificate,
-        clocks,
+        evidence,
         output_owner,
         cancel,
         replay,
@@ -1511,9 +1523,7 @@ fn settle_protocol_check_using(
 
 fn settle_protocol_check_product(
     outcome: ModelCheckOutcome<ProtocolTransition>,
-    limits: &ModelCheckLimits,
-    certificate: &ProtocolCertificateRequest<'_>,
-    clocks: Option<&fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection>,
+    evidence: ProtocolSettlementEvidence<'_, '_, '_, '_>,
     output_owner: &mut OutputAdmission,
     cancel: &Cancel,
     replay: impl FnOnce(
@@ -1529,6 +1539,11 @@ fn settle_protocol_check_product(
         ModelCheckSettlementError,
     )>,
 > {
+    let ProtocolSettlementEvidence {
+        limits,
+        certificate,
+        clocks,
+    } = evidence;
     let stopped = matches!(
         &outcome,
         ModelCheckOutcome::Stopped { .. } | ModelCheckOutcome::StoppedShared { .. }
