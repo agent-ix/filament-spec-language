@@ -124,6 +124,7 @@ without claiming a certificate route:
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety_with_assumption_replay` | The same safety boundary with assumption evidence. |
 | `fsl_replay_settle::settle::zone_check::settle_zone_check` | Concrete scope metadata, original timed selection and independent replay. |
 | `fsl_replay_settle::model_check::task_settle::settle_task_counterexample` | Original checked task request DATA, one independent replay under the caller's meter, identity and cancellation, and private terminal issuance with original-owner context retention. |
+| `fsl_replay_settle::settle::plugin::plugin_counterexample_record` | Original admitted replay job DATA, one existing independent replay under its caller resources and private plugin terminal issuance; supplied replay observations do not cross this entry. |
 | `fsl_replay_settle::settle::zone_check::settle_timed_refinement` | Concrete scope metadata and one native refinement request. |
 | `fsl_replay_settle::model_check::step_safety::settle_step_records` | Initial evidence bound to the original SMT Base query. |
 | `fsl_replay_settle::model_check::settle::settle_smt_proof` | Original SMT request and independently checked certificate. |
