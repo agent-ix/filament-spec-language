@@ -33,7 +33,6 @@ pub trait PlanTerms<'a>: 'a {
     ///
     /// # Errors
     /// The existing evaluator's contract fault or an inconsistent native owner.
-    #[implements("FSpec-FR-802-AC-7")]
     fn evaluate(
         &'a self,
         context: &Self::Context,
