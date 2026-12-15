@@ -298,7 +298,7 @@ fn dense_source_view<'a>(
                     .as_slice()
                     == [source.model_node.clone()]
         })
-        .map(|view| &*view.view)
+        .map(|view| &view.view)
         .ok_or_else(|| {
             StateObjectTypesFailure::Assembly(crate::check::AssemblyRefusal::single(
                 crate::check::AssemblyError {
