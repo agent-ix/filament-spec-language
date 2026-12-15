@@ -1641,6 +1641,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         mut self,
         cause: PlanStopCause<O::Stop, O::Retained>,
     ) -> Result<PlanResult<O::Step, O::Stop, O::Retained>, PlanSearchError<O::Stop>> {
+        if let PlanStopCause::NativeFailure(original) = cause {
+            return Err(*original);
+        }
         let best = self.best();
         // A conjunction with no value on the way refutes (ADR-018 UE-6): no
         // plan is a claim, so none is reported.

@@ -488,7 +488,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         index: &super::super::WireIndex<'_>,
         root: &CheckedNodeId,
     ) -> Result<Option<crate::equality_file::EqualityWitnessRefusal>, AdmissionStopped> {
-        self.logical(|budget| Ok(index.equality_refusal_with(root, budget)?))
+        self.logical(|budget| index.equality_refusal_with(root, budget))
     }
 
     #[implements("FR-940-AC-67")]
@@ -498,11 +498,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         node: &CheckedNodeId,
         form: &str,
     ) -> Result<Option<usize>, AdmissionStopped> {
-        self.logical(|budget| {
-            Ok(crate::bare_term::declaration_index_with(
-                package, node, form, budget,
-            )?)
-        })
+        self.logical(|budget| crate::bare_term::declaration_index_with(package, node, form, budget))
     }
 
     #[implements("FR-940-AC-67")]
