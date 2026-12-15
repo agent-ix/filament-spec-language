@@ -306,6 +306,7 @@ fn paid_preparation_uses_real_native_retention_at_exact_storage_and_work_bounds(
     }
 }
 
+#[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn paid_preparation_authenticates_the_direct_local_root_before_frame_transfer() {
     use filament_checked::node::NodeKind;

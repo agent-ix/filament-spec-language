@@ -2466,7 +2466,7 @@ impl<'wire> BareWalker<'wire> {
         let result = result.map_err(|original| self.preparation_failure(original, caller));
         preparation_finish(caller, result)
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(crate) fn project_with(
         &self,
         root: &NodeKey,
