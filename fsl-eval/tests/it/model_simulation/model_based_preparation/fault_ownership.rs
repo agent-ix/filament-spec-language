@@ -2,7 +2,7 @@
 //! A genuine poisoned preparation cache remains a tool fault.
 
 use super::*;
-use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
+use filament_semantic_value::catalog::{CatalogCode, Category};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 
