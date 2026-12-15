@@ -1077,9 +1077,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     fn policy_capacity<V>(&mut self, values: &mut Vec<V>, extra: usize) -> Result<(), RuleStop> {
         let grown = {
             let mut meter = self.system.evaluation_meter();
-            let budget: fsl_eval_kernel::policy_budget::Budget<'_, PolicyStateError> =
-                fsl_eval_kernel::policy_budget::Budget::new(&mut meter);
-            budget.growth(values, extra)
+            fsl_eval::automaton::grow_policy_storage(values, extra, &mut meter)
         };
         grown.map_err(|error| self.policy_stop(error))
     }
