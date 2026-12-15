@@ -163,7 +163,6 @@ fn weak_and_strong_fairness_separate() {
 #[trace("TC-1588", "FR-628-AC-2")]
 #[trace("TC-1588", "FR-628-AC-3")]
 #[test]
-#[ignore = "QSL-4351: always-possible and seeded-witness qualification remains deferred to its assigned block"]
 fn always_possible_refutes_and_witnesses_repeat() {
     let body = "always possible BackToZero using v over (c: M::Counter) { c.value = 0 }\n\
                 possible ReachThree using v over (c: M::Counter) { c.value = 3 }\n";

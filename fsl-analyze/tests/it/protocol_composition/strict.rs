@@ -4,8 +4,72 @@
 use super::{
     analyze, label, order_steps, prepare_replay_item, replay_item, trace_document, StepKind,
 };
+use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind};
+use fsl_analyze::protocol_analysis::{SuppliedTrace, TraceDefect};
+use fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError;
+use fsl_eval::simulation::model::plan_ledger::PlanLedger;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+
+fn trace_budget(work: u64, cancel: &Cancel) -> fsl_foundation::budget::Budget {
+    fsl_analyze::analyze::EngineBounds::default()
+        .item_budget(fsl_replay::spine::default_accounting(work), cancel)
+}
+
+fn read_defect(trace: &Value) -> TraceDefect {
+    let item = trace_budget(fsl_replay::spine::DEFAULT_WORK_UNITS, &Cancel::new());
+    let ledger = PlanLedger::for_finite_replay(&item);
+    let Err(TraceReadError::Defect(defect)) =
+        SuppliedTrace::read(trace.to_string().as_bytes(), &ledger)
+    else {
+        panic!("funded malformed trace must report its strict reader defect")
+    };
+    defect
+}
+
+/// Byte admission precedes even strict duplicate detection. A denied
+/// indivisible read leaves the earlier prefix paid and the input untouched.
+#[trace("FR-941-AC-15")]
+#[test]
+fn trace_admission_preserves_paid_work_and_the_original_cancel_before_parsing() {
+    let raw = br#"{"prefix":[],"prefix":[]}"#;
+    let size = raw.len() as u64;
+    for prefix in [0_u64, 3] {
+        let bound = prefix + size - 1;
+        let item = trace_budget(bound, &Cancel::new());
+        let ledger = PlanLedger::for_finite_replay(&item);
+        if prefix != 0 {
+            ledger
+                .meter()
+                .charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(prefix)))
+                .unwrap();
+        }
+        let Err(TraceReadError::Accounting(stop)) = SuppliedTrace::read(raw, &ledger) else {
+            panic!("byte admission must stop before duplicate detection")
+        };
+        assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
+        assert_eq!((stop.limit, stop.consumed), (bound, prefix));
+        assert_eq!(stop.next_charge, Integer::from(size));
+        assert_eq!(item.work_scope().consumed_work(), prefix);
+    }
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let caller = Cancel::new();
+        let item = trace_budget(size - 1, &caller);
+        let ledger = PlanLedger::for_finite_replay(&item);
+        caller.cancel(cause);
+        assert!(
+            matches!(SuppliedTrace::read(raw,&ledger),Err(TraceReadError::Cancelled(source)) if source==cause)
+        );
+        assert_eq!(item.work_scope().consumed_work(), 0);
+    }
+    let item = trace_budget(fsl_replay::spine::DEFAULT_WORK_UNITS, &Cancel::new());
+    let ledger = PlanLedger::for_finite_replay(&item);
+    let Err(TraceReadError::Defect(defect)) = SuppliedTrace::read(raw, &ledger) else {
+        panic!("funded trace reaches strict duplicate detection")
+    };
+    assert_eq!(defect.cause(), "duplicate-member");
+    assert_eq!(defect.path(), "/prefix");
+}
 
 fn declined(item: Value, cause: &str, pointer: &str, position: Option<usize>) {
     assert_eq!(label(&item), "declined", "{item}");
@@ -87,8 +151,7 @@ fn a_trace_must_declare_its_identity_even_with_a_matching_wrapper() {
         .remove("identity")
         .expect("declaration");
     ws.write("trace.json", trace.to_string().as_bytes());
-    let defect = fsl_analyze::protocol_analysis::SuppliedTrace::read(trace.to_string().as_bytes())
-        .expect_err("missing declaration");
+    let defect = read_defect(&trace);
     assert_eq!(defect.cause(), "missing-member");
     assert_eq!(defect.path(), "/identity");
     assert_eq!(defect.position(), None);
@@ -117,9 +180,7 @@ fn empty_trace_labels_are_refused_at_provision_and_in_the_reader() {
             .expect("trace index");
         refused_at(&path, &format!("/documents/{index}/identity/{field}"));
 
-        let defect =
-            fsl_analyze::protocol_analysis::SuppliedTrace::read(trace.to_string().as_bytes())
-                .expect_err("empty trace label");
+        let defect = read_defect(&trace);
         assert_eq!(defect.cause(), "invalid-value");
         assert_eq!(defect.path(), format!("/identity/{field}"));
         assert_eq!(defect.position(), None);

@@ -795,6 +795,7 @@ impl<'a> Run<'_, 'a, '_> {
     /// Explore `instance`'s product under the limits `shared` leaves, adding
     /// its counts to `shared` and to `mine`.
     #[implements("FR-126-AC-34")]
+    #[implements("FR-181-AC-16")]
     fn explore<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
@@ -837,7 +838,7 @@ impl<'a> Run<'_, 'a, '_> {
                 ))
             }
             Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
-                return Ok(Explored::Halted(self.cancelled_end()?))
+                return Ok(Explored::Halted(self.cancelled_end(None)?))
             }
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };
@@ -868,7 +869,14 @@ impl<'a> Run<'_, 'a, '_> {
                 fingerprint: self.request.fingerprint,
                 spill_memory_ceiling_bytes: spill,
             },
-            || self.cancel.poll() && self.cancel.cause().is_some(),
+            || {
+                #[cfg(feature = "test-support")]
+                {
+                    use crate::model_check::cancellation_probe::{visit, Event};
+                    visit(Event::Frontier);
+                }
+                self.cancel.poll() && self.cancel.cause().is_some()
+            },
             accounting.as_mut().map(|capture| &mut ***capture),
         )
         .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
@@ -911,7 +919,7 @@ impl<'a> Run<'_, 'a, '_> {
                     false,
                 )
             }
-            Outcome::Cancelled { .. } => (self.cancelled_end()?, false),
+            Outcome::Cancelled { .. } => (self.cancelled_end(None)?, false),
             Outcome::Stopped { .. } => (self.halt_end(&product)?, false),
         };
         let end = end
@@ -933,14 +941,25 @@ impl<'a> Run<'_, 'a, '_> {
         ))
     }
 
-    fn cancelled_end(&self) -> Result<RunEnd, ModelCheckRefusal> {
-        match self.cancel.cause() {
-            Some(source) => Ok(RunEnd::Stopped {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
-            }),
-            None => Err(fault("a-cancelled-run-has-a-cause")),
+    /// Fairness can observe the graph's cancellation again. Reuse that
+    /// admitted cause only if the caller and retained end agree.
+    #[implements("FR-181-AC-16")]
+    fn cancelled_end(&self, prior: Option<&RunEnd>) -> Result<RunEnd, ModelCheckRefusal> {
+        let source = self
+            .cancel
+            .cause()
+            .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?;
+        if let Some(end @ RunEnd::StoppedShared { cause, limit: None }) = prior {
+            if matches!(cause.as_ref(), IncompleteCause::Cancelled { source: held } if *held == source)
+            {
+                return retained_end(end);
+            }
         }
+        Halt {
+            cause: IncompleteCause::Cancelled { source },
+            limit: None,
+        }
+        .into_end(&mut self.output_owner.borrow_mut())
     }
 
     /// The end a product's recorded halt settles.
@@ -1332,6 +1351,7 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
     /// expanded and left no cause open at, which no state's unknown enabled
     /// operations can have touched (computed once for every part). `Err` is the
     /// end of a cancelled run.
+    #[implements("FR-181-AC-16")]
     fn analyses(
         &self,
         fair: &FairModel,
@@ -1347,9 +1367,14 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
             })
             .filter_map(|(index, _)| vertices.get(index).copied())
             .collect();
+        #[cfg(feature = "test-support")]
+        {
+            use crate::model_check::cancellation_probe::{visit, Event};
+            visit(Event::Fairness);
+        }
         match analyze(&fair.graph, &within, &fair.constraints, self.run.cancel) {
             Ok(analyses) => Ok(Ok(analyses)),
-            Err(FairnessError::Cancelled) => Ok(Err(self.run.cancelled_end()?)),
+            Err(FairnessError::Cancelled) => Ok(Err(self.run.cancelled_end(Some(self.end))?)),
             Err(FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop) => {
                 Err(fault("the-fairness-graph-is-built-from-retained-states"))
             }

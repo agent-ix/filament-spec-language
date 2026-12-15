@@ -470,7 +470,9 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
-            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                clause.fixture.temporal_clock_selections.clone(),
+            ),
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
@@ -483,6 +485,71 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
+}
+
+#[trace("FR-1051-AC-43", "FR-338-AC-6")]
+#[test]
+fn bounded_settlement_requires_the_original_configured_clock() {
+    let clause = bounded("eventually[0,1] holds(c.value >= 1)", is_at_least_one);
+    let request = clause.request();
+    let fsl_replay::CheckItem::Clause { claim } = request.item else {
+        panic!("the bounded fixture selects its clause");
+    };
+    let outcome = clause.run();
+    assert_temporal_check!(
+        check(&request, &certificate(&outcome)),
+        TemporalCertificateCheck::Accepted
+    );
+    let settle = |clocks| {
+        let mut output_owner = fixture_output_admission();
+        settle_model_check(
+            clause.run(),
+            fsl_replay::ModelSettlementRequest {
+                certificate: &request,
+                limits: &ModelCheckLimits::default(),
+                cancel: &Cancel::new(),
+                clocks,
+                reading: None,
+                replay: Err(fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "test",
+                        "proof-replay-not-demanded",
+                    ),
+                )),
+            },
+            &mut output_owner,
+        )
+    };
+    let original = &clause.fixture.temporal_clock_selections;
+    assert_eq!(original.len(), 1, "the bounded declaration owns one clock");
+    let accepted = settle(fsl_replay::SettlementClockSelection::Configured(
+        original.clone(),
+    ))
+    .expect("the original configured reading settles");
+    assert_eq!(accepted.label, ResultLabel::Proved);
+    let mut wrong_span = original.clone();
+    wrong_span[0].declaration_span.start += 1;
+    let mut wrong_authority = original.clone();
+    wrong_authority[0].clock = fsl_package::ClockConfiguration::EventPosition {
+        sequence_authority: "foreign-events".into(),
+    };
+    for clocks in [
+        fsl_replay::SettlementClockSelection::RetainedNative,
+        fsl_replay::SettlementClockSelection::Configured(wrong_span),
+        fsl_replay::SettlementClockSelection::Configured(wrong_authority),
+    ] {
+        let failure = settle(clocks).expect_err("another clock selection cannot publish proof");
+        let fsl_replay::ModelCheckSettlementError::ReplayMaterialization(refusal) = failure else {
+            panic!("the original clock selection must refuse: {failure:?}");
+        };
+        let fsl_replay::ReplayRefusal::ModelTrace(trace) = *refusal else {
+            panic!("the clock selection must refuse as model trace: {refusal:?}");
+        };
+        let fsl_replay::ModelTraceRefusal::ClockSelection(unresolved) = *trace else {
+            panic!("the clock selection must identify its root: {trace:?}");
+        };
+        assert_eq!(&unresolved.root, claim);
+    }
 }
 
 /// FR-338-AC-6: p false then false rejects. `eventually[0,1]` over a letter
@@ -859,7 +926,9 @@ fn proved_and_accepted(clause: &Bounded, expected: &[(i64, BoundedState)]) -> Cl
             certificate: &request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
-            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                clause.fixture.temporal_clock_selections.clone(),
+            ),
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
@@ -1324,7 +1393,9 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
             certificate: &request,
             limits: &ModelCheckLimits::default(),
             cancel: &Cancel::new(),
-            clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+            clocks: fsl_replay::SettlementClockSelection::Configured(
+                clause.fixture.temporal_clock_selections.clone(),
+            ),
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(

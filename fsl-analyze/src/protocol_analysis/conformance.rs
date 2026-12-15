@@ -3510,14 +3510,33 @@ fn replay_counterexample_in(
                 Ok(ConformanceReplay::Reproduced)
             } else {
                 Ok(ConformanceReplay::ReplayParity {
-                    detail: format!(
-                        "recording assessment was {} at {:?}, expected refuted at {:?} with the same checked target",
-                        assessment.global.label, assessment.trace_position, trace_position
+                    detail: replay_parity_detail(
+                        &assessment.global.label,
+                        assessment.trace_position,
+                        *trace_position,
                     ),
                 })
             }
         }
     }
+}
+
+fn replay_parity_detail(
+    assessment: &str,
+    assessment_position: Option<usize>,
+    expected_position: Option<usize>,
+) -> String {
+    let position = |value: Option<usize>| {
+        value.map_or_else(
+            || "no trace position".to_owned(),
+            |position| format!("trace position {position}"),
+        )
+    };
+    format!(
+        "recording assessment was {assessment} at {}, expected refuted at {} with the same checked target",
+        position(assessment_position),
+        position(expected_position)
+    )
 }
 
 #[implements("FR-621-AC-37")]
@@ -3984,6 +4003,16 @@ fn recording_output_allocation(requested: usize) -> super::recording::RecordingR
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
+
+    #[trace("FR-990-AC-1")]
+    #[test]
+    fn replay_parity_detail_uses_words_for_trace_positions() {
+        let detail = super::replay_parity_detail("satisfied", Some(7), Some(8));
+        assert!(detail.contains("satisfied at trace position 7"), "{detail}");
+        assert!(detail.contains("refuted at trace position 8"), "{detail}");
+        assert!(!detail.contains('{') && !detail.contains('}'), "{detail}");
+        assert!(!detail.contains("Some("), "{detail}");
+    }
 
     use super::*;
 

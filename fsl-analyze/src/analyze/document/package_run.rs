@@ -51,6 +51,7 @@ use super::super::{
 use super::package_value::{
     clause_target, not_a_form, package_value_claim, ClauseTarget, ValueClaim,
 };
+use crate::protocol_analysis::finite_replay::admit_trace;
 use operation_contract::PackageOperationContractInput;
 mod operation_contract;
 mod recording_activation;
@@ -697,6 +698,7 @@ pub fn with_admitted_package_prove<R>(
 #[implements("FR-940-AC-28")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
+#[implements("FR-941-AC-15")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
@@ -1464,7 +1466,7 @@ fn with_package_settlement<R>(
             };
             for item in &negotiated {
                 let route = routes.remove(&item.item.request_index);
-                analyzed.push(work.item(route, item));
+                analyzed.push(work.item(route, item, cancel));
             }
         }
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
@@ -4280,7 +4282,13 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     #[implements("FR-940-AC-6", "FR-632-AC-1")]
     #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
     #[implements("FR-1051-AC-43")]
-    fn item(&self, route: Option<Route<'a>>, negotiated: &'w NegotiatedItem) -> AnalyzeItem<'w> {
+    #[implements("FR-941-AC-15")]
+    fn item(
+        &self,
+        route: Option<Route<'a>>,
+        negotiated: &'w NegotiatedItem,
+        cancel: &Cancel,
+    ) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
         let temporal_kind = match &item.form {
@@ -4360,21 +4368,13 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             (_, Some(Route::SuppliedProtocol(protocol)))
                 if item.kind == Capability::FiniteReplay =>
             {
-                let trace = item
-                    .options
-                    .trace
-                    .as_ref()
-                    .and_then(|reference| self.binding.snapshots.get(reference))
-                    .map(Vec::as_slice)
-                    .map_or(
-                        Err(crate::protocol_analysis::TraceDefect::unreadable()),
-                        crate::protocol_analysis::SuppliedTrace::read,
-                    );
+                let reference = item.options.trace.as_ref();
+                let trace = admit_trace(&self.limits, cancel, self.binding, reference);
                 crate::protocol_analysis::package_finite_replay_item(
                     item.request_index,
-                    crate::protocol_analysis::finite_replay::PackageFiniteReplay {
+                    || crate::protocol_analysis::finite_replay::PackageFiniteReplay {
                         package: self.input,
-                        binding: self.binding.clone(),
+                        binding: self.binding,
                         limits: crate::protocol_analysis::finite_replay_limits(self.limits),
                         bytes: self.package_bytes,
                         supply: self.supply,

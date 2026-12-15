@@ -49,6 +49,8 @@ use crate::hyper_world::{
     high, input_of, instance, low, non_interference, Seams, Vault, World, STARTS,
 };
 
+mod cancellation;
+
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
         work_units: 10_000_000,
@@ -1378,6 +1380,23 @@ fn a_witnessed_outcome_needs_a_completed_run_with_no_open_node() {
     assert_eq!(*open, [OpenCause::MaxDepth].into());
 }
 
+fn assert_shared_limit(end: &RunEnd, expected: ModelCheckLimit, value: u64) {
+    let RunEnd::StoppedShared { cause, limit } = end else {
+        panic!("expected the shared run stop, got {end:?}");
+    };
+    assert!(
+        matches!(cause.as_ref(), IncompleteCause::ResourceExhausted),
+        "{cause:?}"
+    );
+    assert_eq!(
+        *limit,
+        Some(ReachedLimit {
+            limit: expected,
+            value
+        })
+    );
+}
+
 /// The claim of the first test with the default `witness_samples` and
 /// `max_states` 2 gets a sampled witness lasso per initial state, the
 /// exploration stops at `max_states`, and the instance is `WitnessedUnchecked`
@@ -1387,7 +1406,6 @@ fn a_witnessed_outcome_needs_a_completed_run_with_no_open_node() {
 /// Engine half of the criterion: the outcome shape. The settlement half is the `settlement_ac_*` tests below (QSL-964).
 #[trace("TC-616", "FR-181-AC-6")]
 #[test]
-#[ignore = "QSL-4351: post-alpha hyperproperty exploration and limit qualification remains deferred"]
 fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     let mut limits = ModelCheckLimits::default();
@@ -1396,16 +1414,7 @@ fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
     let ExistentialOutcome::WitnessedUnchecked { lassos, end, open } = &result.outcome else {
         panic!("expected WitnessedUnchecked, got {:?}", result.outcome);
     };
-    assert!(matches!(
-        end,
-        RunEnd::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: 2
-            })
-        }
-    ));
+    assert_shared_limit(end, ModelCheckLimit::MaxStates, 2);
     assert_eq!(*open, [OpenCause::NotExpanded].into());
     assert_eq!(lassos.len(), 2);
     for (initial, witness) in lassos.iter().enumerate() {
@@ -1418,9 +1427,11 @@ fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
     let mut limits = unsampled();
     limits.limits.max_states = 2;
     let result = single(&world, limits);
-    assert!(
-        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxStates, value: 2 }) }, open } if open == [OpenCause::NotExpanded].into())
-    );
+    let ExistentialOutcome::NoDecision { end, open } = &result.outcome else {
+        panic!("expected NoDecision, got {:?}", result.outcome);
+    };
+    assert_shared_limit(end, ModelCheckLimit::MaxStates, 2);
+    assert_eq!(*open, [OpenCause::NotExpanded].into());
 }
 
 /// A part the run did not finish is not a trap: `max_transitions` 1 stops the
@@ -1428,7 +1439,6 @@ fn a_stopped_exploration_with_sampled_witnesses_is_witnessed_unchecked() {
 /// part is never discovered, so neither is closed.
 #[trace("TC-606")]
 #[test]
-#[ignore = "QSL-4351: post-alpha hyperproperty exploration and limit qualification remains deferred"]
 fn an_unfinished_part_is_not_a_trap() {
     let world = World::new(
         Vault::Secure,
@@ -1441,17 +1451,17 @@ fn an_unfinished_part_is_not_a_trap() {
         limits.limits.max_states = states;
         limits.limits.max_transitions = transitions;
         let result = single(&world, limits);
-        assert!(
-            matches!(
-                result.outcome,
-                ExistentialOutcome::NoDecision {
-                    end: RunEnd::Stopped { .. },
-                    ..
-                }
-            ),
-            "{states} states, {transitions} transitions: {:?}",
-            result.outcome
-        );
+        let ExistentialOutcome::NoDecision { end, .. } = &result.outcome else {
+            panic!(
+                "{states} states, {transitions} transitions: {:?}",
+                result.outcome
+            );
+        };
+        if transitions == 1 {
+            assert_shared_limit(end, ModelCheckLimit::MaxTransitions, 1);
+        } else {
+            assert_shared_limit(end, ModelCheckLimit::MaxStates, states as u64);
+        }
     }
 }
 
@@ -1464,7 +1474,6 @@ fn an_unfinished_part_is_not_a_trap() {
 /// fair loop `step(0)`.
 #[trace("TC-606")]
 #[test]
-#[ignore = "QSL-4351: post-alpha hyperproperty exploration and limit qualification remains deferred"]
 fn a_cycle_through_a_partly_expanded_state_is_not_a_witness() {
     let world = World::new(
         Vault::Secure,
@@ -1475,9 +1484,11 @@ fn a_cycle_through_a_partly_expanded_state_is_not_a_witness() {
     let mut limits = unsampled();
     limits.limits.max_transitions = 1;
     let result = single(&world, limits);
-    assert!(
-        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxTransitions, value: 1 }) }, open } if open == [OpenCause::NotExpanded].into())
-    );
+    let ExistentialOutcome::NoDecision { end, open } = &result.outcome else {
+        panic!("expected NoDecision, got {:?}", result.outcome);
+    };
+    assert_shared_limit(end, ModelCheckLimit::MaxTransitions, 1);
+    assert_eq!(*open, [OpenCause::NotExpanded].into());
     let result = single(&world, unsampled());
     let lassos = witnessed(&result.outcome);
     assert_eq!(lassos.len(), 1);
@@ -1490,7 +1501,6 @@ fn a_cycle_through_a_partly_expanded_state_is_not_a_witness() {
 /// uses is not the second's.
 #[trace("TC-606", "FR-181-AC-7")]
 #[test]
-#[ignore = "QSL-4351: post-alpha hyperproperty exploration and limit qualification remains deferred"]
 fn instances_share_the_runs_limits() {
     let objects = [("v", (0, 0)), ("w", (0, 1))];
     let world = World::with_vaults(
@@ -1533,17 +1543,10 @@ fn instances_share_the_runs_limits() {
         tight.instances[0].outcome,
         ExistentialOutcome::Witnessed { .. }
     ));
-    assert!(
-        matches!(
-            tight.instances[1].outcome,
-            ExistentialOutcome::NoDecision {
-                end: RunEnd::Stopped { .. },
-                ..
-            }
-        ),
-        "{:?}",
-        tight.instances[1].outcome
-    );
+    let ExistentialOutcome::NoDecision { end, .. } = &tight.instances[1].outcome else {
+        panic!("expected NoDecision, got {:?}", tight.instances[1].outcome);
+    };
+    assert_shared_limit(end, ModelCheckLimit::MaxStates, used);
 }
 
 /// A start with no vault gives the clause no instance. A subject with no
@@ -1664,19 +1667,33 @@ fn ue6_an_undefined_guard_refutes_the_hyper_instance_as_undefined() {
 /// trace indices overflow stops before the first walk naming
 /// `witness_samples`, a cancelled run is stopped as `Cancelled`, and
 /// `max_automaton_states` 1 stops the exploration naming that limit.
-#[trace("TC-616")]
+#[trace("TC-616", "FR-181-AC-16")]
 #[test]
-#[ignore = "QSL-4351: post-alpha hyperproperty exploration and limit qualification remains deferred"]
 fn the_limits_and_cancellation_stop_the_run() {
+    fn limit(end: &RunEnd, expected: ModelCheckLimit, value: u64) {
+        let RunEnd::StoppedShared {
+            cause,
+            limit: Some(reached),
+        } = end
+        else {
+            panic!("expected a retained limit, got {end:?}");
+        };
+        assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
+        assert_eq!(reached.limit, expected);
+        assert_eq!(reached.value, value);
+    }
+
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     let limits = ModelCheckLimits {
         witness_samples: u64::MAX,
         ..ModelCheckLimits::default()
     };
     let result = single(&world, limits);
-    assert!(
-        matches!(result.outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(ReachedLimit { limit: ModelCheckLimit::WitnessSamples, value: u64::MAX }) }, open } if open.is_empty())
-    );
+    let ExistentialOutcome::NoDecision { end, open } = &result.outcome else {
+        panic!("expected NoDecision, got {:?}", result.outcome);
+    };
+    limit(end, ModelCheckLimit::WitnessSamples, u64::MAX);
+    assert!(open.is_empty());
 
     let mut limits = unsampled();
     limits.max_automaton_states = 1;
@@ -1684,25 +1701,27 @@ fn the_limits_and_cancellation_stop_the_run() {
     let ExistentialOutcome::NoDecision { end, .. } = &result.outcome else {
         panic!("expected NoDecision, got {:?}", result.outcome);
     };
-    assert!(matches!(
-        end,
-        RunEnd::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxAutomatonStates,
-                value: 1
-            })
-        }
-    ));
+    limit(end, ModelCheckLimit::MaxAutomatonStates, 1);
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let run = world
         .run_single(unsampled(), None, &cancel)
         .expect("not refused");
-    assert!(
-        matches!(&run.instances[0].outcome, ExistentialOutcome::NoDecision { end: RunEnd::Stopped { cause: IncompleteCause::Cancelled { source: CancelCause::Requested }, limit: None }, open } if open.is_empty())
-    );
+    let ExistentialOutcome::NoDecision {
+        end: RunEnd::StoppedShared { cause, limit: None },
+        open,
+    } = &run.instances[0].outcome
+    else {
+        panic!("expected shared cancellation, got {:?}", run.instances);
+    };
+    assert!(matches!(
+        cause.as_ref(),
+        IncompleteCause::Cancelled {
+            source: CancelCause::Requested
+        }
+    ));
+    assert!(open.is_empty());
 }
 
 /// The walks `max_walk_steps` stopped are counted (FR-166): with one step per
@@ -1900,7 +1919,6 @@ fn a_loop_through_an_undefined_state_is_refuted_not_witnessed() {
 /// the stop and no open node.
 #[trace("TC-616")]
 #[test]
-#[ignore = "QSL-4351: post-alpha hyperproperty exploration and limit qualification remains deferred"]
 fn a_run_with_no_graph_keeps_its_sampled_witnesses() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     let limits = ModelCheckLimits {
@@ -1911,16 +1929,7 @@ fn a_run_with_no_graph_keeps_its_sampled_witnesses() {
     let ExistentialOutcome::WitnessedUnchecked { lassos, end, open } = &result.outcome else {
         panic!("expected WitnessedUnchecked, got {:?}", result.outcome);
     };
-    assert!(matches!(
-        end,
-        RunEnd::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxAutomatonStates,
-                value: 0
-            })
-        }
-    ));
+    assert_shared_limit(end, ModelCheckLimit::MaxAutomatonStates, 0);
     assert!(open.is_empty(), "{:?}", result.outcome);
     assert_eq!(lassos.len(), 2);
     for witness in lassos {
@@ -2053,7 +2062,6 @@ fn an_undefined_hp5_finding_settles_refuted() {
 /// agree only where a vault is paired with itself.
 #[trace("TC-3219", "FR-181-AC-12")]
 #[test]
-#[ignore = "QSL-4351: post-alpha hyperproperty exploration and limit qualification remains deferred"]
 fn a_two_parameter_clause_settles_each_instance_pair() {
     let objects = [("v", (0, 0)), ("w", (0, 1))];
     for (profile, body) in [
@@ -2104,7 +2112,8 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                 .into_iter()
                 .nth(1)
                 .expect("second binding");
-            outcome.instance = instance;
+            outcome.instance = instance.clone();
+            let binding = outcome.instance.as_ptr();
             let subjects = [world.subject()];
             let request = ProductClosureRequest {
                 subject: fsl_replay::CheckedProductSubject {
@@ -2132,18 +2141,23 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                 seed: 0,
                 state_constraint: false,
             };
-            assert!(matches!(
-                fsl_replay::settle_existential(
-                    &request,
-                    outcome,
-                    &method,
-                    &mut fixture_output_admission(),
-                    &Cancel::new()
-                ),
-                Err(fsl_replay::ExistentialSettlementRefusal::Product(
-                    fsl_replay::ProductClosureRefusal::Input("HP-5-instance"),
-                ))
-            ));
+            let Err(refusal) = fsl_replay::settle_existential(
+                &request,
+                outcome,
+                &method,
+                &mut fixture_output_admission(),
+                &Cancel::new(),
+            ) else {
+                panic!("accepted the malformed binding {instance:?}");
+            };
+            assert!(refusal.to_string().ends_with(": HP-5-instance"));
+            let fsl_replay::ExistentialSettlementRefusal::InvalidInstance { instance: rejected } =
+                refusal
+            else {
+                panic!("expected the rejected instance, got {refusal}");
+            };
+            assert_eq!(rejected.instance, instance);
+            assert_eq!(rejected.instance.as_ptr(), binding);
         }
     }
 }
