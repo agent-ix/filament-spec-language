@@ -188,6 +188,9 @@ pub(crate) fn check<R: PlanRules>(
         if rules.probabilistic() {
             let key_matches = distribution_key(system, &entry.scenarios, limits)?
                 .is_some_and(|key| key == entry.key.state);
+            if !key_matches {
+                return reject(CertificateRule::Closure, index);
+            }
             let representative_matches = match entry
                 .scenarios
                 .first()
@@ -198,7 +201,7 @@ pub(crate) fn check<R: PlanRules>(
                 }
                 None => false,
             };
-            if !key_matches || !representative_matches {
+            if !representative_matches {
                 return reject(CertificateRule::Closure, index);
             }
         } else if state_key(system, &entry.state)? != entry.key.state {
