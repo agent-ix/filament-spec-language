@@ -3,12 +3,12 @@
 
 use super::{fault, refused};
 use crate::execute::ReplayRefusal;
-use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
-use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::{Expansion, ExpansionStop, SubjectSystem, TransitionSystem};
+use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
+use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use ix_trace_rs::implements;
 
 /// One replayed position: its state and state key.
@@ -40,7 +40,8 @@ pub(super) fn expand<S: SubjectSystem>(
     }
 }
 
-pub(super) struct StepRules<T> {
+pub(super) struct StepRules<T, Stop = ExpansionStop> {
+    finding_stop: fn(&[fsl_eval::simulation::model::ModelFinding]) -> Option<Stop>,
     same_identity: fn(&T, &T) -> bool,
     not_enabled: fn(usize, &T) -> ModelTraceRefusal,
     result: fn(usize, &T, &T) -> Option<ModelTraceRefusal>,
@@ -48,13 +49,30 @@ pub(super) struct StepRules<T> {
 
 /// The rules of a model step.
 pub(super) const MODEL_STEPS: StepRules<ModelTransition> = StepRules {
+    finding_stop: |_| None,
     same_identity: same_source_transition,
     not_enabled: model_not_enabled,
     result: |_, _, _| None,
 };
 
+/// Only a producer protocol prefix checks scalar denials carried as findings.
+pub(super) enum ProtocolStop {
+    Expansion(ExpansionStop),
+    Accounting(filament_exact::Incomplete),
+}
+
+impl From<ExpansionStop> for ProtocolStop {
+    fn from(stop: ExpansionStop) -> Self {
+        Self::Expansion(stop)
+    }
+}
+
 /// The rules of a protocol step.
-pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition> = StepRules {
+pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition, ProtocolStop> = StepRules {
+    finding_stop: |findings| {
+        fsl_eval::simulation::model::ModelSystem::finite_replay_denial(findings)
+            .map(ProtocolStop::Accounting)
+    },
     same_identity: |left, right| left == right,
     not_enabled: protocol_not_enabled,
     result: protocol_result,
@@ -71,11 +89,11 @@ type Replayed<S> = (
     clippy::type_complexity,
     reason = "a replay or the stop of an expansion, or a refusal"
 )]
-pub(super) fn replay_prefix_stopped<S: SubjectSystem>(
+pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
-    rules: &StepRules<S::TransitionId>,
-) -> Result<Result<Replayed<S>, ExpansionStop>, ReplayRefusal> {
+    rules: &StepRules<S::TransitionId, Stop>,
+) -> Result<Result<Replayed<S>, Stop>, ReplayRefusal> {
     if let Some(step) = payload.prefix.iter().position(|step| step.delay.is_some()) {
         return Err(refused(ModelTraceRefusal::UntimedDelay {
             step: Some(step),
@@ -104,8 +122,11 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem>(
         let current = positions.last().ok_or_else(|| fault("a-position-exists"))?;
         let expansion = match expand(system, &current.state)? {
             Ok(expansion) => expansion,
-            Err(stop) => return Ok(Err(stop)),
+            Err(stop) => return Ok(Err(stop.into())),
         };
+        if let Some(stop) = (rules.finding_stop)(&expansion.findings) {
+            return Ok(Err(stop));
+        }
         let mut enabled = false;
         let mut reached = None;
         let mut state_keys = Vec::new();

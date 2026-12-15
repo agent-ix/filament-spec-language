@@ -17,6 +17,75 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type SetupBudget<'a> = fsl_eval_kernel::policy_budget::Budget<'a, PolicyStateError>;
 
+impl PlanLedger {
+    /// Fund finite replay work and retained bytes before the operation.
+    /// The meter is released before returning to the producer.
+    ///
+    /// # Errors
+    /// Propagates the original cancellation or accounting stop.
+    pub fn finite_replay_charge(&self, work: usize, bytes: usize) -> Result<(), PolicyStateError> {
+        let mut meter = self.meter();
+        let budget = SetupBudget::new(&mut meter);
+        budget.work(work)?;
+        if bytes != 0 {
+            budget.reserve(bytes)?;
+        }
+        Ok(())
+    }
+}
+
+impl ModelSystem<'_> {
+    /// An undecided guard, contract or invariant may carry an original
+    /// scalar denial even when the expansion itself completed.
+    pub fn finite_replay_denial(
+        findings: &[super::ModelFinding],
+    ) -> Option<filament_exact::Incomplete> {
+        findings.iter().find_map(|finding| {
+            let evaluation = match finding {
+                super::ModelFinding::InvariantUndetermined { evaluation, .. } => {
+                    evaluation.as_ref()
+                }
+                _ => finding.refused_evaluation()?,
+            };
+            match evaluation {
+                super::ClauseOutcome::Incomplete(stop) => Some(stop.clone()),
+                _ => None,
+            }
+        })
+    }
+
+    /// Check the supplied binding on the item ledger, including comparisons
+    /// of keys with long common prefixes.
+    ///
+    /// # Errors
+    /// Retains instancing failures and original scalar stops.
+    pub fn finite_replay_contains(
+        &self,
+        over: &filament_exact::ValueType,
+        binding: &crate::model_subject::ModelInstance,
+        ledger: &PlanLedger,
+    ) -> Result<bool, PolicyStateError> {
+        let mut meter = ledger.meter();
+        let instances = self.instances_with_meter(over, &mut meter)?;
+        if !self.has_initial_state() {
+            return Ok(false);
+        }
+        let budget = SetupBudget::new(&mut meter);
+        for candidate in instances {
+            if budget
+                .compare_declarations(&candidate.population, &binding.population)?
+                .is_eq()
+                && budget
+                    .compare_bytes(candidate.key.as_bytes(), binding.key.as_bytes())?
+                    .is_eq()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 /// A model admission failure or the original caller's scalar stop.
 #[derive(Debug, thiserror::Error)]
 pub enum FiniteReplayAdmissionError {

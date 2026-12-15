@@ -1805,19 +1805,16 @@ fn work<'a>(
             });
             match protocol {
                 Some(protocol) => {
-                    let trace = item
-                        .options
-                        .trace
-                        .as_ref()
-                        .and_then(|reference| binding.snapshots.get(reference))
-                        .map_or(
-                            Err(crate::protocol_analysis::TraceDefect::unreadable()),
-                            |bytes| crate::protocol_analysis::SuppliedTrace::read(bytes),
-                        );
+                    let trace = crate::protocol_analysis::finite_replay::admit_trace(
+                        limits,
+                        cancel,
+                        binding,
+                        item.options.trace.as_ref(),
+                    );
                     crate::protocol_analysis::finite_replay_item(
                         item.request_index,
                         analysis,
-                        binding.clone(),
+                        binding,
                         *limits,
                         provision,
                         protocol,

@@ -17,6 +17,8 @@ use crate::protocol_composition::{
     trace_document,
 };
 
+mod finite_replay_budget;
+
 fn selected_recording_root(source: &str, protocol: &str) -> Value {
     use crate::protocol_recording_fixture_handoffs::{with_fixture_routes_for, FixtureModel};
 
@@ -534,7 +536,9 @@ fn finite_replay_stops_at_each_producer_boundary_with_the_callers_cause() {
     use filament_exact::{Cancel, CancelCause};
     use fsl_engine_protocol::protocol_analysis::finite_replay::cancellation_probe::{
         observe,
-        Event::{Admitted, PackageInstances, PackageReplay, SourceInstances, SourceReplay},
+        Event::{
+            Admitted, PackageInstances, PackageReplay, Parsing, Read, SourceInstances, SourceReplay,
+        },
     };
 
     let ws = Workspace::new("finite-replay-cancellation");
@@ -568,8 +572,9 @@ fn finite_replay_stops_at_each_producer_boundary_with_the_callers_cause() {
         let control = analyze(path);
         assert_eq!(label(&control.item(0)), "proved", "{}", control.document());
         for (target, expected) in [
-            (instances, vec![instances]),
-            (replay, vec![instances, Admitted, replay]),
+            (Read, vec![Read]),
+            (instances, vec![Read, Parsing, instances]),
+            (replay, vec![Read, Parsing, instances, Admitted, replay]),
         ] {
             for (cause, wire) in [
                 (CancelCause::Requested, "requested"),

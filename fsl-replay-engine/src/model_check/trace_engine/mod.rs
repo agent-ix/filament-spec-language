@@ -4,19 +4,21 @@
 //! The temporal evaluator remains the recorded S-6 shared service.
 
 use crate::execute::ReplayRefusal;
+use filament_checked::model::temporal::CheckedTemporalClause;
+use filament_exact::{Meter, ScalarLimits, ValueType};
+use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::automaton::PolicyStateError;
+use fsl_eval::model_subject::{ModelInstance, ModelLetters};
+use fsl_eval::simulation::model::plan_ledger::PlanLedger;
+use fsl_eval::simulation::model::{ClaimInstances, ClauseLetters, ModelSystem, NoClaimInstances};
+use fsl_eval::simulation::protocol::{MemoryModel, ProtocolSystem, ProtocolTransition};
+use fsl_eval::simulation::SubjectSystem;
+use fsl_eval::temporal::{evaluate_with_enabledness, LetterStop, TemporalOutcome, TemporalTrace};
 use fsl_replay_base::model_check::counterexample::{TemporalCounterexample, UndefinedSite};
 use fsl_replay_certificate_check::model_check::replay::{
     BehaviourValuationEnd, BehaviourValuations, ClosureRule, ModelTraceEnd, ModelTraceRefusal,
     ModelTraceRun, ProtocolTraceEnd, ProtocolTraceRun,
 };
-use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Meter, ScalarLimits, ValueType};
-use filament_semantic_value::catalog::InternalFault;
-use fsl_eval::model_subject::{ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{ClaimInstances, ClauseLetters, ModelSystem, NoClaimInstances};
-use fsl_eval::simulation::protocol::{MemoryModel, ProtocolSystem, ProtocolTransition};
-use fsl_eval::simulation::SubjectSystem;
-use fsl_eval::temporal::{evaluate_with_enabledness, LetterStop, TemporalOutcome, TemporalTrace};
 use ix_trace_rs::implements;
 
 mod fairness;
@@ -173,15 +175,18 @@ pub fn behaviour_valuations(
                         state_key: state.key.clone(),
                     })
                     .collect();
-                let prefix: Vec<fsl_replay_base::model_check::counterexample::ModelStep> = transitions
-                    .iter()
-                    .zip(states.iter().skip(1))
-                    .map(|(transition, post)| fsl_replay_base::model_check::counterexample::ModelStep {
-                        transition: transition.clone(),
-                        post_state: post.key.clone(),
-                        delay: None,
-                    })
-                    .collect();
+                let prefix: Vec<fsl_replay_base::model_check::counterexample::ModelStep> =
+                    transitions
+                        .iter()
+                        .zip(states.iter().skip(1))
+                        .map(|(transition, post)| {
+                            fsl_replay_base::model_check::counterexample::ModelStep {
+                                transition: transition.clone(),
+                                post_state: post.key.clone(),
+                                delay: None,
+                            }
+                        })
+                        .collect();
                 let mut replayed = ReplayedLetters {
                     system,
                     letters,
@@ -264,35 +269,67 @@ pub fn behaviour_valuations(
 /// counting only the protocol transitions that contribute temporal distance.
 ///
 /// # Errors
-/// Returns a replay refusal for invalid binding, steps, or a supplied loop.
+/// Returns an outer instancing or accounting error, or an inner replay
+/// refusal for invalid binding, steps, or a supplied loop.
 #[implements("FR-941-AC-4")]
 pub fn evaluate_protocol_trace<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     payload: &TemporalCounterexample<ProtocolTransition>,
     clause: &CheckedTemporalClause,
-    letters: &dyn ModelLetters,
-    limits: ScalarLimits,
-) -> Result<ProtocolTraceEnd, ReplayRefusal> {
-    refuse_closure_alphabet(payload)?;
-    if payload.lasso.is_some() {
-        return Err(fault("a-finite-behaviour-has-no-loop"));
+    letters: &ClauseLetters<'_, '_>,
+    ledger: &PlanLedger,
+) -> Result<Result<ProtocolTraceEnd, ReplayRefusal>, PolicyStateError> {
+    if let Err(error) = refuse_closure_alphabet(payload) {
+        return Ok(Err(error));
     }
-    admitted_over(system.model(), clause, payload.over_binding.as_ref())?;
-    let positions = match replay_prefix_stopped(system, payload, &PROTOCOL_STEPS)? {
-        Ok((positions, _)) => positions,
-        Err(stop) => return Ok(ProtocolTraceEnd::Stopped(stop)),
+    if payload.lasso.is_some() {
+        return Ok(Err(fault("a-finite-behaviour-has-no-loop")));
+    }
+    let over = &clause.over().1;
+    if let (Some(binding), ValueType::Reference(_)) = (payload.over_binding.as_ref(), over) {
+        if !system
+            .model()
+            .finite_replay_contains(over, binding, ledger)?
+        {
+            return Ok(Err(refused(ModelTraceRefusal::OverBinding)));
+        }
+    }
+    let positions = match replay_prefix_stopped(system, payload, &PROTOCOL_STEPS) {
+        Err(refusal) => return Ok(Err(refusal)),
+        Ok(Ok((positions, _))) => positions,
+        Ok(Err(prefix::ProtocolStop::Expansion(stop))) => {
+            return Ok(Ok(ProtocolTraceEnd::Stopped(stop)))
+        }
+        Ok(Err(prefix::ProtocolStop::Accounting(stop))) => {
+            if let Some(cause) = ledger
+                .meter()
+                .cancel()
+                .and_then(filament_exact::Cancel::cause)
+            {
+                return Err(PolicyStateError::Cancelled(cause));
+            }
+            return Err(PolicyStateError::Accounting(stop));
+        }
     };
     let trace = TemporalTrace::Finite {
         len: position_of(positions.len()),
     };
-    let mut replayed = replayed_letters(system, payload, &positions, letters)?;
-    let mut meter = Meter::new(limits);
-    let outcome = evaluate_with_enabledness(clause, trace, &mut replayed, &mut meter);
-    Ok(ProtocolTraceEnd::Evaluated(Box::new(ProtocolTraceRun {
-        outcome,
-        undefined: replayed.undefined.take(),
-        positions: positions.len(),
-    })))
+    let mut replayed = match replayed_letters(system, payload, &positions, letters) {
+        Ok(replayed) => replayed,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    // Reconstruction above can acquire the model ledger. Only the temporal
+    // kernel and concrete ClauseLetters borrow it here. Atom, activation
+    // and capture reads take this same mutable meter, and package occurrence
+    // checks borrow the separate native-join budget.
+    let outcome = evaluate_with_enabledness(clause, trace, &mut replayed, &mut ledger.meter());
+    Ok(Ok(ProtocolTraceEnd::Evaluated(Box::new(
+        ProtocolTraceRun {
+            outcome,
+            undefined: replayed.undefined.take(),
+            positions: positions.len(),
+        },
+    ))))
 }
 
 fn admitted_over(
