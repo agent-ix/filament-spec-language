@@ -2029,6 +2029,7 @@ impl PlanRules for CheckedPlanReader<'_> {
         "FSpec-FR-808-AC-2",
         "FSpec-FR-808-AC-3"
     )]
+    #[implements("FR-1012-AC-19", "FSpec-FR-802-AC-6")]
     fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop> {
         self.poll_cancellation()?;
         self.last_objective_nan = false;

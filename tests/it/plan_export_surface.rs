@@ -2366,6 +2366,7 @@ fn the_canonical_exploration_pins_stopped_counts() {
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-2")]
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-3")]
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-5")]
+#[trace("FR-1012-AC-19", "FSpec-FR-802-AC-6")]
 fn timed_plans_carry_exact_delays() {
     let (_, value) = fixture("timed-tick", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
