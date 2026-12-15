@@ -273,6 +273,9 @@ pub(crate) fn stop_cause(
     stop: RuleStop,
 ) -> PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete> {
     match stop {
+        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
+            PlanStopCause::MeterIncomplete(original)
+        }
         RuleStop::NativePolicy(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativePolicy(original))),
         )),
@@ -335,6 +338,9 @@ pub(crate) fn checker_stop_cause(
 
     match stop {
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
+            Failure::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
+                return PlanStopCause::MeterIncomplete(original);
+            }
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
             }
@@ -402,6 +408,66 @@ mod tests {
     use super::{NativePlanOperations, PlanOperations};
     use fsl_replay::plan_certificate::CheckedPlanReader;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
+    fn native_policy_denials_keep_original_meter_payload_on_both_stop_routes() {
+        use filament_exact::{Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits};
+        use fsl_eval::automaton::PolicyStateError;
+        use fsl_replay::{PlanCertificateCheckFailure, PlanCertificateCheckStop};
+
+        for checker in [false, true] {
+            for kind in [LimitKind::WorkUnits, LimitKind::ResultUnits] {
+                let mut meter = Meter::new(ScalarLimits {
+                    work_units: 5,
+                    result_units: 7,
+                    ..ScalarLimits::default()
+                });
+                meter
+                    .charge(
+                        Charge::new(ChargePoint::ModelCandidate)
+                            .work(Integer::from(2_u64))
+                            .results(3),
+                    )
+                    .expect("the original prefix is admitted");
+                let (charge, bound, consumed, next) = match kind {
+                    LimitKind::WorkUnits => (
+                        Charge::new(ChargePoint::GraphEdge).work(Integer::from(4_u64)),
+                        5,
+                        2,
+                        4_u64,
+                    ),
+                    LimitKind::ResultUnits => {
+                        (Charge::new(ChargePoint::GraphEdge).results(5), 7, 3, 5_u64)
+                    }
+                    _ => unreachable!("only the two cumulative counters are listed"),
+                };
+                let original = meter.charge(charge).expect_err("the next charge is unpaid");
+                let stopped = if checker {
+                    super::checker_stop_cause(PlanCertificateCheckStop::NativeFailure(Box::new(
+                        PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Accounting(
+                            original,
+                        )),
+                    )))
+                } else {
+                    super::stop_cause(super::RuleStop::NativePolicy(PolicyStateError::Accounting(
+                        original,
+                    )))
+                };
+                let super::PlanStopCause::MeterIncomplete(actual) = stopped else {
+                    panic!(
+                        "the original meter denial stays incomplete on both routes: {stopped:?}"
+                    );
+                };
+                assert_eq!(actual.limit_kind, kind);
+                assert_eq!(actual.limit, bound);
+                assert_eq!(actual.consumed, consumed);
+                assert_eq!(actual.next_charge, Integer::from(next));
+                assert_eq!(actual.charge_point, ChargePoint::GraphEdge);
+            }
+        }
+    }
+
     #[test]
     #[trace("FR-090-AC-27")]
     fn retained_plan_and_rule_stops_keep_the_original_conjunction_cause() {
