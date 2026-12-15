@@ -7,6 +7,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 #[test]
+#[trace("FR-577-AC-37")]
 fn kept_contracts_exclude_precondition_range_transfer_through_public_commands() {
     let mut failures = Vec::new();
     for (name, parameter, pre, difference, guarded) in [
@@ -183,6 +184,7 @@ fn kept_contracts_exclude_precondition_range_transfer_through_public_commands() 
 }
 
 #[test]
+#[trace("FR-577-AC-37")]
 fn guarded_abstraction_shop_fixture_is_admitted_through_the_public_run_command() {
     let directory = tempfile::tempdir().unwrap();
     let shop =
