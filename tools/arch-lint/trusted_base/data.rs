@@ -47,6 +47,7 @@ const CLASSES: Classes = Classes {
         "refinement/**",
         "model_check/refinement_replay.rs",
         "model_check/refinement_replay/subject.rs",
+        "model_check/refinement_replay/initial_hypotheses.rs",
         "model_check/refinement_replay/initial_verdict_tests.rs",
         "contract_check.rs",
         "contract_check/**",
