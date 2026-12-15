@@ -594,10 +594,9 @@ pub fn package_hyper_clause(
         return Err(Shape);
     }
     let (body, operators) = super::temporal_clause::package::package_formula(&form.formula)?;
-    // FR-173 over the package facts, as S3 classifies them: a form with a
-    // fairness set has no package form read yet, so only HP-2, HP-3, HP-5
-    // and HP-6 are rebuilt.
-    if quantifiers.iter().any(|q| !q.fairness().is_empty()) {
+    if (form.profile != TemporalProfile::InfiniteTrace || !form.align_skip.is_empty())
+        && quantifiers.iter().any(|q| !q.fairness().is_empty())
+    {
         return Err(Shape);
     }
     let safety =
@@ -606,18 +605,6 @@ pub fn package_hyper_clause(
     if matches!(hyper_form, HyperForm::Other { .. }) {
         return Err(Shape);
     }
-    let package_quantifiers: Vec<PackageHyperQuantifier> = quantifiers
-        .iter()
-        .map(|q| PackageHyperQuantifier {
-            variable: q.variable().to_owned(),
-            kind: match q.kind() {
-                provider::QuantifierKind::Forall => QuantifierKind::Forall,
-                provider::QuantifierKind::Exists => QuantifierKind::Exists,
-            },
-            alias: q.model_alias().to_owned(),
-            fairness: q.fairness().to_vec(),
-        })
-        .collect();
     let mut package_mu_universal = Vec::new();
     let mut package_mu_existential = Vec::new();
     let mut normal_universal = Vec::new();
@@ -633,7 +620,10 @@ pub fn package_hyper_clause(
         {
             return Err(Shape);
         }
-        let existential = conjunct.reads_existential(&package_quantifiers);
+        let existential = quantifiers.iter().any(|q| {
+            q.kind() == provider::QuantifierKind::Exists
+                && variables.iter().any(|variable| variable == q.variable())
+        });
         let step = construct::package_step_predicate(
             variables,
             conjunct.slots.clone(),
@@ -687,6 +677,7 @@ pub fn package_hyper_clause(
         return Err(Shape);
     }
     let atom_count = package_atoms.len();
+    let prefix = identity_prefix(&quantifiers);
     let mut seen = BTreeSet::new();
     let mut expected = Vec::new();
     let mut previous_class = None;
@@ -707,9 +698,9 @@ pub fn package_hyper_clause(
         }
         let first = indices[0];
         if previous_class.is_some_and(|previous| previous >= first)
-            || indices
-                .iter()
-                .any(|index| quantifiers[*index].model_alias() != quantifiers[first].model_alias())
+            || indices.iter().any(|index| {
+                prefix[*index].1 != prefix[first].1 || prefix[*index].2 != prefix[first].2
+            })
         {
             return Err(Shape);
         }
@@ -744,10 +735,7 @@ pub fn package_hyper_clause(
     let identity = construct::hyper_identity_with_package_steps(
         aliases,
         parameters.clone(),
-        quantifiers
-            .iter()
-            .map(|q| (q.kind(), q.model_alias().to_owned(), q.fairness().to_vec()))
-            .collect(),
+        prefix,
         mu_universal_bytes,
         mu_existential_bytes,
         align_operations.clone(),
@@ -3768,6 +3756,25 @@ fn same_set(first: &[FairnessConstraint], second: &[FairnessConstraint]) -> bool
         && second.iter().all(|constraint| first.contains(constraint))
 }
 
+/// The checked prefix preserves written order. Only identity orders the
+/// constraints within each quantifier, independently of its neighbours.
+fn identity_prefix(
+    quantifiers: &[CheckedQuantifier],
+) -> Vec<(provider::QuantifierKind, String, Vec<FairnessConstraint>)> {
+    quantifiers
+        .iter()
+        .map(|quantifier| {
+            let mut fairness = quantifier.fairness().to_vec();
+            fairness.sort_unstable();
+            (
+                quantifier.kind(),
+                quantifier.model_alias().to_owned(),
+                fairness,
+            )
+        })
+        .collect()
+}
+
 fn identity(
     aliases: &[String],
     parameters: &[ObjectParameter],
@@ -3780,18 +3787,7 @@ fn identity(
     filament_checked::construct::hyper_identity(
         aliases.to_vec(),
         parameters.to_vec(),
-        quantifiers
-            .iter()
-            .map(|quantifier| {
-                let mut fairness = quantifier.fairness().to_vec();
-                fairness.sort();
-                (
-                    quantifier.kind(),
-                    quantifier.model_alias().to_owned(),
-                    fairness,
-                )
-            })
-            .collect(),
+        identity_prefix(quantifiers),
         encode_conjuncts(match_expression, mu_universal, Swap(None, None)).0,
         encode_conjuncts(match_expression, mu_existential, Swap(None, None)).0,
         align_skip.to_vec(),

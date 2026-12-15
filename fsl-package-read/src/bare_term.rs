@@ -290,7 +290,10 @@ struct FormResolution<'n, 'a, W: FormWork> {
     work: &'a mut W,
 }
 
-trait FairnessWork {
+pub(crate) trait FairnessWork {
+    fn inspect(&mut self, _: &CheckedNodeId) -> Result<(), Self::Error> {
+        Ok(())
+    }
     type Error: From<BareClauseRefusal>;
     fn visit(&mut self) -> Result<(), Self::Error>;
     fn items(&mut self, count: usize) -> Result<(), Self::Error>;
@@ -513,13 +516,40 @@ impl<'p> BarePackage<'p> {
         ) -> Result<T, W::Error>,
     ) -> Result<Vec<T>, W::Error> {
         let malformed = || BareClauseRefusal::from(fault("fairness-member-is-admitted"));
-        let (_, identities) = self.witness().map_err(BareClauseRefusal::from)?;
         let CheckedTerm::Application { arguments, .. } = term else {
             return Err(malformed().into());
         };
         let [_, _, _, _, CheckedTerm::Aggregate { members, .. }, _] = arguments.as_slice() else {
             return Err(malformed().into());
         };
+        self.read_fairness_members(
+            declaration,
+            members,
+            work,
+            allow_protocol,
+            |node, _, name, owner, constraint, work| retain(node, name, owner, constraint, work),
+        )
+    }
+
+    /// Resolve both clause members and quantifier tails through the admitted
+    /// structural declaration and its joined exact object identity.
+    pub(crate) fn read_fairness_members<'a, W: FairnessWork, T>(
+        &'a self,
+        declaration: &CheckedNodeId,
+        members: &[CheckedTerm],
+        work: &mut W,
+        allow_protocol: bool,
+        mut retain: impl FnMut(
+            &CheckedNodeId,
+            &str,
+            &str,
+            &'a EffectiveId,
+            FairnessConstraint,
+            &mut W,
+        ) -> Result<T, W::Error>,
+    ) -> Result<Vec<T>, W::Error> {
+        let malformed = || BareClauseRefusal::from(fault("fairness-member-is-admitted"));
+        let (_, identities) = self.witness().map_err(BareClauseRefusal::from)?;
         work.items(members.len())?;
         let mut fairness = Vec::with_capacity(members.len());
         for member in members {
@@ -527,6 +557,7 @@ impl<'p> BarePackage<'p> {
             let CheckedTerm::Reference { target } = member else {
                 return Err(malformed().into());
             };
+            work.inspect(target)?;
             let Some(CheckedTerm::Application { operation, .. }) = self.package().term(target)
             else {
                 return Err(malformed().into());
@@ -555,6 +586,7 @@ impl<'p> BarePackage<'p> {
                 }
                 .into());
             };
+            work.inspect(context)?;
             let structural = self
                 .package()
                 .structural_key(context)
@@ -562,15 +594,16 @@ impl<'p> BarePackage<'p> {
             let mut declaring = None;
             for row in identities.declaration_rows() {
                 work.visit()?;
+                work.inspect(structural)?;
                 if row.structural_node == *structural {
                     let SelectedExactIdentity::Object(owner) = &row.exact_identity else {
                         return Err(malformed().into());
                     };
-                    declaring = Some(owner);
+                    declaring = Some((owner, row.selected_document.as_ref()));
                     break;
                 }
             }
-            let declaring = declaring.ok_or_else(malformed)?;
+            let (declaring, document) = declaring.ok_or_else(malformed)?;
             work.effective(declaring)?;
             work.text(name)?;
             let constraint = FairnessConstraint::new(
@@ -584,7 +617,9 @@ impl<'p> BarePackage<'p> {
                     CheckedFairnessGranularity::Each => FairnessGranularity::Each,
                 },
             );
-            fairness.push(retain(structural, name, declaring, constraint, work)?);
+            fairness.push(retain(
+                structural, document, name, declaring, constraint, work,
+            )?);
         }
         Ok(fairness)
     }

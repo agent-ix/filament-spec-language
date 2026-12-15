@@ -2082,14 +2082,8 @@ impl<'p> PackageModelInput<'p> {
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         position_limit: u64,
     ) -> Result<filament_checked::model::hyper::CheckedHyperClause, PendingClauseForm> {
-        let mut form = self
-            .package
-            .hyper_clause_form(claim)
-            .map_err(PendingClauseForm::Read)?;
-        form.bind_populations(&self.model);
-        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
+        self.rebuild_hyper_clause(claim, position_limit)
             .map(|(clause, _facts)| clause)
-            .map_err(PendingClauseForm::Build)
     }
 
     /// Rebuild a package hyper clause as a paired provider evaluator value
@@ -2105,16 +2099,48 @@ impl<'p> PackageModelInput<'p> {
         ),
         PendingClauseForm,
     > {
-        let mut form = self
-            .package
-            .hyper_clause_form(claim)
-            .map_err(PendingClauseForm::Read)?;
-        form.bind_populations(&self.model);
-        let (clause, facts) =
-            fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
-                .map_err(PendingClauseForm::Build)?;
+        let (clause, facts) = self.rebuild_hyper_clause(claim, position_limit)?;
         let source = fsl_semantics::source::hyper_clause_metadata(&clause, &facts, claim.node());
         Ok((clause, source))
+    }
+
+    fn rebuild_hyper_clause(
+        &self,
+        claim: &OccurrenceKey,
+        position_limit: u64,
+    ) -> Result<
+        (
+            filament_checked::model::hyper::CheckedHyperClause,
+            fsl_semantics::source::HyperClauseFacts,
+        ),
+        PendingClauseForm,
+    > {
+        // Strict admission checks visibility, which includes inherited names.
+        // The fairness key must name the declaring owner itself.
+        let mut exact = true;
+        let mut form = self
+            .package
+            .hyper_clause_form_with_owner_check(claim, |owner, name, charge| {
+                charge(1, 0)?;
+                let mut matches = 0_usize;
+                for row in self.operations.declared_by(owner) {
+                    charge(1 + row.name().len().min(name.len()), 0)?;
+                    if row.name() == name {
+                        matches += 1;
+                    }
+                }
+                exact &= matches == 1;
+                Ok(())
+            })
+            .map_err(PendingClauseForm::Read)?;
+        if !exact {
+            return Err(PendingClauseForm::Build(
+                fsl_semantics::source::PackageClauseRefusal::Shape,
+            ));
+        }
+        form.bind_populations(&self.model);
+        fsl_semantics::source::package_hyper_clause(form, self.world.types(), position_limit)
+            .map_err(PendingClauseForm::Build)
     }
 
     /// FR-940 "Package form of a state-graph claim": the state-graph claim

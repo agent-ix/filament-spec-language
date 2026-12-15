@@ -25,10 +25,27 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 
 use super::{FormulaOperation, FORMULA_VISITS};
+use crate::bare_term::FairnessWork;
 use crate::protocol_view::{group_member, reference, text};
 use crate::{BareClauseRefusal, BarePackage};
 
 type Nodes<'p> = BTreeMap<&'p CheckedNodeId, &'p CheckedSemanticNodeV2>;
+
+/// A selected wrapper and its resolved prefix. The body uses the same
+/// claim, model identities and cumulative work as its quantifiers.
+struct HyperBody<'p> {
+    node: &'p CheckedSemanticNodeV2,
+    nodes: Nodes<'p>,
+    over: &'p CheckedTerm,
+    formula_root: &'p CheckedNodeId,
+    profile: TemporalProfile,
+    name: String,
+    span: fsl_foundation::Span,
+    aliases: Vec<String>,
+    subject_models: BTreeMap<String, Arc<str>>,
+    quantifiers: Vec<PackageHyperQuantifier>,
+    declared_parameters: Vec<(String, &'p CheckedNodeId, filament_exact::EffectiveId)>,
+}
 
 #[implements("FR-173-AC-2", "FR-940-AC-17")]
 fn package_body_is_safety(
@@ -156,26 +173,19 @@ fn slot(name: &str) -> Option<(String, String)> {
 
 impl BarePackage<'_> {
     #[implements("FR-173-AC-3", "FR-940-AC-16")]
-    fn hyper_subjects<'a>(
+    fn hyper_subjects(
         &self,
         claim: &OccurrenceKey,
-        node: &'a CheckedSemanticNodeV2,
-        nodes: &Nodes<'a>,
-    ) -> Result<
-        (
-            Vec<String>,
-            BTreeMap<String, &'a CheckedNodeId>,
-            BTreeMap<String, Arc<str>>,
-        ),
-        BareClauseRefusal,
-    > {
+        node: &CheckedSemanticNodeV2,
+        nodes: &Nodes<'_>,
+    ) -> Result<(Vec<String>, BTreeMap<String, Arc<str>>), BareClauseRefusal> {
         let selected_models = self.model_selections();
         let selected_identities: BTreeSet<&str> = selected_models
             .iter()
             .map(|model| model.identity.as_str())
             .collect();
         let mut aliases = Vec::new();
-        let mut subject_roots = BTreeMap::new();
+        // Each alias selects one model, even when several aliases share a root.
         let mut subject_models = BTreeMap::new();
         // An alias may repeat an identity, so allocate once per root.
         let mut model_identities: BTreeMap<&CheckedNodeId, Arc<str>> = BTreeMap::new();
@@ -202,14 +212,12 @@ impl BarePackage<'_> {
                     identity
                 }
             };
-            if subject_roots.insert(alias.to_owned(), root).is_some()
-                || subject_models.insert(alias.to_owned(), identity).is_some()
-            {
+            if subject_models.insert(alias.to_owned(), identity).is_some() {
                 return Err(malformed(claim));
             }
             aliases.push(alias.to_owned());
         }
-        Ok((aliases, subject_roots, subject_models))
+        Ok((aliases, subject_models))
     }
 
     /// Read the temporal profile of a selected hyper clause without building
@@ -313,10 +321,27 @@ impl BarePackage<'_> {
     /// A missing occurrence or inconsistent slot is `MalformedNode`; a
     /// source-checked feature this form does not read is `Pending`.
     #[implements("FR-173-AC-3", "FR-940-AC-16")]
-    #[ix_trace_rs::string_edge]
     pub fn hyper_clause_form(
         &self,
         claim: &OccurrenceKey,
+    ) -> Result<PackageHyperForm, BareClauseRefusal> {
+        self.hyper_clause_form_with_owner_check(claim, |_, _, _| Ok(()))
+    }
+
+    /// Read the same package facts, lending the form's work and storage
+    /// allowance to the model input for its exact declaration table check.
+    ///
+    /// # Errors
+    /// Propagates the form reader's refusals and the check's first refusal.
+    #[ix_trace_rs::string_edge]
+    pub fn hyper_clause_form_with_owner_check(
+        &self,
+        claim: &OccurrenceKey,
+        mut check: impl FnMut(
+            filament_exact::EffectiveId,
+            &str,
+            &mut dyn FnMut(usize, usize) -> Result<(), BareClauseRefusal>,
+        ) -> Result<(), BareClauseRefusal>,
     ) -> Result<PackageHyperForm, BareClauseRefusal> {
         let package = self.package();
         let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
@@ -357,10 +382,11 @@ impl BarePackage<'_> {
             return Err(malformed(claim));
         };
         let formula_root = reference(formula).ok_or_else(|| malformed(claim))?;
-        let (aliases, subject_roots, subject_models) = self.hyper_subjects(claim, node, &nodes)?;
+        let (aliases, subject_models) = self.hyper_subjects(claim, node, &nodes)?;
         let quantifiers_term =
             group_member(&node.body, "quantifiers").ok_or_else(|| malformed(claim))?;
         let elements = members(quantifiers_term).ok_or_else(|| malformed(claim))?;
+        let mut budget = normal::new_budget(&node.node_id);
         let mut quantifiers = Vec::new();
         for entry in elements {
             let variable = group_member(entry, "variable")
@@ -369,22 +395,42 @@ impl BarePackage<'_> {
             let alias = group_member(entry, "alias")
                 .and_then(text)
                 .ok_or_else(|| malformed(claim))?;
-            if !subject_roots.contains_key(alias) {
-                return Err(malformed(claim));
-            }
+            let selected = subject_models.get(alias).ok_or_else(|| malformed(claim))?;
             let kind = match group_member(entry, "quantifier").and_then(text) {
                 Some("forall") => fsl_semantics::check::QuantifierKind::Forall,
                 Some("exists") => fsl_semantics::check::QuantifierKind::Exists,
                 _ => return Err(pending(&node.node_id, "hyper-quantifier-form")),
             };
-            if members(entry).ok_or_else(|| malformed(claim))?.len() != 3 {
-                return Err(pending(&node.node_id, "hyper-fairness"));
-            }
+            let tail = members(entry)
+                .and_then(|members| members.get(3..))
+                .ok_or_else(|| malformed(claim))?;
+            let fairness = if tail.is_empty() {
+                Vec::new()
+            } else {
+                let constraints = self.read_fairness_members(
+                    &node.node_id,
+                    tail,
+                    &mut budget,
+                    false,
+                    |_, document, name, owner, constraint, budget| {
+                        budget.charge(1 + selected.len().min(document.len()), 0)?;
+                        if document != selected.as_ref() {
+                            return Err(malformed(claim));
+                        }
+                        budget.effective(owner)?;
+                        check(owner.clone(), name, &mut |work, storage| {
+                            budget.charge(work, storage)
+                        })?;
+                        Ok(constraint)
+                    },
+                )?;
+                normal::fairness_set(constraints, &mut budget)?
+            };
             quantifiers.push(PackageHyperQuantifier {
                 variable: variable.to_owned(),
                 kind,
                 alias: alias.to_owned(),
-                fairness: Vec::new(),
+                fairness,
             });
         }
         let parameter_terms = group_member(&node.body, "parameters")
@@ -396,6 +442,47 @@ impl BarePackage<'_> {
             let model = reference(model).ok_or_else(|| malformed(claim))?;
             declared_parameters.push((name.to_owned(), model, self.protocol_role_model(model)?));
         }
+        let body = HyperBody {
+            declared_parameters,
+            node,
+            nodes,
+            over,
+            formula_root,
+            profile,
+            name: row.name.as_ref().to_owned(),
+            span: fsl_foundation::Span {
+                start: usize::try_from(row.declaration_region.start)
+                    .map_err(|_| malformed(claim))?,
+                end: usize::try_from(row.declaration_region.end).map_err(|_| malformed(claim))?,
+            },
+            aliases,
+            subject_models,
+            quantifiers,
+        };
+        self.hyper_body(claim, body, &mut budget)
+    }
+
+    #[ix_trace_rs::string_edge]
+    fn hyper_body(
+        &self,
+        claim: &OccurrenceKey,
+        body: HyperBody<'_>,
+        budget: &mut normal::Budget<'_>,
+    ) -> Result<PackageHyperForm, BareClauseRefusal> {
+        let HyperBody {
+            node,
+            nodes,
+            over,
+            formula_root,
+            profile,
+            name,
+            span,
+            aliases,
+            subject_models,
+            quantifiers,
+            declared_parameters,
+        } = body;
+        let package = self.package();
         let uses = super::subject::formula_graph_of(package, formula_root)
             .map_err(|_| malformed(claim))?;
         let mut formula = Vec::with_capacity(uses.len());
@@ -434,13 +521,7 @@ impl BarePackage<'_> {
                         graph.key(expression).map_err(|_| malformed(claim))?,
                         0,
                     ));
-                    let region = &row.declaration_region;
-                    PackageFormulaNode::Holds {
-                        span: fsl_foundation::Span {
-                            start: usize::try_from(region.start).map_err(|_| malformed(claim))?,
-                            end: usize::try_from(region.end).map_err(|_| malformed(claim))?,
-                        },
-                    }
+                    PackageFormulaNode::Holds { span }
                 }
                 FormulaOperation::Not => PackageFormulaNode::Not(operand(0)?),
                 FormulaOperation::And => PackageFormulaNode::And(operand(0)?, operand(1)?),
@@ -653,7 +734,7 @@ impl BarePackage<'_> {
         for (conjunct, normal) in match_conjuncts.iter_mut().zip(conjunct_normals) {
             conjunct.normal = normal;
         }
-        let (normal_body, copy_group) = normal::copy_group(
+        let (normal_body, copy_group) = normal::copy_group_with_budget(
             inputs,
             &formula,
             &atoms,
@@ -661,14 +742,11 @@ impl BarePackage<'_> {
             &quantifiers,
             &conjunct_inputs,
             claim,
+            budget,
         )?;
         Ok(PackageHyperForm {
-            name: row.name.as_ref().to_owned(),
-            span: fsl_foundation::Span {
-                start: usize::try_from(row.declaration_region.start)
-                    .map_err(|_| malformed(claim))?,
-                end: usize::try_from(row.declaration_region.end).map_err(|_| malformed(claim))?,
-            },
+            name,
+            span,
             occurrence: claim.clone(),
             profile,
             aliases,
