@@ -38,6 +38,9 @@ use crate::property_automata::accepts;
 const VALUE: &str = "filament.value.complete/v1";
 const TIMED: &str = "filament.temporal.timed/v1";
 
+#[path = "timed_clause_activations.rs"]
+mod timed_clause_activations;
+
 #[path = "timed_automaton_checked_formulas.rs"]
 mod timed_automaton_checked_formulas;
 
