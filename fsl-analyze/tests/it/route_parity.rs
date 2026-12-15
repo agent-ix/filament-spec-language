@@ -444,6 +444,14 @@ fn imported_ensures_are_not_silently_dropped_by_the_package_route() {
 
 #[trace("FR-940-AC-85")]
 #[test]
+fn imported_first_false_member_wins_in_authored_order() {
+    // Conditionpre2 and Conditionpost2 precede their lexically earlier siblings.
+    imported::check(&["self.value > 0", "false"], &[], Blocked(Requires, 0));
+    imported::check(&[], &["self.value = 0", "false"], Blocked(Ensures, 0));
+}
+
+#[trace("FR-940-AC-85")]
+#[test]
 fn imported_conditions_read_the_actual_pre_and_post_values() {
     imported::check(
         &["self.value = 0"],
