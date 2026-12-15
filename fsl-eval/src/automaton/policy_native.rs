@@ -8,6 +8,8 @@ use filament_exact::{
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval_kernel::policy_budget::Budget;
 
+use ix_trace_rs::implements;
+
 use super::PolicyStateError;
 use crate::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem};
 
@@ -15,6 +17,7 @@ use crate::simulation::model::{ModelKeyBudget, ModelKeyError, ModelSimState, Mod
 ///
 /// # Errors
 /// Original session accounting, cancellation or native copy refusal.
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub fn copy_policy_trace(
     system: &ModelSystem<'_>,
     states: &[ModelSimState],
@@ -36,6 +39,7 @@ pub fn copy_policy_trace(
 ///
 /// # Errors
 /// Original session accounting, cancellation or native copy refusal.
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub fn append_policy_state(
     system: &ModelSystem<'_>,
     states: &mut Vec<ModelSimState>,
@@ -58,6 +62,7 @@ pub fn append_policy_state(
 ///
 /// # Errors
 /// Original session accounting, cancellation, allocation or native key refusal.
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 pub fn retain_policy_trace(
     system: &ModelSystem<'_>,
     policy: usize,
@@ -129,6 +134,7 @@ fn cancellation(system: &ModelSystem<'_>, meter: &Meter) -> Cancel {
         .unwrap_or_default()
 }
 
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
 fn native<T>(
     budget: &Budget<'_, PolicyStateError>,
     operation: impl FnOnce(&mut Admission<'_, '_>) -> Result<T, ModelKeyError>,
@@ -152,6 +158,7 @@ impl Admission<'_, '_> {
 }
 
 impl Reservation for Admission<'_, '_> {
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.0
             .reserve(bytes)
@@ -160,6 +167,7 @@ impl Reservation for Admission<'_, '_> {
 }
 
 impl IntegerDecimalBudget for Admission<'_, '_> {
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         self.0
             .pay(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(units)))
@@ -168,6 +176,7 @@ impl IntegerDecimalBudget for Admission<'_, '_> {
 }
 
 impl ModelKeyBudget for Admission<'_, '_> {
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
         self.0
             .pay(
@@ -177,6 +186,7 @@ impl ModelKeyBudget for Admission<'_, '_> {
             .map_err(|failure| self.original(failure))
     }
 
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn owned_storage(&mut self, units: u128) -> Result<(), ModelKeyError> {
         let bytes = usize::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?;
         self.reserve(bytes).map_err(|_| ModelKeyError::Denied)

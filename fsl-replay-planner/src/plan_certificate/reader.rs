@@ -1003,6 +1003,7 @@ impl<'a> CheckedPlanReader<'a> {
         }
     }
 
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn policy_stop(&mut self, error: PolicyStateError) -> RuleStop {
         match error {
             PolicyStateError::Accounting(incomplete) => {
@@ -1296,6 +1297,7 @@ impl<'a> CheckedPlanReader<'a> {
     }
 
     /// The states a policy monitor has read.
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn prefix(&mut self, monitor: &[u8]) -> Result<Vec<ModelSimState>, RuleStop> {
         let prefix = <[u8; 8]>::try_from(monitor).ok().and_then(|id| {
             self.traces
@@ -1317,6 +1319,7 @@ impl<'a> CheckedPlanReader<'a> {
     /// Policy `policy` after reading `state` following `prefix`: rejected
     /// when every continuation violates the clause (FSpec FR-803), else the
     /// id of the prefix it has now read.
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn advance(
         &mut self,
         policy: usize,
