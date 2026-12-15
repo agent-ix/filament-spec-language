@@ -122,10 +122,8 @@ pub(crate) fn settle_plan_step(
         Resolution::Settled(ResolvedItem::SettledClaim { record, .. }) => return Ok(Some(*record)),
         Resolution::Settled(_) => return Err(AnalyzeDocumentError::Fault.into()),
     };
-    let requested = capability_from_wire(&node.method.kind)
-        .ok_or(AnalyzeDocumentError::Fault)?;
-    if resolved.item.kind != requested
-        || !capability_applies_to_declaration(requested, family)
+    if capability_wire(resolved.item.kind) != node.method.kind
+        || !capability_applies_to_declaration(resolved.item.kind, family)
     {
         return Ok(None);
     }

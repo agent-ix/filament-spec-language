@@ -13,26 +13,163 @@ use ix_trace_rs::trace;
 fn authenticated_late_callable_preparation_never_rebuilds_an_ordinary_graph() {
     let mut declarations = String::new();
     for index in 0..32 {
-        declarations.push_str(&format!("function Earlier{index} using v(x: Int[0,2]): Boolean pure {{ x >= 0 }}\n"));
+        declarations.push_str(&format!(
+            "function Earlier{index} using v(x: Int[0,2]): Boolean pure {{ x >= 0 }}\n"
+        ));
     }
     declarations.push_str("function Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n");
     let complete = with_callable_source(u64::MAX, &declarations, |input, request, budget| {
         let selected = select(&input, &request).unwrap();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
-        input.prepare_selected_model_based_target(&request, &selected).unwrap();
-        assert_eq!(fsl_package_read::internal::read::wire_graph_build_count(), 0,
-            "cold preparation must reuse the validated owner and callable metadata");
-        assert_eq!(input.model_test_preparation.lock().unwrap().entries.len(), 1);
+        input
+            .prepare_selected_model_based_target(&request, &selected)
+            .unwrap();
+        assert_eq!(
+            fsl_package_read::internal::read::wire_graph_build_count(),
+            0,
+            "cold preparation must reuse the validated owner and callable metadata"
+        );
+        assert_eq!(
+            input.model_test_preparation.lock().unwrap().entries.len(),
+            1
+        );
         budget.lock().unwrap().consumed().work
     });
     with_callable_source(complete - 1, &declarations, |input, request, budget| {
         let selected = select(&input, &request).unwrap();
         fsl_package_read::internal::read::reset_wire_graph_build_count();
-        native_denial(input.prepare_selected_model_based_target(&request, &selected).unwrap_err());
-        assert_eq!(fsl_package_read::internal::read::wire_graph_build_count(), 0);
-        assert!(input.model_test_preparation.lock().unwrap().entries.is_empty());
+        native_denial(
+            input
+                .prepare_selected_model_based_target(&request, &selected)
+                .unwrap_err(),
+        );
+        assert_eq!(
+            fsl_package_read::internal::read::wire_graph_build_count(),
+            0
+        );
+        assert!(input
+            .model_test_preparation
+            .lock()
+            .unwrap()
+            .entries
+            .is_empty());
         assert!(budget.lock().unwrap().first_unpaid().is_some());
     });
+}
+
+fn imported_late_callable() -> (fsl_package_base::CheckedPackage, NodeKey) {
+    use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
+    let checked = |name: &str, body: &str, imports| {
+        let source = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{body}");
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            fsl_foundation::SourceIdentity::new("test", name),
+            "library.native",
+            source.as_bytes(),
+            fsl_cst::SyntaxLimits::default(),
+        )
+        .unwrap();
+        fsl_semantics::check::PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            name.to_owned(),
+            fsl_forms::build_unit(&parsed).unwrap(),
+            Vec::new(),
+            imports,
+        )
+        .unwrap()
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::value::S6aRewardEvaluator,
+        )
+        .unwrap()
+    };
+    let mut body = String::new();
+    for index in 0..32 {
+        body.push_str(&format!(
+            "function Earlier{index} using v(x: Int[0,2]): Boolean pure {{ x >= 0 }}\n"
+        ));
+    }
+    body.push_str("function Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n");
+    let graph = checked("lib", &body, Vec::new());
+    let selected = graph.function_identity("Target").unwrap();
+    let library = LibraryName::new("lib").unwrap();
+    let view = LibraryPackage {
+        library: library.clone(),
+        imports: Vec::new(),
+        exports: std::collections::BTreeMap::from([("Target".to_owned(), selected.clone())]),
+        model_correspondence: Vec::new(),
+    };
+    let dependency = std::sync::Arc::new(fsl_package_base::CheckedPackage::link(graph));
+    let imported = fsl_semantics::check::AdmittedImport {
+        identity: library.clone(),
+        view: ImportView::of(&view).unwrap(),
+        graph: dependency.shared_graph(),
+    };
+    let root = checked("fixture", "import \"lib\" as l;\nfunction Wrapper using v(x: Int[0,2]): Boolean pure { l::Target(x) }\n", vec![imported]);
+    let package = fsl_package::link_with(
+        root,
+        vec![fsl_package::Import {
+            identity: library,
+            package: dependency,
+        }],
+        fsl_package::EmitLimits::fixture(),
+    )
+    .unwrap();
+    (package, selected)
+}
+
+#[trace("FR-752-AC-26")]
+#[test]
+fn imported_late_callable_reuses_authenticated_owner_after_validation() {
+    let (package, identity) = imported_late_callable();
+    let complete = with_package_callable(
+        u64::MAX,
+        &package,
+        identity.clone(),
+        |input, request, budget| {
+            let selected = select(&input, &request).unwrap();
+            assert!(matches!(&selected, Selection::Value { owner, .. } if *owner > 0));
+            fsl_package_read::internal::read::reset_wire_graph_build_count();
+            input
+                .prepare_selected_model_based_target(&request, &selected)
+                .unwrap();
+            assert_eq!(
+                fsl_package_read::internal::read::wire_graph_build_count(),
+                0
+            );
+            assert_eq!(
+                input.model_test_preparation.lock().unwrap().entries.len(),
+                1
+            );
+            budget.lock().unwrap().consumed().work
+        },
+    );
+    with_package_callable(
+        complete - 1,
+        &package,
+        identity,
+        |input, request, budget| {
+            let selected = select(&input, &request).unwrap();
+            fsl_package_read::internal::read::reset_wire_graph_build_count();
+            native_denial(
+                input
+                    .prepare_selected_model_based_target(&request, &selected)
+                    .unwrap_err(),
+            );
+            assert_eq!(
+                fsl_package_read::internal::read::wire_graph_build_count(),
+                0
+            );
+            assert!(input
+                .model_test_preparation
+                .lock()
+                .unwrap()
+                .entries
+                .is_empty());
+            assert!(budget.lock().unwrap().first_unpaid().is_some());
+        },
+    );
 }
 
 fn with_callable<T>(
@@ -87,6 +224,23 @@ fn with_callable_source<T>(
             )
             .unwrap(),
     );
+    let identity = package
+        .checker_record()
+        .function_identity("Target")
+        .unwrap();
+    with_package_callable(work, &package, identity, run)
+}
+
+fn with_package_callable<T>(
+    work: u64,
+    package: &fsl_package_base::CheckedPackage,
+    identity: NodeKey,
+    run: impl FnOnce(
+        super::super::super::PackageModelInput<'_>,
+        ModelBasedTestRequest<'_>,
+        std::sync::Arc<std::sync::Mutex<NativeJoinBudget>>,
+    ) -> T,
+) -> T {
     let emit = fsl_package_base::EmitLimits::fixture();
     let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::original(emit)).unwrap();
     let domains = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
@@ -118,12 +272,7 @@ fn with_callable_source<T>(
     let input =
         input.with_reference_budget(std::sync::Arc::clone(&budget), IdentityLimits::default());
     let request = ModelBasedTestRequest {
-        clause: Some(
-            package
-                .checker_record()
-                .function_identity("Target")
-                .unwrap(),
-        ),
+        clause: Some(identity),
         profile: filament_semantic_value::selection::DefinitionRef::new(
             "agent-ix",
             "filament.simulation.sampler/v1",
