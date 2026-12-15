@@ -67,6 +67,9 @@ use fsl_foundation::source::SourceCoordinates;
 use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 
+mod neutral;
+pub use neutral::parse_neutral_document;
+
 /// The declared-unit name an `ix://filament/unit/<name>` reference names, `None`
 /// for a reference of any other form.
 #[ix_trace_rs::string_edge]

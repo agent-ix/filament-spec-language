@@ -102,27 +102,7 @@ pub fn parse_document(
 /// package reader to the returned value.
 #[implements("FR-056-AC-13", "FR-056-AC-14")]
 pub fn parse_neutral_document(bytes: &[u8]) -> Result<ModelPackageDocument, ModelRefusal> {
-    let text = std::str::from_utf8(bytes).map_err(|error| refusal(error.to_string()))?;
-    let parsed = agent_ix_semantic_ir::json::parse_rejecting_duplicates_with(
-        text,
-        agent_ix_semantic_ir::json::ReadLimits {
-            max_bytes: bytes.len(),
-            max_depth: None,
-        },
-    )
-    .map_err(|error| {
-        refusal(format!(
-            "package document is malformed JSON at byte {}: {}",
-            error.offset, error.message
-        ))
-    })?;
-    if let Some((pointer, inexact, lexeme)) = first_inexact_number(&parsed) {
-        return Err(noncanonical_number(pointer, inexact, lexeme));
-    }
-    let canonical = agent_ix_semantic_ir::json::try_to_canonical_string(&parsed)
-        .map_err(|error| refusal(error.to_string()))?;
-    let value = serde_json::from_str(&canonical).map_err(|error| refusal(error.to_string()))?;
-    Ok(ModelPackageDocument::from_value(value))
+    fsl_semantics::model::intake::parse_neutral_document(bytes)
 }
 
 /// Parses a package while retaining every typed reader refusal in reader order.
@@ -827,11 +807,9 @@ fn located_span(
             column: coordinate(column)?,
         })
     };
-    let span = point("startLine", "startColumn").map(|start| {
-        fsl_foundation::SourceCoordinates {
-            start,
-            end: point("endLine", "endColumn").unwrap_or(start),
-        }
+    let span = point("startLine", "startColumn").map(|start| fsl_foundation::SourceCoordinates {
+        start,
+        end: point("endLine", "endColumn").unwrap_or(start),
     });
     (artifact, span)
 }
@@ -891,19 +869,20 @@ fn fcd_refusal(
         && reference
             .as_deref()
             .is_some_and(|reference| model_member_exists(document, reference));
-    let unresolved_reference = matches!(
-        diagnostic.code,
-        "agent-ix.semantic-ir.UNRESOLVED_DIMENSION_REF"
-            | "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF"
-            | "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
-            | agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF
-            | agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF
-            | agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
-    ) || (matches!(
-        diagnostic.code,
-        agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
-            | agent_ix_semantic_ir::rules::UNRESOLVED_RELATIONSHIP_TARGET
-    ) && package_type_is_absent(document, &package, reference.as_deref()));
+    let unresolved_reference =
+        matches!(
+            diagnostic.code,
+            "agent-ix.semantic-ir.UNRESOLVED_DIMENSION_REF"
+                | "agent-ix.semantic-ir.UNRESOLVED_UNIT_REF"
+                | "agent-ix.semantic-ir.UNRESOLVED_FEATURE_REF"
+                | agent_ix_semantic_ir::constructs::UNRESOLVED_CONSTRUCT_REF
+                | agent_ix_semantic_ir::rules::DANGLING_CLAUSE_REF
+                | agent_ix_semantic_ir::rules::UNRESOLVED_OPTION_INNER
+        ) || (matches!(
+            diagnostic.code,
+            agent_ix_semantic_ir::rules::UNRESOLVED_TYPE_REF
+                | agent_ix_semantic_ir::rules::UNRESOLVED_RELATIONSHIP_TARGET
+        ) && package_type_is_absent(document, &package, reference.as_deref()));
     let unresolved_reference = unresolved_reference && !existing_redefinition;
 
     let (code, cause) = if diagnostic.code == "agent-ix.semantic-ir.DUPLICATE_IDENTITY" {
