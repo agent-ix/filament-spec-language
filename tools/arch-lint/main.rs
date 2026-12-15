@@ -62,7 +62,7 @@ fn usage() -> Error {
          arch-lint test-binary-size --fsl <path> [--list | --files]\n\
          arch-lint panic-ratchet --fsl <path> [--snapshot]\n\
          arch-lint duplicate-limits --fsl <path>\n\
-         arch-lint public-surface --fsl <path> [--snapshot | --refreeze]\n\
+         arch-lint public-surface --fsl <path> [--snapshot]\n\
          arch-lint discarded-error-ratchet --fsl <path>\n\
          arch-lint trace-ids --fsl <path>\n\
          arch-lint route-lint --fsl <path>\n\
@@ -656,14 +656,8 @@ fn run_root_size_ratchet(mut args: Vec<String>) -> Result<(String, bool)> {
 fn run_public_surface(mut args: Vec<String>) -> Result<(String, bool)> {
     let root = require(&mut args, "--fsl")?;
     let snapshot = take_bool(&mut args, "--snapshot");
-    let refreeze = take_bool(&mut args, "--refreeze");
-    if !args.is_empty() || (snapshot && refreeze) {
+    if !args.is_empty() {
         return Err(usage());
-    }
-    if refreeze {
-        let summary = arch_lint::public_surface::refreeze(&root)
-            .map_err(|message| Error::new(Code::InvalidMetadata, message))?;
-        return Ok((format!("public-surface: regenerated baseline and origin from {} canonical unused items ({} test-only, {} no foreign reference)\n", summary.unused, summary.test_only, summary.no_foreign), true));
     }
     if snapshot {
         let snapshot = arch_lint::public_surface::baseline_snapshot(&root)
@@ -935,20 +929,55 @@ mod tests {
 
     #[test]
     #[trace("FR-060-AC-11")]
-    fn public_surface_refreeze_and_snapshot_are_mutually_exclusive() {
-        let root = tempfile::tempdir().expect("root");
-        let error = run_public_surface(vec![
-            "--fsl".into(),
-            root.path().to_string_lossy().into_owned(),
-            "--snapshot".into(),
-            "--refreeze".into(),
-        ])
-        .expect_err("conflicting output modes");
-        assert_eq!(error.code, Code::Usage);
-        assert!(
-            !root.path().join("tools").exists(),
-            "invalid modes cannot write metadata"
-        );
+    fn public_surface_retired_refreeze_refuses_growth_and_substitution() {
+        for source in [
+            "pub struct Original; pub struct Fresh;",
+            "pub struct Replacement;",
+        ] {
+            let root = tempfile::tempdir().expect("root");
+            write(
+                root.path(),
+                "Cargo.toml",
+                "[workspace]\nmembers=[\"provider\"]\nresolver=\"2\"\n",
+            );
+            write(
+                root.path(),
+                "provider/Cargo.toml",
+                "[package]\nname=\"provider\"\nversion=\"0.1.0\"\nedition=\"2021\"\n",
+            );
+            write(root.path(), "provider/src/lib.rs", source);
+            let baseline = "baseline\tprovider\tstruct\tOriginal\n";
+            let origin = "origin\tprovider\tstruct\tOriginal\n";
+            write(
+                root.path(),
+                "tools/arch-lint/public-surface.baseline",
+                baseline,
+            );
+            write(root.path(), "tools/arch-lint/public-surface.origin", origin);
+            for snapshot in [false, true] {
+                let mut args = vec![
+                    "--fsl".into(),
+                    root.path().to_string_lossy().into_owned(),
+                    "--refreeze".into(),
+                ];
+                if snapshot {
+                    args.push("--snapshot".into());
+                }
+                let error = run_public_surface(args)
+                    .expect_err("retired writer cannot reset any inventory");
+                assert_eq!(error.code, Code::Usage);
+                assert_eq!(
+                    fs::read_to_string(root.path().join("tools/arch-lint/public-surface.baseline"))
+                        .unwrap(),
+                    baseline
+                );
+                assert_eq!(
+                    fs::read_to_string(root.path().join("tools/arch-lint/public-surface.origin"))
+                        .unwrap(),
+                    origin
+                );
+            }
+        }
     }
 
     fn write(root: &Path, relative: &str, contents: &str) {
