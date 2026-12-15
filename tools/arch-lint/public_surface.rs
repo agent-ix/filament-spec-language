@@ -1666,7 +1666,7 @@ fn collect_api_items(
     modules: &mut ModuleIndex,
 ) -> Result<(), String> {
     let src_root = lib_root.parent().unwrap_or(&package.root);
-    let active = active_source_files(workspace_root, lib_root)?;
+    let active = active_source_files_with_mode(workspace_root, lib_root, false, true)?;
     let mut resolution_files = BTreeSet::new();
     let sources = source_files(workspace_root, src_root, false)?
         .into_iter()
@@ -1758,11 +1758,12 @@ struct ActiveSources<'a> {
     files: BTreeSet<PathBuf>,
     open: BTreeSet<PathBuf>,
     include_tests: bool,
+    include_support: bool,
 }
 
 #[implements("FR-060-AC-11", "FR-356-AC-10")]
 fn active_source_files(root: &Path, target: &Path) -> Result<BTreeSet<PathBuf>, String> {
-    active_source_files_with_mode(root, target, false)
+    active_source_files_with_mode(root, target, false, false)
 }
 
 #[implements("FR-060-AC-10", "FR-060-AC-11")]
@@ -1770,7 +1771,7 @@ fn active_source_files_including_tests(
     root: &Path,
     target: &Path,
 ) -> Result<BTreeSet<PathBuf>, String> {
-    active_source_files_with_mode(root, target, true)
+    active_source_files_with_mode(root, target, true, true)
 }
 
 #[implements("FR-060-AC-10", "FR-060-AC-11", "FR-356-AC-10")]
@@ -1778,12 +1779,14 @@ fn active_source_files_with_mode(
     root: &Path,
     target: &Path,
     include_tests: bool,
+    include_support: bool,
 ) -> Result<BTreeSet<PathBuf>, String> {
     let mut sources = ActiveSources {
         root,
         files: BTreeSet::new(),
         open: BTreeSet::new(),
         include_tests,
+        include_support,
     };
     match walk(
         &mut sources,
@@ -1833,7 +1836,10 @@ impl Walk for ActiveSources<'_> {
                     Ok(syntax) => syntax,
                     Err(error) => return ControlFlow::Break(error),
                 };
-                if self.include_tests || !test_syntax(&syntax.attrs) {
+                if self.include_tests
+                    || (!crate::walk::has_cfg_test(&syntax.attrs)
+                        && (self.include_support || !has_test_support(&syntax.attrs)))
+                {
                     children.push(ActiveSourceNode::Items {
                         location,
                         items: syntax.items,
@@ -1848,7 +1854,12 @@ impl Walk for ActiveSources<'_> {
                 }));
             }
             ActiveSourceNode::Item { location, item } => {
-                if !self.include_tests && item_attributes(&item).is_some_and(test_syntax) {
+                if !self.include_tests
+                    && item_attributes(&item).is_some_and(|attributes| {
+                        crate::walk::has_cfg_test(attributes)
+                            || (!self.include_support && has_test_support(attributes))
+                    })
+                {
                     return ControlFlow::Continue(None);
                 }
                 match *item {
