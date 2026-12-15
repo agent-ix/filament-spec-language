@@ -7492,7 +7492,7 @@ mod tests {
             r#"{"function":"f","arguments":[],"accounting":{"integer_bits":1,
             "decimal_digits":2,"scale_expansion":3,"text_input_bytes":4,
             "text_scalars":5,"normalized_scalars":6,"unit_edges":7,
-            "value_occurrences":8,"work_units":9,"result_units":10,"projection_bytes":10}}"#,
+            "value_occurrences":8,"work_units":9,"result_units":10,"projection_bytes":11}}"#,
         );
         assert_eq!(
             all,
@@ -7507,7 +7507,7 @@ mod tests {
                 value_occurrences: 8,
                 work_units: 9,
                 result_units: 10,
-                projection_bytes: 10,
+                projection_bytes: 11,
             }
         );
         let one = limits(r#"{"function":"f","arguments":[],"accounting":{"work_units":7}}"#);

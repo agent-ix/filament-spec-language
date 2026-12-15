@@ -4,6 +4,9 @@ use super::bounded::{
     alter_keys, check_kernel_document, document, mutate, replace_kernel_source_and_rebind,
     request_with, run,
 };
+use fsl_analyze::analyze::{
+    exact_work_checkpoints, reset_exact_work_checkpoints, AnalysisSettlement,
+};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -173,10 +176,8 @@ fn proper_zero_reward_keeps_positive_rank_and_strict_rows_are_closed() {
     assert_eq!(run(&request).0, 0);
 }
 
-#[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45")]
-#[test]
-fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs() {
-    let base = source(true, "1", "2", ">= 1", "m.attempts = 1")
+fn mixed_infinite_base() -> String {
+    source(true, "1", "2", ">= 1", "m.attempts = 1")
         .replace(
             "post AD using v on M::Msg::send_a { self.attempts = 0 and not self.delivered }",
             "post AD using v on M::Msg::send_a { self.attempts = 1 and self.delivered }",
@@ -188,7 +189,82 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
         .replace(
             "self.attempts - (if pre(self.attempts) = 1 then 2 else 1) = 0 and self.delivered",
             "self.attempts = 1 and self.delivered",
-        );
+        )
+}
+
+#[test]
+fn mixed_infinite_base_preserves_the_default_work_limit() {
+    reset_exact_work_checkpoints();
+    let (request, settlement) = request_with(
+        &mixed_infinite_base(),
+        SNAPSHOT,
+        ExactProbLimits::default(),
+        DOMAIN,
+    );
+    eprintln!("default base: {:?}", exact_work_checkpoints());
+    assert!(request.is_none(), "{settlement:?}");
+    let AnalysisSettlement::Terminal(record) = settlement else {
+        panic!("the default work stop is terminal: {settlement:?}");
+    };
+    assert!(
+        matches!(
+            record.value(),
+            fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits
+                },
+                value: 1_000_000,
+                ..
+            })
+        ),
+        "{record:?}"
+    );
+}
+
+fn assert_mixed_native_proof(
+    request: &Value,
+    settlement: &AnalysisSettlement,
+    trap: &Value,
+    label: &str,
+) {
+    let AnalysisSettlement::Terminal(record) = settlement else {
+        panic!("a mixed-infinity minimum has a checked proof: {settlement:?}");
+    };
+    let fsl_replay::TerminalValue::Proved {
+        basis: fsl_replay::ProofBasis::ExactValue { value, .. },
+        ..
+    } = record.value()
+    else {
+        panic!("a mixed-infinity minimum is exactly one: {settlement:?}");
+    };
+    assert_eq!(
+        value.value(),
+        &filament_exact::Rational::from_integer(1_i64.into())
+    );
+    let doc = document(request);
+    let rows = doc["values"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    let marker = rows.iter().find(|row| &row["state"] == trap).unwrap();
+    assert_eq!(marker["value"], json!({"positive_infinity":true}));
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["value"].get("positive_infinity").is_some())
+            .count(),
+        1
+    );
+    let (code, checked) = run(request);
+    eprintln!(
+        "fresh genuine {label}: exit={code}, status={}",
+        checked["status"]
+    );
+    assert_eq!(code, 0, "{checked}");
+    assert_eq!(checked["value"], json!({"numerator":"1","denominator":"1"}));
+}
+
+#[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45")]
+#[test]
+fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs() {
+    let base = mixed_infinite_base();
     let request = proof(&base);
     assert_eq!(document(&request)["values"].as_array().unwrap().len(), 3);
     let trap = document(&request)["values"]
@@ -208,19 +284,15 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
             );
             src.push_str("terminal Stop using v on M when { self.attempts = 2 };\n");
         }
-        let (native, settlement) = request_with(&src, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
-        assert!(native.is_none(), "{settlement:?}");
-        let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposal) = settlement else {
-            panic!("{settlement:?}");
+        let label = if terminal {
+            "non-target terminal"
+        } else {
+            "zero-cost self trap"
         };
-        assert_eq!(
-            disposal.kind,
-            fsl_analyze::analyze::DispositionKind::Unsupported
-        );
-        assert_eq!(
-            disposal.diagnostic.unwrap().code.cause(),
-            "mixed-infinite-coverage"
-        );
+        let (native, settlement) = request_with(&src, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
+        let native =
+            native.unwrap_or_else(|| panic!("expected mixed-infinity proof: {settlement:?}"));
+        assert_mixed_native_proof(&native, &settlement, &trap, label);
         let mut forged = mutate(&request, |d| {
             for row in d["values"].as_array_mut().unwrap() {
                 if row["state"] == trap {
@@ -231,7 +303,11 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
         replace_source(&mut forged, &src);
         let (code, out) = run(&forged);
         assert_eq!(code, 1, "{out}");
-        assert_eq!(out["rule"], "rank-broken");
+        eprintln!(
+            "fresh finite forgery {label}: exit={code}, rule={}",
+            out["rule"]
+        );
+        assert_eq!(out["rule"], "inequality-fails");
         assert_eq!(out["at"]["product_key"], trap);
         let missing = mutate(&forged, |d| {
             d["values"]
@@ -239,7 +315,13 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
                 .unwrap()
                 .retain(|r| r["state"] != trap);
         });
-        assert_eq!(run(&missing).1["rule"], "malformed");
+        let (code, refused) = run(&missing);
+        eprintln!(
+            "fresh missing row {label}: exit={code}, rule={}",
+            refused["rule"]
+        );
+        assert_eq!(refused["rule"], "malformed");
+        assert_eq!(refused["at"]["member"], "values");
     }
 }
 #[trace("TC-1405", "FR-201-AC-43", "FR-201-AC-45")]

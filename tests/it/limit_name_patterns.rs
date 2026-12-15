@@ -3,6 +3,42 @@
 const FR_255: &str =
     include_str!("../../spec/functional/FR-255-name-the-setting-that-raises-a-reached-limit.md");
 
+#[test]
+fn the_accounting_table_matches_every_typed_counter_and_default() {
+    let defaults = fsl_replay::AccountingLimits::default().bounds();
+    assert_eq!(
+        defaults
+            .iter()
+            .map(|(setting, _)| *setting)
+            .collect::<Vec<_>>(),
+        fsl_foundation::setting::AccountingSetting::ALL,
+    );
+    let expected: Vec<_> = defaults
+        .iter()
+        .map(|(setting, bound)| (setting.name(), setting.counter(), *bound))
+        .collect();
+    let actual: Vec<_> = FR_255
+        .lines()
+        .filter(|line| line.starts_with("| `accounting."))
+        .map(|line| {
+            let columns: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
+            assert_eq!(columns.len(), 3, "{line}");
+            let bound = columns[2]
+                .split_whitespace()
+                .next()
+                .expect("an accounting row states its default")
+                .parse::<u64>()
+                .expect("the default is an exact u64");
+            (
+                columns[0].trim_matches('`'),
+                columns[1].trim_matches('`'),
+                bound,
+            )
+        })
+        .collect();
+    assert_eq!(actual, expected);
+}
+
 fn is_identifier(value: &str) -> bool {
     let mut chars = value.chars();
     matches!(chars.next(), Some('a'..='z'))
